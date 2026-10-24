@@ -1,122 +1,236 @@
-"""editor-json.atz: JSON text for the editor components' documents (wat target; dependencies; editor-types.atz's
-`str` and `bytes`).
+"""editor-json.atz: the editor's JSON over json-wasm.atz (wat target): a writer appending to a `bytes` and a parser
+over a `str` (editor-types.atz), the number conversions the browser provides (webidl-wasm.atz intrinsics) and the
+value-level helpers the components share.
 
-Writing appends to a `bytes` buffer (borrowed): `jw_num(a, x)` (the shortest text that reads back as the f64 `x`,
-which must be finite), `jw_int(a, n)` (an i32 in decimal), `jw_str(a, s)` (the `str` `s`, quoted and escaped),
-`jw_text(a, s)` (the bytes of `s` as they are) and `jw_byte(a, b)` (one byte) for punctuation.
+Writing: `jw_new(buf)` is a writer (owned, `jw_t`; `jw_raw` borrowed) appending compact JSON to the `bytes` `buf`
+(json-wasm's pieces: `object_begin()`, `key(s)`, `string(s)`, `int(n)`, `bool(b)`, `null()`, `array_begin()`,
+`array_end()`, `object_end()`, each with the comma it needs); `jw_num(w, x)` writes an f64 (the shortest text
+reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w, s)` writes the JSON value in the text
+`s` (parsed and re-emitted: a stored entry into a document).
 
-Reading scans well-formed JSON text without building anything: the text is a `str` `s` and a position `q` an offset
-into it (`s.len` is the end). `jr_ws(s, q)` skips whitespace; `jr_skip(s, q)` is the position past the value at
-`q`; `jr_first(s, q)` is the first element of the array, or the first key of the object, at `q` (-1 when empty) and
-`jr_next(s, q)` the next one after the element or key at `q` (-1 after the last); `jr_value(s, q)` is the value of
-the object key at `q`; `jr_field(s, q, key)` is the value of the field named `key` in the object at `q` (-1 when
-missing); `jr_key_is(s, q, key)` is whether the key at `q` is that name; `jr_num(s, q)` reads the number at `q`
-(f64); `jr_int(s, q)` reads an integer at `q`, bare or quoted (an object key); `jr_null(s, q)` is whether the value
-at `q` is `null`; `jr_text(s, q)` is the value at `q` as a `str` (its bytes up to `jr_skip`).
+Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_raw`) over the text `s`; its events (json-wasm's `event`, read
+with `match`: `key`, `string` and `number` carry a `str` of the content) come from `next_event` in the builders.
+`jr_num(s)` reads a number's text (the browser's `Number`) and `jr_int(s)` an integer's (here); `jp_skip(p)` skips
+the value after a key (one event, or a container
+to its end); `jp_value(p, out)` writes the value after a key into the `bytes` `out` (emptied), and
+`jp_value_or_null(p, out)` the same but 0 (and `out` empty) for `null`, else 1. A malformed document traps where
+read: the editor's documents are its own.
 """
 
+from ..collections import record_wasm
 from ..eco_mb import p
+from ..memory import destructor
 from ..target_mb import fn_of
 from . import editor_types
-from ..wasm.kit import Kit, library
+from ..wasm.kit import Kit, library, stack
 
 FILE = "editor-json.atz"
+# The widest text `num_format` gives (ECMAScript's shortest round-trip form: at most 17 significant digits, a sign, a
+# point and an exponent).
+NUM_TEXT_MAX = 32
 
-TYPES = ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_own", "bytes_raw", "bytes_new"]
+TYPE_EXPORTS = ["jw_t", "jw_raw", "jp_t", "jp_raw"]
 EXPORTS = [
+    "jw_new",
     "jw_num",
-    "jw_int",
-    "jw_str",
+    "jw_key_int",
     "jw_text",
-    "jw_byte",
-    "jr_ws",
-    "jr_skip",
-    "jr_first",
-    "jr_next",
-    "jr_value",
-    "jr_field",
-    "jr_key_is",
+    "jp_new",
     "jr_num",
     "jr_int",
-    "jr_null",
-    "jr_text",
-    "jr_str",
+    "jp_skip",
+    "jp_value",
+    "jp_value_or_null",
 ]
+HOOKS = ["num_format", "num_parse", "string_len", "string_copy"]
+
+
+def next_event(k, e, parser):
+    """Builders: the next event of the parser `parser` (a `jp_t` value or borrow), for a `match`."""
+    return k.m(e.fld(parser, "p"), "next", e.tup())
+
+
+def _trap(k, e):
+    from ..target_mb import fn_of as _fn_of
+
+    return e.call(_fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
+
+
+def expect(k, e, parser, kind, *then):
+    """Builders: the parser's next event must be `kind` (anything else: a malformed text, a trap); the statements
+    `then` follow, seeing the event's payload as `ev`."""
+    from ..eco_mb import p as _p
+
+    return e.match_of(next_event(k, e, parser), "ev", _trap(k, e), _p(kind, e.seq(*then)))
+
+
+def read_object(k, e, J, parser, cases):
+    """Builders: statements reading the object the parser `parser` is at (its `object_begin` next): for each
+    `(key, statements)` of `cases` (`key` a `str` expression), the statements read that key's value (`expect`);
+    other keys' values are skipped. `J` calls editor-json's functions."""
+    from ..eco_mb import p as _p
+
+    def dispatch(remaining):
+        if not remaining:
+            return J("jp_skip", parser)
+        key, stmts = remaining[0]
+        return k.ifelse(k.ne(k.lib("types", "str_eq", e.v("ev"), key), e.n(0)), e.seq(*stmts), dispatch(remaining[1:]))
+
+    return [
+        expect(k, e, parser, "object_begin"),
+        k.loop(
+            "fields",
+            e.match_of(
+                next_event(k, e, parser),
+                "ev",
+                _trap(k, e),
+                _p("object_end", k.brk("fields")),
+                _p("key", dispatch(list(cases))),
+            ),
+        ),
+    ]
+
+
+def read_array(k, e, parser, label, kind, *per_element):
+    """Builders: statements reading the array the parser is at (its `array_begin` next) whose elements all start
+    with the event `kind` (`number`, `string`, `array_begin` or `object_begin`): `per_element` run for each element
+    after that event, seeing its payload as `ev` (a number's or string's text; a container's is the unit, and they
+    read the rest of the element). Another kind of element traps."""
+    from ..eco_mb import p as _p
+
+    return [
+        expect(k, e, parser, "array_begin"),
+        k.loop(
+            label,
+            e.match_of(
+                next_event(k, e, parser),
+                "ev",
+                _trap(k, e),
+                _p("array_end", k.brk(label)),
+                _p(kind, e.seq(*per_element)),
+            ),
+        ),
+    ]
 
 
 def module(e):
     k = Kit(e)
-    x = []
-    k.bind(x)
-    x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
-    x.append(e.let("types", e.import_local("types", editor_types.FILE)))
-    for n in TYPES:
-        x.append(e.let(n, e.fld(e.v("types"), n)))
-    for name in ["num_format", "num_parse", "string_len", "string_copy"]:
+
+    def level1(x):
+        x.append(e.let("json", e.import_local("json", "json-wasm.atz")))
+        x.append(e.let("types", e.import_local("types", editor_types.FILE)))
+        x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+        x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
+        x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
+        names = ["t_pv"]
+        for n in ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_new"]:
+            x.append(e.let(n, e.fld(e.v("types"), n)))
+            names.append(n)
+        for name in HOOKS:
+            x.append(
+                e.let(
+                    "h_" + name,
+                    e.call(e.fld(e.v("webidl"), "intrinsic"), e.rec(p("iface", e.s("")), p("member", e.s(name)))),
+                )
+            )
+            names.append("h_" + name)
+        # the reader over a text and the sink into a byte vec, the parser and the writer over them
+        for f in ["read", "new", "free"]:
+            x.append(e.let("sr_" + f, e.fld(e.fld(e.v("json"), "slice_reader"), f)))
+            names.append("sr_" + f)
+        x.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
         x.append(
             e.let(
-                "h_" + name,
-                e.call(e.fld(e.v("webidl"), "intrinsic"), e.rec(p("iface", e.s("")), p("member", e.s(name)))),
+                "jpar", e.call(e.fld(e.v("json"), "parser"), e.rec(p("name", e.s("slice")), p("read", e.v("sr_read"))))
             )
         )
+        for f in ["type", "raw", "new"]:
+            x.append(e.let("jpar_" + f, e.fld(e.v("jpar"), f)))
+            names.append("jpar_" + f)
+        x.append(
+            e.let(
+                "jwr", e.call(e.fld(e.v("json"), "writer"), e.rec(p("name", e.s("vec")), p("write", e.v("vw_write"))))
+            )
+        )
+        x.append(e.let("jw_t", e.fld(e.v("jwr"), "type")))
+        x.append(e.let("jw_raw", e.fld(e.v("jwr"), "raw")))
+        x.append(e.let("jw_make", e.fld(e.v("jwr"), "new")))
+        names += ["jw_t", "jw_raw", "jw_make"]
+        # the reader's block, owned: freed with the parser over it
+        x.append(
+            e.let(
+                "rd_r",
+                e.call(e.fld(e.v("destructor"), "type"), e.rec(p("under", e.v("t_pv")), p("destroy", e.v("sr_free")))),
+            )
+        )
+        x.append(e.let("rd_t", e.fld(e.v("rd_r"), "type")))
+        x.append(e.let("rd_own", e.fld(e.v("rd_r"), "own")))
+        names += ["rd_t", "rd_own"]
+        return names
+
+    def level2(x):
+        x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+        x.append(
+            e.let(
+                "jp_r",
+                e.call(
+                    e.fld(e.v("record"), "type"),
+                    e.rec(p("fields", e.rec(p("p", e.v("jpar_type")), p("rd", e.v("rd_t"))))),
+                ),
+            )
+        )
+        x.append(e.let("jp_t", e.fld(e.v("jp_r"), "type")))
+        x.append(e.let("jp_raw", e.fld(e.v("jp_r"), "raw")))
+        x.append(e.let("jp_make", e.fld(e.v("jp_r"), "new")))
+        return ["jp_t", "jp_raw", "jp_make"]
+
+    x, names = stack(e, k, [level1, level2])
     v = e.v
 
-    def byte(q):
-        """The byte of `s` at `q` (an i32)."""
-        return e.mb.as_(k.m(v("s"), "at", q), k.lo("t_i32"))
+    def trap():
+        return e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
 
-    def is_(q, c):
-        return k.eq(byte(q), e.n(ord(c)))
+    def pnext():
+        return k.m(e.fld(v("p"), "p"), "next", e.tup())
 
-    def end():
-        return e.fld(v("s"), "len")
-
-    def push(a, b):
-        """Appends the byte `b` (an i32 expression) to the buffer `a`."""
-        return k.m(a, "push", k.m(k.i32(b), "wrap", k.lo("t_u8")))
-
-    def push_text(a, s):
-        """Appends the `str` `s` to `a` (`s` is bound first: the loop counter shadows the caller's names)."""
-        return e.seq(
-            e.let("__s", s),
-            k.for_(
-                "__i",
-                0,
-                e.fld(v("__s"), "len"),
-                "copy",
-                push(a, e.mb.as_(k.m(v("__s"), "at", v("__i")), k.lo("t_i32"))),
-            ),
-        )
+    def w(piece, *args):
+        return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
 
     k.dep(
         x,
+        "jw_new",
+        ["buf"],
+        ["bytes_raw"],
+        "jw_t",
+        e.ret(e.mb.as_(e.call(k.lo("jw_make"), v("buf")), k.lo("jw_t"))),
+    )
+    # The number's text from the browser into a scratch block, then the writer's `number`.
+    k.block(x, "jw_numbuf", NUM_TEXT_MAX)
+    k.dep(
+        x,
         "jw_num",
-        ["a", "x"],
-        ["bytes_raw", "t_f64"],
+        ["w", "x"],
+        ["jw_raw", "t_f64"],
         "t_void",
         e.seq(
             e.let("h", k.call("h_num_format", v("x"))),
             e.let("n", k.m(k.call("h_string_len", v("h")), "wrap", k.lo("t_i32"))),
-            e.let("at", e.fld(v("a"), "len")),
-            k.for_("i", 0, v("n"), "grow", push(v("a"), e.n(0))),
-            k.call(
-                "h_string_copy",
-                v("h"),
-                k.ptr_of(k.add(k.addr(e.fld(v("a"), "data")), v("at")), "t_pu8"),
-                k.m(v("n"), "wrap", k.lo("t_u32")),
-            ),
+            k.if_(k.gt(v("n"), e.n(NUM_TEXT_MAX)), trap()),
+            e.let("buf", k.ptr_of(k.block_addr("jw_numbuf"), "t_pu8")),
+            k.call("h_string_copy", v("h"), v("buf"), k.m(v("n"), "wrap", k.lo("t_u32"))),
+            w("number", k.str_of(v("buf"), v("n"))),
         ),
     )
-    # Digits are produced backwards into a scratch block, then appended.
+
+    # Digits are produced backwards into a scratch block, then written as a key.
     k.block(x, "jw_digits", 16)
     k.dep(
         x,
-        "jw_int",
-        ["a", "n"],
-        ["bytes_raw", "t_i32"],
+        "jw_key_int",
+        ["w", "n"],
+        ["jw_raw", "t_i32"],
         "t_void",
         e.seq(
-            k.if_(k.lt(v("n"), e.n(0)), push(v("a"), e.n(ord("-")))),
             # The magnitude as u32 covers the most negative i32.
             e.let("m", k.m(k.ifelse(k.lt(v("n"), e.n(0)), k.neg(v("n")), v("n")), "wrap", k.lo("t_u32"))),
             e.let("buf", k.block_addr("jw_digits")),
@@ -131,389 +245,178 @@ def module(e):
                 e.mb.set(v("m"), k.div(v("m"), e.n(10))),
                 k.if_(k.eq(v("m"), e.n(0)), k.brk("digits")),
             ),
-            push_text(v("a"), k.str_of(k.ptr_of(k.add(v("buf"), v("i")), "t_pu8"), k.sub(e.n(16), v("i")))),
+            k.if_(
+                k.lt(v("n"), e.n(0)),
+                e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
+                k.set(k.at(k.add(v("buf"), v("i")), 0, "t_pu8"), e.mb.as_(e.n(ord("-")), k.lo("t_u8"))),
+            ),
+            w("key", k.str_of(k.ptr_of(k.add(v("buf"), v("i")), "t_pu8"), k.sub(e.n(16), v("i")))),
         ),
     )
-    k.text(x, "jw_hex", "0123456789abcdef")
-    k.text(x, "jw_u00", "\\u00")
 
-    def hexdigit(n):
-        return e.mb.as_(k.at(k.add(k.addr(k.cstr("jw_hex")), n), 0, "t_pu8"), k.lo("t_i32"))
+    def replay(label):
+        """Statements copying the events of the parser `p` into the writer `w` up to the end of the value the next
+        event starts (a container to its matching end); `end` or `error` trap (a malformed text)."""
+        return [e.let("depth", k.i32(0)), *replay_rest(label)]
+
+    def replay_rest(label):
+        """Statements copying events into `w` until `depth` (an i32 binding, the containers open) returns to 0."""
+        return [
+            k.loop(
+                label,
+                e.match_of(
+                    pnext(),
+                    "ev",
+                    None,
+                    p("end", trap()),
+                    p("error", trap()),
+                    p("null", w("null", e.tup())),
+                    p("bool", w("bool", v("ev"))),
+                    p("number", w("number", v("ev"))),
+                    p("string", w("string", v("ev"))),
+                    p("key", w("key", v("ev"))),
+                    p(
+                        "object_begin",
+                        e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
+                    ),
+                    p("object_end", e.seq(w("object_end", e.tup()), e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))))),
+                    p("array_begin", e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), k.add(v("depth"), e.n(1))))),
+                    p("array_end", e.seq(w("array_end", e.tup()), e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))))),
+                ),
+                k.if_(k.le(v("depth"), e.n(0)), k.brk(label)),
+            ),
+        ]
 
     k.dep(
         x,
-        "jw_str",
-        ["a", "s"],
-        ["bytes_raw", "str_t"],
+        "jp_new",
+        ["s"],
+        ["str_t"],
+        "jp_t",
+        e.seq(
+            e.let(
+                "rd",
+                e.mb.as_(k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")), k.lo("rd_own")),
+            ),
+            e.let("pr", e.mb.as_(e.call(k.lo("jpar_new"), v("rd")), k.lo("jpar_type"))),
+            e.ret(
+                k.call("jp_make", e.rec(p("p", k.m(v("pr"), "move", e.tup())), p("rd", k.m(v("rd"), "move", e.tup()))))
+            ),
+        ),
+    )
+    k.dep(
+        x,
+        "jw_text",
+        ["w", "s"],
+        ["jw_raw", "str_t"],
         "t_void",
-        e.seq(
-            push(v("a"), e.n(ord('"'))),
-            k.for_(
-                "i",
-                0,
-                end(),
-                "chars",
-                e.let("c", byte(v("i"))),
-                k.if_(
-                    k.or_(k.eq(v("c"), e.n(ord('"'))), k.eq(v("c"), e.n(ord("\\")))),
-                    push(v("a"), e.n(ord("\\"))),
-                    push(v("a"), v("c")),
-                    k.cont("chars"),
-                ),
-                k.if_(
-                    k.lt(v("c"), e.n(32)),
-                    push_text(v("a"), k.sconst("jw_u00", "\\u00")),
-                    push(v("a"), hexdigit(k.shr(v("c"), e.n(4)))),
-                    push(v("a"), hexdigit(k.band(v("c"), e.n(15)))),
-                    k.cont("chars"),
-                ),
-                push(v("a"), v("c")),
-            ),
-            push(v("a"), e.n(ord('"'))),
-        ),
-    )
-    k.dep(x, "jw_text", ["a", "s"], ["bytes_raw", "str_t"], "t_void", push_text(v("a"), v("s")))
-    k.dep(x, "jw_byte", ["a", "b"], ["bytes_raw", "t_i32"], "t_void", push(v("a"), v("b")))
-    # Reading.
-    k.dep(
-        x,
-        "jr_ws",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        e.seq(
-            k.loop(
-                "ws",
-                k.if_(k.ge(v("q"), end()), k.brk("ws")),
-                e.let("c", byte(v("q"))),
-                k.if_(
-                    k.not_(
-                        k.or_(
-                            k.or_(k.eq(v("c"), e.n(32)), k.eq(v("c"), e.n(9))),
-                            k.or_(k.eq(v("c"), e.n(10)), k.eq(v("c"), e.n(13))),
-                        )
-                    ),
-                    k.brk("ws"),
-                ),
-                e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-            ),
-            e.ret(v("q")),
-        ),
-    )
-
-    def ws(q):
-        return k.dcall("jr_ws", v("s"), q)
-
-    def skip_str(q):
-        return k.dcall("jr_skip_str", v("s"), q)
-
-    # The position past the string whose opening quote is at `q`.
-    k.dep(
-        x,
-        "jr_skip_str",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        e.seq(
-            e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-            k.loop(
-                "s",
-                k.if_(k.ge(v("q"), end()), k.ret(v("q"))),
-                e.let("c", byte(v("q"))),
-                k.if_(k.eq(v("c"), e.n(ord("\\"))), e.mb.set(v("q"), k.add(v("q"), e.n(2))), k.cont("s")),
-                e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-                k.if_(k.eq(v("c"), e.n(ord('"'))), k.ret(v("q"))),
-            ),
-            e.ret(v("q")),
-        ),
-    )
-    k.dep(
-        x,
-        "jr_skip",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        e.seq(
-            e.mb.set(v("q"), ws(v("q"))),
-            k.if_(k.ge(v("q"), end()), k.ret(v("q"))),
-            e.let("c", byte(v("q"))),
-            k.if_(k.eq(v("c"), e.n(ord('"'))), k.ret(skip_str(v("q")))),
-            k.if_(
-                k.or_(k.eq(v("c"), e.n(ord("{"))), k.eq(v("c"), e.n(ord("[")))),
-                e.let("depth", k.i32(0)),
-                k.loop(
-                    "nest",
-                    k.if_(k.ge(v("q"), end()), k.ret(v("q"))),
-                    e.let("d", byte(v("q"))),
-                    k.if_(k.eq(v("d"), e.n(ord('"'))), e.mb.set(v("q"), skip_str(v("q"))), k.cont("nest")),
-                    k.if_(
-                        k.or_(k.eq(v("d"), e.n(ord("{"))), k.eq(v("d"), e.n(ord("[")))),
-                        e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
-                    ),
-                    k.if_(
-                        k.or_(k.eq(v("d"), e.n(ord("}"))), k.eq(v("d"), e.n(ord("]")))),
-                        e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
-                    ),
-                    e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-                    k.if_(k.eq(v("depth"), e.n(0)), k.ret(v("q"))),
-                ),
-            ),
-            # A number, true, false or null: up to a delimiter.
-            k.loop(
-                "atom",
-                k.if_(k.ge(v("q"), end()), k.brk("atom")),
-                e.let("d", byte(v("q"))),
-                k.if_(
-                    k.or_(
-                        k.or_(k.eq(v("d"), e.n(ord(","))), k.eq(v("d"), e.n(ord("}")))),
-                        k.or_(k.eq(v("d"), e.n(ord("]"))), k.le(v("d"), e.n(32))),
-                    ),
-                    k.brk("atom"),
-                ),
-                e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-            ),
-            e.ret(v("q")),
-        ),
-    )
-    k.dep(
-        x,
-        "jr_first",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        e.seq(
-            e.let("r", ws(k.add(ws(v("q")), e.n(1)))),
-            k.if_(k.ge(v("r"), end()), k.ret(k.i32(-1))),
-            k.if_(k.or_(is_(v("r"), "}"), is_(v("r"), "]")), k.ret(k.i32(-1))),
-            e.ret(v("r")),
-        ),
-    )
-    k.dep(
-        x,
-        "jr_value",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        # past the key, the whitespace, the colon and the whitespace
-        e.ret(ws(k.add(ws(skip_str(ws(v("q")))), e.n(1)))),
-    )
-    k.dep(
-        x,
-        "jr_next",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "t_i32",
-        e.seq(
-            e.let("r", ws(v("q"))),
-            # an object key: past its value too
-            k.if_(
-                is_(v("r"), '"'),
-                e.let("after", ws(skip_str(v("r")))),
-                k.if_(
-                    k.and_(k.lt(v("after"), end()), is_(v("after"), ":")),
-                    e.mb.set(v("r"), k.dcall("jr_value", v("s"), v("r"))),
-                ),
-            ),
-            e.mb.set(v("r"), ws(k.dcall("jr_skip", v("s"), v("r")))),
-            k.if_(k.ge(v("r"), end()), k.ret(k.i32(-1))),
-            k.if_(k.not_(is_(v("r"), ",")), k.ret(k.i32(-1))),
-            e.ret(ws(k.add(v("r"), e.n(1)))),
-        ),
-    )
-    k.dep(
-        x,
-        "jr_key_is",
-        ["s", "q", "key"],
-        ["str_t", "t_i32", "str_t"],
-        "t_i32",
-        e.seq(
-            e.let("b", k.add(ws(v("q")), e.n(1))),
-            e.let("close", k.sub(skip_str(k.sub(v("b"), e.n(1))), e.n(1))),
-            k.if_(k.ne(k.sub(v("close"), v("b")), e.fld(v("key"), "len")), k.ret(k.i32(0))),
-            k.for_(
-                "i",
-                0,
-                e.fld(v("key"), "len"),
-                "cmp",
-                k.if_(
-                    k.ne(byte(k.add(v("b"), v("i"))), e.mb.as_(k.m(v("key"), "at", v("i")), k.lo("t_i32"))),
-                    k.ret(k.i32(0)),
-                ),
-            ),
-            e.ret(k.i32(1)),
-        ),
-    )
-    k.dep(
-        x,
-        "jr_field",
-        ["s", "q", "key"],
-        ["str_t", "t_i32", "str_t"],
-        "t_i32",
-        e.seq(
-            e.let("r", k.dcall("jr_first", v("s"), v("q"))),
-            k.loop(
-                "keys",
-                k.if_(k.lt(v("r"), e.n(0)), k.ret(k.i32(-1))),
-                k.if_(
-                    k.ne(k.dcall("jr_key_is", v("s"), v("r"), v("key")), e.n(0)),
-                    k.ret(k.dcall("jr_value", v("s"), v("r"))),
-                ),
-                e.mb.set(v("r"), k.dcall("jr_next", v("s"), v("r"))),
-            ),
-            e.ret(k.i32(-1)),
-        ),
+        e.seq(e.let("p", k.dcall("jp_new", v("s"))), *replay("value")),
     )
     k.dep(
         x,
         "jr_num",
-        ["s", "q"],
-        ["str_t", "t_i32"],
+        ["s"],
+        ["str_t"],
         "t_f64",
-        e.seq(
-            e.let("b", ws(v("q"))),
-            e.let("t", k.dcall("jr_skip", v("s"), v("b"))),
-            e.ret(
-                k.call(
-                    "h_num_parse",
-                    k.ptr_of(k.add(k.addr(e.fld(v("s"), "data")), v("b")), "t_pu8"),
-                    k.m(k.sub(v("t"), v("b")), "wrap", k.lo("t_u32")),
-                )
-            ),
-        ),
+        e.ret(k.call("h_num_parse", e.fld(v("s"), "data"), k.m(e.fld(v("s"), "len"), "wrap", k.lo("t_u32")))),
     )
+    # An integer's text (a sign and decimal digits) read here: the editor's ids and counts need no browser.
     k.dep(
         x,
         "jr_int",
-        ["s", "q"],
-        ["str_t", "t_i32"],
+        ["s"],
+        ["str_t"],
         "t_i32",
         e.seq(
-            e.let("r", ws(v("q"))),
-            k.if_(is_(v("r"), '"'), e.mb.set(v("r"), k.add(v("r"), e.n(1)))),
-            e.let("negative", k.i32(0)),
-            k.if_(is_(v("r"), "-"), e.mb.set(v("negative"), e.n(1)), e.mb.set(v("r"), k.add(v("r"), e.n(1)))),
             e.let("n", k.i32(0)),
+            e.let("i", k.i32(0)),
+            e.let("neg", k.i32(0)),
+            k.if_(
+                k.and_(
+                    k.gt(e.fld(v("s"), "len"), e.n(0)),
+                    k.eq(e.mb.as_(k.m(v("s"), "at", e.n(0)), k.lo("t_i32")), e.n(ord("-"))),
+                ),
+                e.mb.set(v("neg"), e.n(1)),
+                e.mb.set(v("i"), e.n(1)),
+            ),
             k.loop(
                 "digits",
-                k.if_(k.ge(v("r"), end()), k.brk("digits")),
-                e.let("c", byte(v("r"))),
-                k.if_(k.or_(k.lt(v("c"), e.n(ord("0"))), k.gt(v("c"), e.n(ord("9")))), k.brk("digits")),
+                k.if_(k.ge(v("i"), e.fld(v("s"), "len")), k.brk("digits")),
+                e.let("c", e.mb.as_(k.m(v("s"), "at", v("i")), k.lo("t_i32"))),
+                k.if_(k.or_(k.lt(v("c"), e.n(ord("0"))), k.gt(v("c"), e.n(ord("9")))), trap()),
                 e.mb.set(v("n"), k.add(k.mul(v("n"), e.n(10)), k.sub(v("c"), e.n(ord("0"))))),
-                e.mb.set(v("r"), k.add(v("r"), e.n(1))),
+                e.mb.set(v("i"), k.add(v("i"), e.n(1))),
             ),
-            e.ret(k.ifelse(k.ne(v("negative"), e.n(0)), k.neg(v("n")), v("n"))),
+            e.ret(k.ifelse(k.ne(v("neg"), e.n(0)), k.neg(v("n")), v("n"))),
         ),
     )
-    k.dep(x, "jr_null", ["s", "q"], ["str_t", "t_i32"], "t_i32", e.ret(e.mb.as_(is_(v("q"), "n"), k.lo("t_i32"))))
     k.dep(
         x,
-        "jr_text",
-        ["s", "q"],
-        ["str_t", "t_i32"],
-        "str_t",
-        e.seq(e.let("b", ws(v("q"))), e.ret(k.m(v("s"), "sub", e.tup(v("b"), k.dcall("jr_skip", v("s"), v("b")))))),
-    )
-
-    def trap():
-        return e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
-
-    def setv(name, val):
-        return e.mb.set(v(name), val)
-
-    def hexval(c):
-        """The value of a hex digit (an i32 expression: '0'-'9', 'A'-'F' or 'a'-'f')."""
-        return k.ifelse(
-            k.le(c, e.n(ord("9"))),
-            k.sub(c, e.n(48)),
-            k.ifelse(k.le(c, e.n(ord("F"))), k.sub(c, e.n(55)), k.sub(c, e.n(87))),
-        )
-
-    def hex4(at):
-        """The code of four hex digits at `at`."""
-        return k.bor(
-            k.bor(k.shl(hexval(byte(at)), e.n(12)), k.shl(hexval(byte(k.add(at, e.n(1)))), e.n(8))),
-            k.bor(k.shl(hexval(byte(k.add(at, e.n(2)))), e.n(4)), hexval(byte(k.add(at, e.n(3))))),
-        )
-
-    def utf8(a, cp):
-        """The code point `cp` (an i32 binding) as UTF-8 into `a`."""
-
-        def cont(sh):
-            return push(a, k.bor(e.n(0x80), k.band(k.shr(cp, e.n(sh)), e.n(63))))
-
-        return k.ifelse(
-            k.lt(cp, e.n(0x80)),
-            push(a, cp),
-            k.ifelse(
-                k.lt(cp, e.n(0x800)),
-                e.seq(push(a, k.bor(e.n(0xC0), k.shr(cp, e.n(6)))), cont(0)),
-                k.ifelse(
-                    k.lt(cp, e.n(0x10000)),
-                    e.seq(push(a, k.bor(e.n(0xE0), k.shr(cp, e.n(12)))), cont(6), cont(0)),
-                    e.seq(push(a, k.bor(e.n(0xF0), k.shr(cp, e.n(18)))), cont(12), cont(6), cont(0)),
+        "jp_skip",
+        ["p"],
+        ["jp_raw"],
+        "t_void",
+        e.seq(
+            e.let("depth", k.i32(0)),
+            k.loop(
+                "skip",
+                e.match_of(
+                    pnext(),
+                    "ev",
+                    None,
+                    p("end", trap()),
+                    p("error", trap()),
+                    p("null", e.seq()),
+                    p("bool", e.seq()),
+                    p("number", e.seq()),
+                    p("string", e.seq()),
+                    p("key", e.seq()),
+                    p("object_begin", e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
+                    p("object_end", e.mb.set(v("depth"), k.sub(v("depth"), e.n(1)))),
+                    p("array_begin", e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
+                    p("array_end", e.mb.set(v("depth"), k.sub(v("depth"), e.n(1)))),
                 ),
+                k.if_(k.le(v("depth"), e.n(0)), k.brk("skip")),
             ),
-        )
-
-    def unescaped(c):
-        """The byte an escape letter `c` (an i32 binding) stands for (`"`, `\\` and `/` stand for themselves)."""
-        out = c
-        for ch, b in [("b", 8), ("f", 12), ("n", 10), ("r", 13), ("t", 9)]:
-            out = k.ifelse(k.eq(c, e.n(ord(ch))), k.i32(b), out)
-        return out
-
-    # The JSON string at `q` (after whitespace) unescaped into the buffer `out`; the position after its closing
-    # quote. Anything but a string traps.
+        ),
+    )
     k.dep(
         x,
-        "jr_str",
-        ["s", "q", "out"],
-        ["str_t", "t_i32", "bytes_raw"],
+        "jp_value",
+        ["p", "out"],
+        ["jp_raw", "bytes_raw"],
+        "t_void",
+        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
+    )
+    # The value's first event decides: `null` is absent; anything else is written after its first piece.
+    k.dep(
+        x,
+        "jp_value_or_null",
+        ["p", "out"],
+        ["jp_raw", "bytes_raw"],
         "t_i32",
         e.seq(
-            e.let("i", ws(v("q"))),
-            k.if_(k.not_(is_(v("i"), '"')), trap()),
-            setv("i", k.add(v("i"), e.n(1))),
-            k.loop(
-                "chars",
-                k.if_(k.ge(v("i"), end()), trap()),
-                e.let("c", byte(v("i"))),
-                k.if_(k.eq(v("c"), e.n(ord('"'))), k.brk("chars")),
-                k.ifelse(
-                    k.ne(v("c"), e.n(ord("\\"))),
-                    e.seq(push(v("out"), v("c")), setv("i", k.add(v("i"), e.n(1)))),
-                    e.seq(
-                        e.let("x", byte(k.add(v("i"), e.n(1)))),
-                        setv("i", k.add(v("i"), e.n(2))),
-                        k.ifelse(
-                            k.eq(v("x"), e.n(ord("u"))),
-                            e.seq(
-                                e.let("cp", hex4(v("i"))),
-                                setv("i", k.add(v("i"), e.n(4))),
-                                # a high surrogate pairs with the low one escaped right after it
-                                k.if_(
-                                    k.and_(k.ge(v("cp"), e.n(0xD800)), k.le(v("cp"), e.n(0xDBFF))),
-                                    k.if_(k.not_(k.and_(is_(v("i"), "\\"), is_(k.add(v("i"), e.n(1)), "u"))), trap()),
-                                    e.let("lo", hex4(k.add(v("i"), e.n(2)))),
-                                    setv(
-                                        "cp",
-                                        k.add(
-                                            e.n(0x10000),
-                                            k.add(
-                                                k.shl(k.sub(v("cp"), e.n(0xD800)), e.n(10)), k.sub(v("lo"), e.n(0xDC00))
-                                            ),
-                                        ),
-                                    ),
-                                    setv("i", k.add(v("i"), e.n(6))),
-                                ),
-                                utf8(v("out"), v("cp")),
-                            ),
-                            push(v("out"), unescaped(v("x"))),
-                        ),
-                    ),
-                ),
+            k.m(v("out"), "clear", e.tup()),
+            e.let("w", k.dcall("jw_new", v("out"))),
+            e.let("depth", k.i32(0)),
+            e.match_of(
+                pnext(),
+                "ev",
+                None,
+                p("end", trap()),
+                p("error", trap()),
+                p("null", k.ret(k.i32(0))),
+                p("bool", w("bool", v("ev"))),
+                p("number", w("number", v("ev"))),
+                p("string", w("string", v("ev"))),
+                p("key", trap()),
+                p("object_begin", e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), e.n(1)))),
+                p("object_end", trap()),
+                p("array_begin", e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), e.n(1)))),
+                p("array_end", trap()),
             ),
-            e.ret(k.add(v("i"), e.n(1))),
+            k.if_(k.gt(v("depth"), e.n(0)), *replay_rest("rest")),
+            e.ret(k.i32(1)),
         ),
     )
-    return library(e, x, [], EXPORTS)
+    return library(e, x, TYPE_EXPORTS, EXPORTS)

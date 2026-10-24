@@ -41,6 +41,12 @@ def module(e):
         def chani(sp, i, c):
             return k.m(e.fld(nd(sp, i), "ci"), "at", c)
 
+        def gc(name):
+            return e.call(e.lower(e.fld(e.fld(e.v("spline"), "geom"), name)), e.tup())
+
+        def ic(name):
+            return e.call(e.lower(e.fld(e.fld(e.v("spline"), "interp"), name)), e.tup())
+
         def count(rec, name="x"):
             return e.fld(e.fld(rec, name), "len")
 
@@ -58,18 +64,18 @@ def module(e):
                     e.let("ni", S("sp_push", v(name))),
                     k.set(nat(v(name), "x", v("ni")), k.f64(x)),
                     k.set(nat(v(name), "y", v("ni")), k.f64(y)),
-                    k.set(nat(v(name), "geom", v("ni")), k.i32(geom)),
+                    k.set(nat(v(name), "geom", v("ni")), gc(geom)),
                     k.set(chan(v(name), v("ni"), e.n(0)), k.f64(val)),
-                    k.set(chani(v(name), v("ni"), e.n(0)), k.i32(1)),
+                    k.set(chani(v(name), v("ni"), e.n(0)), ic("linear")),
                 ]
             return out
 
         pts = [(0, 0), (10, 0), (10, 10), (0, 10), (-5, 5)]
         out = [e.let("segs", S("segs_new"))]
         # interpolating geometries pass through the nodes at the segments' ends
-        for geom in [0, 1, 4, 5]:
-            out += nodes("g%d" % geom, pts, geom, [0, 1, 2, 3, 4])
-            out += [S("sp_prepare", v("g%d" % geom), v("segs")), k.check(k.eq(count(v("segs"), "x0"), e.n(4)))]
+        for geom in ["line", "catmull", "natural", "hobby"]:
+            out += nodes("g_" + geom, pts, geom, [0, 1, 2, 3, 4])
+            out += [S("sp_prepare", v("g_" + geom), v("segs")), k.check(k.eq(count(v("segs"), "x0"), e.n(4)))]
             for i in range(4):
                 out += [
                     *pt(i, 1),
@@ -78,11 +84,11 @@ def module(e):
                 ]
         # a line's length is its chord; the natural spline is smooth: its tangent continues across a node
         out += [
-            S("sp_prepare", v("g0"), v("segs")),
+            S("sp_prepare", v("g_line"), v("segs")),
             k.check(near(S("sp_length", v("segs")), e.n(10 + 10 + 10 + math.hypot(5, 5)), 1e-9)),
         ]
         out += [
-            S("sp_prepare", v("g4"), v("segs")),
+            S("sp_prepare", v("g_natural"), v("segs")),
             *pt(1, 1),
             e.let("tx", ptf(2)),
             e.let("ty", ptf(3)),
@@ -93,7 +99,7 @@ def module(e):
         # Hobby's spline is smooth across a node too, and its third segment's handles are MetaPost's (a reference
         # implementation of the same equations)
         out += [
-            S("sp_prepare", v("g5"), v("segs")),
+            S("sp_prepare", v("g_hobby"), v("segs")),
             *pt(1, 1),
             e.let("hx", ptf(2)),
             e.let("hy", ptf(3)),
@@ -111,18 +117,18 @@ def module(e):
             ],
         ]
         # the B-spline's segment starts at (a + 4b + c) / 6
-        out += nodes("g3", pts, 3, [0, 0, 0, 0, 0])
+        out += nodes("g_bspline", pts, "bspline", [0, 0, 0, 0, 0])
         out += [
-            S("sp_prepare", v("g3"), v("segs")),
+            S("sp_prepare", v("g_bspline"), v("segs")),
             *pt(1, 0),
             k.check(near(ptf(0), e.n((0 + 4 * 10 + 10) / 6), 1e-9)),
             k.check(near(ptf(1), e.n((0 + 0 + 10) / 6), 1e-9)),
         ]
         # sampling a line every 1 mm: 36 samples plus the end, the channel linear over each segment
         out += [
-            S("sp_prepare", v("g0"), v("segs")),
+            S("sp_prepare", v("g_line"), v("segs")),
             e.let("smp", S("samples_new")),
-            S("sp_sample", v("g0"), v("segs"), k.f64(1), v("smp")),
+            S("sp_sample", v("g_line"), v("segs"), k.f64(1), v("smp")),
             k.check(k.eq(count(v("smp")), e.n(30 + int(math.hypot(5, 5)) + 2))),
             k.check(near(col(v("smp"), "x", e.n(5)), e.n(5), 1e-6)),
             k.check(near(sample_channel_at(k, e, v("smp"), e.n(5), e.n(0)), e.n(0.5), 1e-6)),
@@ -131,17 +137,17 @@ def module(e):
         ]
         # inserting a node shifts the ones after it (and their channels); removing it restores them
         out += [
-            S("sp_insert", v("g0"), e.n(1)),
-            k.check(k.eq(S("sp_count", v("g0")), e.n(6))),
-            k.check(near(nat(v("g0"), "x", e.n(1)), e.n(0), 1e-9)),
-            k.check(near(nat(v("g0"), "x", e.n(2)), e.n(10), 1e-9)),
-            k.check(near(chan(v("g0"), e.n(2), e.n(0)), e.n(1), 1e-9)),
-            k.check(k.eq(chani(v("g0"), e.n(2), e.n(0)), e.n(1))),
-            S("sp_remove", v("g0"), e.n(1)),
-            k.check(k.eq(S("sp_count", v("g0")), e.n(5))),
-            k.check(near(nat(v("g0"), "x", e.n(1)), e.n(10), 1e-9)),
-            k.check(near(chan(v("g0"), e.n(1), e.n(0)), e.n(1), 1e-9)),
-            k.check(k.eq(S("sp_nearest_node", v("g0"), k.f64(9), k.f64(9)), e.n(2))),
+            S("sp_insert", v("g_line"), e.n(1)),
+            k.check(k.eq(S("sp_count", v("g_line")), e.n(6))),
+            k.check(near(nat(v("g_line"), "x", e.n(1)), e.n(0), 1e-9)),
+            k.check(near(nat(v("g_line"), "x", e.n(2)), e.n(10), 1e-9)),
+            k.check(near(chan(v("g_line"), e.n(2), e.n(0)), e.n(1), 1e-9)),
+            k.check(k.eq(chani(v("g_line"), e.n(2), e.n(0)), ic("linear"))),
+            S("sp_remove", v("g_line"), e.n(1)),
+            k.check(k.eq(S("sp_count", v("g_line")), e.n(5))),
+            k.check(near(nat(v("g_line"), "x", e.n(1)), e.n(10), 1e-9)),
+            k.check(near(chan(v("g_line"), e.n(1), e.n(0)), e.n(1), 1e-9)),
+            k.check(k.eq(S("sp_nearest_node", v("g_line"), k.f64(9), k.f64(9)), e.n(2))),
             e.let("ns", S("sp_nearest_seg", v("segs"), k.f64(5), k.f64(-1))),
             k.check(k.eq(e.mb.field(v("ns"), e.n(0)), e.n(0))),
             k.check(near(e.mb.field(v("ns"), e.n(1)), e.n(0.5), 1e-9)),

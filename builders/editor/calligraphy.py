@@ -24,12 +24,12 @@ LAYERS = [
     (LAYER_SPLINES, "n_splines"),
     (LAYER_BRUSH, "n_brush"),
 ]
-# The splines' channels: (kind, slot, scale mm per unit, name, the recorded column smoothing reads: an index in
-# editor-record.atz's CHANNELS, -1 the speed).
+# The splines' channels: (kind: editor-spline.atz's `chk`, slot, scale mm per unit, name, the recorded column
+# smoothing reads: an index in editor-record.atz's CHANNELS, -1 the speed).
 CHANNELS = [
-    (0, 0, 0.01, "Speed (mm/s)", -1),
-    (0, 1, 4.0, "Pressure", editor_record.CHANNELS.index("pressure")),
-    (2, 2, 0.1, "Tilt (degrees)", editor_record.CHANNELS.index("tilt_x")),
+    ("radius", 0, 0.01, "Speed (mm/s)", -1),
+    ("radius", 1, 4.0, "Pressure", editor_record.CHANNELS.index("pressure")),
+    ("point", 2, 0.1, "Tilt (degrees)", editor_record.CHANNELS.index("tilt_x")),
 ]
 TILT_Y_COLUMN = editor_record.CHANNELS.index("tilt_y")
 # The channels' slots, as the brush reads them (the tilt's y is the 2D channel's second slot).
@@ -193,7 +193,13 @@ def module(e):
             k.m(
                 v("chans"),
                 "push",
-                ED0("ed_chd", e.n(kind), e.n(slot), f(scale), app.s("c_name%d" % i)),
+                ED0(
+                    "ed_chd",
+                    e.mb.as_(e.n(editor_spline.KINDS.index(kind)), e.lower(e.fld(e.v("edit"), "chk_t"))),
+                    e.n(slot),
+                    f(scale),
+                    app.s("c_name%d" % i),
+                ),
             )
             for i, (kind, slot, scale, _, _) in enumerate(CHANNELS)
         ],

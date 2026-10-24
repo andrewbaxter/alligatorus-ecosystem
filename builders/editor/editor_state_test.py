@@ -27,7 +27,7 @@ def module(e):
                 "b",
                 e.seq(
                     e.let("__a", k.call("bytes_new", e.tup())),
-                    J("jw_text", v("__a"), text(t)),
+                    k.m(v("__a"), "extend", text(t)),
                     e.mb.return_to("b", k.m(v("__a"), "move", e.tup())),
                 ),
             )
@@ -63,7 +63,8 @@ def module(e):
             *doc_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
             *level_is('[["a",3,null,[2]],["a",1,null,{"x":1}],["bb",2,null,"s"]]'),
             k.check(k.eq(S("st_changed_count", v("st"), v("a")), e.n(2))),
-            k.check(k.eq(S("st_changed_at", v("st"), v("a"), e.n(0)), e.n(3))),
+            # changed ids are sorted
+            k.check(k.eq(S("st_changed_at", v("st"), v("a"), e.n(0)), e.n(1))),
             S("st_changed_clear", v("st"), v("a")),
             k.check(k.eq(S("st_changed_count", v("st"), v("a")), e.n(0))),
             k.check(k.eq(S("st_count", v("st"), v("a")), e.n(2))),
@@ -77,7 +78,7 @@ def module(e):
             *doc_is('{"a":{"1":{"x":2}},"bb":{"2":"s"}}'),
             *level_is('[["a",1,{"x":1},{"x":2}],["a",3,[2],null]]'),
             e.let("l2", buf("")),
-            J("jw_text", v("l2"), S("st_level_text", v("st"))),
+            k.m(v("l2"), "extend", S("st_level_text", v("st"))),
             S("st_changed_clear", v("st"), v("a")),
             S("st_level", v("st"), k.bytes_str(v("l2")), e.n(0)),
             *doc_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
@@ -85,9 +86,10 @@ def module(e):
             S("st_level", v("st"), k.bytes_str(v("l2")), e.n(1)),
             *doc_is('{"a":{"1":{"x":2}},"bb":{"2":"s"}}'),
             k.check(k.eq(S("st_commit", v("st")), e.n(0))),
-            # A loaded document replaces everything; a section nobody registered stays as it is.
+            # A loaded document replaces everything (its values re-emitted compactly); a section nobody registered
+            # stays as it is.
             S("st_load", v("st"), text(' {"zz": {"9" : true}, "a": {"5": 5, "2": [ 1 ]}} ')),
-            *doc_is('{"a":{"2":[ 1 ],"5":5},"bb":{},"zz":{"9" : true}}'),
+            *doc_is('{"a":{"2":[1],"5":5},"bb":{},"zz":{"9":true}}'),
             k.check(k.eq(has(S("st_get", v("st"), v("b"), e.n(2))), e.n(0))),
             k.check(k.eq(has(S("st_get", v("st"), v("a"), e.n(5))), e.n(1))),
             k.check(k.eq(S("st_changed_count", v("st"), v("b")), e.n(1))),

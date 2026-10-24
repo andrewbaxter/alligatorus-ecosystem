@@ -21,6 +21,7 @@ in `CHANNELS`) of the stroke `s`."""
 from ..collections import record_wasm
 from ..eco_mb import p
 from ..target_mb import fn_of
+from .editor_json import expect, read_array, read_object
 from . import editor_canvas, editor_json, editor_state, editor_types, editor_ui
 from ..wasm.kit import Kit, library, stack
 
@@ -61,7 +62,7 @@ HANDLES = [("event", "Event"), ("mouse", "MouseEvent"), ("pointer", "PointerEven
 UI_TYPES = ["event_raw"]
 CANVAS_TYPES = ["cv_raw"]
 
-TEXTS = {"j_open": '{"s":[', "j_close": "]}", "k_s": "s"}
+TEXTS = {"k_s": "s"}
 
 TYPE_EXPORTS = ["rc_t", "rc_raw", "stroke_raw"]
 EXPORTS = [
@@ -318,26 +319,28 @@ def module(e):
             e.let("id", S("st_next_id", r("st"), r("sec"))),
             e.let("buf", raw(r("buf"), "bytes")),
             k.m(v("buf"), "clear", e.tup()),
-            J("jw_text", v("buf"), ts("j_open")),
+            e.let("w", J("jw_new", v("buf"))),
+            k.m(v("w"), "object_begin", e.tup()),
+            k.m(v("w"), "key", ts("k_s")),
+            k.m(v("w"), "array_begin", e.tup()),
             k.for_(
                 "j",
                 0,
                 e.fld(column(v("live"), "t"), "len"),
                 "samples",
-                k.if_(k.gt(v("j"), e.n(0)), J("jw_byte", v("buf"), e.n(ord(",")))),
-                J("jw_byte", v("buf"), e.n(ord("["))),
+                k.m(v("w"), "array_begin", e.tup()),
                 *[
                     e.seq(
-                        *([J("jw_byte", v("buf"), e.n(ord(",")))] if ci > 0 else []),
                         e.let("val", k.m(column(v("live"), c), "at", v("j"))),
                         # a field the device doesn't give (NaN) is 0
-                        J("jw_num", v("buf"), k.ifelse(k.ne(v("val"), v("val")), k.f64(0), v("val"))),
+                        J("jw_num", v("w"), k.ifelse(k.ne(v("val"), v("val")), k.f64(0), v("val"))),
                     )
-                    for ci, c in enumerate(CHANNELS)
+                    for c in CHANNELS
                 ],
-                J("jw_byte", v("buf"), e.n(ord("]"))),
+                k.m(v("w"), "array_end", e.tup()),
             ),
-            J("jw_text", v("buf"), ts("j_close")),
+            k.m(v("w"), "array_end", e.tup()),
+            k.m(v("w"), "object_end", e.tup()),
             S("st_put", r("st"), r("sec"), v("id"), v("buf")),
             clear_stroke(v("live")),
             e.ret(v("id")),
@@ -389,20 +392,36 @@ def module(e):
                         "some",
                         e.seq(
                             e.let("sr", new_stroke(v("id"))),
-                            e.let("el", J("jr_first", v("text"), J("jr_field", v("text"), e.n(0), ts("k_s")))),
-                            k.loop(
-                                "samples",
-                                k.if_(k.lt(v("el"), e.n(0)), k.brk("samples")),
-                                e.let("fq", J("jr_first", v("text"), v("el"))),
-                                *[
-                                    e.seq(
-                                        k.if_(k.lt(v("fq"), e.n(0)), k.brk("samples")),
-                                        k.m(column(v("sr"), c), "push", J("jr_num", v("text"), v("fq"))),
-                                        e.mb.set(v("fq"), J("jr_next", v("text"), v("fq"))),
+                            e.let("p", J("jp_new", v("text"))),
+                            *read_object(
+                                k,
+                                e,
+                                J,
+                                v("p"),
+                                [
+                                    (
+                                        ts("k_s"),
+                                        read_array(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "samples",
+                                            "array_begin",
+                                            # a sample: its array's values in CHANNELS order
+                                            *[
+                                                expect(
+                                                    k,
+                                                    e,
+                                                    v("p"),
+                                                    "number",
+                                                    k.m(column(v("sr"), c), "push", J("jr_num", v("ev"))),
+                                                )
+                                                for c in CHANNELS
+                                            ],
+                                            expect(k, e, v("p"), "array_end"),
+                                        ),
                                     )
-                                    for c in CHANNELS
                                 ],
-                                e.mb.set(v("el"), J("jr_next", v("text"), v("el"))),
                             ),
                             k.set(r("stamp"), k.add(r("stamp"), e.n(1))),
                             k.set(e.fld(v("sr"), "stamp"), r("stamp")),

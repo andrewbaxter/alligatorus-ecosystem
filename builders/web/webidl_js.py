@@ -7,6 +7,7 @@ from ..target_mb import body, or_b, ret_m, to_str
 # helper `x`'s minted name.
 INTRINSIC_TEXT = [
     ("handle_dup", ["h"], [["return ", "$h_new", "(", "$h_get", "(h));"]]),
+    ("handle_count", [], [["return handles.length - free_handles.length;"]]),
     ("string_len", ["h"], [["return encoder.encode(", "$h_get", "(h)).length;"]]),
     (
         "string_copy",

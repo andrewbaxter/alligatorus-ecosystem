@@ -24,6 +24,7 @@ amounts of strokes that are gone."""
 from ..collections import closure_wasm, record_wasm
 from ..eco_mb import p
 from ..target_mb import fn_of
+from .editor_json import expect, read_object
 from . import editor_canvas, editor_json, editor_record, editor_state, editor_types, editor_ui, vector_spline
 from ..wasm import math_wasm
 from ..wasm.kit import Kit, library, stack
@@ -36,7 +37,6 @@ TEXTS = {
     "t_amount": "Smoothing (mm)",
     "t_own": "This stroke (mm)",
     "t_shared": "Use the layer's smoothing",
-    "j_a": '{"a":',
     "k_a": "a",
 }
 UI_TYPES = ["node_raw", "event_raw", "input_raw", "ev_cb_t", "inputw_t", "inputw_own", "button_t", "button_own"]
@@ -214,7 +214,21 @@ def module(e):
             S("st_get", sm("st"), sm("sec"), v("id")),
             "text",
             None,
-            p("some", k.ret(J("jr_num", v("text"), J("jr_field", v("text"), e.n(0), ts("k_a"))))),
+            p(
+                "some",
+                e.seq(
+                    e.let("p", J("jp_new", v("text"))),
+                    e.let("a", f(0)),
+                    *read_object(
+                        k,
+                        e,
+                        J,
+                        v("p"),
+                        [(ts("k_a"), [expect(k, e, v("p"), "number", e.mb.set(v("a"), J("jr_num", v("ev"))))])],
+                    ),
+                    k.ret(v("a")),
+                ),
+            ),
             p("none", k.ret(f(-1))),
         ),
     )
@@ -241,9 +255,11 @@ def module(e):
         e.seq(
             e.let("buf", raw(sm("buf"), "bytes")),
             k.m(v("buf"), "clear", e.tup()),
-            J("jw_text", v("buf"), ts("j_a")),
-            J("jw_num", v("buf"), v("amount")),
-            J("jw_byte", v("buf"), e.n(ord("}"))),
+            e.let("w", J("jw_new", v("buf"))),
+            k.m(v("w"), "object_begin", e.tup()),
+            k.m(v("w"), "key", ts("k_a")),
+            J("jw_num", v("w"), v("amount")),
+            k.m(v("w"), "object_end", e.tup()),
             S("st_put", sm("st"), sm("sec"), v("id"), v("buf")),
         ),
     )

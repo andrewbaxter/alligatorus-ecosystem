@@ -2,7 +2,8 @@
 target).
 
 `str` (`str_t`) is slice-wasm.atz's `slice(u8)`: a `(ptr(u8), i32)` view of UTF-8 text (`str_of` makes one from the
-pair; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_t`, `bytes_own`, `bytes_raw`, `bytes_new`) is vec-wasm.atz's
+pair; `str_eq(a, b)` compares two; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_t`, `bytes_own`, `bytes_raw`,
+`bytes_new`) is vec-wasm.atz's
 `vec(u8)`, a growable byte buffer (`bytes_new()`, owned); `t_pu8` is `ptr(u8)`. A function taking a `bytes`
 borrows it (`bytes_raw`); `bytes_str(b)` in the Kit views a buffer's contents as a `str`.
 
@@ -19,7 +20,7 @@ FILE = "editor-types.atz"
 EXPORTS = ["t_pu8", "str_t", "str_of"] + [
     pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new"]
 ]
-FN_EXPORTS = ["ints_find"]
+FN_EXPORTS = ["ints_find", "str_eq"]
 
 
 def module(e):
@@ -37,6 +38,24 @@ def module(e):
         for f in ["t", "own", "raw", "new"]:
             x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
     v = e.v
+    k.dep(
+        x,
+        "str_eq",
+        ["a", "b"],
+        ["str_t", "str_t"],
+        "t_i32",
+        e.seq(
+            k.if_(k.ne(e.fld(v("a"), "len"), e.fld(v("b"), "len")), k.ret(k.i32(0))),
+            k.for_(
+                "i",
+                0,
+                e.fld(v("a"), "len"),
+                "bytes",
+                k.if_(k.ne(k.m(v("a"), "at", v("i")), k.m(v("b"), "at", v("i"))), k.ret(k.i32(0))),
+            ),
+            e.ret(k.i32(1)),
+        ),
+    )
     k.dep(
         x,
         "ints_find",

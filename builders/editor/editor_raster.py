@@ -23,6 +23,7 @@ status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 from ..collections import closure_wasm, record_wasm
 from ..eco_mb import p
 from ..target_mb import fn_of
+from .editor_json import expect, read_array, read_object
 from . import (
     editor_canvas,
     editor_json,
@@ -64,7 +65,8 @@ BRUSH_CONTROLS = [
     ("dry_from", "Dries from (mm/s)", 10, 2000, 10),
     ("dry_to", "Dry at (mm/s)", 10, 4000, 10),
 ]
-STATE_IDLE, STATE_WAITING, STATE_PAINTING, STATE_READY = range(4)
+# The painting's state (the enumeration `pstate`).
+STATES = ["idle", "waiting", "painting", "ready"]
 
 TEXTS = {
     "t_dpi": "Resolution (dpi)",
@@ -90,11 +92,6 @@ TEXTS = {
     "k_c": "c",
     "k_b": "b",
     "k_out": "out",
-    "j_dpi": '{"dpi":',
-    "j_model": ',"model":',
-    "j_c": ',"c":[',
-    "j_b": '],"b":[',
-    "j_out": '],"out":',
     "d_out": DEFAULTS["out"],
     **{"l_" + field: label for field, label, *_ in BRUSH_CONTROLS},
 }
@@ -128,6 +125,7 @@ def _imports(e, x):
     x.append(e.let("tiles", e.import_local("tiles", raster_tiles.FILE)))
     x.append(e.let("brush", e.import_local("brush", raster_brush.FILE)))
     x.append(e.let("color", e.import_local("color", raster_color.FILE)))
+    x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
 
 
 def _record(e, x, name, fields):
@@ -167,7 +165,10 @@ def module(e):
         for lib, ns in LIB_TYPES:
             for n in ns:
                 x.append(e.let(n, e.fld(e.v(lib), n)))
-        return type_names + UI_TYPES + [n for _, ns in LIB_TYPES for n in ns]
+        # the painting's state (`state` is the store module here)
+        x.append(e.let("pstate", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in STATES]))))
+        x.append(e.let("pstate_t", e.fld(e.v("pstate"), "type")))
+        return type_names + UI_TYPES + [n for _, ns in LIB_TYPES for n in ns] + ["pstate_t"]
 
     def level2(x):
         _imports(e, x)
@@ -202,7 +203,7 @@ def module(e):
                 ("sec", "t_i32"),
                 ("img", "img_opt_t"),
                 ("job", "job_opt_t"),
-                ("state", "t_i32"),
+                ("state", "pstate_t"),
                 ("seen", "t_i32"),
                 ("model", "t_i32"),
                 ("color", "color_t"),
@@ -292,6 +293,10 @@ def module(e):
     def input_widget(i):
         return widget_el(k.m(rs("inputs"), "at", e.n(i)), "input")
 
+    def sc(name):
+        """The painting state constant `name`."""
+        return e.mb.as_(e.n(STATES.index(name)), k.lo("pstate_t"))
+
     def model_widget():
         return widget_el(k.m(rs("selects"), "at", e.n(0)), "select")
 
@@ -306,9 +311,9 @@ def module(e):
         out = [e.let("sbuf", raw(rs("buf"), "bytes")), k.m(v("sbuf"), "clear", e.tup())]
         for part in parts:
             if isinstance(part, tuple):
-                out.append(J("jw_text", v("sbuf"), k.bytes_str(part[1])))
+                out.append(k.m(v("sbuf"), "extend", k.bytes_str(part[1])))
             else:
-                out.append(J("jw_text", v("sbuf"), ts(part)))
+                out.append(k.m(v("sbuf"), "extend", ts(part)))
         out.append(U("text", rs("status"), k.bytes_str(v("sbuf"))))
         return e.seq(*out)
 
@@ -346,7 +351,7 @@ def module(e):
             *[k.set(bfield(name), f(val)) for name, val in zip(BRUSH_FIELDS, DEFAULTS["b"])],
             e.let("path", raw(rs("path"), "bytes")),
             k.m(v("path"), "clear", e.tup()),
-            J("jw_text", v("path"), ts("d_out")),
+            k.m(v("path"), "extend", ts("d_out")),
         ),
     )
 
@@ -392,27 +397,23 @@ def module(e):
             # the settings' entry
             e.let("buf", raw(rs("buf"), "bytes")),
             k.m(v("buf"), "clear", e.tup()),
-            J("jw_text", v("buf"), ts("j_dpi")),
-            J("jw_num", v("buf"), rs("dpi")),
-            J("jw_text", v("buf"), ts("j_model")),
-            J("jw_int", v("buf"), rs("model")),
-            J("jw_text", v("buf"), ts("j_c")),
-            *[
-                stmt
-                for i in range(9)
-                for stmt in ([J("jw_byte", v("buf"), e.n(ord(",")))] if i else [])
-                + [J("jw_num", v("buf"), stop(e.n(i)))]
-            ],
-            J("jw_text", v("buf"), ts("j_b")),
-            *[
-                stmt
-                for i, field in enumerate(BRUSH_FIELDS)
-                for stmt in ([J("jw_byte", v("buf"), e.n(ord(",")))] if i else [])
-                + [J("jw_num", v("buf"), bfield(field))]
-            ],
-            J("jw_text", v("buf"), ts("j_out")),
-            J("jw_str", v("buf"), k.bytes_str(v("path"))),
-            J("jw_byte", v("buf"), e.n(ord("}"))),
+            e.let("w", J("jw_new", v("buf"))),
+            k.m(v("w"), "object_begin", e.tup()),
+            k.m(v("w"), "key", ts("k_dpi")),
+            J("jw_num", v("w"), rs("dpi")),
+            k.m(v("w"), "key", ts("k_model")),
+            k.m(v("w"), "int", rs("model")),
+            k.m(v("w"), "key", ts("k_c")),
+            k.m(v("w"), "array_begin", e.tup()),
+            *[J("jw_num", v("w"), stop(e.n(i))) for i in range(9)],
+            k.m(v("w"), "array_end", e.tup()),
+            k.m(v("w"), "key", ts("k_b")),
+            k.m(v("w"), "array_begin", e.tup()),
+            *[J("jw_num", v("w"), bfield(field)) for field in BRUSH_FIELDS],
+            k.m(v("w"), "array_end", e.tup()),
+            k.m(v("w"), "key", ts("k_out")),
+            k.m(v("w"), "string", k.bytes_str(v("path"))),
+            k.m(v("w"), "object_end", e.tup()),
             S("st_put", rs("st"), rs("sec"), k.i32(0), v("buf")),
         ),
     )
@@ -467,7 +468,7 @@ def module(e):
                         p("sec", S("st_section", v("st"), v("key"))),
                         p("img", k.call("img_opt_none", e.tup())),
                         p("job", k.call("job_opt_none", e.tup())),
-                        p("state", k.i32(STATE_IDLE)),
+                        p("state", sc("idle")),
                         p("seen", k.i32(-1)),
                         p("model", k.i32(DEFAULTS["model"])),
                         p("color", CO("rc_model", k.i32(DEFAULTS["model"]))),
@@ -525,7 +526,7 @@ def module(e):
     )
 
     def waiting():
-        return e.seq(k.set(rs("state"), e.n(STATE_WAITING)), k.set(rs("changed_at"), U("now")), status("s_waiting"))
+        return e.seq(k.set(rs("state"), sc("waiting")), k.set(rs("changed_at"), U("now")), status("s_waiting"))
 
     k.dep(
         x,
@@ -544,31 +545,72 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        k.set(rs("dpi"), J("jr_num", v("text"), J("jr_field", v("text"), e.n(0), ts("k_dpi")))),
-                        k.set(rs("model"), J("jr_int", v("text"), J("jr_field", v("text"), e.n(0), ts("k_model")))),
-                        k.set(rs("color"), CO("rc_model", rs("model"))),
-                        e.let("cq", J("jr_first", v("text"), J("jr_field", v("text"), e.n(0), ts("k_c")))),
-                        k.for_(
-                            "i",
-                            0,
-                            e.n(9),
-                            "inks",
-                            k.if_(k.lt(v("cq"), e.n(0)), k.brk("inks")),
-                            k.set(stop(v("i")), J("jr_num", v("text"), v("cq"))),
-                            setv("cq", J("jr_next", v("text"), v("cq"))),
-                        ),
-                        e.let("bq", J("jr_first", v("text"), J("jr_field", v("text"), e.n(0), ts("k_b")))),
-                        *[
-                            e.seq(
-                                k.if_(k.ge(v("bq"), e.n(0)), k.set(bfield(field), J("jr_num", v("text"), v("bq")))),
-                                k.if_(k.ge(v("bq"), e.n(0)), setv("bq", J("jr_next", v("text"), v("bq")))),
-                            )
-                            for field in BRUSH_FIELDS
-                        ],
-                        # the path: the JSON string, unescaped
+                        e.let("p", J("jp_new", v("text"))),
                         e.let("path", raw(rs("path"), "bytes")),
-                        k.m(v("path"), "clear", e.tup()),
-                        e.let("pq", J("jr_str", v("text"), J("jr_field", v("text"), e.n(0), ts("k_out")), v("path"))),
+                        *read_object(
+                            k,
+                            e,
+                            J,
+                            v("p"),
+                            [
+                                (ts("k_dpi"), [expect(k, e, v("p"), "number", k.set(rs("dpi"), J("jr_num", v("ev"))))]),
+                                (
+                                    ts("k_model"),
+                                    [
+                                        expect(k, e, v("p"), "number", k.set(rs("model"), J("jr_int", v("ev")))),
+                                        k.set(rs("color"), CO("rc_model", rs("model"))),
+                                    ],
+                                ),
+                                # the inks' values: the first nine stops
+                                (
+                                    ts("k_c"),
+                                    [
+                                        e.let("i", k.i32(0)),
+                                        *read_array(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "inks",
+                                            "number",
+                                            k.if_(k.lt(v("i"), e.n(9)), k.set(stop(v("i")), J("jr_num", v("ev")))),
+                                            setv("i", k.add(v("i"), e.n(1))),
+                                        ),
+                                    ],
+                                ),
+                                # the brush's fields, in BRUSH_FIELDS order
+                                (
+                                    ts("k_b"),
+                                    [
+                                        e.let("i", k.i32(0)),
+                                        *read_array(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "brush",
+                                            "number",
+                                            *[
+                                                k.if_(k.eq(v("i"), e.n(n)), k.set(bfield(field), J("jr_num", v("ev"))))
+                                                for n, field in enumerate(BRUSH_FIELDS)
+                                            ],
+                                            setv("i", k.add(v("i"), e.n(1))),
+                                        ),
+                                    ],
+                                ),
+                                (
+                                    ts("k_out"),
+                                    [
+                                        expect(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "string",
+                                            k.m(v("path"), "clear", e.tup()),
+                                            k.m(v("path"), "extend", v("ev")),
+                                        )
+                                    ],
+                                ),
+                            ],
+                        ),
                     ),
                 ),
                 p("none", e.seq()),
@@ -591,7 +633,7 @@ def module(e):
         e.seq(
             k.if_(
                 k.eq(ED("ed_count", v("ed")), e.n(0)),
-                k.set(rs("state"), e.n(STATE_IDLE)),
+                k.set(rs("state"), sc("idle")),
                 k.set(rs("job"), k.call("job_opt_none", e.tup())),
                 k.set(rs("img"), k.call("img_opt_none", e.tup())),
                 status("s_empty"),
@@ -626,7 +668,7 @@ def module(e):
             ),
             k.if_(
                 k.gt(v("x0"), v("x1")),
-                k.set(rs("state"), e.n(STATE_IDLE)),
+                k.set(rs("state"), sc("idle")),
                 k.set(rs("job"), k.call("job_opt_none", e.tup())),
                 k.set(rs("img"), k.call("img_opt_none", e.tup())),
                 status("s_empty"),
@@ -642,7 +684,7 @@ def module(e):
             e.let("h", k.trunc(k.ceil(k.div(k.sub(v("y1"), v("y0")), v("mmpp"))))),
             k.if_(
                 k.gt(k.mul(k.to_f64(v("w")), k.to_f64(v("h"))), e.n(MAX_PIXELS)),
-                k.set(rs("state"), e.n(STATE_IDLE)),
+                k.set(rs("state"), sc("idle")),
                 k.set(rs("job"), k.call("job_opt_none", e.tup())),
                 k.set(rs("img"), k.call("img_opt_none", e.tup())),
                 status("s_large"),
@@ -688,7 +730,7 @@ def module(e):
                 B("br_stroke", v("job"), k.m(v("smp"), "move", e.tup())),
             ),
             B("br_start", v("job")),
-            k.set(rs("state"), e.n(STATE_PAINTING)),
+            k.set(rs("state"), sc("painting")),
         ),
     )
     # The painted tiles to their textures.
@@ -745,12 +787,10 @@ def module(e):
             e.let("now", U("now")),
             k.if_(k.ne(ED("ed_version", v("ed")), rs("seen")), k.set(rs("seen"), ED("ed_version", v("ed"))), waiting()),
             k.if_(
-                k.and_(
-                    k.eq(rs("state"), e.n(STATE_WAITING)), k.ge(k.sub(v("now"), rs("changed_at")), e.n(DEBOUNCE_MS))
-                ),
+                k.and_(k.eq(rs("state"), sc("waiting")), k.ge(k.sub(v("now"), rs("changed_at")), e.n(DEBOUNCE_MS))),
                 k.dcall("rs_start", v("rs"), v("ed")),
             ),
-            k.if_(k.ne(rs("state"), e.n(STATE_PAINTING)), k.ret(k.i32(0))),
+            k.if_(k.ne(rs("state"), sc("painting")), k.ret(k.i32(0))),
             e.let("job", k.dcall("rs_job", v("rs"))),
             e.let("finished", k.i32(0)),
             k.loop(
@@ -764,12 +804,16 @@ def module(e):
             k.if_(
                 k.eq(v("finished"), e.n(0)),
                 k.m(v("png"), "clear", e.tup()),
-                J(
-                    "jw_int",
-                    v("png"),
-                    k.div(
-                        k.mul(k.ifelse(k.lt(rs("done"), rs("total")), rs("done"), rs("total")), e.n(100)),
-                        k.ifelse(k.gt(rs("total"), e.n(0)), rs("total"), k.i32(1)),
+                # the percentage's digits (a writer's bare integer)
+                e.seq(
+                    e.let("w", J("jw_new", v("png"))),
+                    k.m(
+                        v("w"),
+                        "int",
+                        k.div(
+                            k.mul(k.ifelse(k.lt(rs("done"), rs("total")), rs("done"), rs("total")), e.n(100)),
+                            k.ifelse(k.gt(rs("total"), e.n(0)), rs("total"), k.i32(1)),
+                        ),
                     ),
                 ),
                 status("s_painting", ("bytes", v("png")), "s_percent"),
@@ -789,7 +833,7 @@ def module(e):
                 P("png_row", v("pw"), k.bytes_str(v("rowbuf"))),
             ),
             P("png_end", k.m(v("pw"), "move", e.tup())),
-            k.set(rs("state"), e.n(STATE_READY)),
+            k.set(rs("state"), sc("ready")),
             status("s_ready"),
             e.ret(k.i32(1)),
         ),
@@ -804,8 +848,8 @@ def module(e):
         "t_void",
         e.seq(
             k.if_(
-                k.eq(rs("state"), e.n(STATE_READY)),
-                k.set(rs("state"), e.n(STATE_IDLE)),
+                k.eq(rs("state"), sc("ready")),
+                k.set(rs("state"), sc("idle")),
                 k.set(rs("job"), k.call("job_opt_none", e.tup())),
                 k.set(rs("img"), k.call("img_opt_none", e.tup())),
             ),

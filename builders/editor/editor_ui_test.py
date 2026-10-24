@@ -46,11 +46,12 @@ def module(e):
     def J(f, *args):
         return k.lib("json", f, *args)
 
-    def put(id_, *write):
-        """Writes the entry `id_` from the statements `write` (into the buffer `buf`) and commits."""
+    def put(id_, piece, value):
+        """Writes the entry `id_` as the writer's `piece` of `value` (into the buffer `buf`) and commits."""
         return e.seq(
             k.m(app.g("buf"), "clear", e.tup()),
-            *write,
+            e.let("w", J("jw_new", app.g("buf"))),
+            J("jw_num", v("w"), value) if piece == "num" else k.m(v("w"), piece, value),
             S("st_put", app.st(), app.g("sec"), e.n(id_), app.g("buf")),
             app.commit(),
         )
@@ -88,19 +89,19 @@ def module(e):
     app.event(
         "on_bump",
         e.seq(
-            e.let("n", entry(1, lambda t: J("jr_int", t, e.n(0)), k.i32(0))),
-            put(1, J("jw_int", app.g("buf"), k.add(v("n"), e.n(1)))),
+            e.let("n", entry(1, lambda t: J("jr_int", t), k.i32(0))),
+            put(1, "int", k.add(v("n"), e.n(1))),
         ),
     )
-    app.event("on_size", put(2, J("jw_num", app.g("buf"), app.ui("value", widget_el("rng")))))
-    app.event("on_kind", put(3, J("jw_int", app.g("buf"), app.ui("selected", widget_el("sel")))))
-    app.event("on_on", put(4, J("jw_int", app.g("buf"), app.ui("checked", widget_el("chk")))))
+    app.event("on_size", put(2, "num", app.ui("value", widget_el("rng"))))
+    app.event("on_kind", put(3, "int", app.ui("selected", widget_el("sel"))))
+    app.event("on_on", put(4, "int", app.ui("checked", widget_el("chk"))))
     app.event(
         "on_name",
         e.seq(
             e.let("raw", k.call("bytes_new", e.tup())),
             app.ui("textbox_get", widget_el("txt"), v("raw")),
-            put(5, J("jw_str", app.g("buf"), k.bytes_str(v("raw")))),
+            put(5, "string", k.bytes_str(v("raw"))),
         ),
     )
     app.frame(e.seq())
@@ -118,16 +119,14 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        k.if_(
-                            k.eq(v("id"), e.n(2)), app.ui("set_value", widget_el("rng"), J("jr_num", v("text"), e.n(0)))
-                        ),
+                        k.if_(k.eq(v("id"), e.n(2)), app.ui("set_value", widget_el("rng"), J("jr_num", v("text")))),
                         k.if_(
                             k.eq(v("id"), e.n(3)),
-                            app.ui("set_selected", widget_el("sel"), J("jr_int", v("text"), e.n(0))),
+                            app.ui("set_selected", widget_el("sel"), J("jr_int", v("text"))),
                         ),
                         k.if_(
                             k.eq(v("id"), e.n(4)),
-                            app.ui("set_checked", widget_el("chk"), J("jr_int", v("text"), e.n(0))),
+                            app.ui("set_checked", widget_el("chk"), J("jr_int", v("text"))),
                         ),
                     ),
                 ),

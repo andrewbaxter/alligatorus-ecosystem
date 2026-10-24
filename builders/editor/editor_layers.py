@@ -19,6 +19,7 @@ for the layer's properties (raw); `ll_visible(ll, id)`, `ll_opacity(ll, id)`, `l
 from ..collections import closure_wasm, record_wasm
 from ..eco_mb import p
 from . import editor_json, editor_state, editor_types, editor_ui
+from .editor_json import expect, read_object
 from ..target_mb import fn_of
 from ..wasm.kit import Kit, library, stack
 
@@ -44,8 +45,6 @@ TEXTS = {
     "c_name": "ed_layer_name",
     "c_input": "ed_input",
     "t_layers": "Layers",
-    "j_v": '{"v":',
-    "j_o": ',"o":',
     "k_v": "v",
     "k_o": "o",
 }
@@ -281,11 +280,13 @@ def module(e):
             *row_of(v("id")),
             e.let("buf", raw(ll("buf"), "bytes")),
             k.m(v("buf"), "clear", e.tup()),
-            J("jw_text", v("buf"), ts("j_v")),
-            J("jw_int", v("buf"), rf("visible")),
-            J("jw_text", v("buf"), ts("j_o")),
-            J("jw_num", v("buf"), rf("opacity")),
-            J("jw_byte", v("buf"), e.n(ord("}"))),
+            e.let("w", J("jw_new", v("buf"))),
+            k.m(v("w"), "object_begin", e.tup()),
+            k.m(v("w"), "key", ts("k_v")),
+            k.m(v("w"), "int", rf("visible")),
+            k.m(v("w"), "key", ts("k_o")),
+            J("jw_num", v("w"), rf("opacity")),
+            k.m(v("w"), "object_end", e.tup()),
             S("st_put", ll("st"), ll("sec"), v("id"), v("buf")),
         ),
     )
@@ -492,8 +493,23 @@ def module(e):
                     p(
                         "some",
                         e.seq(
-                            k.set(rf("visible"), J("jr_int", v("text"), J("jr_field", v("text"), e.n(0), ts("k_v")))),
-                            k.set(rf("opacity"), J("jr_num", v("text"), J("jr_field", v("text"), e.n(0), ts("k_o")))),
+                            e.let("p", J("jp_new", v("text"))),
+                            *read_object(
+                                k,
+                                e,
+                                J,
+                                v("p"),
+                                [
+                                    (
+                                        ts("k_v"),
+                                        [expect(k, e, v("p"), "number", k.set(rf("visible"), J("jr_int", v("ev"))))],
+                                    ),
+                                    (
+                                        ts("k_o"),
+                                        [expect(k, e, v("p"), "number", k.set(rf("opacity"), J("jr_num", v("ev"))))],
+                                    ),
+                                ],
+                            ),
                         ),
                     ),
                     p("none", e.seq(k.set(rf("visible"), e.n(1)), k.set(rf("opacity"), f(1)))),

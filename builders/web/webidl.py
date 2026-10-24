@@ -44,9 +44,11 @@ CALLBACK_MEMBER = "<callback>"
 # `exp`, `log` and `pow(x, y)` are ECMAScript's `Math` functions; `num_format(x)` is a string handle of the shortest
 # text that reads back as `x` (ECMAScript `String(x)`) and `num_parse(ptr, len)` reads a number from UTF-8 text
 # (ECMAScript `Number(text)`); `handle_dup(h)` is a new owned handle of the object `h` names (a holder that must
-# outlive the handle it was given keeps one of its own).
+# outlive the handle it was given keeps one of its own); `handle_count()` is the number of live handles (a leak
+# check: it returns to what it was once everything made since is dropped).
 INTRINSICS = {
     "handle_dup": (["handle"], "handle"),
+    "handle_count": ([], "u32"),
     "string_len": (["handle"], "u32"),
     "string_copy": (["handle", "str"], "void"),
     "seq_len": (["handle"], "u32"),
@@ -73,6 +75,7 @@ SPEC_FILES = [
     "uievents.idl",
     "pointerevents.idl",
     "hr-time.idl",
+    "resize-observer.idl",
     "webgl1.idl",
     "webgl2.idl",
 ]

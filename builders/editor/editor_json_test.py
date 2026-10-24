@@ -1,12 +1,16 @@
-"""editor-json-test.atz: a WASI app checking editor-json.atz's integer and string writing and its scanning reader
-(the number text conversions need the browser's intrinsics and are checked in the editor harness); its exit status
-it prints the index of the first failed check (exit status 1)."""
+"""editor-json-test.atz: a WASI app checking editor-json.atz's writer (an object of an integer key, a string with
+escapes, a nested array and a text copied in) and its reader over the text written: the events in order, the numbers
+read back, a
+value skipped, a value copied out and one copied back in (the number text conversions need the browser's intrinsics
+and are checked in the editor harness); it prints the index of the first failed check (exit status 1)."""
 
-from . import wasi_test, editor_json
+from ..eco_mb import p
+from . import editor_json, wasi_test
+from .editor_json import next_event
 
-DOC = ' { "a" : 1, "list": [1, [2, 3], {"x": "y\\"z"}], "-7": null , "s": "q,}"} '
-UNESCAPED = 'a"b\\c\n/\u00e9\U0001f600'
-ESCAPED = ' "a\\"b\\\\c\\n\\/\\u00e9\\ud83d\\ude00"'
+# The document written: {"7":[1,-20,"a\"b\\c\n"],"k":{"x":null,"y":true}}
+WRITTEN = '{"7":[1,-20,"a\\"b\\\\c\\n"],"k":{"x":null,"y":true}}'
+INNER = '{"x":null,"y":true}'
 
 
 def module(e):
@@ -33,45 +37,74 @@ def module(e):
                 out.append(k.check(k.eq(byte(buf, e.n(i)), e.n(c))))
             return out
 
+        def W(piece, *args):
+            return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
+
+        def ev_is(kind, inner=None):
+            """1 when the parser's next event is `kind` (and `inner(payload)` holds, when given)."""
+            return e.match_of(
+                next_event(k, e, v("p")),
+                "ev",
+                k.i32(0),
+                p(kind, k.ifelse(inner(v("ev")), k.i32(1), k.i32(0)) if inner else k.i32(1)),
+            )
+
         return [
-            e.let("w", k.call("bytes_new", e.tup())),
-            J("jw_int", v("w"), k.i32(-1204)),
-            J("jw_byte", v("w"), e.n(ord(","))),
-            J("jw_int", v("w"), k.i32(0)),
-            J("jw_byte", v("w"), e.n(ord(","))),
-            J("jw_str", v("w"), text('a"b\\c\n')),
-            *same(v("w"), '-1204,0,"a\\"b\\\\c\\u000a"'),
-            e.let("d", text(DOC)),
-            # the field "a" is the 1 after its colon
-            e.let("fa", J("jr_field", v("d"), e.n(0), text("a"))),
-            k.check(k.eq(J("jr_int", v("d"), v("fa")), e.n(1))),
-            e.let("fl", J("jr_field", v("d"), e.n(0), text("list"))),
-            k.check(k.eq(byte(v("d"), v("fl")), e.n(ord("[")))),
-            e.let("e0", J("jr_first", v("d"), v("fl"))),
-            k.check(k.eq(J("jr_int", v("d"), v("e0")), e.n(1))),
-            e.let("e1", J("jr_next", v("d"), v("e0"))),
-            k.check(k.eq(J("jr_int", v("d"), J("jr_first", v("d"), v("e1"))), e.n(2))),
-            e.let("e2", J("jr_next", v("d"), v("e1"))),
-            k.check(k.eq(byte(v("d"), J("jr_field", v("d"), v("e2"), text("x"))), e.n(ord('"')))),
-            k.check(k.eq(J("jr_next", v("d"), v("e2")), e.n(-1))),
-            # the keys in order: a, list, -7 (read as an integer), s
-            e.let("k0", J("jr_first", v("d"), e.n(0))),
-            k.check(k.ne(J("jr_key_is", v("d"), v("k0"), text("a")), e.n(0))),
-            e.let("k1", J("jr_next", v("d"), v("k0"))),
-            k.check(k.ne(J("jr_key_is", v("d"), v("k1"), text("list")), e.n(0))),
-            e.let("k2", J("jr_next", v("d"), v("k1"))),
-            k.check(k.eq(J("jr_int", v("d"), v("k2")), e.n(-7))),
-            k.check(k.ne(J("jr_null", v("d"), J("jr_value", v("d"), v("k2"))), e.n(0))),
-            e.let("k3", J("jr_next", v("d"), v("k2"))),
-            e.let("sv", J("jr_value", v("d"), v("k3"))),
-            k.check(k.eq(e.fld(J("jr_text", v("d"), v("sv")), "len"), e.n(5))),
-            k.check(k.eq(J("jr_next", v("d"), v("k3")), e.n(-1))),
-            k.check(k.eq(J("jr_field", v("d"), e.n(0), text("zz")), e.n(-1))),
-            # a string unescaped: the escapes, a two-byte and a four-byte (surrogate pair) code point
-            e.let("es", text(ESCAPED)),
-            e.let("u", k.call("bytes_new", e.tup())),
-            k.check(k.eq(J("jr_str", v("es"), e.n(0), v("u")), e.n(len(ESCAPED.encode())))),
-            *same(v("u"), UNESCAPED),
+            e.let("buf", k.call("bytes_new", e.tup())),
+            e.seq(
+                e.let("w", J("jw_new", v("buf"))),
+                W("object_begin", e.tup()),
+                J("jw_key_int", v("w"), k.i32(7)),
+                W("array_begin", e.tup()),
+                W("int", k.i32(1)),
+                W("int", k.i32(-20)),
+                W("string", text('a"b\\c\n')),
+                W("array_end", e.tup()),
+                W("key", text("k")),
+                W("object_begin", e.tup()),
+                W("key", text("x")),
+                W("null", e.tup()),
+                W("key", text("y")),
+                J("jw_text", v("w"), text("true")),
+                W("object_end", e.tup()),
+                W("object_end", e.tup()),
+            ),
+            *same(v("buf"), WRITTEN),
+            # read back: the events in order
+            e.let("p", J("jp_new", k.bytes_str(v("buf")))),
+            k.check(k.ne(ev_is("object_begin"), e.n(0))),
+            k.check(k.ne(ev_is("key", lambda s: k.eq(J("jr_int", s), e.n(7))), e.n(0))),
+            k.check(k.ne(ev_is("array_begin"), e.n(0))),
+            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(1))), e.n(0))),
+            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(-20))), e.n(0))),
+            k.check(k.ne(ev_is("string", lambda s: k.eq(e.fld(s, "len"), e.n(6))), e.n(0))),
+            k.check(k.ne(ev_is("array_end"), e.n(0))),
+            k.check(k.ne(ev_is("key", lambda s: k.eq(e.fld(s, "len"), e.n(1))), e.n(0))),
+            # the inner object copied out as text, then the document ends
+            e.let("inner", k.call("bytes_new", e.tup())),
+            J("jp_value", v("p"), v("inner")),
+            *same(v("inner"), INNER),
+            k.check(k.ne(ev_is("object_end"), e.n(0))),
+            k.check(k.ne(ev_is("end"), e.n(0))),
+            # a value skipped: the array of the second parse, then the key after it
+            e.let("p", J("jp_new", k.bytes_str(v("buf")))),
+            k.check(k.ne(ev_is("object_begin"), e.n(0))),
+            k.check(k.ne(ev_is("key"), e.n(0))),
+            J("jp_skip", v("p")),
+            k.check(k.ne(ev_is("key", lambda s: k.eq(byte(s, e.n(0)), e.n(ord("k")))), e.n(0))),
+            # null or a value
+            e.let("p", J("jp_new", text(INNER))),
+            k.check(k.ne(ev_is("object_begin"), e.n(0))),
+            k.check(k.ne(ev_is("key"), e.n(0))),
+            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(0))),
+            k.check(k.eq(e.fld(v("inner"), "len"), e.n(0))),
+            k.check(k.ne(ev_is("key"), e.n(0))),
+            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(1))),
+            *same(v("inner"), "true"),
+            # a text copied back in through a writer
+            e.let("out", k.call("bytes_new", e.tup())),
+            e.seq(e.let("w", J("jw_new", v("out"))), J("jw_text", v("w"), k.bytes_str(v("buf")))),
+            *same(v("out"), WRITTEN),
         ]
 
     return wasi_test.module(e, [("json", editor_json.FILE)], checks)

@@ -35,16 +35,19 @@ sync), `ed_version(ed)` (changes whenever any does). `ed_selected(ed)` is the se
 from ..collections import closure_wasm, record_wasm
 from ..eco_mb import p
 from ..target_mb import fn_of
+from .editor_json import expect, read_array, read_object
 from . import editor_canvas, editor_json, editor_smooth, editor_state, editor_types, editor_ui, vector_spline
 from ..wasm import math_wasm
 from ..wasm.kit import Kit, library, stack
-from .vector_spline import GEOM_BEZIER, NODE_COLUMNS, SUBDIV, channel_at, interp_at, node_at, sample_channel_at
+from .vector_spline import NODE_COLUMNS, SUBDIV, channel_at, interp_at, node_at, sample_channel_at
 
 FILE = "editor-spline.atz"
 HIT_PX = 8.0
 GLYPH_SPACING = 4.0
 
-DRAG_NONE, DRAG_NODE, DRAG_CHANNEL, DRAG_IN, DRAG_OUT = range(5)
+# What a drag moves (the enumeration `drag`) and a channel descriptor's kinds (`chk`: a radius, an angle, a 2D value).
+DRAGS = ["none", "node", "channel", "handle_in", "handle_out"]
+KINDS = ["radius", "angle", "point"]
 GEOMS = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
 INTERPS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
 
@@ -54,9 +57,6 @@ TEXTS = {
     "t_geom": "Segment",
     "t_interp": "Interpolation",
     "t_reset": "Remove this stroke's edits",
-    "j_a": '{"a":',
-    "j_n": ',"n":[',
-    "j_close": "]}",
     "k_a": "a",
     "k_n": "n",
     **{"g%d" % i: name for i, name in enumerate(GEOMS)},
@@ -85,7 +85,9 @@ SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in 
 # values (the spline's channel count of each) follow.
 NODE_FIXED = [("col", c) for c in NODE_COLUMNS] + [("geom", None)]
 
-TYPE_EXPORTS = ["ed_t", "ed_raw", "eff_t", "eff_raw", "chd_t", "chd_raw"] + ["chds_" + f for f in ["t", "raw", "new"]]
+TYPE_EXPORTS = ["ed_t", "ed_raw", "eff_t", "eff_raw", "chd_t", "chd_raw", "chk_t"] + [
+    "chds_" + f for f in ["t", "raw", "new"]
+]
 EXPORTS = [
     "ed_chd",
     "ed_new",
@@ -107,6 +109,7 @@ def _imports(e, x):
     x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
     x.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
     x.append(e.let("idmap", e.import_local("idmap", "idmap-wasm.atz")))
+    x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
     x.append(e.let("state", e.import_local("state", editor_state.FILE)))
     x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))
@@ -146,13 +149,21 @@ def module(e):
             x.append(e.let(n, e.fld(e.v("spline"), n)))
         # the spline's node record (`node_raw` is the DOM node here)
         x.append(e.let("spnode_raw", e.fld(e.v("spline"), "node_raw")))
+        names = ["spnode_raw"]
+        # the enumerations' types only: their constants are constant integers cast to the type where used (an
+        # enumeration's constructors, function values, can't cross a lowered level)
+        for name, variants in [("chk", KINDS), ("drag", DRAGS)]:
+            x.append(e.let(name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in variants]))))
+            x.append(e.let(name + "_t", e.fld(e.v(name), "type")))
+            names += [name + "_t"]
         for pre, iface in HANDLES:
             x.append(e.let("h_" + pre, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
             x.append(e.let(pre + "_raw", e.fld(e.v("h_" + pre), "raw")))
         return (
             type_names
             + UI_TYPES
-            + ["cv_raw", "sm_raw", "st_raw", "spnode_raw"]
+            + ["cv_raw", "sm_raw", "st_raw"]
+            + names
             + SPLINE_TYPES
             + [pre + "_raw" for pre, _ in HANDLES]
         )
@@ -164,7 +175,7 @@ def module(e):
             e,
             x,
             "chd",
-            [("kind", "t_i32"), ("slot", "t_i32"), ("scale", "t_f64"), ("name_ptr", "t_pu8"), ("name_len", "t_i32")],
+            [("kind", "chk_t"), ("slot", "t_i32"), ("scale", "t_f64"), ("name_ptr", "t_pu8"), ("name_len", "t_i32")],
         )
         names += _record(
             e,
@@ -207,7 +218,7 @@ def module(e):
                 ("sel_stroke", "t_i32"),
                 ("sel_node", "t_i32"),
                 ("active", "t_i32"),
-                ("drag", "t_i32"),
+                ("drag", "drag_t"),
                 ("moved", "t_i32"),
                 ("again", "t_i32"),
                 ("label", "el_t"),
@@ -300,11 +311,23 @@ def module(e):
     def cd(name):
         return e.fld(v("ch"), name)
 
+    def dc(name):
+        """The drag constant `name`."""
+        return e.mb.as_(e.n(DRAGS.index(name)), k.lo("drag_t"))
+
+    def kc(name):
+        """The channel kind constant `name`."""
+        return e.mb.as_(e.n(KINDS.index(name)), k.lo("chk_t"))
+
+    def bezier():
+        """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
+        return e.call(e.lower(e.fld(e.fld(e.v("spline"), "geom"), "bezier")), e.tup())
+
     k.dep(
         x,
         "ed_chd",
         ["kind", "slot", "scale", "name"],
-        ["t_i32", "t_i32", "t_f64", "str_t"],
+        ["chk_t", "t_i32", "t_f64", "str_t"],
         "chd_t",
         e.ret(
             k.call(
@@ -365,46 +388,72 @@ def module(e):
                 "some",
                 e.seq(
                     SP("sp_clear", v("sp")),
-                    e.let("el", J("jr_first", v("text"), J("jr_field", v("text"), e.n(0), ts("k_n")))),
-                    k.loop(
-                        "nodes",
-                        k.if_(k.lt(v("el"), e.n(0)), k.brk("nodes")),
-                        e.let("i", SP("sp_push", v("sp"))),
-                        e.let("fq", J("jr_first", v("text"), v("el"))),
-                        *[
-                            e.seq(
-                                k.if_(k.lt(v("fq"), e.n(0)), k.brk("nodes")),
-                                k.set(
-                                    node_value(v("sp"), v("i"), what, c),
-                                    (
-                                        k.trunc(J("jr_num", v("text"), v("fq")))
-                                        if what == "geom"
-                                        else J("jr_num", v("text"), v("fq"))
+                    e.let("p", J("jp_new", v("text"))),
+                    *read_object(
+                        k,
+                        e,
+                        J,
+                        v("p"),
+                        [
+                            (
+                                ts("k_n"),
+                                read_array(
+                                    k,
+                                    e,
+                                    v("p"),
+                                    "nodes",
+                                    "array_begin",
+                                    # a node: the fixed values, the interpolations, the channel values
+                                    e.let("i", SP("sp_push", v("sp"))),
+                                    *[
+                                        expect(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "number",
+                                            k.set(
+                                                node_value(v("sp"), v("i"), what, c),
+                                                (
+                                                    SP("sp_geom_of", J("jr_int", v("ev")))
+                                                    if what == "geom"
+                                                    else J("jr_num", v("ev"))
+                                                ),
+                                            ),
+                                        )
+                                        for what, c in NODE_FIXED
+                                    ],
+                                    k.for_(
+                                        "c",
+                                        0,
+                                        nch(v("sp")),
+                                        "interps",
+                                        expect(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "number",
+                                            k.set(
+                                                chani(v("sp"), v("i"), v("c")), SP("sp_interp_of", J("jr_int", v("ev")))
+                                            ),
+                                        ),
                                     ),
+                                    k.for_(
+                                        "c",
+                                        0,
+                                        nch(v("sp")),
+                                        "values",
+                                        expect(
+                                            k,
+                                            e,
+                                            v("p"),
+                                            "number",
+                                            k.set(chan(v("sp"), v("i"), v("c")), J("jr_num", v("ev"))),
+                                        ),
+                                    ),
+                                    expect(k, e, v("p"), "array_end"),
                                 ),
-                                setv("fq", J("jr_next", v("text"), v("fq"))),
                             )
-                            for what, c in NODE_FIXED
                         ],
-                        k.for_(
-                            "c",
-                            0,
-                            nch(v("sp")),
-                            "interps",
-                            k.if_(k.lt(v("fq"), e.n(0)), k.brk("nodes")),
-                            k.set(chani(v("sp"), v("i"), v("c")), k.trunc(J("jr_num", v("text"), v("fq")))),
-                            setv("fq", J("jr_next", v("text"), v("fq"))),
-                        ),
-                        k.for_(
-                            "c",
-                            0,
-                            nch(v("sp")),
-                            "values",
-                            k.if_(k.lt(v("fq"), e.n(0)), k.brk("nodes")),
-                            k.set(chan(v("sp"), v("i"), v("c")), J("jr_num", v("text"), v("fq"))),
-                            setv("fq", J("jr_next", v("text"), v("fq"))),
-                        ),
-                        setv("el", J("jr_next", v("text"), v("el"))),
                     ),
                     k.ret(k.i32(1)),
                 ),
@@ -422,46 +471,38 @@ def module(e):
             e.let("buf", raw(ed("buf"), "bytes")),
             e.let("sp", raw(e.fld(v("eff"), "sp"), "spline")),
             k.m(v("buf"), "clear", e.tup()),
-            J("jw_text", v("buf"), ts("j_a")),
-            J("jw_num", v("buf"), SM("sm_amount", v("sm"), e.fld(v("eff"), "id"))),
-            J("jw_text", v("buf"), ts("j_n")),
+            e.let("w", J("jw_new", v("buf"))),
+            k.m(v("w"), "object_begin", e.tup()),
+            k.m(v("w"), "key", ts("k_a")),
+            J("jw_num", v("w"), SM("sm_amount", v("sm"), e.fld(v("eff"), "id"))),
+            k.m(v("w"), "key", ts("k_n")),
+            k.m(v("w"), "array_begin", e.tup()),
             k.for_(
                 "i",
                 0,
                 SP("sp_count", v("sp")),
                 "nodes",
-                k.if_(k.gt(v("i"), e.n(0)), J("jw_byte", v("buf"), e.n(ord(",")))),
-                J("jw_byte", v("buf"), e.n(ord("["))),
+                k.m(v("w"), "array_begin", e.tup()),
                 *[
-                    e.seq(
-                        *([J("jw_byte", v("buf"), e.n(ord(",")))] if fi > 0 else []),
-                        (
-                            J("jw_int", v("buf"), node_value(v("sp"), v("i"), what, c))
-                            if what == "geom"
-                            else J("jw_num", v("buf"), node_value(v("sp"), v("i"), what, c))
-                        ),
+                    (
+                        k.m(v("w"), "int", SP("sp_geom_index", node_value(v("sp"), v("i"), what, c)))
+                        if what == "geom"
+                        else J("jw_num", v("w"), node_value(v("sp"), v("i"), what, c))
                     )
-                    for fi, (what, c) in enumerate(NODE_FIXED)
+                    for what, c in NODE_FIXED
                 ],
                 k.for_(
                     "c",
                     0,
                     nch(v("sp")),
                     "interps",
-                    J("jw_byte", v("buf"), e.n(ord(","))),
-                    J("jw_int", v("buf"), chani(v("sp"), v("i"), v("c"))),
+                    k.m(v("w"), "int", SP("sp_interp_index", chani(v("sp"), v("i"), v("c")))),
                 ),
-                k.for_(
-                    "c",
-                    0,
-                    nch(v("sp")),
-                    "values",
-                    J("jw_byte", v("buf"), e.n(ord(","))),
-                    J("jw_num", v("buf"), chan(v("sp"), v("i"), v("c"))),
-                ),
-                J("jw_byte", v("buf"), e.n(ord("]"))),
+                k.for_("c", 0, nch(v("sp")), "values", J("jw_num", v("w"), chan(v("sp"), v("i"), v("c")))),
+                k.m(v("w"), "array_end", e.tup()),
             ),
-            J("jw_text", v("buf"), ts("j_close")),
+            k.m(v("w"), "array_end", e.tup()),
+            k.m(v("w"), "object_end", e.tup()),
             S("st_put", ed("st"), ed("sec"), e.fld(v("eff"), "id"), v("buf")),
         ),
     )
@@ -483,8 +524,8 @@ def module(e):
             U("text", ed("label"), k.str_of(cd("name_ptr"), cd("name_len"))),
             k.if_(k.or_(k.eq(ed("sel_stroke"), e.n(0)), k.lt(ed("sel_node"), e.n(0))), k.ret()),
             e.let("sp", raw(e.fld(k.dcall("ed_eff_of", v("ed"), ed("sel_stroke")), "sp"), "spline")),
-            U("set_selected", sel_widget(S_GEOM), nat(v("sp"), "geom", ed("sel_node"))),
-            U("set_selected", sel_widget(S_INTERP), chani(v("sp"), ed("sel_node"), cd("slot"))),
+            U("set_selected", sel_widget(S_GEOM), SP("sp_geom_index", nat(v("sp"), "geom", ed("sel_node")))),
+            U("set_selected", sel_widget(S_INTERP), SP("sp_interp_index", chani(v("sp"), ed("sel_node"), cd("slot")))),
         ),
     )
     k.dep(
@@ -585,7 +626,15 @@ def module(e):
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
                 e.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
                 e.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
-                e.let("base", J("jr_num", v("text"), J("jr_field", v("text"), e.n(0), ts("k_a")))),
+                e.let("p", J("jp_new", v("text"))),
+                e.let("base", f(0)),
+                *read_object(
+                    k,
+                    e,
+                    J,
+                    v("p"),
+                    [(ts("k_a"), [expect(k, e, v("p"), "number", e.mb.set(v("base"), J("jr_num", v("ev"))))])],
+                ),
                 k.if_(
                     k.or_(
                         k.lt(SM("sm_find", v("sm"), v("id")), e.n(0)),
@@ -619,7 +668,9 @@ def module(e):
         ["ed"],
         ["ed_raw"],
         "t_i32",
-        with_selection(k.set(nat(v("sp"), "geom", ed("sel_node")), U("selected", sel_widget(S_GEOM)))),
+        with_selection(
+            k.set(nat(v("sp"), "geom", ed("sel_node")), SP("sp_geom_of", U("selected", sel_widget(S_GEOM))))
+        ),
     )
     k.dep(
         x,
@@ -629,11 +680,12 @@ def module(e):
         "t_i32",
         with_selection(
             *chd_at(ed("active")),
-            e.let("mode", U("selected", sel_widget(S_INTERP))),
+            e.let("mode", SP("sp_interp_of", U("selected", sel_widget(S_INTERP)))),
             k.set(chani(v("sp"), ed("sel_node"), cd("slot")), v("mode")),
             # a 2D value's second slot goes along
             k.if_(
-                k.eq(cd("kind"), e.n(2)), k.set(chani(v("sp"), ed("sel_node"), k.add(cd("slot"), e.n(1))), v("mode"))
+                k.eq(cd("kind"), kc("point")),
+                k.set(chani(v("sp"), ed("sel_node"), k.add(cd("slot"), e.n(1))), v("mode")),
             ),
         ),
     )
@@ -712,7 +764,7 @@ def module(e):
                         p("sel_stroke", k.i32(0)),
                         p("sel_node", k.i32(-1)),
                         p("active", k.i32(0)),
-                        p("drag", k.i32(DRAG_NONE)),
+                        p("drag", dc("none")),
                         p("moved", k.i32(0)),
                         p("again", k.i32(0)),
                         p("label", k.m(v("label"), "move", e.tup())),
@@ -752,26 +804,24 @@ def module(e):
         return [
             e.let(
                 "hx",
-                k.ifelse(
-                    k.eq(kind, e.n(0)),
-                    k.add(nat(sp, "x", i), k.mul(val0, scale)),
-                    k.ifelse(
-                        k.eq(kind, e.n(1)),
-                        k.add(nat(sp, "x", i), k.mul(M("m_cos", rad), scale)),
-                        k.add(nat(sp, "x", i), k.mul(val0, scale)),
-                    ),
+                e.match_of(
+                    kind,
+                    "_",
+                    None,
+                    p("radius", k.add(nat(sp, "x", i), k.mul(val0, scale))),
+                    p("angle", k.add(nat(sp, "x", i), k.mul(M("m_cos", rad), scale))),
+                    p("point", k.add(nat(sp, "x", i), k.mul(val0, scale))),
                 ),
             ),
             e.let(
                 "hy",
-                k.ifelse(
-                    k.eq(kind, e.n(0)),
-                    nat(sp, "y", i),
-                    k.ifelse(
-                        k.eq(kind, e.n(1)),
-                        k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale)),
-                        k.add(nat(sp, "y", i), k.mul(val1, scale)),
-                    ),
+                e.match_of(
+                    kind,
+                    "_",
+                    None,
+                    p("radius", nat(sp, "y", i)),
+                    p("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
+                    p("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
                 ),
             ),
         ]
@@ -785,7 +835,7 @@ def module(e):
         return k.ne(
             k.ifelse(
                 k.gt(ed("sel_node"), e.n(0)),
-                e.mb.as_(k.eq(nat(sp, "geom", k.sub(ed("sel_node"), e.n(1))), e.n(GEOM_BEZIER)), k.lo("t_i32")),
+                e.mb.as_(k.eq(nat(sp, "geom", k.sub(ed("sel_node"), e.n(1))), bezier()), k.lo("t_i32")),
                 k.i32(0),
             ),
             e.n(0),
@@ -794,7 +844,7 @@ def module(e):
     def bezier_after(sp):
         return k.and_(
             k.lt(ed("sel_node"), k.sub(SP("sp_count", sp), e.n(1))),
-            k.eq(nat(sp, "geom", ed("sel_node")), e.n(GEOM_BEZIER)),
+            k.eq(nat(sp, "geom", ed("sel_node")), bezier()),
         )
 
     def handle(sp, i, which):
@@ -823,25 +873,27 @@ def module(e):
                 k.set(ed("again"), e.n(0)),
                 k.set(ed("down_x"), v("wx")),
                 k.set(ed("down_y"), v("wy")),
-                k.set(ed("drag"), e.n(DRAG_NONE)),
+                k.set(ed("drag"), dc("none")),
                 # the selected node's widgets first
                 k.if_(
                     k.and_(k.gt(ed("sel_stroke"), e.n(0)), k.ge(ed("sel_node"), e.n(0))),
                     e.let("sp", raw(e.fld(k.dcall("ed_eff_of", v("ed"), ed("sel_stroke")), "sp"), "spline")),
                     *chd_at(ed("active")),
                     *widget_end(v("sp"), ed("sel_node")),
-                    k.if_(hit(v("hx"), v("hy")), k.set(ed("drag"), e.n(DRAG_CHANNEL)), k.ret(k.i32(0))),
+                    k.if_(hit(v("hx"), v("hy")), k.set(ed("drag"), dc("channel")), k.ret(k.i32(0))),
                     k.if_(
                         bezier_before(v("sp")),
                         k.if_(
-                            hit(*handle(v("sp"), ed("sel_node"), "i")), k.set(ed("drag"), e.n(DRAG_IN)), k.ret(k.i32(0))
+                            hit(*handle(v("sp"), ed("sel_node"), "i")),
+                            k.set(ed("drag"), dc("handle_in")),
+                            k.ret(k.i32(0)),
                         ),
                     ),
                     k.if_(
                         bezier_after(v("sp")),
                         k.if_(
                             hit(*handle(v("sp"), ed("sel_node"), "o")),
-                            k.set(ed("drag"), e.n(DRAG_OUT)),
+                            k.set(ed("drag"), dc("handle_out")),
                             k.ret(k.i32(0)),
                         ),
                     ),
@@ -878,7 +930,7 @@ def module(e):
                     ),
                     k.set(ed("sel_stroke"), v("bs")),
                     k.set(ed("sel_node"), v("bn")),
-                    k.set(ed("drag"), e.n(DRAG_NODE)),
+                    k.set(ed("drag"), dc("node")),
                     SM("sm_select", v("sm"), v("bs")),
                     k.dcall("ed_show", v("ed")),
                     k.ret(k.i32(0)),
@@ -888,7 +940,7 @@ def module(e):
                 SM("sm_select", v("sm"), k.i32(0)),
                 k.ret(k.i32(0)),
             ),
-            k.if_(k.eq(ed("drag"), e.n(DRAG_NONE)), k.ret(k.i32(0))),
+            k.if_(k.eq(ed("drag"), dc("none")), k.ret(k.i32(0))),
             k.if_(
                 k.gt(
                     M("m_hypot", k.sub(v("wx"), ed("down_x")), k.sub(v("wy"), ed("down_y"))), k.mul(v("tol"), e.n(0.25))
@@ -900,41 +952,59 @@ def module(e):
             e.let("n", ed("sel_node")),
             k.if_(
                 k.ne(ed("moved"), e.n(0)),
-                k.if_(
-                    k.eq(ed("drag"), e.n(DRAG_NODE)),
-                    k.set(nat(v("sp"), "x", v("n")), v("wx")),
-                    k.set(nat(v("sp"), "y", v("n")), v("wy")),
-                ),
-                k.if_(
-                    k.eq(ed("drag"), e.n(DRAG_IN)),
-                    k.set(nat(v("sp"), "hix", v("n")), k.sub(v("wx"), nat(v("sp"), "x", v("n")))),
-                    k.set(nat(v("sp"), "hiy", v("n")), k.sub(v("wy"), nat(v("sp"), "y", v("n")))),
-                ),
-                k.if_(
-                    k.eq(ed("drag"), e.n(DRAG_OUT)),
-                    k.set(nat(v("sp"), "hox", v("n")), k.sub(v("wx"), nat(v("sp"), "x", v("n")))),
-                    k.set(nat(v("sp"), "hoy", v("n")), k.sub(v("wy"), nat(v("sp"), "y", v("n")))),
-                ),
-                k.if_(
-                    k.eq(ed("drag"), e.n(DRAG_CHANNEL)),
-                    *chd_at(ed("active")),
-                    e.let("dx", k.div(k.sub(v("wx"), nat(v("sp"), "x", v("n"))), cd("scale"))),
-                    e.let("dy", k.div(k.sub(v("wy"), nat(v("sp"), "y", v("n"))), cd("scale"))),
-                    k.if_(
-                        k.eq(cd("kind"), e.n(0)),
-                        k.set(chan(v("sp"), v("n"), cd("slot")), M("m_hypot", v("dx"), v("dy"))),
-                    ),
-                    k.if_(
-                        k.eq(cd("kind"), e.n(1)),
-                        k.set(
-                            chan(v("sp"), v("n"), cd("slot")),
-                            k.mul(M("m_atan2", v("dy"), v("dx")), e.n(57.29577951308232)),
+                e.match_of(
+                    ed("drag"),
+                    "_",
+                    None,
+                    p("none", e.seq()),
+                    p(
+                        "node",
+                        e.seq(
+                            k.set(nat(v("sp"), "x", v("n")), v("wx")),
+                            k.set(nat(v("sp"), "y", v("n")), v("wy")),
                         ),
                     ),
-                    k.if_(
-                        k.eq(cd("kind"), e.n(2)),
-                        k.set(chan(v("sp"), v("n"), cd("slot")), v("dx")),
-                        k.set(chan(v("sp"), v("n"), k.add(cd("slot"), e.n(1))), v("dy")),
+                    p(
+                        "handle_in",
+                        e.seq(
+                            k.set(nat(v("sp"), "hix", v("n")), k.sub(v("wx"), nat(v("sp"), "x", v("n")))),
+                            k.set(nat(v("sp"), "hiy", v("n")), k.sub(v("wy"), nat(v("sp"), "y", v("n")))),
+                        ),
+                    ),
+                    p(
+                        "handle_out",
+                        e.seq(
+                            k.set(nat(v("sp"), "hox", v("n")), k.sub(v("wx"), nat(v("sp"), "x", v("n")))),
+                            k.set(nat(v("sp"), "hoy", v("n")), k.sub(v("wy"), nat(v("sp"), "y", v("n")))),
+                        ),
+                    ),
+                    p(
+                        "channel",
+                        e.seq(
+                            *chd_at(ed("active")),
+                            e.let("dx", k.div(k.sub(v("wx"), nat(v("sp"), "x", v("n"))), cd("scale"))),
+                            e.let("dy", k.div(k.sub(v("wy"), nat(v("sp"), "y", v("n"))), cd("scale"))),
+                            e.match_of(
+                                cd("kind"),
+                                "_",
+                                None,
+                                p("radius", k.set(chan(v("sp"), v("n"), cd("slot")), M("m_hypot", v("dx"), v("dy")))),
+                                p(
+                                    "angle",
+                                    k.set(
+                                        chan(v("sp"), v("n"), cd("slot")),
+                                        k.mul(M("m_atan2", v("dy"), v("dx")), e.n(57.29577951308232)),
+                                    ),
+                                ),
+                                p(
+                                    "point",
+                                    e.seq(
+                                        k.set(chan(v("sp"), v("n"), cd("slot")), v("dx")),
+                                        k.set(chan(v("sp"), v("n"), k.add(cd("slot"), e.n(1))), v("dy")),
+                                    ),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
                 SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
@@ -942,11 +1012,11 @@ def module(e):
             ),
             k.if_(k.ne(v("kind"), e.n(2)), k.ret(k.i32(0))),
             e.let("was", ed("drag")),
-            k.set(ed("drag"), e.n(DRAG_NONE)),
+            k.set(ed("drag"), dc("none")),
             k.if_(k.ne(ed("moved"), e.n(0)), k.dcall("ed_write", v("ed"), v("sm"), v("ea")), k.ret(k.i32(1))),
             # a click on the selected node: the next channel
             k.if_(
-                k.and_(k.eq(v("was"), e.n(DRAG_NODE)), k.ne(ed("again"), e.n(0))),
+                k.and_(k.eq(v("was"), dc("node")), k.ne(ed("again"), e.n(0))),
                 k.set(
                     ed("active"), k.rem(k.add(ed("active"), e.n(1)), e.mb.as_(e.fld(ed("chans"), "len"), k.lo("t_i32")))
                 ),
@@ -991,14 +1061,12 @@ def module(e):
                 e.let("nt", M("m_lerp", nat(v("sp"), "t", v("si")), nat(v("sp"), "t", k.add(v("si"), e.n(1))), v("u"))),
                 e.let("ng", nat(v("sp"), "geom", v("si"))),
                 e.let("cvs", k.call("f64s_new", e.tup())),
-                e.let("cis", k.call("ints_new", e.tup())),
                 k.for_(
                     "c",
                     0,
                     nch(v("sp")),
                     "chvals",
                     k.m(v("cvs"), "push", SP("sp_channel", v("sp"), v("si"), v("u"), v("c"))),
-                    k.m(v("cis"), "push", chani(v("sp"), v("si"), v("c"))),
                 ),
                 e.let("ni", k.add(v("si"), e.n(1))),
                 SP("sp_insert", v("sp"), v("ni")),
@@ -1012,7 +1080,7 @@ def module(e):
                     nch(v("sp")),
                     "chset",
                     k.set(chan(v("sp"), v("ni"), v("c")), k.m(v("cvs"), "at", v("c"))),
-                    k.set(chani(v("sp"), v("ni"), v("c")), k.m(v("cis"), "at", v("c"))),
+                    k.set(chani(v("sp"), v("ni"), v("c")), chani(v("sp"), v("si"), v("c"))),
                 ),
                 k.set(nat(v("sp"), "hix", v("ni")), k.mul(v("tx"), k.div(v("seglen"), e.n(-6)))),
                 k.set(nat(v("sp"), "hiy", v("ni")), k.mul(v("ty"), k.div(v("seglen"), e.n(-6)))),
@@ -1071,33 +1139,48 @@ def module(e):
         ["ed_raw", "cv_raw", "chd_raw", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
-            e.let("kind", cd("kind")),
             e.let("scale", cd("scale")),
-            k.if_(
-                k.eq(v("kind"), e.n(0)),
-                C("cv_circle", v("cv"), v("x"), v("y"), k.fmax(k.mul(k.fabs(v("v0")), v("scale")), e.n(0.01)), e.n(0)),
-            ),
-            k.if_(
-                k.eq(v("kind"), e.n(1)),
-                e.let("rad", k.mul(v("v0"), e.n(0.017453292519943295))),
-                C(
-                    "cv_line",
-                    v("cv"),
-                    v("x"),
-                    v("y"),
-                    k.add(v("x"), k.mul(M("m_cos", v("rad")), v("scale"))),
-                    k.add(v("y"), k.mul(M("m_sin", v("rad")), v("scale"))),
+            e.match_of(
+                cd("kind"),
+                "_",
+                None,
+                p(
+                    "radius",
+                    C(
+                        "cv_circle",
+                        v("cv"),
+                        v("x"),
+                        v("y"),
+                        k.fmax(k.mul(k.fabs(v("v0")), v("scale")), e.n(0.01)),
+                        e.n(0),
+                    ),
                 ),
-            ),
-            k.if_(
-                k.eq(v("kind"), e.n(2)),
-                C(
-                    "cv_line",
-                    v("cv"),
-                    v("x"),
-                    v("y"),
-                    k.add(v("x"), k.mul(v("v0"), v("scale"))),
-                    k.add(v("y"), k.mul(v("v1"), v("scale"))),
+                p(
+                    "angle",
+                    e.seq(
+                        e.let("rad", k.mul(v("v0"), e.n(0.017453292519943295))),
+                        C(
+                            "cv_line",
+                            v("cv"),
+                            v("x"),
+                            v("y"),
+                            k.add(v("x"), k.mul(M("m_cos", v("rad")), v("scale"))),
+                            k.add(v("y"), k.mul(M("m_sin", v("rad")), v("scale"))),
+                        ),
+                    ),
+                ),
+                p(
+                    "point",
+                    e.seq(
+                        C(
+                            "cv_line",
+                            v("cv"),
+                            v("x"),
+                            v("y"),
+                            k.add(v("x"), k.mul(v("v0"), v("scale"))),
+                            k.add(v("y"), k.mul(v("v1"), v("scale"))),
+                        ),
+                    ),
                 ),
             ),
         ),

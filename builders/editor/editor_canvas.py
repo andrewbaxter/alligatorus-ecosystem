@@ -8,17 +8,19 @@ they show over the background, the paper and any ink alike. World coordinates ar
 a center (the world point at the middle of the area) and a scale (CSS pixels per millimetre).
 
 A canvas is an owned record (`cv_t`, `cv_raw`: record-wasm.atz) holding its elements, contexts, WebGL program and
-uniform locations, its listeners, toolbar buttons and child (all owned: dropping the canvas releases them) and its
-view. `cv_new(parent, fit, child)` makes one in `parent` (a node) and yields the owned record. The toolbar:
-recentering and toggling the grid are handled by closures the canvas owns (capturing it), fitting by the editor's
+uniform locations, its listeners, toolbar buttons, child and the `ResizeObserver` on its area (all owned: dropping
+the canvas disconnects the observer and releases them) and its view. `cv_new(parent, fit, child)` makes one in
+`parent` (a node) and yields the owned record. The toolbar: recentering and toggling the grid are handled by
+closures the canvas owns (capturing it), fitting by the editor's
 callable `fit` (editor-ui.atz `ev_cb`, owned: the editor knows the extent, and calls `cv_fit`). The canvas listens
 on its top element: panning (the middle or right button) and zooming (the wheel) are its own, the context menu is
 suppressed, and every other pointer event goes to the `child` (an owned `cv_child` interface value, iface-wasm.atz:
 `down(ev)`, `move(ev)`, `up(ev)`, `dblclick(ev)`, each with the raw `Event`; `cv_wx`/`cv_wy` give its world
 position; `cv_capture(cv, ev)` captures the pointer on the area for a drag).
 
-Each frame: `cv_begin(cv)` follows the element's size and the device pixel ratio, clears, draws the grid and the
-origin, and sets the vector canvas to world coordinates. Then layers draw: raster layers with `cv_image(cv, tex, x0,
+The area's size follows its element through the observer (the device pixel ratio is read each frame). Each frame:
+`cv_begin(cv)` sizes the canvases to the area, clears, draws the grid and the origin, and sets the vector canvas to
+world coordinates. Then layers draw: raster layers with `cv_image(cv, tex, x0,
 y0, x1, y1, alpha)` (a texture over a world rectangle, premultiplied RGBA, mipmapped), vector layers with
 `cv_style(cv, alpha, width)` (`width` in CSS pixels whatever the zoom) and `cv_line`, `cv_circle(cv, x, y, r,
 fill)`, `cv_move`/`cv_line_to`/`cv_stroke` (a path). Textures
@@ -31,6 +33,7 @@ the middle, 1 CSS pixel per CSS pixel's worth of millimetres: 96 dpi).
 """
 
 from ..collections import closure_wasm, iface_wasm, record_wasm
+from ..memory import destructor
 from ..eco_mb import p
 from . import editor_ui
 from ..target_mb import fn_of
@@ -59,6 +62,7 @@ FIELDS = [
     ("cbs", "ev_cbs_t"),
     ("child", "cv_child_t"),
     ("fit", "ev_cb_t"),
+    ("resize", "resize_opt_t"),
     ("grid_on", "t_i32"),
     ("panning", "t_i32"),
     ("pw", "t_i32"),
@@ -88,6 +92,9 @@ HOOKS = [
     ("h_pointer_id", "get", "PointerEvent", "pointerId"),
     ("h_delta_y", "get", "WheelEvent", "deltaY"),
     ("h_delta_mode", "get", "WheelEvent", "deltaMode"),
+    ("h_ro_new", "ctor", "ResizeObserver", ""),
+    ("h_ro_observe", "op", "ResizeObserver", "observe"),
+    ("h_ro_cb", "callback", "ResizeObserverCallback", ""),
     ("x_set_transform", "op", "CanvasRenderingContext2D", "setTransform#0"),
     ("x_reset", "op", "CanvasRenderingContext2D", "resetTransform"),
     ("x_clear", "op", "CanvasRenderingContext2D", "clearRect"),
@@ -182,6 +189,8 @@ HANDLES = [
     ("mouse", "MouseEvent"),
     ("pointer", "PointerEvent"),
     ("wheel", "WheelEvent"),
+    ("ro", "ResizeObserver"),
+    ("ro_fn", "ResizeObserverCallback"),
     ("any", ""),
 ]
 UI_TYPES = [
@@ -206,6 +215,7 @@ LEVEL1 = (
     + UI_TYPES
     + [name + "_" + f for name, _ in VEC_TYPES for f in ["t", "own", "raw", "new"]]
     + ["cv_child_" + f for f in ["t", "own", "raw"]]
+    + ["ro_args_t"]
     + [pre + "_" + f for pre, _ in HANDLES for f in ["t", "own", "raw"]]
     + ["k_" + c for c in CONSTS]
 )
@@ -271,6 +281,8 @@ def module(e):
         x0.append(e.let("h_" + pre, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
         for f in ["raw", "t", "own"]:
             x0.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
+    # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
+    x0.append(e.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
     for c in CONSTS:
         x0.append(
             e.let(
@@ -282,12 +294,85 @@ def module(e):
         )
     x0.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL1])))
 
-    # Level two: the record, the hooks and the dependencies.
+    # Level two: the resize callback's callable (closure-wasm.atz) over the argument tuple.
+    x1 = []
+    k.bind(x1)
+    x1.append(e.let("k0", e.lower(e.mb.seq(x0))))
+    for n in LEVEL1:
+        x1.append(e.let(n, e.fld(e.v("k0"), n)))
+    x1.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
+    x1.append(
+        e.let(
+            "ro_cb_r",
+            e.call(e.fld(e.v("closure"), "callable"), e.rec(p("arg", e.v("ro_args_t")), p("ret", e.v("t_void")))),
+        )
+    )
+    for f in ["t", "own", "raw"]:
+        x1.append(e.let("ro_cb_" + f, e.fld(e.v("ro_cb_r"), f if f != "t" else "type")))
+    LEVEL2 = LEVEL1 + ["ro_cb_" + f for f in ["t", "own", "raw"]]
+    x1.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL2])))
+
+    # Level three: the resize observer's record (the observer, its callback's function and closure) and its owned
+    # type, whose destroy disconnects the observer before releasing them.
+    x2 = []
+    k.bind(x2)
+    x2.append(e.let("k1", e.lower(e.mb.seq(x1))))
+    for n in LEVEL2:
+        x2.append(e.let(n, e.fld(e.v("k1"), n)))
+    x2.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
+    x2.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    x2.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x2.append(
+        e.let(
+            "h_ro_disconnect",
+            e.call(
+                e.fld(e.v("webidl"), "op"), e.rec(p("iface", e.s("ResizeObserver")), p("member", e.s("disconnect")))
+            ),
+        )
+    )
+    x2.append(
+        e.let(
+            "rorec_r",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.rec(p("ro", e.v("ro_t")), p("fn", e.v("ro_fn_t")), p("cb", e.v("ro_cb_t"))))),
+            ),
+        )
+    )
+    for f in ["raw", "own", "new"]:
+        x2.append(e.let("rorec_" + f, e.fld(e.v("rorec_r"), f)))
+    k.dep(
+        x2,
+        "ro_stop",
+        ["r"],
+        ["rorec_raw"],
+        "t_void",
+        e.seq(
+            e.call(e.lower(e.v("h_ro_disconnect")), e.fld(e.v("r"), "ro")),
+            e.seq(e.let("owned", e.mb.as_(e.v("r"), k.lo("rorec_own")))),
+        ),
+    )
+    x2.append(
+        e.let(
+            "resize_r",
+            e.call(e.fld(e.v("destructor"), "type"), e.rec(p("under", e.v("rorec_raw")), p("destroy", e.v("ro_stop")))),
+        )
+    )
+    x2.append(e.let("resize_t", e.fld(e.v("resize_r"), "type")))
+    x2.append(e.let("resize_own", e.fld(e.v("resize_r"), "own")))
+    LEVEL3 = LEVEL2 + ["rorec_raw", "rorec_own", "rorec_new", "resize_t", "resize_own"]
+    x2.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL3])))
+
+    # Level four: the record, the hooks and the dependencies.
     x = []
     k.bind(x)
-    x.append(e.let("k0", e.lower(e.mb.seq(x0))))
-    for n in LEVEL1:
-        x.append(e.let(n, e.fld(e.v("k0"), n)))
+    x.append(e.let("k2", e.lower(e.mb.seq(x2))))
+    for n in LEVEL3:
+        x.append(e.let(n, e.fld(e.v("k2"), n)))
+    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
+    x.append(e.let("resize_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("resize_t"))))
+    for f in ["t", "some", "none"]:
+        x.append(e.let("resize_opt_" + f, e.fld(e.v("resize_opt_r"), "type" if f == "t" else f)))
     x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     x.append(e.let("math", e.import_local("math", math_wasm.FILE)))
     x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))
@@ -532,7 +617,8 @@ def module(e):
             k.call("x_alpha", x2("x_grid"), k.f64(1)),
         ),
     )
-    # The area's CSS size and the device pixel ratio, as they are now.
+    # The area's CSS size and the device pixel ratio, as they are now (the observer's callback, and a fit before the
+    # first observation).
     k.dep(
         x,
         "cv_measure",
@@ -553,7 +639,8 @@ def module(e):
         ["cv_raw"],
         "t_void",
         e.seq(
-            k.dcall("cv_measure", v("cv")),
+            e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
+            k.set(c("dpr"), k.call("h_dpr", v("win"))),
             e.let("pw", k.trunc(k.ceil(k.mul(c("w"), c("dpr"))))),
             e.let("ph", k.trunc(k.ceil(k.mul(c("h"), c("dpr"))))),
             k.if_(
@@ -849,6 +936,24 @@ def module(e):
             )
         )
 
+    # The observer's callback: the area's size followed (its arguments, two handles, are released unused).
+    x.append(
+        e.let(
+            "resize_make",
+            e.fld(
+                e.call(
+                    e.fld(e.v("closure"), "new"),
+                    e.rec(
+                        p("callable", e.v("ro_cb_t")),
+                        p("capture", e.rec(p("cv", e.v("cv_raw")))),
+                        p("body", e.stage(k.dcall("cv_measure", cap))),
+                    ),
+                ),
+                "make",
+            ),
+        )
+    )
+
     def own_closure(name):
         """A closure capturing the canvas (its record, borrowed through its binding `cv`), pushed on its closures."""
         return k.m(c("cbs"), "push", e.call(fn_of(e, k.lo(name)), e.rec(p("cv", raw("cv", v("cv"))))))
@@ -899,6 +1004,7 @@ def module(e):
                         p("cbs", k.call("ev_cbs_new", e.tup())),
                         p("child", k.m(v("child"), "move", e.tup())),
                         p("fit", k.m(v("fit"), "move", e.tup())),
+                        p("resize", k.call("resize_opt_none", e.tup())),
                         p("grid_on", k.i32(1)),
                         p("panning", k.i32(0)),
                         p("pw", k.i32(0)),
@@ -924,6 +1030,26 @@ def module(e):
                     k.m(c("listeners"), "push", U("listen", c("c_over"), ts("e_" + ev), last_cb())),
                 ]
             ],
+            # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
+            e.let("rcb", e.call(fn_of(e, k.lo("resize_make")), e.rec(p("cv", raw("cv", v("cv")))))),
+            e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
+            e.let("ro", k.call("h_ro_new", v("rfn"))),
+            k.call("h_ro_observe", v("ro"), raw("el", c("el")), e.n(0), e.n(0)),
+            e.let(
+                "rrec",
+                k.call(
+                    "rorec_new",
+                    e.rec(
+                        p("ro", k.m(v("ro"), "move", e.tup())),
+                        p("fn", k.m(v("rfn"), "move", e.tup())),
+                        p("cb", k.m(v("rcb"), "move", e.tup())),
+                    ),
+                ),
+            ),
+            k.set(
+                c("resize"),
+                k.call("resize_opt_some", e.mb.as_(k.m(v("rrec"), "forget", e.tup()), k.lo("resize_own"))),
+            ),
             own_closure("recenter_make"),
             k.m(c("buttons"), "push", U("button", raw("node", v("bar")), ts("t_recenter"), last_cb())),
             k.m(c("buttons"), "push", U("button", raw("node", v("bar")), ts("t_fit"), c("fit"))),

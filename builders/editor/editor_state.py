@@ -8,7 +8,8 @@ the one truth, and a component rebuilds what it shows from the entries that chan
 
 The store is an owned record (`st_t`, `st_raw`): `st_new()` makes one (owned) (it owns its sections,
 entries, changes, texts; dropping it frees everything). A section holds its entries in a map from id to text
-(map-wasm.atz, which owns the texts) and their ids in a sorted vec (`order`), the iteration order.
+(map-wasm.atz, which owns the texts), their ids in a sorted vec (`order`), the iteration order, the changed ids
+(sorted) and an index from id to its change since the last commit (`pending`).
 `st_section(st, key)` registers a section (a constant `str` key) and is its index. `st_put(st, sec, id, text)` sets
 entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
 `st_get(st, sec, id)` is `some` of the entry's text (a `str` view into the store, valid until the entry changes) or
@@ -24,7 +25,7 @@ undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces ev
 registered are kept as they are.
 
 Every entry that a put, delete, level or load touches is listed as changed in its section until the component
-takes the list: `st_changed_count(st, sec)`, `st_changed_at(st, sec, i)` (an id; the entry may be gone),
+takes the list: `st_changed_count(st, sec)`, `st_changed_at(st, sec, i)` (an id, ascending; the entry may be gone),
 `st_changed_clear(st, sec)`. An entry's text is never empty (a JSON value has a byte), so an empty `bytes` stands
 for an absent `before`/`after` in a change."""
 
@@ -32,6 +33,7 @@ from ..collections import record_wasm
 from ..eco_mb import p
 from ..target_mb import fn_of
 from . import editor_json, editor_types
+from .editor_json import next_event
 from ..wasm.kit import Kit, library, stack
 
 FILE = "editor-state.atz"
@@ -119,6 +121,7 @@ def module(e):
         names += _map(e, x, "entries", "t_i32", "bytes_t")
         names += _vec(e, x, "changes", "change_t")
         names += _vec(e, x, "extras", "extra_t")
+        names += _map(e, x, "pending", "t_i32", "t_i32")
         return names
 
     def level3(x):
@@ -132,6 +135,7 @@ def module(e):
                 ("entries", "entries_t"),
                 ("order", "ints_t"),
                 ("changed", "ints_t"),
+                ("pending", "pending_t"),
             ],
         )
 
@@ -190,7 +194,7 @@ def module(e):
 
     def bytes_copy(name, src):
         """Statements binding `name` to a new owned buffer holding the bytes of the `str` `src`."""
-        return [e.let(name, new_bytes()), J("jw_text", v(name), src)]
+        return [e.let(name, new_bytes()), k.m(v(name), "extend", src)]
 
     def trap():
         return e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
@@ -243,6 +247,7 @@ def module(e):
             e.let("entries", k.call("entries_new", e.tup())),
             e.let("order", k.call("ints_new", e.tup())),
             e.let("changed", k.call("ints_new", e.tup())),
+            e.let("pending", k.call("pending_new", e.tup())),
             # the section keeps its own copy of the key: the caller's text may not outlive the store
             e.let("keyb", k.call("bytes_new", e.tup())),
             k.m(v("keyb"), "extend", v("key")),
@@ -256,6 +261,7 @@ def module(e):
                         p("entries", k.m(v("entries"), "move", e.tup())),
                         p("order", k.m(v("order"), "move", e.tup())),
                         p("changed", k.m(v("changed"), "move", e.tup())),
+                        p("pending", k.m(v("pending"), "move", e.tup())),
                     ),
                 ),
             ),
@@ -283,8 +289,8 @@ def module(e):
         "t_void",
         e.seq(
             e.let("ch", raw(e.fld(sec(v("sec")), "changed"), "ints")),
-            k.for_("i", 0, e.fld(v("ch"), "len"), "seen", k.if_(k.eq(k.m(v("ch"), "at", v("i")), v("id")), k.ret())),
-            k.m(v("ch"), "push", v("id")),
+            e.let("i", T("ints_find", v("ch"), v("id"))),
+            k.if_(k.lt(v("i"), e.n(0)), k.m(v("ch"), "insert", e.tup(k.sub(k.neg(v("i")), e.n(1)), v("id")))),
         ),
     )
     # Sets entry `id` to `text` (a buffer the store takes), or removes it when `has` is 0; marks it changed.
@@ -337,6 +343,17 @@ def module(e):
             ),
         ),
     )
+    k.dep(
+        x,
+        "st_changes_clear",
+        ["st"],
+        ["st_raw"],
+        "t_void",
+        e.seq(
+            k.for_("s", 0, secs_count(), "secs", k.m(e.fld(sec(v("s")), "pending"), "clear", e.tup())),
+            k.m(st("changes"), "clear", e.tup()),
+        ),
+    )
     # Records a change of entry `id` (its text before the first change since the last commit, and after), then sets
     # it (`has` 0: removes it; `text` is taken).
     k.dep(
@@ -347,18 +364,14 @@ def module(e):
         "t_void",
         e.seq(
             e.let("chs", raw(st("changes"), "changes")),
+            e.let("pending", raw(e.fld(sec(v("sec")), "pending"), "pending")),
             e.let("found", k.i32(-1)),
-            k.for_(
-                "i",
-                0,
-                e.fld(v("chs"), "len"),
-                "look",
-                e.let("c", raw(k.m(v("chs"), "at", v("i")), "change")),
-                k.if_(
-                    k.and_(k.eq(e.fld(v("c"), "sec"), v("sec")), k.eq(e.fld(v("c"), "id"), v("id"))),
-                    e.mb.set(v("found"), v("i")),
-                    k.brk("look"),
-                ),
+            e.match_of(
+                k.m(v("pending"), "get", v("id")),
+                "pl",
+                None,
+                p("some", e.mb.set(v("found"), e.mb.field(v("pl"), e.n(0)))),
+                p("none", e.seq()),
             ),
             k.if_(
                 k.lt(v("found"), e.n(0)),
@@ -378,18 +391,19 @@ def module(e):
                     ),
                 ),
                 e.mb.set(v("found"), k.sub(e.fld(v("chs"), "len"), e.n(1))),
+                k.m(v("pending"), "put", e.tup(v("id"), v("found"))),
                 e.let("c2", raw(k.m(v("chs"), "at", v("found")), "change")),
                 e.match_of(
                     k.dcall("st_get", v("st"), v("sec"), v("id")),
                     "old",
                     None,
-                    p("some", J("jw_text", e.fld(v("c2"), "before"), v("old"))),
+                    p("some", k.m(e.fld(v("c2"), "before"), "extend", v("old"))),
                     p("none", e.seq()),
                 ),
             ),
             e.let("c3", raw(k.m(v("chs"), "at", v("found")), "change")),
             k.m(e.fld(v("c3"), "after"), "clear", e.tup()),
-            k.if_(k.ne(v("has"), e.n(0)), J("jw_text", e.fld(v("c3"), "after"), k.bytes_str(v("text")))),
+            k.if_(k.ne(v("has"), e.n(0)), k.m(e.fld(v("c3"), "after"), "extend", k.bytes_str(v("text")))),
             k.dcall("st_set_raw", v("st"), v("sec"), v("id"), v("has"), k.m(v("text"), "move", e.tup())),
         ),
     )
@@ -451,8 +465,8 @@ def module(e):
         ),
     )
 
-    def put_byte(dst, ch):
-        return J("jw_byte", dst, e.n(ord(ch)))
+    def W(piece, *args):
+        return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
 
     k.dep(
         x,
@@ -463,19 +477,16 @@ def module(e):
         e.seq(
             e.let("d", raw(st("doc"), "bytes")),
             k.m(v("d"), "clear", e.tup()),
-            put_byte(v("d"), "{"),
-            e.let("first", k.i32(1)),
+            e.let("w", J("jw_new", v("d"))),
+            W("object_begin"),
             k.for_(
                 "s",
                 0,
                 secs_count(),
                 "secs",
                 e.let("sa", raw(sec(v("s")), "section")),
-                k.if_(k.eq(v("first"), e.n(0)), put_byte(v("d"), ",")),
-                e.mb.set(v("first"), e.n(0)),
-                J("jw_str", v("d"), key_of(v("sa"))),
-                put_byte(v("d"), ":"),
-                put_byte(v("d"), "{"),
+                W("key", key_of(v("sa"))),
+                W("object_begin"),
                 e.let("ents", raw(e.fld(v("sa"), "entries"), "entries")),
                 e.let("order", raw(e.fld(v("sa"), "order"), "ints")),
                 k.for_(
@@ -484,14 +495,10 @@ def module(e):
                     e.fld(v("order"), "len"),
                     "ents",
                     e.let("id", k.m(v("order"), "at", v("i"))),
-                    k.if_(k.gt(v("i"), e.n(0)), put_byte(v("d"), ",")),
-                    put_byte(v("d"), '"'),
-                    J("jw_int", v("d"), v("id")),
-                    put_byte(v("d"), '"'),
-                    put_byte(v("d"), ":"),
-                    with_text(v("ents"), v("id"), lambda s_: J("jw_text", v("d"), s_)),
+                    J("jw_key_int", v("w"), v("id")),
+                    with_text(v("ents"), v("id"), lambda s_: J("jw_text", v("w"), s_)),
                 ),
-                put_byte(v("d"), "}"),
+                W("object_end"),
             ),
             k.for_(
                 "j",
@@ -499,13 +506,10 @@ def module(e):
                 e.fld(st("extra"), "len"),
                 "extra",
                 e.let("ex", raw(k.m(st("extra"), "at", v("j")), "extra")),
-                k.if_(k.eq(v("first"), e.n(0)), put_byte(v("d"), ",")),
-                e.mb.set(v("first"), e.n(0)),
-                J("jw_text", v("d"), k.bytes_str(e.fld(v("ex"), "key"))),
-                put_byte(v("d"), ":"),
-                J("jw_text", v("d"), k.bytes_str(e.fld(v("ex"), "value"))),
+                W("key", k.bytes_str(e.fld(v("ex"), "key"))),
+                J("jw_text", v("w"), k.bytes_str(e.fld(v("ex"), "value"))),
             ),
-            put_byte(v("d"), "}"),
+            W("object_end"),
         ),
     )
     k.dep(
@@ -519,7 +523,8 @@ def module(e):
             k.if_(k.eq(e.fld(v("chs"), "len"), e.n(0)), k.ret(k.i32(0))),
             e.let("lv", raw(st("level"), "bytes")),
             k.m(v("lv"), "clear", e.tup()),
-            put_byte(v("lv"), "["),
+            e.let("w", J("jw_new", v("lv"))),
+            W("array_begin"),
             k.for_(
                 "i",
                 0,
@@ -527,36 +532,31 @@ def module(e):
                 "chs",
                 e.let("c", raw(k.m(v("chs"), "at", v("i")), "change")),
                 e.let("sa", raw(sec(e.fld(v("c"), "sec")), "section")),
-                k.if_(k.gt(v("i"), e.n(0)), put_byte(v("lv"), ",")),
-                put_byte(v("lv"), "["),
-                J("jw_str", v("lv"), key_of(v("sa"))),
-                put_byte(v("lv"), ","),
-                J("jw_int", v("lv"), e.fld(v("c"), "id")),
+                W("array_begin"),
+                W("string", key_of(v("sa"))),
+                W("int", e.fld(v("c"), "id")),
                 *[
-                    e.seq(
-                        put_byte(v("lv"), ","),
-                        k.ifelse(
-                            k.eq(e.fld(e.fld(v("c"), side), "len"), e.n(0)),
-                            J("jw_text", v("lv"), k.sconst("st_null", "null")),
-                            J("jw_text", v("lv"), k.bytes_str(e.fld(v("c"), side))),
-                        ),
+                    k.ifelse(
+                        k.eq(e.fld(e.fld(v("c"), side), "len"), e.n(0)),
+                        W("null"),
+                        J("jw_text", v("w"), k.bytes_str(e.fld(v("c"), side))),
                     )
                     for side in ["before", "after"]
                 ],
-                put_byte(v("lv"), "]"),
+                W("array_end"),
             ),
-            put_byte(v("lv"), "]"),
-            k.m(v("chs"), "clear", e.tup()),
+            W("array_end"),
+            k.dcall("st_changes_clear", v("st")),
             k.dcall("st_serialize", v("st")),
             e.ret(k.i32(1)),
         ),
     )
-    # The index of the registered section whose key is the string at `q` of `text`, or -1.
+    # The index of the registered section whose key is `key`, or -1.
     k.dep(
         x,
         "st_section_of",
-        ["st", "text", "q"],
-        ["st_raw", "str_t", "t_i32"],
+        ["st", "key"],
+        ["st_raw", "str_t"],
         "t_i32",
         e.seq(
             k.for_(
@@ -564,15 +564,18 @@ def module(e):
                 0,
                 secs_count(),
                 "secs",
-                k.if_(k.ne(J("jr_key_is", v("text"), v("q"), key_of(sec(v("s")))), e.n(0)), k.ret(v("s"))),
+                k.if_(k.ne(T("str_eq", v("key"), key_of(sec(v("s")))), e.n(0)), k.ret(v("s"))),
             ),
             e.ret(k.i32(-1)),
         ),
     )
 
-    def value_bytes(name, text, q):
-        """Statements binding `name` to a new owned buffer of the JSON value at `q` of `text`."""
-        return bytes_copy(name, J("jr_text", text, q))
+    def ev():
+        return next_event(k, e, v("p"))
+
+    def expect(kind, *then):
+        """The parser's next event must be `kind` (anything else: a malformed text, a trap); `then` follows."""
+        return e.match_of(ev(), "ev", trap(), p(kind, e.seq(*then)))
 
     k.dep(
         x,
@@ -581,31 +584,48 @@ def module(e):
         ["st_raw", "str_t", "t_i32"],
         "t_void",
         e.seq(
-            e.let("c", J("jr_first", v("text"), e.n(0))),
+            e.let("p", J("jp_new", v("text"))),
+            expect("array_begin"),
             k.loop(
                 "chs",
-                k.if_(k.lt(v("c"), e.n(0)), k.brk("chs")),
-                e.let("f0", J("jr_first", v("text"), v("c"))),
-                e.let("sec", k.dcall("st_section_of", v("st"), v("text"), v("f0"))),
-                e.let("f1", J("jr_next", v("text"), v("f0"))),
-                e.let("id", J("jr_int", v("text"), v("f1"))),
-                e.let("f2", J("jr_next", v("text"), v("f1"))),
-                e.let("f3", J("jr_next", v("text"), v("f2"))),
-                e.let("side", k.ifelse(k.eq(v("redo"), e.n(0)), v("f2"), v("f3"))),
-                k.if_(
-                    k.ge(v("sec"), e.n(0)),
-                    e.let("isnull", J("jr_null", v("text"), v("side"))),
-                    *value_bytes("val", v("text"), v("side")),
-                    k.dcall(
-                        "st_set_raw",
-                        v("st"),
-                        v("sec"),
-                        v("id"),
-                        k.ifelse(k.ne(v("isnull"), e.n(0)), k.i32(0), k.i32(1)),
-                        k.m(v("val"), "move", e.tup()),
+                e.match_of(
+                    ev(),
+                    "ev",
+                    trap(),
+                    p("array_end", k.brk("chs")),
+                    p(
+                        "array_begin",
+                        e.seq(
+                            e.let("sec", k.i32(-1)),
+                            expect("string", e.mb.set(v("sec"), k.dcall("st_section_of", v("st"), v("ev")))),
+                            e.let("id", k.i32(0)),
+                            expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
+                            # before, then after: the side the direction wants is kept
+                            e.let("val", new_bytes()),
+                            e.let("has", k.i32(0)),
+                            k.ifelse(
+                                k.eq(v("redo"), e.n(0)),
+                                e.seq(
+                                    e.mb.set(v("has"), J("jp_value_or_null", v("p"), v("val"))),
+                                    J("jp_skip", v("p")),
+                                ),
+                                e.seq(
+                                    J("jp_skip", v("p")),
+                                    e.mb.set(v("has"), J("jp_value_or_null", v("p"), v("val"))),
+                                ),
+                            ),
+                            expect("array_end"),
+                            # a change of a section nobody registered is not applied
+                            k.ifelse(
+                                k.ge(v("sec"), e.n(0)),
+                                k.dcall(
+                                    "st_set_raw", v("st"), v("sec"), v("id"), v("has"), k.m(v("val"), "move", e.tup())
+                                ),
+                                e.seq(e.let("unused", k.m(v("val"), "move", e.tup()))),
+                            ),
+                        ),
                     ),
                 ),
-                e.mb.set(v("c"), J("jr_next", v("text"), v("c"))),
             ),
             k.dcall("st_serialize", v("st")),
         ),
@@ -638,51 +658,73 @@ def module(e):
                 ),
             ),
             k.m(st("extra"), "clear", e.tup()),
-            k.m(st("changes"), "clear", e.tup()),
-            e.let("q", J("jr_ws", v("text"), e.n(0))),
-            k.if_(k.ge(v("q"), e.fld(v("text"), "len")), k.dcall("st_serialize", v("st")), k.ret()),
-            e.let("sk", J("jr_first", v("text"), v("q"))),
+            k.dcall("st_changes_clear", v("st")),
+            # an empty text is the empty document
+            k.if_(k.eq(e.fld(v("text"), "len"), e.n(0)), k.dcall("st_serialize", v("st")), k.ret()),
+            e.let("p", J("jp_new", v("text"))),
+            expect("object_begin"),
             k.loop(
                 "secs",
-                k.if_(k.lt(v("sk"), e.n(0)), k.brk("secs")),
-                e.let("sec", k.dcall("st_section_of", v("st"), v("text"), v("sk"))),
-                e.let("sv", J("jr_value", v("text"), v("sk"))),
-                k.ifelse(
-                    k.lt(v("sec"), e.n(0)),
-                    e.seq(
-                        *value_bytes("ka", v("text"), v("sk")),
-                        *value_bytes("va", v("text"), v("sv")),
-                        k.m(
-                            st("extra"),
-                            "push",
-                            k.call(
-                                "extra_make",
-                                e.rec(
-                                    p("key", k.m(v("ka"), "move", e.tup())),
-                                    p("value", k.m(v("va"), "move", e.tup())),
+                e.match_of(
+                    ev(),
+                    "ev",
+                    trap(),
+                    p("object_end", k.brk("secs")),
+                    p(
+                        "key",
+                        e.seq(
+                            e.let("sec", k.dcall("st_section_of", v("st"), v("ev"))),
+                            k.ifelse(
+                                k.lt(v("sec"), e.n(0)),
+                                # a section nobody registered: kept as it is
+                                e.seq(
+                                    *bytes_copy("ka", v("ev")),
+                                    e.let("va", new_bytes()),
+                                    J("jp_value", v("p"), v("va")),
+                                    k.m(
+                                        st("extra"),
+                                        "push",
+                                        k.call(
+                                            "extra_make",
+                                            e.rec(
+                                                p("key", k.m(v("ka"), "move", e.tup())),
+                                                p("value", k.m(v("va"), "move", e.tup())),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                e.seq(
+                                    expect("object_begin"),
+                                    k.loop(
+                                        "ents",
+                                        e.match_of(
+                                            ev(),
+                                            "ev",
+                                            trap(),
+                                            p("object_end", k.brk("ents")),
+                                            p(
+                                                "key",
+                                                e.seq(
+                                                    e.let("id", J("jr_int", v("ev"))),
+                                                    e.let("ev_text", new_bytes()),
+                                                    J("jp_value", v("p"), v("ev_text")),
+                                                    k.dcall(
+                                                        "st_set_raw",
+                                                        v("st"),
+                                                        v("sec"),
+                                                        v("id"),
+                                                        k.i32(1),
+                                                        k.m(v("ev_text"), "move", e.tup()),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
-                    e.seq(
-                        e.let("ek", J("jr_first", v("text"), v("sv"))),
-                        k.loop(
-                            "ents",
-                            k.if_(k.lt(v("ek"), e.n(0)), k.brk("ents")),
-                            *value_bytes("ev", v("text"), J("jr_value", v("text"), v("ek"))),
-                            k.dcall(
-                                "st_set_raw",
-                                v("st"),
-                                v("sec"),
-                                J("jr_int", v("text"), v("ek")),
-                                k.i32(1),
-                                k.m(v("ev"), "move", e.tup()),
-                            ),
-                            e.mb.set(v("ek"), J("jr_next", v("text"), v("ek"))),
-                        ),
-                    ),
                 ),
-                e.mb.set(v("sk"), J("jr_next", v("text"), v("sk"))),
             ),
             k.dcall("st_serialize", v("st")),
         ),

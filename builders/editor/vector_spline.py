@@ -8,9 +8,10 @@ channels, owned) of its channel count `nch` and its `nodes`, a vec of node recor
 enum-wasm.atz: `geom_t`, constants `geom.line`...); and per channel the channel's value (`c`, an `f64s` of `nch`)
 and the interpolation of the channel over the segment to the next node (`ci`, a vec of the enumeration `interp`,
 `interp_t`; `channel_at`, `interp_at` in the builders). `sp_geom_of(i)`/`sp_geom_index(g)` and
-`sp_interp_of(i)`/`sp_interp_index(m)` convert between the enumerations and their indices (a document's). `sp_count(sp)` is the node count; `sp_push(sp)`,
-`sp_insert(sp, i)` add a zeroed node (at the end, at `i`), `sp_remove(sp, i)` takes one out, `sp_clear(sp)` all, and
-`sp_copy(dst, src)` makes `dst` a copy of `src` (its channel count too).
+`sp_interp_of(i)`/`sp_interp_index(m)` convert between the enumerations and their indices (a document's).
+`sp_count(sp)` is the node count; `sp_push(sp)`, `sp_insert(sp, i)` add a zeroed node (at the end, at `i`),
+`sp_remove(sp, i)` takes one out, `sp_clear(sp)` all, and `sp_copy(dst, src)` makes `dst` a copy of `src` (its
+channel count too).
 
 
 Geometry, chosen per segment: `line`; `catmull`, centripetal Catmull-Rom (through the nodes, from the neighbors);
@@ -946,68 +947,72 @@ def module(e):
                     p(
                         "line",
                         e.seq(
-                        *set_ctrl(
-                            v("segs"),
-                            v("i"),
-                            [
-                                v("bx"),
-                                k.add(v("bx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
-                                k.sub(v("cx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
-                                v("cx"),
-                            ],
-                            [
-                                v("by"),
-                                k.add(v("by"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
-                                k.sub(v("cy"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
-                                v("cy"),
-                            ],
-                        ),
+                            *set_ctrl(
+                                v("segs"),
+                                v("i"),
+                                [
+                                    v("bx"),
+                                    k.add(v("bx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
+                                    k.sub(v("cx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
+                                    v("cx"),
+                                ],
+                                [
+                                    v("by"),
+                                    k.add(v("by"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
+                                    k.sub(v("cy"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
+                                    v("cy"),
+                                ],
+                            ),
                         ),
                     ),
-                    p("catmull", k.dcall("sp_catmull", *[v(n + q) for n in "abcd" for q in "xy"], v("segs"), v("i")),),
+                    p(
+                        "catmull",
+                        k.dcall("sp_catmull", *[v(n + q) for n in "abcd" for q in "xy"], v("segs"), v("i")),
+                    ),
                     p(
                         "bezier",
                         e.seq(
-                        *set_ctrl(
-                            v("segs"),
-                            v("i"),
-                            [
-                                v("bx"),
-                                k.add(v("bx"), nat(v("sp"), "hox", v("b"))),
-                                k.add(v("cx"), nat(v("sp"), "hix", v("c"))),
-                                v("cx"),
-                            ],
-                            [
-                                v("by"),
-                                k.add(v("by"), nat(v("sp"), "hoy", v("b"))),
-                                k.add(v("cy"), nat(v("sp"), "hiy", v("c"))),
-                                v("cy"),
-                            ],
-                        ),
+                            *set_ctrl(
+                                v("segs"),
+                                v("i"),
+                                [
+                                    v("bx"),
+                                    k.add(v("bx"), nat(v("sp"), "hox", v("b"))),
+                                    k.add(v("cx"), nat(v("sp"), "hix", v("c"))),
+                                    v("cx"),
+                                ],
+                                [
+                                    v("by"),
+                                    k.add(v("by"), nat(v("sp"), "hoy", v("b"))),
+                                    k.add(v("cy"), nat(v("sp"), "hiy", v("c"))),
+                                    v("cy"),
+                                ],
+                            ),
                         ),
                     ),
                     p(
                         "bspline",
                         e.seq(
-                        *set_ctrl(
-                            v("segs"),
-                            v("i"),
-                            *[
-                                [
-                                    k.div(k.add(k.add(v("a" + q), k.mul(e.n(4), v("b" + q))), v("c" + q)), e.n(6)),
-                                    k.div(k.add(k.mul(e.n(2), v("b" + q)), v("c" + q)), e.n(3)),
-                                    k.div(k.add(v("b" + q), k.mul(e.n(2), v("c" + q))), e.n(3)),
-                                    k.div(k.add(k.add(v("b" + q), k.mul(e.n(4), v("c" + q))), v("d" + q)), e.n(6)),
-                                ]
-                                for q in "xy"
-                            ],
-                        ),
+                            *set_ctrl(
+                                v("segs"),
+                                v("i"),
+                                *[
+                                    [
+                                        k.div(k.add(k.add(v("a" + q), k.mul(e.n(4), v("b" + q))), v("c" + q)), e.n(6)),
+                                        k.div(k.add(k.mul(e.n(2), v("b" + q)), v("c" + q)), e.n(3)),
+                                        k.div(k.add(v("b" + q), k.mul(e.n(2), v("c" + q))), e.n(3)),
+                                        k.div(k.add(k.add(v("b" + q), k.mul(e.n(4), v("c" + q))), v("d" + q)), e.n(6)),
+                                    ]
+                                    for q in "xy"
+                                ],
+                            ),
                         ),
                     ),
                     # natural and Hobby segments are solved as runs, below
                     p("natural", e.seq()),
                     p("hobby", e.seq()),
                 ),
+            ),
             # runs of natural segments, then of Hobby segments: each solved as a whole
             *[
                 e.seq(
@@ -1019,9 +1024,7 @@ def module(e):
                         "runs",
                         e.let(
                             "in_run",
-                            k.and_(
-                                k.lt(v("i"), v("ns")), k.eq(nat(v("sp"), "geom", clampi(v("i"), v("n"))), gc(kind))
-                            ),
+                            k.and_(k.lt(v("i"), v("ns")), k.eq(nat(v("sp"), "geom", clampi(v("i"), v("n"))), gc(kind))),
                         ),
                         k.if_(k.and_(v("in_run"), k.lt(v("run"), e.n(0))), setv("run", v("i"))),
                         k.if_(
