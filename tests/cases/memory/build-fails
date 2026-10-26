@@ -1,5 +1,10 @@
-memory/destructor-test-err.atz
-memory/lifetimes-test-err.atz
-memory/readonly-test-err-ro.atz
-memory/readonly-test-err-sealed.atz
-memory/destructor-test-err-loan.atz
+memory/destructor-test-err.atz  owned value moved in some branches but not others
+memory/lifetimes-test-err.atz  lifetime t: an owner of level 0 is dropped while a value of level 1 is still alive
+memory/readonly-test-err-ro.atz  read-only i32 cannot be assigned
+memory/readonly-test-err-sealed.atz  sealed i32 cannot be assigned
+memory/destructor-test-err-loan.atz  of its own owned ptr(u8): return an owned value (move() it out) or a borrow of a parameter
+memory/destructor-test-err-borrow.atz  borrow: value used mutably while value is borrowed mutably
+memory/destructor-test-err-move.atz  borrow: the value is moved while value is borrowed shared
+memory/destructor-test-err-plain.atz  borrow: a reference to owned ptr(u8) cannot become a plain ptr(u8)
+memory/leveled-test-err-drop.atz  lifetime t: an owner of level 0 is dropped while a value of level 1 is still alive
+memory/leveled-test-err-level.atz  destructor.leveled: level 0 of set t is not above the level 0 of set t of a reference the values hold

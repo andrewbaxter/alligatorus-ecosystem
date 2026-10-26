@@ -2,7 +2,7 @@
 (editor-canvas.atz): every pointer sample with all its fields, a stroke per undo level, the strokes kept in
 `stylus-recorder.json` next to this module; the middle and right buttons pan, the wheel zooms, and a button removes
 every stroke. The app record owns the canvas, the recorder, the button and the listeners on the canvas element
-(harness/verify-stylus-recorder.sh)."""
+(tests/verify/verify-stylus-recorder.sh)."""
 
 from ..editor.app import App
 from ..editor import editor_canvas, editor_record
@@ -46,12 +46,12 @@ def module(e):
                 (
                     m,
                     "ev",
-                    "event_raw",
+                    "event_ref",
                     k.if_(k.gt(REC("rec_pointer", app.g("cv"), v("ev"), e.n(kind)), e.n(0)), app.commit(), refresh),
                 )
                 for kind, m in enumerate(["down", "move", "up"])
             ],
-            ("dblclick", "ev", "event_raw", e.seq()),
+            ("dblclick", "ev", "event_ref", e.seq()),
         ],
     )
     start = e.seq(
@@ -80,16 +80,31 @@ def module(e):
                 0,
                 REC("rec_count"),
                 "strokes",
-                e.let("s", REC("rec_stroke", v("i"))),
-                k.for_(
-                    "j",
-                    0,
-                    e.fld(col("x"), "len"),
-                    "samples",
-                    e.mb.set(v("x0"), k.fmin(v("x0"), k.m(col("x"), "at", v("j")))),
-                    e.mb.set(v("x1"), k.fmax(v("x1"), k.m(col("x"), "at", v("j")))),
-                    e.mb.set(v("y0"), k.fmin(v("y0"), k.m(col("y"), "at", v("j")))),
-                    e.mb.set(v("y1"), k.fmax(v("y1"), k.m(col("y"), "at", v("j")))),
+                # the stroke, borrowed through the recorder's map
+                e.match_of(
+                    k.m(e.fld(app.g("rec"), "strokes"), "get", REC("rec_id", v("i"))),
+                    "spl",
+                    None,
+                    e.p(
+                        "some",
+                        e.seq(
+                            e.let(
+                                "s",
+                                e.mb.as_(e.mb.field(v("spl"), e.n(0)), e.lower(e.fld(e.v("rec"), "stroke_ref"))),
+                            ),
+                            k.for_(
+                                "j",
+                                0,
+                                e.fld(col("x"), "len"),
+                                "samples",
+                                e.mb.set(v("x0"), k.fmin(v("x0"), k.m(col("x"), "at", v("j")))),
+                                e.mb.set(v("x1"), k.fmax(v("x1"), k.m(col("x"), "at", v("j")))),
+                                e.mb.set(v("y0"), k.fmin(v("y0"), k.m(col("y"), "at", v("j")))),
+                                e.mb.set(v("y1"), k.fmax(v("y1"), k.m(col("y"), "at", v("j")))),
+                            ),
+                        ),
+                    ),
+                    e.p("none", e.seq()),
                 ),
             ),
             CV("cv_fit", v("x0"), v("y0"), v("x1"), v("y1")),

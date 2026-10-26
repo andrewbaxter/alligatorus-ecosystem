@@ -19,7 +19,7 @@ FILE = "image-png.atz"
 STORED_MAX = 65535
 SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 
-TYPE_EXPORTS = ["pw_t"]
+TYPE_EXPORTS = []
 EXPORTS = ["png_begin", "png_row", "png_end"]
 # The writer: the output, the image's size, the rows written, the block being filled, the Adler-32 state, whether
 # the zlib header is still to come.
@@ -68,8 +68,9 @@ def module(e):
         )
         x.append(e.let("pw_t", e.fld(e.v("pw_r"), "type")))
         x.append(e.let("pw_raw", e.fld(e.v("pw_r"), "raw")))
+        x.append(e.let("pw_mut", e.fld(e.v("pw_r"), "mut")))
         x.append(e.let("pw_make", e.fld(e.v("pw_r"), "new")))
-        return ["pw_t", "pw_raw", "pw_make"]
+        return ["pw_t", "pw_raw", "pw_mut", "pw_make"]
 
     x, names = stack(e, k, [level1, level2])
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
@@ -172,7 +173,7 @@ def module(e):
         x,
         "png_begin",
         ["out", "w", "h", "dpi"],
-        ["bytes_raw", "t_i32", "t_i32", "t_f64"],
+        ["bytes_mut", "t_i32", "t_i32", "t_f64"],
         "pw_t",
         e.seq(
             *[put(v("out"), b_) for b_ in SIGNATURE],
@@ -193,7 +194,8 @@ def module(e):
                 k.call(
                     "pw_make",
                     e.rec(
-                        p("out", v("out")),
+                        # the writer keeps the buffer's pointer: the caller keeps the buffer while it writes
+                        p("out", k.m(v("out"), "raw", e.tup())),
                         p("w", v("w")),
                         p("h", v("h")),
                         p("rows", k.i32(0)),
@@ -211,11 +213,11 @@ def module(e):
         x,
         "png_flush",
         ["pw", "last"],
-        ["pw_raw", "t_i32"],
+        ["pw_mut", "t_i32"],
         "t_void",
         e.seq(
             e.let("o", pw("out")),
-            e.let("blk", e.mb.as_(pw("block"), k.lo("bytes_raw"))),
+            e.let("blk", k.mut(pw("block"), "bytes")),
             e.let("n", e.mb.as_(e.fld(v("blk"), "len"), k.lo("t_i32"))),
             chunk(
                 v("o"),
@@ -238,22 +240,21 @@ def module(e):
         out."""
         return e.seq(
             e.let("b", b),
-            k.m(v("blk"), "push", k.m(v("b"), "wrap", k.lo("t_u8"))),
+            k.m(pw("block"), "push", k.m(v("b"), "wrap", k.lo("t_u8"))),
             k.set(pw("ad_a"), k.rem(k.add(pw("ad_a"), v("b")), e.n(65521))),
             k.set(pw("ad_b"), k.rem(k.add(pw("ad_b"), pw("ad_a")), e.n(65521))),
-            k.if_(k.eq(e.fld(v("blk"), "len"), e.n(STORED_MAX)), k.dcall("png_flush", v("pw"), k.i32(0))),
+            k.if_(k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)), k.dcall("png_flush", v("pw"), k.i32(0))),
         )
 
     k.dep(
         x,
         "png_row",
         ["pw", "row"],
-        ["pw_raw", "str_t"],
+        ["pw_mut", "str_t"],
         "t_void",
         e.seq(
             k.if_(k.ne(e.fld(v("row"), "len"), k.mul(pw("w"), e.n(3))), trap()),
             k.if_(k.ge(pw("rows"), pw("h")), trap()),
-            e.let("blk", e.mb.as_(pw("block"), k.lo("bytes_raw"))),
             take(k.i32(0)),
             k.for_("i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))),
             k.set(pw("rows"), k.add(pw("rows"), e.n(1))),

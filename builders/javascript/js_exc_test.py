@@ -1,5 +1,5 @@
-"""js-exc-test.atz: a js app dir exercising exceptions on the js target (harness/verify-js-exc.sh runs it under node
-and compares its lines and exit): a language `throw` out of a function declared to throw, caught by its caller; a
+"""js-exc-test.atz: a js app dir exercising exceptions on the js target (tests/verify/verify-js-exc.sh runs it under
+node and compares its lines and exit): a language `throw` out of a function declared to throw, caught by its caller; a
 `finally` on the normal and the exceptional path; a declared throwing host function (`JSON.parse` throws a
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
 which no catch takes."""

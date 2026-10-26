@@ -14,7 +14,7 @@ methods: `ink((lr, lg, lb))` is one unit of ink of a linear RGB color; `deposit(
 `data`; `take((data, i, frac, ink))` takes the fraction `frac` of the pixel's ink and is `ink` plus it; `rgb((data,
 i))` is the pixel over white paper as linear RGB (`rgb_t`, three f64). Model-free: `rc_mix(dst, src, frac)` is `dst`
 moved the fraction `frac` toward `src` (a reservoir refilled); `rc_srgb(c)` encodes a linear value for display
-(0..255, rounded), `rc_linear(c)` decodes one; `rc_gradient(stops, n, t)` is the linear RGB color at `t` (0..1) of
+(0..255, rounded); `rc_gradient(stops, n, t)` is the linear RGB color at `t` (0..1) of
 `n` evenly spaced sRGB stops (an `f64s` of three values each), interpolated in linear light.
 """
 
@@ -38,8 +38,8 @@ METHODS = [
     ("rgb", "rgb_args_t", "rgb_t"),
 ]
 
-TYPE_EXPORTS = ["ink_t", "rgb_t", "color_t", "color_raw"]
-EXPORTS = ["rc_model", "rc_mix", "rc_srgb", "rc_linear", "rc_gradient"]
+TYPE_EXPORTS = ["ink_t", "rgb_t", "color_t", "color_raw", "color_ref"]
+EXPORTS = ["rc_model", "rc_mix", "rc_srgb", "rc_gradient"]
 
 
 def module(e):
@@ -47,18 +47,19 @@ def module(e):
 
     def level1(x):
         x.append(e.let("types", e.import_local("types", editor_types.FILE)))
-        for n in ["f64s_raw", "f32s_raw"]:
+        for n in ["f64s_raw", "f64s_ref", "f32s_raw", "f32s_ref", "f32s_mut"]:
             x.append(e.let(n, e.fld(e.v("types"), n)))
         x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
         x.append(e.let("ink_t", k.tuple_t(["t_f64"] * 4)))
         x.append(e.let("rgb_t", k.tuple_t(["t_f64"] * 3)))
-        x.append(e.let("deposit_args_t", k.tuple_t(["f32s_raw", "t_i32", "ink_t", "t_f64"])))
-        x.append(e.let("take_args_t", k.tuple_t(["f32s_raw", "t_i32", "t_f64", "ink_t"])))
-        x.append(e.let("rgb_args_t", k.tuple_t(["f32s_raw", "t_i32"])))
+        x.append(e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_i32", "ink_t", "t_f64"])))
+        x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"])))
+        x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_i32"])))
         # a model is stateless: its handle's destroy is nothing
         k.dep(x, "rc_model_destroy", ["m"], ["t_pv"], "t_void", e.seq())
         return [
             "f64s_raw",
+            "f64s_ref",
             "f32s_raw",
             "t_pv",
             "ink_t",
@@ -90,15 +91,20 @@ def module(e):
                     e.rec(
                         p(
                             "methods",
-                            e.rec(*[p(m, e.rec(p("arg", e.v(arg)), p("ret", e.v(ret)))) for m, arg, ret in METHODS]),
+                            e.rec(
+                                *[
+                                    p(m, e.rec(p("arg", e.v(arg)), p("ret", e.v(ret)), p("self", e.s("shared"))))
+                                    for m, arg, ret in METHODS
+                                ]
+                            ),
                         )
                     ),
                 ),
             )
         )
-        for f in ["t", "own", "raw"]:
+        for f in ["t", "own", "raw", "ref", "mut"]:
             x.append(e.let("color_" + f, e.fld(e.v("color_r"), "type" if f == "t" else f)))
-        return ["model_t", "color_t", "color_own", "color_raw"]
+        return ["model_t", "color_t", "color_own", "color_raw", "color_ref"]
 
     def level3(x):
         x.append(e.let("math", e.import_local("math", math_wasm.FILE)))
@@ -249,7 +255,7 @@ def module(e):
             x,
             "rc_gradient",
             ["stops", "n", "t"],
-            ["f64s_raw", "t_i32", "t_f64"],
+            ["f64s_ref", "t_i32", "t_f64"],
             "rgb_t",
             e.seq(
                 k.if_(

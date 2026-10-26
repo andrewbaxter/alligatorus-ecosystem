@@ -96,8 +96,8 @@ def module(e):
                     p(
                         "methods",
                         e.rec(
-                            p("inc", e.rec(p("arg", e.v("t_i32")), p("ret", e.v("t_void")))),
-                            p("get", e.rec(p("arg", e.v("t_void")), p("ret", e.v("t_i32")))),
+                            p("inc", e.rec(p("arg", e.v("t_i32")), p("ret", e.v("t_void")), p("self", e.s("mut")))),
+                            p("get", e.rec(p("arg", e.v("t_void")), p("ret", e.v("t_i32")), p("self", e.s("shared")))),
                         ),
                     )
                 ),

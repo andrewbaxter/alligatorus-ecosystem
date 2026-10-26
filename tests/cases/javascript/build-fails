@@ -1,6 +1,6 @@
-javascript/js-fail-member.atz
-javascript/js-fail-arg.atz
-javascript/js-fail-union.atz
-javascript/js-fail-cond.atz
-javascript/js-fail-untyped.atz
-javascript/js-fail-throw.atz
+javascript/js-fail-member.atz  js: Point has no member z
+javascript/js-fail-arg.atz  source number cannot convert to dest string
+javascript/js-fail-union.atz  js union members cannot be told apart: two have the runtime tag number
+javascript/js-fail-cond.atz  source number cannot convert to dest bool
+javascript/js-fail-untyped.atz  js definition takes exactly the fields name, ty
+javascript/js-fail-throw.atz  js throw: the enclosing function declares no exception type

@@ -1,11 +1,13 @@
 """shared-wasm.atz / shared-llvm.atz: reference-counted pointers over destructor.atz, one module per target.
 
-`shared.type({under, destroy})` yields `{type, own, adopt, clone}`:
+`shared.type({under, destroy})` yields `{type, own, ref, mut, adopt, clone}` (`adopt` and `clone` as dependency
+types: `fn_of` them where they arrive lowered):
 - `under` is a constant pointer type whose block starts with a 4-byte count that this module owns; `destroy` is a
   constant callable `fn(under) -> void` (a `func_dep` or an extern: the release dependency calls it, so it cannot be
   a module-bound function value) run when the count reaches zero;
-- `adopt(p)` sets the count to 1 and yields `p`; `clone(p)` adds one and yields `p`; `as own` on either takes
-  the result as an owned value (destructor.atz's adopting type: nothing else coerces into `type`);
+- `adopt(p)` sets the count to 1 and yields `p`; `clone(r)`, over a `ref` to a shared value, adds one and yields the
+  plain pointer; `as own` on either result takes it as an owned value (destructor.atz's adopting type: nothing else
+  coerces into `type`);
 - dropping an owned value runs `shared_<under>_release`, which subtracts one and, at zero, calls `destroy(p)` then
   frees the block through the target's allocator (wasm-alloc.atz or libc).
 The three functions are dependencies (`func_dep`): a module gets them when its code first uses them.
@@ -62,14 +64,14 @@ def _imports(e, kind, out):
         out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
 
 
-def _count_cell(e):
-    """The count cell of the block `p` points at (the pointer types are host locals)."""
-    return e.mb.field(conv(e, e.lower(e.v("ptr_cast")), e.v("p"), _lo(e, "pi32")), e.n(0))
+def _count_cell(e, ptr, depth):
+    """The count cell of the block `ptr` points at (the pointer types are host locals, `depth` stages up)."""
+    return e.mb.field(conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pi32"), depth)), e.n(0))
 
 
 def _release_body(e):
     return e.seq(
-        e.let("n", e.mb.operator_sub(_count_cell(e), e.n(1))),
+        e.let("n", e.mb.operator_sub(_count_cell(e, e.v("p"), BODY_HOST), e.n(1))),
         e.if_else(
             e.eq(e.v("n"), e.n(0)),
             e.seq(
@@ -79,17 +81,25 @@ def _release_body(e):
                     conv(e, e.lower(e.v("ptr_cast")), e.v("p"), _lo(e, "pv")),
                 ),
             ),
-            e.mb.set(_count_cell(e), e.v("n")),
+            e.mb.set(_count_cell(e, e.v("p"), BODY_HOST), e.v("n")),
         ),
     )
 
 
 def _adopt_body(e):
-    return e.seq(e.mb.set(_count_cell(e), e.n(1)), e.ret(e.v("p")))
+    return e.seq(e.mb.set(_count_cell(e, e.v("p"), BODY_HOST), e.n(1)), e.ret(e.v("p")))
 
 
 def _clone_body(e):
-    return e.seq(e.mb.set(_count_cell(e), e.mb.operator_add(_count_cell(e), e.n(1))), e.ret(e.v("p")))
+    """Over a reference `p` to a shared value: one more count, and the plain pointer (the caller adopts it as a
+    shared value of its own: `clone(a) as own`). Written at the setup stage, whose lowers are the host's bindings,
+    like the bodies written at the host stage, whose lowers are the module's."""
+    q = e.v("q")
+    return e.seq(
+        e.let("q", e.call(e.fld(e.v("p"), "raw"), e.tup())),
+        e.mb.set(_count_cell(e, q, BODY_HOST), e.mb.operator_add(_count_cell(e, q, BODY_HOST), e.n(1))),
+        e.ret(q),
+    )
 
 
 def _fn_type(e, params, ret):
@@ -97,9 +107,11 @@ def _fn_type(e, params, ret):
 
 
 def _setup(e):
-    """Staged in the caller's context: the owned type over the lowered release dependency."""
+    """Staged in the caller's context: the owned type over the lowered release dependency and, over its `ref`, the
+    clone dependency. `adopt` and `clone` are given as dependency types (`fn_of` them where they arrive lowered): a
+    dependency made at this stage is a dynamic value here, so its function value can only be taken a stage up."""
     out = []
-    for name in ["under", "release", "adopt", "clone"]:
+    for name in ["under", "release", "adopt", "name", "ptr_cast", "pi32"]:
         out.append(e.let(name, e.lower(e.v(name))))
     out.append(
         e.let(
@@ -110,13 +122,30 @@ def _setup(e):
             ),
         )
     )
+    out.append(e.let("ref", e.fld(e.v("owned_r"), "ref")))
+    out.append(
+        e.let(
+            "clone",
+            e.call(
+                up(e, e.fld(e.v("lib"), "func_dep"), SETUP_MOD),
+                e.rec(
+                    p("name", e.cat(e.v("name"), e.s("_clone"))),
+                    p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                    p("ty", fn_type_of(e, up(e, e.v("lib"), SETUP_MOD), [e.v("ref")], e.v("under"))),
+                    p("body", e.stage(_clone_body(e))),
+                ),
+            ),
+        )
+    )
     out.append(
         e.ret(
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
-                p("adopt", fn_of(e, e.v("adopt"))),
-                p("clone", fn_of(e, e.v("clone"))),
+                p("ref", e.v("ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
+                p("adopt", e.v("adopt")),
+                p("clone", e.v("clone")),
             )
         )
     )
@@ -169,11 +198,7 @@ def module(e, kind):
         parts.append(e.let(tname, e.lower(e.v(tname))))
     parts.append(e.let("release_t", _fn_type(e, [e.v("under")], e.lower(e.v("void")))))
     parts.append(e.let("id_t", _fn_type(e, [e.v("under")], e.v("under"))))
-    for fn, fn_t, fbody in [
-        ("release", "release_t", _release_body(e)),
-        ("adopt", "id_t", _adopt_body(e)),
-        ("clone", "id_t", _clone_body(e)),
-    ]:
+    for fn, fn_t, fbody in [("release", "release_t", _release_body(e)), ("adopt", "id_t", _adopt_body(e))]:
         parts.append(
             e.let(
                 fn,

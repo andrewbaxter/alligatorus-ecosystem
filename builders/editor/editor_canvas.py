@@ -7,7 +7,8 @@ neutral grey, and the grid and vector layers draw by inverting what is under the
 they show over the background, the paper and any ink alike. World coordinates are millimetres, y down; the view has
 a center (the world point at the middle of the area) and a scale (CSS pixels per millimetre).
 
-A canvas is an owned record (`cv_t`, `cv_raw`: record-wasm.atz) holding its elements, contexts, WebGL program and
+A canvas is an owned record (`cv_t`: record-wasm.atz; `cv_ref`/`cv_mut` its borrow types, which the `cv_*` take)
+holding its elements, contexts, WebGL program and
 uniform locations, its listeners, toolbar buttons, child and the `ResizeObserver` on its area (all owned: dropping
 the canvas disconnects the observer and releases them) and its view. `cv_new(parent, fit, child)` makes one in
 `parent` (a node) and yields the owned record. The toolbar: recentering and toggling the grid are handled by
@@ -33,7 +34,6 @@ the middle, 1 CSS pixel per CSS pixel's worth of millimetres: 96 dpi).
 """
 
 from ..collections import closure_wasm, iface_wasm, record_wasm
-from ..memory import destructor
 from ..eco_mb import p
 from . import editor_ui
 from ..target_mb import fn_of
@@ -197,9 +197,12 @@ UI_TYPES = [
     "el_t",
     "el_own",
     "el_raw",
+    "el_ref",
     "node_raw",
+    "node_ref",
     "target_raw",
     "event_raw",
+    "event_ref",
     "button_t",
     "button_own",
     "str_t",
@@ -213,13 +216,13 @@ CHILD_METHODS = ["down", "move", "up", "dblclick"]
 LEVEL1 = (
     ["t_pu8"]
     + UI_TYPES
-    + [name + "_" + f for name, _ in VEC_TYPES for f in ["t", "own", "raw", "new"]]
-    + ["cv_child_" + f for f in ["t", "own", "raw"]]
+    + [name + "_" + f for name, _ in VEC_TYPES for f in ["t", "own", "raw", "new", "ref", "mut"]]
+    + ["cv_child_" + f for f in ["t", "own", "raw", "ref", "mut"]]
     + ["ro_args_t"]
-    + [pre + "_" + f for pre, _ in HANDLES for f in ["t", "own", "raw"]]
+    + [pre + "_" + f for pre, _ in HANDLES for f in ["t", "own", "raw", "ref", "mut"]]
     + ["k_" + c for c in CONSTS]
 )
-TYPE_EXPORTS = ["cv_t", "cv_raw", "tex_t", "tex_own", "tex_raw", "cv_child_t", "cv_child_own"]
+TYPE_EXPORTS = ["cv_t", "cv_raw", "cv_ref", "cv_mut", "tex_t", "tex_own", "tex_raw", "cv_child_t", "cv_child_own"]
 EXPORTS = [
     "cv_new",
     "cv_begin",
@@ -255,7 +258,7 @@ def module(e):
     x0.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
     for name, elem in VEC_TYPES:
         x0.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x0.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     # the child interface
     x0.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
@@ -268,18 +271,21 @@ def module(e):
                     p(
                         "methods",
                         e.rec(
-                            *[p(m, e.rec(p("arg", e.v("event_raw")), p("ret", e.v("t_void")))) for m in CHILD_METHODS]
+                            *[
+                                p(m, e.rec(p("arg", e.v("event_ref")), p("ret", e.v("t_void")), p("self", e.s("mut"))))
+                                for m in CHILD_METHODS
+                            ]
                         ),
                     )
                 ),
             ),
         )
     )
-    for f in ["t", "own", "raw"]:
+    for f in ["t", "own", "raw", "ref", "mut"]:
         x0.append(e.let("cv_child_" + f, e.fld(e.v("cv_child_r"), f if f != "t" else "type")))
     for pre, iface in HANDLES:
         x0.append(e.let("h_" + pre, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
-        for f in ["raw", "t", "own"]:
+        for f in ["raw", "t", "own", "ref", "mut"]:
             x0.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
     # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
     x0.append(e.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
@@ -307,13 +313,13 @@ def module(e):
             e.call(e.fld(e.v("closure"), "callable"), e.rec(p("arg", e.v("ro_args_t")), p("ret", e.v("t_void")))),
         )
     )
-    for f in ["t", "own", "raw"]:
+    for f in ["t", "own", "raw", "ref", "mut"]:
         x1.append(e.let("ro_cb_" + f, e.fld(e.v("ro_cb_r"), f if f != "t" else "type")))
-    LEVEL2 = LEVEL1 + ["ro_cb_" + f for f in ["t", "own", "raw"]]
+    LEVEL2 = LEVEL1 + ["ro_cb_" + f for f in ["t", "own", "raw", "ref", "mut"]]
     x1.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL2])))
 
-    # Level three: the resize observer's record (the observer, its callback's function and closure) and its owned
-    # type, whose destroy disconnects the observer before releasing them.
+    # Level three: the resize observer's record layout (the observer, its callback's function and closure) and the
+    # dependency disconnecting the observer, which the record's destroy runs before releasing them.
     x2 = []
     k.bind(x2)
     x2.append(e.let("k1", e.lower(e.mb.seq(x1))))
@@ -321,7 +327,6 @@ def module(e):
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
     x2.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     x2.append(e.let("record", e.import_local("record", record_wasm.FILE)))
-    x2.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x2.append(
         e.let(
             "h_ro_disconnect",
@@ -334,41 +339,47 @@ def module(e):
         e.let(
             "rorec_r",
             e.call(
-                e.fld(e.v("record"), "type"),
+                e.fld(e.v("record"), "layout"),
                 e.rec(p("fields", e.rec(p("ro", e.v("ro_t")), p("fn", e.v("ro_fn_t")), p("cb", e.v("ro_cb_t"))))),
             ),
         )
     )
-    for f in ["raw", "own", "new"]:
-        x2.append(e.let("rorec_" + f, e.fld(e.v("rorec_r"), f)))
+    x2.append(e.let("rorec_raw", e.fld(e.v("rorec_r"), "raw")))
     k.dep(
         x2,
         "ro_stop",
         ["r"],
         ["rorec_raw"],
         "t_void",
-        e.seq(
-            e.call(e.lower(e.v("h_ro_disconnect")), e.fld(e.v("r"), "ro")),
-            e.seq(e.let("owned", e.mb.as_(e.v("r"), k.lo("rorec_own")))),
-        ),
+        e.seq(e.call(e.lower(e.v("h_ro_disconnect")), e.fld(e.v("r"), "ro"))),
     )
-    x2.append(
+    layout = LEVEL2 + ["rorec_raw", "ro_stop"]
+    x2.append(e.ret(e.rec(*[p(n, e.v(n)) for n in layout])))
+
+    # Level four: the owned resize record type (its drop dependency is a constant here, lowered).
+    x3 = []
+    k.bind(x3)
+    x3.append(e.let("k2", e.lower(e.mb.seq(x2))))
+    for n in layout:
+        x3.append(e.let(n, e.fld(e.v("k2"), n)))
+    x3.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    x3.append(
         e.let(
             "resize_r",
-            e.call(e.fld(e.v("destructor"), "type"), e.rec(p("under", e.v("rorec_raw")), p("destroy", e.v("ro_stop")))),
+            e.call(e.fld(e.v("record"), "owning"), e.rec(p("layout", e.v("rorec_raw")), p("drop", e.v("ro_stop")))),
         )
     )
-    x2.append(e.let("resize_t", e.fld(e.v("resize_r"), "type")))
-    x2.append(e.let("resize_own", e.fld(e.v("resize_r"), "own")))
-    LEVEL3 = LEVEL2 + ["rorec_raw", "rorec_own", "rorec_new", "resize_t", "resize_own"]
-    x2.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL3])))
+    x3.append(e.let("resize_t", e.fld(e.v("resize_r"), "type")))
+    x3.append(e.let("rorec_new", e.fld(e.v("resize_r"), "new")))
+    LEVEL3 = LEVEL2 + ["rorec_raw", "rorec_new", "resize_t"]
+    x3.append(e.ret(e.rec(*[p(n, e.v(n)) for n in LEVEL3])))
 
-    # Level four: the record, the hooks and the dependencies.
+    # Level five: the record, the hooks and the dependencies.
     x = []
     k.bind(x)
-    x.append(e.let("k2", e.lower(e.mb.seq(x2))))
+    x.append(e.let("k3", e.lower(e.mb.seq(x3))))
     for n in LEVEL3:
-        x.append(e.let(n, e.fld(e.v("k2"), n)))
+        x.append(e.let(n, e.fld(e.v("k3"), n)))
     x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
     x.append(e.let("resize_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("resize_t"))))
     for f in ["t", "some", "none"]:
@@ -400,7 +411,7 @@ def module(e):
             "cv_r", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in FIELDS]))))
         )
     )
-    for f in ["t", "raw"]:
+    for f in ["t", "raw", "ref", "mut"]:
         x.append(e.let("cv_" + f, e.fld(e.v("cv_r"), "type" if f == "t" else f)))
     x.append(e.let("cv_make", e.fld(e.v("cv_r"), "new")))
     v = e.v
@@ -411,12 +422,13 @@ def module(e):
     def U(f, *args):
         return k.lib("ui", f, *args)
 
-    def raw(pre, val):
-        return e.mb.as_(val, k.lo(pre + "_raw"))
-
     def down(pre, val):
-        """`val` (a raw handle) downcast to `pre`'s raw handle type."""
-        return raw(pre, e.mb.as_(val, k.lo("t_i32")))
+        """`val` (a handle, a reference to one) as a reference to `pre`'s handle type (a downcast)."""
+        return e.mb.as_(val, k.lo(pre + "_ref"))
+
+    def self_raw():
+        """The canvas's raw pointer for a closure it owns (the closure never outlives it)."""
+        return k.m(v("cv"), "raw", e.tup())
 
     def c(name):
         return e.fld(v("cv"), name)
@@ -446,7 +458,7 @@ def module(e):
         x,
         "cv_canvas",
         ["parent"],
-        ["node_raw"],
+        ["node_ref"],
         "el_t",
         e.seq(
             e.let("el", U("el", v("parent"), ts("t_canvas"), k.sempty())),
@@ -460,7 +472,7 @@ def module(e):
         x,
         "cv_context",
         ["canvas", "kind", "len"],
-        ["canvas_raw", "t_pu8", "t_u32"],
+        ["canvas_ref", "t_pu8", "t_u32"],
         "any_t",
         e.match_of(
             k.call("h_context", v("canvas"), v("kind"), v("len"), e.n(0), e.n(0)),
@@ -474,7 +486,7 @@ def module(e):
         x,
         "cv_shader",
         ["gl", "kind"],
-        ["gl_raw", "t_u32"],
+        ["gl_ref", "t_u32"],
         "shader_t",
         e.match_of(
             k.call("g_create_shader", v("gl"), v("kind")),
@@ -488,7 +500,7 @@ def module(e):
         x,
         "cv_uloc",
         ["gl", "prog", "name", "len"],
-        ["gl_raw", "prog_raw", "t_pu8", "t_u32"],
+        ["gl_ref", "prog_ref", "t_pu8", "t_u32"],
         "uloc_t",
         e.match_of(
             k.call("g_uniform_loc", v("gl"), v("prog"), v("name"), v("len")),
@@ -512,13 +524,13 @@ def module(e):
             k.call("g_attach", glv, prog, v("sh")),
         ]
 
-    k.dep(x, "cv_scale", ["cv"], ["cv_raw"], "t_f64", e.ret(c("scale")))
+    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", e.ret(c("scale")))
     # The area captures the pointer of `ev` (a child's drag goes on outside the area).
     k.dep(
         x,
         "cv_capture",
         ["cv", "ev"],
-        ["cv_raw", "event_raw"],
+        ["cv_mut", "event_ref"],
         "t_void",
         k.call("h_capture", c("c_over"), k.call("h_pointer_id", down("pointer", v("ev")))),
     )
@@ -559,7 +571,7 @@ def module(e):
         x,
         "cv_grid_draw",
         ["cv"],
-        ["cv_raw"],
+        ["cv_mut"],
         "t_void",
         e.seq(
             e.let("step", k.f64(1)),
@@ -623,7 +635,7 @@ def module(e):
         x,
         "cv_measure",
         ["cv"],
-        ["cv_raw"],
+        ["cv_mut"],
         "t_void",
         e.seq(
             e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
@@ -636,7 +648,7 @@ def module(e):
         x,
         "cv_begin",
         ["cv"],
-        ["cv_raw"],
+        ["cv_mut"],
         "t_void",
         e.seq(
             e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
@@ -675,7 +687,7 @@ def module(e):
         x,
         "cv_style",
         ["cv", "alpha", "width"],
-        ["cv_raw", "t_f64", "t_f64"],
+        ["cv_mut", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             *white("x_over"),
@@ -687,7 +699,7 @@ def module(e):
         x,
         "cv_line",
         ["cv", "x0", "y0", "x1", "y1"],
-        ["cv_raw", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             k.call("x_begin", x2("x_over")),
@@ -700,7 +712,7 @@ def module(e):
         x,
         "cv_circle",
         ["cv", "x", "y", "r", "fill"],
-        ["cv_raw", "t_f64", "t_f64", "t_f64", "t_i32"],
+        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_i32"],
         "t_void",
         e.seq(
             k.call("x_begin", x2("x_over")),
@@ -717,7 +729,7 @@ def module(e):
         x,
         "cv_move",
         ["cv", "x", "y"],
-        ["cv_raw", "t_f64", "t_f64"],
+        ["cv_mut", "t_f64", "t_f64"],
         "t_void",
         e.seq(k.call("x_begin", x2("x_over")), k.call("x_move", x2("x_over"), v("x"), v("y"))),
     )
@@ -725,16 +737,16 @@ def module(e):
         x,
         "cv_line_to",
         ["cv", "x", "y"],
-        ["cv_raw", "t_f64", "t_f64"],
+        ["cv_mut", "t_f64", "t_f64"],
         "t_void",
         k.call("x_line", x2("x_over"), v("x"), v("y")),
     )
-    k.dep(x, "cv_stroke", ["cv"], ["cv_raw"], "t_void", k.call("x_stroke", x2("x_over")))
+    k.dep(x, "cv_stroke", ["cv"], ["cv_mut"], "t_void", k.call("x_stroke", x2("x_over")))
     k.dep(
         x,
         "cv_tex_new",
         ["cv"],
-        ["cv_raw"],
+        ["cv_mut"],
         "tex_t",
         e.seq(
             e.let("tex", k.call("g_create_tex", gl())),
@@ -750,7 +762,7 @@ def module(e):
         x,
         "cv_tex_set",
         ["cv", "tex", "w", "h", "ptr"],
-        ["cv_raw", "tex_raw", "t_i32", "t_i32", "t_pu8"],
+        ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_pu8"],
         "t_void",
         e.seq(
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
@@ -786,7 +798,7 @@ def module(e):
         x,
         "cv_image",
         ["cv", "tex", "x0", "y0", "x1", "y1", "alpha"],
-        ["cv_raw", "tex_raw", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["cv_mut", "tex_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
@@ -808,7 +820,7 @@ def module(e):
         x,
         "cv_wx",
         ["cv", "ev"],
-        ["cv_raw", "event_raw"],
+        ["cv_ref", "event_ref"],
         "t_f64",
         e.ret(wx_of(k.call("h_offset_x", down("mouse", v("ev"))))),
     )
@@ -816,7 +828,7 @@ def module(e):
         x,
         "cv_wy",
         ["cv", "ev"],
-        ["cv_raw", "event_raw"],
+        ["cv_ref", "event_ref"],
         "t_f64",
         e.ret(wy_of(k.call("h_offset_y", down("mouse", v("ev"))))),
     )
@@ -824,7 +836,7 @@ def module(e):
         x,
         "cv_pointer",
         ["cv", "ev", "kind"],
-        ["cv_raw", "event_raw", "t_i32"],
+        ["cv_mut", "event_ref", "t_i32"],
         "t_i32",
         e.seq(
             e.let("me", down("mouse", v("ev"))),
@@ -854,7 +866,7 @@ def module(e):
         x,
         "cv_wheel",
         ["cv", "ev"],
-        ["cv_raw", "event_raw"],
+        ["cv_mut", "event_ref"],
         "t_void",
         e.seq(
             U("prevent", v("ev")),
@@ -877,7 +889,7 @@ def module(e):
         x,
         "cv_recenter",
         ["cv"],
-        ["cv_raw"],
+        ["cv_mut"],
         "t_void",
         e.seq(k.set(c("cx"), k.f64(0)), k.set(c("cy"), k.f64(0)), k.set(c("scale"), k.f64(PX_PER_MM))),
     )
@@ -885,7 +897,7 @@ def module(e):
         x,
         "cv_fit",
         ["cv", "x0", "y0", "x1", "y1"],
-        ["cv_raw", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["cv_mut", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             k.if_(k.or_(k.le(v("x1"), v("x0")), k.le(v("y1"), v("y0"))), k.dcall("cv_recenter", v("cv")), k.ret()),
@@ -898,7 +910,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "cv_grid", ["cv"], ["cv_raw"], "t_void", k.set(c("grid_on"), k.sub(e.n(1), c("grid_on"))))
+    k.dep(x, "cv_grid", ["cv"], ["cv_mut"], "t_void", k.set(c("grid_on"), k.sub(e.n(1), c("grid_on"))))
     # The canvas's closures (editor-ui's `ev_cb`), each capturing it: the toolbar's change its view; the listeners'
     # pan (`cv_pointer`, else the child gets the event), zoom, suppress the context menu and pass double clicks on.
     # The event is released after.
@@ -956,7 +968,7 @@ def module(e):
 
     def own_closure(name):
         """A closure capturing the canvas (its record, borrowed through its binding `cv`), pushed on its closures."""
-        return k.m(c("cbs"), "push", e.call(fn_of(e, k.lo(name)), e.rec(p("cv", raw("cv", v("cv"))))))
+        return k.m(c("cbs"), "push", e.call(fn_of(e, k.lo(name)), e.rec(p("cv", self_raw()))))
 
     def last_cb():
         return k.m(c("cbs"), "at", k.sub(e.fld(c("cbs"), "len"), e.n(1)))
@@ -965,7 +977,7 @@ def module(e):
         x,
         "cv_new",
         ["parent", "fit", "child"],
-        ["node_raw", "ev_cb_t", "cv_child_t"],
+        ["node_ref", "ev_cb_t", "cv_child_t"],
         "cv_t",
         e.seq(
             e.let("el", U("el", v("parent"), ts("t_div"), ts("c_canvas"))),
@@ -973,11 +985,11 @@ def module(e):
                 stmt
                 for cn in ["c_grid", "c_gl", "c_over"]
                 for stmt in [
-                    e.let("cv_el", k.dcall("cv_canvas", raw("node", v("el")))),
+                    e.let("cv_el", k.dcall("cv_canvas", v("el"))),
                     e.let(cn, e.mb.as_(k.m(v("cv_el"), "move", e.tup()), k.lo("canvas_own"))),
                 ]
             ],
-            e.let("bar", U("el", raw("node", v("el")), ts("t_div"), ts("c_toolbar"))),
+            e.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
             e.let("x_grid", context(v("c_grid"), "t_2d", "ctx2d_own")),
             e.let("x_over", context(v("c_over"), "t_2d", "ctx2d_own")),
             e.let("gl", context(v("c_gl"), "t_webgl2", "gl_own")),
@@ -1031,10 +1043,10 @@ def module(e):
                 ]
             ],
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
-            e.let("rcb", e.call(fn_of(e, k.lo("resize_make")), e.rec(p("cv", raw("cv", v("cv")))))),
+            e.let("rcb", e.call(fn_of(e, k.lo("resize_make")), e.rec(p("cv", self_raw())))),
             e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
-            k.call("h_ro_observe", v("ro"), raw("el", c("el")), e.n(0), e.n(0)),
+            k.call("h_ro_observe", v("ro"), c("el"), e.n(0), e.n(0)),
             e.let(
                 "rrec",
                 k.call(
@@ -1046,15 +1058,12 @@ def module(e):
                     ),
                 ),
             ),
-            k.set(
-                c("resize"),
-                k.call("resize_opt_some", e.mb.as_(k.m(v("rrec"), "forget", e.tup()), k.lo("resize_own"))),
-            ),
+            k.set(c("resize"), k.call("resize_opt_some", k.m(v("rrec"), "move", e.tup()))),
             own_closure("recenter_make"),
-            k.m(c("buttons"), "push", U("button", raw("node", v("bar")), ts("t_recenter"), last_cb())),
-            k.m(c("buttons"), "push", U("button", raw("node", v("bar")), ts("t_fit"), c("fit"))),
+            k.m(c("buttons"), "push", U("button", v("bar"), ts("t_recenter"), last_cb())),
+            k.m(c("buttons"), "push", U("button", v("bar"), ts("t_fit"), c("fit"))),
             own_closure("grid_make"),
-            k.m(c("buttons"), "push", U("button", raw("node", v("bar")), ts("t_grid"), last_cb())),
+            k.m(c("buttons"), "push", U("button", v("bar"), ts("t_grid"), last_cb())),
             e.ret(k.m(v("cv"), "move", e.tup())),
         ),
     )

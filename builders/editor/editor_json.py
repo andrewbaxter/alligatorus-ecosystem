@@ -2,13 +2,15 @@
 over a `str` (editor-types.atz), the number conversions the browser provides (webidl-wasm.atz intrinsics) and the
 value-level helpers the components share.
 
-Writing: `jw_new(buf)` is a writer (owned, `jw_t`; `jw_raw` borrowed) appending compact JSON to the `bytes` `buf`
+Writing: `jw_new(buf)` is a writer (owned, `jw_t`; `jw_mut` its borrow, which the `jw_*` take) appending compact JSON
+to the `bytes` `buf`
 (json-wasm's pieces: `object_begin()`, `key(s)`, `string(s)`, `int(n)`, `bool(b)`, `null()`, `array_begin()`,
 `array_end()`, `object_end()`, each with the comma it needs); `jw_num(w, x)` writes an f64 (the shortest text
 reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w, s)` writes the JSON value in the text
 `s` (parsed and re-emitted: a stored entry into a document).
 
-Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_raw`) over the text `s`; its events (json-wasm's `event`, read
+Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_mut` its borrow) over the text `s`; its events (json-wasm's
+`event`, read
 with `match`: `key`, `string` and `number` carry a `str` of the content) come from `next_event` in the builders.
 `jr_num(s)` reads a number's text (the browser's `Number`) and `jr_int(s)` an integer's (here); `jp_skip(p)` skips
 the value after a key (one event, or a container
@@ -29,7 +31,7 @@ FILE = "editor-json.atz"
 # point and an exponent).
 NUM_TEXT_MAX = 32
 
-TYPE_EXPORTS = ["jw_t", "jw_raw", "jp_t", "jp_raw"]
+TYPE_EXPORTS = []
 EXPORTS = [
     "jw_new",
     "jw_num",
@@ -123,7 +125,7 @@ def module(e):
         x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
         x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
         names = ["t_pv"]
-        for n in ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_new"]:
+        for n in ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"]:
             x.append(e.let(n, e.fld(e.v("types"), n)))
             names.append(n)
         for name in HOOKS:
@@ -154,8 +156,9 @@ def module(e):
         )
         x.append(e.let("jw_t", e.fld(e.v("jwr"), "type")))
         x.append(e.let("jw_raw", e.fld(e.v("jwr"), "raw")))
+        x.append(e.let("jw_mut", e.fld(e.v("jwr"), "mut")))
         x.append(e.let("jw_make", e.fld(e.v("jwr"), "new")))
-        names += ["jw_t", "jw_raw", "jw_make"]
+        names += ["jw_t", "jw_raw", "jw_mut", "jw_make"]
         # the reader's block, owned: freed with the parser over it
         x.append(
             e.let(
@@ -181,8 +184,9 @@ def module(e):
         )
         x.append(e.let("jp_t", e.fld(e.v("jp_r"), "type")))
         x.append(e.let("jp_raw", e.fld(e.v("jp_r"), "raw")))
+        x.append(e.let("jp_mut", e.fld(e.v("jp_r"), "mut")))
         x.append(e.let("jp_make", e.fld(e.v("jp_r"), "new")))
-        return ["jp_t", "jp_raw", "jp_make"]
+        return ["jp_t", "jp_raw", "jp_mut", "jp_make"]
 
     x, names = stack(e, k, [level1, level2])
     v = e.v
@@ -200,9 +204,10 @@ def module(e):
         x,
         "jw_new",
         ["buf"],
-        ["bytes_raw"],
+        ["bytes_mut"],
         "jw_t",
-        e.ret(e.mb.as_(e.call(k.lo("jw_make"), v("buf")), k.lo("jw_t"))),
+        # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
+        e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
     )
     # The number's text from the browser into a scratch block, then the writer's `number`.
     k.block(x, "jw_numbuf", NUM_TEXT_MAX)
@@ -210,7 +215,7 @@ def module(e):
         x,
         "jw_num",
         ["w", "x"],
-        ["jw_raw", "t_f64"],
+        ["jw_mut", "t_f64"],
         "t_void",
         e.seq(
             e.let("h", k.call("h_num_format", v("x"))),
@@ -228,7 +233,7 @@ def module(e):
         x,
         "jw_key_int",
         ["w", "n"],
-        ["jw_raw", "t_i32"],
+        ["jw_mut", "t_i32"],
         "t_void",
         e.seq(
             # The magnitude as u32 covers the most negative i32.
@@ -298,7 +303,8 @@ def module(e):
                 "rd",
                 e.mb.as_(k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")), k.lo("rd_own")),
             ),
-            e.let("pr", e.mb.as_(e.call(k.lo("jpar_new"), v("rd")), k.lo("jpar_type"))),
+            # the parser keeps the block's raw pointer; the record made below owns both, the block outliving the parser
+            e.let("pr", e.mb.as_(e.call(k.lo("jpar_new"), k.m(v("rd"), "raw", e.tup())), k.lo("jpar_type"))),
             e.ret(
                 k.call("jp_make", e.rec(p("p", k.m(v("pr"), "move", e.tup())), p("rd", k.m(v("rd"), "move", e.tup()))))
             ),
@@ -308,7 +314,7 @@ def module(e):
         x,
         "jw_text",
         ["w", "s"],
-        ["jw_raw", "str_t"],
+        ["jw_mut", "str_t"],
         "t_void",
         e.seq(e.let("p", k.dcall("jp_new", v("s"))), *replay("value")),
     )
@@ -354,7 +360,7 @@ def module(e):
         x,
         "jp_skip",
         ["p"],
-        ["jp_raw"],
+        ["jp_mut"],
         "t_void",
         e.seq(
             e.let("depth", k.i32(0)),
@@ -384,7 +390,7 @@ def module(e):
         x,
         "jp_value",
         ["p", "out"],
-        ["jp_raw", "bytes_raw"],
+        ["jp_mut", "bytes_mut"],
         "t_void",
         e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
     )
@@ -393,7 +399,7 @@ def module(e):
         x,
         "jp_value_or_null",
         ["p", "out"],
-        ["jp_raw", "bytes_raw"],
+        ["jp_mut", "bytes_mut"],
         "t_i32",
         e.seq(
             k.m(v("out"), "clear", e.tup()),

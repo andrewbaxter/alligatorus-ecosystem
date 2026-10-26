@@ -2,8 +2,9 @@
 same curve (wat target; dependencies, typed with the ecosystem's libraries).
 
 A spline is an owned record (`spline_t`, `spline_own`, `spline_raw`; `sp_new(nch)` makes an empty one with `nch`
-channels, owned) of its channel count `nch` and its `nodes`, a vec of node records (`node_t`, `node_raw`;
-`sp_node(sp, i)`, raw): the position `x`, `y`; the Bézier handles relative to the node, in (`hix`, `hiy`) and out
+channels, owned; `spline_ref`/`spline_mut` its borrow types, which every `sp_*` takes) of its channel count `nch`
+and its `nodes`, a vec of node records (`node_t`, `node_raw`; `sp.nodes.at(i)` is node `i`'s place, a borrow of the
+record): the position `x`, `y`; the Bézier handles relative to the node, in (`hix`, `hiy`) and out
 (`hox`, `hoy`); the time `t` (ms); `geom`, the geometry of the segment to the next node (the enumeration `geom`,
 enum-wasm.atz: `geom_t`, constants `geom.line`...); and per channel the channel's value (`c`, an `f64s` of `nch`)
 and the interpolation of the channel over the segment to the next node (`ci`, a vec of the enumeration `interp`,
@@ -67,9 +68,12 @@ HOBBY_A = (5**0.5 - 1) / 2
 HOBBY_B = (3 - 5**0.5) / 2
 INTERPS = ["step", "linear", "smooth", "catmull"]
 
-TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples", "track"] for f in ["t", "own", "raw"]] + [
+TYPE_EXPORTS = [
+    pre + "_" + f for pre in ["spline", "segs", "samples", "track"] for f in ["t", "own", "raw", "ref", "mut"]
+] + [
     "node_t",
     "node_raw",
+    "node_mut",
     "geom",
     "geom_t",
     "interp",
@@ -80,7 +84,6 @@ TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples", "track"] 
 EXPORTS = [
     "sp_new",
     "sp_count",
-    "sp_node",
     "sp_geom_of",
     "sp_geom_index",
     "sp_interp_of",
@@ -105,19 +108,20 @@ EXPORTS = [
 ]
 
 
-def node_at(k, e, sp, i, node_raw):
-    """Builders: node `i` of the spline `sp` (a raw record), raw (`node_raw`: the raw node type, lowered)."""
-    return e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), node_raw)
+def node_at(k, e, sp, i):
+    """Builders: the place of node `i` of the spline `sp` (a reference to the record): a borrow of the node record,
+    read and assigned through its fields."""
+    return k.m(e.fld(sp, "nodes"), "at", i)
 
 
-def channel_at(k, e, sp, i, c, node_raw):
+def channel_at(k, e, sp, i, c):
     """Builders: the place of channel `c` of node `i` of the spline `sp` (a raw record)."""
-    return k.m(e.fld(node_at(k, e, sp, i, node_raw), "c"), "at", c)
+    return k.m(e.fld(node_at(k, e, sp, i), "c"), "at", c)
 
 
-def interp_at(k, e, sp, i, c, node_raw):
+def interp_at(k, e, sp, i, c):
     """Builders: the place of the interpolation of channel `c` over the segment from node `i`."""
-    return k.m(e.fld(node_at(k, e, sp, i, node_raw), "ci"), "at", c)
+    return k.m(e.fld(node_at(k, e, sp, i), "ci"), "at", c)
 
 
 def sample_channel_at(k, e, out, j, c):
@@ -142,10 +146,10 @@ def _record(e, x, name, fields):
             e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields])))),
         )
     )
-    for f in ["t", "own", "raw"]:
+    for f in ["t", "own", "raw", "ref", "mut"]:
         x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     x.append(e.let(name + "_make", e.fld(e.v(name + "_r"), "new")))
-    return [name + "_" + f for f in ["t", "own", "raw", "make"]]
+    return [name + "_" + f for f in ["t", "own", "raw", "ref", "mut", "make"]]
 
 
 def module(e):
@@ -170,9 +174,9 @@ def module(e):
     def level2(x):
         _imports(e, x)
         x.append(e.let("interps_r", e.call(e.fld(e.v("vec"), "type"), e.v("interp_t"))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("interps_" + f, e.fld(e.v("interps_r"), "type" if f == "t" else f)))
-        return ["interps_" + f for f in ["t", "own", "raw", "new"]]
+        return ["interps_" + f for f in ["t", "own", "raw", "new", "ref", "mut"]]
 
     def level2b(x):
         _imports(e, x)
@@ -193,9 +197,9 @@ def module(e):
     def level3(x):
         _imports(e, x)
         x.append(e.let("nodes_r", e.call(e.fld(e.v("vec"), "type"), e.v("node_t"))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("nodes_" + f, e.fld(e.v("nodes_r"), "type" if f == "t" else f)))
-        return ["nodes_" + f for f in ["t", "own", "raw", "new"]]
+        return ["nodes_" + f for f in ["t", "own", "raw", "new", "ref", "mut"]]
 
     def level4(x):
         _imports(e, x)
@@ -227,17 +231,17 @@ def module(e):
         return k.m(col(rec, name), "at", i)
 
     def node(sp, i):
-        return node_at(k, e, sp, i, k.lo("node_raw"))
+        return node_at(k, e, sp, i)
 
     def nat(sp, name, i):
         """The place of the field `name` of node `i` of the spline `sp`."""
         return e.fld(node(sp, i), name)
 
     def chan(sp, i, c):
-        return channel_at(k, e, sp, i, c, k.lo("node_raw"))
+        return channel_at(k, e, sp, i, c)
 
     def chani(sp, i, c):
-        return interp_at(k, e, sp, i, c, k.lo("node_raw"))
+        return interp_at(k, e, sp, i, c)
 
     def gc(name):
         """The geometry constant `name`."""
@@ -277,11 +281,10 @@ def module(e):
         x,
         "sp_count",
         ["sp"],
-        ["spline_raw"],
+        ["spline_ref"],
         "t_i32",
         e.ret(e.mb.as_(e.fld(col(v("sp"), "nodes"), "len"), k.lo("t_i32"))),
     )
-    k.dep(x, "sp_node", ["sp", "i"], ["spline_raw", "t_i32"], "node_raw", e.ret(node(v("sp"), v("i"))))
     # The geometries and interpolations by index (a document's, a dropdown's), and back; an index out of range traps.
     for name, variants, c in [("geom", GEOMS, gc), ("interp", INTERPS, ic)]:
         k.dep(
@@ -305,7 +308,7 @@ def module(e):
         x,
         "sp_node_new",
         ["sp"],
-        ["spline_raw"],
+        ["spline_ref"],
         "node_t",
         e.seq(
             e.let("cz", k.call("f64s_new", e.tup())),
@@ -328,7 +331,7 @@ def module(e):
         x,
         "sp_push",
         ["sp"],
-        ["spline_raw"],
+        ["spline_mut"],
         "t_i32",
         e.seq(
             e.let("i", k.dcall("sp_count", v("sp"))),
@@ -340,7 +343,7 @@ def module(e):
         x,
         "sp_insert",
         ["sp", "i"],
-        ["spline_raw", "t_i32"],
+        ["spline_mut", "t_i32"],
         "t_void",
         k.m(col(v("sp"), "nodes"), "insert", e.tup(v("i"), k.dcall("sp_node_new", v("sp")))),
     )
@@ -348,16 +351,16 @@ def module(e):
         x,
         "sp_remove",
         ["sp", "i"],
-        ["spline_raw", "t_i32"],
+        ["spline_mut", "t_i32"],
         "t_void",
         e.seq(e.let("gone", k.m(col(v("sp"), "nodes"), "remove", v("i")))),
     )
-    k.dep(x, "sp_clear", ["sp"], ["spline_raw"], "t_void", k.m(col(v("sp"), "nodes"), "clear", e.tup()))
+    k.dep(x, "sp_clear", ["sp"], ["spline_mut"], "t_void", k.m(col(v("sp"), "nodes"), "clear", e.tup()))
     k.dep(
         x,
         "sp_copy",
         ["dst", "src"],
-        ["spline_raw", "spline_raw"],
+        ["spline_mut", "spline_ref"],
         "t_void",
         e.seq(
             k.dcall("sp_clear", v("dst")),
@@ -423,7 +426,7 @@ def module(e):
         x,
         "segs_resize",
         ["segs", "n"],
-        ["segs_raw", "t_i32"],
+        ["segs_mut", "t_i32"],
         "t_void",
         e.seq(
             *[k.m(col(v("segs"), c), "clear", e.tup()) for c in CTRL_COLUMNS + ["l"]],
@@ -452,7 +455,7 @@ def module(e):
         x,
         "sp_catmull",
         [n + q for n in "abcd" for q in "xy"] + ["segs", "i"],
-        ["t_f64"] * 8 + ["segs_raw", "t_i32"],
+        ["t_f64"] * 8 + ["segs_mut", "t_i32"],
         "t_void",
         e.seq(
             # knot intervals: square roots of the chords (centripetal), never zero
@@ -521,7 +524,7 @@ def module(e):
         x,
         "sp_point",
         ["segs", "i", "u"],
-        ["segs_raw", "t_i32", "t_f64"],
+        ["segs_ref", "t_i32", "t_f64"],
         "pt_t",
         e.seq(
             *[e.let(c, at(v("segs"), c, v("i"))) for c in CTRL_COLUMNS],
@@ -540,7 +543,7 @@ def module(e):
         x,
         "sp_measure",
         ["segs", "i"],
-        ["segs_raw", "t_i32"],
+        ["segs_mut", "t_i32"],
         "t_void",
         e.seq(
             e.let("acc", f(0)),
@@ -573,7 +576,7 @@ def module(e):
         x,
         "sp_natural",
         ["sp", "segs", "from", "to"],
-        ["spline_raw", "segs_raw", "t_i32", "t_i32"],
+        ["spline_ref", "segs_mut", "t_i32", "t_i32"],
         "t_void",
         e.seq(
             e.let("n", k.sub(v("to"), v("from"))),
@@ -750,7 +753,7 @@ def module(e):
         x,
         "sp_hobby",
         ["sp", "segs", "from", "to"],
-        ["spline_raw", "segs_raw", "t_i32", "t_i32"],
+        ["spline_ref", "segs_mut", "t_i32", "t_i32"],
         "t_void",
         e.seq(
             e.let("n", k.sub(v("to"), v("from"))),
@@ -902,7 +905,7 @@ def module(e):
         x,
         "sp_prepare",
         ["sp", "segs"],
-        ["spline_raw", "segs_raw"],
+        ["spline_ref", "segs_mut"],
         "t_void",
         e.seq(
             e.let("n", k.dcall("sp_count", v("sp"))),
@@ -1043,7 +1046,7 @@ def module(e):
         x,
         "sp_length",
         ["segs"],
-        ["segs_raw"],
+        ["segs_ref"],
         "t_f64",
         e.seq(
             e.let("acc", f(0)),
@@ -1063,7 +1066,7 @@ def module(e):
         x,
         "sp_channel",
         ["sp", "i", "u", "c"],
-        ["spline_raw", "t_i32", "t_f64", "t_i32"],
+        ["spline_ref", "t_i32", "t_f64", "t_i32"],
         "t_f64",
         e.seq(
             e.let("n", k.dcall("sp_count", v("sp"))),
@@ -1138,7 +1141,7 @@ def module(e):
         x,
         "sp_param",
         ["segs", "i", "l"],
-        ["segs_raw", "t_i32", "t_f64"],
+        ["segs_ref", "t_i32", "t_f64"],
         "t_f64",
         e.seq(
             k.for_(
@@ -1169,7 +1172,7 @@ def module(e):
         x,
         "sp_fill",
         ["sp", "segs", "i", "u", "s", "out"],
-        ["spline_raw", "segs_raw", "t_i32", "t_f64", "t_f64", "samples_raw"],
+        ["spline_ref", "segs_ref", "t_i32", "t_f64", "t_f64", "samples_mut"],
         "t_void",
         e.seq(
             e.let("pt", k.dcall("sp_point", v("segs"), v("i"), v("u"))),
@@ -1204,7 +1207,7 @@ def module(e):
         x,
         "sp_sample",
         ["sp", "segs", "spacing", "out"],
-        ["spline_raw", "segs_raw", "t_f64", "samples_raw"],
+        ["spline_ref", "segs_ref", "t_f64", "samples_mut"],
         "t_void",
         e.seq(
             *[k.m(col(v("out"), c), "clear", e.tup()) for c in SAMPLE_COLUMNS + ["seg", "c"]],
@@ -1249,7 +1252,7 @@ def module(e):
         x,
         "sp_speeds",
         ["xs", "ys", "ts", "out"],
-        ["f64s_raw"] * 4,
+        ["f64s_ref"] * 3 + ["f64s_mut"],
         "t_void",
         e.seq(
             k.m(v("out"), "clear", e.tup()),
@@ -1284,7 +1287,7 @@ def module(e):
         x,
         "sp_fit",
         ["track", "nch", "amount", "out"],
-        ["track_raw", "t_i32", "t_f64", "spline_raw"],
+        ["track_ref", "t_i32", "t_f64", "spline_mut"],
         "t_void",
         e.seq(
             k.dcall("sp_clear", v("out")),
@@ -1468,7 +1471,7 @@ def module(e):
         x,
         "sp_nearest_node",
         ["sp", "x", "y"],
-        ["spline_raw", "t_f64", "t_f64"],
+        ["spline_ref", "t_f64", "t_f64"],
         "t_i32",
         e.seq(
             e.let("best", f(1e300)),
@@ -1488,7 +1491,7 @@ def module(e):
         x,
         "sp_nearest_seg",
         ["segs", "x", "y"],
-        ["segs_raw", "t_f64", "t_f64"],
+        ["segs_ref", "t_f64", "t_f64"],
         "near_t",
         e.seq(
             e.let("best", f(1e300)),

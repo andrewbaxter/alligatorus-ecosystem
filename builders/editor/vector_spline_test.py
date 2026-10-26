@@ -30,7 +30,7 @@ def module(e):
 
         def nd(sp, i):
             """Node `i` of the spline `sp` (raw)."""
-            return e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_raw")))
+            return e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_mut")))
 
         def nat(sp, name, i):
             return e.fld(nd(sp, i), name)

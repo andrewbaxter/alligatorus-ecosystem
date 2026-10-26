@@ -1,2 +1,5 @@
-collections/vec-test-err-cast.atz
-collections/enum-test-err.atz
+collections/vec-test-err-cast.atz  already has an owner: move() it, or forget() it where ownership leaves the bindings
+collections/enum-test-err.atz  Non-exhaustive match: missing case for tag
+collections/owned-test-err-alias.atz  borrow: value used mutably while value.* is borrowed shared
+collections/owned-test-err-temp.atz  borrow: value used mutably while value.* is borrowed shared
+collections/owned-test-err-recv.atz  owned temporary (vec(owned ptr(void))) used directly: bind it or pass it where an owned value is taken

@@ -106,12 +106,12 @@ def module(e):
 
     body = e.seq(
         e.seq(
-            e.let("a", owned(e.call(_lo(e, "sp_adopt"), malloc(16)))),
-            e.let("b", owned(e.call(_lo(e, "sp_clone"), e.v("a")))),
-            e.let("c2", owned(e.call(_lo(e, "sp_clone"), e.v("b")))),
-            e.seq(e.let("d", owned(e.call(_lo(e, "sp_clone"), e.v("c2"))))),
-            e.let("e2", owned(e.call(_lo(e, "sp_adopt"), malloc(16)))),
-            e.let("f", owned(e.call(_lo(e, "sp_adopt"), malloc(16)))),
+            e.let("a", owned(e.call(fn_of(e, _lo(e, "sp_adopt")), malloc(16)))),
+            e.let("b", owned(e.call(fn_of(e, _lo(e, "sp_clone")), e.v("a")))),
+            e.let("c2", owned(e.call(fn_of(e, _lo(e, "sp_clone")), e.v("b")))),
+            e.seq(e.let("d", owned(e.call(fn_of(e, _lo(e, "sp_clone")), e.v("c2"))))),
+            e.let("e2", owned(e.call(fn_of(e, _lo(e, "sp_adopt")), malloc(16)))),
+            e.let("f", owned(e.call(fn_of(e, _lo(e, "sp_adopt")), malloc(16)))),
             e.let("g", e.call(e.fld(e.v("f"), "move"), e.tup())),
             e.call(puts, _lo(e, "s_end")),
         ),

@@ -1740,58 +1740,29 @@ def _def_extern_type(e, x):
     rt_lift_impl(e, x, "lt_extern")
     rt_bind_impl(e, x, "lt_extern", e.mb.types_string())
     rt_use_impl(e, x, "lt_extern")
-    x.append(
-        e.impl_interface(
-            e.v("lt_extern"),
-            asp_iface(e, "function"),
-            e.p(
-                "call",
-                body(
+    # The call of an extern function: a call of its symbol, the host boundary for borrowed arguments.
+    _fn_call_impl(
+        e,
+        x,
+        "lt_extern",
+        im0(e, "lfn", "params", asp(e, xx(e), in_(e, "base"), "lfn")),
+        im0(e, "lfn", "ret", asp(e, xx(e), in_(e, "base"), "lfn")),
+        im0(e, "lfn", "varargs", asp(e, xx(e), in_(e, "base"), "lfn")),
+        [
+            push(e, e.v("out"), _dep_inst(e, "ld_extern", e.p("name", in_(e, "name")), e.p("ty", in_(e, "base")))),
+            e.foreach(in_(e, "libs"), "l", push(e, e.v("out"), _dep_inst(e, "ld_lib", e.p("name", e.v("l"))))),
+            _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+            e.let(
+                "fnv",
+                _lval_of(
                     e,
-                    e.let("out", _insts_new(e)),
-                    push(
-                        e,
-                        e.v("out"),
-                        _dep_inst(e, "ld_extern", e.p("name", in_(e, "name")), e.p("ty", in_(e, "base"))),
+                    hf_rec(
+                        e, "h_gval", e.p("cv", a(e, "function")), e.p("base", in_(e, "base")), e.p("mem", e.b(False))
                     ),
-                    e.foreach(in_(e, "libs"), "l", push(e, e.v("out"), _dep_inst(e, "ld_lib", e.p("name", e.v("l"))))),
-                    e.let(
-                        "rv",
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                asp_iface(e, "function"),
-                                "call",
-                                lookup_v(e, xx(e), in_(e, "base"), asp_iface(e, "function")),
-                                e.rec(
-                                    e.p("xx", xx(e)),
-                                    e.p("loc", loc(e)),
-                                    e.p(
-                                        "function",
-                                        hf_rec(
-                                            e,
-                                            "h_gval",
-                                            e.p("cv", a(e, "function")),
-                                            e.p("base", in_(e, "base")),
-                                            e.p("mem", e.b(False)),
-                                        ),
-                                    ),
-                                    e.p("argument", a(e, "argument")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("rv"))),
-                    e.if_only(
-                        cve_has(e, e.v("rv")),
-                        ret_m(e, ok_cve(e, cv_of(e, _code_of(e, e.v("out")), cve_value(e, e.v("rv"))))),
-                    ),
-                    e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
                 ),
             ),
-            e.p("exception_type", e.option_type_lowered_none()),
-        )
+        ],
+        True,
     )
 
 
@@ -2067,12 +2038,183 @@ def _extern_fn_body(e):
     )
 
 
+def _boundary_arg(e, ec):
+    """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is."""
+    plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
+    return e.if_else(
+        has_b(e, xx(e), cve_type(e, ec), plain_i),
+        unwrap_cve_m(
+            e,
+            bim(
+                e,
+                plain_i,
+                "plain",
+                lookup_v(e, xx(e), cve_type(e, ec), plain_i),
+                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", ec)),
+            ),
+        ),
+        ec,
+    )
+
+
+def _fn_call_impl(e, x, obj, params, ret, varargs, callee, boundary):
+    """The `function` aspect of a callable llvm type: the call's argument (one element, or a tuple of them) converted
+    to `params` (the rest as they are when `varargs`) and passed to a `call` of `fnv`, yielding a value of `ret`.
+    `callee` are the statements that append the callee's code to `out` and bind `fnv`. `boundary`: the callee is an
+    extern function (`_boundary_arg`)."""
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            asp_iface(e, "function"),
+            e.p(
+                "call",
+                body(
+                    e,
+                    e.let("out", _insts_new(e)),
+                    *callee,
+                    e.let("args", e.list_new(lt(e, "lval"))),
+                    e.let("pmap", e.map_new(str_(e), ty(e))),
+                    e.let("pn", e.rec(e.p("v", e.int_of(0)))),
+                    e.foreach(
+                        params,
+                        "p",
+                        e.seq(
+                            e.call_m(e.v("pmap"), "put", e.tup(to_str(e, e.fld(e.v("pn"), "v")), e.v("p"))),
+                            e.incr(e.fld(e.v("pn"), "v")),
+                        ),
+                    ),
+                    e.let("elems", e.list_new(e.mb.types_cve())),
+                    e.let("argv", a(e, "argument")),
+                    e.let("single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs))),
+                    e.if_only(e.v("single"), push(e, e.v("elems"), e.v("argv"))),
+                    e.if_only(
+                        e.not_(e.v("single")),
+                        e.seq(
+                            e.if_only(
+                                e.not_(cve_has(e, e.v("argv"))),
+                                ret_m(e, err_cve(e, loc(e), "call argument has no value")),
+                            ),
+                            e.let("tk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple"))),
+                            e.if_only(
+                                e.not_(e.fld(e.v("tk"), "is_some")),
+                                ret_m(e, err_cve(e, loc(e), "call arguments must be a tuple")),
+                            ),
+                            e.foreach(
+                                bim(
+                                    e,
+                                    asp_iface(e, "tuple"),
+                                    "take_elements",
+                                    e.fld(e.v("tk"), "value"),
+                                    e.rec(
+                                        e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, e.v("argv")))
+                                    ),
+                                ),
+                                "er",
+                                e.seq(e.let("ec0", unwrap_cve_m(e, e.v("er"))), push(e, e.v("elems"), e.v("ec0"))),
+                            ),
+                        ),
+                    ),
+                    e.let("st", e.rec(e.p("i", e.int_of(0)))),
+                    e.foreach(
+                        e.v("elems"),
+                        "ec",
+                        e.seq(
+                            e.let("ec1", _boundary_arg(e, e.v("ec")) if boundary else e.v("ec")),
+                            e.if_only(
+                                e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
+                                e.seq(
+                                    e.let(
+                                        "v",
+                                        unwrap_cve_m(
+                                            e,
+                                            try_er(
+                                                e,
+                                                _operand(
+                                                    e,
+                                                    xx(e),
+                                                    loc(e),
+                                                    _xmod(e),
+                                                    e.call_m(e.v("pmap"), "get", to_str(e, e.fld(e.v("st"), "i"))),
+                                                    e.v("ec1"),
+                                                ),
+                                                cve_t(e),
+                                            ),
+                                        ),
+                                    ),
+                                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                                    push(e, e.v("args"), _lval_of(e, e.v("v"))),
+                                ),
+                            ),
+                            e.if_only(
+                                e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
+                                e.seq(
+                                    e.if_only(
+                                        e.not_(varargs),
+                                        ret_m(e, err_cve(e, loc(e), "too many call arguments")),
+                                    ),
+                                    e.let(
+                                        "v",
+                                        unwrap_cve_m(
+                                            e, try_er(e, _ssa(e, xx(e), loc(e), _xmod(e), e.v("ec1")), cve_t(e))
+                                        ),
+                                    ),
+                                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                                    push(e, e.v("args"), _lval_of(e, e.v("v"))),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("st"), "i")),
+                        ),
+                    ),
+                    e.if_only(
+                        e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
+                        ret_m(e, err_cve(e, loc(e), "too few call arguments")),
+                    ),
+                    e.if_only(
+                        has(e, xx(e), ret, "lvoid"),
+                        e.seq(
+                            push(
+                                e,
+                                e.v("out"),
+                                _inst(
+                                    e,
+                                    loc(e),
+                                    "call",
+                                    e.p("res", e.opt_none(str_(e))),
+                                    e.p("fn", e.v("fnv")),
+                                    e.p("args", e.v("args")),
+                                ),
+                            ),
+                            ret_m(e, ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
+                        ),
+                    ),
+                    e.let("r", _fresh(e, _xmod(e))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(
+                            e,
+                            loc(e),
+                            "call",
+                            e.p("res", e.opt_some(str_(e), e.v("r"))),
+                            e.p("fn", e.v("fnv")),
+                            e.p("args", e.v("args")),
+                        ),
+                    ),
+                    e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _lval_new(e, ret, e.v("r"))))),
+                ),
+            ),
+            e.p("exception_type", e.option_type_lowered_none()),
+        )
+    )
+
+
 def module(e):
     x = []
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id"]:
+    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -4930,6 +5072,24 @@ def module(e):
                 ),
             ),
             e.let("need_cast", e.not_(e.v("is_void"))),
+            # A sequence falls through without a value: a function with a result returns it (`return`).
+            e.if_only(
+                and_b(e, e.v("need_cast"), e.not_(cve_has(e, e.v("r")))),
+                e.match_of(
+                    e.eresult_err(
+                        e.mb.eval_value(),
+                        e.v("loc"),
+                        e.cat(
+                            e.s("function body yields no value but the function returns "),
+                            bim0(e, e.mb.eval_type(), "desc", e.v("fret")),
+                        ),
+                    ),
+                    "__x",
+                    None,
+                    e.p("ok", e.mb.panic(e.s("unreachable"))),
+                    e.p("errs", target_mb.panic_errs(e, "llvm", "compile failed", e.v("__x"))),
+                ),
+            ),
             e.let(
                 "v",
                 _must_v(
@@ -5488,6 +5648,8 @@ def module(e):
     )
     _bind_impl(e, x, "lt_float")
     _set_impl(e, x, "lt_float")
+    # A pointer's element place type (values.atz `deref_i`): destructor.atz follows a reference through it.
+    x.append(e.impl_interface(e.v("lt_ptr"), e.fld(e.v("values"), "deref_i"), e.p("pointee", in_(e, "pointee"))))
     self_type(
         e,
         x,
@@ -5498,6 +5660,7 @@ def module(e):
             asp_id(e, "initial_bind"),
             lv(e, "lptr_id"),
             lv(e, "size_id"),
+            lv(e, "deref_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "hash_id"),
@@ -6056,149 +6219,18 @@ def module(e):
             e.p("varargs", in_(e, "varargs")),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v("lt_fn"),
-            asp_iface(e, "function"),
-            e.p(
-                "call",
-                body(
-                    e,
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
-                    e.let("fnv", _lval_of(e, a(e, "function"))),
-                    e.let("args", e.list_new(lt(e, "lval"))),
-                    e.let("pmap", e.map_new(str_(e), ty(e))),
-                    e.let("pn", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        in_(e, "params"),
-                        "p",
-                        e.seq(
-                            e.call_m(e.v("pmap"), "put", e.tup(to_str(e, e.fld(e.v("pn"), "v")), e.v("p"))),
-                            e.incr(e.fld(e.v("pn"), "v")),
-                        ),
-                    ),
-                    e.let("elems", e.list_new(e.mb.types_cve())),
-                    e.let("argv", a(e, "argument")),
-                    e.let("single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(in_(e, "varargs")))),
-                    e.if_only(e.v("single"), push(e, e.v("elems"), e.v("argv"))),
-                    e.if_only(
-                        e.not_(e.v("single")),
-                        e.seq(
-                            e.if_only(
-                                e.not_(cve_has(e, e.v("argv"))),
-                                ret_m(e, err_cve(e, loc(e), "call argument has no value")),
-                            ),
-                            e.let("tk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple"))),
-                            e.if_only(
-                                e.not_(e.fld(e.v("tk"), "is_some")),
-                                ret_m(e, err_cve(e, loc(e), "call arguments must be a tuple")),
-                            ),
-                            e.foreach(
-                                bim(
-                                    e,
-                                    asp_iface(e, "tuple"),
-                                    "take_elements",
-                                    e.fld(e.v("tk"), "value"),
-                                    e.rec(
-                                        e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, e.v("argv")))
-                                    ),
-                                ),
-                                "er",
-                                e.seq(e.let("ec0", unwrap_cve_m(e, e.v("er"))), push(e, e.v("elems"), e.v("ec0"))),
-                            ),
-                        ),
-                    ),
-                    e.let("st", e.rec(e.p("i", e.int_of(0)))),
-                    e.foreach(
-                        e.v("elems"),
-                        "ec",
-                        e.seq(
-                            e.if_only(
-                                e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
-                                e.seq(
-                                    e.let(
-                                        "v",
-                                        unwrap_cve_m(
-                                            e,
-                                            try_er(
-                                                e,
-                                                _operand(
-                                                    e,
-                                                    xx(e),
-                                                    loc(e),
-                                                    _xmod(e),
-                                                    e.call_m(e.v("pmap"), "get", to_str(e, e.fld(e.v("st"), "i"))),
-                                                    e.v("ec"),
-                                                ),
-                                                cve_t(e),
-                                            ),
-                                        ),
-                                    ),
-                                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                                    push(e, e.v("args"), _lval_of(e, e.v("v"))),
-                                ),
-                            ),
-                            e.if_only(
-                                e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
-                                e.seq(
-                                    e.if_only(
-                                        e.not_(in_(e, "varargs")),
-                                        ret_m(e, err_cve(e, loc(e), "too many call arguments")),
-                                    ),
-                                    e.let(
-                                        "v",
-                                        unwrap_cve_m(
-                                            e, try_er(e, _ssa(e, xx(e), loc(e), _xmod(e), e.v("ec")), cve_t(e))
-                                        ),
-                                    ),
-                                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                                    push(e, e.v("args"), _lval_of(e, e.v("v"))),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("st"), "i")),
-                        ),
-                    ),
-                    e.if_only(
-                        e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
-                        ret_m(e, err_cve(e, loc(e), "too few call arguments")),
-                    ),
-                    e.if_only(
-                        has(e, xx(e), in_(e, "ret"), "lvoid"),
-                        e.seq(
-                            push(
-                                e,
-                                e.v("out"),
-                                _inst(
-                                    e,
-                                    loc(e),
-                                    "call",
-                                    e.p("res", e.opt_none(str_(e))),
-                                    e.p("fn", e.v("fnv")),
-                                    e.p("args", e.v("args")),
-                                ),
-                            ),
-                            ret_m(e, ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
-                        ),
-                    ),
-                    e.let("r", _fresh(e, _xmod(e))),
-                    push(
-                        e,
-                        e.v("out"),
-                        _inst(
-                            e,
-                            loc(e),
-                            "call",
-                            e.p("res", e.opt_some(str_(e), e.v("r"))),
-                            e.p("fn", e.v("fnv")),
-                            e.p("args", e.v("args")),
-                        ),
-                    ),
-                    e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _lval_new(e, in_(e, "ret"), e.v("r"))))),
-                ),
-            ),
-            e.p("exception_type", e.option_type_lowered_none()),
-        )
+    _fn_call_impl(
+        e,
+        x,
+        "lt_fn",
+        in_(e, "params"),
+        in_(e, "ret"),
+        in_(e, "varargs"),
+        [
+            _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+            e.let("fnv", _lval_of(e, a(e, "function"))),
+        ],
+        False,
     )
     self_type(
         e,

@@ -132,10 +132,10 @@ def module(e):
         return e.mb.as_(v, lo("sp_own"))
 
     def adopt(v):
-        return e.call(lo("sp_adopt"), v)
+        return e.call(fn_of(e, lo("sp_adopt")), v)
 
     def clone(v):
-        return e.call(lo("sp_clone"), v)
+        return e.call(fn_of(e, lo("sp_clone")), v)
 
     body = e.seq(
         e.seq(

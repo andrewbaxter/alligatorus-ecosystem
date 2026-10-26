@@ -1,6 +1,6 @@
 """js-decls-test.atz (`decls`) and js-decls-app-test.atz: a declarations module exporting a js object type that refers
-to itself (`Node.parent: Node | null`), and an app importing it (harness/verify-js-decls.sh runs it under node), so a
-cyclic declaration crosses a module boundary."""
+to itself (`Node.parent: Node | null`), and an app importing it (tests/verify/verify-js-decls.sh runs it under node), so
+a cyclic declaration crosses a module boundary."""
 
 
 def _jsf(e, name):

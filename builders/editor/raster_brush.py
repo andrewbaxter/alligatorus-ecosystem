@@ -9,7 +9,8 @@ share of a pixel's wet ink a bristle takes per dab), `reload` (how far a bristle
 bristles, in radii), `seed` (the bristles' layout).
 
 
-A job is an owned record (`job_t`, `job_own`, `job_raw`): `br_new(img, color, brush, stops, nstops, ch_pressure,
+A job is an owned record (`job_t`, `job_own`; `job_mut` its mutable borrow type, which the `br_*` take): `br_new(img,
+color, brush, stops, nstops, ch_pressure,
 ch_speed, ch_tilt_x, ch_tilt_y)` makes one (owned) painting on the image `img` (raster-tiles.atz, borrowed: it
 outlives the job) in the color model `color` (raster-color.atz, owned: the job takes it) with the brush `brush` and
 the ink colors of the gradient `stops` (an `f64s`, raster-color.atz's `rc_gradient`; both borrowed) over the run;
@@ -51,16 +52,27 @@ def _record(e, x, name, fields):
             e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields])))),
         )
     )
-    for f in ["t", "own", "raw"]:
+    for f in ["t", "own", "raw", "ref", "mut"]:
         x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     x.append(e.let(name + "_make", e.fld(e.v(name + "_r"), "new")))
-    return [name + "_" + f for f in ["t", "own", "raw", "make"]]
+    return [name + "_" + f for f in ["t", "own", "raw", "ref", "mut", "make"]]
 
 
 def module(e):
     k = Kit(e)
     type_names = [n for n in editor_types.EXPORTS if not n.endswith("_new")]
-    outer_types = ["ink_t", "rgb_t", "color_t", "img_raw", "samples_t", "samples_own", "samples_raw"]
+    outer_types = [
+        "ink_t",
+        "rgb_t",
+        "color_t",
+        "img_raw",
+        "img_ref",
+        "samples_t",
+        "samples_own",
+        "samples_raw",
+        "samples_ref",
+        "samples_mut",
+    ]
 
     def level1(x):
         _imports(e, x)
@@ -69,8 +81,9 @@ def module(e):
         x.append(e.let("ink_t", e.fld(e.v("color"), "ink_t")))
         x.append(e.let("rgb_t", e.fld(e.v("color"), "rgb_t")))
         x.append(e.let("color_t", e.fld(e.v("color"), "color_t")))
-        x.append(e.let("img_raw", e.fld(e.v("tiles"), "img_raw")))
-        for n in ["samples_t", "samples_own", "samples_raw"]:
+        for n in ["img_raw", "img_ref"]:
+            x.append(e.let(n, e.fld(e.v("tiles"), n)))
+        for n in ["samples_t", "samples_own", "samples_raw", "samples_ref", "samples_mut"]:
             x.append(e.let(n, e.fld(e.v("spline"), n)))
         return type_names + outer_types
 
@@ -80,9 +93,9 @@ def module(e):
         names += _record(e, x, "brush", [(f, "t_f64") for f in BRUSH_FIELDS])
         names += _record(e, x, "bristles", [(c, "f64s_t") for c in BRISTLE_COLUMNS])
         x.append(e.let("strokes_r", e.call(e.fld(e.v("vec"), "type"), e.v("samples_t"))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("strokes_" + f, e.fld(e.v("strokes_r"), "type" if f == "t" else f)))
-        return names + ["strokes_" + f for f in ["t", "own", "raw", "new"]]
+        return names + ["strokes_" + f for f in ["t", "own", "raw", "new", "ref", "mut"]]
 
     def level3(x):
         _imports(e, x)
@@ -139,9 +152,6 @@ def module(e):
     def b(name):
         return e.fld(j("brush"), name)
 
-    def raw(borrow, name):
-        return e.mb.as_(borrow, k.lo(name + "_raw"))
-
     def setv(name, val):
         return e.mb.set(v(name), val)
 
@@ -176,16 +186,18 @@ def module(e):
         x,
         "br_new",
         ["img", "color", "brush", "stops", "nstops", "cp", "cv", "ctx", "cty"],
-        ["img_raw", "color_t", "brush_raw", "f64s_raw", "t_i32"] + ["t_i32"] * 4,
+        ["img_ref", "color_t", "brush_ref", "f64s_ref", "t_i32"] + ["t_i32"] * 4,
         "job_t",
+        # The job keeps the pointers of the image, the brush and the stops (`raw()`): its holder keeps those alive
+        # for as long as the job (editor-raster owns all four).
         e.ret(
             k.call(
                 "job_make",
                 e.rec(
-                    p("img", v("img")),
+                    p("img", k.m(v("img"), "raw", e.tup())),
                     p("color", k.m(v("color"), "move", e.tup())),
-                    p("brush", v("brush")),
-                    p("stops", v("stops")),
+                    p("brush", k.m(v("brush"), "raw", e.tup())),
+                    p("stops", k.m(v("stops"), "raw", e.tup())),
                     p("nstops", v("nstops")),
                     p("strokes", k.call("strokes_new", e.tup())),
                     p(
@@ -209,7 +221,7 @@ def module(e):
         x,
         "br_stroke",
         ["job", "samples"],
-        ["job_raw", "samples_t"],
+        ["job_mut", "samples_t"],
         "t_void",
         e.seq(
             e.let("n", e.mb.as_(e.fld(col(v("samples"), "t"), "len"), k.lo("t_i32"))),
@@ -231,7 +243,7 @@ def module(e):
         x,
         "br_fresh",
         ["job", "t"],
-        ["job_raw", "t_f64"],
+        ["job_mut", "t_f64"],
         "t_void",
         e.seq(
             e.let("rgb", C("rc_gradient", j("stops"), j("nstops"), v("t"))),
@@ -251,15 +263,15 @@ def module(e):
         x,
         "br_start",
         ["job"],
-        ["job_raw"],
+        ["job_mut"],
         "t_void",
         e.seq(
             k.set(j("si"), e.n(0)),
             k.set(j("ki"), e.n(0)),
             k.set(j("before"), f(0)),
-            e.let("brs", raw(j("bristles"), "bristles")),
-            *[k.m(col(v("brs"), c), "clear", e.tup()) for c in BRISTLE_COLUMNS],
             k.dcall("br_fresh", v("job"), f(0)),
+            e.let("brs", k.mut(j("bristles"), "bristles")),
+            *[k.m(col(v("brs"), c), "clear", e.tup()) for c in BRISTLE_COLUMNS],
             e.let("state", k.trunc(b("seed"))),
             e.let("count", k.trunc(M("m_clamp", b("bristles"), f(1), f(1024)))),
             k.for_(
@@ -289,11 +301,11 @@ def module(e):
         x,
         "br_dab",
         ["job", "smp", "i", "t0"],
-        ["job_raw", "samples_raw", "t_i32", "t_f64"],
+        ["job_mut", "samples_ref", "t_i32", "t_f64"],
         "t_void",
         e.seq(
             e.let("img", j("img")),
-            e.let("data", raw(e.fld(v("img"), "data"), "f32s")),
+            e.let("data", k.mut(e.fld(v("img"), "data"), "f32s")),
             e.let("mmpp", e.fld(v("img"), "mmpp")),
             e.let("w", e.fld(v("img"), "w")),
             e.let("h", e.fld(v("img"), "h")),
@@ -329,7 +341,7 @@ def module(e):
             e.let(
                 "rb", k.fmax(k.mul(k.mul(b("bristle"), v("rad")), k.add(e.n(0.6), k.mul(e.n(0.6), v("pr")))), e.n(0.5))
             ),
-            e.let("brs", raw(j("bristles"), "bristles")),
+            e.let("brs", k.mut(j("bristles"), "bristles")),
             k.for_(
                 "q",
                 0,
@@ -421,16 +433,16 @@ def module(e):
         x,
         "br_step",
         ["job", "dabs"],
-        ["job_raw", "t_i32"],
+        ["job_mut", "t_i32"],
         "t_i32",
         e.seq(
             e.let("left", v("dabs")),
-            e.let("strokes", raw(j("strokes"), "strokes")),
+            e.let("strokes", k.mut(j("strokes"), "strokes")),
             k.loop(
                 "work",
                 k.if_(k.ge(j("si"), e.fld(v("strokes"), "len")), k.ret(k.i32(1))),
                 k.if_(k.le(v("left"), e.n(0)), k.ret(k.i32(0))),
-                e.let("samples", raw(k.m(v("strokes"), "at", j("si")), "samples")),
+                e.let("samples", k.mut(k.m(v("strokes"), "at", j("si")), "samples")),
                 e.let("n", e.mb.as_(e.fld(col(v("samples"), "t"), "len"), k.lo("t_i32"))),
                 k.if_(
                     k.ge(j("ki"), v("n")),

@@ -13,7 +13,7 @@
   `remove(i)` takes element `i` out (the elements after it shift down) and yields it; `extend(s)` pushes the
   elements of the slice `s` in order (elements without a destructor only: a slice's elements are not taken).
 - elements with a destructor (destructor.atz owned types): `push(x)` takes the value (an owned temporary or a
-  `move()`), `at(i)` and the slice's elements are borrows (destructor.borrow: usable as the under type, assignable
+  `move()`), `at(i)` and the slice's elements are borrows (lifetimes.mut: usable as the under type, assignable
   with an owned value, which destroys the old one, never bindable), `pop()` yields an owned option owning the
   element (option.atz: matching a temporary moves it out), and `clear()` and the owned vec's drop destroy every
   element. `data` is the raw under
@@ -25,40 +25,47 @@ past the capacity whose byte size fits the 32-bit size arithmetic. A byte vec pl
 stands in for a growable string.
 """
 
-from ..memory import destructor, readonly
+from ..memory import destructor, lifetimes, readonly
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    up,
-    tuple_elements,
-    fn_type_of,
-    bool_t,
-    has_b,
     a,
     alloc_or_trap,
     bim,
     bim0,
     body,
+    bool_t,
     const_eval_in,
     const_fn,
     const_type_arg,
     conv,
     cve_has,
+    cve_t,
     err_cve,
+    fail_ret,
+    floor_join,
+    floor_none,
     fn_of,
+    fn_type_of,
     graft,
     handle_methods,
     handle_type,
+    has_b,
     ident_of,
     in_,
     int_as,
+    levels_dispatch,
+    levels_impl,
     loc,
     lookup,
+    refuse_borrow_part,
     ret_m,
     self_v,
+    tuple_elements,
     ty,
     ty_desc,
     unwrap_cve_m,
+    up,
     xx,
 )
 
@@ -73,6 +80,17 @@ CAP_CELL = 3
 MIN_CAP = 4
 
 METHODS = ["at", "push", "pop", "clear", "slice", "insert", "remove", "extend"]
+# How each method borrows the vec (values.atz's `mkind_i`): accessors inherit the reference's kind and yield borrows.
+KINDS = {
+    "at": ("inherit", "borrow"),
+    "push": ("mut", "value"),
+    "pop": ("mut", "value"),
+    "clear": ("mut", "value"),
+    "slice": ("shared", "value"),
+    "insert": ("mut", "value"),
+    "remove": ("mut", "value"),
+    "extend": ("mut", "value"),
+}
 PLACES = ["len", "cap", "data"]
 # The largest byte size the 32-bit size arithmetic handles.
 MAX_BYTES = 2147483647
@@ -505,6 +523,7 @@ HOST_FN_TYPES = ["push_t", "insert_t", "remove_t"]
 # What the vec type carries: the element and pointer types, the slice and option types of its elements, and its
 # method dependencies.
 FIELDS = [
+    "floor",
     "elem",
     "pv",
     "pi32",
@@ -584,7 +603,14 @@ def _host_types(e, out):
     out.append(
         e.let(
             "elem_ref",
-            e.if_else(e.v("elem_drops"), e.call(e.lower(e.fld(e.v("destructor"), "borrow")), e.v("elem")), e.v("elem")),
+            e.if_else(
+                e.v("elem_drops"),
+                e.call(
+                    e.lower(e.fld(e.v("lifetimes"), "mut")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
+                ),
+                e.v("elem"),
+            ),
         )
     )
     out.append(
@@ -608,6 +634,7 @@ def _setup(e, tg):
     dependencies that need them, and the vec types over all of it (constants here)."""
     out = []
     for name in [
+        "floor",
         "elem",
         "pelem",
         "pref",
@@ -685,6 +712,8 @@ def _setup(e, tg):
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
+                p("ref", e.fld(e.v("owned_r"), "ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
                 p("raw", e.v("raw")),
                 p("new", e.fld(e.v("owned_r"), "new")),
             )
@@ -696,7 +725,10 @@ def _setup(e, tg):
 def _vt(e, x):
     """The unowned vec handle type: a pointer carrying the element type, the vec's places and its method
     dependencies."""
-    fields = [p(f, bool_t(e) if f == "elem_drops" else ty(e)) for f in FIELDS]
+    fields = [
+        p(f, bool_t(e) if f == "elem_drops" else e.fld(e.v("destructor"), "floor_t") if f == "floor" else ty(e))
+        for f in FIELDS
+    ]
     places = {
         "len": lambda self_as: e.mb.as_(e.mb.field(self_as("pi32"), e.n(LEN_CELL)), e.lower(in_(e, "ro_i32"))),
         "cap": lambda self_as: e.mb.as_(e.mb.field(self_as("pi32"), e.n(CAP_CELL)), e.lower(in_(e, "ro_i32"))),
@@ -718,7 +750,10 @@ def _vt(e, x):
         desc_expr=e.cat(e.s("vec("), ty_desc(e, in_(e, "elem")), e.s(")")),
         identity="elem",
         ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds=KINDS,
+        extra_dispatch=[levels_dispatch(e)],
     )
+    levels_impl(e, x, "vt")
 
     def dep(kind):
         return fn_of(e, e.lower(e.v("m_" + kind)))
@@ -804,6 +839,7 @@ def module(e, kind):
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("d", e.define()))
@@ -832,6 +868,8 @@ def module(e, kind):
         e.let("argv", a(e, "argument")),
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "vec.type: argument has no value"))),
         *const_type_arg(e, "vec.type", e.v("argv"), "elem"),
+        refuse_borrow_part(e, "vec.type", e.s("the element type"), e.v("elem"), fail_ret(e)),
+        e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
         *size_of(e, "vec.type", e.v("elem"), "elem_size"),
         e.let("name", e.cat(e.s("vec_"), ident_of(e, ty_desc(e, e.v("elem"))))),
     ]

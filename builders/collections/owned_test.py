@@ -2,7 +2,10 @@
 (destructor.atz owned blocks over `ptr(void)`); the exit status is the number of destroy calls, expected 12:
 vec: pop (1, the popped binding drops), assigning through `at(0)` (1, the old element), clear (2), the owned vec's
 drop (2); map: an overwriting put (1), remove (1), clear (2), the owned map's drop (1); a labeled block yielding an
-owned binding's value by `move()` (1: the moved binding does not drop, the block's value does)."""
+owned binding's value by `move()` (1: the moved binding does not drop, the block's value does). ERR_ALIAS (llvm)
+holds a shared borrow of an element across a `push` of the vec, which must fail to compile; ERR_TEMP (llvm) does the
+same with an unbound element reference: the first element of a tuple whose second element pushes to the vec; ERR_RECV
+(llvm) calls a method on an owned temporary (a fresh vec), which would never be destroyed."""
 
 from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
@@ -13,6 +16,9 @@ LLVM = "llvm"
 WASM = "wasm"
 FILES = {LLVM: "owned-test.atz", WASM: "owned-test-wasm.atz"}  # plus owned-test-ir.atz: the llvm IR logged
 EXPECTED_DESTROYS = 12
+ERR_ALIAS = "err_alias"
+ERR_TEMP = "err_temp"
+ERR_RECV = "err_recv"
 
 
 def _lo(e, name):
@@ -105,9 +111,9 @@ def module(e, kind, mode=APP):
             ),
         )
     )
-    for f in ["type", "own"]:
+    for f in ["type", "own", "ref"]:
         setup2.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    exported += ["blk_type", "blk_own"]
+    exported += ["blk_type", "blk_own", "blk_ref"]
     setup2.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
     top = []
@@ -148,7 +154,11 @@ def module(e, kind, mode=APP):
             method("v", "push", block()),
             e.seq(e.let("p", method("v", "pop", e.tup()))),
             e.mb.set(method("v", "at", e.n(0)), block()),
-            e.let("r", e.mb.as_(method("v", "at", e.n(1)), _lo(e, "t_pv"))),
+            # a shared borrow of an element, used (reborrowed), dropped with its block before the vec changes
+            e.seq(
+                e.let("r", e.mb.as_(method("v", "at", e.n(1)), _lo(e, "blk_ref"))),
+                e.mb.as_(e.v("r"), _lo(e, "blk_ref")),
+            ),
             method("v", "clear", e.tup()),
             method("v", "push", block()),
             method("v", "push", block()),
@@ -166,6 +176,41 @@ def module(e, kind, mode=APP):
             ),
         ),
     )
+    if mode in (ERR_ALIAS, ERR_TEMP, ERR_RECV):
+        # A borrow of an element held while the vec grows (its buffer may move) must not compile: a bound one, or a
+        # reference still pending as an operand (the tuple's first element) while its sibling pushes.
+        held = (
+            e.seq(
+                e.let("r", e.mb.as_(method("v", "at", e.n(0)), _lo(e, "blk_ref"))),
+                method("v", "push", block()),
+                e.mb.as_(e.v("r"), _lo(e, "blk_ref")),
+            )
+            if mode == ERR_ALIAS
+            else e.tup(
+                method("v", "at", e.n(0)),
+                e.mb.labeled("grow", e.seq(method("v", "push", block()), e.mb.return_to("grow", e.n(0)))),
+            )
+        )
+        bad = e.seq(e.let("v", e.call(_lo(e, "blks_new"), e.tup())), method("v", "push", block()), held)
+        if mode == ERR_RECV:
+            bad = e.call(e.fld(e.call(_lo(e, "blks_new"), e.tup()), "push"), block())
+        top.append(
+            e.let(
+                "bad",
+                e.call(
+                    e.fld(e.v("llvm"), "func_fn"),
+                    e.rec(
+                        e.p("mod", e.v("ll")),
+                        e.p("name", e.s("bad")),
+                        e.p("params", e.tup()),
+                        e.p("ty", e.v("main_fn_t")),
+                        e.p("body", e.stage(e.seq(bad, e.ret(cell())))),
+                    ),
+                ),
+            )
+        )
+        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        return top
     if kind == LLVM:
         top.append(
             e.let(

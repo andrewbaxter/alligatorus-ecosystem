@@ -2,7 +2,7 @@
 escapes, a nested array and a text copied in) and its reader over the text written: the events in order, the numbers
 read back, a
 value skipped, a value copied out and one copied back in (the number text conversions need the browser's intrinsics
-and are checked in the editor harness); it prints the index of the first failed check (exit status 1)."""
+and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1)."""
 
 from ..eco_mb import p
 from . import editor_json, wasi_test

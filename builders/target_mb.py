@@ -751,9 +751,8 @@ def as_object(e, value):
 
 
 def recv_of(e):
-    """In a bound method's `call`: the receiver, the code value stored as the method value's data."""
-    data = e.fld(e.call(e.mb.must_reinterpret(), e.tup(cve_value(e, a(e, "function")), voc_t(e))), "data")
-    return e.call(e.mb.must_reinterpret(), e.tup(data, cve_t(e)))
+    """In a bound method's `call`: the receiver, the `recv` field (a code value) of the method value's type."""
+    return in_(e, "recv")
 
 
 def lookup_v(e, xx_, typ, iface_type):
@@ -1326,14 +1325,17 @@ def method_fields(e, x, obj, groups, when=None):
                                             e.rec(
                                                 p(
                                                     "type",
-                                                    mk(e, meth_of[m], p("op", e.s(m))),
-                                                ),
-                                                p(
-                                                    "data",
-                                                    as_object(
-                                                        e, cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value")))
+                                                    mk(
+                                                        e,
+                                                        meth_of[m],
+                                                        p("op", e.s(m)),
+                                                        p(
+                                                            "recv",
+                                                            cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value"))),
+                                                        ),
                                                     ),
                                                 ),
+                                                p("data", e.tup()),
                                             ),
                                         ),
                                     ),
@@ -1352,9 +1354,9 @@ def method_fields(e, x, obj, groups, when=None):
 
 
 def method_type(e, x, obj, desc):
-    """A bound method's type: `{op}`, callable (its `function` aspect is implemented by the caller); a value's data
-    is the receiver."""
-    def_obj(e, x, obj, desc, e.rec(p("op", str_(e))))
+    """A bound method's type: `{op, recv}` (the operation's name and the receiver, a code value), callable (its
+    `function` aspect is implemented by the caller)."""
+    def_obj(e, x, obj, desc, e.rec(p("op", str_(e)), p("recv", cve_t(e))))
     no = e.mb.as_(e.b(False), bool_t(e))
     self_type(
         e,
@@ -1608,6 +1610,8 @@ def handle_type(
     identity_eq=None,
     field=None,
     extra_dispatch=(),
+    kinds=None,
+    meth_fields=(),
 ):
     """A handle type over a representation (the field `under`: a pointer, or a tuple): its field aspect gives the
     places (`places` maps a name to the staged place over `self_as`, the handle as its representation or, through
@@ -1620,7 +1624,10 @@ def handle_type(
     type), else any two are; `identity_eq(mine, theirs)` compares the identity field when it is not a type.
     `field`, when given, is `(field body, keys)` replacing the field aspect made from `places` and `methods` (a
     handle whose members are not fixed when its type object is defined); `extra_dispatch` is further (aspect id,
-    aspect value) pairs the type answers itself (values.atz's aspects, say) instead of through its representation."""
+    aspect value) pairs the type answers itself (values.atz's aspects, say) instead of through its representation;
+    `kinds` maps each method to how it borrows the receiver (`method_kinds`; `True` when the module implements the
+    aspect itself), else the methods are plain (their receiver is not tracked); `meth_fields` are further fields of
+    the bound method type (a module with its own `field` sets them)."""
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, desc, e.rec(*fields))
     x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(k, in_(e, k)) for k, _ in fields]))
@@ -1707,7 +1714,7 @@ def handle_type(
     handle_binding(e, x, obj + "_b", desc + " binding")
     handle_binds(e, x, obj, under, obj + "_b", desc)
     meth = obj + "_meth"
-    def_obj(e, x, meth, desc + " method", e.rec(p("kind", str_(e)), p("ht", ty(e))))
+    def_obj(e, x, meth, desc + " method", e.rec(p("kind", str_(e)), p("ht", ty(e)), p("recv", cve_t(e)), *meth_fields))
 
     def self_as(type_field):
         as_under = e.mb.as_(graft(e, a(e, "value")), e.lower(in_(e, under)))
@@ -1768,14 +1775,18 @@ def handle_type(
                                         e.rec(
                                             p(
                                                 "type",
-                                                mk(e, meth, p("kind", e.s(m)), p("ht", outer(e))),
-                                            ),
-                                            p(
-                                                "data",
-                                                as_object(
-                                                    e, cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value")))
+                                                mk(
+                                                    e,
+                                                    meth,
+                                                    p("kind", e.s(m)),
+                                                    p("ht", outer(e)),
+                                                    p(
+                                                        "recv",
+                                                        cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value"))),
+                                                    ),
                                                 ),
                                             ),
+                                            p("data", e.tup()),
                                         ),
                                     ),
                                 ),
@@ -1804,14 +1815,103 @@ def handle_type(
         x,
         meth,
         e.cat(e.s(desc + "."), in_(e, "kind")),
-        e.aspect_dispatch(asp_id(e, "function")),
+        method_dispatch(e) if kinds is not None else e.aspect_dispatch(asp_id(e, "function")),
         no,
         cast_to_panic(e),
         no,
         cast_to_panic(e),
         no,
     )
+    if isinstance(kinds, dict):
+        method_kinds(e, x, meth, kinds)
     return meth
+
+
+def method_dispatch(e):
+    """A bound method type's aspects: its call (`function`) and how it borrows its receiver (values.atz's
+    `mkind_i`, implemented by `method_kinds`)."""
+    return e.mb.if_of(
+        [
+            (e.eq(a(e, "key"), asp_id(e, "function")), e.opt_some(e.mb.types_aspect(), outer(e))),
+            (e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "mkind_id"))), e.opt_some(e.mb.types_aspect(), outer(e))),
+        ],
+        e.opt_none(e.mb.types_aspect()),
+    )
+
+
+def method_kinds(e, x, meth, kinds, key="kind"):
+    """`mkind_i` on the bound method type `meth`: `kinds` maps a method name to `(self, result)` (`self` "shared",
+    "mut" or "inherit"; `result` "value" or "borrow"), looked up by the type's `key` field (the method's name)."""
+    x.append(
+        e.impl_interface(
+            e.v(meth),
+            e.fld(e.v("values"), "mkind_i"),
+            p(
+                "method_kinds",
+                body(
+                    e,
+                    *[
+                        e.if_only(
+                            e.eq(in_(e, key), e.s(name)),
+                            ret_m(e, e.rec(p("self", e.dstr(self_k)), p("result", e.dstr(result_k)))),
+                        )
+                        for name, (self_k, result_k) in kinds.items()
+                    ],
+                    e.mb.panic(e.cat(e.s("method kinds: unknown method "), in_(e, key))),
+                ),
+            ),
+        )
+    )
+
+
+def refuse_borrow_part(e, label, what, typ, fail):
+    """Host statement in a module binding `destructor`: the stored field or element type `typ` (`what` names it, an
+    expression) may not be a borrow type: a stored reference carries a lifetime level (lifetimes.set's `at`);
+    `fail(msg)` leaves with the error."""
+    return e.if_only(
+        has_b(e, xx(e), typ, e.lower(e.fld(e.v("destructor"), "lb_m"))),
+        fail(
+            e.cat(
+                e.s(label + ": "),
+                what,
+                e.s(" is "),
+                ty_desc(e, typ),
+                e.s(", a borrow type; a stored reference carries a lifetime level (lifetimes.set's at)"),
+            )
+        ),
+    )
+
+
+def fail_ret(e):
+    """The `fail` of a const function's host body: its error result."""
+    return lambda msg: ret_m(e, err_cve(e, loc(e), msg))
+
+
+def floor_none(e):
+    """The empty level floor (destructor's `floor_t`), in a module binding `destructor`."""
+    return e.opt_none(e.lower(e.fld(e.v("destructor"), "floor_rec_t")))
+
+
+def floor_join(e, acc, typ, ret_inner):
+    """The level floor `acc` joined with the part type `typ`'s (destructor.floor_join), leaving the method on an
+    error (`ret_inner` its result type; none: a throwing host function, the errors rethrown)."""
+    res = e.call(
+        e.lower(e.fld(e.v("destructor"), "floor_join")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("acc", acc), p("type", typ)),
+    )
+    if ret_inner is None:
+        return e.match_of(res, "__fj", None, p("ok", e.v("__fj")), p("errs", e.mb.throw_(e.v("__fj"))))
+    return unwrap_m(e, res, ret_inner)
+
+
+def levels_dispatch(e):
+    """The `extra_dispatch` entry of an aggregate handle type answering destructor's `levels_m` itself."""
+    return (e.lower(e.fld(e.v("destructor"), "levels_m_id")), outer(e))
+
+
+def levels_impl(e, x, obj):
+    """Statement: the aggregate type `obj` implements destructor's `levels_m` with its `floor` field."""
+    x.append(e.impl_interface(e.v(obj), e.fld(e.v("destructor"), "levels_m"), p("floor", in_(e, "floor"))))
 
 
 def loan_return_check(e, xx_, loc_, r, target):
@@ -1828,7 +1928,9 @@ def loan_return_check(e, xx_, loc_, r, target):
                     e.mb.eval_value(),
                     loc_,
                     e.cat(
-                        e.s("function returns a borrow of its own "),
+                        e.s("function returns a borrow ("),
+                        ty_desc(e, cve_type(e, r)),
+                        e.s(") of its own "),
                         bim0(e, loan_i, "origin", lookup_v(e, xx_, cve_type(e, r), loan_i)),
                         e.s(": return an owned value (move() it out) or a borrow of a parameter"),
                     ),

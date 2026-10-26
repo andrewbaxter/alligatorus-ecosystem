@@ -1,0 +1,119 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+/* The variables merman sets on <html> (panel_theme_apply), with fixed values. */
+:root {
+  --merman-background: #1d1f21; --merman-text-color: #c5c8c6; --merman-cursor-color: #f0c674;
+  --merman-hover-color: #4a4d50; --merman-icon-color: #969896; --merman-details-background: #282a2e;
+  --merman-invalid-color: #cc6666; --merman-error-mark-color: #cc6666;
+  --merman-font-family: sans-serif; --merman-font-size: 4mm;
+  --merman-spacing-panel: 2mm; --merman-spacing-row_transverse: 0.5mm; --merman-spacing-row_converse: 1mm;
+  --merman-spacing-inline_gap: 1mm; --merman-spacing-toolbar_gap: 1mm;
+}
+html, body { margin: 0; height: 100%; background: var(--merman-background); color: var(--merman-text-color);
+  font-family: var(--merman-font-family); font-size: var(--merman-font-size); }
+#root { position: absolute; inset: 0; display: flex; overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+// A stand-in for merman's editor pane (merman/web/src/panels/editor.rs) and the ide's document history: one document,
+// its undo levels, files in memory. `window.host` is for the verify scripts: `undo()`, `redo()`, `docText()`, `files`,
+// `logs`, `stop()`, `outside(text)` (a change of the document from outside).
+const decoder = new TextDecoder();
+const host = {
+  instance: null, doc: null, docs: {}, levels: [], pos: 0, files: {}, logs: [], errors: [], started: false,
+};
+const mem = () => new Uint8Array(host.instance.exports.memory.buffer);
+const read = (ptr, len) => mem().slice(ptr, ptr + len);
+const str = (ptr, len) => decoder.decode(read(ptr, len));
+const deliver = (bytes) => {
+  const ptr = host.instance.exports.alloc(bytes.length);
+  mem().set(bytes, ptr);
+  return ptr;
+};
+const contents = () => {
+  const x = host.instance.exports;
+  return read(x.doc_ptr(), x.doc_len());
+};
+const later = (f) => setTimeout(() => { try { f(); } catch (e) { host.errors.push(String(e && e.stack || e)); } }, 0);
+host.docText = () => decoder.decode(host.docs[host.doc] || new Uint8Array());
+host.undo = () => {
+  if (host.pos === 0) return false;
+  host.pos--;
+  const level = host.levels[host.pos];
+  host.instance.exports.on_level(deliver(level), level.length, 0);
+  host.docs[host.doc] = contents();
+  return true;
+};
+host.redo = () => {
+  if (host.pos === host.levels.length) return false;
+  const level = host.levels[host.pos];
+  host.pos++;
+  host.instance.exports.on_level(deliver(level), level.length, 1);
+  host.docs[host.doc] = contents();
+  return true;
+};
+host.outside = (text) => {
+  const bytes = new TextEncoder().encode(text);
+  host.docs[host.doc] = bytes;
+  host.levels.splice(host.pos);
+  host.levels.push(new Uint8Array());
+  host.pos++;
+  host.instance.exports.on_doc(deliver(bytes), bytes.length);
+};
+host.stop = () => { host.instance.exports.stop(); };
+const imports = {
+  fs_read(req, ptr, len) {
+    const path = str(ptr, len);
+    later(() => {
+      const bytes = host.files[path];
+      if (bytes === undefined) host.instance.exports.on_fs(req, 1, 0, 0);
+      else host.instance.exports.on_fs(req, 0, deliver(bytes), bytes.length);
+    });
+  },
+  fs_write(req, pathPtr, pathLen, ptr, len) {
+    const path = str(pathPtr, pathLen);
+    host.files[path] = read(ptr, len);
+    later(() => host.instance.exports.on_fs(req, 0, 0, 0));
+  },
+  log(ptr, len) { host.logs.push(str(ptr, len)); },
+  doc_open(namePtr, nameLen, keyPtr, keyLen) {
+    host.doc = str(namePtr, nameLen);
+    host.key = str(keyPtr, keyLen);
+    host.levels = [];
+    host.pos = 0;
+    later(() => {
+      const bytes = host.docs[host.doc] || new Uint8Array();
+      host.instance.exports.on_doc(deliver(bytes), bytes.length);
+    });
+  },
+  doc_edit(ptr, len) {
+    const level = read(ptr, len);
+    host.levels.splice(host.pos);
+    host.levels.push(level);
+    host.pos++;
+    host.docs[host.doc] = contents();
+  },
+};
+window.host = host;
+window.addEventListener("error", (e) => host.errors.push(String(e.error && e.error.stack || e.message)));
+const initial = new URLSearchParams(location.search).get("doc");
+if (initial !== null) host.docs[new URLSearchParams(location.search).get("name")] = new TextEncoder().encode(initial);
+try {
+  const m = await import("./main.js");
+  await m.start({
+    root: document.getElementById("root"),
+    host: { imports, attach(instance) { host.instance = instance; } },
+    wasm: "main.wasm",
+  });
+  host.started = true;
+} catch (e) {
+  host.errors.push(String(e && e.stack || e));
+}
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 """js-srcmap-test.atz: a js app dir whose statements come through a const function's expansion, so its frame sidecar
-must chain each expanded statement to the call that produced it (harness/verify-js-srcmap.sh checks the map)."""
+must chain each expanded statement to the call that produced it (tests/verify/verify-js-srcmap.sh checks the map)."""
 
 from ..target_mb import body, const_eval_in, const_fn, loc, xx
 

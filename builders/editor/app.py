@@ -167,7 +167,7 @@ class App:
                 ),
             )
         )
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             mid.append(e.let("app_" + f, e.fld(e.v("app_r"), "type" if f == "t" else f)))
         mid_exported = (
             self.exported

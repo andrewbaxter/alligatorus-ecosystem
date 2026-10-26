@@ -8,8 +8,9 @@ A case group is a directory tests/cases/GROUP holding cases; its optional `apps`
 `<project>/<file>.atz`: the apps the group's cases run against) and, per case NAME, NAME.in (stdin), NAME.out
 (the stdout the app must produce) and optionally NAME.status (the exit status it must end with, 0 when
 absent). A case with a NAME.app file runs only on the module that file names, instead of the group's apps. A
-group may instead (or also) hold a `build-fails` file naming modules that must fail to build: those are left
-out of the `--build` pass and each is checked to fail.
+group may instead (or also) hold a `build-fails` file naming modules that must fail to build, each line a module
+and, after two spaces, text its error must contain: those are left out of the `--build` pass and each is checked to
+fail with that text.
 
 The compiler is the `at` command on PATH, or the one `AT` names.
 """
@@ -33,6 +34,17 @@ def _lines(path):
     if not path.exists():
         return []
     return [line.strip() for line in path.read_text().splitlines() if line.strip()]
+
+
+def _build_fails(group_dir):
+    """The group's `build-fails` entries: (module, text its build error must contain) pairs."""
+    entries = []
+    for line in _lines(group_dir / "build-fails"):
+        app, sep, want = line.partition("  ")
+        if not sep or not want.strip():
+            raise ValueError(f"{group_dir / 'build-fails'}: {app} names no expected error text")
+        entries.append((app, want.strip()))
+    return entries
 
 
 def _groups():
@@ -64,12 +76,16 @@ def build_roots(skip):
 def run_group(group):
     failed = []
     group_dir = CASES / group
-    for app in _lines(group_dir / "build-fails"):
+    for app, want in _build_fails(group_dir):
         name = f"{group}: {app} must fail to build"
         r = subprocess.run([_at(), "build", str(CODE / app)], capture_output=True, text=True)
         if r.returncode == 0:
             failed.append(name)
             print(f"FAIL {name}")
+        elif want not in r.stdout + r.stderr:
+            failed.append(name)
+            print(f"FAIL {name} with {want!r}; got:")
+            print("  " + (r.stdout + r.stderr).strip().replace("\n", "\n  "))
         else:
             print(f"ok   {name}")
         sys.stdout.flush()
@@ -107,7 +123,7 @@ def main():
         parser.error("unknown case group(s): " + ", ".join(unknown))
     failed = []
     if args.build:
-        skip = {app for g in all_groups for app in _lines(CASES / g / "build-fails")}
+        skip = {app for g in all_groups for app, _ in _build_fails(CASES / g)}
         failed.extend("build " + f for f in build_roots(skip))
     for group in args.groups or all_groups:
         failed.extend(run_group(group))

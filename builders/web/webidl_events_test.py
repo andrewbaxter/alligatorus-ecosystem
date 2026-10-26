@@ -3,7 +3,7 @@ intrinsics: `_start` creates a canvas and listens for `pointerdown` and `keydown
 capturing the canvas and body handles; the pointer closure adopts the event as a `PointerEvent` and writes
 `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events into the
 body's `tabIndex`; the key closure copies the `KeyboardEvent.key` string into memory (`string_len`, `string_copy`)
-and sets it as the body's `data-key` attribute (harness/verify-web-events.sh)."""
+and sets it as the body's `data-key` attribute (tests/verify/verify-web-events.sh)."""
 
 from ..collections import closure_wasm
 from ..eco_mb import p

@@ -12,17 +12,25 @@ Aspects on types (looked up through the type's aspect dispatch):
   `if` condition).
 - `zero_i`: `zero({xx, loc}) -> eresult(cve)`, stages the type's zero value (all bits clear: zero numbers, the null
   pointer, a tuple of zeros), the value a container holds where there is none yet.
-- `loan_i`: `origin(()) -> string`, answered by a borrowed value's type (destructor.atz's loan of a bound owned
-  value): what it was borrowed from. A target refuses to return a loan from a function (its origin is a local of
-  that function), the check every language with borrows makes.
+- `loan_i`: `origin(()) -> string`, answered by a borrow's type (destructor.atz's reference to a bound owned value,
+  lifetimes.atz's borrows of one): what it was borrowed from. A target refuses to return a loan from a function (its
+  origin is a local of that function, dropped as it returns).
+- `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
+  type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
+  ask it for a host import's argument alone, the foreign call boundary where tracking ends.
+- `mkind_i`: `method_kinds(()) -> {self: string, result: string}`, answered by a bound method's type (a value
+  whose data is its receiver): how the call borrows the receiver (`self`: "shared", "mut", or "inherit" for an
+  accessor whose result is a part of the receiver) and what it yields (`result`: "value", or "borrow" for a part of
+  the receiver, which keeps the receiver's provenance; destructor.atz checks calls through tracked references).
+- `deref_i`: `pointee(()) -> type`, answered by a target's pointer types: the type a pointer's element place has
+  (destructor.atz keeps a reference's provenance through a pointer to a borrow, as a container's `get` yields).
 - `ident_i`: `ident(()) -> unique`, the identity of the type's kind. A type answers it for itself, never by
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
 
 Callables for use in target code: `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`size_id`, `align_id`, `hash_id`, `eq_id`,
-`zero_id`, `ident_id`) are
-exported for type dispatch tables.
+`zero_id`, `ident_id`, `loan_id`, `plain_id`, `mkind_id`, `deref_id`) are exported for type dispatch tables.
 """
 
 from ..eco_mb import p
@@ -141,6 +149,16 @@ def module(e):
     _iface(e, top, "zero_i", "zero", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), _eres_cve_t(e))
     _iface(e, top, "ident_i", "ident", e.tup(), unique_t(e))
     _iface(e, top, "loan_i", "origin", e.tup(), e.mb.types_string())
+    _iface(e, top, "plain_i", "plain", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e))
+    _iface(e, top, "deref_i", "pointee", e.tup(), e.mb.eval_type())
+    _iface(
+        e,
+        top,
+        "mkind_i",
+        "method_kinds",
+        e.tup(),
+        e.rec(p("self", e.mb.types_string()), p("result", e.mb.types_string())),
+    )
     const_fn(
         e,
         top,
@@ -268,6 +286,9 @@ def module(e):
         p("zero_i", e.fld(e.v("zero_i"), "type")),
         p("ident_i", e.fld(e.v("ident_i"), "type")),
         p("loan_i", e.fld(e.v("loan_i"), "type")),
+        p("plain_i", e.fld(e.v("plain_i"), "type")),
+        p("mkind_i", e.fld(e.v("mkind_i"), "type")),
+        p("deref_i", e.fld(e.v("deref_i"), "type")),
         p("size_id", e.v("size_id")),
         p("align_id", e.v("align_id")),
         p("hash_id", e.v("hash_id")),
@@ -275,6 +296,9 @@ def module(e):
         p("zero_id", e.v("zero_id")),
         p("ident_id", e.v("ident_id")),
         p("loan_id", e.v("loan_id")),
+        p("plain_id", e.v("plain_id")),
+        p("mkind_id", e.v("mkind_id")),
+        p("deref_id", e.v("deref_id")),
         p("size", e.fld(e.v("size_b"), "func")),
         p("align", e.fld(e.v("align_b"), "func")),
         p("hash", e.fld(e.v("hash_b"), "func")),

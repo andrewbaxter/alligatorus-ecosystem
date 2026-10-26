@@ -1,4 +1,4 @@
-"""js-fail-<case>.atz: js apps that must fail to build with a static error (harness/verify-js-fails.sh checks the
+"""js-fail-<case>.atz: js apps that must fail to build with a static error (tests/verify/verify-js-fails.sh checks the
 message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
 condition, an undeclared global's type, a `throw` in a function declaring no exception type."""
 

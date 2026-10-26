@@ -23,7 +23,11 @@ from ..target_mb import (
     const_fn,
     conv,
     cve_has,
+    cve_t,
     err_cve,
+    fail_ret,
+    floor_join,
+    floor_none,
     fn_of,
     fn_type_of,
     graft,
@@ -32,12 +36,15 @@ from ..target_mb import (
     has_b,
     ident_of,
     in_,
+    levels_dispatch,
+    levels_impl,
     loc,
+    refuse_borrow_part,
     ret_m,
     self_v,
+    tuple_elements,
     ty,
     ty_desc,
-    tuple_elements,
     unwrap_cve_m,
     up,
     xx,
@@ -50,8 +57,15 @@ FILE = "idmap-wasm.atz"
 SETUP_MOD = 2
 BODY_MOD = 3
 BODY_SETUP = 1
-FIELDS = ["pv", "ppv", "value", "i32", "ro_i32", "map_raw", "ints_raw", "m_index", "m_put", "m_remove"]
+FIELDS = ["floor", "pv", "ppv", "value", "i32", "ro_i32", "map_raw", "ints_raw", "m_index", "m_put", "m_remove"]
 METHODS = ["index_of", "put", "remove", "get", "id_at"]
+KINDS = {
+    "index_of": ("shared", "value"),
+    "put": ("mut", "value"),
+    "remove": ("mut", "value"),
+    "get": ("inherit", "borrow"),
+    "id_at": ("shared", "value"),
+}
 
 
 def _func_dep(e, name, params, ty_, body_):
@@ -185,7 +199,7 @@ def _setup(e):
     """Staged in the caller's context: the map and order types over the value, the dependencies and the idmap
     types."""
     out = []
-    for name in ["value", "name", "drops"]:
+    for name in ["value", "name", "drops", "floor"]:
         out.append(e.let(name, e.lower(e.v(name))))
     for name in ["i32", "void", "readonly", "pv", "ppv", "ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, up(e, e.v(name), SETUP_MOD)))
@@ -229,6 +243,8 @@ def _setup(e):
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
+                p("ref", e.fld(e.v("owned_r"), "ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
                 p("raw", e.v("raw")),
                 p("new", e.fld(e.v("owned_r"), "new")),
             )
@@ -240,7 +256,7 @@ def _setup(e):
 def _it(e, x):
     """The unowned idmap handle type: the header pointer carrying the value type, the map and order types and the
     method dependencies."""
-    fields = [p(f, ty(e)) for f in FIELDS]
+    fields = [p(f, e.fld(e.v("destructor"), "floor_t") if f == "floor" else ty(e)) for f in FIELDS]
 
     def part(self_as, index, field):
         return e.mb.as_(e.mb.field(self_as("ppv"), e.n(index)), e.lower(in_(e, field)))
@@ -261,7 +277,10 @@ def _it(e, x):
         desc_expr=e.cat(e.s("idmap("), ty_desc(e, in_(e, "value")), e.s(")")),
         identity="value",
         ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds=KINDS,
+        extra_dispatch=[levels_dispatch(e)],
     )
+    levels_impl(e, x, "it")
 
     def dep(kind):
         return fn_of(e, e.lower(e.v("m_" + kind)))
@@ -326,6 +345,8 @@ def module(e):
         e.let("argv", a(e, "argument")),
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "idmap.type: argument has no value"))),
         *const_type_arg(e, "idmap.type", e.v("argv"), "value"),
+        refuse_borrow_part(e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)),
+        e.let("floor", floor_join(e, floor_none(e), e.v("value"), cve_t(e))),
         e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
         e.let("drops", has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic())),
         e.ret(e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))))),

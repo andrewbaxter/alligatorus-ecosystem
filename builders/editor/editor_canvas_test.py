@@ -1,7 +1,7 @@
 """editor-canvas-test.atz: an editor showing editor-canvas.atz: a 2x2 texture over a world rectangle, a circle and a
-line on the vector layer, the grid; its pointer and wheel events reach the canvas (harness/verify-editor-canvas.sh).
-The app record owns the canvas, the texture and the four listeners on the canvas element.
-"""
+line on the vector layer, the grid; its pointer and wheel events reach the canvas
+(tests/verify/verify-editor-canvas.sh). The app record owns the canvas, the texture and the four listeners on the canvas
+element."""
 
 from .app import App
 
@@ -47,7 +47,7 @@ def module(e):
         "tool",
         "canvas.cv_child_t",
         "canvas.cv_child_own",
-        [(m, "ev", "event_raw", e.seq()) for m in ["down", "move", "up", "dblclick"]],
+        [(m, "ev", "event_ref", e.seq()) for m in ["down", "move", "up", "dblclick"]],
     )
     start = e.seq(
         e.let("main", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),

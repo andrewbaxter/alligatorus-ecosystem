@@ -502,7 +502,8 @@ def module(e, mode):
                         _lo(e, "own_stream"),
                     ),
                 ),
-                _set(e, _lo(e, "g_audio_stream"), e.v("astream")),
+                # the callbacks reach the stream through the global: its raw pointer, alive while `astream` is
+                _set(e, _lo(e, "g_audio_stream"), e.call(e.fld(e.v("astream"), "raw"), e.tup())),
                 e.let(
                     "mprops",
                     e.mb.as_(
@@ -535,7 +536,7 @@ def module(e, mode):
                         _lo(e, "own_stream"),
                     ),
                 ),
-                _set(e, _lo(e, "g_midi_stream"), e.v("mstream")),
+                _set(e, _lo(e, "g_midi_stream"), e.call(e.fld(e.v("mstream"), "raw"), e.tup())),
                 _call_fn_tup(
                     e,
                     "pw_stream_connect",

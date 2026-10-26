@@ -1,6 +1,6 @@
 """js-loop-test.atz: a js app dir exercising `loop` and block returns on the js target: a loop left by a return to its
 enclosing block, a valued return out of a loop, two returns of one block sharing its slot, a nested loop leaving
-the outer block, and a function returning from inside a loop (harness/verify-js-loop.sh runs it under node). The
+the outer block, and a function returning from inside a loop (tests/verify/verify-js-loop.sh runs it under node). The
 loops count in the module variables `cnt` and `o`."""
 
 

@@ -10,7 +10,7 @@ rehashes to twice its capacity when full plus removed slots reach three quarters
 
 On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i32, `remove(k)` → i32 (1 when it
 was present), `clear()`; values with a destructor (destructor.atz owned types) are taken by `put` (an owned
-temporary or a `move()`), handed out by `get` as borrows (destructor.borrow) and destroyed by `remove`, by an
+temporary or a `move()`), handed out by `get` as mutable borrows (lifetimes.mut) and destroyed by `remove`, by an
 overwriting `put`, by `clear` and by the owned table's drop; keys are plain values (a key type with a destructor is
 refused);
 maps also have `get(k)` → option(ptr(value)) (option.atz; `some` of the value's place) and `put(k, v)`; sets have
@@ -20,24 +20,27 @@ over the `<name>_find`, `_insert`, `_remove`, `_rehash`, `_free` and `_new` func
 an allocation that fails traps, as does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
 """
 
-from ..memory import destructor, readonly
+from ..memory import destructor, lifetimes, readonly
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    up,
-    bim0,
     a,
     alloc_or_trap,
     asp_iface,
     bim,
+    bim0,
     body,
     const_eval_in,
     const_fn,
     conv,
     cve_has,
+    cve_t,
     cve_type,
     cve_value,
     err_cve,
+    fail_ret,
+    floor_join,
+    floor_none,
     fn_of,
     graft,
     handle_methods,
@@ -47,8 +50,11 @@ from ..target_mb import (
     in_,
     int_as,
     int_t,
+    levels_dispatch,
+    levels_impl,
     loc,
     lookup,
+    refuse_borrow_part,
     ret_m,
     self_v,
     str_,
@@ -56,6 +62,7 @@ from ..target_mb import (
     ty,
     ty_desc,
     unwrap_cve_m,
+    up,
     xx,
 )
 from .vec import const_type_arg, size_of
@@ -90,6 +97,17 @@ def _method_deps(with_values):
 BODY_MOD = 2
 BODY_HOST = 1
 SETUP_MOD = 2
+
+
+# How each method borrows the table (values.atz's `mkind_i`): `get` inherits the reference's kind and yields a borrow.
+KINDS = {
+    "get": ("inherit", "borrow"),
+    "put": ("mut", "value"),
+    "add": ("mut", "value"),
+    "has": ("shared", "value"),
+    "remove": ("mut", "value"),
+    "clear": ("mut", "value"),
+}
 
 
 def _methods(with_values):
@@ -709,7 +727,9 @@ MAX_BYTES = 2147483647
 
 def _fields(with_values):
     return (
-        ["key", "pv", "pi32", "ppv", "pu8", "pkey", "pvalue", "value_size", "ro_i32"] + DEPS + _method_deps(with_values)
+        ["floor", "key", "pv", "pi32", "ppv", "pu8", "pkey", "pvalue", "value_size", "ro_i32"]
+        + DEPS
+        + _method_deps(with_values)
     )
 
 
@@ -718,7 +738,7 @@ def _setup(e, tg, lay, with_values):
     dependency over the option type of the value places."""
     out = []
     for name in (
-        ["key", "pkey", "pvalue", "value_size", "name", "free_table", "new"]
+        ["floor", "key", "pkey", "pvalue", "value_size", "name", "free_table", "new"]
         + (["pvref"] if with_values else [])
         + DEPS
         + [d for d in _method_deps(with_values) if d != "m_get"]
@@ -766,6 +786,8 @@ def _setup(e, tg, lay, with_values):
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
+                p("ref", e.fld(e.v("owned_r"), "ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
                 p("raw", e.v("raw")),
                 p("new", e.fld(e.v("owned_r"), "new")),
             )
@@ -777,7 +799,10 @@ def _setup(e, tg, lay, with_values):
 def _ht(e, x, tg, lay, with_values):
     """The unowned table handle type: a pointer carrying the key (and value) types, its places and its method
     dependencies."""
-    fields = [p(k, int_t(e) if k == "value_size" else ty(e)) for k in _fields(with_values)]
+    fields = [
+        p(k, int_t(e) if k == "value_size" else e.fld(e.v("destructor"), "floor_t") if k == "floor" else ty(e))
+        for k in _fields(with_values)
+    ]
     methods = _methods(with_values)
     label = "map" if with_values else "set"
     places = {
@@ -797,7 +822,10 @@ def _ht(e, x, tg, lay, with_values):
         desc_expr=e.cat(e.s(label + "("), ty_desc(e, in_(e, "key")), e.s(")")),
         identity="key",
         ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds={m: KINDS[m] for m in methods},
+        extra_dispatch=[levels_dispatch(e)],
     )
+    levels_impl(e, x, "ht")
 
     def dep(kind):
         return fn_of(e, e.lower(e.v("clear" if kind == "clear" else "m_" + kind)))
@@ -849,6 +877,7 @@ def module(e, kind, with_values):
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("d", e.define()))
@@ -887,6 +916,10 @@ def module(e, kind, with_values):
         parts.extend(_tuple_arg(e, full, e.v("argv"), 2))
         parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.s("0")), "key"))
         parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.s("1")), "value"))
+        parts.append(refuse_borrow_part(e, full, e.s("the value type"), e.v("value"), fail_ret(e)))
+        parts.append(
+            e.let("floor", floor_join(e, floor_join(e, floor_none(e), e.v("key"), cve_t(e)), e.v("value"), cve_t(e)))
+        )
         # Values with a destructor are stored as their under type (`value_raw`); `get` hands out borrows
         # (`value_ref`); `remove`, `put` and `clear` destroy them through the adopting type (`value_own`).
         parts.append(e.let("value_drops", has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic())))
@@ -905,7 +938,12 @@ def module(e, kind, with_values):
             e.let(
                 "value_ref",
                 e.if_else(
-                    e.v("value_drops"), e.call(e.lower(e.fld(e.v("destructor"), "borrow")), e.v("value")), e.v("value")
+                    e.v("value_drops"),
+                    e.call(
+                        e.lower(e.fld(e.v("lifetimes"), "mut")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("value"))),
+                    ),
+                    e.v("value"),
                 ),
             )
         )
@@ -921,7 +959,9 @@ def module(e, kind, with_values):
         parts.append(e.let("max_cap_v", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("value_size"))))
     else:
         parts.extend(const_type_arg(e, full, e.v("argv"), "key"))
+        parts.append(e.let("floor", floor_join(e, floor_none(e), e.v("key"), cve_t(e))))
         parts.append(e.let("value_size", e.int_of(0)))
+    parts.append(refuse_borrow_part(e, full, e.s("the key type"), e.v("key"), fail_ret(e)))
     parts.extend(size_of(e, full, e.v("key"), "key_size"))
     parts.append(
         e.if_only(

@@ -21,7 +21,8 @@ closure's destroy: the owned captures' destroys, then the record's `free`. A clo
 (`fn([ptr(void)], ret)` for a `void` arg): `make(())` is an owned callable value over a null object pointer with a
 no-op destroy; its receiver parameter is the null pointer.
 
-`closure.callback_of(c)`, for a callable value `c` (raw or owned), is the wasm tuple `(call, object)` a WebIDL
+`closure.callback_of(c)`, for a callable value `c` (raw, owned, a reference or a borrow), is the wasm tuple `(call,
+object)` a WebIDL
 callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-wasm.atz): the reference
 (`fnref(fn([ptr(void), arg], ret))`, the vtable's first entry) to its `call` function and its object pointer
 (`ptr(void)`). The hook checks the reference's function type against the callback's signature.
@@ -29,8 +30,6 @@ callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-was
 
 from ..eco_mb import p
 from ..target_mb import (
-    up,
-    fn_type_of,
     a,
     bim0,
     body,
@@ -41,7 +40,9 @@ from ..target_mb import (
     conv,
     cve_type,
     err_cve,
+    floor_none,
     fn_of,
+    fn_type_of,
     fresh_unique,
     graft,
     has_b,
@@ -53,11 +54,12 @@ from ..target_mb import (
     lt,
     mk,
     ok_cve,
-    retag_values,
     ret_m,
+    retag_values,
     staged_in,
     ty,
     ty_desc,
+    up,
     xx,
 )
 from . import iface_wasm, record_wasm
@@ -161,9 +163,12 @@ def _ctor_out(e, kind, call_dep, destroy_dep):
     """In the staged result: the owning constructor type (destructor.owning_of over the callable's adopting type) of
     the constructor of `kind` over the vtable of the two dependency types (the call first, the destroy last) and
     the host's record and callable types."""
+    keys = [e.call(up(e, e.fld(e.v("lib"), "dep_key"), OUT_MOD), e.rec(p("dep", d))) for d in [call_dep, destroy_dep]]
     vt = e.call(
-        up(e, e.fld(e.v("lib"), "fnref_dep_types"), OUT_MOD),
-        e.rec(p("name", e.s("closure_vtable")), p("deps", e.list_new(e.mb.eval_type(), call_dep, destroy_dep))),
+        up(e, e.fld(e.v("lib"), "fnref_dep_keys"), OUT_MOD),
+        e.rec(
+            p("name", e.s("closure_vtable")), p("keys", e.list_new(up(e, e.fld(e.v("lib"), "fnkey_t"), OUT_MOD), *keys))
+        ),
     )
     inner = e.mb.as_(
         e.call(
@@ -201,7 +206,16 @@ def _callable(e, x):
                         e.rec(
                             p(
                                 "methods",
-                                e.rec(p("call", e.rec(p("arg", e.lower(e.v("argt"))), p("ret", e.lower(e.v("rett")))))),
+                                e.rec(
+                                    p(
+                                        "call",
+                                        e.rec(
+                                            p("arg", e.lower(e.v("argt"))),
+                                            p("ret", e.lower(e.v("rett"))),
+                                            p("self", e.s("mut")),
+                                        ),
+                                    )
+                                ),
                             )
                         ),
                     )
@@ -231,7 +245,7 @@ def _new(e, x):
         )
     )
     parts.append(e.let("dropt", record_wasm.ctor(e, "rctor", "drop", [])))
-    parts.append(e.let("destroy", record_wasm.destroy_dep(e, "closure_destroy", e.v("dropt"))))
+    parts.append(e.let("destroy", record_wasm.destroy_dep(e, "closure_destroy", e.v("dropt"), [])))
     parts.append(e.let("bodycv", field(e, e.v("fields"), "body")))
     out = e.mb.labeled(
         "__r",
@@ -269,8 +283,9 @@ def _of(e, x):
     parts += argument(e, "closure.of", "fields")
     parts += _callable_parts(e, "closure.of")
     parts += const_type_arg(e, "closure.of", field(e, e.v("fields"), "fn"), "fnt")
+    parts.append(e.let("fkey", e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", e.v("fnt"))))))
     parts.append(
-        e.let("fkey", e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("xx", xx(e)), p("dep", e.v("fnt")))))
+        e.let("ffn", e.call(e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", e.v("fkey")))))
     )
     parts.append(
         e.let(
@@ -284,7 +299,7 @@ def _of(e, x):
     )
     parts.append(
         e.if_only(
-            e.not_(is_equal(e, xx(e), e.call_m(e.v("fkey"), "fn", e.tup()), e.v("expected"))),
+            e.not_(is_equal(e, xx(e), e.v("ffn"), e.v("expected"))),
             ret_m(
                 e,
                 err_cve(
@@ -292,7 +307,7 @@ def _of(e, x):
                     loc(e),
                     e.cat(
                         e.s("closure.of: fn has type "),
-                        ty_desc(e, e.call_m(e.v("fkey"), "fn", e.tup())),
+                        ty_desc(e, e.v("ffn")),
                         e.s(", not "),
                         ty_desc(e, e.v("expected")),
                     ),
@@ -313,6 +328,7 @@ def _of(e, x):
                     p("caps", e.list_new(lt(e, "rfield"))),
                     p("size", e.int_of(0)),
                     p("pv", e.v("pv")),
+                    p("floor", floor_none(e)),
                 ),
                 ty(e),
             ),
@@ -353,19 +369,18 @@ def _callback_of(e, x):
         )
     )
     parts.append(e.let("ct0", cve_type(e, e.v("argv"))))
-    parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
     parts.append(e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))))
-    parts.append(e.let("is_owned", has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))))
+    # the callable's interface type: what an owned value, a reference to one or a borrow reads as
     parts.append(
         e.let(
             "raw",
-            e.if_else(
-                e.v("is_owned"),
-                bim0(e, e.v("owned_m"), "under", e.fld(lookup(e, xx(e), e.v("ct0"), e.v("owned_m")), "value")),
-                e.v("ct0"),
+            e.call(
+                e.lower(e.fld(e.v("destructor"), "under_of")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("ct0"))),
             ),
         )
     )
+    parts.append(e.let("is_owned", e.not_(is_equal(e, xx(e), e.v("raw"), e.v("ct0")))))
     parts.append(
         e.if_only(
             e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))),

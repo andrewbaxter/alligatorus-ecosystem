@@ -143,13 +143,13 @@ def module(e):
         "canvas.cv_child_t",
         "canvas.cv_child_own",
         [
-            ("down", "ev", "event_raw", pointer(0)),
-            ("move", "ev", "event_raw", pointer(1)),
-            ("up", "ev", "event_raw", pointer(2)),
+            ("down", "ev", "event_ref", pointer(0)),
+            ("move", "ev", "event_ref", pointer(1)),
+            ("up", "ev", "event_ref", pointer(2)),
             (
                 "dblclick",
                 "ev",
-                "event_raw",
+                "event_ref",
                 k.if_(
                     k.eq(sel, e.n(LAYER_SPLINES)),
                     k.if_(k.ne(ED("ed_insert", g("sm"), g("cv"), v("ev")), e.n(0)), changed()),
@@ -257,17 +257,38 @@ def module(e):
                 0,
                 ED("ed_count"),
                 "strokes",
-                e.let("sp", e.mb.as_(e.fld(ED("ed_eff", v("i")), "sp"), e.lower(e.fld(e.v("spline"), "spline_raw")))),
-                k.for_(
-                    "n",
-                    0,
-                    k.lib("spline", "sp_count", v("sp")),
-                    "nodes",
-                    e.let("nd", k.lib("spline", "sp_node", v("sp"), v("n"))),
-                    e.mb.set(v("x0"), k.fmin(v("x0"), e.fld(v("nd"), "x"))),
-                    e.mb.set(v("x1"), k.fmax(v("x1"), e.fld(v("nd"), "x"))),
-                    e.mb.set(v("y0"), k.fmin(v("y0"), e.fld(v("nd"), "y"))),
-                    e.mb.set(v("y1"), k.fmax(v("y1"), e.fld(v("nd"), "y"))),
+                # the stroke's edit record, borrowed through the editor's map
+                e.match_of(
+                    k.m(e.fld(g("ed"), "effs"), "get", ED("ed_id", v("i"))),
+                    "epl",
+                    None,
+                    e.p(
+                        "some",
+                        e.seq(
+                            e.let(
+                                "sp",
+                                e.mb.as_(
+                                    e.fld(
+                                        e.mb.as_(e.mb.field(v("epl"), e.n(0)), e.lower(e.fld(e.v("edit"), "eff_ref"))),
+                                        "sp",
+                                    ),
+                                    e.lower(e.fld(e.v("spline"), "spline_ref")),
+                                ),
+                            ),
+                            k.for_(
+                                "n",
+                                0,
+                                k.lib("spline", "sp_count", v("sp")),
+                                "nodes",
+                                e.let("nd", k.m(e.fld(v("sp"), "nodes"), "at", v("n"))),
+                                e.mb.set(v("x0"), k.fmin(v("x0"), e.fld(v("nd"), "x"))),
+                                e.mb.set(v("x1"), k.fmax(v("x1"), e.fld(v("nd"), "x"))),
+                                e.mb.set(v("y0"), k.fmin(v("y0"), e.fld(v("nd"), "y"))),
+                                e.mb.set(v("y1"), k.fmax(v("y1"), e.fld(v("nd"), "y"))),
+                            ),
+                        ),
+                    ),
+                    e.p("none", e.seq()),
                 ),
             ),
             CV("cv_fit", v("x0"), v("y0"), v("x1"), v("y1")),

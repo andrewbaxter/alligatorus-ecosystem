@@ -1,7 +1,7 @@
 """editor-layers-test.atz: an editor with a layer list (editor-layers.atz) of three layers (ids 1, 2, 3: A, B, C) and
 three buttons: one moves C first, one removes B, one adds and removes a layer CHURN times and logs how many WebIDL
 handles that left behind (the rooting check: 0). A row's visibility and opacity write the document as undo levels
-(harness/verify-editor-layers.sh)."""
+(tests/verify/verify-editor-layers.sh)."""
 
 from ..eco_mb import p
 from . import editor_layers

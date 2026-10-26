@@ -1,7 +1,7 @@
-"""editor-hello-test.atz: the smallest editor on merman's editor protocol (harness/verify-editor-hello.sh): `_start`
-puts a paragraph into the pane's element and opens the document `hello.txt`; an empty document is edited to
-`edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo and redo of that
-level swap the two texts; `stop` shows `stopped` and releases the handles."""
+"""editor-hello-test.atz: the smallest editor on merman's editor protocol (tests/verify/verify-editor-hello.sh):
+`_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty document is edited to
+`edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo and redo of that level
+swap the two texts; `stop` shows `stopped` and releases the handles."""
 
 from .merman_editor import FILE as EDITOR_FILE
 from ..editor import editor_types

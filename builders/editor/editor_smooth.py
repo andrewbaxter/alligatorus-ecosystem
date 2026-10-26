@@ -7,7 +7,8 @@ registers: entry 0 the layer's `{"a": amount}` (1 mm when absent), entry `id` a 
 only with its amount (a recording never changes), so `sm_amount` is what a later layer's edits of the fit are based
 on.
 
-The layer is an owned record (`sm_t`, `sm_raw`) owning its fits and controls: `sm_new(st, key, map, nch,
+The layer is an owned record (`sm_t`; `sm_ref`/`sm_mut` its borrow types, which the `sm_*` take; a fit is borrowed
+through `sm.fits`, `fit_ref`) owning its fits and controls: `sm_new(st, key, map, nch,
 parent, changed)` makes it (owned; `changed`, the editor's callable, owned, is called with the event after a control
 changed the document): `map` is an `ints` of `nch` channel selectors for the fit's channels (a recorded stroke's column
 by index in editor-record.atz's `CHANNELS`, -1 the speed), and its controls go into `parent`: the layer's amount, the
@@ -39,11 +40,21 @@ TEXTS = {
     "t_shared": "Use the layer's smoothing",
     "k_a": "a",
 }
-UI_TYPES = ["node_raw", "event_raw", "input_raw", "ev_cb_t", "inputw_t", "inputw_own", "button_t", "button_own"]
+UI_TYPES = [
+    "node_raw",
+    "node_ref",
+    "event_raw",
+    "input_ref",
+    "ev_cb_t",
+    "inputw_t",
+    "inputw_own",
+    "button_t",
+    "button_own",
+]
 # The controls, by index in the record's vecs.
 R_AMOUNT, R_OWN = 0, 1
 
-TYPE_EXPORTS = ["sm_t", "sm_raw", "fit_t", "fit_raw"]
+TYPE_EXPORTS = ["sm_t", "sm_raw", "sm_ref", "sm_mut", "fit_ref"]
 EXPORTS = [
     "sm_new",
     "sm_select",
@@ -51,7 +62,6 @@ EXPORTS = [
     "sm_find",
     "sm_count",
     "sm_id",
-    "sm_fit",
     "sm_stamp",
     "sm_amount",
     "sm_draw",
@@ -78,13 +88,13 @@ def _record(e, x, name, fields):
             e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields])))),
         )
     )
-    for f in ["t", "raw"]:
+    for f in ["t", "raw", "ref", "mut"]:
         x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     x.append(e.let(name + "_make", e.fld(e.v(name + "_r"), "new")))
-    return [name + "_" + f for f in ["t", "raw", "make"]]
+    return [name + "_" + f for f in ["t", "raw", "ref", "mut", "make"]]
 
 
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "track"] for f in ["t", "own", "raw"]]
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "track"] for f in ["t", "own", "raw", "ref", "mut"]]
 
 
 def module(e):
@@ -97,13 +107,20 @@ def module(e):
             x.append(e.let(n, e.fld(e.v("types"), n)))
         for n in UI_TYPES:
             x.append(e.let(n, e.fld(e.v("ui"), n)))
-        x.append(e.let("cv_raw", e.fld(e.v("canvas"), "cv_raw")))
-        x.append(e.let("rc_raw", e.fld(e.v("rec"), "rc_raw")))
-        x.append(e.let("stroke_raw", e.fld(e.v("rec"), "stroke_raw")))
-        x.append(e.let("st_raw", e.fld(e.v("state"), "st_raw")))
+        for n in ["cv_raw", "cv_ref", "cv_mut"]:
+            x.append(e.let(n, e.fld(e.v("canvas"), n)))
+        for n in ["rc_ref", "stroke_ref"]:
+            x.append(e.let(n, e.fld(e.v("rec"), n)))
+        for n in ["st_raw", "st_mut"]:
+            x.append(e.let(n, e.fld(e.v("state"), n)))
         for n in SPLINE_TYPES:
             x.append(e.let(n, e.fld(e.v("spline"), n)))
-        return type_names + UI_TYPES + ["cv_raw", "rc_raw", "stroke_raw", "st_raw"] + SPLINE_TYPES
+        return (
+            type_names
+            + UI_TYPES
+            + ["cv_raw", "cv_ref", "cv_mut", "rc_ref", "stroke_ref", "st_raw", "st_mut"]
+            + SPLINE_TYPES
+        )
 
     def level2(x):
         _imports(e, x)
@@ -124,15 +141,15 @@ def module(e):
     def level3(x):
         _imports(e, x)
         x.append(e.let("fits_r", e.call(e.fld(e.v("idmap"), "type"), e.v("fit_t"))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("fits_" + f, e.fld(e.v("fits_r"), "type" if f == "t" else f)))
-        names = ["fits_" + f for f in ["t", "own", "raw", "new"]]
+        names = ["fits_" + f for f in ["t", "own", "raw", "new", "ref", "mut"]]
         # the controls and their closures, vecs the record owns (made before the controls capture it)
         for name, elem in [("inputws", "inputw_t"), ("buttons", "button_t"), ("ev_cbs", "ev_cb_t")]:
             x.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-            for f in ["t", "own", "raw", "new"]:
+            for f in ["t", "own", "raw", "new", "ref", "mut"]:
                 x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
-            names += [name + "_" + f for f in ["t", "own", "raw", "new"]]
+            names += [name + "_" + f for f in ["t", "own", "raw", "new", "ref", "mut"]]
         return names
 
     def level4(x):
@@ -188,14 +205,22 @@ def module(e):
     def ts(name):
         return k.sconst(name, TEXTS[name])
 
-    def raw(borrow, name):
-        return e.mb.as_(borrow, k.lo(name + "_raw"))
-
     def sm(name):
         return e.fld(v("sm"), name)
 
     def trap():
         return e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
+
+    def with_fit(id_, kind, *body_):
+        """A statement running `body_` with `fa` a borrow (`kind`: ref or mut) of the fit of stroke `id_` (one the
+        order lists is in the map: a missing one traps)."""
+        return e.match_of(
+            k.m(sm("fits"), "get", id_),
+            "pl",
+            None,
+            p("some", e.seq(e.let("fa", getattr(k, kind)(e.mb.field(v("pl"), e.n(0)), "fit")), *body_)),
+            p("none", trap()),
+        )
 
     def col(rec, name):
         return e.fld(rec, name)
@@ -208,7 +233,7 @@ def module(e):
         x,
         "sm_entry",
         ["sm", "id"],
-        ["sm_raw", "t_i32"],
+        ["sm_ref", "t_i32"],
         "t_f64",
         e.match_of(
             S("st_get", sm("st"), sm("sec"), v("id")),
@@ -236,7 +261,7 @@ def module(e):
         x,
         "sm_amount",
         ["sm", "id"],
-        ["sm_raw", "t_i32"],
+        ["sm_ref", "t_i32"],
         "t_f64",
         e.seq(
             e.let("own", k.dcall("sm_entry", v("sm"), v("id"))),
@@ -250,10 +275,10 @@ def module(e):
         x,
         "sm_put",
         ["sm", "id", "amount"],
-        ["sm_raw", "t_i32", "t_f64"],
+        ["sm_mut", "t_i32", "t_f64"],
         "t_void",
         e.seq(
-            e.let("buf", raw(sm("buf"), "bytes")),
+            e.let("buf", k.mut(sm("buf"), "bytes")),
             k.m(v("buf"), "clear", e.tup()),
             e.let("w", J("jw_new", v("buf"))),
             k.m(v("w"), "object_begin", e.tup()),
@@ -266,14 +291,14 @@ def module(e):
 
     def widget_el(i):
         """A range control's input element (raw): control `i` of the record's ranges."""
-        return e.mb.as_(e.mb.as_(e.fld(k.m(sm("ranges"), "at", e.n(i)), "el"), k.lo("t_i32")), k.lo("input_raw"))
+        return e.mb.as_(e.fld(k.m(sm("ranges"), "at", e.n(i)), "el"), k.lo("input_ref"))
 
     # The controls show the layer's amount and the selected stroke's.
     k.dep(
         x,
         "sm_show",
         ["sm"],
-        ["sm_raw"],
+        ["sm_ref"],
         "t_void",
         e.seq(
             U("set_value", widget_el(R_AMOUNT), k.dcall("sm_amount", v("sm"), k.i32(0))),
@@ -284,7 +309,7 @@ def module(e):
         x,
         "sm_select",
         ["sm", "id"],
-        ["sm_raw", "t_i32"],
+        ["sm_mut", "t_i32"],
         "t_void",
         e.seq(k.set(sm("selected"), v("id")), k.dcall("sm_show", v("sm"))),
     )
@@ -293,7 +318,7 @@ def module(e):
         x,
         "sm_on_amount",
         ["sm"],
-        ["sm_raw"],
+        ["sm_mut"],
         "t_void",
         k.dcall("sm_put", v("sm"), k.i32(0), U("value", widget_el(R_AMOUNT))),
     )
@@ -301,7 +326,7 @@ def module(e):
         x,
         "sm_on_own",
         ["sm"],
-        ["sm_raw"],
+        ["sm_mut"],
         "t_void",
         k.if_(k.gt(sm("selected"), e.n(0)), k.dcall("sm_put", v("sm"), sm("selected"), U("value", widget_el(R_OWN)))),
     )
@@ -309,7 +334,7 @@ def module(e):
         x,
         "sm_on_shared",
         ["sm"],
-        ["sm_raw"],
+        ["sm_mut"],
         "t_void",
         k.if_(k.gt(sm("selected"), e.n(0)), S("st_del", sm("st"), sm("sec"), sm("selected"))),
     )
@@ -343,8 +368,9 @@ def module(e):
         )
 
     def own_closure(name):
-        """A closure capturing the layer (its record, borrowed through its binding `sm`), pushed on its closures."""
-        return k.m(sm("cbs"), "push", e.call(fn_of(e, k.lo(name)), e.rec(p("sm", raw(v("sm"), "sm")))))
+        """A closure capturing the component's raw pointer (`raw()`: the component owns the closure, so it outlives
+        it), pushed on its closures."""
+        return k.m(sm("cbs"), "push", e.call(fn_of(e, k.lo(name)), e.rec(p("sm", k.m(v("sm"), "raw", e.tup())))))
 
     def last_cb():
         return k.m(sm("cbs"), "at", k.sub(e.fld(sm("cbs"), "len"), e.n(1)))
@@ -353,18 +379,20 @@ def module(e):
         x,
         "sm_new",
         ["st", "key", "map", "nch", "parent", "changed"],
-        ["st_raw", "str_t", "ints_raw", "t_i32", "node_raw", "ev_cb_t"],
+        ["st_mut", "str_t", "ints_ref", "t_i32", "node_ref", "ev_cb_t"],
         "sm_t",
         e.seq(
             e.let("mapc", k.call("ints_new", e.tup())),
             k.for_("i", 0, v("nch"), "map", k.m(v("mapc"), "push", k.m(v("map"), "at", v("i")))),
+            e.let("sec", S("st_section", v("st"), v("key"))),
             e.let(
                 "sm",
                 k.call(
                     "sm_make",
                     e.rec(
-                        p("st", v("st")),
-                        p("sec", S("st_section", v("st"), v("key"))),
+                        # the component keeps the store's pointer: the app owns the store and drops it last
+                        p("st", k.m(v("st"), "raw", e.tup())),
+                        p("sec", v("sec")),
                         p("map", k.m(v("mapc"), "move", e.tup())),
                         p("nch", v("nch")),
                         p("fits", k.call("fits_new", e.tup())),
@@ -402,35 +430,20 @@ def module(e):
         x,
         "sm_find",
         ["sm", "id"],
-        ["sm_raw", "t_i32"],
+        ["sm_ref", "t_i32"],
         "t_i32",
-        e.ret(k.m(raw(sm("fits"), "fits"), "index_of", v("id"))),
-    )
-    # The fit of stroke `id` (one the order lists is in the map: a missing one traps).
-    k.dep(
-        x,
-        "sm_fit_of",
-        ["sm", "id"],
-        ["sm_raw", "t_i32"],
-        "fit_raw",
-        e.match_of(
-            k.m(raw(sm("fits"), "fits"), "get", v("id")),
-            "pl",
-            None,
-            p("some", k.ret(raw(e.mb.field(v("pl"), e.n(0)), "fit"))),
-            p("none", trap()),
-        ),
+        e.ret(k.m(sm("fits"), "index_of", v("id"))),
     )
     # The track of the stroke `s`: its time, position and, per selector of the map, the column or the speed.
     k.dep(
         x,
         "sm_track",
         ["sm", "s"],
-        ["sm_raw", "stroke_raw"],
+        ["sm_mut", "stroke_ref"],
         "t_void",
         e.seq(
-            e.let("track", raw(sm("track"), "track")),
-            e.let("speeds", raw(sm("speeds"), "f64s")),
+            e.let("track", k.mut(sm("track"), "track")),
+            e.let("speeds", k.mut(sm("speeds"), "f64s")),
             *[k.m(col(v("track"), c), "clear", e.tup()) for c in ["t", "x", "y", "c"]],
             e.let("n", e.mb.as_(e.fld(col(v("s"), "t"), "len"), k.lo("t_i32"))),
             SP("sp_speeds", col(v("s"), "x"), col(v("s"), "y"), col(v("s"), "t"), v("speeds")),
@@ -456,7 +469,7 @@ def module(e):
                                 k.ifelse(
                                     k.lt(v("sel"), e.n(0)),
                                     k.m(v("speeds"), "at", v("j")),
-                                    R("rec_channel_at", v("s"), v("sel"), v("j")),
+                                    R("rec_stroke_channel", v("s"), v("sel"), v("j")),
                                 ),
                             ),
                         ),
@@ -469,21 +482,23 @@ def module(e):
         x,
         "sm_sync",
         ["sm", "rec"],
-        ["sm_raw", "rc_raw"],
+        ["sm_mut", "rc_ref"],
         "t_void",
         e.seq(
             S("st_changed_clear", sm("st"), sm("sec")),
-            e.let("fits", raw(sm("fits"), "fits")),
             # fits of strokes no longer recorded go (from the end: the positions shift)
-            e.let("i", e.mb.as_(e.fld(v("fits"), "len"), k.lo("t_i32"))),
-            k.loop(
-                "gone",
-                k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
-                e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
-                e.let("gid", k.m(v("fits"), "id_at", v("i"))),
-                k.if_(
-                    k.lt(R("rec_find", v("rec"), v("gid")), e.n(0)),
-                    e.seq(e.let("was", k.m(v("fits"), "remove", v("gid")))),
+            e.seq(
+                e.let("fits", k.mut(sm("fits"), "fits")),
+                e.let("i", e.mb.as_(e.fld(v("fits"), "len"), k.lo("t_i32"))),
+                k.loop(
+                    "gone",
+                    k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
+                    e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
+                    e.let("gid", k.m(v("fits"), "id_at", v("i"))),
+                    k.if_(
+                        k.lt(R("rec_find", v("rec"), v("gid")), e.n(0)),
+                        e.seq(e.let("was", k.m(v("fits"), "remove", v("gid")))),
+                    ),
                 ),
             ),
             k.for_(
@@ -496,7 +511,7 @@ def module(e):
                 k.if_(
                     k.lt(k.dcall("sm_find", v("sm"), v("id")), e.n(0)),
                     k.m(
-                        v("fits"),
+                        sm("fits"),
                         "put",
                         e.tup(
                             v("id"),
@@ -514,46 +529,55 @@ def module(e):
                         ),
                     ),
                 ),
-                e.let("fa", k.dcall("sm_fit_of", v("sm"), v("id"))),
                 e.let("rs", R("rec_stamp", v("rec"), v("r"))),
-                k.if_(
-                    k.and_(k.eq(e.fld(v("fa"), "raw_stamp"), v("rs")), k.eq(e.fld(v("fa"), "amount"), v("amount"))),
-                    k.cont("strokes"),
+                # the fit is borrowed in short blocks: the track is made between them through `sm` itself
+                with_fit(
+                    v("id"),
+                    "ref",
+                    k.if_(
+                        k.and_(k.eq(e.fld(v("fa"), "raw_stamp"), v("rs")), k.eq(e.fld(v("fa"), "amount"), v("amount"))),
+                        k.cont("strokes"),
+                    ),
                 ),
-                k.set(e.fld(v("fa"), "raw_stamp"), v("rs")),
-                k.set(e.fld(v("fa"), "amount"), v("amount")),
-                k.dcall("sm_track", v("sm"), R("rec_stroke", v("rec"), v("r"))),
-                SP("sp_fit", sm("track"), sm("nch"), v("amount"), e.fld(v("fa"), "sp")),
-                SP("sp_prepare", e.fld(v("fa"), "sp"), e.fld(v("fa"), "segs")),
+                e.match_of(
+                    k.m(e.fld(v("rec"), "strokes"), "get", v("id")),
+                    "spl",
+                    None,
+                    p(
+                        "some",
+                        k.dcall("sm_track", v("sm"), k.ref(e.mb.field(v("spl"), e.n(0)), "stroke")),
+                    ),
+                    p("none", trap()),
+                ),
                 k.set(sm("stamp"), k.add(sm("stamp"), e.n(1))),
-                k.set(e.fld(v("fa"), "stamp"), sm("stamp")),
+                with_fit(
+                    v("id"),
+                    "mut",
+                    k.set(e.fld(v("fa"), "raw_stamp"), v("rs")),
+                    k.set(e.fld(v("fa"), "amount"), v("amount")),
+                    SP("sp_fit", sm("track"), sm("nch"), v("amount"), e.fld(v("fa"), "sp")),
+                    SP("sp_prepare", e.fld(v("fa"), "sp"), e.fld(v("fa"), "segs")),
+                    k.set(e.fld(v("fa"), "stamp"), sm("stamp")),
+                ),
             ),
             k.dcall("sm_show", v("sm")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_raw"], "t_i32", e.ret(e.fld(raw(sm("fits"), "fits"), "len")))
-    k.dep(x, "sm_id", ["sm", "i"], ["sm_raw", "t_i32"], "t_i32", e.ret(k.m(raw(sm("fits"), "fits"), "id_at", v("i"))))
-    k.dep(
-        x,
-        "sm_fit",
-        ["sm", "i"],
-        ["sm_raw", "t_i32"],
-        "fit_raw",
-        e.ret(k.dcall("sm_fit_of", v("sm"), k.dcall("sm_id", v("sm"), v("i")))),
-    )
+    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_i32", e.ret(e.fld(sm("fits"), "len")))
+    k.dep(x, "sm_id", ["sm", "i"], ["sm_ref", "t_i32"], "t_i32", e.ret(k.m(sm("fits"), "id_at", v("i"))))
     k.dep(
         x,
         "sm_stamp",
         ["sm", "i"],
-        ["sm_raw", "t_i32"],
+        ["sm_ref", "t_i32"],
         "t_i32",
-        e.ret(e.fld(k.dcall("sm_fit", v("sm"), v("i")), "stamp")),
+        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))),
     )
     k.dep(
         x,
         "sm_draw",
         ["sm", "cv", "alpha"],
-        ["sm_raw", "cv_raw", "t_f64"],
+        ["sm_ref", "cv_mut", "t_f64"],
         "t_void",
         e.seq(
             C("cv_style", v("cv"), v("alpha"), f(1.5)),
@@ -562,22 +586,26 @@ def module(e):
                 0,
                 k.dcall("sm_count", v("sm")),
                 "fits",
-                e.let("segs", raw(e.fld(k.dcall("sm_fit", v("sm"), v("i")), "segs"), "segs")),
-                k.for_(
-                    "s",
-                    0,
-                    e.fld(col(v("segs"), "x0"), "len"),
-                    "segs",
+                with_fit(
+                    k.m(sm("fits"), "id_at", v("i")),
+                    "ref",
+                    e.let("segs", k.ref(e.fld(v("fa"), "segs"), "segs")),
                     k.for_(
-                        "j",
+                        "s",
                         0,
-                        e.n(17),
-                        "steps",
-                        e.let("pt", SP("sp_point", v("segs"), v("s"), k.div(k.to_f64(v("j")), e.n(16)))),
-                        k.ifelse(
-                            k.and_(k.eq(v("s"), e.n(0)), k.eq(v("j"), e.n(0))),
-                            C("cv_move", v("cv"), e.mb.field(v("pt"), e.n(0)), e.mb.field(v("pt"), e.n(1))),
-                            C("cv_line_to", v("cv"), e.mb.field(v("pt"), e.n(0)), e.mb.field(v("pt"), e.n(1))),
+                        e.fld(col(v("segs"), "x0"), "len"),
+                        "segs",
+                        k.for_(
+                            "j",
+                            0,
+                            e.n(17),
+                            "steps",
+                            e.let("pt", SP("sp_point", v("segs"), v("s"), k.div(k.to_f64(v("j")), e.n(16)))),
+                            k.ifelse(
+                                k.and_(k.eq(v("s"), e.n(0)), k.eq(v("j"), e.n(0))),
+                                C("cv_move", v("cv"), e.mb.field(v("pt"), e.n(0)), e.mb.field(v("pt"), e.n(1))),
+                                C("cv_line_to", v("cv"), e.mb.field(v("pt"), e.n(0)), e.mb.field(v("pt"), e.n(1))),
+                            ),
                         ),
                     ),
                 ),
@@ -589,7 +617,7 @@ def module(e):
         x,
         "sm_stale",
         ["sm", "rec"],
-        ["sm_raw", "rc_raw"],
+        ["sm_mut", "rc_ref"],
         "t_void",
         e.seq(
             e.let("i", k.i32(0)),

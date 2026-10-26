@@ -2,7 +2,8 @@
 pixels of wet ink (four f32 each, raster-color.atz's models; `color` a model value, borrowed) over a world rectangle,
 shown as display tiles of TILE x TILE pixels that are redrawn when painted on.
 
-An image is an owned record (`img_t`, `img_own`, `img_raw`): `rt_new(w, h, x0, y0, mmpp)` makes one whose top-left
+An image is an owned record (`img_t`, `img_own`; `img_ref`/`img_mut` its borrow types, which the `rt_*` take):
+`rt_new(w, h, x0, y0, mmpp)` makes one whose top-left
 pixel corner is at world (x0, y0) mm, `mmpp` mm per pixel (owned: dropping it frees the pixels);
 its fields `w`, `h`, `x0`, `y0`, `mmpp` read it back and `data` is its `f32s` of pixels. `rt_px(img, x, y)` is a
 pixel's index in `data`; `rt_mark(img, x0, y0, x1, y1)` makes the tiles
@@ -20,7 +21,7 @@ from ..wasm.kit import Kit, library, stack
 FILE = "raster-tiles.atz"
 TILE = 256
 
-TYPE_EXPORTS = ["img_t", "img_own", "img_raw", "rect_t"]
+TYPE_EXPORTS = ["img_t", "img_own", "img_raw", "img_ref", "rect_t"]
 EXPORTS = [
     "rt_new",
     "rt_px",
@@ -71,7 +72,7 @@ def module(e):
                 e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields])))),
             )
         )
-        for f in ["t", "own", "raw"]:
+        for f in ["t", "own", "raw", "ref", "mut"]:
             x.append(e.let("img_" + f, e.fld(e.v("img_r"), "type" if f == "t" else f)))
         x.append(e.let("img_make", e.fld(e.v("img_r"), "new")))
         return ["img_t", "img_own", "img_raw", "img_make"]
@@ -82,7 +83,8 @@ def module(e):
         if n.endswith("_new"):
             x.append(e.let(n, e.fld(e.v("types"), n)))
     x.append(e.let("color", e.import_local("color", raster_color.FILE)))
-    x.append(e.let("color_raw", e.fld(e.v("color"), "color_raw")))
+    for n in ["color_raw", "color_ref"]:
+        x.append(e.let(n, e.fld(e.v("color"), n)))
     v = e.v
 
     def C(fn, *args):
@@ -90,9 +92,6 @@ def module(e):
 
     def g(name):
         return e.fld(v("img"), name)
-
-    def raw(borrow, name):
-        return e.mb.as_(borrow, k.lo(name + "_raw"))
 
     def u8(val):
         return k.m(k.trunc(val), "wrap", k.lo("t_u8"))
@@ -135,7 +134,7 @@ def module(e):
         x,
         "rt_px",
         ["img", "x", "y"],
-        ["img_raw", "t_i32", "t_i32"],
+        ["img_ref", "t_i32", "t_i32"],
         "t_i32",
         e.ret(k.mul(k.add(k.mul(v("y"), g("w")), v("x")), e.n(4))),
     )
@@ -147,14 +146,14 @@ def module(e):
         x,
         "rt_mark",
         ["img", "x0", "y0", "x1", "y1"],
-        ["img_raw"] + ["t_i32"] * 4,
+        ["img_mut"] + ["t_i32"] * 4,
         "t_void",
         e.seq(
             e.let("ta", clamp_i(k.div(v("x0"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1)))),
             e.let("tb", clamp_i(k.div(v("x1"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1)))),
             e.let("tc", clamp_i(k.div(v("y0"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1)))),
             e.let("td", clamp_i(k.div(v("y1"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1)))),
-            e.let("dirty", raw(g("dirty"), "ints")),
+            e.let("dirty", k.mut(g("dirty"), "ints")),
             k.for_(
                 "j",
                 v("tc"),
@@ -170,9 +169,9 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "rt_tiles", ["img"], ["img_raw"], "t_i32", e.ret(k.mul(g("tx"), g("ty"))))
-    k.dep(x, "rt_dirty", ["img", "i"], ["img_raw", "t_i32"], "t_i32", e.ret(k.m(g("dirty"), "at", v("i"))))
-    k.dep(x, "rt_clean", ["img", "i"], ["img_raw", "t_i32"], "t_void", k.set(k.m(g("dirty"), "at", v("i")), k.i32(0)))
+    k.dep(x, "rt_tiles", ["img"], ["img_ref"], "t_i32", e.ret(k.mul(g("tx"), g("ty"))))
+    k.dep(x, "rt_dirty", ["img", "i"], ["img_ref", "t_i32"], "t_i32", e.ret(k.m(g("dirty"), "at", v("i"))))
+    k.dep(x, "rt_clean", ["img", "i"], ["img_mut", "t_i32"], "t_void", k.set(k.m(g("dirty"), "at", v("i")), k.i32(0)))
 
     def tile_x(i):
         return k.mul(k.rem(i, g("tx")), e.n(TILE))
@@ -184,7 +183,7 @@ def module(e):
         x,
         "rt_tile_w",
         ["img", "i"],
-        ["img_raw", "t_i32"],
+        ["img_ref", "t_i32"],
         "t_i32",
         e.ret(k.ifelse(k.gt(k.add(tile_x(v("i")), e.n(TILE)), g("w")), k.sub(g("w"), tile_x(v("i"))), k.i32(TILE))),
     )
@@ -192,7 +191,7 @@ def module(e):
         x,
         "rt_tile_h",
         ["img", "i"],
-        ["img_raw", "t_i32"],
+        ["img_ref", "t_i32"],
         "t_i32",
         e.ret(k.ifelse(k.gt(k.add(tile_y(v("i")), e.n(TILE)), g("h")), k.sub(g("h"), tile_y(v("i"))), k.i32(TILE))),
     )
@@ -200,7 +199,7 @@ def module(e):
         x,
         "rt_tile_rect",
         ["img", "i"],
-        ["img_raw", "t_i32"],
+        ["img_ref", "t_i32"],
         "rect_t",
         e.ret(
             e.mb.as_(
@@ -224,7 +223,7 @@ def module(e):
     def push_rgb(out, px_index, alpha):
         """Pushes a pixel's display bytes (and 255 when `alpha`)."""
         return e.seq(
-            e.let("rgb", k.m(v("color"), "rgb", e.tup(raw(g("data"), "f32s"), px_index))),
+            e.let("rgb", k.m(v("color"), "rgb", e.tup(e.mb.as_(g("data"), k.lo("f32s_ref")), px_index))),
             *[k.m(out, "push", u8(C("rc_srgb", e.mb.field(v("rgb"), e.n(c))))) for c in range(3)],
             *([k.m(out, "push", e.mb.as_(e.n(255), k.lo("t_u8")))] if alpha else []),
         )
@@ -233,7 +232,7 @@ def module(e):
         x,
         "rt_tile_rgba",
         ["img", "i", "color", "out"],
-        ["img_raw", "t_i32", "color_raw", "bytes_raw"],
+        ["img_ref", "t_i32", "color_ref", "bytes_mut"],
         "t_void",
         e.seq(
             k.m(v("out"), "clear", e.tup()),
@@ -262,7 +261,7 @@ def module(e):
         x,
         "rt_rgb8_row",
         ["img", "color", "y", "out"],
-        ["img_raw", "color_raw", "t_i32", "bytes_raw"],
+        ["img_ref", "color_ref", "t_i32", "bytes_mut"],
         "t_void",
         e.seq(
             k.m(v("out"), "clear", e.tup()),

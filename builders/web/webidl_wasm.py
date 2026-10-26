@@ -146,7 +146,9 @@ def _handle_types(e, name):
     over its raw handle type, destroyed by the release dependency (plain types: destructor.owned_of)."""
     return e.call(
         e.lower(e.fld(e.v("destructor"), "owned_of")),
-        e.rec(p("under", _raw_of(e, name)), p("destroy", e.lower(e.v("release_dep")))),
+        e.rec(
+            p("xx", xx(e)), p("loc", loc(e)), p("under", _raw_of(e, name)), p("destroy", e.lower(e.v("release_dep")))
+        ),
     )
 
 
@@ -195,6 +197,8 @@ def _handle_fn(e, x):
                                     p("raw", e.lower(e.v("raw"))),
                                     p("type", e.lower(e.fld(e.v("hr"), "type"))),
                                     p("own", e.lower(e.fld(e.v("hr"), "own"))),
+                                    p("ref", e.lower(e.fld(e.v("hr"), "ref"))),
+                                    p("mut", e.lower(e.fld(e.v("hr"), "mut"))),
                                 )
                             ),
                         ),
@@ -899,6 +903,20 @@ def module(e):
                                     e.rec(
                                         p("type", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
                                         p("own", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
+                                        *[
+                                            p(
+                                                kname,
+                                                e.call(
+                                                    e.lower(e.fld(e.v("destructor"), kname)),
+                                                    e.rec(
+                                                        p("xx", xx(e)),
+                                                        p("loc", loc(e)),
+                                                        p("type", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
+                                                    ),
+                                                ),
+                                            )
+                                            for kname in ["ref", "mut"]
+                                        ],
                                     ),
                                 ),
                             ),

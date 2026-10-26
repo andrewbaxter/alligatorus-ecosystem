@@ -31,7 +31,6 @@ from ..target_mb import (
     a,
     acc,
     accessor,
-    as_object,
     asp_iface,
     bim,
     bim0,
@@ -60,6 +59,7 @@ from ..target_mb import (
     loc,
     lookup,
     lookup_v,
+    or_b,
     lt,
     mk,
     ok_cve,
@@ -103,8 +103,18 @@ def _it(e, x):
             e.call(
                 e.eval_builtin("value_object_const"),
                 e.rec(
-                    p("type", mk(e, "it_meth", p("kind", e.v("key")), p("ht", outer(e)))),
-                    p("data", as_object(e, cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value"))))),
+                    p(
+                        "type",
+                        mk(
+                            e,
+                            "it_meth",
+                            p("kind", e.v("key")),
+                            p("ht", outer(e)),
+                            p("self", e.call_m(e.v("m0"), "self", e.tup())),
+                            p("recv", cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value")))),
+                        ),
+                    ),
+                    p("data", e.tup()),
                 ),
             ),
         )
@@ -157,10 +167,20 @@ def _it(e, x):
         identity_eq=lambda e_, xx_, mine, theirs: e_.eq(mine, theirs),
         field=(field_body, keys),
         extra_dispatch=[(e.lower(e.v("size_id")), outer(e)), (e.lower(e.v("align_id")), outer(e))],
+        kinds=True,
+        meth_fields=[p("self", e.mb.types_string())],
     )
     # An interface value's size (values.atz): the pair's two i32s, so records and vecs can hold one.
     x.append(e.impl_interface(e.v("it"), e.fld(e.v("values"), "size_i"), p("size", e.int_of(8))))
     x.append(e.impl_interface(e.v("it"), e.fld(e.v("values"), "align_i"), p("align", e.int_of(4))))
+    # How a bound method borrows its receiver: as the method was declared; its result is a value.
+    x.append(
+        e.impl_interface(
+            e.v("it_meth"),
+            e.fld(e.v("values"), "mkind_i"),
+            p("method_kinds", e.rec(p("self", in_(e, "self")), p("result", e.dstr("value")))),
+        )
+    )
     # The bound method's call: the method's index in the interface, its function type over the object pointer, and
     # the staged call through the vtable (in the caller's code).
     x.append(
@@ -265,9 +285,35 @@ def _declare(e, x):
                 *record_fields(e, "iface.declare", e.v("sigcv"), "sig"),
                 *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "arg"), "margt"),
                 *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "ret"), "mrett"),
+                e.let("selfcv", field(e, e.v("sig"), "self")),
+                e.if_only(
+                    e.not_(has_b(e, xx(e), cve_type(e, e.v("selfcv")), e.mb.eval_aspect_string_const())),
+                    ret_m(e, err_cve(e, loc(e), 'iface.declare: a method\'s self must be "shared" or "mut"')),
+                ),
+                e.let(
+                    "mself",
+                    bim(
+                        e,
+                        e.mb.eval_aspect_string_const(),
+                        "get",
+                        lookup_v(e, xx(e), cve_type(e, e.v("selfcv")), e.mb.eval_aspect_string_const()),
+                        cve_value(e, e.v("selfcv")),
+                    ),
+                ),
+                e.if_only(
+                    e.not_(or_b(e, e.eq(e.v("mself"), e.s("shared")), e.eq(e.v("mself"), e.s("mut")))),
+                    ret_m(e, err_cve(e, loc(e), 'iface.declare: a method\'s self must be "shared" or "mut"')),
+                ),
                 e.push(
                     e.v("methods"),
-                    mk(e, "imeth", p("name", e.v("mname")), p("arg", e.v("margt")), p("ret", e.v("mrett"))),
+                    mk(
+                        e,
+                        "imeth",
+                        p("name", e.v("mname")),
+                        p("arg", e.v("margt")),
+                        p("ret", e.v("mrett")),
+                        p("self", e.v("mself")),
+                    ),
                 ),
             ),
         )
@@ -360,6 +406,8 @@ def _declare(e, x):
                                 e.rec(
                                     p("type", e.fld(e.v("__owned"), "type")),
                                     p("own", e.fld(e.v("__owned"), "own")),
+                                    p("ref", e.fld(e.v("__owned"), "ref")),
+                                    p("mut", e.fld(e.v("__owned"), "mut")),
                                     p("raw", e.v("__raw")),
                                 ),
                             ),
@@ -424,9 +472,12 @@ def _impl(e, x):
             ),
         )
 
+    def key_fn(key):
+        return e.call(e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", key)))
+
     def check_fn(key, expected, what):
         return e.if_only(
-            e.not_(is_equal(e, xx(e), e.call_m(key, "fn", e.tup()), expected)),
+            e.not_(is_equal(e, xx(e), key_fn(key), expected)),
             ret_m(
                 e,
                 err_cve(
@@ -436,7 +487,7 @@ def _impl(e, x):
                         e.s("iface.impl: "),
                         what,
                         e.s(" has type "),
-                        ty_desc(e, e.call_m(key, "fn", e.tup())),
+                        ty_desc(e, key_fn(key)),
                         e.s(", not "),
                         ty_desc(e, expected),
                     ),
@@ -540,8 +591,14 @@ def module(e):
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.list_new(e.mb.eval_type(), e.v("pv"), e.v("pi32")))))
-    def_obj(e, x, "imeth", "interface method", e.rec(p("name", e.mb.types_string()), p("arg", ty(e)), p("ret", ty(e))))
-    for f, ft in [("name", e.mb.types_string()), ("arg", ty(e)), ("ret", ty(e))]:
+    def_obj(
+        e,
+        x,
+        "imeth",
+        "interface method",
+        e.rec(p("name", e.mb.types_string()), p("arg", ty(e)), p("ret", ty(e)), p("self", e.mb.types_string())),
+    )
+    for f, ft in [("name", e.mb.types_string()), ("arg", ty(e)), ("ret", ty(e)), ("self", e.mb.types_string())]:
         accessor(e, x, "imeth", f, ft)
     _it(e, x)
     _declare(e, x)

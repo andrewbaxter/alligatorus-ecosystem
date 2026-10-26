@@ -772,12 +772,15 @@ def _num_types(e, x):
                                         e.rec(
                                             e.p(
                                                 "type",
-                                                mk(e, "jconv", e.p("js", e.s(conv_js)), e.p("to", _unit_t(e, to_obj))),
+                                                mk(
+                                                    e,
+                                                    "jconv",
+                                                    e.p("js", e.s(conv_js)),
+                                                    e.p("to", _unit_t(e, to_obj)),
+                                                    e.p("recv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("v")))),
+                                                ),
                                             ),
-                                            e.p(
-                                                "data",
-                                                as_object(e, cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("v")))),
-                                            ),
+                                            e.p("data", e.tup()),
                                         ),
                                     ),
                                 ),
@@ -2600,7 +2603,7 @@ def module(e):
     )
     def_obj(e, x, "jobj_exporter", "js object type exporter", e.tup())
     def_obj(e, x, "jt_union", "js union type", e.rec(e.p("variants", _members_t(e))))
-    def_obj(e, x, "jconv", "js conversion", e.rec(e.p("js", str_(e)), e.p("to", ty(e))))
+    def_obj(e, x, "jconv", "js conversion", e.rec(e.p("js", str_(e)), e.p("to", ty(e)), e.p("recv", cve_t(e))))
     def_obj(e, x, "jthrow", "js throw", e.tup())
     def_obj(e, x, "jpanic", "js panic", e.tup())
     tm.def_empty_binding(e, x, "jebinding", "js empty value binding")
@@ -3090,6 +3093,17 @@ def module(e):
                             e.s(" returns void but its body yields a value"),
                         )
                     ),
+                ),
+            ),
+            # A sequence falls through without a value: a function with a result returns it (`return`).
+            e.if_only(
+                and_b(e, e.v("returns"), e.not_(cve_has(e, e.v("r")))),
+                e.mb.panic(
+                    e.cat(
+                        e.s("js: compile failed: function "),
+                        a(e, "name"),
+                        e.s(" returns a value but its body yields none"),
+                    )
                 ),
             ),
             e.if_only(

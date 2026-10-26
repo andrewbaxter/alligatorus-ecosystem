@@ -40,7 +40,7 @@ def module(e):
 
         def nat(sp, name, i):
             """The field `name` of node `i` of the spline `sp`."""
-            node = e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_raw")))
+            node = e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_mut")))
             return e.fld(node, name)
 
         def stroke(name, pts):

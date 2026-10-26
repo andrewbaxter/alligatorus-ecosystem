@@ -54,6 +54,7 @@ from ..target_mb import (
     graft,
     has,
     hf,
+    has_b,
     hf_rec,
     im0,
     in_,
@@ -2826,25 +2827,39 @@ def _count_name(e, name):
     return e.call_m(e.call_m(e.v("r"), "use_of", name), "inc", e.tup())
 
 
-def _fn_call_impl(e, x, obj, params, ret, make_inst, loaded):
+def _boundary_arg(e, ec):
+    """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is."""
+    plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
+    return e.if_else(
+        has_b(e, xx(e), cve_type(e, ec), plain_i),
+        unwrap_cve_m(
+            e,
+            bim(
+                e,
+                plain_i,
+                "plain",
+                lookup_v(e, xx(e), cve_type(e, ec), plain_i),
+                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", ec)),
+            ),
+        ),
+        ec,
+    )
+
+
+def _callee_symbol(e):
+    """`_fn_call_impl` callee statements for a callee that is a symbol (`function` is the value holding it)."""
+    return [
+        _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+        e.let("fnv", _wval_of(e, a(e, "function"))),
+    ]
+
+
+def _fn_call_impl(e, x, obj, params, ret, make_inst, callee, boundary):
     """The `function` aspect of a callable wasm type: the call's argument (one element, or a tuple of them) converted
     to `params` and pushed, then `make_inst(res)` (the call instruction with the result locals `res`, over the
-    callee `fnv` and the arguments `args`), yielding a value of `ret`. `loaded`: the callee is a runtime value (a
-    reference), loaded as an operand of this type; else it is a symbol."""
-    if loaded:
-        callee = [
-            e.let(
-                "fcv",
-                unwrap_cve_m(e, try_er(e, _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")), cve_t(e))),
-            ),
-            _append_code(e, e.v("out"), cve_code(e, e.v("fcv"))),
-            e.let("fnv", _wval_of(e, e.v("fcv"))),
-        ]
-    else:
-        callee = [
-            _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
-            e.let("fnv", _wval_of(e, a(e, "function"))),
-        ]
+    callee `fnv` and the arguments `args`), yielding a value of `ret`. `callee` are the statements that append the
+    callee's code to `out` and bind `fnv`. `boundary`: the callee is a host import (`_boundary_arg`)."""
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -2906,6 +2921,7 @@ def _fn_call_impl(e, x, obj, params, ret, make_inst, loaded):
                                 e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                 ret_m(e, err_cve(e, loc(e), "too many call arguments")),
                             ),
+                            e.let("ec1", _boundary_arg(e, e.v("ec")) if boundary else e.v("ec")),
                             e.let(
                                 "v",
                                 unwrap_cve_m(
@@ -2918,7 +2934,7 @@ def _fn_call_impl(e, x, obj, params, ret, make_inst, loaded):
                                             loc(e),
                                             _xmod(e),
                                             e.call_m(e.v("pmap"), "get", to_str(e, e.fld(e.v("st"), "i"))),
-                                            e.v("ec"),
+                                            e.v("ec1"),
                                         ),
                                         cve_t(e),
                                     ),
@@ -3008,18 +3024,27 @@ def _fnref_type(e, x):
             e.p("index", e.v("fnv")),
             e.p("args", e.v("args")),
         ),
-        True,
+        [
+            e.let(
+                "fcv",
+                unwrap_cve_m(e, try_er(e, _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")), cve_t(e))),
+            ),
+            _append_code(e, e.v("out"), cve_code(e, e.v("fcv"))),
+            e.let("fnv", _wval_of(e, e.v("fcv"))),
+        ],
+        False,
     )
 
 
 def _fn_index_fn(e, x):
     """Function references by identity. `h_fn_key{xx, loc, cv}` is the key of the function `cv` holds: a function value
-    (`func_fn`/`export_fn`), an import or a function dependency (its callable type; `h_dep_key{xx, dep}` keys the type
-    itself, for host code holding one), as `wfkey{kind, sym, fn, dep, module, name}` (`KEY_SYM` a symbol, `KEY_IMPORT`
-    an import, `KEY_DEP` a dependency; what the kind needs filled, the rest empty). `h_key_index{xx, loc, key}` is the
-    key's index in the current module's table, registered when new: an import is declared in the module, a dependency
-    defined in it (`h_funcdep_define`, as a call defines it). `h_fn_index{xx, loc, cv}` is both: `{index, fn}`. All
-    throw their errors."""
+    (`func_fn`/`export_fn`), an import or a function dependency (its callable type; `h_dep_key{dep}` keys the type
+    itself, needing no context, so staged results can make it), as `wfkey{kind, sym, fn, dep, module, name}`
+    (`KEY_SYM` a symbol, `KEY_IMPORT` an import, `KEY_DEP` a dependency; what the kind needs filled, the rest empty: a
+    dependency key's function type is read from the dependency, by `h_key_fn{xx, key}`). `h_key_index{xx, loc, key}`
+    is the key's index in the current module's table, registered when new: an import is declared in the module, a
+    dependency defined in it (`h_funcdep_define`, as a call defines it). `h_fn_index{xx, loc, cv}` is both:
+    `{index, fn}`. All throw their errors."""
     def_obj(
         e,
         x,
@@ -3028,7 +3053,7 @@ def _fn_index_fn(e, x):
         e.rec(
             e.p("kind", int_t(e)),
             e.p("sym", str_(e)),
-            e.p("fn", ty(e)),
+            e.p("fn", e.call(e.mb.types_option(), ty(e))),
             e.p("dep", e.call(e.mb.types_option(), ty(e))),
             e.p("module", str_(e)),
             e.p("name", str_(e)),
@@ -3037,7 +3062,7 @@ def _fn_index_fn(e, x):
     for f, ft in [
         ("kind", int_t(e)),
         ("sym", str_(e)),
-        ("fn", ty(e)),
+        ("fn", e.call(e.mb.types_option(), ty(e))),
         ("dep", e.call(e.mb.types_option(), ty(e))),
         ("module", str_(e)),
         ("name", str_(e)),
@@ -3047,6 +3072,7 @@ def _fn_index_fn(e, x):
     fn_throws(e, "h_fn_key", errs_t(e))
     _fn_def(e, x, "h_key_index", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("key", t(e, "wfkey"))), int_t(e))
     fn_throws(e, "h_key_index", errs_t(e))
+    _fn_def(e, x, "h_key_fn", e.rec(e.p("xx", xx_t(e)), e.p("key", t(e, "wfkey"))), ty(e))
     rec_t = e.rec(e.p("index", int_t(e)), e.p("fn", ty(e)))
     _fn_def(e, x, "h_fn_index", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), rec_t)
     fn_throws(e, "h_fn_index", errs_t(e))
@@ -3067,24 +3093,13 @@ def _fn_index_fn(e, x):
         )
 
     st = e.v("st")
-    # `h_dep_key{xx, dep}`: the key of a function dependency held as a type (host code: the fnref segments of
-    # dependency types, closure.of).
-    _fn_def(e, x, "h_dep_key", e.rec(e.p("xx", xx_t(e)), e.p("dep", ty(e))), t(e, "wfkey"))
+    # `h_dep_key{dep}`: the key of a function dependency held as a type (fnref segments over dependency types, closure).
+    _fn_def(e, x, "h_dep_key", e.rec(e.p("dep", ty(e))), t(e, "wfkey"))
     fn_impl(
         e,
         x,
         "h_dep_key",
-        body(
-            e,
-            key(
-                KEY_DEP,
-                e.s(""),
-                acc(e, xx(e), a(e, "dep"), "wfdep_m", "ty"),
-                e.opt_some(ty(e), a(e, "dep")),
-                e.s(""),
-                e.s(""),
-            ),
-        ),
+        body(e, key(KEY_DEP, e.s(""), e.opt_none(ty(e)), e.opt_some(ty(e), a(e, "dep")), e.s(""), e.s(""))),
     )
     fn_impl(
         e,
@@ -3102,7 +3117,7 @@ def _fn_index_fn(e, x):
                     key(
                         KEY_SYM,
                         hf(e, "h_gref", e.v("cv")),
-                        acc(e, xx(e), st, "wgtype_m", "base"),
+                        e.opt_some(ty(e), acc(e, xx(e), st, "wgtype_m", "base")),
                         e.opt_none(ty(e)),
                         e.s(""),
                         e.s(""),
@@ -3114,7 +3129,7 @@ def _fn_index_fn(e, x):
                 key(
                     KEY_IMPORT,
                     hf(e, "h_gref", e.v("cv")),
-                    acc(e, xx(e), st, "wimport_m", "base"),
+                    e.opt_some(ty(e), acc(e, xx(e), st, "wimport_m", "base")),
                     e.opt_none(ty(e)),
                     acc(e, xx(e), st, "wimport_m", "module"),
                     acc(e, xx(e), st, "wimport_m", "name"),
@@ -3136,7 +3151,7 @@ def _fn_index_fn(e, x):
             ),
             e.if_only(
                 has(e, xx(e), e.v("dt"), "wfdep_m"),
-                ret_m(e, hf_rec(e, "h_dep_key", e.p("xx", xx(e)), e.p("dep", e.v("dt")))),
+                ret_m(e, hf_rec(e, "h_dep_key", e.p("dep", e.v("dt")))),
             ),
             throw_err(e, loc(e), e.cat(e.s("wasm: not a function, import or function dependency: "), ty_desc(e, st))),
         ),
@@ -3147,6 +3162,23 @@ def _fn_index_fn(e, x):
         return e.call_m(k, name, e.tup())
 
     dept = e.fld(kf("dep"), "value")
+    fn_impl(
+        e,
+        x,
+        "h_key_fn",
+        body(
+            e,
+            e.let("key", a(e, "key")),
+            e.ret(
+                e.if_else(
+                    e.eq(kf("kind"), num(e, KEY_DEP)),
+                    acc(e, xx(e), dept, "wfdep_m", "ty"),
+                    e.fld(kf("fn"), "value"),
+                )
+            ),
+        ),
+    )
+    key_fn = hf_rec(e, "h_key_fn", e.p("xx", xx(e)), e.p("key", k))
     import_dep = mk(
         e,
         "wdep",
@@ -3154,7 +3186,7 @@ def _fn_index_fn(e, x):
             "k",
             e.call(
                 e.lower_v("wd_import"),
-                e.rec(e.p("module", kf("module")), e.p("name", kf("name")), e.p("ty", kf("fn"))),
+                e.rec(e.p("module", kf("module")), e.p("name", kf("name")), e.p("ty", key_fn)),
             ),
         ),
     )
@@ -3202,7 +3234,7 @@ def _fn_index_fn(e, x):
                         "index",
                         hf_rec(e, "h_key_index", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("key", e.v("key"))),
                     ),
-                    e.p("fn", kf("fn")),
+                    e.p("fn", key_fn),
                 )
             ),
         ),
@@ -3316,7 +3348,7 @@ def _fn_ref_fn(e, x):
         False,
         "webinding",
     )
-    # For libraries' host code: the segment from keys made with `fn_key` (both exported).
+    # For libraries' host code: the segment from keys made with `fn_key`/`dep_key` (all exported).
     _fn_def(e, x, "c_fnref_dep_keys", e.rec(e.p("name", str_(e)), e.p("keys", e.list_type(t(e, "wfkey")))), ty(e))
     fn_impl(
         e,
@@ -3332,75 +3364,6 @@ def _fn_ref_fn(e, x):
                         e.p("id", tm.fresh_unique(e)),
                         e.p("name", a(e, "name")),
                         e.p("keys", a(e, "keys")),
-                    ),
-                    ty(e),
-                )
-            ),
-        ),
-    )
-    # A segment of references to dependencies given as types (`fnref_dep_types`), keyed when a module indexes it
-    # (that call's context resolves the keys): for code with no expression context, as a const function's staged
-    # result.
-    _fn_def(
-        e,
-        x,
-        "h_fnreftdep_call",
-        e.rec(
-            e.p("xx", xx_t(e)),
-            e.p("loc", loc_t(e)),
-            e.p("id", tm.unique_t(e)),
-            e.p("name", str_(e)),
-            e.p("deps", e.list_type(ty(e))),
-        ),
-        cve_t(e),
-    )
-    fn_throws(e, "h_fnreftdep_call", errs_t(e))
-    fn_impl(
-        e,
-        x,
-        "h_fnreftdep_call",
-        body(
-            e,
-            e.let("keys", e.list_new(lt(e, "wfkey"))),
-            e.foreach(
-                a(e, "deps"),
-                "d0",
-                push(e, e.v("keys"), hf_rec(e, "h_dep_key", e.p("xx", xx(e)), e.p("dep", e.v("d0")))),
-            ),
-            e.ret(
-                hf_rec(
-                    e,
-                    "h_fnrefdep_call",
-                    e.p("xx", xx(e)),
-                    e.p("loc", loc(e)),
-                    e.p("id", a(e, "id")),
-                    e.p("name", a(e, "name")),
-                    e.p("keys", e.v("keys")),
-                )
-            ),
-        ),
-    )
-    tm.dep_type(
-        e,
-        x,
-        "wrtdep",
-        "wasm function reference data dependency",
-        [("name", str_(e)), ("deps", e.list_type(ty(e)))],
-        "h_fnreftdep_call",
-        False,
-        "webinding",
-    )
-    _fn_def(e, x, "c_fnref_dep_types", e.rec(e.p("name", str_(e)), e.p("deps", e.list_type(ty(e)))), ty(e))
-    fn_impl(
-        e,
-        x,
-        "c_fnref_dep_types",
-        body(
-            e,
-            e.ret(
-                e.mb.as_(
-                    mk(
-                        e, "wrtdep", e.p("id", tm.fresh_unique(e)), e.p("name", a(e, "name")), e.p("deps", a(e, "deps"))
                     ),
                     ty(e),
                 )
@@ -3519,7 +3482,7 @@ def module(e):
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id"]:
+    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -6398,6 +6361,24 @@ def module(e):
                 ),
             ),
             e.let("need_cast", e.not_(e.v("is_void"))),
+            # A sequence falls through without a value: a function with a result returns it (`return`).
+            e.if_only(
+                and_b(e, e.v("need_cast"), e.not_(cve_has(e, e.v("r")))),
+                e.match_of(
+                    e.eresult_err(
+                        e.mb.eval_value(),
+                        e.v("loc"),
+                        e.cat(
+                            e.s("function body yields no value but the function returns "),
+                            bim0(e, e.mb.eval_type(), "desc", e.v("fret")),
+                        ),
+                    ),
+                    "__x",
+                    None,
+                    e.p("ok", e.mb.panic(e.s("unreachable"))),
+                    e.p("errs", tm.panic_errs(e, TARGET, "compile failed", e.v("__x"))),
+                ),
+            ),
             e.let(
                 "v",
                 _must_v(
@@ -6990,6 +6971,8 @@ def module(e):
     _bind_impl(e, x, "wt_float")
     _set_impl(e, x, "wt_float")
 
+    # A pointer's element place type (values.atz `deref_i`): destructor.atz follows a reference through it.
+    x.append(e.impl_interface(e.v("wt_ptr"), e.fld(e.v("values"), "deref_i"), e.p("pointee", in_(e, "pointee"))))
     self_type(
         e,
         x,
@@ -7000,6 +6983,7 @@ def module(e):
             asp_id(e, "initial_bind"),
             lv(e, "wptr_id"),
             lv(e, "size_id"),
+            lv(e, "deref_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
             lv(e, "hash_id"),
@@ -7314,6 +7298,7 @@ def module(e):
         in_(e, "params"),
         in_(e, "ret"),
         lambda res: _inst(e, loc(e), "call", e.p("res", res), e.p("fn", e.v("fnv")), e.p("args", e.v("args"))),
+        _callee_symbol(e),
         False,
     )
     _fnref_type(e, x)
@@ -7709,53 +7694,26 @@ def module(e):
     import_meta = _inst_bare(
         e, "meta", e.p("meta", mk(e, "wmeta", e.p("k", e.call(e.lower_v("wm_dep"), e.rec(e.p("dep", import_dep))))))
     )
-    x.append(
-        e.impl_interface(
-            e.v("wt_import"),
-            asp_iface(e, "function"),
-            e.p(
-                "call",
-                body(
+    # The call of an import: a direct call to its symbol, the host boundary for borrowed arguments.
+    _fn_call_impl(
+        e,
+        x,
+        "wt_import",
+        im0(e, "wfn", "params", asp(e, xx(e), in_(e, "base"), "wfn")),
+        im0(e, "wfn", "ret", asp(e, xx(e), in_(e, "base"), "wfn")),
+        lambda res: _inst(e, loc(e), "call", e.p("res", res), e.p("fn", e.v("fnv")), e.p("args", e.v("args"))),
+        [
+            push(e, e.v("out"), import_meta),
+            _append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+            e.let(
+                "fnv",
+                _wval_of(
                     e,
-                    e.let("out", _insts_new(e)),
-                    push(e, e.v("out"), import_meta),
-                    e.let(
-                        "rv",
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                asp_iface(e, "function"),
-                                "call",
-                                lookup_v(e, xx(e), in_(e, "base"), asp_iface(e, "function")),
-                                e.rec(
-                                    e.p("xx", xx(e)),
-                                    e.p("loc", loc(e)),
-                                    e.p(
-                                        "function",
-                                        hf_rec(
-                                            e,
-                                            "h_gval",
-                                            e.p("mod", _xmod(e)),
-                                            e.p("cv", a(e, "function")),
-                                            e.p("base", in_(e, "base")),
-                                        ),
-                                    ),
-                                    e.p("argument", a(e, "argument")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("rv"))),
-                    e.if_only(
-                        cve_has(e, e.v("rv")),
-                        ret_m(e, ok_cve(e, cv_of(e, _code_of(e, e.v("out")), cve_value(e, e.v("rv"))))),
-                    ),
-                    e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
+                    hf_rec(e, "h_gval", e.p("mod", _xmod(e)), e.p("cv", a(e, "function")), e.p("base", in_(e, "base"))),
                 ),
             ),
-            e.p("exception_type", e.option_type_lowered_none()),
-        )
+        ],
+        True,
     )
 
     accessor(e, x, "wbinding", "ty", ty(e))
@@ -8752,8 +8710,8 @@ def module(e):
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
     defs.append(e.p("fn_key", e.v("h_fn_key")))
     defs.append(e.p("dep_key", e.v("h_dep_key")))
+    defs.append(e.p("key_fn", e.v("h_key_fn")))
     defs.append(e.p("fnref_dep_keys", e.v("c_fnref_dep_keys")))
-    defs.append(e.p("fnref_dep_types", e.v("c_fnref_dep_types")))
     defs.append(e.p("fnkey_t", t(e, "wfkey")))
     for obj in [
         "wt_int",
@@ -8925,9 +8883,7 @@ def module(e):
     for name in META_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in (
-        passthrough
-        + CONV_NAMES
-        + ["fn_ref", "fnref_dep", "fn_key", "dep_key", "fnref_dep_keys", "fnref_dep_types", "fnkey_t"]
+        passthrough + CONV_NAMES + ["fn_ref", "fnref_dep", "fn_key", "dep_key", "key_fn", "fnref_dep_keys", "fnkey_t"]
     ):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
@@ -8942,9 +8898,7 @@ def module(e):
     for name in META_EXPORTS:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in (
-        passthrough
-        + CONV_NAMES
-        + ["fn_ref", "fnref_dep", "fn_key", "dep_key", "fnref_dep_keys", "fnref_dep_types", "fnkey_t"]
+        passthrough + CONV_NAMES + ["fn_ref", "fnref_dep", "fn_key", "dep_key", "key_fn", "fnref_dep_keys", "fnkey_t"]
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

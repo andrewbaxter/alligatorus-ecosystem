@@ -138,8 +138,10 @@ def module(e):
             e.mb.set(e.v("a"), owned(malloc(16))),
             e.call(tm.fn_of(e, lo("make")), e.tup()),
             e.let("d", e.call(tm.fn_of(e, lo("make")), e.tup())),
+            # a write into the block through its raw pointer (`raw()`: the binding stays the owner)
             e.mb.set(
-                e.mb.field(tm.conv(e, lo("ptr_cast"), e.mb.as_(e.v("c"), lo("t_pv")), lo("t_pi32")), e.n(0)), e.n(5)
+                e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(e.fld(e.v("c"), "raw"), e.tup()), lo("t_pi32")), e.n(0)),
+                e.n(5),
             ),
         ),
         e.call(lo("proc_exit"), e.call(e.fld(cell(), "wrap"), lo("t_u32"))),

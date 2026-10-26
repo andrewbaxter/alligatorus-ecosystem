@@ -498,6 +498,14 @@ def _fn_t(e, params, ret, depth):
 
 BUF_FIELDS = ["pv", "pi32", "ppv", "bytes_raw", "i32", "u8"]
 BUF_METHODS = ["push", "clear", "pop", "len", "at", "slice"]
+BUF_KINDS = {
+    "push": ("mut", "value"),
+    "clear": ("mut", "value"),
+    "pop": ("mut", "value"),
+    "len": ("shared", "value"),
+    "at": ("inherit", "borrow"),
+    "slice": ("shared", "value"),
+}
 VIEW_FIELDS = ["pu8", "i32", "pt2"]
 VIEW_METHODS = ["len", "at"]
 
@@ -506,7 +514,7 @@ def _buffer_types(e, x):
     """`jbuf`, a byte vec's pointer with json.atz's buffer methods (bytes as ints), and `jview`, a (pointer, length)
     tuple with its view methods."""
     fields = [p(f, ty(e)) for f in BUF_FIELDS]
-    meth = handle_type(e, x, "jbuf", "jbuf_m", "json byte buffer", fields, {}, BUF_METHODS)
+    meth = handle_type(e, x, "jbuf", "jbuf_m", "json byte buffer", fields, {}, BUF_METHODS, kinds=BUF_KINDS)
 
     def vec():
         return e.mb.as_(self_v(e), e.lower(e.v("bytes_raw")))
@@ -538,7 +546,18 @@ def _buffer_types(e, x):
     handle_methods(e, x, meth, "jbuf_m", fields, BUF_METHODS, buf_body, host=("push",))
 
     fields = [p(f, ty(e)) for f in VIEW_FIELDS]
-    meth = handle_type(e, x, "jview", "jview_m", "json byte view", fields, {}, VIEW_METHODS, under="pt2")
+    meth = handle_type(
+        e,
+        x,
+        "jview",
+        "jview_m",
+        "json byte view",
+        fields,
+        {},
+        VIEW_METHODS,
+        under="pt2",
+        kinds={"len": ("shared", "value"), "at": ("inherit", "borrow")},
+    )
 
     def tv():
         return graft(e, e.v("tv"))
@@ -642,6 +661,8 @@ def _parser_setup(e):
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
+                p("ref", e.fld(e.v("owned_r"), "ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
                 p("raw", e.v("raw")),
                 p("new", e.fld(e.v("owned_r"), "new")),
                 p(
@@ -673,7 +694,18 @@ def _parser_const_fn(e, x, tg):
     places = _handle_places(
         e, {"ctx": PTR_SLOT["ctx"]}, REGISTER_CELL, [("data", PTR_SLOT["data"]), ("stack", PTR_SLOT["stack"])]
     )
-    meth = handle_type(e, x, "jpt", "jpt_m", "json parser", fields, places, ["next"], ptr_cast=e.lower(e.v("ptr_cast")))
+    meth = handle_type(
+        e,
+        x,
+        "jpt",
+        "jpt_m",
+        "json parser",
+        fields,
+        places,
+        ["next"],
+        ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds={"next": ("mut", "value")},
+    )
 
     def method_body(kind):
         return e.call(fn_of(e, e.lower(e.v("next"))), self_v(e))
@@ -854,6 +886,8 @@ def _writer_setup(e):
             e.rec(
                 p("type", e.fld(e.v("owned_r"), "type")),
                 p("own", e.fld(e.v("owned_r"), "own")),
+                p("ref", e.fld(e.v("owned_r"), "ref")),
+                p("mut", e.fld(e.v("owned_r"), "mut")),
                 p("raw", e.v("raw")),
                 p("new", e.fld(e.v("owned_r"), "new")),
             )
@@ -866,7 +900,16 @@ def _writer_const_fn(e, x, tg):
     fields = [p(f, ty(e)) for f in WRITER_FIELDS]
     places = _handle_places(e, {"ctx": 0}, {"pending": PENDING_CELL})
     meth = handle_type(
-        e, x, "jwt", "jwt_m", "json writer", fields, places, WRITER_METHODS, ptr_cast=e.lower(e.v("ptr_cast"))
+        e,
+        x,
+        "jwt",
+        "jwt_m",
+        "json writer",
+        fields,
+        places,
+        WRITER_METHODS,
+        ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds={m: ("mut", "value") for m in WRITER_METHODS},
     )
 
     def method_body(kind):

@@ -6,12 +6,17 @@ form (destructor.atz) and `own` the adopting type. `new({name: value, ...})` (a 
 allocates the record (wasm-alloc.atz) and stores every field; `new(...) as own` owns it. On a record value `r`,
 `r.name` is the field's place: it reads and assigns. A field of an owned type (destructor.atz) is stored as its
 under value: `new` takes that value (`v.forget()`: the record owns it from then on), `r.name` reads it as a borrow
-(destructor.borrow: assigning an owned value through it destroys the old one), and the record's destroy destroys it.
+(lifetimes.mut: assigning an owned value through it destroys the old one), and the record's destroy destroys it.
 Dropping an owned record destroys its owned fields, then frees the record.
 
 The fields are laid out by alignment (8, 4, 2, 1 bytes: values.atz's `align_i`), so each sits at a multiple of its
 own alignment and takes its size (`size_i`, padded to the alignment: a tuple field works), and the size is
 rounded up to 8; a record without fields has no storage (a null pointer, which `free` ignores).
+
+`record.layout({fields})` yields `{raw}`, the handle type alone, and `record.owning({layout: raw, drop})` the same
+`{type, own, raw, new}` over it, where `drop` is a dependency over `raw` the destroy runs first, with the fields still
+intact, before dropping the owned ones and freeing: a record that must undo something as it goes (a listener removing
+itself) declares that dependency over its layout and makes its owned type from both.
 
 The Python functions here also define the record machinery inside closure-wasm.atz (a closure's captures are such a
 record): `fields_parts`, `ctor`, `destroy_dep` are the host statements a const function uses to lay a record out,
@@ -20,9 +25,8 @@ make its constructor and its destroy dependency.
 
 from ..eco_mb import p
 from ..core import values
-from ..memory import destructor
+from ..memory import destructor, lifetimes
 from ..target_mb import (
-    up,
     a,
     acc,
     accessor,
@@ -46,11 +50,15 @@ from ..target_mb import (
     conv,
     cv_no,
     cve_code,
+    cve_t,
     cve_type,
     cve_value,
     def_iface,
     def_obj,
     err_cve,
+    fail_ret,
+    floor_join,
+    floor_none,
     fn_of,
     fresh_unique,
     graft,
@@ -60,25 +68,29 @@ from ..target_mb import (
     in_,
     is_equal,
     key_str,
+    levels_dispatch,
+    levels_impl,
     loc,
     lookup,
-    to_str,
-    or_b,
     lookup_v,
     lt,
     mk,
     no_cast_to,
     ok_cve,
+    or_b,
+    refuse_borrow_part,
     ret_m,
     retag_values,
     self_type,
     staged_in,
     str_,
     t,
+    to_str,
     ty,
     unique_t,
     unwrap_cve_m,
     unwrap_m,
+    up,
     xx,
 )
 from .vec import align_of, size_of
@@ -134,7 +146,13 @@ def rfield(e, x):
 
 def rt(e, x, desc):
     """The record handle type `rt`: a `ptr(void)` whose fields are the record's field places."""
-    fields = [p("id", unique_t(e)), p("caps", e.list_type(t(e, "rfield"))), p("size", e.mb.types_int()), p("pv", ty(e))]
+    fields = [
+        p("id", unique_t(e)),
+        p("caps", e.list_type(t(e, "rfield"))),
+        p("size", e.mb.types_int()),
+        p("pv", ty(e)),
+        p("floor", e.fld(e.v("destructor"), "floor_t")),
+    ]
 
     def place_():
         return place(e, e.mb.as_(graft(e, a(e, "value")), up(e, e.v("pv"), BODY_MOD)), e.v("c"), "pref")
@@ -186,7 +204,9 @@ def rt(e, x, desc):
         identity="id",
         identity_eq=lambda e_, xx_, mine, theirs: e_.eq(mine, theirs),
         field=(field_body, keys),
+        extra_dispatch=[levels_dispatch(e)],
     )
+    levels_impl(e, x, "rt")
 
 
 def codes_seq(e, codes):
@@ -429,6 +449,7 @@ def fields_parts(e, label, fields_cv):
             ),
         )
     )
+    parts.append(e.let("fl", e.rec(p("v", floor_none(e)))))
     for name, elem_t in [
         ("names", str_(e)),
         ("tys", ty(e)),
@@ -447,7 +468,17 @@ def fields_parts(e, label, fields_cv):
             e.seq(
                 e.let("cname", key_str(e, e.fld(e.v("cent"), "key"))),
                 *const_type_arg(e, label, unwrap_cve_m(e, e.fld(e.v("cent"), "value")), "cty"),
-                e.let("cdrops", has_b(e, xx(e), e.v("cty"), e.mb.eval_aspect_drop_dynamic())),
+                refuse_borrow_part(e, label, e.cat(e.s("field "), e.v("cname")), e.v("cty"), fail_ret(e)),
+                e.mb.set(e.fld(e.v("fl"), "v"), floor_join(e, e.fld(e.v("fl"), "v"), e.v("cty"), cve_t(e))),
+                # a level reference (`L<i>`) field is plain data: its level is the record's floor
+                e.let(
+                    "cdrops",
+                    and_b(
+                        e,
+                        has_b(e, xx(e), e.v("cty"), e.mb.eval_aspect_drop_dynamic()),
+                        e.not_(has_b(e, xx(e), e.v("cty"), e.lower(e.fld(e.v("destructor"), "lat_m")))),
+                    ),
+                ),
                 e.if_only(
                     and_b(e, e.v("cdrops"), e.not_(has_b(e, xx(e), e.v("cty"), e.v("owned_m")))),
                     ret_m(
@@ -475,7 +506,12 @@ def fields_parts(e, label, fields_cv):
                 e.push(
                     e.v("refs"),
                     e.if_else(
-                        e.v("cdrops"), e.call(e.lower(e.fld(e.v("destructor"), "borrow")), e.v("cty")), e.v("cty")
+                        e.v("cdrops"),
+                        e.call(
+                            e.lower(e.fld(e.v("lifetimes"), "mut")),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("cty"))),
+                        ),
+                        e.v("cty"),
                     ),
                 ),
                 e.push(
@@ -581,6 +617,7 @@ def fields_parts(e, label, fields_cv):
                     p("caps", e.v("caps")),
                     p("size", e.v("size")),
                     p("pv", e.v("pv")),
+                    p("floor", e.fld(e.v("fl"), "v")),
                 ),
                 ty(e),
             ),
@@ -606,10 +643,11 @@ def ctor(e, obj, kind, extra):
     )
 
 
-def destroy_dep(e, name, dropt_expr):
-    """Host: the destroy dependency type of the record `rtt`: the owned fields (the `drop` constructor `dropt_expr`,
-    a host type value), then `free`."""
+def destroy_dep(e, name, dropt_expr, hooks):
+    """Host: the destroy dependency type of the record `rtt`: the `hooks` (host type values: dependencies over
+    `rtt`) in order, the owned fields (the `drop` constructor `dropt_expr`, a host type value), then `free`."""
     steps = [
+        *[e.call(fn_of(e, up(e, hook, BODY_HOST)), e.v("self")) for hook in hooks],
         e.call(fn_of(e, up(e, dropt_expr, BODY_HOST)), e.v("self")),
         e.call(up(e, e.fld(e.v("heap"), "free"), BODY_MOD), e.mb.as_(e.v("self"), up(e, e.v("pv"), BODY_HOST))),
     ]
@@ -635,6 +673,7 @@ def module_lets(e, x):
     x.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
     x.append(e.let("heap", e.import_local("heap", "wasm-alloc.atz")))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -691,52 +730,98 @@ def cve_has(e, cv):
     return e.fld(e.call(e.fld(cv, "value"), e.tup()), "is_some")
 
 
+def _owned_result(e):
+    """The const function's result, in the staged result (the caller's level): the owned type over the host's `rtt`
+    with its destroy dependency `destroy`, the adopting and borrow types, `rtt` itself and `new` (`newt`)."""
+    return const_eval_in(
+        e,
+        xx(e),
+        loc(e),
+        e.stage(
+            e.mb.labeled(
+                "__r",
+                e.seq(
+                    e.let(
+                        "__owned",
+                        e.call(
+                            e.fld(up(e, e.v("destructor"), BODY_MOD), "owning"),
+                            e.rec(
+                                p("under", e.lower(e.v("rtt"))),
+                                p("destroy", fn_of(e, e.lower(e.v("destroy")))),
+                                p("new", e.lower(e.v("newt"))),
+                            ),
+                        ),
+                    ),
+                    e.mb.return_to(
+                        "__r",
+                        e.rec(
+                            p("type", e.fld(e.v("__owned"), "type")),
+                            p("own", e.fld(e.v("__owned"), "own")),
+                            p("ref", e.fld(e.v("__owned"), "ref")),
+                            p("mut", e.fld(e.v("__owned"), "mut")),
+                            p("raw", e.lower(e.v("rtt"))),
+                            p("new", e.fld(e.v("__owned"), "new")),
+                        ),
+                    ),
+                ),
+            )
+        ),
+    )
+
+
 def _type(e, x):
     """`record.type`: the layout, the destroy dependency, the owned type (in the staged result) and `new`."""
     parts = []
     parts += argument(e, "record.type", "fields")
     parts += host_lets(e)
-    parts += fields_parts(e, "record.type", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("fields"))))
+    parts += fields_parts(e, "record.type", field(e, e.v("fields"), "fields"))
     parts.append(e.let("dropt", ctor(e, "rctor", "drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor", "new", [])))
-    parts.append(e.let("destroy", destroy_dep(e, "record_destroy", e.v("dropt"))))
+    parts.append(e.let("destroy", destroy_dep(e, "record_destroy", e.v("dropt"), [])))
+    parts.append(e.ret(_owned_result(e)))
+    const_fn(e, x, "type_b", "record.type", body(e, *parts))
+
+
+def _layout(e, x):
+    """`record.layout`: the handle type alone, for a drop dependency declared over it (`record.owning`)."""
+    parts = []
+    parts += argument(e, "record.layout", "fields")
+    parts += host_lets(e)
+    parts += fields_parts(e, "record.layout", field(e, e.v("fields"), "fields"))
+    parts.append(e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.rec(p("raw", e.lower(e.v("rtt"))))))))
+    const_fn(e, x, "layout_b", "record.layout", body(e, *parts))
+
+
+def _owning(e, x):
+    """`record.owning`: the owned type over a laid-out record (`layout`, a handle type from `record.layout`) whose
+    destroy runs `drop` (a dependency over that handle type) before the owned fields drop and the record is freed."""
+    label = "record.owning"
+    parts = []
+    parts += argument(e, label, "fields")
+    parts += host_lets(e)
+    parts += const_type_arg(e, label, field(e, e.v("fields"), "layout"), "rtt")
     parts.append(
-        e.ret(
-            const_eval_in(
-                e,
-                xx(e),
-                loc(e),
-                e.stage(
-                    e.mb.labeled(
-                        "__r",
-                        e.seq(
-                            e.let(
-                                "__owned",
-                                e.call(
-                                    e.fld(up(e, e.v("destructor"), BODY_MOD), "owning"),
-                                    e.rec(
-                                        p("under", e.lower(e.v("rtt"))),
-                                        p("destroy", fn_of(e, e.lower(e.v("destroy")))),
-                                        p("new", e.lower(e.v("newt"))),
-                                    ),
-                                ),
-                            ),
-                            e.mb.return_to(
-                                "__r",
-                                e.rec(
-                                    p("type", e.fld(e.v("__owned"), "type")),
-                                    p("own", e.fld(e.v("__owned"), "own")),
-                                    p("raw", e.lower(e.v("rtt"))),
-                                    p("new", e.fld(e.v("__owned"), "new")),
-                                ),
-                            ),
-                        ),
-                    )
-                ),
-            )
+        e.if_only(
+            e.not_(has(e, xx(e), e.v("rtt"), "rt_m")),
+            ret_m(e, err_cve(e, loc(e), label + ": layout must be a record handle type (record.layout)")),
         )
     )
-    const_fn(e, x, "type_b", "record.type", body(e, *parts))
+    parts.append(e.let("size", acc(e, xx(e), e.v("rtt"), "rt_m", "size")))
+    parts += const_type_arg(e, label, field(e, e.v("fields"), "drop"), "drop")
+    parts.append(
+        e.if_only(
+            e.not_(has_b(e, xx(e), e.v("drop"), asp_iface(e, "function"))),
+            ret_m(
+                e,
+                err_cve(e, loc(e), label + ": drop must be a dependency over the layout, lowered from an inner level"),
+            ),
+        )
+    )
+    parts.append(e.let("dropt", ctor(e, "rctor", "drop", [])))
+    parts.append(e.let("newt", ctor(e, "rctor", "new", [])))
+    parts.append(e.let("destroy", destroy_dep(e, "record_destroy", e.v("dropt"), [e.v("drop")])))
+    parts.append(e.ret(_owned_result(e)))
+    const_fn(e, x, "owning_b", label, body(e, *parts))
 
 
 def module(e):
@@ -746,10 +831,12 @@ def module(e):
     rt(e, x, "record")
     rctor(e, x)
     _type(e, x)
+    _layout(e, x)
+    _owning(e, x)
     x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("type_b"), "func")))))
+    x.append(e.ret(e.rec(*[p(n, e.fld(e.v(n + "_b"), "func")) for n in ["type", "layout", "owning"]])))
 
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("type", e.fld(e.v("k"), "type")))))
+    top.append(e.ret(e.rec(*[p(n, e.fld(e.v("k"), n)) for n in ["type", "layout", "owning"]])))
     return top

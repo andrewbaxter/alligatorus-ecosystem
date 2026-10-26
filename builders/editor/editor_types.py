@@ -18,7 +18,7 @@ from ..wasm.kit import Kit, library
 FILE = "editor-types.atz"
 
 EXPORTS = ["t_pu8", "str_t", "str_of"] + [
-    pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new"]
+    pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new", "ref", "mut"]
 ]
 FN_EXPORTS = ["ints_find", "str_eq"]
 
@@ -35,7 +35,7 @@ def module(e):
     x.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
     for pre, elem in [("bytes", "t_u8"), ("ints", "t_i32"), ("f64s", "t_f64"), ("f32s", "t_f32")]:
         x.append(e.let(pre + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["t", "own", "raw", "new"]:
+        for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
     v = e.v
     k.dep(
@@ -60,7 +60,7 @@ def module(e):
         x,
         "ints_find",
         ["a", "n"],
-        ["ints_raw", "t_i32"],
+        ["ints_ref", "t_i32"],
         "t_i32",
         e.seq(
             e.let("lo", k.i32(0)),

@@ -246,14 +246,12 @@ class Kit:
         return self.e.not_(self.e.eq(a, b))
 
     def and_(self, a, b):
-        """Both conditions (both evaluated)."""
-        e = self.e
-        return self.ne(e.mb.operator_and(e.mb.as_(a, self.lo("t_i32")), e.mb.as_(b, self.lo("t_i32"))), e.n(0))
+        """Both conditions (1-bit integers: comparisons); `b` is evaluated only when `a` holds."""
+        return self.e.mb.operator_and(a, b)
 
     def or_(self, a, b):
-        """Either condition (both evaluated)."""
-        e = self.e
-        return self.ne(e.mb.operator_or(e.mb.as_(a, self.lo("t_i32")), e.mb.as_(b, self.lo("t_i32"))), e.n(0))
+        """Either condition (1-bit integers: comparisons); `b` is evaluated only when `a` fails."""
+        return self.e.mb.operator_or(a, b)
 
     def neg(self, a):
         return self.e.mb.operator_neg(a)
@@ -306,6 +304,15 @@ class Kit:
         """A method call on a value: `v.method(args)`; no arguments pass `()`."""
         e = self.e
         return e.call(e.fld(v, method), args[0] if len(args) == 1 else e.tup(*args))
+
+    def ref(self, v, name):
+        """The reference `v` (a load of an owned or borrowed binding, a field, an element) borrowed shared, as the
+        type binding `<name>_ref` (lifetimes.atz's borrow type): bind it to hold the borrow."""
+        return self.e.mb.as_(v, self.lo(name + "_ref"))
+
+    def mut(self, v, name):
+        """The reference `v` borrowed mutably, as the type binding `<name>_mut`."""
+        return self.e.mb.as_(v, self.lo(name + "_mut"))
 
 
 def stack(e, k, levels):
