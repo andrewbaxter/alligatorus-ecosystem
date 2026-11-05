@@ -6,7 +6,7 @@ polynomials): `m_sin`, `m_cos`, `m_exp`, `m_log` (f64 -> f64), `m_atan2(y, x)`, 
 
 from ..eco_mb import p
 from . import math_kernels
-from .kit import Kit, fn_exports
+from .kit import Kit
 
 FILE = "math-wasm.atz"
 
@@ -43,7 +43,4 @@ def module(e):
         e.ret(k.sqrt(k.add(k.mul(e.v("x"), e.v("x")), k.mul(e.v("y"), e.v("y"))))),
     )
     x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in EXPORTS])))
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(fn_exports(e, e.v("k"), EXPORTS)))
-    return top
+    return x

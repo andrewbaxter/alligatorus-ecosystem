@@ -1,1 +1,0 @@
-memory/destructor-test.atz

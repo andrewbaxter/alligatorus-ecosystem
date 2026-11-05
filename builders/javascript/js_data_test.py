@@ -1,7 +1,8 @@
-"""js-data-test.atz: a js app dir exercising the typed js target's data types (tests/verify/verify-js-data.sh runs it
+"""js-data-test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js-data-test.att runs it
 under node and compares its lines): an array from a tuple literal (`push`, `length`, `foreach`, elements read and set),
 a declared object type referring to itself through a `Point | null` union field, record literals as objects, `match` on
-unions, and js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`)."""
+unions, and js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`).
+"""
 
 
 def _bytes_t(e):

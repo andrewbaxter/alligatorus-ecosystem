@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/owned-test-wasm.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 14
+}

@@ -18,27 +18,11 @@ def module(e, mode):
     bind_types(e, setup)
     setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
     setup.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_void"))),
-            ),
-        )
+        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
     )
     setup.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
-    exported = ["m", "fd_write_fn_t", "start_fn_t", "t_u32", "t_pv"]
-    exported_fields = []
-    for n in exported:
-        exported_fields.append(e.p(n, e.v(n)))
-    setup.append(e.ret(e.rec(*exported_fields)))
 
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top = setup
     top.append(
         e.let(
             "fd_write",
@@ -62,7 +46,7 @@ def module(e, mode):
                     e.p("mod", e.v("m")),
                     e.p("name", e.s("iov")),
                     e.p("elem", e.v("t_u32")),
-                    e.p("values", e.tup(e.v("hello"), e.n(len(MESSAGE.encode())))),
+                    e.p("values", e.tup(e.call_m(e.v("m"), "addr", e.v("hello")), e.n(len(MESSAGE.encode())))),
                 ),
             ),
         )

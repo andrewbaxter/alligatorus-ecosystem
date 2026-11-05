@@ -1,4 +1,5 @@
-"""editor-hello-test.atz: the smallest editor on merman's editor protocol (tests/verify/verify-editor-hello.sh):
+"""editor-hello-test.atz: the smallest editor on merman's editor protocol, written on the raw protocol on purpose (the
+App of editor/app.py is not used): the protocol's conformance test (tests/merman/editor-hello-test.att).
 `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty document is edited to
 `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo and redo of that level
 swap the two texts; `stop` shows `stopped` and releases the handles."""
@@ -6,7 +7,7 @@ swap the two texts; `stop` shows `stopped` and releases the handles."""
 from .merman_editor import FILE as EDITOR_FILE
 from ..editor import editor_types
 from ..wasm.kit import Kit
-from ..target_mb import fn_of
+from ..apps import lowered
 
 EDITED = "edited"
 
@@ -35,30 +36,22 @@ def module(e):
             "start_t",
             e.call(
                 e.fld(e.v("wasm"), "fn"),
-                e.rec(
-                    e.p("params", e.list_new(e.mb.eval_type(), e.fld(e.v("root_h"), "type"))),
-                    e.p("ret", e.v("t_void")),
-                ),
+                e.rec(e.p("params", e.tup(e.fld(e.v("root_h"), "type"))), e.p("ret", e.v("t_void"))),
             ),
         )
     )
     host = ["doc_open", "doc_edit", "fs_write", "log"]
     for name in host:
-        setup.append(e.let(name + "_t", e.call_m(e.fld(e.v("editor"), "fn_types"), "get", e.s(name))))
-    exported = ["m", "t_i32", "t_pu8", "root_h", "start_t"] + list(types) + [n + "_t" for n in host]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
+        setup.append(e.let(name + "_t", e.fld(e.fld(e.v("editor"), "fn_types"), name)))
 
     top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
     top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
     top.append(e.let("ui", e.import_local("ui", "editor-ui.atz")))
     top.append(e.let("types", e.import_local("types", editor_types.FILE)))
     top.append(e.let("str_of", e.fld(e.v("types"), "str_of")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    lowered(e, top, setup)
     for name in host:
         top.append(
             e.let(
@@ -140,7 +133,7 @@ def module(e):
             k.call("h_owner", e.v("root")),
             "doc",
             None,
-            e.p("none", e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())),
+            e.p("none", e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())),
             e.p(
                 "some",
                 e.seq(

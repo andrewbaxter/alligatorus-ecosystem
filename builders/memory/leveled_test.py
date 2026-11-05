@@ -5,7 +5,7 @@ that reference, and lets them drop in order. ERR_DROP moves `a` out while `r` is
 (an owner of level 0 dropped while a value of level 1 is alive). ERR_LEVEL declares the record at level 0, not above
 its field's level, which must fail to compile."""
 
-from ..wasm.wat import bind_types
+from ..apps import wasi_proc_exit, wasi_setup
 
 APP = "app"
 ERR_DROP = "err_drop"
@@ -14,54 +14,41 @@ EXPECTED_DESTROYS = 1
 
 
 def module(e, mode):
-    setup = []
-    setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    setup.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
-    setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    bind_types(e, setup)
-    setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
+    top = []
+    wasi_setup(e, top)
+    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
     for name, params, ret in [("start_fn_t", [], "t_void"), ("release_fn_t", ["t_pv"], "t_void")]:
-        setup.append(
+        top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(
-                        e.p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])),
-                        e.p("ret", e.v(ret)),
-                    ),
+                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
                 ),
             )
         )
-    setup.append(
-        e.let("lt", e.call(e.fld(e.v("lifetimes"), "set"), e.rec(e.p("name", e.s("t")), e.p("count", e.int_of(2)))))
+    top.append(e.let("lt", e.call(e.fld(e.v("lifetimes"), "set"), e.rec(e.p("name", e.s("t")), e.p("count", e.n(2))))))
+    top.append(
+        e.let(
+            "L0",
+            e.call(
+                e.fld(e.v("lifetimes"), "at"),
+                e.rec(e.p("set", e.v("lt")), e.p("index", e.n(0)), e.p("under", e.v("t_pv"))),
+            ),
+        )
     )
-    setup.append(e.let("L0", e.call_m(e.v("lt"), "at", e.rec(e.p("index", e.int_of(0)), e.p("under", e.v("t_pv"))))))
-    exported = ["m", "proc_exit_fn_t", "start_fn_t", "release_fn_t", "t_i32", "t_u32", "t_pv", "lt", "L0"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
     # Level one: the heap, the destroy function, the owned block type and the record type (constants one level
     # up, where destructor.leveled wants them).
-    x1 = []
-    x1.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    x1.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        x1.append(e.let(n, e.fld(e.v("k"), n)))
-    x1.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-    x1.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
-    x1.append(e.let("record", e.import_local("record", "record-wasm.atz")))
-    x1.append(
+    top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("record", e.import_local("record", "record-wasm.atz")))
+    top.append(
         e.let(
             "cells",
             e.call(
-                e.fld(e.v("wasm"), "data_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("name", e.s("cells")),
-                    e.p("elem", e.v("t_i32")),
-                    e.p("values", e.tup(e.n(0))),
-                ),
+                e.fld(e.v("wasm"), "data_dep"),
+                e.rec(e.p("name", e.s("cells")), e.p("elem", e.v("t_i32")), e.p("values", e.tup(e.n(0)))),
             ),
         )
     )
@@ -70,19 +57,18 @@ def module(e, mode):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(lo("cells"), e.n(0))
+        return e.mb.field(e.call(lo("cells"), e.tup()), e.n(0))
 
     release_body = e.seq(
         e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
         e.call(e.fld(lo("heap"), "free"), e.v("p")),
     )
-    x1.append(
+    top.append(
         e.let(
             "release",
             e.call(
-                e.fld(e.v("wasm"), "func_fn"),
+                e.fld(e.v("wasm"), "func_dep"),
                 e.rec(
-                    e.p("mod", e.v("m")),
                     e.p("name", e.s("release")),
                     e.p("params", e.tup(e.s("p"))),
                     e.p("ty", e.v("release_fn_t")),
@@ -91,39 +77,24 @@ def module(e, mode):
             ),
         )
     )
-    x1.append(
-        e.let(
-            "owned_r",
-            e.call(e.fld(e.v("destructor"), "type"), e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.v("release")))),
-        )
-    )
-    x1.append(e.let("own_blk", e.fld(e.v("owned_r"), "own")))
-    x1.append(e.let("rec_r", e.call(e.fld(e.v("record"), "type"), e.rec(e.p("fields", e.rec(e.p("a", e.v("L0"))))))))
-    x1.append(e.let("rec_t", e.fld(e.v("rec_r"), "type")))
-    x1.append(e.let("rec_new", e.fld(e.v("rec_r"), "new")))
-    exported1 = exported + ["heap", "cells", "own_blk", "rec_t", "rec_new"]
-    x1.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported1])))
-
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
-    top.append(e.let("k1", e.lower(e.mb.seq(x1))))
-    for n in exported1:
-        top.append(e.let(n, e.fld(e.v("k1"), n)))
     top.append(
         e.let(
-            "proc_exit",
+            "owned_r",
             e.call(
-                e.fld(e.v("wasm"), "import_fn"),
+                e.fld(e.v("destructor"), "type"),
                 e.rec(
-                    e.p("module", e.fld(e.v("wasi"), "module")),
-                    e.p("name", e.s("proc_exit")),
-                    e.p("ty", e.v("proc_exit_fn_t")),
+                    e.p("under", e.v("t_pv")),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
                 ),
             ),
         )
     )
+    top.append(e.let("own_blk", e.fld(e.v("owned_r"), "own")))
+    top.append(e.let("rec_r", e.call(e.fld(e.v("record"), "type"), e.rec(e.p("fields", e.rec(e.p("a", e.v("L0"))))))))
+    top.append(e.let("rec_t", e.fld(e.v("rec_r"), "type")))
+    top.append(e.let("rec_new", e.fld(e.v("rec_r"), "new")))
+
+    wasi_proc_exit(e, top)
     # The record as an owned type at level 1 (ERR_LEVEL: at level 0, not above its field's level).
     top.append(
         e.let(

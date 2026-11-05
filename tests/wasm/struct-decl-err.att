@@ -1,0 +1,4 @@
+{
+  "module": "../../code/wasm/struct-decl-err.atz",
+  "mode": "build_fail"
+}

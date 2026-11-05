@@ -2,7 +2,8 @@
 maps (main.js.map over main.js.frames.json, main.wasm.map over frames.json, the wat module's frames).
 `module_build` packages it as an ES module instead (no index.html): main.js exports `start({root, host, wasm})`,
 which gives the imports of the wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL
-`wasm`, calls `host.attach(instance)` and then `_start(root)` with an owned handle of the element `root`."""
+`wasm`, calls `host.attach(instance)` and then `_start(root)` with an owned handle of the element `root`.
+"""
 
 from . import webidl_wasm
 from ..target_mb import p_

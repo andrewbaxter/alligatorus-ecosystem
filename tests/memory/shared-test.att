@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/shared-test.atz",
+  "mode": "run",
+  "stdout": "end\ndestroy\ndestroy\ndestroy\n",
+  "status": 3
+}

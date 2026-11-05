@@ -1,1 +1,0 @@
-editor/raster-test.atz

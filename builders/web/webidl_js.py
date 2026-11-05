@@ -1,7 +1,9 @@
 """webidl-js.atz: JS glue for WebIDL bindings (handle table with a free list, string decoding, generated wrapper
-functions). The `release` import frees a handle; webidl-wasm.atz calls it when an owned handle is dropped."""
+functions). The `release` import frees a handle; webidl-wasm.atz calls it when an owned handle is dropped.
+"""
 
 from ..target_mb import body, or_b, ret_m, to_str
+from .webidl import INTRINSICS
 
 # The JS of webidl-wasm.atz's intrinsics, (name, parameters, lines); a line is a list of parts, `$x` the runtime
 # helper `x`'s minted name.
@@ -22,9 +24,12 @@ INTRINSIC_TEXT = [
     ("exp", ["x"], [["return Math.exp(x);"]]),
     ("log", ["x"], [["return Math.log(x);"]]),
     ("pow", ["x", "y"], [["return Math.pow(x, y);"]]),
-    ("num_format", ["x"], [["return ", "$h_new", "(String(x));"]]),
-    ("num_parse", ["ptr", "len"], [["return Number(", "$str", "(ptr, len));"]]),
 ]
+
+# One intrinsic table: the JS names and parameter counts follow webidl.atz's signatures (a `str` is two parameters).
+assert [name for name, _, _ in INTRINSIC_TEXT] == list(INTRINSICS), "webidl-js intrinsics differ from INTRINSICS"
+for _name, _params, _ in INTRINSIC_TEXT:
+    assert len(_params) == sum(2 if kind == "str" else 1 for kind in INTRINSICS[_name][0]), _name
 
 
 def _jsc(e, kind, *fields):
@@ -62,6 +67,17 @@ def _rt_t(e):
 
 def _rt(e, field):
     return e.fld(e.fld(e.v("arg"), "rt"), field)
+
+
+def _member(e):
+    """The member a member hook (an operation, a getter, a setter) names; the other kinds never read one."""
+    return e.match_of(
+        _sig(e, "base"),
+        "__b",
+        None,
+        e.p("some", e.v("__b")),
+        e.p("none", e.mb.panic(e.s("webidl-js: a member hook without a member"))),
+    )
 
 
 def _sig(e, field):
@@ -390,7 +406,6 @@ def module(e):
     )
     define.append(e.if_only(e.not_(_sig(e, "ok")), e.mb.panic(e.cat(e.s("webidl-js: "), _sig(e, "err")))))
     define.append(e.let("kind", _sig(e, "kind")))
-    define.append(e.let("member", _sig(e, "base")))
     define.append(e.let("params", e.list_new(e.mb.types_string())))
     define.append(e.let("lines", e.list_new(e.mb.types_string())))
     define.append(e.let("exprs", e.list_new(e.mb.types_string())))
@@ -484,17 +499,17 @@ def module(e):
                 e,
                 e.if_else(_kind_is(e, e.v("rk"), "void"), e.dstr(""), e.dstr("const r = ")),
                 e.s("recv."),
-                e.v("member"),
+                _member(e),
                 e.s("("),
                 e.v("argv"),
                 e.s(");"),
             ),
             e.if_else(
                 e.eq(e.v("kind"), e.s("get")),
-                _line(e, e.s("const r = recv."), e.v("member"), e.s(";")),
+                _line(e, e.s("const r = recv."), _member(e), e.s(";")),
                 e.if_else(
                     e.eq(e.v("kind"), e.s("set")),
-                    _line(e, e.s("recv."), e.v("member"), e.s(" = "), e.v("argv"), e.s(";")),
+                    _line(e, e.s("recv."), _member(e), e.s(" = "), e.v("argv"), e.s(";")),
                     e.if_else(
                         e.eq(e.v("kind"), e.s("ctor")),
                         _line(e, e.s("const r = new recv("), e.v("argv"), e.s(");")),

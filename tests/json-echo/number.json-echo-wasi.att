@@ -1,0 +1,6 @@
+{
+  "module": "../../code/json/json-echo-wasi.atz",
+  "mode": "run",
+  "stdin": "  42  ",
+  "stdout": "42\n"
+}

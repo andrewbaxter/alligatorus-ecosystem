@@ -231,6 +231,9 @@ class Mb:
     def eval_aspect_int(self):
         return self.builtin("eval", "aspect_int")
 
+    def eval_aspect_bool_const(self):
+        return self.builtin("eval", "aspect_bool_const")
+
     def eval_aspect_string_const(self):
         return self.builtin("eval", "aspect_string_const")
 
@@ -242,6 +245,9 @@ class Mb:
 
     def eval_aspect_consume_dynamic_id(self):
         return self.builtin("eval", "aspect_consume_dynamic_id")
+
+    def eval_aspect_dynamic_id(self):
+        return self.builtin("eval", "aspect_dynamic_id")
 
     def eval_aspect_bind_dynamic_id(self):
         return self.builtin("eval", "aspect_bind_dynamic_id")
@@ -260,6 +266,12 @@ class Mb:
 
     def types_exit_value(self):
         return self.builtin("types", "exit_value")
+
+    def eval_lower_empty(self):
+        return self.builtin("eval", "lower_empty")
+
+    def types_lower_empty(self):
+        return self.builtin("types", "lower_empty")
 
     def eval_bind_result(self):
         return self.builtin("eval", "bind_result")
@@ -391,7 +403,7 @@ def _java_double(value):
         return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
     sign = "-" if value < 0 else ""
     parsed = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:e([+-]\d+))?", repr(abs(value)))
-    int_part, frac_part, exp_part = parsed.group(1), parsed.group(2) or "", parsed.group(3)
+    int_part, frac_part, exp_part = (parsed.group(1), parsed.group(2) or "", parsed.group(3))
     all_digits = int_part + frac_part
     digits = all_digits.lstrip("0")
     # value = 0.<digits> * 10^point

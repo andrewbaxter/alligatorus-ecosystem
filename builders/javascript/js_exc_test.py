@@ -1,4 +1,4 @@
-"""js-exc-test.atz: a js app dir exercising exceptions on the js target (tests/verify/verify-js-exc.sh runs it under
+"""js-exc-test.atz: a js app dir exercising exceptions on the js target (tests/javascript/js-exc-test.att runs it under
 node and compares its lines and exit): a language `throw` out of a function declared to throw, caught by its caller; a
 `finally` on the normal and the exceptional path; a declared throwing host function (`JSON.parse` throws a
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
@@ -59,35 +59,27 @@ def module(e):
         ("parse", "JSON.parse", _fn(e, [string], e.v("parsed_t"), e.v("syntax_t"))),
     ]:
         top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
-    # `drop(n)` logs the owned number it destroys.
-    top.append(
-        e.let(
-            "drop",
-            _def(
-                e,
-                "func_fn",
-                e.p("mod", e.v("m")),
-                e.p("name", e.s("drop")),
-                e.p("params", e.tup(e.s("n"))),
-                e.p("ty", _fn(e, [number], void)),
-                e.p(
-                    "body",
-                    e.stage(
-                        e.call(
-                            e.lower(e.v("log")),
-                            e.mb.operator_add(
-                                e.mb.as_(e.s("drop "), e.lower(string)), e.call(e.lower(e.v("str")), e.v("n"))
-                            ),
-                        )
-                    ),
-                ),
-            ),
-        )
-    )
+    # The owned number logs itself when destroyed: the destroy body calls the declared host functions.
     top.append(
         e.let(
             "owned_r",
-            e.call(e.fld(e.v("destructor"), "type"), e.rec(e.p("under", number), e.p("destroy", e.v("drop")))),
+            e.call(
+                e.fld(e.v("destructor"), "type"),
+                e.rec(
+                    e.p("under", number),
+                    e.p(
+                        "destroy",
+                        e.stage(
+                            e.call(
+                                e.lower(e.v("log")),
+                                e.mb.operator_add(
+                                    e.mb.as_(e.s("drop "), e.lower(string)), e.call(e.lower(e.v("str")), e.v("self"))
+                                ),
+                            )
+                        ),
+                    ),
+                ),
+            ),
         )
     )
     top.append(e.let("own_n", e.fld(e.v("owned_r"), "own")))
@@ -111,7 +103,7 @@ def module(e):
                                 e.if_only(
                                     e.mb.operator_gt(e.v("n"), e.n(2)),
                                     e.call(
-                                        e.mb.as_(e.tup(), e.lower(_jsf(e, "throw"))),
+                                        e.lower(_jsf(e, "throw")),
                                         e.mb.operator_add(_s(e, "big "), e.call(e.lower(e.v("str")), e.v("n"))),
                                     ),
                                 ),
@@ -161,7 +153,7 @@ def module(e):
         _log(e, e.mb.operator_add(_s(e, "v "), _num(e, e.v("v")))),
         _try(
             e,
-            e.call(e.mb.as_(e.tup(), e.lower(_jsf(e, "panic"))), _s(e, "boom")),
+            e.call(e.lower(_jsf(e, "panic")), _s(e, "boom")),
             "err",
             string_s,
             _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),

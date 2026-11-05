@@ -1,0 +1,5 @@
+{
+  "module": "../../code/collections/hashmap-test.atz",
+  "mode": "run",
+  "stdout": "pass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\n"
+}

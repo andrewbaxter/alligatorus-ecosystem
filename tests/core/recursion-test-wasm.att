@@ -1,0 +1,6 @@
+{
+  "module": "../../code/core/recursion-test-wasm.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 124
+}

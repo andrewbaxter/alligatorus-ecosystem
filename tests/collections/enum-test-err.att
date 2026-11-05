@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/enum-test-err.atz",
+  "mode": "build_fail"
+}

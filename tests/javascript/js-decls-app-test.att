@@ -1,0 +1,13 @@
+{
+  "module": "../../code/javascript/js-decls-app-test.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "main.js"
+    ]
+  },
+  "check": [
+    "sh",
+    "js-decls-app-test.sh"
+  ]
+}

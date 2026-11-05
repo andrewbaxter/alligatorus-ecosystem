@@ -10,7 +10,7 @@ ERR_PLAIN converts a borrow of an owned binding to its plain under type (only an
 does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import fn_of
+from ..apps import llvm_setup
 
 ERR = "err"
 ERR_LOAN = "err_loan"
@@ -19,60 +19,52 @@ ERR_MOVE = "err_move"
 ERR_PLAIN = "err_plain"
 
 
+def _str(e, name):
+    """The address of the C string dependency `name` (a module-level binding), in a body."""
+    return e.mb.field(e.call(_lo(e, name), e.tup()), e.n(0))
+
+
 def _lo(e, name):
     return e.lower(e.v(name))
 
 
 def module(e, mode):
-    setup = []
-    setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    setup.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
-    setup.append(
+    top = []
+    llvm_setup(e, top)
+    puts = e.lower(e.fld(e.v("c"), "puts"))
+    top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
+    top.append(
         e.let(
             "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.fld(e.v("llvm"), "i32"))),
-            ),
+            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.fld(e.v("llvm"), "i32")))),
         )
     )
-    setup.append(
+    top.append(
         e.let(
             "cond_fn_t",
             e.call(
                 e.fld(e.v("llvm"), "fn"),
-                e.rec(
-                    e.p("params", e.list_new(e.mb.eval_type(), e.fld(e.v("llvm"), "i32"))),
-                    e.p("ret", e.fld(e.v("llvm"), "void")),
-                ),
+                e.rec(e.p("params", e.tup(e.fld(e.v("llvm"), "i32"))), e.p("ret", e.fld(e.v("llvm"), "void"))),
             ),
         )
     )
-    setup.append(
+    top.append(
         e.let(
             "void_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.fld(e.v("llvm"), "void"))),
-            ),
+            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.fld(e.v("llvm"), "void")))),
         )
     )
-    exported = ["llvm", "ll", "c", "t_pu8", "main_fn_t", "cond_fn_t", "void_fn_t"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
     top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
     top.append(
         e.let(
             "owned_r",
             e.call(
                 e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pu8")), e.p("destroy", e.fld(e.v("c"), "puts"))),
+                e.rec(
+                    e.p("under", e.v("t_pu8")),
+                    e.p("destroy", e.stage(e.call(e.lower(e.fld(e.v("c"), "puts")), e.v("self")))),
+                ),
             ),
         )
     )
@@ -89,7 +81,9 @@ def module(e, mode):
         ("s_d2", "D2"),
         ("s_end", "end"),
     ]:
-        top.append(e.let(name, e.call_m(e.v("ll"), "cstr", e.s(text))))
+        top.append(
+            e.let(name, e.call(e.fld(e.v("llvm"), "cstr_dep"), e.rec(e.p("name", e.s(name)), e.p("text", e.s(text)))))
+        )
     # A function taking an owned parameter: the callee owns it and destroys it when it returns (a dependency, so
     # its type, made here from the owned type, needs no lowering boundary).
     top.append(
@@ -99,15 +93,12 @@ def module(e, mode):
                 e.fld(e.v("llvm"), "func_dep"),
                 e.rec(
                     e.p("name", e.s("consume")),
-                    e.p("params", e.list_new(e.mb.types_string(), e.s("o"))),
+                    e.p("params", e.tup(e.s("o"))),
                     e.p(
                         "ty",
                         e.call(
                             e.fld(e.v("llvm"), "fn"),
-                            e.rec(
-                                e.p("params", e.list_new(e.mb.eval_type(), e.v("owned_str"))),
-                                e.p("ret", e.fld(e.v("llvm"), "void")),
-                            ),
+                            e.rec(e.p("params", e.tup(e.v("owned_str"))), e.p("ret", e.fld(e.v("llvm"), "void"))),
                         ),
                     ),
                     e.p("body", e.stage(e.seq())),
@@ -124,15 +115,12 @@ def module(e, mode):
                 e.fld(e.v("llvm"), "func_dep"),
                 e.rec(
                     e.p("name", e.s("make")),
-                    e.p("params", e.list_new(e.mb.types_string(), e.s("second"))),
+                    e.p("params", e.tup(e.s("second"))),
                     e.p(
                         "ty",
                         e.call(
                             e.fld(e.v("llvm"), "fn"),
-                            e.rec(
-                                e.p("params", e.list_new(e.mb.eval_type(), e.fld(e.v("llvm"), "i32"))),
-                                e.p("ret", e.v("owned_str")),
-                            ),
+                            e.rec(e.p("params", e.tup(e.fld(e.v("llvm"), "i32"))), e.p("ret", e.v("owned_str"))),
                         ),
                     ),
                     e.p(
@@ -142,8 +130,8 @@ def module(e, mode):
                                 e.ret(
                                     e.if_else(
                                         e.eq(e.v("second"), e.n(0)),
-                                        e.mb.as_(_lo(e, "s_d"), _lo(e, "own_str")),
-                                        e.mb.as_(_lo(e, "s_d2"), _lo(e, "own_str")),
+                                        e.mb.as_(_str(e, "s_d"), _lo(e, "own_str")),
+                                        e.mb.as_(_str(e, "s_d2"), _lo(e, "own_str")),
                                     )
                                 )
                             )
@@ -153,11 +141,10 @@ def module(e, mode):
             ),
         )
     )
-    puts = e.lower(e.fld(e.v("c"), "puts"))
     if mode == APP:
         body = e.seq(
-            e.let("a", e.mb.as_(_lo(e, "s_a"), _lo(e, "own_str"))),
-            e.let("b", e.mb.as_(_lo(e, "s_b"), _lo(e, "own_str"))),
+            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
+            e.let("b", e.mb.as_(_str(e, "s_b"), _lo(e, "own_str"))),
             # two shared borrows of `a` at once, read as the under type; both drop with the block, so `a` can be
             # reassigned below
             e.seq(
@@ -166,13 +153,13 @@ def module(e, mode):
                 e.call(puts, e.v("r2")),
             ),
             e.let("c2", e.call(e.fld(e.v("b"), "move"), e.tup())),
-            e.mb.set(e.v("a"), e.mb.as_(_lo(e, "s_a2"), _lo(e, "own_str"))),
-            e.let("c3", e.mb.as_(_lo(e, "s_c"), _lo(e, "own_str"))),
-            e.call(fn_of(e, _lo(e, "consume")), e.call(e.fld(e.v("c3"), "move"), e.tup())),
-            e.call(fn_of(e, _lo(e, "consume")), e.call(fn_of(e, _lo(e, "make")), e.n(0))),
-            e.let("d", e.call(fn_of(e, _lo(e, "make")), e.n(1))),
+            e.mb.set(e.v("a"), e.mb.as_(_str(e, "s_a2"), _lo(e, "own_str"))),
+            e.let("c3", e.mb.as_(_str(e, "s_c"), _lo(e, "own_str"))),
+            e.call(_lo(e, "consume"), e.call(e.fld(e.v("c3"), "move"), e.tup())),
+            e.call(_lo(e, "consume"), e.call(_lo(e, "make"), e.n(0))),
+            e.let("d", e.call(_lo(e, "make"), e.n(1))),
             e.call(puts, e.v("a")),
-            e.call(puts, _lo(e, "s_end")),
+            e.call(puts, _str(e, "s_end")),
             e.ret(e.n(0)),
         )
         top.append(
@@ -193,7 +180,7 @@ def module(e, mode):
         top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
     elif mode == ERR:
         body = e.seq(
-            e.let("a", e.mb.as_(_lo(e, "s_a"), _lo(e, "own_str"))),
+            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
             e.if_only(e.mb.operator_gt(e.v("x"), e.n(0)), e.seq(e.let("m", e.call(e.fld(e.v("a"), "move"), e.tup())))),
         )
         top.append(
@@ -220,7 +207,7 @@ def module(e, mode):
             else e.let("m", e.call(e.fld(e.v("a"), "move"), e.tup()))
         )
         body = e.seq(
-            e.let("a", e.mb.as_(_lo(e, "s_a"), _lo(e, "own_str"))),
+            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
             e.let("r1", e.mb.as_(e.v("a"), _lo(e, "str_mut" if mode == ERR_BORROW else "str_ref"))),
             second,
             e.call(puts, e.v("r1")),
@@ -244,7 +231,7 @@ def module(e, mode):
     elif mode == ERR_LOAN:
         # A function returning a borrow of its own owned binding (dangling once the binding drops) must not compile:
         # a dependency (its result type, a borrow type, is made here without a lowering boundary) called from `bad`.
-        body = e.seq(e.let("a", e.mb.as_(_lo(e, "s_a"), _lo(e, "own_str"))), e.ret(e.v("a")))
+        body = e.seq(e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))), e.ret(e.v("a")))
         top.append(
             e.let(
                 "leak",
@@ -252,13 +239,10 @@ def module(e, mode):
                     e.fld(e.v("llvm"), "func_dep"),
                     e.rec(
                         e.p("name", e.s("leak")),
-                        e.p("params", e.list_new(e.mb.types_string())),
+                        e.p("params", e.tup()),
                         e.p(
                             "ty",
-                            e.call(
-                                e.fld(e.v("llvm"), "fn"),
-                                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("str_ref"))),
-                            ),
+                            e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("str_ref")))),
                         ),
                         e.p("body", e.stage(body)),
                     ),
@@ -275,7 +259,7 @@ def module(e, mode):
                         e.p("name", e.s("bad")),
                         e.p("params", e.tup()),
                         e.p("ty", e.v("void_fn_t")),
-                        e.p("body", e.stage(e.seq(e.let("r", e.call(fn_of(e, _lo(e, "leak")), e.tup()))))),
+                        e.p("body", e.stage(e.seq(e.let("r", e.call(_lo(e, "leak"), e.tup()))))),
                     ),
                 ),
             )
@@ -286,7 +270,7 @@ def module(e, mode):
         # extern's argument is the one place that gets the plain value, so `puts(a)` compiles while `a as ptr` does
         # not.
         body = e.seq(
-            e.let("a", e.mb.as_(_lo(e, "s_a"), _lo(e, "own_str"))),
+            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
             e.call(puts, e.v("a")),
             e.let("raw", e.mb.as_(e.v("a"), _lo(e, "t_pu8"))),
             e.call(puts, e.v("raw")),

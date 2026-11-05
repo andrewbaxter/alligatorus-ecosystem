@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+# Builds hello-web.atz to a directory and runs its main.js under node with a stub DOM (tests/tools/web-stub.mjs): the
+# <h1> must be appended with its text, and the five owned handles (window, document, h1, body, and the handle
+# appendChild returns, dropped as an unused result) must be released. Both debug maps (main.js.map, main.wasm.map)
+# must check against their frame sidecars (tests/tools/mapcheck.mjs).
+# Usage: the check of hello-web.att (`at test`): $OUT holds the files the test reads from the build.
+set -eu
+W="$OUT"
+got="$(node "../tools/web-stub.mjs" "$W")"
+if ! node "../tools/mapcheck.mjs" "$W" || ! node "../tools/mapcheck.mjs" "$W" --wasm; then
+    echo "FAIL hello-web map check"; exit 1
+fi
+if [ "$got" != "h1:Hello world released:5" ]; then
+    echo "FAIL hello-web stub run: '$got'"; exit 1
+fi
+echo "ok: hello-web appended h1 and released 5 handles"
+echo "ALL PASS"

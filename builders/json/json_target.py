@@ -14,8 +14,8 @@ next byte of input or a negative int at its end; the value passed to it is whate
 - on a parser value, `next()` yields the next event: one value or structural token of the document, consumed
   through `read`, as a value of the event union `event.type`, read with `match`. The variants are `end` (the
   document is complete; every later call yields it too), `error` (an int code: 1 unexpected byte, 2 unexpected
-  end of input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (an int,
-  1 or 0), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
+  end of input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (the
+  target's boolean, `i1`), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
   call or the parser's drop; keys arrive before their values, strings decoded), `object_begin`, `object_end`,
   `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is
   no depth limit.
@@ -45,27 +45,32 @@ sink appending to a byte vec: `{write}`, taking the vec's pointer. Both are depe
 
 from ..core import values
 from ..eco_mb import p
+from .. import target_mb as tm
 from ..memory import destructor
 from ..target_mb import (
+    TargetKind,
+    func_dep,
+    owned_result,
+    const_arg,
+    lower_wrap,
     fn_type_of,
     up,
     a,
     acc,
-    alloc_or_trap,
     and_b,
     asp_id,
+    bind_empty,
+    def_empty_binding,
     asp_iface,
     bim,
     body,
-    can_cast_from_unit,
-    cast_from_empty,
+    no_cast_from,
+    cast_from_panic,
     cast_to_panic,
     cast_value,
     code_none,
     codes,
-    const_eval_in,
     const_fn,
-    const_type_arg,
     conv,
     cv_of,
     cve_code,
@@ -76,7 +81,6 @@ from ..target_mb import (
     def_iface,
     def_obj,
     err_cve,
-    fn_of,
     graft,
     handle_methods,
     handle_type,
@@ -84,7 +88,6 @@ from ..target_mb import (
     has_b,
     ident_of,
     in_,
-    int_as,
     is_const,
     is_equal,
     loc,
@@ -98,10 +101,6 @@ from ..target_mb import (
     outer,
     ret_m,
     retag_values,
-    rt_bind_impl,
-    rt_dispatch,
-    rt_lift_impl,
-    rt_use_impl,
     self_type,
     self_v,
     staged_in,
@@ -135,7 +134,7 @@ INT_EVENTS = ["error", "bool"]
 # What the event type carries: the target's i32, the byte pointer type, the target's unit (the payload type of the
 # bare variants), the tuple type `(i32 tag, ptr(u8) data, i32 len, i32 value)` the event is a view of, and the
 # byte slice constructor (the payload of number, string and key is a slice).
-EVENT_BASE = ["i32", "pu8", "unit", "pt", "slice_t", "slice_of"]
+EVENT_BASE = ["i32", "bool", "pu8", "unit", "pt", "slice_t", "slice_of"]
 
 WRITER_PIECES = {
     "null": [],
@@ -157,34 +156,13 @@ WRITER_FIELDS = ["pv", "pi32", "ppv"] + list(WRITER_PIECES)
 # caller's context also sits one below the host body.
 BODY_MOD = 2
 BODY_HOST = 1
-SETUP_MOD = 2
 
 
-class _Target:
-    """What differs between the wasm and llvm modules: imports, the allocator, sizes, pointer width, null."""
-
-    def __init__(self, kind):
-        self.kind = kind
+class _Target(TargetKind):
+    """json's module kinds: the sibling libraries, llvm's null byte pointer bound in host code."""
 
     def imports(self, e, out):
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-            out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-            out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-        out.append(e.let("slice", e.import_local("slice", "slice-" + self.kind + ".atz")))
-        out.append(e.let("vec", e.import_local("vec", "vec-" + self.kind + ".atz")))
-
-    def module_lets(self, e, out):
-        """Module-level types the null reference needs."""
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "pu8_gt",
-                    e.call(e.fld(e.v("lib"), "global_t"), e.rec(p("ty", e.v("pu8")), p("mem", e.b(False)))),
-                )
-            )
+        super().imports(e, out, heap=True, libs=("slice", "vec"))
 
     def null_let(self, e, out, depth):
         """In host code `depth` below the module: llvm's null byte pointer (a reference whose type must be a
@@ -195,41 +173,18 @@ class _Target:
                     "null_v",
                     e.call(
                         up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8_gt"), depth))),
+                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
                     ),
                 )
             )
             out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
 
-    def null(self, e, pu8):
+    def null_ptr(self, e, pu8):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
         pointer type."""
         if self.kind == WASM:
             return e.mb.as_(e.n(0), pu8)
         return conv(e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8)
-
-    def size(self, e, n, depth):
-        """`n` as the allocator's size argument."""
-        if self.kind == WASM:
-            return n
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "u64"), depth))
-
-    def trap(self, e, depth):
-        """A trap statement in target code: the target's trap, a callable type, called through its function value."""
-        return e.call(fn_of(e, up(e, e.fld(e.v("lib"), "trap"), depth)), e.tup())
-
-    def malloc(self, e, n, depth):
-        """`n` bytes from the heap, or a trap when the allocation fails."""
-        return alloc_or_trap(
-            e,
-            e.call(up(e, e.fld(e.v("heap"), "malloc"), depth), self.size(e, n, depth)),
-            up(e, e.v("ptr_to_int"), depth),
-            up(e, e.v("i32" if self.kind == WASM else "i64"), depth),
-            self.trap(e, depth),
-        )
-
-    def free(self, e, ptr, depth):
-        return e.call(up(e, e.fld(e.v("heap"), "free"), depth), ptr)
 
 
 def _variant(e, key, type_):
@@ -260,6 +215,7 @@ def _event_objs(e, x, tg):
     base_fields = [p(f, ty(e)) for f in EVENT_BASE]
     evc_fields = [p("kind", str_(e))] + base_fields
     def_iface(e, x, "evc_m", *evc_fields)
+    def_empty_binding(e, x, "jsonebinding", "json event constructor binding")
     def_obj(e, x, "evc", "json event constructor", e.rec(*evc_fields))
     def_iface(e, x, "evt_m", *base_fields)
     def_obj(e, x, "evt", "json event type", e.rec(*base_fields))
@@ -271,9 +227,9 @@ def _event_objs(e, x, tg):
         x,
         "evc",
         e.cat(e.s("json.event."), in_(e, "kind")),
-        rt_dispatch(e, e.mb.types_string(), e.aspect_dispatch(asp_id(e, "function"))),
-        can_cast_from_unit(e),
-        cast_from_empty(e),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        no_cast_from(e),
+        cast_from_panic(e),
         no,
         cast_to_panic(e),
         body(
@@ -287,9 +243,7 @@ def _event_objs(e, x, tg):
             ),
         ),
     )
-    rt_lift_impl(e, x, "evc")
-    rt_bind_impl(e, x, "evc", e.mb.types_string())
-    rt_use_impl(e, x, "evc")
+    x.append(e.impl_interface(e.v("evc"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "jsonebinding"))))
 
     def result(tuple_cv):
         """Ends a constructor call: the tuple `tuple_cv` viewed as the event type, after the callee's own code."""
@@ -329,17 +283,38 @@ def _event_objs(e, x, tg):
                     ),
                 )
             )
+        if kind == "bool":
+            return e.seq(
+                e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "bool"), a(e, "argument")))),
+                result(
+                    staged_in(
+                        e,
+                        as_pt(
+                            e.tup(
+                                tag(kind),
+                                tg.null_ptr(e, e.lower(in_(e, "pu8"))),
+                                e.n(0),
+                                e.if_else(
+                                    graft(e, e.v("c")),
+                                    e.mb.as_(e.n(1), e.lower(in_(e, "i32"))),
+                                    e.mb.as_(e.n(0), e.lower(in_(e, "i32"))),
+                                ),
+                            )
+                        ),
+                    )
+                ),
+            )
         if kind in INT_EVENTS:
             return e.seq(
                 e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument")))),
                 result(
                     staged_in(
-                        e, as_pt(e.tup(tag(kind), tg.null(e, e.lower(in_(e, "pu8"))), e.n(0), graft(e, e.v("c"))))
+                        e, as_pt(e.tup(tag(kind), tg.null_ptr(e, e.lower(in_(e, "pu8"))), e.n(0), graft(e, e.v("c"))))
                     )
                 ),
             )
         return e.seq(
-            e.let("z", staged_in(e, as_pt(e.tup(tag(kind), tg.null(e, e.lower(in_(e, "pu8"))), e.n(0), e.n(0))))),
+            e.let("z", staged_in(e, as_pt(e.tup(tag(kind), tg.null_ptr(e, e.lower(in_(e, "pu8"))), e.n(0), e.n(0))))),
             result(cv_of(e, codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("z"))), cve_value(e, e.v("z")))),
         )
 
@@ -399,6 +374,8 @@ def _event_objs(e, x, tg):
     def payload_type(kind):
         if kind in SLICE_EVENTS:
             return in_(e, "slice_t")
+        if kind == "bool":
+            return in_(e, "bool")
         if kind in INT_EVENTS:
             return in_(e, "i32")
         return in_(e, "unit")
@@ -413,20 +390,17 @@ def _event_objs(e, x, tg):
                 e.lower(in_(e, "slice_of")),
             )
             return ret_m(e, e.eresult_ok(cve_t(e), staged_in(e, payload)))
+        if kind == "bool":
+            return ret_m(
+                e,
+                e.eresult_ok(cve_t(e), staged_in(e, e.not_(e.eq(e.mb.field(graft(e, e.v("tv")), e.n(3)), e.n(0))))),
+            )
         if kind in INT_EVENTS:
             return ret_m(e, e.eresult_ok(cve_t(e), staged_in(e, e.mb.field(graft(e, e.v("tv")), e.n(3)))))
         return ret_m(
             e,
             e.eresult_ok(
-                cve_t(e),
-                cv_of(
-                    e,
-                    code_none(e, loc(e)),
-                    e.call(
-                        e.eval_builtin("value_object_const"),
-                        e.rec(p("type", in_(e, "unit")), p("data", e.tup())),
-                    ),
-                ),
+                cve_t(e), cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "unit")))
             ),
         )
 
@@ -476,21 +450,23 @@ def _dep(e, out, name, fn, fn_t, params, fbody):
     out.append(
         e.let(
             fn,
-            e.call(
-                e.lower(e.fld(e.v("lib"), "func_dep")),
-                e.rec(
-                    p("name", e.cat(e.v(name), e.s("_" + fn))),
-                    p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                    p("ty", fn_t),
-                    p("body", e.stage(fbody)),
-                ),
+            func_dep(
+                e,
+                e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                e.cat(e.v(name), e.s("_" + fn)),
+                params,
+                fn_t,
+                e.stage(fbody),
             ),
         )
     )
 
 
 def _fn_t(e, params, ret, depth):
-    """A function type over host-level types, `depth` below the module."""
+    """A function type over types `depth` below the module: at the module level (0) the const function `lib.fn` over
+    constants, below it the host function."""
+    if depth == 0:
+        return e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
     return fn_type_of(e, up(e, e.v("lib"), depth), params, ret)
 
 
@@ -623,26 +599,21 @@ def _parser_next_body(e, tg):
     d = BODY_MOD
     ops = [
         p("int", up(e, e.v("i32"), d)),
-        p("read", fn_of(e, up(e, e.v("read"), BODY_HOST))),
-        p("event", e.rec(*[p(kind, fn_of(e, up(e, e.v("ev_" + kind), BODY_HOST))) for kind in EVENTS])),
+        p("read", up(e, e.v("read"), BODY_HOST)),
+        p("event", e.rec(*[p(kind, up(e, e.v("ev_" + kind), BODY_HOST)) for kind in EVENTS])),
         p("p", e.mb.as_(e.v("p"), up(e, e.v("places"), BODY_HOST))),
     ]
     return e.seq(e.ret(e.call(up(e, e.fld(e.v("json"), "next"), d), e.rec(*ops))))
 
 
-def _parser_setup(e):
-    """Staged in the caller's context: the parser types over the lowered dependencies, and the events."""
-    out = []
-    for name in ["new", "free", "next", "event_t"] + ["ev_" + kind for kind in EVENTS]:
-        out.append(e.let(name, e.lower(e.v(name))))
-    for name in ["pv", "pi32", "ppv", "ptr_cast"]:
-        out.append(e.let(name, up(e, e.v(name), SETUP_MOD)))
-    out.append(e.let("buf", e.lower(e.v("buf"))))
+def _parser_setup(e, out):
+    """In the const function's host body: the parser types over the dependencies, and the events; the result
+    constant."""
     out.append(
         e.let(
             "raw",
             e.mb.as_(
-                e.call(up(e, e.fld(e.v("jpt"), "new"), SETUP_MOD), e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS])),
+                e.call(e.lower(e.fld(e.v("jpt"), "new")), e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS])),
                 e.mb.eval_type(),
             ),
         )
@@ -651,28 +622,27 @@ def _parser_setup(e):
         e.let(
             "owned_r",
             e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "owning"),
-                e.rec(p("under", e.v("raw")), p("destroy", fn_of(e, e.v("free"))), p("new", e.v("new"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.rec(
+                    p("under", e.v("raw")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
+                    p("new", e.v("new")),
+                ),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.fld(e.v("owned_r"), "ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("raw", e.v("raw")),
-                p("new", e.fld(e.v("owned_r"), "new")),
-                p(
-                    "event",
-                    e.rec(p("type", e.v("event_t")), *[p(kind, fn_of(e, e.v("ev_" + kind))) for kind in EVENTS]),
-                ),
-            )
+        tm.const_result(
+            e,
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("raw")),
+            ("new", e.fld(e.v("owned_r"), "new")),
+            (
+                "event",
+                [("type", e.v("event_t"))] + [(kind, e.v("ev_" + kind)) for kind in EVENTS],
+            ),
         )
     )
-    return e.mb.seq(out)
 
 
 def _handle_places(e, slots, cells, vec_slots=()):
@@ -690,7 +660,8 @@ def _handle_places(e, slots, cells, vec_slots=()):
 
 
 def _parser_const_fn(e, x, tg):
-    fields = [p(f, ty(e)) for f in PARSER_FIELDS]
+    # `next` (the reader dependency) is a lowering wrapper.
+    fields = [p(f, e.mb.eval_value() if f == "next" else ty(e)) for f in PARSER_FIELDS]
     places = _handle_places(
         e, {"ctx": PTR_SLOT["ctx"]}, REGISTER_CELL, [("data", PTR_SLOT["data"]), ("stack", PTR_SLOT["stack"])]
     )
@@ -708,7 +679,7 @@ def _parser_const_fn(e, x, tg):
     )
 
     def method_body(kind):
-        return e.call(fn_of(e, e.lower(e.v("next"))), self_v(e))
+        return e.call(e.lower(e.v("next")), self_v(e))
 
     handle_methods(e, x, meth, "jpt_m", fields, ["next"], method_body)
 
@@ -738,8 +709,8 @@ def _parser_const_fn(e, x, tg):
             ret_m(e, err_cve(e, loc(e), "json.parser: name must be a constant string")),
         ),
         # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
-        # or an import), which is a callable type.
-        *const_type_arg(e, "json.parser", e.v("readcv"), "read"),
+        # or an import): a lowering wrapper.
+        *const_arg(e, "json.parser", e.v("readcv"), "wrapper", "read"),
         e.let(
             "name",
             e.cat(
@@ -773,12 +744,12 @@ def _parser_const_fn(e, x, tg):
         parts.append(
             e.let(
                 "ev_" + kind,
-                e.mb.as_(
+                lower_wrap(
+                    e,
                     e.call(
                         e.lower(e.fld(e.v("evc"), "new")),
                         e.rec(p("kind", e.s(kind)), *[p(f, e.v(f)) for f in EVENT_BASE]),
                     ),
-                    e.mb.eval_type(),
                 ),
             )
         )
@@ -802,7 +773,8 @@ def _parser_const_fn(e, x, tg):
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jpt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS if f != "next"], p("next", e.v("pv"))),
+                    # `next` is not made yet (its body reads these places): a stand-in wrapper, never called.
+                    e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS if f != "next"], p("next", lower_wrap(e, e.v("pv")))),
                 ),
                 e.mb.eval_type(),
             ),
@@ -811,12 +783,20 @@ def _parser_const_fn(e, x, tg):
     _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _parser_new_body(e, tg))
     _dep(e, parts, "name", "free", e.v("free_t"), ["p"], _parser_free_body(e, tg))
     _dep(e, parts, "name", "next", e.v("next_t"), ["p"], _parser_next_body(e, tg))
-    parts.append(
-        e.ret(
-            e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_parser_setup(e)))))
-        )
+    _parser_setup(e, parts)
+    const_fn(
+        e,
+        x,
+        "parser_b",
+        "json.parser",
+        body(e, *parts),
+        result=owned_result(
+            ("raw", "type"),
+            ("new", "wrapper"),
+            ("event", ("rec", [("type", "type")] + [(kind, "wrapper") for kind in EVENTS])),
+        ),
+        arg=("rec", [("name", "str"), ("read", "wrapper")]),
     )
-    const_fn(e, x, "parser_b", "json.parser", body(e, *parts))
 
 
 # ---- the writer ----
@@ -825,7 +805,7 @@ def _parser_const_fn(e, x, tg):
 def _writer_piece_body(e, tg, piece):
     d = BODY_MOD
     ops = [
-        p("write", fn_of(e, up(e, e.v("write"), BODY_HOST))),
+        p("write", up(e, e.v("write"), BODY_HOST)),
         p("w", e.mb.as_(e.v("w"), up(e, e.v("places"), BODY_HOST))),
     ]
     params = WRITER_PIECES[piece]
@@ -857,17 +837,13 @@ def _writer_new_body(e, tg):
     )
 
 
-def _writer_setup(e):
-    out = []
-    for name in ["new", "free"] + list(WRITER_PIECES):
-        out.append(e.let(name, e.lower(e.v(name))))
-    for name in ["pv", "pi32", "ppv", "ptr_cast"]:
-        out.append(e.let(name, up(e, e.v(name), SETUP_MOD)))
+def _writer_setup(e, out):
+    """In the const function's host body: the writer types over the dependencies; the result constant."""
     out.append(
         e.let(
             "raw",
             e.mb.as_(
-                e.call(up(e, e.fld(e.v("jwt"), "new"), SETUP_MOD), e.rec(*[p(f, e.v(f)) for f in WRITER_FIELDS])),
+                e.call(e.lower(e.fld(e.v("jwt"), "new")), e.rec(*[p(f, e.v(f)) for f in WRITER_FIELDS])),
                 e.mb.eval_type(),
             ),
         )
@@ -876,28 +852,28 @@ def _writer_setup(e):
         e.let(
             "owned_r",
             e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "owning"),
-                e.rec(p("under", e.v("raw")), p("destroy", fn_of(e, e.v("free"))), p("new", e.v("new"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.rec(
+                    p("under", e.v("raw")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
+                    p("new", e.v("new")),
+                ),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.fld(e.v("owned_r"), "ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("raw", e.v("raw")),
-                p("new", e.fld(e.v("owned_r"), "new")),
-            )
+        tm.const_result(
+            e,
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("raw")),
+            ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
-    return e.mb.seq(out)
 
 
 def _writer_const_fn(e, x, tg):
-    fields = [p(f, ty(e)) for f in WRITER_FIELDS]
+    # The writer pieces are dependencies: lowering wrappers.
+    fields = [p(f, e.mb.eval_value() if f in WRITER_PIECES else ty(e)) for f in WRITER_FIELDS]
     places = _handle_places(e, {"ctx": 0}, {"pending": PENDING_CELL})
     meth = handle_type(
         e,
@@ -919,7 +895,7 @@ def _writer_const_fn(e, x, tg):
                 e.n(0),
             )
         params = WRITER_PIECES[kind]
-        dep = fn_of(e, e.lower(e.v(kind)))
+        dep = e.lower(e.v(kind))
         if not params:
             return e.call(dep, self_v(e))
         if params == ["v"]:
@@ -965,7 +941,7 @@ def _writer_const_fn(e, x, tg):
             e.not_(has_b(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const())),
             ret_m(e, err_cve(e, loc(e), "json.writer: name must be a constant string")),
         ),
-        *const_type_arg(e, "json.writer", e.v("writecv"), "write"),
+        *const_arg(e, "json.writer", e.v("writecv"), "wrapper", "write"),
         e.let(
             "name",
             e.cat(
@@ -983,7 +959,7 @@ def _writer_const_fn(e, x, tg):
             ),
         ),
     ]
-    for name in ["pv", "pu8", "i32", "void", "ptr_cast"]:
+    for name in ["pv", "pu8", "i32", "bool", "void", "ptr_cast"]:
         parts.append(e.let(name, e.lower(e.v(name))))
     parts.append(e.let("new_t", _fn_t(e, [e.v("pv")], e.v("pv"), 1)))
     parts.append(e.let("w_t", _fn_t(e, [e.v("pv")], e.v("void"), 1)))
@@ -1005,25 +981,34 @@ def _writer_const_fn(e, x, tg):
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jwt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in ["pv", "pi32", "ppv"]], *[p(k, e.v("pv")) for k in WRITER_PIECES]),
+                    # The pieces are not made yet (their bodies read these places): stand-in wrappers, never called.
+                    e.rec(
+                        *[p(f, e.v(f)) for f in ["pv", "pi32", "ppv"]],
+                        *[p(k, lower_wrap(e, e.v("pv"))) for k in WRITER_PIECES],
+                    ),
                 ),
                 e.mb.eval_type(),
             ),
         )
     )
     parts.append(e.let("wi_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 1)))
+    parts.append(e.let("wb_t", _fn_t(e, [e.v("pv"), e.v("bool")], e.v("void"), 1)))
     parts.append(e.let("ws_t", _fn_t(e, [e.v("pv"), e.v("pu8"), e.v("i32")], e.v("void"), 1)))
     _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _writer_new_body(e, tg))
     _dep(e, parts, "name", "free", e.v("w_t"), ["w"], tg.free(e, e.v("w"), BODY_MOD))
     for piece, params in WRITER_PIECES.items():
-        fn_t = {0: "w_t", 1: "wi_t", 2: "ws_t"}[len(params)]
+        fn_t = "wb_t" if piece == "bool" else {0: "w_t", 1: "wi_t", 2: "ws_t"}[len(params)]
         _dep(e, parts, "name", piece, e.v(fn_t), ["w"] + params, _writer_piece_body(e, tg, piece))
-    parts.append(
-        e.ret(
-            e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_writer_setup(e)))))
-        )
+    _writer_setup(e, parts)
+    const_fn(
+        e,
+        x,
+        "writer_b",
+        "json.writer",
+        body(e, *parts),
+        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        arg=("rec", [("name", "str"), ("write", "wrapper")]),
     )
-    const_fn(e, x, "writer_b", "json.writer", body(e, *parts))
 
 
 # ---- a reader over memory and a sink into a vec ----
@@ -1045,7 +1030,7 @@ def _readers(e, x, tg):
                     e.fld(e.v("lib"), "func_dep"),
                     e.rec(
                         p("name", e.s(name)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p("params", e.tup(*[e.s(pn) for pn in params])),
                         p("ty", e.v(fn_t)),
                         p("body", e.stage(fbody)),
                     ),
@@ -1134,6 +1119,7 @@ def module(e, kind):
     x.append(e.option_type_let())
     for prim in ["i32", "u8", "void", "unit"]:
         x.append(e.let(prim, e.fld(e.v("lib"), prim)))
+    x.append(e.let("bool", e.fld(e.v("lib"), "i1")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
@@ -1141,19 +1127,10 @@ def module(e, kind):
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
     x.append(e.let("ptr_to_int", e.fld(e.v("lib"), "ptr_to_int")))
     x.append(e.let("i64", e.fld(e.v("lib"), "i64")))
-    x.append(
-        e.let(
-            "pt",
-            e.call(
-                e.fld(e.v("lib"), "tuple"),
-                e.list_new(e.mb.eval_type(), e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")),
-            ),
-        )
-    )
-    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.list_new(e.mb.eval_type(), e.v("pu8"), e.v("i32")))))
+    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")))))
+    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("i32")))))
     x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
     x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
-    tg.module_lets(e, x)
     x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
     for f in ["type", "own", "raw", "new"]:
         x.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
@@ -1166,7 +1143,6 @@ def module(e, kind):
     _writer_const_fn(e, x, tg)
     _readers(e, x, tg)
     x.append(e.finish(e.v("d")))
-    exports = ["parser", "writer", "read_t", "write_t", "slice_reader", "vec_writer"]
     x.append(
         e.ret(
             e.rec(
@@ -1177,7 +1153,4 @@ def module(e, kind):
         )
     )
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(*[p(n, e.fld(e.v("k"), n)) for n in exports])))
-    return top
+    return x

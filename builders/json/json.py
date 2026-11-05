@@ -28,7 +28,7 @@ A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop(
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
 document, 5 bad escape), `number`, `string` and `key` with the token's bytes as a slice of `data` (valid until
-the next call), `bool` with 1 or 0, and the container events. There is no depth limit: the stack grows.
+the next call), `bool` with the target's boolean (the dynamic target's int), and the container events. There is no depth limit: the stack grows.
 
 The `write_*` functions each stage one piece of json over `write` ((ctx, b) -> (), a byte of output) and `w`,
 the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
@@ -36,7 +36,7 @@ the writer's state, a value (without code of its own) whose fields are `ctx`, pa
 value and never touched again by the caller):
 
     write_null          {write, w}
-    write_bool          {write, w, value}       value: 0 false, else true
+    write_bool          {write, w, value}       value: the target's boolean (0 false, else true)
     write_int           {write, w, int, value}  int: the target's int type
     write_number        {write, w, int, s}      s: the raw bytes of a number (a byte view: len() and at(i))
     write_string        {write, w, int, s}      s: utf-8 bytes, escaped as json needs

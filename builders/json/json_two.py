@@ -9,7 +9,7 @@ sink, shared by both parsers and both writers.
 
 from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
-from ..target_mb import fn_of, int_as
+from ..target_mb import int_as
 from ..wasm.wat import bind_types
 
 WASM = "wasm"
@@ -31,10 +31,7 @@ def _byte(e, b):
 
 
 def _fn_t(e, lib, params, ret):
-    return e.call(
-        e.fld(e.v(lib), "fn"),
-        e.rec(e.p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
-    )
+    return e.call(e.fld(e.v(lib), "fn"), e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))))
 
 
 def _json_lets(e, top, lib_file, vec_file, t_u8):
@@ -58,6 +55,12 @@ def _json_lets(e, top, lib_file, vec_file, t_u8):
     )
     for f in ["type", "own", "new"]:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
+
+
+def _text(e, name):
+    """The `(ptr(u8), int)` of the text dependency `name` (a module-level binding), in a body."""
+    d = e.call(e.lower(e.v(name)), e.tup())
+    return e.mb.field(d, e.n(0)), e.mb.field(d, e.n(1))
 
 
 def _body(e, docs, write_byte, t_i32):
@@ -112,7 +115,7 @@ def _body(e, docs, write_byte, t_i32):
 
     parts = []
     for i, (doc_ptr, doc_len) in enumerate(docs):
-        parts.append(e.let(f"r{i}", e.call(fn_of(e, _lo(e, "sr_new")), e.tup(doc_ptr, e.n(doc_len)))))
+        parts.append(e.let(f"r{i}", e.call(_lo(e, "sr_new"), e.tup(doc_ptr, doc_len))))
         parts.append(e.let(f"p{i}", e.call(_lo(e, "jp_new"), e.v(f"r{i}"))))
         parts.append(e.let(f"v{i}p", e.call(_lo(e, "bytes_new"), e.tup())))
         # the writer keeps the buffer's raw pointer; the buffer's binding outlives it
@@ -136,7 +139,7 @@ def _body(e, docs, write_byte, t_i32):
     parts.append(print_vec(0))
     parts.append(print_vec(1))
     for i in range(len(docs)):
-        parts.append(e.call(fn_of(e, _lo(e, "sr_free")), e.v(f"r{i}")))
+        parts.append(e.call(_lo(e, "sr_free"), e.v(f"r{i}")))
     return e.seq(*parts)
 
 
@@ -148,13 +151,7 @@ def _llvm(e, mode):
     for prim in ["i32", "u8", "void"]:
         setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
     setup.append(e.let("main_fn_t", _fn_t(e, "llvm", [], "t_i32")))
-    exported = ["llvm", "ll", "c", "t_i32", "t_u8", "main_fn_t"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
-
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top = setup
     for i, doc in enumerate(DOCS):
         top.append(e.let(f"doc{i}", e.call_m(e.v("ll"), "cstr", e.s(doc))))
     _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "t_u8")
@@ -162,7 +159,7 @@ def _llvm(e, mode):
     def write_byte(b):
         return e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), b), e.seq())
 
-    docs = [(_lo(e, f"doc{i}"), len(doc.encode())) for i, doc in enumerate(DOCS)]
+    docs = [(_lo(e, f"doc{i}"), e.n(len(doc.encode()))) for i, doc in enumerate(DOCS)]
     body = e.seq(_body(e, docs, write_byte, "t_i32"), e.ret(e.n(0)))
     top.append(
         e.let(
@@ -195,9 +192,7 @@ def _wasm(e):
         setup.append(
             e.let(
                 name,
-                e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"), e.rec(e.p("name", e.s("out_" + name)), e.p("size", e.int_of(size)))
-                ),
+                e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(e.p("name", e.s("out_" + name)), e.p("size", e.n(size)))),
             )
         )
     for i, doc in enumerate(DOCS):
@@ -209,17 +204,7 @@ def _wasm(e):
         )
     for name in ["ptr_cast", "ptr_to_int"]:
         setup.append(e.let(name, e.fld(e.v("wasm"), name)))
-    exported = ["m", "t_i32", "t_u8", "t_u32", "t_void", "t_pv", "t_pu8", "t_pu32", "start_fn_t", "fd_write_fn_t"]
-    exported += ["ptr_cast", "ptr_to_int"]
-    exported += ["ch", "iov", "nwritten"] + [f"doc{i}" for i in range(len(DOCS))]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
-
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top = setup
     top.append(
         e.let(
             "fd_write",
@@ -236,7 +221,7 @@ def _wasm(e):
     _json_lets(e, top, "json-wasm.atz", "vec-wasm.atz", "t_u8")
 
     def block(name, ptr_type):
-        return tm.conv(e, _lo(e, "ptr_cast"), e.call(fn_of(e, _lo(e, name)), e.tup()), _lo(e, ptr_type))
+        return tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type))
 
     def write_byte(b):
         """One byte to stdout through fd_write (unbuffered: this app prints little)."""
@@ -250,7 +235,7 @@ def _wasm(e):
             e.call(_lo(e, "fd_write"), e.tup(e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32"))),
         )
 
-    docs = [(e.call(fn_of(e, _lo(e, f"doc{i}")), e.tup()), len(doc.encode())) for i, doc in enumerate(DOCS)]
+    docs = [_text(e, f"doc{i}") for i in range(len(DOCS))]
     body = _body(e, docs, write_byte, "t_i32")
     top.append(
         e.let(

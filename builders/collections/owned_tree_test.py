@@ -1,0 +1,96 @@
+"""owned-tree-test.atz: a WASI app exercising a recursive owned structure on record-wasm.atz: a node record
+`{v: i32, next: ptr(void)}` whose drop dependency is declared (`wasm.func_declare`, at the level that lowers it:
+a declaration does not cross a level) before `record.owning` makes the owned node type over it, and given its body
+after: it adopts the next node as an owned node, so dropping the
+root destroys the whole chain (counted into a cell). The exit status is the number of failed checks."""
+
+from ..apps import WASM, AppTest
+from ..memory import destructor
+from ..target_mb import conv
+from . import record_wasm
+
+
+def module(e):
+    app = AppTest(e, WASM)
+    lib = app.lib_v()
+    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    app.setup.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    app.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void")))
+    app.ptr("t_pi32", "t_i32")
+    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.block("count", "t_i32", 4)
+    app.let("node_s", e.call(e.fld(lib, "record"), e.rec(e.p("v", e.v("t_i32")), e.p("next", e.v("t_pv")))))
+    app.setup.append(e.let("o", e.call(e.fld(e.v("record"), "over"), e.v("node_s"))))
+    app.let("node_raw", e.fld(e.v("o"), "raw"))
+    app.fn_type("drop_fn_t", ["node_raw"], "t_void")
+    check = app.lower()
+    app.top.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    app.top.append(
+        e.let(
+            "node_drop",
+            e.call(
+                e.fld(lib, "func_declare"),
+                e.rec(e.p("name", e.s("node_drop")), e.p("params", e.tup(e.s("self"))), e.p("ty", e.v("drop_fn_t"))),
+            ),
+        )
+    )
+    app.top.append(
+        e.let(
+            "nt",
+            e.call(e.fld(e.v("record"), "owning"), e.rec(e.p("struct", e.v("node_s")), e.p("drop", e.v("node_drop")))),
+        )
+    )
+    for f in ["own", "new"]:
+        app.top.append(e.let("node_" + f, e.fld(e.v("nt"), f)))
+    lo = app.lo
+    counter = e.mb.field(conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+    null = e.mb.as_(e.n(0), lo("t_pv"))
+
+    def as_node(pv):
+        return e.mb.as_(e.mb.as_(pv, lo("node_raw")), lo("node_own"))
+
+    # The drop: counts, then adopts the next node (when there is one) so its drop runs too.
+    app.top.append(
+        e.let(
+            "node_drop",
+            e.call(
+                e.fld(lib, "func_impl"),
+                e.rec(
+                    e.p("dep", e.v("node_drop")),
+                    e.p(
+                        "body",
+                        e.stage(
+                            e.seq(
+                                e.mb.set(counter, e.mb.operator_add(counter, e.n(1))),
+                                e.let("nx", e.fld(e.v("self"), "next")),
+                                e.if_only(e.not_(e.eq(e.v("nx"), null)), e.seq(e.let("__c", as_node(e.v("nx"))))),
+                            )
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    def node(v, next_):
+        return e.call(lo("node_new"), e.rec(e.p("v", e.n(v)), e.p("next", next_)))
+
+    def forgotten(name):
+        return e.mb.as_(e.call(e.fld(e.v(name), "forget"), e.tup()), lo("t_pv"))
+
+    return app.finish(
+        [
+            e.mb.set(counter, e.n(0)),
+            e.seq(
+                e.let("a", node(1, null)),
+                e.let("b", node(2, forgotten("a"))),
+                e.let("c", node(3, forgotten("b"))),
+                check(e.eq(e.fld(e.v("c"), "v"), e.n(3))),
+                # the chain is reachable through the plain pointers
+                check(e.eq(e.fld(e.mb.as_(e.fld(e.v("c"), "next"), lo("node_raw")), "v"), e.n(2))),
+                check(e.eq(counter, e.n(0))),
+            ),
+            # dropping the root destroyed all three nodes
+            check(e.eq(counter, e.n(3))),
+        ]
+    )

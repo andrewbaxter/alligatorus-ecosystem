@@ -1,6 +1,7 @@
-"""js-fail-<case>.atz: js apps that must fail to build with a static error (tests/verify/verify-js-fails.sh checks the
+"""js-fail-<case>.atz: js apps that must fail to build with a static error (tests/javascript/js-fail-<case>.att checks the
 message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
-condition, an undeclared global's type, a `throw` in a function declaring no exception type."""
+condition, an undeclared global's type, a `throw` in a function declaring no exception type.
+"""
 
 
 def _jsf(e, name):
@@ -53,7 +54,7 @@ def module(e, case):
         top.append(e.let("g", _def(e, "global_fn", e.p("name", e.s("g")))))
         staged = e.seq()
     else:
-        staged = e.call(e.mb.as_(e.tup(), e.lower(_jsf(e, "throw"))), e.mb.as_(e.s("x"), e.lower(string)))
+        staged = e.call(e.lower(_jsf(e, "throw")), e.mb.as_(e.s("x"), e.lower(string)))
     top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
     top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
     top.append(

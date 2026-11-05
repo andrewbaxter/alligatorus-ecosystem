@@ -1,44 +1,64 @@
 """shared-wasm.atz / shared-llvm.atz: reference-counted pointers over destructor.atz, one module per target.
 
-`shared.type({under, destroy})` yields `{type, own, ref, mut, adopt, clone}` (`adopt` and `clone` as dependency
-types: `fn_of` them where they arrive lowered):
-- `under` is a constant pointer type whose block starts with a 4-byte count that this module owns; `destroy` is a
-  constant callable `fn(under) -> void` (a `func_dep` or an extern: the release dependency calls it, so it cannot be
-  a module-bound function value) run when the count reaches zero;
-- `adopt(p)` sets the count to 1 and yields `p`; `clone(r)`, over a `ref` to a shared value, adds one and yields the
-  plain pointer; `as own` on either result takes it as an owned value (destructor.atz's adopting type: nothing else
-  coerces into `type`);
-- dropping an owned value runs `shared_<under>_release`, which subtracts one and, at zero, calls `destroy(p)` then
-  frees the block through the target's allocator (wasm-alloc.atz or libc).
-The three functions are dependencies (`func_dep`): a module gets them when its code first uses them.
+wasm: `shared.type({struct, destroy})`, for a struct type `struct` (a `wasm.record` of the declared field types,
+owned ones included) and a staged body `destroy` (run with `self` the record handle when the last owner drops, the
+fields still intact), yields `{type, own, ref, mut, raw, new, clone}`: the library lays the block out itself, a
+4-byte count then the record (record-wasm.atz's `over`: the fields' struct, its store and its fields-only drop), so
+nothing else touches the count;
+- `raw` is the record handle (`record.over(struct).raw`: `r.name` the field places), `type` the owned handle (an
+  owner), `own` its adopting type, `ref`/`mut` its borrows;
+- `new({name: value, ...})` (a constant callable: its lowering wrapper, the function value where lowered) allocates
+  the block, sets the count to one, stores the fields and yields an owner (destructor.atz's owning constructor:
+  nothing adopts at the call site); `clone(r)`, over a `ref` to a shared value, adds one and yields another owner;
+- dropping an owner runs `shared_<struct>_release`, which subtracts one and, at zero, runs `destroy`, drops the
+  owned fields and frees the block (wasm-alloc.atz).
+llvm: `shared.type({under, destroy})` over a constant pointer type whose block starts with a 4-byte count that this
+module owns, `destroy` a constant callable `fn(under) -> void` (a `func_dep` or an extern) run at zero; yields
+`{type, own, ref, mut, adopt, clone}`: `adopt(p)` sets the count to 1 and yields `p`, `clone(r)` adds one and yields
+the plain pointer, `as own` on either takes it as an owner.
+The functions are dependencies (`func_dep`): a module gets them when its code first uses them.
 """
 
 from . import destructor
+from ..core import values
+from ..collections import record_wasm
 from ..eco_mb import p
+from .. import target_mb as tm
 from ..target_mb import (
+    argument_fields,
+    field,
+    owned_result,
+    const_arg,
     fn_type_of,
     up,
     a,
     asp_iface,
     bim,
+    bim0,
     body,
-    const_eval_in,
+    call_result,
     const_fn,
+    const_result,
     conv,
     cve_has,
     cve_type,
     cve_value,
     err_cve,
-    fn_of,
+    graft,
     ident_of,
+    in_,
     loc,
     lookup,
+    lookup_v,
+    lower_wrap,
+    mk,
     ret_m,
+    staged_in,
     ty_desc,
     unwrap_cve_m,
     xx,
 )
-from ..collections.vec import const_type_arg
+from ..collections.vec import align_of, const_type_arg
 
 WASM = "wasm"
 LLVM = "llvm"
@@ -48,7 +68,6 @@ FILES = {WASM: "shared-wasm.atz", LLVM: "shared-llvm.atz"}
 # Stage depths, as in vec.py: bodies are staged in the const function's host body.
 BODY_MOD = 2
 BODY_HOST = 1
-SETUP_MOD = 2
 
 
 def _lo(e, name):
@@ -75,7 +94,7 @@ def _release_body(e):
         e.if_else(
             e.eq(e.v("n"), e.n(0)),
             e.seq(
-                e.call(fn_of(e, up(e, e.v("destroy"), BODY_HOST)), e.v("p")),
+                e.call(up(e, e.v("destroy"), BODY_HOST), e.v("p")),
                 e.call(
                     up(e, e.fld(e.v("heap"), "free"), BODY_MOD),
                     conv(e, e.lower(e.v("ptr_cast")), e.v("p"), _lo(e, "pv")),
@@ -92,8 +111,7 @@ def _adopt_body(e):
 
 def _clone_body(e):
     """Over a reference `p` to a shared value: one more count, and the plain pointer (the caller adopts it as a
-    shared value of its own: `clone(a) as own`). Written at the setup stage, whose lowers are the host's bindings,
-    like the bodies written at the host stage, whose lowers are the module's."""
+    shared value of its own: `clone(a) as own`)."""
     q = e.v("q")
     return e.seq(
         e.let("q", e.call(e.fld(e.v("p"), "raw"), e.tup())),
@@ -106,53 +124,241 @@ def _fn_type(e, params, ret):
     return fn_type_of(e, e.lower(e.v("lib")), params, ret)
 
 
-def _setup(e):
-    """Staged in the caller's context: the owned type over the lowered release dependency and, over its `ref`, the
-    clone dependency. `adopt` and `clone` are given as dependency types (`fn_of` them where they arrive lowered): a
-    dependency made at this stage is a dynamic value here, so its function value can only be taken a stage up."""
-    out = []
-    for name in ["under", "release", "adopt", "name", "ptr_cast", "pi32"]:
-        out.append(e.let(name, e.lower(e.v(name))))
-    out.append(
-        e.let(
-            "owned_r",
-            e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "type"),
-                e.rec(p("under", e.v("under")), p("destroy", fn_of(e, e.v("release")))),
+def _wasm_count_cell(e, data_ptr, depth):
+    """The count cell of the block whose record `data_ptr` points at: the block starts `off` bytes before (the host
+    locals `off`, `i32`, `pv`, `pi32` and the conversions are `depth` stages up)."""
+    blk = conv(
+        e,
+        up(e, e.v("int_to_ptr"), depth),
+        e.mb.operator_sub(
+            conv(e, up(e, e.v("ptr_to_int"), depth), data_ptr, up(e, e.v("i32"), depth)), up(e, e.v("off"), depth)
+        ),
+        up(e, e.v("pv"), depth),
+    )
+    return e.mb.field(conv(e, up(e, e.v("ptr_cast"), depth), blk, up(e, e.v("pi32"), depth)), e.n(0))
+
+
+def _wasm_release_body(e):
+    """Over the record handle `p`: one less; at zero the user's destroy, the owned fields' drop, then the block
+    freed."""
+    cell = _wasm_count_cell(e, e.v("p"), BODY_HOST)
+    blk = conv(
+        e,
+        up(e, e.v("int_to_ptr"), BODY_HOST),
+        e.mb.operator_sub(
+            conv(e, up(e, e.v("ptr_to_int"), BODY_HOST), e.v("p"), up(e, e.v("i32"), BODY_HOST)),
+            up(e, e.v("off"), BODY_HOST),
+        ),
+        up(e, e.v("pv"), BODY_HOST),
+    )
+    return e.seq(
+        e.let("n", e.mb.operator_sub(cell, e.n(1))),
+        e.if_else(
+            e.eq(e.v("n"), e.n(0)),
+            e.seq(
+                e.call(up(e, e.v("destroy_dep"), BODY_HOST), e.v("p")),
+                e.call(up(e, e.v("drop"), BODY_HOST), e.v("p")),
+                e.call(up(e, e.fld(e.v("heap"), "free"), BODY_MOD), blk),
+            ),
+            e.mb.set(cell, e.v("n")),
+        ),
+    )
+
+
+def _wasm_clone_body(e):
+    """Over a reference `p` to a shared record: one more count, and the handle (the owning constructor over this
+    dependency adopts it: `clone(r)` yields an owner)."""
+    q = e.v("q")
+    cell = _wasm_count_cell(e, q, BODY_HOST)
+    return e.seq(
+        e.let("q", e.call(e.fld(e.v("p"), "raw"), e.tup())),
+        e.mb.set(cell, e.mb.operator_add(cell, e.n(1))),
+        e.ret(q),
+    )
+
+
+def _wasm_ctor(e, x):
+    """`shctor_new`: the constructor over the block (`size` the block's bytes, `off` the record's offset in it,
+    `store` the record's store constructor): allocate, count one, store the fields at the record, yield the handle."""
+
+    def count_cell(blk):
+        return e.mb.field(conv(e, up(e, e.v("ptr_cast"), BODY_MOD), blk, e.lower(in_(e, "pi32"))), e.n(0))
+
+    data = conv(
+        e,
+        up(e, e.v("int_to_ptr"), BODY_MOD),
+        e.mb.operator_add(
+            conv(e, up(e, e.v("ptr_to_int"), BODY_MOD), e.v("__b"), e.lower(in_(e, "i32"))), e.lower(in_(e, "off"))
+        ),
+        e.lower(in_(e, "rt")),
+    )
+    make = [
+        *call_result(
+            e,
+            staged_in(
+                e,
+                e.mb.labeled(
+                    "m",
+                    e.seq(
+                        e.let("__b", record_wasm.alloc(e, e.lower(in_(e, "size")))),
+                        e.mb.set(count_cell(e.v("__b")), e.n(1)),
+                        e.let("__p", data),
+                        e.call(e.lower(in_(e, "store")), e.tup(e.v("__p"), graft(e, a(e, "argument")))),
+                        e.mb.return_to("m", e.v("__p")),
+                    ),
+                ),
             ),
         )
+    ]
+    record_wasm.ctor_type(
+        e, x, "shctor_new", "shared constructor new", make, [("off", e.mb.types_int()), ("store", e.mb.eval_value())]
     )
-    out.append(e.let("ref", e.fld(e.v("owned_r"), "ref")))
-    out.append(
+
+
+def _wasm_module(e):
+    label = "shared.type"
+    x = []
+    _imports(e, WASM, x)
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("handle_m", e.fld(e.v("record"), "handle_m")))
+    x.append(e.let("d", e.define()))
+    x.append(e.option_type_let())
+    x.append(e.let("void", e.fld(e.v("lib"), "void")))
+    x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
+    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
+    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
+        x.append(e.let(name, e.fld(e.v("lib"), name)))
+    _wasm_ctor(e, x)
+    parts = []
+    parts += argument_fields(e, label, "fields")
+    parts += const_type_arg(e, label, field(e, e.v("fields"), "struct"), "struct")
+    parts += const_arg(e, label, field(e, e.v("fields"), "destroy"), "expr", "destroy")
+    for tname in ["pv", "pi32", "i32", "ptr_cast", "ptr_to_int", "int_to_ptr"]:
+        parts.append(e.let(tname, e.lower(e.v(tname))))
+    # The record over the struct: its handle, store and fields-only drop; the block is the count then the record,
+    # the record at the struct's alignment.
+    parts += tm.macro_types(
+        e, label, e.fld(e.v("record"), "over"), e.lower(e.v("struct")), "lay", ["raw"], values=["store", "drop"]
+    )
+    parts.append(e.let("rtt", e.v("lay_raw")))
+    parts.append(e.let("rt_m", e.lower(e.v("handle_m"))))
+    parts.append(e.let("size", bim0(e, e.v("rt_m"), "size", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m")))))
+    parts.append(e.let("st", bim0(e, e.v("rt_m"), "st", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m")))))
+    parts += align_of(e, label, e.v("st"), "al")
+    parts.append(e.let("off", tm.round_up(e, e.int_of(4), e.v("al"))))
+    parts.append(e.let("bsize", e.mb.operator_add(e.v("off"), e.v("size"))))
+    parts.append(e.let("drop", e.v("lay_drop")))
+    parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("rtt"))))))
+    parts.append(e.let("release_t", _fn_type(e, [e.v("rtt")], e.lower(e.v("void")))))
+    for fn, params, body_ in [
+        ("destroy_dep", ["self"], e.v("destroy")),
+        ("release", ["p"], e.stage(_wasm_release_body(e))),
+    ]:
+        parts.append(
+            e.let(
+                fn,
+                e.call(
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                    e.rec(
+                        p("name", e.cat(e.v("name"), e.s("_" + fn))),
+                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p("ty", e.v("release_t")),
+                        p("body", body_),
+                    ),
+                ),
+            )
+        )
+    parts.append(
         e.let(
-            "clone",
+            "owned",
             e.call(
-                up(e, e.fld(e.v("lib"), "func_dep"), SETUP_MOD),
+                e.lower(e.fld(e.v("destructor"), "owned_of")),
                 e.rec(
-                    p("name", e.cat(e.v("name"), e.s("_clone"))),
-                    p("params", e.list_new(e.mb.types_string(), e.s("p"))),
-                    p("ty", fn_type_of(e, up(e, e.v("lib"), SETUP_MOD), [e.v("ref")], e.v("under"))),
-                    p("body", e.stage(_clone_body(e))),
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("under", e.v("rtt")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
                 ),
             ),
         )
     )
-    out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.v("ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("adopt", e.v("adopt")),
-                p("clone", e.v("clone")),
-            )
+    parts.append(e.let("own", e.fld(e.v("owned"), "own")))
+    parts.append(e.let("ref", e.fld(e.v("owned"), "ref")))
+    parts.append(
+        e.let(
+            "newt",
+            lower_wrap(
+                e,
+                mk(
+                    e,
+                    "shctor_new",
+                    p("size", e.v("bsize")),
+                    p("rt", e.v("rtt")),
+                    *[p(f, e.v(f)) for f in ["pv", "pi32", "i32"]],
+                    p("off", e.v("off")),
+                    p("store", e.v("lay_store")),
+                ),
+            ),
         )
     )
-    return e.mb.seq(out)
+    parts.append(
+        e.let(
+            "clone_dep",
+            e.call(
+                e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                e.rec(
+                    p("name", e.cat(e.v("name"), e.s("_clone"))),
+                    p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                    p("ty", _fn_type(e, [e.v("ref")], e.v("rtt"))),
+                    p("body", e.stage(_wasm_clone_body(e))),
+                ),
+            ),
+        )
+    )
+    for out, inner in [("new", "newt"), ("clone", "clone_dep")]:
+        parts.append(
+            e.let(
+                out,
+                e.call(
+                    e.lower(e.fld(e.v("destructor"), "owning_of")), e.rec(p("own", e.v("own")), p("new", e.v(inner)))
+                ),
+            )
+        )
+    parts.append(
+        const_result(
+            e,
+            *[(f, e.fld(e.v("owned"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("rtt")),
+            ("new", e.v("new")),
+            ("clone", e.v("clone")),
+        )
+    )
+    const_fn(
+        e,
+        x,
+        "shctor_b",
+        label,
+        body(e, *parts),
+        result=owned_result(("raw", "type"), ("new", "wrapper"), ("clone", "wrapper")),
+        arg=("rec", [("struct", "type"), ("destroy", "expr")]),
+    )
+    x.append(e.finish(e.v("d")))
+    x.append(e.ret(e.rec(p("type", e.fld(e.v("shctor_b"), "func")))))
+
+    return x
 
 
 def module(e, kind):
+    if kind == WASM:
+        return _wasm_module(e)
+    return _llvm_module(e)
+
+
+def _llvm_module(e):
+    kind = LLVM
     x = []
     _imports(e, kind, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
@@ -191,8 +397,8 @@ def module(e, kind):
         )
     parts.extend(const_type_arg(e, "shared.type", e.v("undercv"), "under"))
     # The destroy function is called from the release dependency, so it must be a constant callable (a dependency
-    # or an extern), which is a callable type.
-    parts.extend(const_type_arg(e, "shared.type", e.v("destroycv"), "destroy"))
+    # or an extern): a lowering wrapper.
+    parts.extend(const_arg(e, "shared.type", e.v("destroycv"), "wrapper", "destroy"))
     parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under"))))))
     for tname in ["pv", "pi32", "ptr_cast"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
@@ -203,7 +409,7 @@ def module(e, kind):
             e.let(
                 fn,
                 e.call(
-                    e.lower(e.fld(e.v("lib"), "func_dep")),
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.rec(
                         p("name", e.cat(e.v("name"), e.s("_" + fn))),
                         p("params", e.list_new(e.mb.types_string(), e.s("p"))),
@@ -213,14 +419,55 @@ def module(e, kind):
                 ),
             )
         )
+    # The owned type over the release dependency (destructor.owned_of, the host form) and, over its `ref`, the clone
+    # dependency: made here, in the host, so both dependencies are constants a module's own dependencies may lower.
     parts.append(
-        e.ret(e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e))))))
+        e.let(
+            "owned",
+            e.call(
+                e.lower(e.fld(e.v("destructor"), "owned_of")),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("under", e.v("under")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
+                ),
+            ),
+        )
     )
-    const_fn(e, x, "shctor_b", "shared.type", body(e, *parts))
+    parts.append(e.let("ref", e.fld(e.v("owned"), "ref")))
+    parts.append(
+        e.let(
+            "clone",
+            e.call(
+                e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                e.rec(
+                    p("name", e.cat(e.v("name"), e.s("_clone"))),
+                    p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                    p("ty", _fn_type(e, [e.v("ref")], e.v("under"))),
+                    p("body", e.stage(_clone_body(e))),
+                ),
+            ),
+        )
+    )
+    parts.append(
+        const_result(
+            e,
+            *[(f, e.fld(e.v("owned"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("adopt", e.v("adopt")),
+            ("clone", e.v("clone")),
+        )
+    )
+    const_fn(
+        e,
+        x,
+        "shctor_b",
+        "shared.type",
+        body(e, *parts),
+        result=owned_result(("adopt", "wrapper"), ("clone", "wrapper")),
+        arg=("rec", [("under", "type"), ("destroy", "wrapper")]),
+    )
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("type", e.fld(e.v("shctor_b"), "func")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("type", e.fld(e.v("k"), "type")))))
-    return top
+    return x

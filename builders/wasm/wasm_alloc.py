@@ -19,7 +19,7 @@ state block on first use; nothing is passed around.
 """
 
 from ..eco_mb import p
-from ..target_mb import conv, fn_of, is_const_expr
+from ..target_mb import conv, is_const_expr
 
 FILE = "wasm-alloc.atz"
 
@@ -69,7 +69,7 @@ def _state_cells(e):
     return conv(
         e,
         e.lower(e.fld(e.v("wasm"), "ptr_cast")),
-        e.call(fn_of(e, e.lower(e.v("state"))), e.tup()),
+        e.call(e.lower(e.v("state")), e.tup()),
         _ty(e, "t_pi32"),
     )
 
@@ -89,17 +89,18 @@ def _bin(e, idx):
 
 
 def _hook(e, name):
-    """A wat intrinsic made where it is used: only its TYPE is lowered into the body."""
-    return e.call(e.lower(e.fld(e.v("wasm"), name)), e.rec())
+    """A wat intrinsic (`loop_fn {}`, `memory_*_fn {}`): its declaration, made at the module level, lowered into the
+    body as the function value."""
+    return e.lower(e.call(e.fld(e.v("wasm"), name), e.rec()))
 
 
 def _hook_t(e, name):
-    """A wat intrinsic that is a callable type (`trap`), lowered into the body."""
+    """A wat declaration that is a value (`trap`), lowered into the body."""
     return e.lower(e.fld(e.v("wasm"), name))
 
 
 def _dep(e, name, arg):
-    return e.call(fn_of(e, e.lower(e.v(name))), arg)
+    return e.call(e.lower(e.v(name)), arg)
 
 
 # Chunk fields (the chunk address is an i32).
@@ -279,7 +280,7 @@ def _free_body(e):
             e.if_only(e.eq(e.v("addr"), e.n(0)), e.mb.return_label("fn")),
             e.let("c", e.mb.operator_sub(e.v("addr"), e.n(OVERHEAD))),
             # A chunk not in use is being freed twice (or the pointer is no allocation): trap.
-            e.if_only(e.not_(_flag(e, e.v("c"), CINUSE)), e.call(fn_of(e, _hook_t(e, "trap")), e.tup())),
+            e.if_only(e.not_(_flag(e, e.v("c"), CINUSE)), e.call(_hook_t(e, "trap"), e.tup())),
             e.let("s", _size_of(e, e.v("c"))),
             # The chunk is free from here on, in its own head too: when it is absorbed by a neighbour its head stays
             # behind, and a second free of it must still find it free (and trap).
@@ -340,20 +341,14 @@ def module(e):
             e.let(
                 name,
                 e.call(
-                    e.fld(e.v("wasm"), "fn"),
-                    e.rec(
-                        p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])),
-                        p("ret", e.v(ret)),
-                    ),
+                    e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup(*[e.v(pn) for pn in params])), p("ret", e.v(ret)))
                 ),
             )
         )
     x.append(
         e.let(
             "state",
-            e.call(
-                e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s("alloc_state")), p("size", e.int_of(STATE_SIZE)))
-            ),
+            e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s("alloc_state")), p("size", e.n(STATE_SIZE)))),
         )
     )
     # Helpers first: the bodies of later dependencies call them (lowered constants).
@@ -371,7 +366,7 @@ def module(e):
                     e.fld(e.v("wasm"), "func_dep"),
                     e.rec(
                         p("name", e.s(dep_name)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p("params", e.tup(*[e.s(pn) for pn in params])),
                         p("ty", e.v(fn_t)),
                         p("body", e.stage(fbody)),
                     ),
@@ -380,7 +375,4 @@ def module(e):
         )
     x.append(e.ret(e.rec(p("malloc", e.v("malloc")), p("free", e.v("free")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(*[p(name, fn_of(e, e.fld(e.v("k"), name))) for name in ["malloc", "free"]])))
-    return top
+    return x

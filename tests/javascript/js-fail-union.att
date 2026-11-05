@@ -1,0 +1,4 @@
+{
+  "module": "../../code/javascript/js-fail-union.atz",
+  "mode": "build_fail"
+}

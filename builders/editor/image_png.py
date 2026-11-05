@@ -1,19 +1,19 @@
 """image-png.atz: PNG files of RGB8 images (wat target; dependencies, typed with the ecosystem's libraries), written
 row by row.
 
-`png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` RGB8 pixels appended to the `bytes` `out` (editor-types.atz;
-the writer keeps writing into it): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the resolution: `dpi` as
-pixels per meter), and yields the writer (owned: `pw_t`). `png_row(pw, row)` adds the next row (a `str` of 3 `w`
-bytes, top row first): the rows go through a zlib stream of stored deflate blocks (each row after its filter byte
-0, uncompressed), each block of up to 65535 bytes written as its own `IDAT` chunk once full, so the writer holds one
-block, never the image. `png_end(pw)` (taking the writer) writes the last block, the Adler-32 and `IEND`; a row of
-the wrong length, one too many or too few trap."""
+`png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` RGB8 pixels appended to the `bytes` `out` (editor-types.atz):
+the signature, `IHDR` (8-bit truecolor) and `pHYs` (the resolution: `dpi` as pixels per meter), and yields the
+writer (owned: `pw_t`; it holds no reference to `out`: every call takes the buffer again). `png_row(pw, out, row)`
+adds the next row (a `str` of 3 `w` bytes, top row first): the rows go through a zlib stream of stored deflate
+blocks (each row after its filter byte 0, uncompressed), each block of up to 65535 bytes written as its own `IDAT`
+chunk once full, so the writer holds one block, never the image. `png_end(pw, out)` (taking the writer) writes the
+last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or too few trap.
+"""
 
-from ..collections import record_wasm
+from .component import imports, record, trap, use
 from ..eco_mb import p
-from ..target_mb import fn_of
-from . import editor_types
-from ..wasm.kit import Kit, library, stack
+from . import component, editor_types
+from ..wasm.kit import Kit, library
 
 FILE = "image-png.atz"
 STORED_MAX = 65535
@@ -21,17 +21,16 @@ SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 
 TYPE_EXPORTS = []
 EXPORTS = ["png_begin", "png_row", "png_end"]
-# The writer: the output, the image's size, the rows written, the block being filled, the Adler-32 state, whether
-# the zlib header is still to come.
+# The writer: the image's size, the rows written, the block being filled, the Adler-32 state, whether the zlib
+# header is still to come.
 WRITER_FIELDS = [
-    ("out", "bytes_raw"),
     ("w", "t_i32"),
     ("h", "t_i32"),
     ("rows", "t_i32"),
     ("block", "bytes_t"),
     ("ad_a", "t_i32"),
     ("ad_b", "t_i32"),
-    ("first", "t_i32"),
+    ("first", "t_bool"),
 ]
 
 
@@ -47,36 +46,11 @@ def _crc_table():
 
 def module(e):
     k = Kit(e)
-    type_names = [n for n in editor_types.EXPORTS if not n.endswith("_new")]
-
-    def level1(x):
-        x.append(e.let("types", e.import_local("types", editor_types.FILE)))
-        for n in type_names:
-            x.append(e.let(n, e.fld(e.v("types"), n)))
-        return type_names
-
-    def level2(x):
-        x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
-        x.append(
-            e.let(
-                "pw_r",
-                e.call(
-                    e.fld(e.v("record"), "type"),
-                    e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in WRITER_FIELDS]))),
-                ),
-            )
-        )
-        x.append(e.let("pw_t", e.fld(e.v("pw_r"), "type")))
-        x.append(e.let("pw_raw", e.fld(e.v("pw_r"), "raw")))
-        x.append(e.let("pw_mut", e.fld(e.v("pw_r"), "mut")))
-        x.append(e.let("pw_make", e.fld(e.v("pw_r"), "new")))
-        return ["pw_t", "pw_raw", "pw_mut", "pw_make"]
-
-    x, names = stack(e, k, [level1, level2])
-    x.append(e.let("types", e.import_local("types", editor_types.FILE)))
-    for n in editor_types.EXPORTS:
-        if n.endswith("_new"):
-            x.append(e.let(n, e.fld(e.v("types"), n)))
+    x = []
+    k.bind(x)
+    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE))
+    use(e, x, "types", editor_types.EXPORTS)
+    record(e, x, "pw", WRITER_FIELDS)
     x.append(
         e.let(
             "crc_table",
@@ -118,7 +92,7 @@ def module(e):
         ["str_t"],
         "t_i32",
         e.seq(
-            e.let("table", e.call(fn_of(e, k.lo("crc_table")), e.tup())),
+            e.let("table", e.call(k.lo("crc_table"), e.tup())),
             e.let("c", k.i32(-1)),
             k.for_(
                 "i",
@@ -163,9 +137,6 @@ def module(e):
             be32(a, v("crc")),
         )
 
-    def trap():
-        return e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
-
     def pw(name):
         return e.fld(v("pw"), name)
 
@@ -194,15 +165,13 @@ def module(e):
                 k.call(
                     "pw_make",
                     e.rec(
-                        # the writer keeps the buffer's pointer: the caller keeps the buffer while it writes
-                        p("out", k.m(v("out"), "raw", e.tup())),
                         p("w", v("w")),
                         p("h", v("h")),
                         p("rows", k.i32(0)),
                         p("block", k.call("bytes_new", e.tup())),
                         p("ad_a", k.i32(1)),
                         p("ad_b", k.i32(0)),
-                        p("first", k.i32(1)),
+                        p("first", k.b(True)),
                     ),
                 )
             ),
@@ -212,24 +181,23 @@ def module(e):
     k.dep(
         x,
         "png_flush",
-        ["pw", "last"],
-        ["pw_mut", "t_i32"],
+        ["pw", "o", "last"],
+        ["pw_mut", "bytes_mut", "t_bool"],
         "t_void",
         e.seq(
-            e.let("o", pw("out")),
             e.let("blk", k.mut(pw("block"), "bytes")),
             e.let("n", e.mb.as_(e.fld(v("blk"), "len"), k.lo("t_i32"))),
             chunk(
                 v("o"),
                 "IDAT",
-                k.if_(k.ne(pw("first"), e.n(0)), put(v("o"), 0x78), put(v("o"), 0x01), k.set(pw("first"), k.i32(0))),
-                put(v("o"), v("last")),
+                k.if_(pw("first"), put(v("o"), 0x78), put(v("o"), 0x01), k.set(pw("first"), k.b(False))),
+                put(v("o"), k.ifelse(v("last"), k.i32(1), k.i32(0))),
                 put(v("o"), v("n")),
                 put(v("o"), k.ushr(v("n"), e.n(8))),
                 put(v("o"), e.mb.operator_xor(v("n"), e.n(0xFFFF))),
                 put(v("o"), k.ushr(e.mb.operator_xor(v("n"), e.n(0xFFFF)), e.n(8))),
                 k.for_("i", 0, v("n"), "copy", k.m(v("o"), "push", k.m(v("blk"), "at", v("i")))),
-                k.if_(k.ne(v("last"), e.n(0)), be32(v("o"), k.bor(k.shl(pw("ad_b"), e.n(16)), pw("ad_a")))),
+                k.if_(v("last"), be32(v("o"), k.bor(k.shl(pw("ad_b"), e.n(16)), pw("ad_a")))),
             ),
             k.m(v("blk"), "clear", e.tup()),
         ),
@@ -243,18 +211,20 @@ def module(e):
             k.m(pw("block"), "push", k.m(v("b"), "wrap", k.lo("t_u8"))),
             k.set(pw("ad_a"), k.rem(k.add(pw("ad_a"), v("b")), e.n(65521))),
             k.set(pw("ad_b"), k.rem(k.add(pw("ad_b"), pw("ad_a")), e.n(65521))),
-            k.if_(k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)), k.dcall("png_flush", v("pw"), k.i32(0))),
+            k.if_(
+                k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)), k.dcall("png_flush", v("pw"), v("out"), k.b(False))
+            ),
         )
 
     k.dep(
         x,
         "png_row",
-        ["pw", "row"],
-        ["pw_mut", "str_t"],
+        ["pw", "out", "row"],
+        ["pw_mut", "bytes_mut", "str_t"],
         "t_void",
         e.seq(
-            k.if_(k.ne(e.fld(v("row"), "len"), k.mul(pw("w"), e.n(3))), trap()),
-            k.if_(k.ge(pw("rows"), pw("h")), trap()),
+            k.if_(k.ne(e.fld(v("row"), "len"), k.mul(pw("w"), e.n(3))), trap(e)),
+            k.if_(k.ge(pw("rows"), pw("h")), trap(e)),
             take(k.i32(0)),
             k.for_("i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))),
             k.set(pw("rows"), k.add(pw("rows"), e.n(1))),
@@ -263,13 +233,13 @@ def module(e):
     k.dep(
         x,
         "png_end",
-        ["pw"],
-        ["pw_t"],
+        ["pw", "out"],
+        ["pw_t", "bytes_mut"],
         "t_void",
         e.seq(
-            k.if_(k.ne(pw("rows"), pw("h")), trap()),
-            k.dcall("png_flush", v("pw"), k.i32(1)),
-            chunk(pw("out"), "IEND"),
+            k.if_(k.ne(pw("rows"), pw("h")), trap(e)),
+            k.dcall("png_flush", v("pw"), v("out"), k.b(True)),
+            chunk(v("out"), "IEND"),
         ),
     )
     return library(e, x, TYPE_EXPORTS, EXPORTS)

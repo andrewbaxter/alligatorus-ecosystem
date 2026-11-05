@@ -26,6 +26,10 @@ def _int_list(e):
     return e.list_type(e.mb.types_int())
 
 
+def _opt_int(e):
+    return e.call(e.mb.types_option(), e.mb.types_int())
+
+
 def _int_map(e):
     return e.map_type(e.mb.types_string(), e.mb.types_int_box())
 
@@ -51,7 +55,13 @@ def _put(e, map_, key, value):
 
 
 def _or_null(e, v):
-    return e.if_else(e.mb.operator_lt(v, e.int_of(0)), e.dstr("null"), e.to_str(v))
+    """An optional integer as JSON: its value, or `null`."""
+    return e.if_else(e.fld(v, "is_some"), e.to_str(e.fld(v, "value")), e.dstr("null"))
+
+
+def _or_dash(e, v):
+    """An optional integer in an interning key: its value, or `-`."""
+    return e.if_else(e.fld(v, "is_some"), e.to_str(e.fld(v, "value")), e.dstr("-"))
 
 
 def _index_body(e):
@@ -70,7 +80,7 @@ def _index_body(e):
                 )
             ),
         ),
-        _cell(e, "parent", e.int_of(-1)),
+        _cell(e, "parent", e.opt_none(e.mb.types_int())),
         _cell(e, "j", e.mb.operator_sub(e.fld(e.v("chain"), "len"), e.int_of(1))),
         e.mb.labeled(
             "fold",
@@ -81,28 +91,34 @@ def _index_body(e):
                     e.let("src", e.fld(e.v("l"), "source", "value")),
                     e.let(
                         "ex",
-                        e.if_else(e.fld(e.v("l"), "expr", "is_some"), e.fld(e.v("l"), "expr", "value"), e.int_of(-1)),
+                        e.if_else(
+                            e.fld(e.v("l"), "expr", "is_some"),
+                            e.opt_some(e.mb.types_int(), e.mb.as_(e.fld(e.v("l"), "expr", "value"), e.mb.types_int())),
+                            e.opt_none(e.mb.types_int()),
+                        ),
                     ),
                     e.let(
                         "key",
                         e.cat(
                             e.to_str(e.v("src")),
                             e.s(":"),
-                            e.to_str(e.v("ex")),
+                            _or_dash(e, e.v("ex")),
                             e.s(":"),
-                            e.to_str(_cv(e, "parent")),
+                            _or_dash(e, _cv(e, "parent")),
                         ),
                     ),
                     e.if_else(
                         e.call_m(in_(e, "keys"), "has", e.v("key")),
-                        e.mb.set(_cv(e, "parent"), _get_int(e, in_(e, "keys"), e.v("key"))),
+                        e.mb.set(
+                            _cv(e, "parent"), e.opt_some(e.mb.types_int(), _get_int(e, in_(e, "keys"), e.v("key")))
+                        ),
                         e.seq(
                             e.let("idx", e.fld(in_(e, "f_source"), "len")),
                             push(e, in_(e, "f_source"), e.v("src")),
                             push(e, in_(e, "f_expr"), e.v("ex")),
                             push(e, in_(e, "f_parent"), _cv(e, "parent")),
                             _put(e, in_(e, "keys"), e.v("key"), e.v("idx")),
-                            e.mb.set(_cv(e, "parent"), e.v("idx")),
+                            e.mb.set(_cv(e, "parent"), e.opt_some(e.mb.types_int(), e.v("idx"))),
                             e.let("sk", e.to_str(e.v("src"))),
                             e.if_only(
                                 e.not_(e.call_m(in_(e, "seen"), "has", e.v("sk"))),
@@ -117,7 +133,8 @@ def _index_body(e):
                 )
             ),
         ),
-        e.ret(_cv(e, "parent")),
+        # a chain has at least one link: its innermost frame was interned
+        e.ret(e.fld(_cv(e, "parent"), "value")),
     )
 
 
@@ -174,8 +191,8 @@ def module(e):
             p("sources", _int_list(e)),
             p("seen", _int_map(e)),
             p("f_source", _int_list(e)),
-            p("f_expr", _int_list(e)),
-            p("f_parent", _int_list(e)),
+            p("f_expr", e.list_type(_opt_int(e))),
+            p("f_parent", e.list_type(_opt_int(e))),
             p("keys", _int_map(e)),
         ),
     )
@@ -196,8 +213,8 @@ def module(e):
                     p("sources", e.list_new(e.mb.types_int())),
                     p("seen", e.map_new(e.mb.types_string(), e.mb.types_int_box())),
                     p("f_source", e.list_new(e.mb.types_int())),
-                    p("f_expr", e.list_new(e.mb.types_int())),
-                    p("f_parent", e.list_new(e.mb.types_int())),
+                    p("f_expr", e.list_new(_opt_int(e))),
+                    p("f_parent", e.list_new(_opt_int(e))),
                     p("keys", e.map_new(e.mb.types_string(), e.mb.types_int_box())),
                 )
             ),

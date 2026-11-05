@@ -1,5 +1,6 @@
 """js-srcmap-test.atz: a js app dir whose statements come through a const function's expansion, so its frame sidecar
-must chain each expanded statement to the call that produced it (tests/verify/verify-js-srcmap.sh checks the map)."""
+must chain each expanded statement to the call that produced it (tests/javascript/js-srcmap-test.att checks the map).
+"""
 
 from ..target_mb import body, const_eval_in, const_fn, loc, xx
 
@@ -38,31 +39,35 @@ def module(e):
     top.append(e.finish(e.v("d")))
     top.append(e.let("twice", e.fld(e.v("twice_b"), "func")))
     top.append(e.let("m", e.call(e.fld(e.v("js"), "new"), e.tup())))
+    # the global `f` is a declaration (a host value), lowered into the body that calls it
+    top.append(
+        e.let(
+            "f",
+            e.call(
+                e.fld(e.v("js"), "global_fn"),
+                e.rec(
+                    e.p("name", e.s("f")),
+                    e.p(
+                        "ty",
+                        e.call(
+                            e.fld(e.v("js"), "fn"),
+                            e.rec(
+                                e.p("params", e.tup(e.fld(e.v("js"), "string"))), e.p("ret", e.fld(e.v("js"), "void"))
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
     top.append(
         e.call_m(
             e.v("m"),
             "run",
             e.stage(
                 e.seq(
-                    e.let(
-                        "f",
-                        e.call(
-                            e.lower(e.fld(e.v("js"), "global_fn")),
-                            e.rec(
-                                e.p("name", e.s("f")),
-                                e.p(
-                                    "ty",
-                                    e.call(
-                                        e.lower(e.fld(e.v("js"), "fn")),
-                                        e.rec(
-                                            e.p("params", e.tup(e.lower(e.fld(e.v("js"), "string")))),
-                                            e.p("ret", e.lower(e.fld(e.v("js"), "void"))),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
+                    # the declaration lowered: the place `twice`'s expansion calls as `f`
+                    e.let("f", e.lower(e.v("f"))),
                     e.call(e.v("f"), e.s("direct")),
                     e.call(e.lower(e.v("twice")), e.tup()),
                 )

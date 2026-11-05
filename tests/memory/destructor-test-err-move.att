@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/destructor-test-err-move.atz",
+  "mode": "build_fail"
+}

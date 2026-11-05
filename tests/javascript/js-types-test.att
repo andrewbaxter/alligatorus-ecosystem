@@ -1,0 +1,19 @@
+{
+  "module": "../../code/javascript/js-types-test.atz",
+  "mode": "build",
+  "files": {
+    "frames.json": [
+      "frames.json"
+    ],
+    "main.js": [
+      "main.js"
+    ],
+    "main.js.map": [
+      "main.js.map"
+    ]
+  },
+  "check": [
+    "sh",
+    "js-types-test.sh"
+  ]
+}

@@ -8,8 +8,8 @@ A table is a pointer to a header: keys pointer, values pointer (maps), states po
 1 full, 2 removed), then `len`, `cap` and `tombs` as i32. Capacity is a power of two; probing is linear; the table
 rehashes to twice its capacity when full plus removed slots reach three quarters.
 
-On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i32, `remove(k)` → i32 (1 when it
-was present), `clear()`; values with a destructor (destructor.atz owned types) are taken by `put` (an owned
+On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i1, `remove(k)` → i1 (whether it was
+present), `clear()`; values with a destructor (destructor.atz owned types) are taken by `put` (an owned
 temporary or a `move()`), handed out by `get` as mutable borrows (lifetimes.mut) and destroyed by `remove`, by an
 overwriting `put`, by `clear` and by the owned table's drop; keys are plain values (a key type with a destructor is
 refused);
@@ -23,45 +23,35 @@ an allocation that fails traps, as does a capacity whose array byte size no long
 from ..memory import destructor, lifetimes, readonly
 from ..core import values
 from ..eco_mb import p
+from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_dispatch, levels_impl
+from .. import target_mb as tm
 from ..target_mb import (
+    TargetKind,
+    tuple_elements,
+    owned_result,
+    fn_type_of,
     a,
-    alloc_or_trap,
-    asp_iface,
-    bim,
     bim0,
     body,
-    const_eval_in,
     const_fn,
     conv,
     cve_has,
     cve_t,
-    cve_type,
-    cve_value,
     err_cve,
     fail_ret,
-    floor_join,
-    floor_none,
-    fn_of,
     graft,
     handle_methods,
     handle_type,
     has_b,
     ident_of,
     in_,
-    int_as,
     int_t,
-    levels_dispatch,
-    levels_impl,
     loc,
     lookup,
-    refuse_borrow_part,
     ret_m,
     self_v,
-    str_,
-    to_str,
     ty,
     ty_desc,
-    unwrap_cve_m,
     up,
     xx,
 )
@@ -83,7 +73,6 @@ EMPTY = 0
 FULL = 1
 REMOVED = 2
 
-PLACES = ["len", "cap"]
 # The internal dependencies a table type carries (callable types), then the methods' dependencies by method name.
 DEPS = ["find", "insert", "remove", "clear"]
 
@@ -96,7 +85,6 @@ def _method_deps(with_values):
 # lower up, module-level values two up); inline method bodies are staged in a method's host body (same depths).
 BODY_MOD = 2
 BODY_HOST = 1
-SETUP_MOD = 2
 
 
 # How each method borrows the table (values.atz's `mkind_i`): `get` inherits the reference's kind and yields a borrow.
@@ -114,61 +102,21 @@ def _methods(with_values):
     return (["get", "put"] if with_values else ["add"]) + ["has", "remove", "clear"]
 
 
-class _Target:
+class _Target(TargetKind):
+    """hashmap's module kinds: the header's pointer cells, llvm's null reference as a module let, byte offsets, a
+    free through `pv`."""
+
     def __init__(self, kind):
-        self.kind = kind
+        super().__init__(kind)
         # i32 cells per pointer cell: the header's pointer cells precede its i32 cells.
         self.ptr_cells = 1 if kind == WASM else 2
 
     def imports(self, e, out):
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-            out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-            out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-        out.append(e.let("option", e.import_local("option", "option-" + self.kind + ".atz")))
+        super().imports(e, out, heap=True, libs=("option",))
 
     def null(self, e, depth):
         """The null pointer, in a dependency body."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), up(e, e.v("pv"), depth))
-        return e.call(
-            up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-            e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pv_gt"), depth))),
-        )
-
-    def module_lets(self, e, out):
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "pv_gt",
-                    e.call(e.fld(e.v("lib"), "global_t"), e.rec(p("ty", e.v("pv")), p("mem", e.b(False)))),
-                )
-            )
-
-    def size(self, e, n, depth):
-        if self.kind == WASM:
-            return n
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "u64"), depth))
-
-    def trap(self, e, depth):
-        """A trap statement in target code: the target's trap, a callable type, called through its function value."""
-        return e.call(fn_of(e, up(e, e.fld(e.v("lib"), "trap"), depth)), e.tup())
-
-    def addr_int(self, e, depth):
-        """The address-sized integer type (module let)."""
-        return up(e, e.v("i32" if self.kind == WASM else "i64"), depth)
-
-    def malloc(self, e, n, depth):
-        """`n` bytes from the heap, or a trap when the allocation fails."""
-        return alloc_or_trap(
-            e,
-            e.call(up(e, e.fld(e.v("heap"), "malloc"), depth), self.size(e, n, depth)),
-            up(e, e.v("ptr_to_int"), depth),
-            self.addr_int(e, depth),
-            self.trap(e, depth),
-        )
+        return super().null(e, depth, "null_pv")
 
     def free(self, e, ptr, depth):
         """Frees the block at `ptr` (a pointer of any type)."""
@@ -176,12 +124,6 @@ class _Target:
             up(e, e.fld(e.v("heap"), "free"), depth),
             conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pv"), depth)),
         )
-
-    def zero_fill(self, e, dst, n, depth):
-        """Zeroes `n` bytes at `dst`; a statement (the wasm intrinsic is instantiated in the body)."""
-        if self.kind == WASM:
-            return e.call(e.call(up(e, e.fld(e.v("lib"), "memory_fill_fn"), depth), e.rec()), e.tup(dst, e.n(0), n))
-        return e.call(up(e, e.fld(e.v("heap"), "memset"), depth), e.tup(dst, e.n(0), self.size(e, n, depth)))
 
     def byte_ptr(self, e, base, offset, ptr_type):
         """`base` plus `offset` bytes, as `ptr_type` (the int and byte-pointer types are host locals)."""
@@ -197,25 +139,6 @@ class _Target:
             e.lower(e.v("ptr_cast")),
             e.mb.operator_add(conv(e, e.lower(e.v("ptr_cast")), base, e.lower(e.v("pu8"))), e.n(offset)),
             ptr_type,
-        )
-
-    def elem_ptr(self, e, base, idx, size_expr, ptr_type):
-        """The address of element `idx` of the array at `base` (as `ptr_type`); `size_expr` is the element size."""
-        if self.kind == WASM:
-            addr = e.mb.operator_add(
-                conv(e, e.lower(e.v("ptr_to_int")), base, e.lower(e.v("i32"))),
-                e.mb.operator_mul(idx, size_expr),
-            )
-            return conv(e, e.lower(e.v("int_to_ptr")), addr, ptr_type)
-        return e.mb.operator_add(conv(e, e.lower(e.v("ptr_cast")), base, ptr_type), idx)
-
-    def loop(self, e, depth):
-        """An infinite loop value, made in the body from the lowered intrinsic type."""
-        if self.kind == WASM:
-            return e.call(up(e, e.fld(e.v("lib"), "loop_fn"), depth), e.rec())
-        return e.call(
-            up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-            e.rec(p("ref", e.s("loop")), p("ty", up(e, e.fld(e.v("lib"), "loop"), depth))),
         )
 
 
@@ -340,7 +263,7 @@ def _alloc_arrays(e, tg, lay, with_values, h, cap):
             tg.malloc(e, e.mb.operator_mul(cap, up(e, e.v("key_size"), BODY_HOST)), d),
         ),
         e.mb.set(_ptr_cell(e, h, lay.states), tg.malloc(e, cap, d)),
-        tg.zero_fill(e, _ptr_cell(e, h, lay.states), cap, d),
+        tg.mem_fill(e, _ptr_cell(e, h, lay.states), cap, d),
         e.mb.set(_i32_cell(e, h, lay.cap), cap),
         e.mb.set(_i32_cell(e, h, lay.len), e.n(0)),
         e.mb.set(_i32_cell(e, h, lay.tombs), e.n(0)),
@@ -420,13 +343,24 @@ def _rehash_body(e, tg, lay, with_values):
     )
 
 
+def _i1(e, n, depth=BODY_HOST):
+    """The boolean constant `n` (0 or 1) in a dependency body."""
+    return e.mb.as_(e.n(n), up(e, e.v("i1"), depth))
+
+
+def _found(e, fx, depth=BODY_HOST):
+    """Whether the index option `fx` (`find`'s result) is some."""
+    return e.match_of(fx, "_", None, e.p("some", _i1(e, 1, depth)), e.p("none", _i1(e, 0, depth)))
+
+
 def _find_body(e, tg, lay):
-    """find(t, key): the index of `key`, or -1."""
+    """find(t, key) -> option(i32): the index of `key` when present."""
     h = e.v("t")
+    none = e.mb.return_to("f", _dep_call(e, "idx_none", BODY_HOST))
     return e.mb.labeled(
         "f",
         e.seq(
-            e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), e.mb.return_to("f", _i32(e, -1))),
+            e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), none),
             _probe(
                 e,
                 tg,
@@ -434,10 +368,10 @@ def _find_body(e, tg, lay):
                 h,
                 e.v("key"),
                 BODY_MOD,
-                lambda idx: e.mb.return_to("f", idx),
-                lambda idx: e.mb.return_to("f", _i32(e, -1)),
+                lambda idx: e.mb.return_to("f", _dep_call(e, "idx_some", BODY_HOST, idx)),
+                lambda idx: none,
             ),
-            e.mb.return_to("f", _i32(e, -1)),
+            none,
         ),
     )
 
@@ -447,7 +381,7 @@ def _insert_fn_body(e, tg, lay):
     h = e.v("t")
 
     def rehash():
-        return e.call(fn_of(e, up(e, e.v("rehash"), BODY_HOST)), h)
+        return e.call(up(e, e.v("rehash"), BODY_HOST), h)
 
     return e.mb.labeled(
         "i",
@@ -471,7 +405,7 @@ def _insert_fn_body(e, tg, lay):
 
 
 def _remove_body(e, tg, lay, with_values):
-    """remove(t, key): removes `key` (destroying its value when values have a destructor); yields 1 when it was
+    """remove(t, key) -> i1: removes `key` (destroying its value when values have a destructor); whether it was
     present."""
     h = e.v("t")
 
@@ -479,7 +413,7 @@ def _remove_body(e, tg, lay, with_values):
         return e.mb.labeled(
             "r",
             e.seq(
-                e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), e.mb.return_to("r", _i32(e, 0))),
+                e.if_only(e.eq(_i32_cell(e, h, lay.cap), e.n(0)), e.mb.return_to("r", _i1(e, 0))),
                 _probe(
                     e,
                     tg,
@@ -492,11 +426,11 @@ def _remove_body(e, tg, lay, with_values):
                         e.mb.set(e.mb.field(_typed(e, _ptr_cell(e, h, lay.states), "pu8"), idx), e.n(REMOVED)),
                         e.mb.set(_i32_cell(e, h, lay.len), e.mb.operator_sub(_i32_cell(e, h, lay.len), e.n(1))),
                         e.mb.set(_i32_cell(e, h, lay.tombs), e.mb.operator_add(_i32_cell(e, h, lay.tombs), e.n(1))),
-                        e.mb.return_to("r", _i32(e, 1)),
+                        e.mb.return_to("r", _i1(e, 1)),
                     ),
-                    lambda idx: e.mb.return_to("r", _i32(e, 0)),
+                    lambda idx: e.mb.return_to("r", _i1(e, 0)),
                 ),
-                e.mb.return_to("r", _i32(e, 0)),
+                e.mb.return_to("r", _i1(e, 0)),
             ),
         )
 
@@ -537,7 +471,7 @@ def _clear_body(e, tg, lay, with_values):
             e.not_(e.eq(_i32_cell(e, h, lay.cap), e.n(0))),
             e.seq(
                 drop_all() if drops else e.seq(),
-                tg.zero_fill(e, _ptr_cell(e, h, lay.states), _i32_cell(e, h, lay.cap), BODY_MOD),
+                tg.mem_fill(e, _ptr_cell(e, h, lay.states), _i32_cell(e, h, lay.cap), BODY_MOD),
                 e.mb.set(_i32_cell(e, h, lay.len), e.n(0)),
                 e.mb.set(_i32_cell(e, h, lay.tombs), e.n(0)),
             ),
@@ -570,16 +504,12 @@ def _new_body(e, tg, lay):
 
 def _dep_call(e, name, dh, *args):
     """A call of the dependency `name` (a local `dh` stages up) in a dependency body."""
-    return e.call(fn_of(e, up(e, e.v(name), dh)), args[0] if len(args) == 1 else e.tup(*args))
+    return e.call(up(e, e.v(name), dh), args[0] if len(args) == 1 else e.tup(*args))
 
 
 def _has_body(e, tg, lay):
-    """has(t, key) -> i32: whether `key` is present."""
-    return e.seq(
-        e.ret(
-            e.mb.as_(e.not_(e.eq(_dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key")), e.n(-1))), e.lower(e.v("i32")))
-        )
-    )
+    """has(t, key) -> i1: whether `key` is present."""
+    return e.seq(e.ret(_found(e, _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key")))))
 
 
 def _put_body(e, tg, lay):
@@ -589,15 +519,21 @@ def _put_body(e, tg, lay):
 
     def body(drops):
         return e.seq(
-            e.let("idx", _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key"))),
-            e.if_else(
-                e.eq(e.v("idx"), e.n(-1)),
-                e.mb.set(e.v("idx"), _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key"))),
-                _drop_value_at(e, lay, e.v("t"), e.v("idx")) if drops else e.seq(),
+            e.let("fx", _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key"))),
+            e.let(
+                "idx",
+                e.match_of(
+                    e.v("fx"),
+                    "p",
+                    None,
+                    e.p("some", e.v("p")),
+                    e.p("none", _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key"))),
+                ),
             ),
+            e.if_only(_found(e, e.v("fx")), _drop_value_at(e, lay, e.v("t"), e.v("idx"))) if drops else e.seq(),
             e.mb.set(
                 e.mb.field(_typed(e, _ptr_cell(e, e.v("t"), lay.vals), "pvalue"), e.v("idx")),
-                e.call(e.fld(e.v("value"), "forget"), e.tup()) if drops else e.v("value"),
+                (e.call(e.fld(e.v("value"), "forget"), e.tup()) if drops else e.v("value")),
             ),
         )
 
@@ -621,44 +557,49 @@ def _drop_value_at(e, lay, h, idx):
 def _add_body(e, tg, lay):
     """add(t, key): inserts `key` when absent."""
     return e.if_only(
-        e.eq(_dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key")), e.n(-1)),
+        e.not_(_found(e, _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key")))),
         e.seq(e.let("__i", _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key")))),
     )
 
 
 def _remove_key_body(e, tg, lay):
-    """remove_key(t, key) -> i32: the method's function over `remove`."""
+    """remove_key(t, key) -> i1: the method's function over `remove`."""
     return e.seq(e.ret(_dep_call(e, "remove", BODY_HOST, e.v("t"), e.v("key"))))
 
 
 def _get_body(e, tg, lay, dm, dh):
     """get(t, key) -> option: `some` of the value's place (a borrow when values have a destructor), or `none`.
-    Staged `dm` below the module and `dh` below the setup's locals, where the option type and constructor exist."""
+    Staged `dm` below the module and `dh` below the setup's locals, where the option type and constructor exist.
+    """
+
+    def opt(tag, ptr):
+        return _dep_call(e, "opt_of", dh, e.mb.as_(e.n(tag), up(e, e.v("i32"), dh)), ptr)
+
     return e.seq(
-        e.let("idx", _dep_call(e, "find", dh, e.v("t"), e.v("key"))),
-        e.let("found", e.not_(e.eq(e.v("idx"), e.n(-1)))),
         e.ret(
-            _dep_call(
-                e,
-                "opt_of_t",
-                dh,
-                e.mb.as_(e.v("found"), up(e, e.v("i32"), dh)),
-                e.if_else(
-                    e.v("found"),
-                    conv(
-                        e,
-                        up(e, e.v("ptr_cast"), dh),
-                        tg.elem_ptr(
+            e.match_of(
+                _dep_call(e, "find", dh, e.v("t"), e.v("key")),
+                "p",
+                None,
+                e.p(
+                    "some",
+                    opt(
+                        1,
+                        conv(
                             e,
-                            _ptr_cell(e, e.v("t"), lay.vals),
-                            e.v("idx"),
-                            up(e, e.v("value_size"), dh),
-                            up(e, e.v("pvalue"), dh),
+                            up(e, e.v("ptr_cast"), dh),
+                            tg.elem_ptr(
+                                e,
+                                _ptr_cell(e, e.v("t"), lay.vals),
+                                e.v("p"),
+                                up(e, e.v("value_size"), dh),
+                                up(e, e.v("pvalue"), dh),
+                            ),
+                            up(e, e.v("pvref"), dh),
                         ),
-                        up(e, e.v("pvref"), dh),
                     ),
-                    conv(e, up(e, e.v("ptr_cast"), dh), tg.null(e, dm), up(e, e.v("pvref"), dh)),
                 ),
+                e.p("none", opt(0, conv(e, up(e, e.v("ptr_cast"), dh), tg.null(e, dm), up(e, e.v("pvref"), dh)))),
             )
         ),
     )
@@ -682,7 +623,7 @@ STAGED = {"remove", "clear", "m_put"}
 
 # The function types made in the const function's host body (over the key and value types); the others are module
 # values.
-HOST_FN_TYPES = ["find_t", "put_t", "add_t"]
+HOST_FN_TYPES = ["find_t", "index_t", "has_t", "put_t", "add_t"]
 
 
 def _deps(e, tg, lay, with_values, out):
@@ -691,13 +632,13 @@ def _deps(e, tg, lay, with_values, out):
     deps = [
         ("rehash", "rehash", "rehash_t", ("t",), _rehash_body(e, tg, lay, with_values)),
         ("find", "find", "find_t", ("t", "key"), _find_body(e, tg, lay)),
-        ("insert", "insert", "find_t", ("t", "key"), _insert_fn_body(e, tg, lay)),
-        ("remove", "remove", "find_t", ("t", "key"), _remove_body(e, tg, lay, with_values)),
+        ("insert", "insert", "index_t", ("t", "key"), _insert_fn_body(e, tg, lay)),
+        ("remove", "remove", "has_t", ("t", "key"), _remove_body(e, tg, lay, with_values)),
         ("clear", "clear", "rehash_t", ("t",), _clear_body(e, tg, lay, with_values)),
         ("free_table", "free", "free_t", ("t",), _free_body(e, tg, lay, with_values)),
         ("new", "new", "new_t", (), _new_body(e, tg, lay)),
-        ("m_has", "has", "find_t", ("t", "key"), _has_body(e, tg, lay)),
-        ("m_remove", "remove_key", "find_t", ("t", "key"), _remove_key_body(e, tg, lay)),
+        ("m_has", "has", "has_t", ("t", "key"), _has_body(e, tg, lay)),
+        ("m_remove", "remove_key", "has_t", ("t", "key"), _remove_key_body(e, tg, lay)),
     ]
     if with_values:
         deps.append(("m_put", "put", "put_t", ("t", "key", "value"), _put_body(e, tg, lay)))
@@ -710,7 +651,7 @@ def _deps(e, tg, lay, with_values, out):
                 fn,
                 _func_dep(
                     e,
-                    e.lower(e.fld(e.v("lib"), "func_dep")),
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_" + suffix)),
                     params,
                     ty_,
@@ -733,74 +674,71 @@ def _fields(with_values):
     )
 
 
-def _setup(e, tg, lay, with_values):
-    """Staged in the caller's context: the table types over the lowered dependencies, and for maps the `get`
-    dependency over the option type of the value places."""
-    out = []
-    for name in (
-        ["floor", "key", "pkey", "pvalue", "value_size", "name", "free_table", "new"]
-        + (["pvref"] if with_values else [])
-        + DEPS
-        + [d for d in _method_deps(with_values) if d != "m_get"]
-    ):
-        out.append(e.let(name, e.lower(e.v(name))))
-    for tname in ["pv", "pi32", "ppv", "pu8", "i32", "ptr_cast", "ptr_to_int", "int_to_ptr"]:
-        out.append(e.let(tname, up(e, e.v(tname), SETUP_MOD)))
+def _setup(e, tg, lay, with_values, out):
+    """In the const function's host body: the table types over the dependencies, for maps the `get` dependency over
+    the option type of the value places (option.type run in the caller's context); the result constant.
+    """
+    label = "map.type" if with_values else "set.type"
     # The places' type: read-only, so a user cannot desynchronize the length and capacity.
-    out.append(e.let("ro_i32", e.call(up(e, e.fld(e.v("readonly"), "type"), SETUP_MOD), e.v("i32"))))
+    out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32")
     if with_values:
-        out.append(e.let("opt", e.call(up(e, e.fld(e.v("option"), "type"), SETUP_MOD), e.v("pvref"))))
-        out.append(e.let("opt_t", e.fld(e.v("opt"), "type")))
-        out.append(e.let("opt_of_t", e.fld(e.v("opt"), "of_t")))
+        out += tm.macro_types(e, label, e.fld(e.v("option"), "type"), e.lower(e.v("pvref")), "opt", ["type"], ["of"])
+        out.append(e.let("opt_t", e.v("opt_type")))
         out.append(
             e.let(
                 "m_get",
                 _func_dep(
                     e,
-                    up(e, e.fld(e.v("lib"), "func_dep"), SETUP_MOD),
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_get")),
                     ("t", "key"),
-                    e.call(
-                        up(e, e.fld(e.v("lib"), "fn"), SETUP_MOD),
-                        e.rec(p("params", e.list_new(e.mb.eval_type(), e.v("pv"), e.v("key"))), p("ret", e.v("opt_t"))),
-                    ),
-                    _get_body(e, tg, lay, SETUP_MOD + 1, 1),
+                    fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("key")], e.v("opt_t")),
+                    _get_body(e, tg, lay, BODY_MOD, BODY_HOST),
                 ),
             )
         )
     fields = [p(k, e.v(k)) for k in _fields(with_values)]
-    out.append(
-        e.let("raw", e.mb.as_(e.call(up(e, e.fld(e.v("ht"), "new"), SETUP_MOD), e.rec(*fields)), e.mb.eval_type()))
-    )
+    out.append(e.let("raw", e.mb.as_(e.call(e.lower(e.fld(e.v("ht"), "new")), e.rec(*fields)), e.mb.eval_type())))
     out.append(
         e.let(
             "owned_r",
             e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "owning"),
-                e.rec(p("under", e.v("raw")), p("destroy", fn_of(e, e.v("free_table"))), p("new", e.v("new"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.rec(
+                    p("under", e.v("raw")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("free_table")), e.v("self")))),
+                    p("new", e.v("new")),
+                ),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.fld(e.v("owned_r"), "ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("raw", e.v("raw")),
-                p("new", e.fld(e.v("owned_r"), "new")),
-            )
+        tm.const_result(
+            e,
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("raw")),
+            ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
-    return e.mb.seq(out)
 
 
 def _ht(e, x, tg, lay, with_values):
     """The unowned table handle type: a pointer carrying the key (and value) types, its places and its method
     dependencies."""
+    # The dependencies (`DEPS`, the method dependencies `m_*`) are lowering wrappers.
     fields = [
-        p(k, int_t(e) if k == "value_size" else e.fld(e.v("destructor"), "floor_t") if k == "floor" else ty(e))
+        p(
+            k,
+            (
+                int_t(e)
+                if k == "value_size"
+                else (
+                    e.fld(e.v("destructor"), "floor_t")
+                    if k == "floor"
+                    else e.mb.eval_value() if k in DEPS or k.startswith("m_") else ty(e)
+                )
+            ),
+        )
         for k in _fields(with_values)
     ]
     methods = _methods(with_values)
@@ -828,10 +766,10 @@ def _ht(e, x, tg, lay, with_values):
     levels_impl(e, x, "ht")
 
     def dep(kind):
-        return fn_of(e, e.lower(e.v("clear" if kind == "clear" else "m_" + kind)))
+        return e.lower(e.v("clear" if kind == "clear" else "m_" + kind))
 
     def part(i):
-        return graft(e, e.call_m(e.v("parts"), "get", e.s(str(i))))
+        return graft(e, e.call_m(e.v("parts"), "get", e.int_of(i)))
 
     def method_body(kind):
         if kind == "clear":
@@ -840,34 +778,12 @@ def _ht(e, x, tg, lay, with_values):
             return e.call(dep(kind), e.tup(self_v(e), part(0), part(1)))
         return e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument"))))
 
-    kind_prelude = {"put": _tuple_arg(e, label + ".put", a(e, "argument"), 2)} if with_values else {}
+    kind_prelude = (
+        {"put": tuple_elements(e, label + ".put: argument must be a tuple of 2", a(e, "argument"), "parts", 2)}
+        if with_values
+        else {}
+    )
     handle_methods(e, x, meth, "ht_m", fields, methods, method_body, kind_prelude=kind_prelude)
-
-
-def _tuple_arg(e, label, cv, count):
-    """Splits the tuple code-value `cv` into `parts` ("0", "1", ...), requiring exactly `count` elements."""
-    msg = label + ": argument must be a tuple of " + str(count)
-    return [
-        e.let("tk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "tuple"))),
-        e.if_only(e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, err_cve(e, loc(e), msg))),
-        e.let("parts", e.map_new(str_(e), e.mb.types_cve())),
-        e.let("pn", e.rec(p("i", e.int_of(0)))),
-        e.foreach(
-            bim(
-                e,
-                asp_iface(e, "tuple"),
-                "take_elements",
-                e.fld(e.v("tk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
-            ),
-            "er",
-            e.seq(
-                e.call_m(e.v("parts"), "put", e.tup(to_str(e, e.fld(e.v("pn"), "i")), unwrap_cve_m(e, e.v("er")))),
-                e.incr(e.fld(e.v("pn"), "i")),
-            ),
-        ),
-        e.if_only(e.not_(e.eq(e.fld(e.v("pn"), "i"), e.int_of(count))), ret_m(e, err_cve(e, loc(e), msg))),
-    ]
 
 
 def module(e, kind, with_values):
@@ -883,15 +799,20 @@ def module(e, kind, with_values):
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
     x.append(e.let("i64", e.fld(e.v("lib"), "i64")))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
+    if kind != WASM:
+        # The null pointer declaration (lowered into dependency bodies).
+        x.append(
+            e.let("null_pv", e.call(e.fld(e.v("lib"), "ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v("pv")))))
+        )
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.fld(e.v("lib"), "u8"))))
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
-    tg.module_lets(e, x)
     for name, params, ret in [
         ("rehash_t", ["pv"], "void"),
         ("free_t", ["pv"], "void"),
@@ -901,8 +822,7 @@ def module(e, kind, with_values):
             e.let(
                 name,
                 e.call(
-                    e.fld(e.v("lib"), "fn"),
-                    e.rec(p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])), p("ret", e.v(ret))),
+                    e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*[e.v(pn) for pn in params])), p("ret", e.v(ret)))
                 ),
             )
         )
@@ -913,9 +833,9 @@ def module(e, kind, with_values):
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), full + ": argument has no value"))),
     ]
     if with_values:
-        parts.extend(_tuple_arg(e, full, e.v("argv"), 2))
-        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.s("0")), "key"))
-        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.s("1")), "value"))
+        parts.extend(tuple_elements(e, full + ": argument must be a tuple of 2", e.v("argv"), "parts", 2))
+        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(0)), "key"))
+        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(1)), "value"))
         parts.append(refuse_borrow_part(e, full, e.s("the value type"), e.v("value"), fail_ret(e)))
         parts.append(
             e.let("floor", floor_join(e, floor_join(e, floor_none(e), e.v("key"), cve_t(e)), e.v("value"), cve_t(e)))
@@ -997,39 +917,43 @@ def module(e, kind, with_values):
         name_parts += [e.s("_"), ident_of(e, ty_desc(e, e.v("value")))]
     parts.append(e.let("name", e.cat(*name_parts)))
     # Host copies of the module types: the dependency bodies find every type one lower up.
-    for tname in ["i32", "pv", "pi32", "ppv", "pu8", "void", "ptr_cast", "ptr_to_int", "int_to_ptr"]:
+    for tname in ["i32", "i1", "pv", "pi32", "ppv", "pu8", "void", "ptr_cast", "ptr_to_int", "int_to_ptr"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
-    parts.append(e.let("pkey", e.call(e.lower(e.fld(e.v("lib"), "ptr")), e.v("key"))))
+    parts.append(e.let("pkey", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("key"))))
     if with_values:
-        parts.append(e.let("pvalue", e.call(e.lower(e.fld(e.v("lib"), "ptr")), e.v("value_raw"))))
-        parts.append(e.let("pvref", e.call(e.lower(e.fld(e.v("lib"), "ptr")), e.v("value_ref"))))
+        parts.append(e.let("pvalue", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("value_raw"))))
+        parts.append(e.let("pvref", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("value_ref"))))
     else:
         parts.append(e.let("pvalue", e.v("pv")))
 
     def fn_t(params, ret):
         return e.call(
-            e.lower(e.fld(e.v("lib"), "fn")), e.rec(p("params", e.list_new(e.mb.eval_type(), *params)), p("ret", ret))
+            e.lower(e.fld(e.v("lib"), "h_fn")), e.rec(p("params", e.list_new(e.mb.eval_type(), *params)), p("ret", ret))
         )
 
-    parts.append(e.let("find_t", fn_t([e.v("pv"), e.v("key")], e.v("i32"))))
+    # find's result: the index when the key is present
+    parts += tm.macro_types(
+        e, full, e.fld(e.v("option"), "type"), e.lower(e.v("i32")), "idx", ["type"], ["some", "none"]
+    )
+    parts.append(e.let("find_t", fn_t([e.v("pv"), e.v("key")], e.v("idx_type"))))
+    parts.append(e.let("index_t", fn_t([e.v("pv"), e.v("key")], e.v("i32"))))
+    parts.append(e.let("has_t", fn_t([e.v("pv"), e.v("key")], e.v("i1"))))
     if with_values:
         parts.append(e.let("put_t", fn_t([e.v("pv"), e.v("key"), e.v("value")], e.v("void"))))
     else:
         parts.append(e.let("add_t", fn_t([e.v("pv"), e.v("key")], e.v("void"))))
     _deps(e, tg, lay, with_values, parts)
-    parts.append(
-        e.ret(
-            e.eresult_ok(
-                e.mb.types_cve(),
-                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e, tg, lay, with_values)))),
-            )
-        )
+    _setup(e, tg, lay, with_values, parts)
+    const_fn(
+        e,
+        x,
+        "ht_b",
+        full,
+        body(e, *parts),
+        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        arg=("tuple", "type", ty(e)) if with_values else "type",
     )
-    const_fn(e, x, "ht_b", full, body(e, *parts))
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("type", e.fld(e.v("ht_b"), "func")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("type", e.fld(e.v("k"), "type")))))
-    return top
+    return x

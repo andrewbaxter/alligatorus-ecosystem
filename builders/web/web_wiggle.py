@@ -1,7 +1,7 @@
 """web-wiggle.atz: wasm + WebGL2 demo drawing a wiggling square via glsl shaders and a uniform block."""
 
 from .. import target_mb as tm
-from ..target_mb import fn_of, int_as
+from ..target_mb import int_as
 from ..collections import closure_wasm
 from ..wasm.wat import bind_types
 
@@ -14,11 +14,11 @@ def _g(e, name):
 
 
 def _fn(e, name, arg):
-    return e.call(fn_of(e, e.lower(e.fld(e.v("glsl"), "builtins", name))), arg)
+    return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), arg)
 
 
 def _fn_tup(e, name, *args):
-    return e.call(fn_of(e, e.lower(e.fld(e.v("glsl"), "builtins", name))), e.tup(*args))
+    return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), e.tup(*args))
 
 
 def block_fields(e):
@@ -39,7 +39,6 @@ def shader_setup(e):
             ),
         )
     )
-    setup.append(e.ret(e.rec(e.p("vs", e.v("vs")), e.p("fs", e.v("fs")), e.p("main_t", e.v("main_t")))))
     return setup
 
 
@@ -197,13 +196,7 @@ def module(e):
     setup.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8"))))
     setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     setup.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_void"))),
-            ),
-        )
+        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
     )
     setup.append(
         e.let(
@@ -214,25 +207,12 @@ def module(e):
             ),
         )
     )
-    setup_out = []
-    for n in ["m", "start_fn_t", "frame_cb_t", "t_i32", "t_u32", "t_f32", "t_f64", "t_pu8", "ptr_cast"]:
-        setup_out.append(e.p(n, e.v(n)))
-    setup.append(e.ret(e.rec(*setup_out)))
-    shader_setup_ = shader_setup(e)
 
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    top = setup
     top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     top.append(e.let("web", e.import_local("web", "web-wasm.atz")))
-    top.append(e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")))
     top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
-    for n in ["m", "start_fn_t", "frame_cb_t", "t_i32", "t_u32", "t_f32", "t_f64", "t_pu8", "ptr_cast"]:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
-    top.append(e.let("g", e.lower(e.mb.seq(shader_setup_))))
-    for n in ["vs", "fs", "main_t"]:
-        top.append(e.let(n, e.fld(e.v("g"), n)))
+    top.extend(shader_setup(e))
     top.append(
         e.let(
             "u",
@@ -335,7 +315,7 @@ def module(e):
             name,
             None,
             e.p("some", e.seq(*rest)),
-            e.p("none", e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())),
+            e.p("none", e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())),
         )
 
     start_body = e.stage(
@@ -405,7 +385,7 @@ def module(e):
                                 "fcb",
                                 e.call(
                                     e.lower(e.fld(e.v("closure"), "callback_of")),
-                                    e.call(fn_of(e, e.lower(e.v("frame_make"))), e.rec()),
+                                    e.call(e.lower(e.v("frame_make")), e.rec()),
                                 ),
                             ),
                             e.let("cb", _call(e, "h_frame_cb", e.v("fcb"))),

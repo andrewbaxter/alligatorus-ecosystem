@@ -1,0 +1,4 @@
+{
+  "module": "../../code/javascript/js-fail-throw.atz",
+  "mode": "build_fail"
+}

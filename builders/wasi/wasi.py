@@ -101,7 +101,7 @@ def _wasm_type(e, name):
 
 
 def _ptr_of(e, pointee):
-    return e.call(_wasm_field(e, "ptr"), pointee)
+    return e.call(_wasm_field(e, "h_ptr"), pointee)
 
 
 def _value_type(e, node):
@@ -163,7 +163,8 @@ def _entry(e, key, value):
 
 def _exports_const_fn(e, x):
     """`wasi.exports fns`: the module's export record, `module` and `<name>_t` for each function in the parsed map
-    `fns` (a constant `map(str, type)`), built as a record expression and evaluated in the caller's context."""
+    `fns` (a constant `map(str, type)`), built as a record expression and evaluated in the caller's context.
+    """
     parts = [
         e.let("argv", a(e, "argument")),
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "wasi.exports: argument has no value"))),
@@ -621,7 +622,7 @@ def module(e):
                                 e.tup(
                                     e.v("name"),
                                     e.call(
-                                        _wasm_field(e, "fn"),
+                                        _wasm_field(e, "h_fn"),
                                         e.rec(
                                             p("params", e.v("params")),
                                             p(
@@ -656,6 +657,8 @@ def module(e):
         )
     )
 
+    # The witx parser runs at the stage above: `exports` is a const function and takes the parsed function types as
+    # constants, so the parse (the next level) and the parsed types (this one) are constants to it.
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
     y.append(e.let("typenames", e.call(e.fld(e.v("k"), "parse"), _spec_text(e, "typenames.witx"))))

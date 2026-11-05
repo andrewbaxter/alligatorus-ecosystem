@@ -16,10 +16,16 @@ exhaustiveness.
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
+    TargetKind,
+    lower_wrap,
+    retag_values,
     a,
     acc,
     and_b,
     asp_id,
+    bind_empty,
+    def_empty_binding,
+    op_id,
     asp_iface,
     bim,
     body,
@@ -46,14 +52,9 @@ from ..target_mb import (
     count_let,
     unwrap_m,
     ty_desc,
-    rt_use_impl,
-    rt_lift_impl,
-    rt_dispatch,
-    rt_bind_impl,
-    fn_of,
     code_seq,
-    cast_from_empty,
-    can_cast_from_unit,
+    cast_from_panic,
+    no_cast_from,
     cast_value,
     is_const,
     or_b,
@@ -87,37 +88,13 @@ FILES = {WASM: "enum-wasm.atz", LLVM: "enum-llvm.atz"}
 FIELDS = [("id", unique_t), ("names", lambda e: e.list_type(str_(e))), ("i32", ty), ("unit", ty)]
 
 
-class _Target:
-    """What differs between the wasm and llvm modules: the import."""
-
-    def __init__(self, kind):
-        self.kind = kind
-
-    def imports(self, e, out):
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-
-
 def _staged(e, expr):
     return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
 
 
-def _retag(e, cv, typ):
-    """The runtime value of `cv` (a variable reference: it is spliced twice) viewed as `typ` (values.atz), with the
-    code of `cv`."""
-    retag = e.lower(e.fld(e.v("values"), "retag"))
-    return cv_of(
-        e,
-        cve_code(e, cv),
-        bim(e, retag, "retag", e.call(e.mb.must_reinterpret(), e.tup(cve_value(e, cv), retag)), typ),
-    )
-
-
 def _as_i32(e, cv):
     """The enumeration value `cv` viewed as its i32."""
-    return _retag(e, cv, in_(e, "i32"))
+    return retag_values(e, cv, in_(e, "i32"))
 
 
 def _index_const(e, index_expr):
@@ -126,16 +103,13 @@ def _index_const(e, index_expr):
 
 
 def _unit_value(e):
-    return cv_of(
-        e,
-        code_none(e, loc(e)),
-        e.call(e.eval_builtin("value_object_const"), e.rec(p("type", in_(e, "unit")), p("data", e.tup()))),
-    )
+    return cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "unit")))
 
 
 def _ctor(e, x):
     """`ec{index, et}`: a variant's constructor, the callable whose call `red(())` yields the variant's constant."""
     fields = [p("index", e.mb.types_int()), p("et", ty(e))]
+    def_empty_binding(e, x, "eebinding", "enumeration constant binding")
     def_iface(e, x, "ec_m", *fields)
     def_obj(e, x, "ec", "enumeration constant", e.rec(*fields))
     x.append(e.impl_interface(e.v("ec"), t(e, "ec_m"), p("index", in_(e, "index")), p("et", in_(e, "et"))))
@@ -144,9 +118,9 @@ def _ctor(e, x):
         x,
         "ec",
         e.cat(ty_desc(e, in_(e, "et")), e.s(".constant")),
-        rt_dispatch(e, e.mb.types_string(), e.aspect_dispatch(asp_id(e, "function"))),
-        can_cast_from_unit(e),
-        cast_from_empty(e),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        no_cast_from(e),
+        cast_from_panic(e),
         no_cast_to(e),
         cast_to_panic(e),
         body(
@@ -164,9 +138,7 @@ def _ctor(e, x):
             ),
         ),
     )
-    rt_lift_impl(e, x, "ec")
-    rt_bind_impl(e, x, "ec", e.mb.types_string())
-    rt_use_impl(e, x, "ec")
+    x.append(e.impl_interface(e.v("ec"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "eebinding"))))
     x.append(
         e.impl_interface(
             e.v("ec"),
@@ -204,6 +176,17 @@ def _host_int(e, n):
     return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(n))))
 
 
+def _delegated(e, key):
+    """Whether the aspect `key` is one an enumeration takes from its i32."""
+    ids = [e.lower(e.fld(e.v("lib"), "type_id")), e.lower(e.fld(e.v("lib"), "int_id"))]
+    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
+    ids += [asp_id(e, n) for n in ["initial_bind", "bind"]] + [op_id(e, "eq"), op_id(e, "ne")]
+    test = e.eq(key, ids[0])
+    for i in ids[1:]:
+        test = or_b(e, test, e.eq(key, i))
+    return test
+
+
 def _objs(e, x):
     _ctor(e, x)
     fields = [p(f, ft(e)) for f, ft in FIELDS]
@@ -221,9 +204,16 @@ def _objs(e, x):
             [
                 (e.eq(a(e, "key"), asp_id(e, "union")), e.opt_some(e.mb.types_aspect(), outer(e))),
                 (e.eq(a(e, "key"), asp_id(e, "field")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (e.eq(a(e, "key"), asp_id(e, "set")), e.opt_some(e.mb.types_aspect(), outer(e))),
                 (e.eq(a(e, "key"), lv(e, "et_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
             ],
-            type_aspect(e, xx(e), in_(e, "i32"), a(e, "key")),
+            # the integer's aspects an enumeration keeps: its target type, storage, identity, size and alignment,
+            # hashing and equality; never its arithmetic, ordering or bit operations
+            e.if_else(
+                _delegated(e, a(e, "key")),
+                type_aspect(e, xx(e), in_(e, "i32"), a(e, "key")),
+                e.opt_none(e.mb.types_aspect()),
+            ),
         ),
         body(
             e,
@@ -255,10 +245,11 @@ def _objs(e, x):
                 ret_m(e, err_cve(e, loc(e), "enum: the index is out of the enumeration's range")),
             ),
             e.let("iv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "cv")))),
-            e.ret(ok_cve(e, _retag(e, e.v("iv"), outer(e)))),
+            e.ret(ok_cve(e, retag_values(e, e.v("iv"), outer(e)))),
         ),
-        no_cast_to(e),
-        cast_to_panic(e),
+        # an enumeration value converts to its i32 (its index), and to nothing else
+        is_equal(e, xx(e), in_(e, "i32"), a(e, "dest_type")),
+        body(e, e.ret(ok_cve(e, _as_i32(e, a(e, "cv"))))),
         body(
             e,
             e.ret(
@@ -269,6 +260,35 @@ def _objs(e, x):
                 )
             ),
         ),
+    )
+    # Assignment: the value converted to the enumeration (a variant, or a constant index; never a runtime integer),
+    # then the i32's store of it. A delegated `set` would let the i32's conversion take any integer.
+    x.append(
+        e.impl_interface(
+            e.v("et"),
+            e.mb.eval_aspect_set(),
+            p(
+                "set",
+                body(
+                    e,
+                    e.let("ev", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")))),
+                    e.ret(
+                        bim(
+                            e,
+                            e.mb.eval_aspect_set(),
+                            "set",
+                            lookup_v(e, xx(e), in_(e, "i32"), e.mb.eval_aspect_set()),
+                            e.rec(
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("target", a(e, "target")),
+                                p("value", _as_i32(e, e.v("ev"))),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
     )
     # `match`: variant `i` holds when the index is `i`; every payload is the unit.
     x.append(
@@ -348,7 +368,7 @@ def _objs(e, x):
                         e.seq(
                             e.if_only(
                                 e.eq(e.v("n"), e.v("key")),
-                                ret_m(e, ok_cve(e, _retag(e, _index_const(e, e.fld(e.v("i"), "v")), outer(e)))),
+                                ret_m(e, ok_cve(e, retag_values(e, _index_const(e, e.fld(e.v("i"), "v")), outer(e)))),
                             ),
                             e.incr(e.fld(e.v("i"), "v")),
                         ),
@@ -387,11 +407,14 @@ def _result(e):
             e.seq(
                 e.let(
                     "ci",
-                    mk(e, "ec", p("index", e.fld(e.v("i"), "v")), p("et", e.mb.as_(e.v("et_i"), e.mb.eval_type()))),
+                    lower_wrap(
+                        e,
+                        mk(e, "ec", p("index", e.fld(e.v("i"), "v")), p("et", e.mb.as_(e.v("et_i"), e.mb.eval_type()))),
+                    ),
                 ),
                 e.push(
                     e.v("entries"),
-                    _entry(e, e.stage(e.lower(e.v("n"))), e.stage(fn_of(e, e.lower(e.v("ci"))))),
+                    _entry(e, e.stage(e.lower(e.v("n"))), e.stage(e.lower(e.v("ci")))),
                 ),
                 e.incr(e.fld(e.v("i"), "v")),
             ),
@@ -413,7 +436,7 @@ def _result(e):
 
 
 def module(e, kind):
-    tg = _Target(kind)
+    tg = TargetKind(kind)
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -475,7 +498,4 @@ def module(e, kind):
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("type", e.fld(e.v("enum_b"), "func")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("type", e.fld(e.v("k"), "type")))))
-    return top
+    return x

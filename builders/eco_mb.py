@@ -11,7 +11,8 @@ def p(key, value):
 
 class EcoMb:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
-    `import_local` uses to place other modules; None for a builder outside the registry."""
+    `import_local` uses to place other modules; None for a builder outside the registry.
+    """
 
     def __init__(self, project=None):
         self.project = project
@@ -178,7 +179,8 @@ class EcoMb:
 
     def import_local(self, key, path):
         """Imports a local file: a registered module by its bare file name (its project's directory comes from the
-        registry, relative to this builder's project), or any other file by a path relative to this module's."""
+        registry, relative to this builder's project), or any other file by a path relative to this module's.
+        """
         return self.mb.field(self.mb.import_record([(self.mb.str(key), self.source_local(path))]), self.mb.str(key))
 
     def source_local(self, path):

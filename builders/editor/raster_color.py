@@ -1,35 +1,37 @@
 """raster-color.atz: how ink mixes, in two swappable models behind one interface (wat target; dependencies, typed with
 the ecosystem's libraries).
 
-Wet ink, on the paper or in a bristle, is an `ink_t`, a tuple of four f64 values whose meaning is the model's: RGB
+Wet ink, on the paper or in a bristle, is an `ink_t`, a record of three channels `c0, c1, c2` and an `amount`
+(f64) whose meaning is the model's: RGB
 premultiplied linear red, green, blue and coverage, mixing by painting over; Kubelka-Munk (three bands) the pigments'
 absorption (K, scattering taken as 1) of red, green and blue summed by concentration, and the amount, so mixed inks
 absorb what each absorbs (blue and yellow make green). Paper pixels are four f32 values of the same, in an `f32s`
 (editor-types.atz) at a pixel's index (its first value's).
 
 A model is a `color` interface value (iface-wasm.atz: `color_t` owned, `color_raw` borrowed): `rc_model(model)`
-makes one (owned) for the model index `model` (0 RGB, 1 Kubelka-Munk; the two implementations are stateless). Its
+makes one (owned) for the model `model` (a `cmodel`: `rgb` or `km`, Kubelka-Munk; both implementations are
+stateless). Its
 methods: `ink((lr, lg, lb))` is one unit of ink of a linear RGB color; `deposit((data, i, ink, amount))` puts
 `amount` (0..1) of the ink `ink` (an amount-weighted mixture: its fourth value is its amount) on the pixel at `i` of
 `data`; `take((data, i, frac, ink))` takes the fraction `frac` of the pixel's ink and is `ink` plus it; `rgb((data,
 i))` is the pixel over white paper as linear RGB (`rgb_t`, three f64). Model-free: `rc_mix(dst, src, frac)` is `dst`
 moved the fraction `frac` toward `src` (a reservoir refilled); `rc_srgb(c)` encodes a linear value for display
-(0..255, rounded); `rc_gradient(stops, n, t)` is the linear RGB color at `t` (0..1) of
-`n` evenly spaced sRGB stops (an `f64s` of three values each), interpolated in linear light.
+(a `u8`, rounded); `rc_gradient(stops, t)` is the linear RGB color at `t` (0..1) of the evenly spaced sRGB stops
+`stops` (`rgbs_t`: a vec of `rgb_t`, at least one), interpolated in linear light.
 """
 
 from ..collections import iface_wasm
 from ..eco_mb import p
-from ..memory import destructor
-from . import editor_types
+from . import component, editor_types
+from .component import trap
 from ..wasm import math_wasm
-from ..wasm.kit import Kit, library, stack
+from ..wasm.kit import Kit, library
 
 FILE = "raster-color.atz"
-RGB = 0
-KM = 1
 # The paper's reflectance (a little below white, so its absorption is finite).
 PAPER = 0.97
+# The sRGB encoder's table size (entries over 0..1).
+LUT_N = 4096
 # The interface's methods: (name, argument type binding, result type binding).
 METHODS = [
     ("ink", "rgb_t", "ink_t"),
@@ -38,25 +40,37 @@ METHODS = [
     ("rgb", "rgb_args_t", "rgb_t"),
 ]
 
-TYPE_EXPORTS = ["ink_t", "rgb_t", "color_t", "color_raw", "color_ref"]
+TYPE_EXPORTS = ["ink_t", "rgb_t", "color_t", "color_raw", "color_ref", "cmodel_t", "cmodel_rgb", "cmodel_km"] + [
+    "rgbs_" + f for f in component.VEC_PARTS
+]
 EXPORTS = ["rc_model", "rc_mix", "rc_srgb", "rc_gradient"]
 
 
 def module(e):
     k = Kit(e)
 
-    def level1(x):
+    def _types(x):
         x.append(e.let("types", e.import_local("types", editor_types.FILE)))
+        x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
+        # the color model: RGB (paint over) or Kubelka-Munk (pigment)
+        component.enum(e, x, "cmodel", ["rgb", "km"])
         for n in ["f64s_raw", "f64s_ref", "f32s_raw", "f32s_ref", "f32s_mut"]:
             x.append(e.let(n, e.fld(e.v("types"), n)))
         x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
-        x.append(e.let("ink_t", k.tuple_t(["t_f64"] * 4)))
-        x.append(e.let("rgb_t", k.tuple_t(["t_f64"] * 3)))
+        x.append(
+            e.let(
+                "ink_t",
+                e.call(
+                    e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v("t_f64")) for f in ["c0", "c1", "c2", "amount"]])
+                ),
+            )
+        )
+        x.append(e.let("rgb_t", e.fld(e.v("types"), "rgb_t")))
+        x.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
+        component.vec(e, x, "rgbs", "rgb_t")
         x.append(e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_i32", "ink_t", "t_f64"])))
         x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"])))
         x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_i32"])))
-        # a model is stateless: its handle's destroy is nothing
-        k.dep(x, "rc_model_destroy", ["m"], ["t_pv"], "t_void", e.seq())
         return [
             "f64s_raw",
             "f64s_ref",
@@ -64,25 +78,14 @@ def module(e):
             "t_pv",
             "ink_t",
             "rgb_t",
+            *["rgbs_" + f for f in component.VEC_PARTS],
             "deposit_args_t",
             "take_args_t",
             "rgb_args_t",
-            "rc_model_destroy",
         ]
 
-    def level2(x):
-        x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    def _model(x):
         x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
-        x.append(
-            e.let(
-                "model_r",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(p("under", e.v("t_pv")), p("destroy", e.v("rc_model_destroy"))),
-                ),
-            )
-        )
-        x.append(e.let("model_t", e.fld(e.v("model_r"), "type")))
         x.append(
             e.let(
                 "color_r",
@@ -104,9 +107,9 @@ def module(e):
         )
         for f in ["t", "own", "raw", "ref", "mut"]:
             x.append(e.let("color_" + f, e.fld(e.v("color_r"), "type" if f == "t" else f)))
-        return ["model_t", "color_t", "color_own", "color_raw", "color_ref"]
+        return ["color_t", "color_own", "color_raw", "color_ref"]
 
-    def level3(x):
+    def _methods(x):
         x.append(e.let("math", e.import_local("math", math_wasm.FILE)))
         v = e.v
         f = k.f64
@@ -114,8 +117,12 @@ def module(e):
         def M(fn, *args):
             return k.lib("math", fn, *args)
 
-        def ink(*vals):
-            return e.mb.as_(e.tup(*vals), k.lo("ink_t"))
+        def ink(c0, c1, c2, amount):
+            return e.mb.as_(e.rec(p("c0", c0), p("c1", c1), p("c2", c2), p("amount", amount)), k.lo("ink_t"))
+
+        def inkf(val, c):
+            """Channel `c` (0..2) of the ink `val`, or its amount (3)."""
+            return e.fld(val, "amount" if c == 3 else "c%d" % c)
 
         def rgb(*vals):
             return e.mb.as_(e.tup(*vals), k.lo("rgb_t"))
@@ -144,10 +151,10 @@ def module(e):
         )
         k.dep(
             x,
-            "rc_srgb",
+            "rc_srgb_exact",
             ["c"],
             ["t_f64"],
-            "t_f64",
+            "t_u8",
             e.seq(
                 e.let("cl", M("m_clamp", v("c"), f(0), f(1))),
                 e.let(
@@ -158,7 +165,53 @@ def module(e):
                         k.sub(k.mul(e.n(1.055), M("m_pow", v("cl"), k.f64(1 / 2.4))), e.n(0.055)),
                     ),
                 ),
-                e.ret(k.floor(k.add(k.mul(v("s"), e.n(255)), e.n(0.5)))),
+                e.ret(k.m(k.trunc(k.floor(k.add(k.mul(v("s"), e.n(255)), e.n(0.5)))), "wrap", k.lo("t_u8"))),
+            ),
+        )
+
+        # The encoder's table: LUT_N + 1 entries over 0..1, read with linear interpolation (within 1/512 of the
+        # exact curve); made on the first use (the byte after the entries marks it made).
+        k.block(x, "rc_lut", LUT_N + 2)
+
+        def lut_at(i):
+            return k.at(k.add(k.block_addr("rc_lut"), e.n(i) if isinstance(i, int) else i), 0, "t_pu8")
+
+        def lut_f64(i):
+            return k.m(e.mb.as_(lut_at(i), k.lo("t_u8")), "to_float", k.lo("t_f64"))
+
+        k.dep(
+            x,
+            "rc_lut_fill",
+            [],
+            [],
+            "t_void",
+            e.seq(
+                k.if_(k.ne(e.mb.as_(lut_at(LUT_N + 1), k.lo("t_u8")), e.mb.as_(e.n(0), k.lo("t_u8"))), k.ret()),
+                k.for_(
+                    "i",
+                    0,
+                    e.n(LUT_N + 1),
+                    "entries",
+                    k.set(lut_at(v("i")), k.dcall("rc_srgb_exact", k.div(k.to_f64(v("i")), e.n(LUT_N)))),
+                ),
+                k.set(lut_at(LUT_N + 1), e.mb.as_(e.n(1), k.lo("t_u8"))),
+            ),
+        )
+        k.dep(
+            x,
+            "rc_srgb",
+            ["c"],
+            ["t_f64"],
+            "t_u8",
+            e.seq(
+                k.dcall("rc_lut_fill"),
+                e.let("t", k.mul(M("m_clamp", v("c"), f(0), f(1)), e.n(LUT_N))),
+                e.let("i", k.trunc(k.floor(v("t")))),
+                k.if_(k.ge(v("i"), e.n(LUT_N)), k.ret(e.mb.as_(lut_at(LUT_N), k.lo("t_u8")))),
+                e.let("a", lut_f64(v("i"))),
+                e.let("b", lut_f64(k.add(v("i"), e.n(1)))),
+                e.let("s", k.add(v("a"), k.mul(k.sub(v("b"), v("a")), k.sub(v("t"), k.to_f64(v("i")))))),
+                e.ret(k.m(k.trunc(k.floor(k.add(v("s"), e.n(0.5)))), "wrap", k.lo("t_u8"))),
             ),
         )
 
@@ -186,11 +239,13 @@ def module(e):
             "deposit_args_t",
             "t_void",
             ["data", "i", "ink", "amount"],
-            e.let("have", fld(v("ink"), 3)),
+            e.let("have", inkf(v("ink"), 3)),
             k.if_(k.le(v("have"), e.n(1e-12)), k.ret()),
             e.let("a", M("m_clamp", v("amount"), f(0), f(1))),
             *[
-                set_px(c, k.add(k.mul(k.div(fld(v("ink"), c), v("have")), v("a")), k.mul(px(c), k.sub(e.n(1), v("a")))))
+                set_px(
+                    c, k.add(k.mul(k.div(inkf(v("ink"), c), v("have")), v("a")), k.mul(px(c), k.sub(e.n(1), v("a"))))
+                )
                 for c in range(3)
             ],
             set_px(3, k.add(v("a"), k.mul(px(3), k.sub(e.n(1), v("a"))))),
@@ -201,9 +256,9 @@ def module(e):
             "deposit_args_t",
             "t_void",
             ["data", "i", "ink", "amount"],
-            e.let("have", fld(v("ink"), 3)),
+            e.let("have", inkf(v("ink"), 3)),
             k.if_(k.le(v("have"), e.n(1e-12)), k.ret()),
-            *[set_px(c, k.add(px(c), k.mul(k.div(fld(v("ink"), c), v("have")), v("amount")))) for c in range(3)],
+            *[set_px(c, k.add(px(c), k.mul(k.div(inkf(v("ink"), c), v("have")), v("amount")))) for c in range(3)],
             set_px(3, k.add(px(3), v("amount"))),
         )
         # taking is the same in both models: a fraction of each value
@@ -214,7 +269,7 @@ def module(e):
             ["data", "i", "frac", "ink"],
             *[e.let("t%d" % c, k.mul(px(c), v("frac"))) for c in range(4)],
             *[set_px(c, k.sub(px(c), v("t%d" % c))) for c in range(4)],
-            e.ret(ink(*[k.add(fld(v("ink"), c), v("t%d" % c)) for c in range(4)])),
+            e.ret(ink(*[k.add(inkf(v("ink"), c), v("t%d" % c)) for c in range(4)])),
         )
         # premultiplied color over white
         method(
@@ -249,31 +304,34 @@ def module(e):
             ["dst", "src", "frac"],
             ["ink_t", "ink_t", "t_f64"],
             "ink_t",
-            e.ret(ink(*[M("m_lerp", fld(v("dst"), c), fld(v("src"), c), v("frac")) for c in range(4)])),
+            e.ret(ink(*[M("m_lerp", inkf(v("dst"), c), inkf(v("src"), c), v("frac")) for c in range(4)])),
         )
         k.dep(
             x,
             "rc_gradient",
-            ["stops", "n", "t"],
-            ["f64s_ref", "t_i32", "t_f64"],
+            ["stops", "t"],
+            ["rgbs_ref", "t_f64"],
             "rgb_t",
             e.seq(
+                e.let("n", e.mb.as_(e.fld(v("stops"), "len"), k.lo("t_i32"))),
+                k.if_(k.le(v("n"), e.n(0)), trap(e)),
                 k.if_(
-                    k.le(v("n"), e.n(1)),
-                    k.ret(rgb(*[k.dcall("rc_linear", k.m(v("stops"), "at", e.n(c))) for c in range(3)])),
+                    k.eq(v("n"), e.n(1)),
+                    e.let("only", k.m(v("stops"), "at", e.n(0))),
+                    k.ret(rgb(*[k.dcall("rc_linear", fld(v("only"), c)) for c in range(3)])),
                 ),
                 e.let("pos", k.mul(M("m_clamp", v("t"), f(0), f(1)), k.to_f64(k.sub(v("n"), e.n(1))))),
                 e.let("i0", k.trunc(k.fmin(k.floor(v("pos")), k.to_f64(k.sub(v("n"), e.n(2)))))),
                 e.let("fr", k.sub(v("pos"), k.to_f64(v("i0")))),
-                e.let("a", k.mul(v("i0"), e.n(3))),
-                e.let("b", k.add(v("a"), e.n(3))),
+                e.let("a", k.m(v("stops"), "at", v("i0"))),
+                e.let("b", k.m(v("stops"), "at", k.add(v("i0"), e.n(1)))),
                 e.ret(
                     rgb(
                         *[
                             M(
                                 "m_lerp",
-                                k.dcall("rc_linear", k.m(v("stops"), "at", k.add(v("a"), e.n(c)))),
-                                k.dcall("rc_linear", k.m(v("stops"), "at", k.add(v("b"), e.n(c)))),
+                                k.dcall("rc_linear", fld(v("a"), c)),
+                                k.dcall("rc_linear", fld(v("b"), c)),
                                 v("fr"),
                             )
                             for c in range(3)
@@ -296,8 +354,7 @@ def module(e):
             "rc_gradient",
         ]
 
-    def level4(x):
-        x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
+    def _impls(x):
         for pre in ["rgb", "km"]:
             x.append(
                 e.let(
@@ -307,7 +364,8 @@ def module(e):
                             e.fld(e.v("iface"), "impl"),
                             e.rec(
                                 p("iface", e.v("color_t")),
-                                p("self", e.v("model_t")),
+                                # a model is stateless: implemented over the null pointer, owning nothing
+                                p("self", e.v("t_pv")),
                                 p(
                                     "methods",
                                     e.rec(
@@ -328,17 +386,22 @@ def module(e):
             x,
             "rc_model",
             ["model"],
-            ["t_i32"],
+            ["cmodel_t"],
             "color_t",
             e.ret(
-                k.ifelse(
-                    k.eq(v("model"), e.n(RGB)),
-                    e.mb.as_(k.dcall("rgb_up", k.ptr_of(k.i32(0), "t_pv")), k.lo("color_own")),
-                    e.mb.as_(k.dcall("km_up", k.ptr_of(k.i32(0), "t_pv")), k.lo("color_own")),
+                e.match_of(
+                    v("model"),
+                    "_",
+                    None,
+                    p("rgb", k.dcall("rgb_up", k.ptr_of(k.i32(0), "t_pv"))),
+                    p("km", k.dcall("km_up", k.ptr_of(k.i32(0), "t_pv"))),
                 )
             ),
         )
         return ["rc_model"]
 
-    x, names = stack(e, k, [level1, level2, level3, level4])
+    x = []
+    k.bind(x)
+    for section in [_types, _model, _methods, _impls]:
+        section(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

@@ -1,7 +1,7 @@
 """webidl.atz: WebIDL spec parser, definition table, and the shared `sig` ABI over it.
 
 A signature names the interface of every handle it carries: `iparam.iface` for a handle-kinded parameter and
-`isig.ret_iface` for a handle-kinded return (the interface definition's name, or "" for any handle: unions, mixins,
+`isig.ret_iface` for a handle-kinded return (the interface definition's name, none for any handle: unions, mixins,
 callbacks and strings handed over as handles); `ancestor({table, iface, of})` is the spec's inheritance (`parent`
 chain, "" above all), which the wasm side turns into handle upcasts."""
 
@@ -35,14 +35,25 @@ from ..target_mb import (
     to_str,
 )
 
-# The member name a callback hook's import carries (`<callback name>.<callback>`): no spec member can be named so.
+# The member text a callback hook's import NAME carries (`<callback name>.<callback>`; the signature itself has no
+# member): no spec member can be named so, so the name parses back to the callback kind.
 CALLBACK_MEMBER = "<callback>"
+
+
+def _opt_str(e):
+    return e.call(e.mb.types_option(), str_(e))
+
+
+def _some_str(e, opt, what):
+    """The string of the option `opt`; none is a misuse of a `what` without one (the kinds without a member or an
+    interface return before any read)."""
+    return e.match_of(opt, "__s", None, e.p("some", e.v("__s")), e.p("none", e.mb.panic(e.s("webidl: " + what))))
+
 
 # Imports beside the spec's members, the `intrinsic` kind: name -> (parameter kinds, result kind). `string_len(h)`
 # is a string handle's UTF-8 length and `string_copy(h, ptr, len)` writes its UTF-8 bytes; `seq_len(h)` is a
 # sequence handle's length and `seq_get(h, i)` an owned handle of its element `i`; `sin`, `cos`, `atan2(y, x)`,
-# `exp`, `log` and `pow(x, y)` are ECMAScript's `Math` functions; `num_format(x)` is a string handle of the shortest
-# text that reads back as `x` (ECMAScript `String(x)`) and `num_parse(ptr, len)` reads a number from UTF-8 text
+# `exp`, `log` and `pow(x, y)` are ECMAScript's `Math` functions
 # (ECMAScript `Number(text)`); `handle_dup(h)` is a new owned handle of the object `h` names (a holder that must
 # outlive the handle it was given keeps one of its own); `handle_count()` is the number of live handles (a leak
 # check: it returns to what it was once everything made since is dropped).
@@ -59,9 +70,11 @@ INTRINSICS = {
     "exp": (["f64"], "f64"),
     "log": (["f64"], "f64"),
     "pow": (["f64", "f64"], "f64"),
-    "num_format": (["f64"], "handle"),
-    "num_parse": (["str"], "f64"),
 }
+
+# A callback hook's boundary parameters: the callable's `(call, object)` pair (closure-wasm.atz's `callback_of`),
+# two i32s (webidl-wasm.atz types them as the call's function reference and the object pointer).
+CALLBACK_BOUNDARY = ["i32", "i32"]
 
 SPEC_REPO = "https://github.com/w3c/webref"
 
@@ -175,17 +188,17 @@ def _intrinsic_sigs(e):
                         e.p("optional", e.b(False)),
                         e.p("nullable", e.b(False)),
                         e.p("kind", e.dstr(kind)),
-                        e.p("iface", e.dstr("")),
+                        e.p("iface", e.opt_none(str_(e))),
                     ),
                 )
             )
         out.append(
             e.if_only(
-                e.eq(a(e, "member"), e.s(name)),
+                e.eq(e.v("mname"), e.s(name)),
                 e.seq(*pushes, e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr(ret)), ret_m(e, _sig_of(e))),
             )
         )
-    out.append(_sig_err(e, e.cat(e.s("no intrinsic "), a(e, "member"))))
+    out.append(_sig_err(e, e.cat(e.s("no intrinsic "), e.v("mname"))))
     return out
 
 
@@ -398,12 +411,12 @@ def module(e):
         x,
         "iparam",
         "webidl abi parameter",
-        e.rec(e.p("optional", bool_t(e)), e.p("nullable", bool_t(e)), e.p("kind", str_(e)), e.p("iface", str_(e))),
+        e.rec(e.p("optional", bool_t(e)), e.p("nullable", bool_t(e)), e.p("kind", str_(e)), e.p("iface", _opt_str(e))),
     )
     accessor(e, x, "iparam", "optional", bool_t(e))
     accessor(e, x, "iparam", "nullable", bool_t(e))
     accessor(e, x, "iparam", "kind", str_(e))
-    accessor(e, x, "iparam", "iface", str_(e))
+    accessor(e, x, "iparam", "iface", _opt_str(e))
     def_obj(
         e,
         x,
@@ -413,22 +426,24 @@ def module(e):
             e.p("ok", bool_t(e)),
             e.p("err", str_(e)),
             e.p("iface", str_(e)),
-            e.p("member", str_(e)),
-            e.p("base", str_(e)),
+            e.p("member", _opt_str(e)),
+            e.p("base", _opt_str(e)),
             e.p("kind", str_(e)),
             e.p("self", bool_t(e)),
             e.p("args", e.list_type(t(e, "iparam"))),
             e.p("ret_out", bool_t(e)),
             e.p("ret_kind", str_(e)),
-            e.p("ret_iface", str_(e)),
+            e.p("ret_iface", _opt_str(e)),
             e.p("cb_args", e.list_type(t(e, "iparam"))),
             e.p("cb_ret", str_(e)),
         ),
     )
     for f in ["ok", "self", "ret_out"]:
         accessor(e, x, "isig", f, bool_t(e))
-    for f in ["err", "iface", "member", "base", "kind", "ret_kind", "ret_iface", "cb_ret"]:
+    for f in ["err", "iface", "kind", "ret_kind", "cb_ret"]:
         accessor(e, x, "isig", f, str_(e))
+    for f in ["member", "base", "ret_iface"]:
+        accessor(e, x, "isig", f, _opt_str(e))
     accessor(e, x, "isig", "args", e.list_type(t(e, "iparam")))
     accessor(e, x, "isig", "cb_args", e.list_type(t(e, "iparam")))
     for vo in ["tok", "lex", "cur", "itype", "iarg", "imember", "idef", "itable", "ifound", "iparam", "isig"]:
@@ -517,7 +532,7 @@ def module(e):
         e,
         x,
         "h_sig",
-        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("member", str_(e)), e.p("kind", str_(e))),
+        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("member", _opt_str(e)), e.p("kind", str_(e))),
         t(e, "isig"),
     )
     _fn_def(e, x, "h_sig_name", e.rec(e.p("table", t(e, "itable")), e.p("name", str_(e))), t(e, "isig"))
@@ -526,13 +541,13 @@ def module(e):
         x,
         "h_handle_iface",
         e.rec(e.p("table", t(e, "itable")), e.p("kind", str_(e)), e.p("name", str_(e))),
-        str_(e),
+        _opt_str(e),
     )
     _fn_def(
         e,
         x,
         "h_ancestor",
-        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("of", str_(e))),
+        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("of", _opt_str(e))),
         bool_t(e),
     )
     _fn_def(
@@ -547,7 +562,7 @@ def module(e):
         x,
         "h_abi_ret",
         e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))),
-        e.rec(e.p("out", bool_t(e)), e.p("kind", str_(e)), e.p("iface", str_(e))),
+        e.rec(e.p("out", bool_t(e)), e.p("kind", str_(e)), e.p("iface", _opt_str(e))),
     )
     _fn_def(
         e,
@@ -562,7 +577,7 @@ def module(e):
         ),
         t(e, "ifound"),
     )
-    _fn_def(e, x, "h_mangle", e.rec(e.p("iface", str_(e)), e.p("member", str_(e)), e.p("kind", str_(e))), str_(e))
+    _fn_def(e, x, "h_mangle", e.rec(e.p("iface", str_(e)), e.p("member", _opt_str(e)), e.p("kind", str_(e))), str_(e))
     _fn_def(e, x, "h_number", str_(e), e.types_double())
     _fn_def(
         e,
@@ -1516,7 +1531,7 @@ def module(e):
             ),
         ),
     )
-    # The interface a handle-kinded type names: an interface definition's name, else "" (any handle: unions, mixins
+    # The interface a handle-kinded type names: an interface definition's name, else none (any handle: unions, mixins
     # and the rest that JS hands over as a handle).
     fn_impl(
         e,
@@ -1524,16 +1539,17 @@ def module(e):
         "h_handle_iface",
         body(
             e,
-            e.if_only(e.not_(e.eq(a(e, "kind"), e.s("handle"))), ret_m(e, e.dstr(""))),
+            e.if_only(e.not_(e.eq(a(e, "kind"), e.s("handle"))), ret_m(e, e.opt_none(str_(e)))),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
             e.if_only(
-                e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "name"))))), ret_m(e, e.dstr(""))
+                e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "name"))))),
+                ret_m(e, e.opt_none(str_(e))),
             ),
             e.if_only(
                 e.not_(e.eq(e.call_m(e.call_m(e.v("defs"), "get", a(e, "name")), "kind", e.tup()), e.s("interface"))),
-                ret_m(e, e.dstr("")),
+                ret_m(e, e.opt_none(str_(e))),
             ),
-            e.ret(a(e, "name")),
+            e.ret(e.opt_some(str_(e), a(e, "name"))),
         ),
     )
     # The interface `iface` and the ones it inherits from (along `parent`), nearest first.
@@ -1568,7 +1584,7 @@ def module(e):
             e.ret(e.v("out")),
         ),
     )
-    # Whether the interface `iface` is `of` or inherits from it (along `parent`); "" (any handle) is above every
+    # Whether the interface `iface` is `of` or inherits from it (along `parent`); none (any handle) is above every
     # interface.
     fn_impl(
         e,
@@ -1576,8 +1592,17 @@ def module(e):
         "h_ancestor",
         body(
             e,
-            e.if_only(e.eq(a(e, "of"), e.s("")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
-            e.if_only(e.eq(a(e, "iface"), a(e, "of")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+            e.let(
+                "ofn",
+                e.match_of(
+                    a(e, "of"),
+                    "o",
+                    None,
+                    e.p("some", e.v("o")),
+                    e.p("none", ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+                ),
+            ),
+            e.if_only(e.eq(a(e, "iface"), e.v("ofn")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
             e.if_only(
                 e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "iface"))))),
@@ -1827,7 +1852,6 @@ def module(e):
             e,
             e.let("args", e.list_new(lt(e, "iparam"))),
             e.let("cb_args", e.list_new(lt(e, "iparam"))),
-            e.let("sp", hf(e, "h_split_overload", a(e, "member"))),
             e.let(
                 "st",
                 e.rec(
@@ -1835,11 +1859,11 @@ def module(e):
                     e.p("err", e.dstr("")),
                     e.p("iface", a(e, "iface")),
                     e.p("member", a(e, "member")),
-                    e.p("base", e.fld(e.v("sp"), "base")),
+                    e.p("base", e.opt_none(str_(e))),
                     e.p("self", e.int_of(0)),
                     e.p("ret_out", e.int_of(0)),
                     e.p("ret_kind", e.dstr("void")),
-                    e.p("ret_iface", e.dstr("")),
+                    e.p("ret_iface", e.opt_none(str_(e))),
                     e.p("cb_ret", e.dstr("void")),
                 ),
             ),
@@ -1847,13 +1871,9 @@ def module(e):
                 e.eq(a(e, "kind"), e.s("global")),
                 e.seq(
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.dstr("Window")),
+                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), e.dstr("Window"))),
                     ret_m(e, _sig_of(e)),
                 ),
-            ),
-            e.if_only(
-                e.eq(a(e, "kind"), e.s("intrinsic")),
-                e.seq(*_intrinsic_sigs(e)),
             ),
             # A callback: `iface` names a callback function or a single-operation callback interface; the hook takes
             # a callable (closure-wasm.atz: the reference to its `call` function and its object pointer, two i32s at
@@ -1862,10 +1882,8 @@ def module(e):
             e.if_only(
                 e.eq(a(e, "kind"), e.s("callback")),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "member"), e.dstr(CALLBACK_MEMBER)),
-                    e.mb.set(e.fld(e.v("st"), "base"), e.dstr(CALLBACK_MEMBER)),
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), a(e, "iface")),
+                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), a(e, "iface"))),
                     *[
                         push(
                             e,
@@ -1875,11 +1893,11 @@ def module(e):
                                 "iparam",
                                 e.p("optional", e.b(False)),
                                 e.p("nullable", e.b(False)),
-                                e.p("kind", e.dstr("i32")),
-                                e.p("iface", e.dstr("")),
+                                e.p("kind", e.dstr(kind)),
+                                e.p("iface", e.opt_none(str_(e))),
                             ),
                         )
-                        for _ in range(2)
+                        for kind in CALLBACK_BOUNDARY
                     ],
                     e.let("cdefs", e.call_m(a(e, "table"), "defs", e.tup())),
                     e.if_only(
@@ -1953,13 +1971,19 @@ def module(e):
                     ret_m(e, _sig_of(e)),
                 ),
             ),
+            # The member kinds: the member's name (its overload index split off), `constructor` for a constructor.
+            e.let("mname", _some_str(e, a(e, "member"), "member hook without a member")),
+            e.if_only(e.eq(a(e, "kind"), e.s("intrinsic")), e.seq(*_intrinsic_sigs(e))),
+            e.let("sp", hf(e, "h_split_overload", e.v("mname"))),
+            e.let("basev", e.rec(e.p("v", e.fld(e.v("sp"), "base")))),
             e.if_only(
                 e.eq(a(e, "kind"), e.s("ctor")),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "member"), e.dstr("constructor")),
-                    e.mb.set(e.fld(e.v("st"), "base"), e.dstr("constructor")),
+                    e.mb.set(e.fld(e.v("st"), "member"), e.opt_some(str_(e), e.dstr("constructor"))),
+                    e.mb.set(e.fld(e.v("basev"), "v"), e.dstr("constructor")),
                 ),
             ),
+            e.mb.set(e.fld(e.v("st"), "base"), e.opt_some(str_(e), e.fld(e.v("basev"), "v"))),
             e.let(
                 "mkind",
                 e.if_else(
@@ -1976,7 +2000,7 @@ def module(e):
                     e.rec(
                         e.p("table", a(e, "table")),
                         e.p("iface", a(e, "iface")),
-                        e.p("member", e.fld(e.v("st"), "base")),
+                        e.p("member", e.fld(e.v("basev"), "v")),
                         e.p("kind", e.v("mkind")),
                         e.p("index", e.fld(e.v("sp"), "index")),
                     ),
@@ -1993,11 +2017,11 @@ def module(e):
                     e.cat(
                         to_str(e, e.call_m(e.v("f"), "count", e.tup())),
                         e.s(" overloads of "),
-                        e.fld(e.v("st"), "base"),
+                        e.fld(e.v("basev"), "v"),
                         e.s(" on "),
                         e.call_m(e.v("f"), "iface", e.tup()),
                         e.s("; select one as "),
-                        e.fld(e.v("st"), "base"),
+                        e.fld(e.v("basev"), "v"),
                         e.s("#<index> (declaration order from 0)"),
                     ),
                 ),
@@ -2006,14 +2030,14 @@ def module(e):
                 e.not_(e.call_m(e.v("f"), "found", e.tup())),
                 _sig_err(
                     e,
-                    e.cat(e.s("no "), e.v("mkind"), e.s(" "), e.fld(e.v("st"), "member"), e.s(" on "), a(e, "iface")),
+                    e.cat(e.s("no "), e.v("mkind"), e.s(" "), e.v("mname"), e.s(" on "), a(e, "iface")),
                 ),
             ),
             e.mb.set(e.fld(e.v("st"), "iface"), e.call_m(e.v("f"), "iface", e.tup())),
             e.let("m", e.call_m(e.v("f"), "member", e.tup())),
             e.if_only(
                 and_b(e, e.eq(a(e, "kind"), e.s("set")), e.call_m(e.v("m"), "readonly", e.tup())),
-                _sig_err(e, e.cat(e.s("readonly attribute "), e.fld(e.v("st"), "member"))),
+                _sig_err(e, e.cat(e.s("readonly attribute "), e.v("mname"))),
             ),
             e.if_only(
                 e.not_(or_b(e, e.eq(a(e, "kind"), e.s("ctor")), e.call_m(e.v("m"), "static_", e.tup()))),
@@ -2072,7 +2096,7 @@ def module(e):
                 e.eq(a(e, "kind"), e.s("ctor")),
                 e.seq(
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), a(e, "iface")),
+                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), a(e, "iface"))),
                 ),
             ),
             e.if_only(
@@ -2093,7 +2117,7 @@ def module(e):
             ),
             e.if_only(
                 e.eq(e.fld(e.v("st"), "ret_kind"), e.s("buf")),
-                _sig_err(e, e.cat(e.s("buffer-typed return of "), e.fld(e.v("st"), "base"))),
+                _sig_err(e, e.cat(e.s("buffer-typed return of "), e.fld(e.v("basev"), "v"))),
             ),
             e.ret(_sig_of(e)),
         ),
@@ -2104,9 +2128,15 @@ def module(e):
         "h_sig_name",
         body(
             e,
-            e.if_only(e.eq(a(e, "name"), e.s("global")), ret_m(e, _sig_call(e, e.dstr(""), e.dstr(""), "global"))),
+            e.if_only(
+                e.eq(a(e, "name"), e.s("global")),
+                ret_m(e, _sig_call(e, e.dstr(""), e.opt_none(str_(e)), "global")),
+            ),
             *[
-                e.if_only(e.eq(a(e, "name"), e.s(name)), ret_m(e, _sig_call(e, e.dstr(""), e.dstr(name), "intrinsic")))
+                e.if_only(
+                    e.eq(a(e, "name"), e.s(name)),
+                    ret_m(e, _sig_call(e, e.dstr(""), e.opt_some(str_(e), e.dstr(name)), "intrinsic")),
+                )
                 for name in INTRINSICS
             ],
             e.let(
@@ -2164,14 +2194,15 @@ def module(e):
                 ),
             ),
             e.let("iface", _utf8(e, e.fld(e.v("st"), "a"))),
-            e.let("member", _utf8(e, e.v("mb"))),
+            e.let("mtext", _utf8(e, e.v("mb"))),
+            e.if_only(
+                e.eq(e.v("mtext"), e.s(CALLBACK_MEMBER)),
+                ret_m(e, _sig_call(e, e.v("iface"), e.opt_none(str_(e)), "callback")),
+            ),
+            e.let("member", e.opt_some(str_(e), e.v("mtext"))),
             e.if_only(e.v("set"), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "set"))),
             e.if_only(
-                e.eq(e.v("member"), e.s("constructor")), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "ctor"))
-            ),
-            e.if_only(
-                e.eq(e.v("member"), e.s(CALLBACK_MEMBER)),
-                ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "callback")),
+                e.eq(e.v("mtext"), e.s("constructor")), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "ctor"))
             ),
             e.let("op", _sig_call(e, e.v("iface"), e.v("member"), "op")),
             e.if_only(e.call_m(e.v("op"), "ok", e.tup()), ret_m(e, e.v("op"))),
@@ -2184,12 +2215,14 @@ def module(e):
         "h_mangle",
         body(
             e,
-            e.if_only(e.eq(a(e, "kind"), e.s("intrinsic")), ret_m(e, a(e, "member"))),
+            e.if_only(e.eq(a(e, "kind"), e.s("callback")), ret_m(e, e.cat(a(e, "iface"), e.s("." + CALLBACK_MEMBER)))),
+            e.let("mname", _some_str(e, a(e, "member"), "import name of a member hook without a member")),
+            e.if_only(e.eq(a(e, "kind"), e.s("intrinsic")), ret_m(e, e.v("mname"))),
             e.ret(
                 e.cat(
                     a(e, "iface"),
                     e.s("."),
-                    a(e, "member"),
+                    e.v("mname"),
                     e.if_else(e.eq(a(e, "kind"), e.s("set")), e.dstr("="), e.dstr("")),
                 )
             ),
@@ -2319,6 +2352,8 @@ def module(e):
         defs.append(e.p(obj + "_t", t(e, obj)))
     x.append(e.ret(e.rec(*defs)))
 
+    # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
+    # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
     texts = []

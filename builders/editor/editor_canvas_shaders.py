@@ -3,7 +3,6 @@ UTF-8 lengths), made at compile time (glsl-es-3.00.atz needs its declarations at
 """
 
 from ..eco_mb import p
-from ..target_mb import fn_of
 
 
 def module(e):
@@ -15,9 +14,7 @@ def module(e):
         return e.lower(e.fld(e.v("glsl"), name))
 
     def fn(name, *args):
-        return e.call(
-            fn_of(e, e.lower(e.fld(e.v("glsl"), "builtins", name))), args[0] if len(args) == 1 else e.tup(*args)
-        )
+        return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), args[0] if len(args) == 1 else e.tup(*args))
 
     x.append(e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")))
     # The shader modules and the entry point's type are constants made in a lowered setup.
@@ -96,15 +93,5 @@ def module(e):
         )
     for mod, name in [("vs", "vs_text"), ("fs", "fs_text")]:
         x.append(e.let(name, e.fld(e.call_m0(e.v(mod), "render"), "glsl")))
-        x.append(
-            e.let(
-                name + "_len",
-                e.seq(
-                    e.let("__n", e.rec(p("v", e.int_of(0)))),
-                    e.foreach(e.call(e.mb.eval_str_utf8(), e.v(name)), "_", e.incr(e.fld(e.v("__n"), "v"))),
-                    e.ret(e.fld(e.v("__n"), "v")),
-                ),
-            )
-        )
-    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in ["vs_text", "vs_text_len", "fs_text", "fs_text_len"]])))
+    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in ["vs_text", "fs_text"]])))
     return x

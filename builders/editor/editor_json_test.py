@@ -2,7 +2,8 @@
 escapes, a nested array and a text copied in) and its reader over the text written: the events in order, the numbers
 read back, a
 value skipped, a value copied out and one copied back in (the number text conversions need the browser's intrinsics
-and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1)."""
+and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1).
+"""
 
 from ..eco_mb import p
 from . import editor_json, wasi_test
@@ -96,10 +97,10 @@ def module(e):
             e.let("p", J("jp_new", text(INNER))),
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
-            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(0))),
+            k.check(k.not_(J("jp_value_or_null", v("p"), v("inner")))),
             k.check(k.eq(e.fld(v("inner"), "len"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
-            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(1))),
+            k.check(J("jp_value_or_null", v("p"), v("inner"))),
             *same(v("inner"), "true"),
             # a text copied back in through a writer
             e.let("out", k.call("bytes_new", e.tup())),

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/handle-test-err.atz",
+  "mode": "build_fail"
+}

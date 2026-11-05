@@ -5,7 +5,7 @@ import math
 from ..pipewire import pipewire
 from ..root_mode import root_mode_finish
 from .. import target_mb as tm
-from ..target_mb import fn_of, int_as
+from ..target_mb import int_as
 
 TWO_PI = 2.0 * math.pi
 AMP = 0.2
@@ -19,12 +19,8 @@ def _lo(e, name):
 _LLVM_TYPES = ["i32", "u32", "f32", "f64", "void"]
 
 
-def _refs_setup(e):
-    return e.v
-
-
 def _refs_top(e):
-    return lambda name: e.fld(e.v("k"), name)
+    return e.v
 
 
 def _ty(e, refs, name):
@@ -37,12 +33,11 @@ def _ty(e, refs, name):
 class _Cx:
     def __init__(self):
         self.setup = []
-        self.fields = []
         self.top = []
 
 
 def _def_type(e, cx, name, type_expr):
-    cx.fields.append(e.p(name, type_expr))
+    cx.setup.append(e.let(name, type_expr))
 
 
 def _def_value(e, cx, name, value):
@@ -69,22 +64,33 @@ def _cstr(e, cx, bind, content):
     _def_value(e, cx, bind, e.call_m(_refs_top(e)("ll"), "cstr", e.s(content)))
 
 
+def _init(e, form, *args):
+    """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `args` (none: the unit forms)."""
+    return e.call(e.fld(_refs_top(e)("llvm"), "init_" + form), args[0] if args else e.tup())
+
+
 def _global(e, cx, bind, name, type_, init):
+    """A global of the llvm type `type_` initialized by the llvm initializer form `init` (None: zero)."""
     top = _refs_top(e)
     _def_value(
         e,
         cx,
         bind,
         e.call(
-            e.fld(_refs_top(e)("llvm"), "global_fn"),
-            e.rec(e.p("mod", top("ll")), e.p("name", e.s(name)), e.p("ty", _ty(e, top, type_)), e.p("init", init)),
+            e.fld(top("llvm"), "global_def"),
+            e.rec(
+                e.p("mod", top("ll")),
+                e.p("name", e.s(name)),
+                e.p("ty", _ty(e, top, type_)),
+                e.p("init", _init(e, "zero") if init is None else init),
+            ),
         ),
     )
 
 
 def _func(e, cx, name, param_names, param_types, ret, body):
     top = _refs_top(e)
-    setup = _refs_setup(e)
+    setup = _refs_top(e)
     names = []
     types = []
     for param_name, param_type in zip(param_names, param_types):
@@ -97,7 +103,7 @@ def _func(e, cx, name, param_names, param_types, ret, body):
         e.call_m(
             e.v("llvm"),
             "fn",
-            e.rec(e.p("params", e.list_new(e.mb.eval_type(), *types)), e.p("ret", _ty(e, setup, ret))),
+            e.rec(e.p("params", e.tup(*types)), e.p("ret", _ty(e, setup, ret))),
         ),
     )
     _def_value(
@@ -118,9 +124,9 @@ def _func(e, cx, name, param_names, param_types, ret, body):
 
 
 def _events(e, cx, bind, name, process):
+    """The constant `pw_stream_events` struct `name`: version 2, the `process` callback, the other hooks null."""
     top = _refs_top(e)
-    fields = []
-    fields.append(e.p("version", e.n(2)))
+    fields = [_init(e, "int", e.n(2))]
     for f in [
         "destroy",
         "state_changed",
@@ -134,18 +140,18 @@ def _events(e, cx, bind, name, process):
         "command",
         "trigger_done",
     ]:
-        fields.append(e.p(f, e.v(process if f == "process" else "nullp")))
+        fields.append(_init(e, "ptr", e.v(process)) if f == "process" else _init(e, "null"))
     _def_value(
         e,
         cx,
         bind,
         e.call(
-            e.fld(_refs_top(e)("llvm"), "global_const_fn"),
+            e.fld(top("llvm"), "const_def"),
             e.rec(
                 e.p("mod", top("ll")),
                 e.p("name", e.s(name)),
                 e.p("ty", top("t_events")),
-                e.p("init", e.rec(*fields)),
+                e.p("init", _init(e, "agg", e.list_new(e.fld(top("llvm"), "init_t"), *fields))),
             ),
         ),
     )
@@ -164,14 +170,11 @@ def module(e, mode):
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     setup.append(e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll"))))
     setup.append(e.let("t_pv", e.call_m(e.v("llvm"), "ptr", e.fld(e.v("llvm"), "void"))))
-    setup.append(e.let("t_events", _pw_t(e, _refs_setup(e), "pw_stream_events")))
-    for n in ["llvm", "ll", "c", "pw", "t_pv", "t_events"]:
-        cx.fields.append(e.p(n, e.v(n)))
+    setup.append(e.let("t_events", _pw_t(e, _refs_top(e), "pw_stream_events")))
     # The control pointer type: a sequence's end (its `next`) is compared against the control cursor as one.
-    setup.append(e.let("t_pctrl", e.call_m(e.v("llvm"), "ptr", _pw_t(e, _refs_setup(e), "spa_pod_control"))))
-    cx.fields.append(e.p("t_pctrl", e.v("t_pctrl")))
+    setup.append(e.let("t_pctrl", e.call_m(e.v("llvm"), "ptr", _pw_t(e, _refs_top(e), "spa_pod_control"))))
     for stream in ["audio", "midi"]:
-        payload = e.fld(e.v("llvm"), "f32") if stream == "audio" else _pw_t(e, _refs_setup(e), "spa_pod_sequence")
+        payload = e.fld(e.v("llvm"), "f32") if stream == "audio" else _pw_t(e, _refs_top(e), "spa_pod_sequence")
         setup.append(
             e.let(
                 "t_buf_" + stream,
@@ -183,13 +186,9 @@ def module(e, mode):
             setup.append(
                 e.let(
                     "gt_" + kind + "_" + stream,
-                    e.call(
-                        e.fld(e.v("llvm"), "global_t"),
-                        e.rec(e.p("ty", e.call_m(e.v("llvm"), "ptr", pointee)), e.p("mem", e.b(False))),
-                    ),
+                    e.call_m(e.v("llvm"), "ptr", pointee),
                 )
             )
-            cx.fields.append(e.p("gt_" + kind + "_" + stream, e.v("gt_" + kind + "_" + stream)))
         for op in ["dequeue", "queue"]:
             _def_type(e, cx, op + "_" + stream + "_fn_t", e.call_m(e.v("pw"), op + "_buffer_t", e.v("t_buf_" + stream)))
             _def_value(
@@ -226,10 +225,7 @@ def module(e, mode):
         e,
         cx,
         "loop",
-        e.call(
-            e.fld(_refs_top(e)("llvm"), "ref_fn"),
-            e.rec(e.p("ref", e.s("loop")), e.p("ty", e.fld(_refs_top(e)("llvm"), "loop"))),
-        ),
+        e.fld(_refs_top(e)("llvm"), "loop"),
     )
 
     for fn in ["sin", "exp2"]:
@@ -261,12 +257,11 @@ def module(e, mode):
     ]:
         _def_value(e, cx, fn, _pw_t(e, _refs_top(e), fn))
 
-    _global(e, cx, "g_phase", "g_phase", "t_f64", e.n(0))
-    _global(e, cx, "g_inc", "g_inc", "t_f64", e.n(0))
-    _global(e, cx, "g_gate", "g_gate", "t_f64", e.n(0))
-    _global(e, cx, "g_note", "g_note", "t_u32", e.n(0))
-    _global(e, cx, "g_audio_stream", "g_audio_stream", "t_pv", e.v("nullp"))
-    _global(e, cx, "g_midi_stream", "g_midi_stream", "t_pv", e.v("nullp"))
+    for g in ["g_phase", "g_inc", "g_gate"]:
+        _global(e, cx, g, g, "t_f64", _init(e, "float", e.n(0)))
+    _global(e, cx, "g_note", "g_note", "t_u32", _init(e, "int", e.n(0)))
+    _global(e, cx, "g_audio_stream", "g_audio_stream", "t_pv", None)
+    _global(e, cx, "g_midi_stream", "g_midi_stream", "t_pv", None)
 
     _cstr(e, cx, "s_media_type", "media.type")
     _cstr(e, cx, "s_audio", "Audio")
@@ -313,7 +308,7 @@ def module(e, mode):
                             ),
                             e.foreach(
                                 e.call(
-                                    fn_of(e, _lo(e, "range_u32")),
+                                    _lo(e, "range_u32"),
                                     e.call(e.fld(e.v("n"), "wrap"), e.lower(_ty(e, _refs_top(e), "t_u32"))),
                                 ),
                                 "i",
@@ -565,8 +560,4 @@ def module(e, mode):
     )
 
     top.append(root_mode_finish(mode, e, _refs_top(e)("llvm"), _refs_top(e)("ll")))
-    setup.append(e.ret(e.rec(*cx.fields)))
-    module_ = []
-    module_.append(e.let("k", e.lower(e.mb.seq(setup))))
-    module_.extend(top)
-    return module_
+    return setup + top
