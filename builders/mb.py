@@ -72,7 +72,12 @@ class Mb:
 
     def import_record(self, entries):
         """`entries`: list of (key expr, value expr)."""
-        return self.call(self.builtin("import"), self.record(entries))
+        return self._node("import", self.record(entries))
+
+    def import_override(self, body):
+        """`import_override body`: a block statement; imports evaluated after it in the enclosing block pass
+        through `body`, a function of the current `import_request` (`arg`) returning the request to use."""
+        return self._node("import_override", body)
 
     def loop(self, body):
         return self._node("loop", body)
