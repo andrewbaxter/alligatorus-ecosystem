@@ -97,9 +97,7 @@ def program(native, e, matrix_file, decls, fns, stmts):
         _decl(e, native, setup, decl, sb)
 
     def fn_t(params, ret):
-        return e.call(
-            e.fld(e.v("lib"), "fn"), e.rec(e.p("params", e.list_new(e.mb.eval_type(), *params)), e.p("ret", ret))
-        )
+        return e.call(e.fld(e.v("lib"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
 
     setup.append(e.let("entry_fn_t", fn_t([], e.v("t_" + native.entry_ret))))
     for fn in fns:

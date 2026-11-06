@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x5-arg-i8.atz",
+  "mode": "build_fail"
+}

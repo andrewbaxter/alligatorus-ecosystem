@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-wat-x16-set-i8.atz",
+  "mode": "build_fail"
+}

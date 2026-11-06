@@ -2,7 +2,7 @@
 
 A fixed set of cases every target must pass, or explicitly exclude with a reason, so targets can be used without
 discovering missing features one app at a time, and so a new target has a definition of done. It lives in the
-`matrix` project: `builders/matrix/`, `code/matrix/`, `tests/cases/matrix/`.
+`matrix` project: `builders/matrix/`, `code/matrix/`, `tests/matrix/`.
 
 Targets: **dynamic** (the builtin target, run as the module compiles), **wat** (+ wasi, under wasmtime), **llvm**
 (native), **js** (node), **glsl** (a fragment shader drawn in headless chromium's WebGL2).
@@ -10,7 +10,8 @@ Targets: **dynamic** (the builtin target, run as the module compiles), **wat** (
 ## Principles
 
 - **Standard behavior is the simple case.** Cases check `2 + 3 = 5`, `6 / 2 = 3`, `2 < 3`; never overflow, division
-  by zero, NaN, shift-by-width or rounding, which may differ per target. Values fit a signed 8-bit range.
+  by zero, NaN, shift-by-width or rounding, which may differ per target. Values fit a signed 8-bit range (U1's an
+  unsigned one, X15's is the first outside the type's).
 - **Cases are written once, in the language.** Every check is a const function in `matrix.atz` staged over the
   caller's ops (the type under test, the bool type, the case's functions and declared types). It uses the
   language's own forms (operators, `as` from consts, `if`, `loop`/`labeled`, `match`, field access, calls, `set`),
@@ -18,11 +19,13 @@ Targets: **dynamic** (the builtin target, run as the module compiles), **wat** (
 - **The kit provides only what is genuinely per-target**: the program setup, the categorized types, the
   declarations each target authors its own way (functions, structs, unions, options, interfaces), and the failure
   report.
-- **Python only runs and checks exit codes.** A positive module exits 0 when every check passes, else with the
-  failed check's index; a rejected module must fail to build. `tests/run.py` checks nothing else.
+- **Only the exit status is checked.** A positive module exits 0, printing nothing, when every check passes, else
+  with the failed check's index; a rejected module must fail to build. The tests are `at test` files
+  (`tests/matrix/*.att`) written from the kits, one per module.
 - **No silent gaps.** A kit lists the cases it excludes (by design: GLSL forbids recursion) and the cases it can't
-  express yet (gaps: a target lacking unions), each with a reason. Every gap is a failure in the suite; exclusions
-  are listed in `tests/cases/matrix/excluded`.
+  express yet (gaps: a target lacking unions), each with a reason. Every gap is a failing test
+  (`gap-<target>-<case>.att`, a check through `gap.sh` printing the reason); exclusions are listed in
+  `tests/matrix/excluded`.
 - **Negative cases have a twin.** Since only the exit status is checked, a negative case's module of accepted forms
   must pass, and each rejected form is its own module (one per check and type), so a rejection can't come from
   anything else, and one type rejecting can't hide another accepting.
@@ -46,29 +49,32 @@ Decided with the matrix; a target whose own form differs fails the cell until it
 ## Cases
 
 Types each check runs over: *numeric* (every int, uint and float type), *integer* (int and uint), *signed* (int and
-float), *uint*, *first* (the first int type, for checks about something other than the type), pairs of types for
-conversions and mismatches, or *once*.
+float), *int*, *uint*, *float*, *first* (the first int type, for checks about something other than the type),
+*bounded* (integer types of at most 32 bits, with `k` the first value outside the type's range: number literals are
+doubles, so a 64-bit range has no literal past it), pairs of types for conversions and mismatches, or *once*.
 
 | id | case | over |
 |---|---|---|
 | N1 | const to each type, compared; bound to a local | numeric |
-| N2 | `+ - *`; unary negate | numeric; signed |
-| N3 | exact division | numeric |
-| N4 | `== != < <= > >=`, a comparison as an `if` condition | numeric |
+| N2 | `+ - *`; unary negate; grouping: `(2 + 3) * 4`, `2 + 3 * 4`, `(10 - 4) - 3`, `10 - (4 - 3)`, `-(2 + 3) + 10` | numeric; signed |
+| N3 | exact division; integer division truncates (`7 / 2 = 3`) | numeric; integer |
+| N4 | `== != < <= > >=` (`<=`/`>=` on equal and unequal operands), negatives compared, a comparison as an `if` condition | numeric; signed |
 | N5 | `wrap`, `to_float`, `trunc` between every pair | pairs |
+| N6 | float fractions: `2.5` const, `1.5 + 1`, `5 / 2 = 2.5`, `2.5 < 3`, `2.5.trunc = 2` | float; pairs |
 | I1 | `%` | integer |
-| I2 | `& \| ^` | integer |
-| I3 | `<< >>` | integer |
+| I2 | `& \| ^`; `~` (`~6 = -7`) | integer; int |
+| I3 | `<< >>`; logical `>>` of a positive value | integer |
+| U1 | values above the signed range: `200 > 100`, `200 / 2`, `200 >> 1`, `250 - 50` | uint |
 | B1 | bool consts, `==`/`!=` on bools | once |
 | B2 | `and or not`; short-circuit (the right operand's side effect runs only when needed) | once; numeric |
-| B3 | mutable locals | numeric |
-| C1 | valued `if`/`else`; `if` without `else` as a statement | numeric |
+| B3 | mutable locals; a bool local set from a comparison, negated, read as a condition | numeric; first |
+| C1 | valued `if`/`else`; `if` without `else` as a statement; `if`/`else if`/`else` | numeric |
 | C2 | loop left by a labeled return | numeric |
 | C3 | skipping an iteration (a labeled block in the loop body) | numeric |
 | C4 | nested loops, the inner one leaving the outer one with a value | numeric |
 | C5 | a labeled block (not a loop) left early with a value | numeric |
 | C6 | `return` from inside a loop | numeric |
-| F1 | functions of 0, 1 and 3 parameters | numeric |
+| F1 | functions of 0, 1 and 3 parameters; a bool parameter | numeric |
 | F2 | a function with no return value | numeric |
 | F3 | recursion | numeric |
 | F4 | mutual recursion | numeric |
@@ -91,7 +97,7 @@ Negative (each rejected form must fail to build; the case's accepted forms must 
 | X1 | `1.5 as T` | `1 as T` | integer |
 | X2 | `-1 as T` | `1 as T` | uint |
 | X3 | `true as T`, `"1" as T`, `1 as B` | matching kinds | numeric; once |
-| X4 | `a + b` of two different types | same type | mismatched pairs |
+| X4 | `a + b`, `a == b`, `a < b` of two different types; a bool added to a number | same type | mismatched pairs; first |
 | X5 | a bool argument where the parameter is numeric | numeric argument | first |
 | X6 | two arguments to a one-parameter function | one | first |
 | X7 | a function returning a bool where its type says numeric | numeric | first |
@@ -102,6 +108,8 @@ Negative (each rejected form must fail to build; the case's accepted forms must 
 | X12 | a numeric `if` condition | a comparison | first |
 | X13 | a valued `if` without `else` | with `else` | first |
 | X14 | `x as T` narrowing a run-time value | `wrap` / `to_float` | narrower pairs |
+| X15 | `k as T` with `k` the first value outside `T`'s range | `1 as T` | bounded |
+| X16 | `set x` to a bool where `x` is numeric | a number | first |
 
 A rejected form never uses a bool constant (`true as B`): a target rejecting bool constants would fail it for the
 wrong reason. A comparison stands in for a bool value.
@@ -109,9 +117,10 @@ wrong reason. A comparison stands in for a bool value.
 ## Running
 
 - `python3 -m builders` builds `matrix.atz` and the matrix's modules (listed in the registry from `table.py`);
-  `python3 -m builders.matrix` writes `tests/cases/matrix`'s lists (`runs`, `builds`, `build-fails`, `gaps`,
-  `excluded`).
-- `python3 -m tests matrix` runs them. glsl needs `$CHROMIUM` (or `chromium` on PATH) and node; js needs node.
+  `python3 -m builders.matrix [--check]` writes `tests/matrix`'s test files from the kits (one `.att` per module, a
+  `gap-<target>-<case>.att` per gap, `excluded`), removing stale ones.
+- `at test tests/matrix` runs them (or one file: `at test tests/matrix/matrix-wat-n2.att`). glsl needs `$CHROMIUM`
+  (or `chromium` on PATH) and node; js needs node.
 - A failing module's status is the index of its first failed check, in the order `roots.py` stages them (a case's
   checks in order, each over its types in the kit's category order); dynamic panics with the check's name and
   types.
@@ -120,7 +129,9 @@ wrong reason. A comparison stands in for a bool value.
 
 2026-10-29, ecosystem `96886e3` + this matrix, compiler `f7822ae3`. ✓ passes; ✗ fails; for a negative case, "twin"
 is its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed
-by the kit (`tests/cases/matrix/gaps`, `excluded`).
+by the kit (its GAPS and EXCLUSIONS; `tests/matrix/excluded`). The checks added on 2026-11-06 (N2 grouping, N3
+integer truncation, N4 unequal and negative comparisons, N6, I2 `~`, I3 logical shift, U1, B3 bool local, C1 chain,
+F1 bool parameter, X4 `==`/`<`/bool, X15, X16) have not been run yet.
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -217,3 +228,12 @@ GLSL has no labels, only `break`, `continue` and `return`. Lowering, chosen for 
   and the caller branches on it.
 
 Every block check (`yield` is a labeled return out of the check's block) depends on this on glsl.
+
+## Open at the merge (2026-11-06)
+
+- master since gained `union-wasm.atz` / `union-llvm.atz` (tagged unions with payloads, read with `match`): the
+  wat and llvm kits can declare D6/X10/X11 with it, closing those gaps.
+- wat structs: the kit declares them with record-wasm's owned record, which doesn't cast from a record literal
+  (D1–D4 fail); master's `wat-record-test` and `struct-test-wasm` show the current record forms to author against.
+- Strings are not in the matrix: a string const, a concatenation and an equality would be a case over the targets
+  with a string type (js, dynamic, wat's text-wasm), a gap elsewhere; decide whether that belongs here.

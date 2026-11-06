@@ -1,12 +1,13 @@
-"""Writes tests/cases/matrix's list files from the kits (table.py): `python3 -m builders.matrix [--check]`."""
+"""Writes tests/matrix's test files from the kits (table.py), removing stale ones: `python3 -m builders.matrix
+[--check]` (`--check` only reports what differs, failing when anything does)."""
 
 import argparse
 import pathlib
 import sys
 
-from .table import test_lists
+from .table import test_files
 
-DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "cases" / "matrix"
+DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "tests" / "matrix"
 
 
 def main():
@@ -14,19 +15,28 @@ def main():
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     DIR.mkdir(exist_ok=True)
+    files = test_files()
     differs = []
-    for name, lines in test_lists().items():
+    for name, text in files.items():
         path = DIR / name
-        text = "".join(line + "\n" for line in lines)
         if path.exists() and path.read_text() == text:
             continue
+        differs.append(name)
         if args.check:
-            differs.append(name)
             print(f"differs: {path}", file=sys.stderr)
-        elif lines or path.exists():
+        else:
             path.write_text(text)
             print(f"wrote: {path}")
-    if differs:
+    for path in sorted(DIR.glob("*.att")):
+        if path.name in files:
+            continue
+        differs.append(path.name)
+        if args.check:
+            print(f"stale: {path}", file=sys.stderr)
+        else:
+            path.unlink()
+            print(f"removed: {path}")
+    if args.check and differs:
         sys.exit(1)
 
 

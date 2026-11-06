@@ -12,6 +12,11 @@ TYPES = {
     "float": ["float", "double"],
 }
 
+BITS = {"byte": 8, "short": 16, "int": 32, "long": 64, "ubyte": 8, "ushort": 16, "uint": 32, "ulong": 64}
+
+# Resources the test's processes hold alone (`at test`).
+EXCLUSIVE = []
+
 EXCLUSIONS = {}
 
 GAPS = {

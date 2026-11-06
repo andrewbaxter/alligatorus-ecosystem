@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x1-frac-i32.atz",
+  "mode": "build_fail"
+}

@@ -1,5 +1,7 @@
-"""The matrix's kits and module files, for the registry (which can't import the case builders) and the test lists
+"""The matrix's kits and module files, for the registry (which can't import the case builders) and the test files
 (`python3 -m builders.matrix`)."""
+
+import json
 
 from . import kit_dynamic, kit_glsl, kit_js, kit_llvm, kit_wat, spec
 
@@ -33,7 +35,7 @@ def bad_modules(kit, case):
     return [
         (bad_file(kit.TARGET, case.id, check.name, a), check.name, spec.assignment_name(a))
         for check in case.checks
-        for a in spec.assignments(kit.TYPES, check.over)
+        for a in spec.assignments(kit, check.over)
     ]
 
 
@@ -47,16 +49,33 @@ def entries():
     return out
 
 
-def test_lists():
-    """tests/cases/matrix's list files: name -> lines."""
-    builds = []
-    runs = []
-    fails = []
+def _module(file):
+    return "../../code/matrix/" + file
+
+
+def _test(module, mode, **keys):
+    return json.dumps({"module": _module(module), "mode": mode, **keys}, indent=2) + "\n"
+
+
+def test_files():
+    """tests/matrix's files: name -> text. A cell's root is a test that runs (exiting 0, printing nothing) or
+    builds, each rejected module one that must fail to build, and each gap a check (gap.sh) failing with its
+    reason; `excluded` lists the exclusions, for the reader."""
+    out = {}
     for kit, case in cells():
-        (builds if kit.RUN == "build" else runs).append("matrix/" + root_file(kit.TARGET, case.id))
-        fails.extend(f"matrix/{file}  {case.id}: {case.title}" for file, _, _ in bad_modules(kit, case))
-    gaps = [f"{kit.TARGET}-{case_id}  {reason}" for kit in KITS for case_id, reason in sorted(kit.GAPS.items())]
+        file = root_file(kit.TARGET, case.id)
+        keys = {"exclusive": kit.EXCLUSIVE} if kit.EXCLUSIVE else {}
+        if kit.RUN == "run":
+            keys["stdout"] = ""
+        out[file.removesuffix(".atz") + ".att"] = _test(file, kit.RUN, **keys)
+        for file, _, _ in bad_modules(kit, case):
+            out[file.removesuffix(".atz") + ".att"] = _test(file, "build_fail")
+    for kit in KITS:
+        for case_id, reason in sorted(kit.GAPS.items()):
+            name = kit.TARGET + "-" + case_id
+            out["gap-" + name + ".att"] = _test("matrix.atz", "build", check=["sh", "gap.sh", name, reason])
     excluded = [
         f"{kit.TARGET}-{case_id}  {reason}" for kit in KITS for case_id, reason in sorted(kit.EXCLUSIONS.items())
     ]
-    return {"builds": builds, "runs": runs, "build-fails": fails, "gaps": gaps, "excluded": excluded}
+    out["excluded"] = "".join(line + "\n" for line in excluded)
+    return out

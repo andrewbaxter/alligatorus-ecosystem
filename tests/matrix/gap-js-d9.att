@@ -1,0 +1,10 @@
+{
+  "module": "../../code/matrix/matrix.atz",
+  "mode": "build",
+  "check": [
+    "sh",
+    "gap.sh",
+    "js-d9",
+    "no option type (see d7)"
+  ]
+}

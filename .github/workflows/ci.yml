@@ -77,6 +77,9 @@ jobs:
       - name: Check the modules match their builders
         run: python3 -m builders --check
 
+      - name: Check the matrix tests match their kits
+        run: python3 -m builders.matrix --check
+
       - name: Run the tests
         env:
           CHROMIUM: google-chrome

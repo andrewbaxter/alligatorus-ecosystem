@@ -1,0 +1,10 @@
+{
+  "module": "../../code/matrix/matrix.atz",
+  "mode": "build",
+  "check": [
+    "sh",
+    "gap.sh",
+    "glsl-o1",
+    "the glsl target has no interfaces"
+  ]
+}

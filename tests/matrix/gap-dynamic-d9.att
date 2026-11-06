@@ -1,0 +1,10 @@
+{
+  "module": "../../code/matrix/matrix.atz",
+  "mode": "build",
+  "check": [
+    "sh",
+    "gap.sh",
+    "dynamic-d9",
+    "a struct is a record of its field types, made from them: it can't contain itself"
+  ]
+}

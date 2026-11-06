@@ -1,0 +1,10 @@
+{
+  "module": "../../code/matrix/matrix.atz",
+  "mode": "build",
+  "check": [
+    "sh",
+    "gap.sh",
+    "wat-d6",
+    "wat has no tagged union with payloads (enum-wasm has no payloads, option-wasm one variant's)"
+  ]
+}

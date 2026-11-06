@@ -1,0 +1,3 @@
+glsl-f3  GLSL ES forbids recursion
+glsl-f4  GLSL ES forbids recursion
+glsl-f5  GLSL ES has no function values

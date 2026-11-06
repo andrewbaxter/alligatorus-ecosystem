@@ -1,0 +1,10 @@
+{
+  "module": "../../code/matrix/matrix.atz",
+  "mode": "build",
+  "check": [
+    "sh",
+    "gap.sh",
+    "js-d6",
+    "js unions are untagged unions of member types, without variant constructors"
+  ]
+}

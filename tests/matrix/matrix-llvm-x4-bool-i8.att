@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-llvm-x4-bool-i8.atz",
+  "mode": "build_fail"
+}

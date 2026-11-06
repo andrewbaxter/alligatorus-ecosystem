@@ -16,6 +16,11 @@ TYPES = {
     "float": ["float"],
 }
 
+BITS = {"int": 32, "uint": 32}
+
+# The app spawns chromium, which the tests share one at a time.
+EXCLUSIVE = ["chromium"]
+
 EXCLUSIONS = {
     "f3": "GLSL ES forbids recursion",
     "f4": "GLSL ES forbids recursion",

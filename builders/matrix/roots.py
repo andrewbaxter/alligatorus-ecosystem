@@ -9,11 +9,12 @@ A rejected module stages its one check without reading its result: it must fail 
 rejected form may make it fail.
 
 A kit is a module with TARGET, RUN ("run" or "build": what makes the module run its checks), TYPES ({"int",
-"uint", "float"}: type names), EXCLUSIONS and GAPS ({case id: reason}) and `program(e, matrix_file, decls, fns,
-stmts)`: the root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks,
-where a body (the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)`
-(the declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and
-`fail(index, label)`. A member, parameter or return type is given as `ty(body)`, the type in that body."""
+"uint", "float"}: type names), BITS (integer type name: its width, None when unbounded), EXCLUSIVE (resources the
+tests hold alone), EXCLUSIONS and GAPS ({case id: reason}) and `program(e, matrix_file, decls, fns, stmts)`: the
+root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
+(the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
+declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.
+A member, parameter or return type is given as `ty(body)`, the type in that body."""
 
 from collections import namedtuple
 
@@ -101,7 +102,7 @@ def _runs(kit, case, only):
     """(check, assignment) pairs the root runs: every check on every assignment, or `only`."""
     if only is not None:
         return [only]
-    return [(check, a) for check in case.checks for a in spec.assignments(kit.TYPES, check.over)]
+    return [(check, a) for check in case.checks for a in spec.assignments(kit, check.over)]
 
 
 def _fn_insts(e, case, runs, bad):
@@ -131,6 +132,8 @@ def _stmts(e, case, runs, bad):
             return body.fn(_fn_key(name, types["t"]))
         if name in decls:
             return body.decl(_fn_key(name, types["t"]))
+        if name == "k":
+            return e.n(types["k"])
         return body.ty(types[name])
 
     def stmts(body):
@@ -142,7 +145,7 @@ def _stmts(e, case, runs, bad):
             if bad:
                 out.append(e.seq(call, e.seq()))
                 continue
-            label = " ".join([case.id, check.name] + [n for _, n in assignment])
+            label = " ".join([case.id, check.name] + [str(n) for _, n in assignment])
             out.append(e.if_only(e.not_(call), body.fail(index, label)))
         return out
 
@@ -157,9 +160,7 @@ def module(e, target, case_id, bad=None):
     if bad is not None:
         check_name, assignment_name = bad
         check = next(c for c in case.checks if c.name == check_name)
-        assignment = next(
-            a for a in spec.assignments(kit.TYPES, check.over) if spec.assignment_name(a) == assignment_name
-        )
+        assignment = next(a for a in spec.assignments(kit, check.over) if spec.assignment_name(a) == assignment_name)
         only = (check, assignment)
     runs = _runs(kit, case, only)
     return kit.program(

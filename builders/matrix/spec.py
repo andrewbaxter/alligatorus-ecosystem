@@ -7,6 +7,7 @@ A check runs once per op assignment of the set it runs over (`assignments`), wit
     t           the type under test
     s, d        a conversion's source and destination types
     b           the target's bool type
+    k           a number constant chosen with the type (the first value outside its range)
     <fn name>   a function the case declares
     <decl name> a type the case declares (Decl): a struct is its type, cast from a record literal; a union a
                 record of its `type` and one constructor per variant (`U.v(payload) as U.type`, a variant without
@@ -26,7 +27,10 @@ NUMERIC = "numeric"  # every numeric type
 SIGNED = "signed"  # int and float
 INTEGER = "integer"  # int and uint
 UINT = "uint"
+INT = "int"  # the signed integer types
+FLOAT = "float"
 FIRST = "first"  # the first int type: for checks about something other than the type
+BOUNDED = "bounded"  # every integer type of at most 32 bits, with `k` the first value outside its range
 PAIRS_WRAP = "pairs_wrap"  # distinct integer types
 PAIRS_TO_FLOAT = "pairs_to_float"  # integer or float to a distinct float
 PAIRS_TRUNC = "pairs_trunc"  # float to integer
@@ -80,10 +84,20 @@ CASES = [
     ),
     Case(
         "n2",
-        "+ - * and negate",
-        [expr("n2_add", NUMERIC), expr("n2_sub", NUMERIC), expr("n2_mul", NUMERIC), expr("n2_neg", SIGNED)],
+        "+ - * and negate, grouped",
+        [
+            expr("n2_add", NUMERIC),
+            expr("n2_sub", NUMERIC),
+            expr("n2_mul", NUMERIC),
+            expr("n2_neg", SIGNED),
+            expr("n2_group_mul", NUMERIC),
+            expr("n2_group_add", NUMERIC),
+            expr("n2_sub_left", NUMERIC),
+            expr("n2_sub_right", NUMERIC),
+            expr("n2_neg_group", SIGNED),
+        ],
     ),
-    Case("n3", "exact division", [expr("n3_div", NUMERIC)]),
+    Case("n3", "exact division; integer division truncates", [expr("n3_div", NUMERIC), expr("n3_int", INTEGER)]),
     Case(
         "n4",
         "comparisons",
@@ -95,6 +109,10 @@ CASES = [
             expr("n4_gt", NUMERIC),
             expr("n4_ge", NUMERIC),
             expr("n4_not_lt", NUMERIC),
+            expr("n4_le_lt", NUMERIC),
+            expr("n4_ge_gt", NUMERIC),
+            expr("n4_neg_lt", SIGNED),
+            expr("n4_neg_gt", SIGNED),
             block("n4_cond", NUMERIC, ["t"]),
         ],
     ),
@@ -107,9 +125,29 @@ CASES = [
             expr("n5_trunc", PAIRS_TRUNC, ["s", "d"]),
         ],
     ),
+    Case(
+        "n6",
+        "float fractions",
+        [
+            expr("n6_const", FLOAT),
+            expr("n6_add", FLOAT),
+            expr("n6_div", FLOAT),
+            expr("n6_lt", FLOAT),
+            expr("n6_trunc", PAIRS_TRUNC, ["s", "d"]),
+        ],
+    ),
     Case("i1", "remainder", [expr("i1_mod", INTEGER)]),
-    Case("i2", "bitwise", [expr("i2_and", INTEGER), expr("i2_or", INTEGER), expr("i2_xor", INTEGER)]),
-    Case("i3", "shifts", [expr("i3_shl", INTEGER), expr("i3_shr", INTEGER)]),
+    Case(
+        "i2",
+        "bitwise",
+        [expr("i2_and", INTEGER), expr("i2_or", INTEGER), expr("i2_xor", INTEGER), expr("i2_not", INT)],
+    ),
+    Case("i3", "shifts", [expr("i3_shl", INTEGER), expr("i3_shr", INTEGER), expr("i3_ushr", INTEGER)]),
+    Case(
+        "u1",
+        "unsigned values above the signed range",
+        [expr("u1_gt", UINT), expr("u1_div", UINT), expr("u1_shr", UINT), expr("u1_sub", UINT)],
+    ),
     Case(
         "b1",
         "bool consts and equality",
@@ -128,8 +166,12 @@ CASES = [
             block("b2_or_runs", NUMERIC),
         ],
     ),
-    Case("b3", "mutable locals", [block("b3_set", NUMERIC, ["t"])]),
-    Case("c1", "if/else", [block("c1_valued", NUMERIC, ["t"]), block("c1_stmt", NUMERIC, ["t"])]),
+    Case("b3", "mutable locals", [block("b3_set", NUMERIC, ["t"]), block("b3_bool", FIRST, ["t", "b"])]),
+    Case(
+        "c1",
+        "if/else",
+        [block("c1_valued", NUMERIC, ["t"]), block("c1_stmt", NUMERIC, ["t"]), block("c1_chain", NUMERIC, ["t"])],
+    ),
     Case("c2", "loop left by a labeled return", [block("c2_loop", NUMERIC, ["t"])]),
     Case("c3", "skipping an iteration", [block("c3_skip", NUMERIC, ["t"])]),
     Case("c4", "nested loops, inner leaves outer", [block("c4_nested", NUMERIC, ["t"])]),
@@ -142,13 +184,20 @@ CASES = [
     ),
     Case(
         "f1",
-        "functions of 0, 1 and 3 parameters",
+        "functions of 0, 1 and 3 parameters, a bool parameter",
         [
             expr("f1_zero", NUMERIC, ["t", "zero"]),
             expr("f1_one", NUMERIC, ["t", "one"]),
             expr("f1_three", NUMERIC, ["t", "three"]),
+            expr("f1_pick_true", NUMERIC, ["t", "pick"]),
+            expr("f1_pick_false", NUMERIC, ["t", "pick"]),
         ],
-        [Fn("zero", [], "t", [], False), _ONE, Fn("three", [("a", "t"), ("b2", "t"), ("c", "t")], "t", [], False)],
+        [
+            Fn("zero", [], "t", [], False),
+            _ONE,
+            Fn("three", [("a", "t"), ("b2", "t"), ("c", "t")], "t", [], False),
+            Fn("pick", [("c", "b"), ("a", "t")], "t", [], False),
+        ],
     ),
     Case(
         "f2",
@@ -227,7 +276,12 @@ CASES = [
     Case(
         "x4",
         "binary operator on mismatched types",
-        [expr("x4_add", PAIRS_MISMATCH, ["s", "d"], bad=True)],
+        [
+            expr("x4_add", PAIRS_MISMATCH, ["s", "d"], bad=True),
+            expr("x4_eq", PAIRS_MISMATCH, ["s", "d"], bad=True),
+            expr("x4_lt", PAIRS_MISMATCH, ["s", "d"], bad=True),
+            expr("x4_bool", FIRST, ["t"], bad=True),
+        ],
         negative=True,
     ),
     Case(
@@ -272,6 +326,18 @@ CASES = [
         ],
         negative=True,
     ),
+    Case(
+        "x15",
+        "const outside the type's range",
+        [expr("x15_range", BOUNDED, ["t", "k"], bad=True)],
+        negative=True,
+    ),
+    Case(
+        "x16",
+        "a value of the wrong type assigned to a local",
+        [block("x16_set", FIRST, ["t"], bad=True)],
+        negative=True,
+    ),
 ]
 
 CASE_IDS = [c.id for c in CASES]
@@ -288,8 +354,10 @@ def checks():
     return [c for case_ in CASES for c in case_.checks]
 
 
-def assignments(types, over):
-    """The op assignments, lists of (op, type name), a check runs with on a kit whose TYPES are `types`."""
+def assignments(kit, over):
+    """The op assignments, lists of (op, type name or, for `k`, number), a check runs with on `kit` (its TYPES, and
+    BITS: the width of each integer type, None when unbounded)."""
+    types = kit.TYPES
     ints = types["int"] + types["uint"]
     floats = types["float"]
     if over == NUMERIC:
@@ -300,6 +368,19 @@ def assignments(types, over):
         return [[("t", n)] for n in ints]
     if over == UINT:
         return [[("t", n)] for n in types["uint"]]
+    if over == INT:
+        return [[("t", n)] for n in types["int"]]
+    if over == FLOAT:
+        return [[("t", n)] for n in floats]
+    if over == BOUNDED:
+        # Number literals are doubles: a value past a 64-bit range has no literal, so wider types have no check.
+        out = []
+        for category, signed in [("int", True), ("uint", False)]:
+            for n in types[category]:
+                bits = kit.BITS[n]
+                if bits is not None and bits <= 32:
+                    out.append([("t", n), ("k", 2 ** (bits - 1 if signed else bits))])
+        return out
     if over == FIRST:
         return [[("t", types["int"][0])]]
     if over == PAIRS_WRAP:
@@ -323,4 +404,4 @@ def assignments(types, over):
 
 
 def assignment_name(assignment):
-    return "-".join(n for _, n in assignment)
+    return "-".join(n for _, n in assignment if isinstance(n, str))

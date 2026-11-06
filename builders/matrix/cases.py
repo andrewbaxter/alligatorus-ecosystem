@@ -46,6 +46,11 @@ def _bin(e, name, a, b_, want):
     return e.eq(e.mb.operator_binary(name, k(e, a), k(e, b_)), k(e, want))
 
 
+def _cmp_k(e, name, a, b_):
+    """`a <name> b_` on two consts of `t`."""
+    return e.mb.operator_binary(name, k(e, a), k(e, b_))
+
+
 def both(e, a, b_):
     """`a` and `b_` without the `and` operator or a bool constant: `if a { b_ } else { a }`."""
     return e.if_else(a, b_, a)
@@ -89,6 +94,26 @@ def _short(which, left, want_count):
 
 
 # --- C: control flow ---
+
+
+def _c1_chain(e):
+    """`if .. else if .. else`: the middle branch taken."""
+    mb = e.mb
+    chain = e.if_else(
+        mb.operator_gt(k(e, 2), k(e, 3)), k(e, 1), e.if_else(mb.operator_lt(k(e, 2), k(e, 3)), k(e, 2), k(e, 3))
+    )
+    return e.seq(e.let("v", chain), yield_(e, e.eq(e.v("v"), k(e, 2))))
+
+
+def _b3_bool(e):
+    """A bool local set from a comparison, negated, and read as a condition."""
+    return e.seq(
+        e.let("f", e.mb.operator_lt(k(e, 1), k(e, 2))),
+        e.let("x", k(e, 0)),
+        e.mb.set(e.v("f"), e.not_(e.v("f"))),
+        e.if_else(e.v("f"), e.mb.set(e.v("x"), k(e, 1)), e.mb.set(e.v("x"), k(e, 2))),
+        yield_(e, e.eq(e.v("x"), k(e, 2))),
+    )
 
 
 def _c1_stmt(e):
@@ -209,6 +234,11 @@ def _one(e):
     return e.mb.operator_add(op(e, "a"), k(e, 1))
 
 
+def _pick(e):
+    """`a` when `c`, else `a + 1`."""
+    return e.if_else(op(e, "c"), op(e, "a"), e.mb.operator_add(op(e, "a"), k(e, 1)))
+
+
 # --- D: data structures ---
 
 
@@ -233,12 +263,16 @@ def _d4_set(e):
     )
 
 
-def _d6(variant, payload, want):
-    """Matches a union value of `variant` (with `payload`, or none) into `got`: the payload, or 1 for `none`."""
+def _matched(decl, typed, first, variant, payload, want):
+    """A value of the declared type `decl` made by its constructor `variant` (over the const `payload`, or `()`),
+    cast to the declaration's `type` when `typed` (a union), matched into `got`: the payload under its `first`
+    variant, 1 under `none`; the check compares `got` with `want`."""
 
     def gen(e):
-        u = op(e, "U")
-        value = e.mb.as_(e.call(e.fld(u, variant), k(e, payload) if payload is not None else e.tup()), e.fld(u, "type"))
+        d = op(e, decl)
+        value = e.call(e.fld(d, variant), e.tup() if payload is None else k(e, payload))
+        if typed:
+            value = e.mb.as_(value, e.fld(d, "type"))
         return e.seq(
             e.let("a", value),
             e.let("got", k(e, 0)),
@@ -246,30 +280,10 @@ def _d6(variant, payload, want):
                 e.v("a"),
                 "pl",
                 None,
-                e.p("num", e.mb.set(e.v("got"), e.v("pl"))),
+                e.p(first, e.mb.set(e.v("got"), e.v("pl"))),
                 e.p("none", e.mb.set(e.v("got"), k(e, 1))),
             ),
             yield_(e, e.eq(e.v("got"), k(e, want))),
-        )
-
-    return gen
-
-
-def _d7(some):
-    def gen(e):
-        o = op(e, "O")
-        value = e.call(e.fld(o, "some"), k(e, 9)) if some else e.call(e.fld(o, "none"), e.tup())
-        return e.seq(
-            e.let("a", value),
-            e.let("got", k(e, 0)),
-            e.match_of(
-                e.v("a"),
-                "pl",
-                None,
-                e.p("some", e.mb.set(e.v("got"), e.v("pl"))),
-                e.p("none", e.mb.set(e.v("got"), k(e, 1))),
-            ),
-            yield_(e, e.eq(e.v("got"), k(e, 9 if some else 1))),
         )
 
     return gen
@@ -388,6 +402,14 @@ def _x11(exhaustive):
     return gen
 
 
+def _x16(good):
+    def gen(e):
+        value = k(e, 2) if good else _cmp(e)
+        return e.seq(e.let("x", k(e, 1)), e.mb.set(e.v("x"), value), yield_(e, e.eq(e.v("x"), k(e, 2))))
+
+    return gen
+
+
 def _same(e):
     return e.eq(k(e, 1), k(e, 1))
 
@@ -400,7 +422,15 @@ GENS = {
     "n2_sub": lambda e: _bin(e, "sub", 5, 3, 2),
     "n2_mul": lambda e: _bin(e, "mul", 2, 3, 6),
     "n2_neg": lambda e: e.eq(e.mb.operator_add(e.mb.operator_neg(k(e, 2)), k(e, 5)), k(e, 3)),
+    "n2_group_mul": lambda e: e.eq(e.mb.operator_mul(e.mb.operator_add(k(e, 2), k(e, 3)), k(e, 4)), k(e, 20)),
+    "n2_group_add": lambda e: e.eq(e.mb.operator_add(k(e, 2), e.mb.operator_mul(k(e, 3), k(e, 4))), k(e, 14)),
+    "n2_sub_left": lambda e: e.eq(e.mb.operator_sub(e.mb.operator_sub(k(e, 10), k(e, 4)), k(e, 3)), k(e, 3)),
+    "n2_sub_right": lambda e: e.eq(e.mb.operator_sub(k(e, 10), e.mb.operator_sub(k(e, 4), k(e, 3))), k(e, 9)),
+    "n2_neg_group": lambda e: e.eq(
+        e.mb.operator_add(e.mb.operator_neg(e.mb.operator_add(k(e, 2), k(e, 3))), k(e, 10)), k(e, 5)
+    ),
     "n3_div": lambda e: _bin(e, "div", 6, 2, 3),
+    "n3_int": lambda e: _bin(e, "div", 7, 2, 3),
     "n4_eq": lambda e: e.eq(k(e, 2), k(e, 2)),
     "n4_ne": lambda e: e.mb.operator_ne(k(e, 2), k(e, 3)),
     "n4_lt": lambda e: e.mb.operator_lt(k(e, 2), k(e, 3)),
@@ -408,16 +438,31 @@ GENS = {
     "n4_gt": lambda e: e.mb.operator_gt(k(e, 3), k(e, 2)),
     "n4_ge": lambda e: e.mb.operator_ge(k(e, 3), k(e, 3)),
     "n4_not_lt": lambda e: e.not_(e.mb.operator_lt(k(e, 3), k(e, 2))),
+    "n4_le_lt": lambda e: _cmp_k(e, "le", 2, 3),
+    "n4_ge_gt": lambda e: _cmp_k(e, "ge", 3, 2),
+    "n4_neg_lt": lambda e: _cmp_k(e, "lt", -2, 1),
+    "n4_neg_gt": lambda e: _cmp_k(e, "gt", -1, -2),
     "n4_cond": _n4_cond,
     "n5_wrap": _conv("wrap"),
     "n5_to_float": _conv("to_float"),
     "n5_trunc": _conv("trunc"),
+    "n6_const": lambda e: e.eq(k(e, 2.5), k(e, 2.5)),
+    "n6_add": lambda e: _bin(e, "add", 1.5, 1, 2.5),
+    "n6_div": lambda e: _bin(e, "div", 5, 2, 2.5),
+    "n6_lt": lambda e: _cmp_k(e, "lt", 2.5, 3),
+    "n6_trunc": lambda e: e.eq(e.call_m(k(e, 2.5, "s"), "trunc", op(e, "d")), k(e, 2, "d")),
     "i1_mod": lambda e: _bin(e, "mod", 7, 2, 1),
     "i2_and": lambda e: _bin(e, "and", 6, 3, 2),
     "i2_or": lambda e: _bin(e, "or", 6, 3, 7),
     "i2_xor": lambda e: _bin(e, "xor", 6, 3, 5),
+    "i2_not": lambda e: e.eq(e.mb.operator_bit_not(k(e, 6)), k(e, -7)),
     "i3_shl": lambda e: _bin(e, "shl", 3, 2, 12),
     "i3_shr": lambda e: _bin(e, "shr", 12, 2, 3),
+    "i3_ushr": lambda e: _bin(e, "ushr", 12, 2, 3),
+    "u1_gt": lambda e: _cmp_k(e, "gt", 200, 100),
+    "u1_div": lambda e: _bin(e, "div", 200, 2, 100),
+    "u1_shr": lambda e: _bin(e, "shr", 200, 1, 100),
+    "u1_sub": lambda e: _bin(e, "sub", 250, 50, 200),
     "b1_true": lambda e: kb(e, True),
     "b1_not_false": lambda e: e.not_(kb(e, False)),
     "b1_eq": lambda e: e.eq(kb(e, True), kb(e, True)),
@@ -437,7 +482,9 @@ GENS = {
     "c1_valued": lambda e: e.seq(
         e.let("v", e.if_else(e.mb.operator_lt(k(e, 2), k(e, 3)), k(e, 1), k(e, 2))), yield_(e, e.eq(e.v("v"), k(e, 1)))
     ),
+    "b3_bool": _b3_bool,
     "c1_stmt": _c1_stmt,
+    "c1_chain": _c1_chain,
     "c2_loop": _c2_loop,
     "c3_skip": _c3_skip,
     "c4_nested": _c4_nested,
@@ -450,6 +497,9 @@ GENS = {
     "f1_zero_body": lambda e: k(e, 7),
     "f1_one_body": _one,
     "f1_three_body": lambda e: e.mb.operator_add(e.mb.operator_add(op(e, "a"), op(e, "b2")), op(e, "c")),
+    "f1_pick_true": lambda e: e.eq(call(e, "pick", e.mb.operator_lt(k(e, 1), k(e, 2)), k(e, 4)), k(e, 4)),
+    "f1_pick_false": lambda e: e.eq(call(e, "pick", e.mb.operator_gt(k(e, 1), k(e, 2)), k(e, 4)), k(e, 5)),
+    "f1_pick_body": _pick,
     "f2_call": lambda e: e.seq(call(e, "noop", k(e, 1)), yield_(e, _same(e))),
     "f2_noop_body": lambda e: e.seq(e.let("x", e.mb.operator_add(op(e, "a"), k(e, 1)))),
     "f3_fact": lambda e: e.eq(call(e, "fact", k(e, 5)), k(e, 120)),
@@ -472,10 +522,10 @@ GENS = {
     "d5_tuple": lambda e: e.seq(
         e.let("tp", e.tup(k(e, 1), k(e, 2))), yield_(e, e.eq(e.mb.field(e.v("tp"), e.n(1)), k(e, 2)))
     ),
-    "d6_payload": _d6("num", 7, 7),
-    "d6_empty": _d6("none", None, 1),
-    "d7_some": _d7(True),
-    "d7_none": _d7(False),
+    "d6_payload": _matched("U", True, "num", "num", 7, 7),
+    "d6_empty": _matched("U", True, "num", "none", None, 1),
+    "d7_some": _matched("O", False, "some", "some", 9, 9),
+    "d7_none": _matched("O", False, "some", "none", None, 1),
     "d8_sum": _d8_sum,
     "d9_walk": _d9_walk,
     "o1_twice": lambda e: e.eq(_via(e, "A"), k(e, 6)),
@@ -494,6 +544,12 @@ GENS = {
     "x3_num_bool_bad": lambda e: e.mb.as_(e.n(1), op(e, "b")),
     "x4_add": lambda e: e.eq(e.mb.operator_add(k(e, 1, "s"), k(e, 1, "s")), k(e, 2, "s")),
     "x4_add_bad": lambda e: e.eq(e.mb.operator_add(k(e, 1, "s"), k(e, 1, "d")), k(e, 2, "s")),
+    "x4_eq": lambda e: e.eq(k(e, 1, "s"), k(e, 1, "s")),
+    "x4_eq_bad": lambda e: e.eq(k(e, 1, "s"), k(e, 1, "d")),
+    "x4_lt": lambda e: e.mb.operator_lt(k(e, 1, "s"), k(e, 2, "s")),
+    "x4_lt_bad": lambda e: e.mb.operator_lt(k(e, 1, "s"), k(e, 2, "d")),
+    "x4_bool": lambda e: e.eq(e.mb.operator_add(k(e, 1), k(e, 1)), k(e, 2)),
+    "x4_bool_bad": lambda e: e.eq(e.mb.operator_add(_cmp(e), k(e, 1)), k(e, 2)),
     "x5_arg": lambda e: e.eq(call(e, "one", k(e, 1)), k(e, 2)),
     "x5_arg_bad": lambda e: e.eq(call(e, "one", _cmp(e)), k(e, 2)),
     "x5_one_body": _one,
@@ -525,6 +581,10 @@ GENS = {
     "x14_int_bad": _x14(None),
     "x14_float": _x14("to_float"),
     "x14_float_bad": _x14(None),
+    "x15_range": _same,
+    "x15_range_bad": lambda e: e.eq(e.mb.as_(op(e, "k"), op(e, "t")), k(e, 1)),
+    "x16_set": _x16(True),
+    "x16_set_bad": _x16(False),
 }
 
 
