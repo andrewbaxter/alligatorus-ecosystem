@@ -26,17 +26,34 @@ def module(e):
                 name,
                 e.call(
                     llvm(factory),
-                    e.rec(e.p("mod", e.v("ll")), e.p("name", e.s(name)), e.p(slot, ty), e.p(key, init_)),
+                    e.rec(
+                        e.p("mod", e.v("ll")),
+                        e.p("name", e.s(name)),
+                        e.p(slot, ty),
+                        e.p(key, init_),
+                    ),
                 ),
             )
         )
 
     for name, base in [("t_i8", "i8"), ("t_u8", "u8"), ("t_f64", "f64")]:
         top.append(e.let(name, llvm(base)))
-    for name, to in [("p_i8", "t_i8"), ("p_u8", "t_u8"), ("p_i32", "t_i32"), ("p_f64", "t_f64")]:
+    for name, to in [
+        ("p_i8", "t_i8"),
+        ("p_u8", "t_u8"),
+        ("p_i32", "t_i32"),
+        ("p_f64", "t_f64"),
+    ]:
         top.append(e.let(name, e.call(llvm("ptr"), e.v(to))))
     top.append(e.let("p_p_i32", e.call(llvm("ptr"), e.v("p_i32"))))
-    top.append(e.let("arr3_t", e.call(llvm("array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(3))))))
+    top.append(
+        e.let(
+            "arr3_t",
+            e.call(
+                llvm("array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(3)))
+            ),
+        )
+    )
     top.append(
         e.let(
             "pt_t",
@@ -47,28 +64,69 @@ def module(e):
                     e.p(
                         "fields",
                         e.tup(
-                            e.call(llvm("field"), e.rec(e.p("name", e.s("x")), e.p("ty", e.v("t_i32")))),
-                            e.call(llvm("field"), e.rec(e.p("name", e.s("p")), e.p("ty", e.v("p_i32")))),
+                            e.call(
+                                llvm("field"),
+                                e.rec(e.p("name", e.s("x")), e.p("ty", e.v("t_i32"))),
+                            ),
+                            e.call(
+                                llvm("field"),
+                                e.rec(e.p("name", e.s("p")), e.p("ty", e.v("p_i32"))),
+                            ),
                         ),
                     ),
                 ),
             ),
         )
     )
-    top.append(e.let("main_fn_t", e.call(llvm("fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
-    top.append(e.let("null_i32", e.call(llvm("ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("p_i32"))))))
+    top.append(
+        e.let(
+            "main_fn_t",
+            e.call(llvm("fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+        )
+    )
+    top.append(
+        e.let(
+            "null_i32",
+            e.call(
+                llvm("ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("p_i32")))
+            ),
+        )
+    )
     data("global_def", "g_i", e.v("t_i32"), init("int", e.n(7)))
     data("global_def", "g_f", e.v("t_f64"), init("float", e.n(2.5)))
     data("const_list", "c_b", e.v("t_i8"), init("bytes", e.s("ab")))
-    data("const_list", "c_ub", e.v("t_u8"), init("ubytes", e.list_new(e.mb.builtin("types", "ubyte"), e.n(200))))
-    data("global_list", "g_ints", e.v("t_i32"), init("ints", e.list_new(e.mb.types_long(), e.n(3), e.n(4), e.n(5))))
-    data("const_list", "c_fl", e.v("t_f64"), init("floats", e.list_new(e.types_double(), e.n(1.5), e.n(2.5))))
-    data("const_list", "c_ptrs", e.v("p_i32"), init("ptrs", e.list_new(e.mb.eval_value(), e.v("g_i"))))
+    data(
+        "const_list",
+        "c_ub",
+        e.v("t_u8"),
+        init("ubytes", e.list_new(e.mb.builtin("types", "ubyte"), e.n(200))),
+    )
+    data(
+        "global_list",
+        "g_ints",
+        e.v("t_i32"),
+        init("ints", e.list_new(e.mb.types_long(), e.n(3), e.n(4), e.n(5))),
+    )
+    data(
+        "const_list",
+        "c_fl",
+        e.v("t_f64"),
+        init("floats", e.list_new(e.types_double(), e.n(1.5), e.n(2.5))),
+    )
+    data(
+        "const_list",
+        "c_ptrs",
+        e.v("p_i32"),
+        init("ptrs", e.list_new(e.mb.eval_value(), e.v("g_i"))),
+    )
     data(
         "const_def",
         "c_pt",
         e.v("pt_t"),
-        init("agg", e.list_new(llvm("init_t"), init("int", e.n(9)), init("ptr", e.v("g_i")))),
+        init(
+            "agg",
+            e.list_new(llvm("init_t"), init("int", e.n(9)), init("ptr", e.v("g_i"))),
+        ),
     )
     data("const_def", "c_z", e.v("arr3_t"), init("zero"))
     data("const_def", "c_n", e.v("p_i32"), init("null"))
@@ -78,7 +136,10 @@ def module(e):
 
     def at(value, to, i):
         """Element `i` of the data `value` points to, as `to` (a pointer type binding)."""
-        return e.mb.field(e.call(lo("ptr_cast"), e.rec(e.p("value", value), e.p("to", lo(to)))), e.n(i))
+        return e.mb.field(
+            e.call(lo("ptr_cast"), e.rec(e.p("value", value), e.p("to", lo(to)))),
+            e.n(i),
+        )
 
     def i32(n):
         return e.mb.as_(e.n(n), lo("t_i32"))

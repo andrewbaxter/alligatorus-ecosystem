@@ -10,7 +10,12 @@ from ..apps import func, fails_check, wasi_finish, wasi_setup, wasi_top
 def module(e):
     setup = []
     wasi_setup(e, setup)
-    setup.append(e.let("pair_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))))
+    setup.append(
+        e.let(
+            "pair_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        )
+    )
     # a slice of bytes: the target's (ptr(u8), i32) tuple viewed as its own type, its parts the places `data`, `len`
     setup.append(e.let("slice", e.import_local("slice", "slice-wasm.atz")))
     setup.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
@@ -30,7 +35,10 @@ def module(e):
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
@@ -57,7 +65,11 @@ def module(e):
             "pair",
             ["n"],
             "pair_fn_t",
-            returning(e.mb.as_(e.tup(e.v("n"), e.mb.operator_add(e.v("n"), e.n(2))), lo("pair_t"))),
+            returning(
+                e.mb.as_(
+                    e.tup(e.v("n"), e.mb.operator_add(e.v("n"), e.n(2))), lo("pair_t")
+                )
+            ),
         )
     )
     top.append(
@@ -68,7 +80,11 @@ def module(e):
             "diff",
             ["p"],
             "diff_fn_t",
-            returning(e.mb.operator_sub(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0)))),
+            returning(
+                e.mb.operator_sub(
+                    e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))
+                )
+            ),
         )
     )
     top.append(
@@ -82,7 +98,9 @@ def module(e):
             returning(
                 e.mb.operator_add(
                     e.mb.operator_mul(e.v("a"), e.n(100)),
-                    e.mb.operator_sub(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))),
+                    e.mb.operator_sub(
+                        e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))
+                    ),
                 )
             ),
         )
@@ -124,7 +142,11 @@ def module(e):
             "sl_fn_t",
             returning(
                 e.mb.as_(
-                    e.tup(conv("int_to_ptr", e.v("n"), "t_pu8"), e.mb.operator_add(e.v("n"), e.n(2))), lo("str_of")
+                    e.tup(
+                        conv("int_to_ptr", e.v("n"), "t_pu8"),
+                        e.mb.operator_add(e.v("n"), e.n(2)),
+                    ),
+                    lo("str_of"),
                 )
             ),
         )
@@ -141,10 +163,13 @@ def module(e):
                 e.mb.operator_add(
                     e.mb.operator_add(
                         e.mb.operator_mul(e.v("a"), e.n(1000)),
-                        e.mb.operator_mul(e.call(e.fld(e.v("b"), "wrap"), lo("t_i32")), e.n(100)),
+                        e.mb.operator_mul(
+                            e.call(e.fld(e.v("b"), "wrap"), lo("t_i32")), e.n(100)
+                        ),
                     ),
                     e.mb.operator_add(
-                        e.mb.operator_mul(e.v("c"), e.n(10)), e.call(e.fld(e.v("d"), "wrap"), lo("t_i32"))
+                        e.mb.operator_mul(e.v("c"), e.n(10)),
+                        e.call(e.fld(e.v("d"), "wrap"), lo("t_i32")),
                     ),
                 )
             ),
@@ -174,13 +199,36 @@ def module(e):
             check(e.eq(e.mb.field(e.v("q"), e.n(0)), e.n(10))),
             check(e.eq(e.mb.field(e.v("q"), e.n(1)), e.n(12))),
             e.let("c", i32(1)),
-            check(e.eq(e.mb.field(e.if_else(e.eq(e.v("c"), e.n(1)), pair(20), pair(30)), e.n(0)), e.n(20))),
+            check(
+                e.eq(
+                    e.mb.field(
+                        e.if_else(e.eq(e.v("c"), e.n(1)), pair(20), pair(30)), e.n(0)
+                    ),
+                    e.n(20),
+                )
+            ),
             e.let("r", e.if_else(e.eq(e.v("c"), e.n(1)), pair(20), pair(30))),
             check(e.eq(e.mb.field(e.v("r"), e.n(1)), e.n(22))),
-            check(e.eq(e.call(lo("diff"), e.if_else(e.eq(e.v("c"), e.n(0)), pair(20), pair(30))), e.n(2))),
+            check(
+                e.eq(
+                    e.call(
+                        lo("diff"),
+                        e.if_else(e.eq(e.v("c"), e.n(0)), pair(20), pair(30)),
+                    ),
+                    e.n(2),
+                )
+            ),
             e.let("w", e.mb.labeled("w", e.seq(e.mb.return_to("w", pair(40))))),
             check(e.eq(e.mb.field(e.v("w"), e.n(0)), e.n(40))),
-            check(e.eq(e.call(lo("diff"), e.mb.labeled("w2", e.seq(e.mb.return_to("w2", pair(50))))), e.n(2))),
+            check(
+                e.eq(
+                    e.call(
+                        lo("diff"),
+                        e.mb.labeled("w2", e.seq(e.mb.return_to("w2", pair(50)))),
+                    ),
+                    e.n(2),
+                )
+            ),
             # the projections of two unbound pair results spliced into one argument tuple, in call order
             check(
                 e.eq(

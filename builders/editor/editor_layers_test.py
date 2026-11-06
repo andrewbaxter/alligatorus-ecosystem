@@ -17,7 +17,12 @@ def module(e):
         "editor-layers-test.json",
         "1",
         [("layers", editor_layers.FILE), ("webidl", "webidl-wasm.atz")],
-        [("b_move", "button_t"), ("b_remove", "button_t"), ("b_churn", "button_t"), ("ll", "layers.llc_t")],
+        [
+            ("b_move", "button_t"),
+            ("b_remove", "button_t"),
+            ("b_churn", "button_t"),
+            ("ll", "layers.llc_t"),
+        ],
     )
     k = app.k
     v = e.v
@@ -40,18 +45,46 @@ def module(e):
 
     app.let(
         "h_count",
-        e.call(e.fld(e.v("webidl"), "intrinsic"), e.rec(p("iface", e.s("")), p("member", e.s("handle_count")))),
+        e.call(
+            e.fld(e.v("webidl"), "intrinsic"),
+            e.rec(p("iface", e.s("")), p("member", e.s("handle_count"))),
+        ),
     )
 
     start = e.seq(
         e.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
-        e.let("b_move", app.ui("button", v("side"), app.s("s_move"), app.handler("on_move"))),
-        e.let("b_remove", app.ui("button", v("side"), app.s("s_remove"), app.handler("on_remove"))),
-        e.let("b_churn", app.ui("button", v("side"), app.s("s_churn"), app.handler("on_churn"))),
-        e.let("ll", k.lib("layers", "ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer"))),
-        *[k.lib("layers", "ll_add", v("ll"), e.n(id_), app.s(name)) for id_, name in LAYERS],
+        e.let(
+            "b_move",
+            app.ui("button", v("side"), app.s("s_move"), app.handler("on_move")),
+        ),
+        e.let(
+            "b_remove",
+            app.ui("button", v("side"), app.s("s_remove"), app.handler("on_remove")),
+        ),
+        e.let(
+            "b_churn",
+            app.ui("button", v("side"), app.s("s_churn"), app.handler("on_churn")),
+        ),
+        e.let(
+            "ll",
+            k.lib(
+                "layers",
+                "ll_new",
+                v("st"),
+                app.s("k_layers"),
+                v("side"),
+                app.handler("on_layer"),
+            ),
+        ),
+        *[
+            k.lib("layers", "ll_add", v("ll"), e.n(id_), app.s(name))
+            for id_, name in LAYERS
+        ],
     )
-    fields = {name: k.m(v(name), "move", e.tup()) for name in ["b_move", "b_remove", "b_churn", "ll"]}
+    fields = {
+        name: k.m(v(name), "move", e.tup())
+        for name in ["b_move", "b_remove", "b_churn", "ll"]
+    }
     app.event("on_layer", app.commit())
     app.event("on_move", LL("ll_move", e.n(3), e.n(0)))
     app.event("on_remove", e.seq(LL("ll_remove", e.n(2)), app.commit()))
@@ -60,7 +93,14 @@ def module(e):
         "on_churn",
         e.seq(
             e.let("before", k.call("h_count")),
-            k.for_("i", 0, e.n(CHURN), "churn", LL("ll_add", e.n(9), app.s("n_x")), LL("ll_remove", e.n(9))),
+            k.for_(
+                "i",
+                0,
+                e.n(CHURN),
+                "churn",
+                LL("ll_add", e.n(9), app.s("n_x")),
+                LL("ll_remove", e.n(9)),
+            ),
             e.let("after", k.call("h_count")),
             e.let("buf", k.call("bytes_new", e.tup())),
             e.seq(
@@ -68,7 +108,10 @@ def module(e):
                 k.m(
                     v("w"),
                     "int",
-                    k.sub(k.m(v("after"), "wrap", k.lo("t_i32")), k.m(v("before"), "wrap", k.lo("t_i32"))),
+                    k.sub(
+                        k.m(v("after"), "wrap", k.lo("t_i32")),
+                        k.m(v("before"), "wrap", k.lo("t_i32")),
+                    ),
                 ),
             ),
             k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),

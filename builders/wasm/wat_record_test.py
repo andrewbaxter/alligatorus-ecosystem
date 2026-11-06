@@ -13,10 +13,18 @@ def module(e):
     setup.append(
         e.let(
             "pt_t",
-            e.call(e.fld(e.v("wasm"), "record"), e.rec(e.p("x", e.v("t_i32")), e.p("y", e.v("t_i32")))),
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(e.p("x", e.v("t_i32")), e.p("y", e.v("t_i32"))),
+            ),
         )
     )
-    setup.append(e.let("pair_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))))
+    setup.append(
+        e.let(
+            "pair_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        )
+    )
     for name, params, ret in [
         ("start_fn_t", [], "t_void"),
         ("mk_fn_t", ["t_i32"], "pt_t"),
@@ -28,7 +36,10 @@ def module(e):
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
@@ -58,7 +69,15 @@ def module(e):
             "mk",
             ["n"],
             "mk_fn_t",
-            returning(e.mb.as_(e.rec(e.p("y", e.mb.operator_add(e.v("n"), e.n(2))), e.p("x", e.v("n"))), lo("pt_t"))),
+            returning(
+                e.mb.as_(
+                    e.rec(
+                        e.p("y", e.mb.operator_add(e.v("n"), e.n(2))),
+                        e.p("x", e.v("n")),
+                    ),
+                    lo("pt_t"),
+                )
+            ),
         )
     )
     top.append(
@@ -80,7 +99,11 @@ def module(e):
             "diff",
             ["q"],
             "diff_fn_t",
-            returning(e.mb.operator_sub(e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0)))),
+            returning(
+                e.mb.operator_sub(
+                    e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0))
+                )
+            ),
         )
     )
 
@@ -99,13 +122,26 @@ def module(e):
             check(e.eq(fld(e.v("r"), "y"), e.n(7))),
             check(e.eq(e.call(lo("sum"), mk(10)), e.n(22))),
             e.let("n", i32(3)),
-            e.let("s", e.rec(e.p("x", e.v("n")), e.p("y", e.mb.operator_mul(e.v("n"), e.n(4))))),
+            e.let(
+                "s",
+                e.rec(
+                    e.p("x", e.v("n")), e.p("y", e.mb.operator_mul(e.v("n"), e.n(4)))
+                ),
+            ),
             check(e.eq(fld(e.v("s"), "y"), e.n(12))),
             check(e.eq(e.call(lo("sum"), e.v("s")), e.n(15))),
             e.let("h", e.rec(e.p("x", e.v("n")), e.p("y", e.n(100)))),
             check(e.eq(fld(e.v("h"), "y"), e.n(100))),
             check(e.eq(e.call(lo("sum"), e.v("h")), e.n(103))),
-            check(e.eq(e.call(lo("sum"), e.mb.as_(e.rec(e.p("x", e.n(1)), e.p("y", e.n(2))), lo("pt_t"))), e.n(3))),
+            check(
+                e.eq(
+                    e.call(
+                        lo("sum"),
+                        e.mb.as_(e.rec(e.p("x", e.n(1)), e.p("y", e.n(2))), lo("pt_t")),
+                    ),
+                    e.n(3),
+                )
+            ),
             e.let("t", e.tup(e.v("n"), e.mb.operator_add(e.v("n"), e.n(2)))),
             check(e.eq(e.mb.field(e.v("t"), e.n(1)), e.n(5))),
             check(e.eq(e.call(lo("diff"), e.v("t")), e.n(2))),

@@ -17,7 +17,9 @@ def module(e, imports, checks):
     top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     top.append(e.let("proc_exit_t", e.fld(e.v("wasi"), "proc_exit_t")))
     top.append(e.let("fd_write_t", e.fld(e.v("wasi"), "fd_write_t")))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
+    top.append(
+        e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void")))
+    )
     top.append(e.let("start_t", k.fn_t([], "t_void")))
     for name, file in imports:
         top.append(e.let(name, e.import_local(name, file)))
@@ -60,7 +62,11 @@ def module(e, imports, checks):
     def check(cond):
         count[0] += 1
         return e.if_only(
-            e.not_(cond), e.if_only(e.mb.operator_eq(e.v("fail"), e.n(0)), e.mb.set(e.v("fail"), e.n(count[0])))
+            e.not_(cond),
+            e.if_only(
+                e.mb.operator_eq(e.v("fail"), e.n(0)),
+                e.mb.set(e.v("fail"), e.n(count[0])),
+            ),
         )
 
     k.check = check
@@ -80,13 +86,21 @@ def module(e, imports, checks):
             e.let("digits", k.lib("text", "int_text", k.mut(v("b"), "bytes"), v("n"))),
             k.m(v("b"), "push", k.m(k.i32(10), "wrap", k.lo("t_u8"))),
             k.set(k.at(v("buf"), 0, "t_pi32"), k.addr(e.fld(v("b"), "data"))),
-            k.set(k.at(v("buf"), 1, "t_pi32"), e.mb.as_(e.fld(v("b"), "len"), k.lo("t_i32"))),
+            k.set(
+                k.at(v("buf"), 1, "t_pi32"),
+                e.mb.as_(e.fld(v("b"), "len"), k.lo("t_i32")),
+            ),
             e.seq(
                 e.let(
                     "werr",
                     e.call(
                         k.lo("fd_write"),
-                        e.tup(e.n(1), k.ptr_of(v("buf"), "t_pv"), e.n(1), k.ptr_of(k.add(v("buf"), e.n(8)), "t_pu32")),
+                        e.tup(
+                            e.n(1),
+                            k.ptr_of(v("buf"), "t_pv"),
+                            e.n(1),
+                            k.ptr_of(k.add(v("buf"), e.n(8)), "t_pu32"),
+                        ),
                     ),
                 )
             ),
@@ -102,7 +116,14 @@ def module(e, imports, checks):
         e.let("fail", k.i32(0)),
         *checks(k),
         k.if_(k.ne(v("fail"), e.n(0)), print_(v("fail"))),
-        k.call("proc_exit", k.m(k.ifelse(k.ne(v("fail"), e.n(0)), k.i32(1), k.i32(0)), "wrap", k.lo("t_u32"))),
+        k.call(
+            "proc_exit",
+            k.m(
+                k.ifelse(k.ne(v("fail"), e.n(0)), k.i32(1), k.i32(0)),
+                "wrap",
+                k.lo("t_u32"),
+            ),
+        ),
     )
     top.append(
         e.call(
@@ -116,5 +137,7 @@ def module(e, imports, checks):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

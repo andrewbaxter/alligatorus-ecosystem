@@ -18,6 +18,7 @@
   element (option.atz: matching a temporary moves it out), and `clear()` and the owned vec's drop destroy every
   element. `data` is the raw under
   pointer: reading an element through it is the unsafe path.
+`zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).
 The methods and the helpers (`vec_<elem>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
 dependency. Memory comes from wasm-alloc.atz (wasm) or libc (llvm); an allocation that fails traps, as does growing
@@ -28,7 +29,13 @@ stands in for a growable string.
 from ..memory import destructor, lifetimes, readonly
 from ..core import values
 from ..eco_mb import p
-from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_dispatch, levels_impl
+from ..memory.destructor import (
+    refuse_borrow_part,
+    floor_none,
+    floor_join,
+    levels_dispatch,
+    levels_impl,
+)
 from .. import target_mb as tm
 from ..target_mb import (
     TargetKind,
@@ -46,6 +53,8 @@ from ..target_mb import (
     err_cve,
     fail_ret,
     fn_type_of,
+    func_dep,
+    header_cell,
     graft,
     handle_methods,
     handle_type,
@@ -73,7 +82,17 @@ LEN_CELL = 2
 CAP_CELL = 3
 MIN_CAP = 4
 
-METHODS = ["at", "push", "pop", "clear", "slice", "insert", "remove", "extend"]
+METHODS = [
+    "at",
+    "push",
+    "pop",
+    "clear",
+    "slice",
+    "insert",
+    "remove",
+    "extend",
+    "zeroed",
+]
 # How each method borrows the vec (values.atz's `mkind_i`): accessors inherit the reference's kind and yield borrows.
 KINDS = {
     "at": ("inherit", "borrow"),
@@ -84,6 +103,7 @@ KINDS = {
     "insert": ("mut", "value"),
     "remove": ("mut", "value"),
     "extend": ("mut", "value"),
+    "zeroed": ("mut", "value"),
 }
 PLACES = ["len", "cap", "data"]
 # The largest byte size the 32-bit size arithmetic handles.
@@ -132,32 +152,18 @@ class _Target(TargetKind):
             return e.mb.as_(e.n(0), up(e, e.v("pv"), depth))
         return up(e, e.v("null_v"), BODY_HOST)
 
-    def elem_ptr_at(self, e, base, idx, size, ptr_type, i32, depth):
-        """The address of element `idx` of the array at `base` (a `ptr(elem)`), as `ptr_type`, with the conversions
-        `depth` up."""
-        if self.kind == WASM:
-            return conv(
-                e,
-                up(e, e.v("int_to_ptr"), depth),
-                e.mb.operator_add(conv(e, up(e, e.v("ptr_to_int"), depth), base, i32), e.mb.operator_mul(idx, size)),
-                ptr_type,
-            )
+    def elem_ptr_at(self, e, base, idx):
+        """The address of element `idx` of the array at `base` (a `ptr(elem)`): `idx` elements on."""
         return e.mb.operator_add(base, idx)
 
 
 def _cell(e, h, index, depth):
     """Header cell `index` (i32) of the vec whose header is `h`."""
-    return e.mb.field(
-        conv(e, up(e, e.v("ptr_cast"), depth), e.mb.as_(h, up(e, e.v("pv"), depth)), up(e, e.v("pi32"), depth)),
-        e.n(index),
-    )
+    return header_cell(e, h, index, "pi32", depth)
 
 
 def _data_cell(e, h, depth):
-    return e.mb.field(
-        conv(e, up(e, e.v("ptr_cast"), depth), e.mb.as_(h, up(e, e.v("pv"), depth)), up(e, e.v("ppv"), depth)),
-        e.n(0),
-    )
+    return header_cell(e, h, 0, "ppv", depth)
 
 
 def _grow_body(e, tg):
@@ -169,22 +175,69 @@ def _grow_body(e, tg):
         e.let("doubled", e.mb.operator_mul(e.v("old_cap"), e.n(2))),
         e.let(
             "cap1",
-            e.if_else(e.mb.operator_gt(e.v("doubled"), e.v("min_cap")), e.v("doubled"), e.v("min_cap")),
+            e.if_else(
+                e.mb.operator_gt(e.v("doubled"), e.v("min_cap")),
+                e.v("doubled"),
+                e.v("min_cap"),
+            ),
         ),
-        e.let("cap", e.if_else(e.mb.operator_gt(e.v("cap1"), e.n(MIN_CAP)), e.v("cap1"), e.n(MIN_CAP))),
+        e.let(
+            "cap",
+            e.if_else(
+                e.mb.operator_gt(e.v("cap1"), e.n(MIN_CAP)), e.v("cap1"), e.n(MIN_CAP)
+            ),
+        ),
         # The byte size must fit the (signed 32-bit) size arithmetic: a capacity past that traps.
-        e.if_only(e.mb.operator_gt(e.v("cap"), up(e, e.v("max_cap"), BODY_HOST)), tg.trap(e, d)),
+        e.if_only(
+            e.mb.operator_gt(e.v("cap"), up(e, e.v("max_cap"), BODY_HOST)),
+            tg.trap(e, d),
+        ),
         e.let("fresh", tg.malloc(e, e.mb.operator_mul(e.v("cap"), size), d)),
         e.let("old", _data_cell(e, e.v("v"), d)),
         e.if_only(
             e.not_(e.eq(e.v("old"), tg.null(e, d))),
             e.seq(
-                tg.mem_copy(e, e.v("fresh"), e.v("old"), e.mb.operator_mul(_cell(e, e.v("v"), LEN_CELL, d), size), d),
+                tg.mem_copy(
+                    e,
+                    e.v("fresh"),
+                    e.v("old"),
+                    e.mb.operator_mul(_cell(e, e.v("v"), LEN_CELL, d), size),
+                    d,
+                ),
                 tg.free(e, e.v("old"), d),
             ),
         ),
         e.mb.set(_data_cell(e, e.v("v"), d), e.v("fresh")),
         e.mb.set(_cell(e, e.v("v"), CAP_CELL, d), e.v("cap")),
+    )
+
+
+def _zeroed_body(e, tg):
+    """zeroed(v, n): the vec holds `n` elements, those past its length all bits zero (the element type's zero value,
+    filled in one memory operation); `n` below the length traps (elements leave through `pop` and `clear`).
+    """
+    d = BODY_MOD
+    dh = BODY_HOST
+    size = up(e, e.v("elem_size"), dh)
+    len_ = _cell(e, e.v("v"), LEN_CELL, d)
+    return e.seq(
+        e.if_only(e.mb.operator_lt(e.v("n"), len_), tg.trap(e, d)),
+        e.if_only(
+            e.mb.operator_gt(e.v("n"), _cell(e, e.v("v"), CAP_CELL, d)),
+            _dep_fn(e, "grow", e.v("v"), e.v("n")),
+        ),
+        tg.mem_fill(
+            e,
+            conv(
+                e,
+                up(e, e.v("ptr_cast"), dh),
+                tg.elem_ptr_at(e, _data(e, e.v("v")), len_),
+                up(e, e.v("pv"), d),
+            ),
+            e.mb.operator_mul(e.mb.operator_sub(e.v("n"), len_), size),
+            d,
+        ),
+        e.mb.set(len_, e.v("n")),
     )
 
 
@@ -213,7 +266,9 @@ def _new_body(e, tg):
 def _data(e, v, dm=BODY_MOD, dh=BODY_HOST):
     """The data pointer of the vec `v`, as `ptr(elem)` (in a dependency body staged `dm` below the module and `dh`
     below its host locals)."""
-    return conv(e, up(e, e.v("ptr_cast"), dh), _data_cell(e, v, dm), up(e, e.v("pelem"), dh))
+    return conv(
+        e, up(e, e.v("ptr_cast"), dh), _data_cell(e, v, dm), up(e, e.v("pelem"), dh)
+    )
 
 
 def _dep_fn(e, name, *args, dh=BODY_HOST):
@@ -232,11 +287,13 @@ def _at_body(e, tg, dm, dh):
                 tg.elem_ptr_at(
                     e,
                     _data(e, e.v("v"), dm, dh),
-                    _dep_fn(e, "slice_idx", e.v("i"), _cell(e, e.v("v"), LEN_CELL, dm), dh=dh),
-                    up(e, e.v("elem_size"), dh),
-                    up(e, e.v("pelem"), dh),
-                    up(e, e.v("i32"), dh),
-                    dh,
+                    _dep_fn(
+                        e,
+                        "slice_idx",
+                        e.v("i"),
+                        _cell(e, e.v("v"), LEN_CELL, dm),
+                        dh=dh,
+                    ),
                 ),
                 up(e, e.v("pref"), dh),
             )
@@ -254,15 +311,29 @@ def _push_body(e, tg):
         return e.seq(
             e.if_only(
                 e.eq(_cell(e, e.v("v"), LEN_CELL, d), _cell(e, e.v("v"), CAP_CELL, d)),
-                _dep_fn(e, "grow", e.v("v"), e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1))),
+                _dep_fn(
+                    e,
+                    "grow",
+                    e.v("v"),
+                    e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1)),
+                ),
             ),
-            e.mb.set(e.mb.field(_data(e, e.v("v")), _cell(e, e.v("v"), LEN_CELL, d)), stored),
-            e.mb.set(_cell(e, e.v("v"), LEN_CELL, d), e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1))),
+            e.mb.set(
+                e.mb.field(_data(e, e.v("v")), _cell(e, e.v("v"), LEN_CELL, d)), stored
+            ),
+            e.mb.set(
+                _cell(e, e.v("v"), LEN_CELL, d),
+                e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1)),
+            ),
         )
 
     # The variant is chosen inside the staged body by the constant condition (one staged body).
     return e.stage(
-        e.if_else(up(e, e.v("elem_drops"), BODY_HOST), body(e.call(e.fld(e.v("x"), "forget"), e.tup())), body(e.v("x")))
+        e.if_else(
+            up(e, e.v("elem_drops"), BODY_HOST),
+            body(e.call(e.fld(e.v("x"), "forget"), e.tup())),
+            body(e.v("x")),
+        )
     )
 
 
@@ -273,8 +344,16 @@ def _pop_body(e, tg, dm, dh):
     last = e.mb.labeled(
         "pop",
         e.seq(
-            e.mb.set(_cell(e, e.v("v"), LEN_CELL, dm), e.mb.operator_sub(_cell(e, e.v("v"), LEN_CELL, dm), e.n(1))),
-            e.mb.return_to("pop", e.mb.field(_data(e, e.v("v"), dm, dh), _cell(e, e.v("v"), LEN_CELL, dm))),
+            e.mb.set(
+                _cell(e, e.v("v"), LEN_CELL, dm),
+                e.mb.operator_sub(_cell(e, e.v("v"), LEN_CELL, dm), e.n(1)),
+            ),
+            e.mb.return_to(
+                "pop",
+                e.mb.field(
+                    _data(e, e.v("v"), dm, dh), _cell(e, e.v("v"), LEN_CELL, dm)
+                ),
+            ),
         ),
     )
     return e.seq(
@@ -282,7 +361,9 @@ def _pop_body(e, tg, dm, dh):
             e.if_else(
                 e.eq(_cell(e, e.v("v"), LEN_CELL, dm), e.n(0)),
                 _dep_fn(e, "opt_none", e.tup(), dh=dh),
-                _dep_fn(e, "opt_some", e.mb.as_(last, up(e, e.v("elem_own"), dh)), dh=dh),
+                _dep_fn(
+                    e, "opt_some", e.mb.as_(last, up(e, e.v("elem_own"), dh)), dh=dh
+                ),
             )
         )
     )
@@ -291,7 +372,9 @@ def _pop_body(e, tg, dm, dh):
 def _stored(e, x):
     """The value stored for the parameter `x`: an element with a destructor is taken out of its parameter (`forget`
     marks the binding moved: the vec owns it now) and stored as its under value."""
-    return e.if_else(up(e, e.v("elem_drops"), BODY_HOST), e.call(e.fld(x, "forget"), e.tup()), x)
+    return e.if_else(
+        up(e, e.v("elem_drops"), BODY_HOST), e.call(e.fld(x, "forget"), e.tup()), x
+    )
 
 
 def _shift(e, tg, d, label, start, stop, step):
@@ -303,7 +386,10 @@ def _shift(e, tg, d, label, start, stop, step):
             e.foreach(
                 tg.loop(e, d),
                 "_",
-                e.seq(e.if_only(stop(e.v("__j")), e.mb.return_label(label)), step(e.v("__j"))),
+                e.seq(
+                    e.if_only(stop(e.v("__j")), e.mb.return_label(label)),
+                    step(e.v("__j")),
+                ),
             ),
         ),
     )
@@ -332,7 +418,8 @@ def _insert_body(e, tg):
             len_,
             lambda j: e.not_(e.mb.operator_gt(j, e.v("i"))),
             lambda j: e.seq(
-                e.mb.set(at(j), at(e.mb.operator_sub(j, e.n(1)))), e.mb.set(j, e.mb.operator_sub(j, e.n(1)))
+                e.mb.set(at(j), at(e.mb.operator_sub(j, e.n(1)))),
+                e.mb.set(j, e.mb.operator_sub(j, e.n(1))),
             ),
         ),
         e.mb.set(at(e.v("i")), _stored(e, e.v("x"))),
@@ -361,7 +448,8 @@ def _remove_body(e, tg):
             e.v("i"),
             lambda j: e.not_(e.mb.operator_lt(j, e.mb.operator_sub(len_, e.n(1)))),
             lambda j: e.seq(
-                e.mb.set(at(j), at(e.mb.operator_add(j, e.n(1)))), e.mb.set(j, e.mb.operator_add(j, e.n(1)))
+                e.mb.set(at(j), at(e.mb.operator_add(j, e.n(1)))),
+                e.mb.set(j, e.mb.operator_add(j, e.n(1))),
             ),
         ),
         e.mb.set(len_, e.mb.operator_sub(len_, e.n(1))),
@@ -403,12 +491,20 @@ def _drop_elems(e, tg, d, dh):
                 "_",
                 e.seq(
                     e.if_only(
-                        e.not_(e.mb.operator_lt(e.v("__i"), _cell(e, e.v("v"), LEN_CELL, d))), e.mb.return_label("dr")
+                        e.not_(
+                            e.mb.operator_lt(
+                                e.v("__i"), _cell(e, e.v("v"), LEN_CELL, d)
+                            )
+                        ),
+                        e.mb.return_label("dr"),
                     ),
                     e.seq(
                         e.let(
                             "__o",
-                            e.mb.as_(e.mb.field(_data(e, e.v("v"), d, dh), e.v("__i")), up(e, e.v("elem_own"), dh)),
+                            e.mb.as_(
+                                e.mb.field(_data(e, e.v("v"), d, dh), e.v("__i")),
+                                up(e, e.v("elem_own"), dh),
+                            ),
                         )
                     ),
                     e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), e.n(1))),
@@ -423,7 +519,11 @@ def _clear_body(e, tg):
     d = BODY_MOD
     emptied = e.mb.set(_cell(e, e.v("v"), LEN_CELL, d), e.n(0))
     return e.stage(
-        e.if_else(up(e, e.v("elem_drops"), BODY_HOST), e.seq(_drop_elems(e, tg, d, BODY_HOST), emptied), e.seq(emptied))
+        e.if_else(
+            up(e, e.v("elem_drops"), BODY_HOST),
+            e.seq(_drop_elems(e, tg, d, BODY_HOST), emptied),
+            e.seq(emptied),
+        )
     )
 
 
@@ -433,7 +533,12 @@ def _slice_body(e, tg, dm, dh):
         e.ret(
             e.mb.as_(
                 e.tup(
-                    conv(e, up(e, e.v("ptr_cast"), dh), _data(e, e.v("v"), dm, dh), up(e, e.v("pref"), dh)),
+                    conv(
+                        e,
+                        up(e, e.v("ptr_cast"), dh),
+                        _data(e, e.v("v"), dm, dh),
+                        up(e, e.v("pref"), dh),
+                    ),
                     _cell(e, e.v("v"), LEN_CELL, dm),
                 ),
                 up(e, e.v("slice_of"), dh),
@@ -452,16 +557,41 @@ HOST_DEPS = [
     ("m_insert", "insert", "insert_t", ("v", "i", "x"), _insert_body),
     ("m_remove", "remove", "remove_t", ("v", "i"), _remove_body),
     ("m_clear", "clear", "free_t", ("v",), _clear_body),
+    ("m_zeroed", "zeroed", "grow_t", ("v", "n"), _zeroed_body),
     ("free_vec", "free", "free_t", ("v",), _free_body),
 ]
 STAGED = {"m_push", "m_clear"}
 # The dependencies defined in the setup (staged in the caller's context), whose bodies or types need the slice and
 # option types of the elements (constants only there): (setup local, suffix, parameter names, body maker, type maker).
 SETUP_DEPS = [
-    ("m_at", "at", ("v", "i"), _at_body, lambda e, fn_t: fn_t([e.v("pv"), e.v("i32")], e.v("pref"))),
-    ("m_pop", "pop", ("v",), _pop_body, lambda e, fn_t: fn_t([e.v("pv")], e.v("opt_t"))),
-    ("m_slice", "slice", ("v",), _slice_body, lambda e, fn_t: fn_t([e.v("pv")], e.v("slice_t"))),
-    ("m_extend", "extend", ("v", "s"), _extend_body, lambda e, fn_t: fn_t([e.v("pv"), e.v("slice_t")], e.v("void"))),
+    (
+        "m_at",
+        "at",
+        ("v", "i"),
+        _at_body,
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("i32")], e.v("pref")),
+    ),
+    (
+        "m_pop",
+        "pop",
+        ("v",),
+        _pop_body,
+        lambda e, fn_t: fn_t([e.v("pv")], e.v("opt_t")),
+    ),
+    (
+        "m_slice",
+        "slice",
+        ("v",),
+        _slice_body,
+        lambda e, fn_t: fn_t([e.v("pv")], e.v("slice_t")),
+    ),
+    (
+        "m_extend",
+        "extend",
+        ("v", "s"),
+        _extend_body,
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("slice_t")], e.v("void")),
+    ),
 ]
 HOST_FN_TYPES = ["push_t", "insert_t", "remove_t"]
 # What the vec type carries: the element and pointer types, the slice and option types of its elements, and its
@@ -488,36 +618,25 @@ FIELDS = [
     "m_insert",
     "m_remove",
     "m_extend",
+    "m_zeroed",
 ]
-
-
-def _func_dep(e, lib_dep, name, params, ty_, body_, staged=False):
-    return e.call(
-        lib_dep,
-        e.rec(
-            p("name", name),
-            p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-            p("ty", ty_),
-            p("body", body_ if staged else e.stage(body_)),
-        ),
-    )
 
 
 def _deps(e, tg, out):
     """In the const function's host body: the dependencies for `elem` (constants from here on)."""
     for fn, suffix, fn_t, params, fbody in HOST_DEPS:
         ty_ = e.v(fn_t) if fn_t in HOST_FN_TYPES else e.lower(e.v(fn_t))
+        b = fbody(e, tg)
         out.append(
             e.let(
                 fn,
-                _func_dep(
+                func_dep(
                     e,
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_" + suffix)),
                     params,
                     ty_,
-                    fbody(e, tg),
-                    staged=fn in STAGED,
+                    b if fn in STAGED else e.stage(b),
                 ),
             )
         )
@@ -526,20 +645,31 @@ def _deps(e, tg, out):
 def _host_types(e, out):
     """In the const function's host body: the element-dependent types and function types."""
     out.append(e.let("i32", e.lower(e.v("i32"))))
-    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
+    for name in ["ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, e.lower(e.v(name))))
     # The largest capacity whose byte size the 32-bit size arithmetic handles.
-    out.append(e.let("max_cap", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("elem_size"))))
+    out.append(
+        e.let("max_cap", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("elem_size")))
+    )
     # Elements with a destructor are stored as their under type (`elem_raw`); `at` and `slice` hand out borrows
     # (`elem_ref`), and `pop` adopts a stored value back into an owned one (`elem_own`) that its option owns.
-    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), e.mb.eval_aspect_drop_dynamic())))
+    out.append(
+        e.let(
+            "elem_drops", has_b(e, xx(e), e.v("elem"), e.mb.eval_aspect_drop_dynamic())
+        )
+    )
     out.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
     out.append(
         e.let(
             "elem_raw",
             e.if_else(
                 e.v("elem_drops"),
-                bim0(e, e.v("owned_m"), "under", e.fld(lookup(e, xx(e), e.v("elem"), e.v("owned_m")), "value")),
+                bim0(
+                    e,
+                    e.v("owned_m"),
+                    "under",
+                    e.fld(lookup(e, xx(e), e.v("elem"), e.v("owned_m")), "value"),
+                ),
                 e.v("elem"),
             ),
         )
@@ -560,14 +690,26 @@ def _host_types(e, out):
     out.append(
         e.let(
             "elem_own",
-            e.if_else(e.v("elem_drops"), e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("elem")), e.v("elem")),
+            e.if_else(
+                e.v("elem_drops"),
+                e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("elem")),
+                e.v("elem"),
+            ),
         )
     )
-    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_raw"))))
-    out.append(e.let("pref", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_ref"))))
+    out.append(
+        e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_raw")))
+    )
+    out.append(
+        e.let("pref", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_ref")))
+    )
     for name, params, ret in [
         ("push_t", [e.lower(e.v("pv")), e.v("elem")], e.lower(e.v("void"))),
-        ("insert_t", [e.lower(e.v("pv")), e.v("i32"), e.v("elem")], e.lower(e.v("void"))),
+        (
+            "insert_t",
+            [e.lower(e.v("pv")), e.v("i32"), e.v("elem")],
+            e.lower(e.v("void")),
+        ),
         ("remove_t", [e.lower(e.v("pv")), e.v("i32")], e.v("elem")),
     ]:
         out.append(e.let(name, fn_type_of(e, e.lower(e.v("lib")), params, ret)))
@@ -581,18 +723,35 @@ def _setup(e, tg, out):
     for name in ["pv", "pi32", "ppv", "void"]:
         out.append(e.let(name, e.lower(e.v(name))))
     out += tm.macro_types(
-        e, label, e.fld(e.v("slice"), "type"), e.lower(e.v("elem_ref")), "sl", ["type", "of"], ["idx"]
+        e,
+        label,
+        e.fld(e.v("slice"), "type"),
+        e.lower(e.v("elem_ref")),
+        "sl",
+        ["type", "of"],
+        ["idx"],
     )
     for name, f in [("slice_t", "type"), ("slice_of", "of"), ("slice_idx", "idx")]:
         out.append(e.let(name, e.v("sl_" + f)))
     # The option `pop` yields: an owned option (owning the popped element) when the elements have a destructor.
     out += tm.macro_types(
-        e, label, e.fld(e.v("option"), "type"), e.lower(e.v("elem")), "opt", ["type"], ["some", "none"]
+        e,
+        label,
+        e.fld(e.v("option"), "type"),
+        e.lower(e.v("elem")),
+        "opt",
+        ["type"],
+        ["some", "none"],
     )
     out.append(e.let("opt_t", e.v("opt_type")))
     # The places' types: read-only, so a user cannot desynchronize the length, capacity and data.
-    for name, under in [("ro_i32", "i32"), ("ro_pelem", "pelem")]:  # pelem: the raw (under) element pointer
-        out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name)
+    for name, under in [
+        ("ro_i32", "i32"),
+        ("ro_pelem", "pelem"),
+    ]:  # pelem: the raw (under) element pointer
+        out += tm.macro_type(
+            e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name
+        )
 
     def fn_t(params, ret):
         return fn_type_of(e, e.lower(e.v("lib")), params, ret)
@@ -601,13 +760,13 @@ def _setup(e, tg, out):
         out.append(
             e.let(
                 fn,
-                _func_dep(
+                func_dep(
                     e,
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_" + suffix)),
                     params,
                     make_t(e, fn_t),
-                    fbody(e, tg, BODY_MOD, BODY_HOST),
+                    e.stage(fbody(e, tg, BODY_MOD, BODY_HOST)),
                 ),
             )
         )
@@ -615,7 +774,11 @@ def _setup(e, tg, out):
         e.let(
             "raw",
             e.mb.as_(
-                e.call(e.lower(e.fld(e.v("vt"), "new")), e.rec(*[p(f, e.v(f)) for f in FIELDS])), e.mb.eval_type()
+                e.call(
+                    e.lower(e.fld(e.v("vt"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in FIELDS]),
+                ),
+                e.mb.eval_type(),
             ),
         )
     )
@@ -626,7 +789,10 @@ def _setup(e, tg, out):
                 e.lower(e.fld(e.v("destructor"), "h_owning")),
                 e.rec(
                     p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("free_vec")), e.v("self")))),
+                    p(
+                        "destroy",
+                        e.stage(e.call(e.lower(e.v("free_vec")), e.v("self"))),
+                    ),
                     p("new", e.v("new")),
                 ),
             ),
@@ -662,14 +828,23 @@ def _vt(e, x):
         for f in FIELDS
     ]
     places = {
-        "len": lambda self_as: e.mb.as_(e.mb.field(self_as("pi32"), e.n(LEN_CELL)), e.lower(in_(e, "ro_i32"))),
-        "cap": lambda self_as: e.mb.as_(e.mb.field(self_as("pi32"), e.n(CAP_CELL)), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(
+            e.mb.field(self_as("pi32"), e.n(LEN_CELL)), e.lower(in_(e, "ro_i32"))
+        ),
+        "cap": lambda self_as: e.mb.as_(
+            e.mb.field(self_as("pi32"), e.n(CAP_CELL)), e.lower(in_(e, "ro_i32"))
+        ),
         "data": lambda self_as: e.mb.as_(
-            conv(e, e.lower(e.v("ptr_cast")), e.mb.field(self_as("ppv"), e.n(0)), e.lower(in_(e, "pelem"))),
+            conv(
+                e,
+                e.lower(e.v("ptr_cast")),
+                e.mb.field(self_as("ppv"), e.n(0)),
+                e.lower(in_(e, "pelem")),
+            ),
             e.lower(in_(e, "ro_pelem")),
         ),
     }
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "vt",
@@ -692,8 +867,10 @@ def _vt(e, x):
 
     def method_body(kind):
         if kind == "at":
-            return e.mb.field(e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument")))), e.n(0))
-        if kind in ("push", "extend"):
+            return e.mb.field(
+                e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument")))), e.n(0)
+            )
+        if kind in ("push", "extend", "zeroed"):
             return e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument"))))
         if kind == "insert":
             return e.call(
@@ -711,19 +888,38 @@ def _vt(e, x):
     handle_methods(
         e,
         x,
-        meth,
+        "vt",
         "vt_m",
         fields,
         METHODS,
         method_body,
-        kind_prelude={
-            "insert": tuple_elements(e, "vec: insert takes (index, value)", a(e, "argument"), "__ins", 2),
+        method_prelude={
+            "insert": tuple_elements(
+                e, "vec: insert takes (index, value)", a(e, "argument"), "__ins", 2
+            ),
             "extend": [
                 e.if_only(
                     e.v("elem_drops"),
                     ret_m(
                         e,
-                        err_cve(e, loc(e), "vec: extend copies a slice's elements: not for elements with a destructor"),
+                        err_cve(
+                            e,
+                            loc(e),
+                            "vec: extend copies a slice's elements: not for elements with a destructor",
+                        ),
+                    ),
+                )
+            ],
+            "zeroed": [
+                e.if_only(
+                    e.v("elem_drops"),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            "vec: zeroed fills with the element's zero: not for elements with a destructor",
+                        ),
                     ),
                 )
             ],
@@ -746,24 +942,37 @@ def module(e, kind):
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
-    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
+    for name in ["ptr_cast", "ptr_to_int"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
-    for name, params, ret in [("grow_t", ["pv", "i32"], "void"), ("free_t", ["pv"], "void"), ("new_t", [], "pv")]:
+    for name, params, ret in [
+        ("grow_t", ["pv", "i32"], "void"),
+        ("free_t", ["pv"], "void"),
+        ("new_t", [], "pv"),
+    ]:
         x.append(
             e.let(
                 name,
                 e.call(
-                    e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*[e.v(pn) for pn in params])), p("ret", e.v(ret)))
+                    e.fld(e.v("lib"), "fn"),
+                    e.rec(
+                        p("params", e.tup(*[e.v(pn) for pn in params])),
+                        p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
     _vt(e, x)
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "vec.type: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "vec.type: argument has no value")),
+        ),
         *const_type_arg(e, "vec.type", e.v("argv"), "elem"),
-        refuse_borrow_part(e, "vec.type", e.s("the element type"), e.v("elem"), fail_ret(e)),
+        refuse_borrow_part(
+            e, "vec.type", e.s("the element type"), e.v("elem"), fail_ret(e)
+        ),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
         *size_of(e, "vec.type", e.v("elem"), "elem_size"),
         e.let("name", e.cat(e.s("vec_"), ident_of(e, ty_desc(e, e.v("elem"))))),
@@ -773,7 +982,13 @@ def module(e, kind):
     _deps(e, tg, parts)
     _setup(e, tg, parts)
     const_fn(
-        e, x, "vec_b", "vec.type", body(e, *parts), result=owned_result(("raw", "type"), ("new", "wrapper")), arg="type"
+        e,
+        x,
+        "vec_b",
+        "vec.type",
+        body(e, *parts),
+        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        arg="type",
     )
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("type", e.fld(e.v("vec_b"), "func")))))

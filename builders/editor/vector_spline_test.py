@@ -26,7 +26,10 @@ def module(e):
 
         def nd(sp, i):
             """Node `i` of the spline `sp` (raw)."""
-            return e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_mut")))
+            return e.mb.as_(
+                k.m(e.fld(sp, "nodes"), "at", i),
+                e.lower(e.fld(e.v("spline"), "node_mut")),
+            )
 
         def nat(sp, name, i):
             return e.fld(nd(sp, i), name)
@@ -38,10 +41,24 @@ def module(e):
             return k.m(e.fld(nd(sp, i), "ci"), "at", c)
 
         def gc(name):
-            return e.call(e.lower(e.fld(e.fld(e.v("spline"), "geom"), name)), e.tup())
+            return e.call(
+                e.lower(
+                    e.call_m(
+                        e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s(name)
+                    )
+                ),
+                e.tup(),
+            )
 
         def ic(name):
-            return e.call(e.lower(e.fld(e.fld(e.v("spline"), "interp"), name)), e.tup())
+            return e.call(
+                e.lower(
+                    e.call_m(
+                        e.fld(e.fld(e.v("spline"), "interp"), "make"), "get", e.s(name)
+                    )
+                ),
+                e.tup(),
+            )
 
         def count(vec_):
             return e.fld(vec_, "len")
@@ -51,7 +68,7 @@ def module(e):
             return [e.let("pt", S("sp_point", v("segs"), e.n(i), k.f64(u)))]
 
         def ptf(j):
-            return e.mb.field(v("pt"), e.n(j))
+            return e.fld(v("pt"), vector_spline.PT_FIELDS[j])
 
         def nodes(name, pts, geom, values):
             out = [e.let(name, S("sp_new", e.n(1)))]
@@ -71,7 +88,10 @@ def module(e):
         # interpolating geometries pass through the nodes at the segments' ends
         for geom in ["line", "catmull", "natural", "hobby"]:
             out += nodes("g_" + geom, pts, geom, [0, 1, 2, 3, 4])
-            out += [S("sp_prepare", v("g_" + geom), v("segs")), k.check(k.eq(count(v("segs")), e.n(4)))]
+            out += [
+                S("sp_prepare", v("g_" + geom), v("segs")),
+                k.check(k.eq(count(v("segs")), e.n(4))),
+            ]
             for i in range(4):
                 out += [
                     *pt(i, 1),
@@ -81,7 +101,13 @@ def module(e):
         # a line's length is its chord; the natural spline is smooth: its tangent continues across a node
         out += [
             S("sp_prepare", v("g_line"), v("segs")),
-            k.check(near(S("sp_length", v("segs")), e.n(10 + 10 + 10 + math.hypot(5, 5)), 1e-9)),
+            k.check(
+                near(
+                    S("sp_length", v("segs")),
+                    e.n(10 + 10 + 10 + math.hypot(5, 5)),
+                    1e-9,
+                )
+            ),
         ]
         out += [
             S("sp_prepare", v("g_natural"), v("segs")),
@@ -127,7 +153,9 @@ def module(e):
             S("sp_sample", v("g_line"), v("segs"), k.f64(1), v("smp")),
             k.check(k.eq(count(v("smp")), e.n(30 + int(math.hypot(5, 5)) + 2))),
             k.check(near(col(v("smp"), "x", e.n(5)), e.n(5), 1e-6)),
-            k.check(near(sample_channel_at(k, e, v("smp"), e.n(5), e.n(0)), e.n(0.5), 1e-6)),
+            k.check(
+                near(sample_channel_at(k, e, v("smp"), e.n(5), e.n(0)), e.n(0.5), 1e-6)
+            ),
             k.check(near(col(v("smp"), "s", e.n(5)), e.n(5), 1e-9)),
             k.check(k.eq(col(v("smp"), "seg", e.n(5)), e.n(0))),
         ]
@@ -159,8 +187,8 @@ def module(e):
                 e.p(
                     "some",
                     e.seq(
-                        k.check(k.eq(e.mb.field(v("ns"), e.n(0)), e.n(0))),
-                        k.check(near(e.mb.field(v("ns"), e.n(1)), e.n(0.5), 1e-9)),
+                        k.check(k.eq(e.fld(v("ns"), "seg"), e.n(0))),
+                        k.check(near(e.fld(v("ns"), "u"), e.n(0.5), 1e-9)),
                     ),
                 ),
                 e.p("none", k.check(k.b(False))),
@@ -173,8 +201,8 @@ def module(e):
                 e.p(
                     "some",
                     e.seq(
-                        k.check(k.eq(e.mb.field(v("ns"), e.n(0)), e.n(0))),
-                        k.check(near(e.mb.field(v("ns"), e.n(1)), e.n(0.53), 1e-6)),
+                        k.check(k.eq(e.fld(v("ns"), "seg"), e.n(0))),
+                        k.check(near(e.fld(v("ns"), "u"), e.n(0.53), 1e-6)),
                     ),
                 ),
                 e.p("none", k.check(k.b(False))),
@@ -218,4 +246,6 @@ def module(e):
         ]
         return out
 
-    return wasi_test.module(e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE)], checks)
+    return wasi_test.module(
+        e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE)], checks
+    )

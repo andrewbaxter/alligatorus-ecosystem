@@ -15,7 +15,7 @@ element, closure and component with it, the store last); `on_doc` loads the docu
 `doc_ptr`/`doc_len` are
 the serialized document; `alloc` hands merman zeroed memory (freed after the store copied what was delivered);
 `on_fs(req, status, ptr, len)` runs the editor's `fs` code (seeing `req`, the request as the `fs_req` enumeration
-`requests` declares, and `status`, an `fs_status`: `ok`, `failed` or `no_memory`, both converted once here from the
+`requests` declares, and `status`, an `fs_status`: `ok` or `failed`, both converted once here from the
 protocol's integers). The record drops its fields in their order, so a
 listener comes before the element it is on (its drop removes it from the element), and a component before what it
 borrows.
@@ -114,7 +114,7 @@ class App:
         x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
         x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
         # the file protocol's status (`on_fs`)
-        component.enum(e, x, "fs_status", ["ok", "failed", "no_memory"])
+        component.enum(e, x, "fs_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
         x.append(e.let("fn_start_t", k.fn_t(["el_t"], "t_void")))
         self.x = x
@@ -142,7 +142,14 @@ class App:
                 "app_r",
                 e.call(
                     e.fld(e.v("record"), "type"),
-                    e.rec(p("fields", e.rec(*[p(name, field_type(ty)) for name, ty in record_fields]))),
+                    e.rec(
+                        p(
+                            "fields",
+                            e.rec(
+                                *[p(name, field_type(ty)) for name, ty in record_fields]
+                            ),
+                        )
+                    ),
                 ),
             )
         )
@@ -156,7 +163,9 @@ class App:
                     e.call(
                         e.fld(e.v("wasm"), "import_fn"),
                         e.rec(
-                            p("module", e.fld(e.v("editor"), "module")), p("name", e.s(name)), p("ty", e.v(name + "_t"))
+                            p("module", e.fld(e.v("editor"), "module")),
+                            p("name", e.s(name)),
+                            p("ty", e.v(name + "_t")),
                         ),
                     ),
                 )
@@ -166,7 +175,12 @@ class App:
         x.append(e.let("app_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("app_t"))))
         for f, g in [("t", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
             x.append(e.let("app_opt_" + f, e.fld(e.v("app_opt_r"), g)))
-        x.append(e.let("cell_s", e.call(e.fld(e.v("wasm"), "record"), e.rec(p("app", e.v("app_opt_t"))))))
+        x.append(
+            e.let(
+                "cell_s",
+                e.call(e.fld(e.v("wasm"), "record"), e.rec(p("app", e.v("app_opt_t")))),
+            )
+        )
         x.append(e.let("cell_lay", e.call(e.fld(e.v("record"), "over"), e.v("cell_s"))))
         x.append(e.let("cell_raw", e.fld(e.v("cell_lay"), "raw")))
         x.append(
@@ -174,7 +188,10 @@ class App:
                 "app_cell",
                 e.call(
                     e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(p("name", e.s("app_cell")), p("size", e.fld(e.v("cell_lay"), "size"))),
+                    e.rec(
+                        p("name", e.s("app_cell")),
+                        p("size", e.fld(e.v("cell_lay"), "size")),
+                    ),
                 ),
             )
         )
@@ -200,7 +217,8 @@ class App:
 
     def requests(self, reqs):
         """The editor's file requests, `reqs` a list of (name, protocol tag): the enumeration `fs_req` of the names;
-        `fs_req_tag(name)` is a request's tag for `fs_write`, and `fs` (`finish`) sees the request as `req`."""
+        `fs_req_tag(name)` is a request's tag for `fs_write`, and `fs` (`finish`) sees the request as `req`.
+        """
         self.reqs = list(reqs)
         self.enum("fs_req", [name for name, _ in self.reqs])
 
@@ -218,7 +236,9 @@ class App:
             known = k.or_(known, k.eq(tag, e.n(t)))
         out = component.constant(e, k, "fs_req", self.reqs[-1][0])
         for name, t in reversed(self.reqs[:-1]):
-            out = k.ifelse(k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out)
+            out = k.ifelse(
+                k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out
+            )
         return [k.if_(k.not_(known), component.trap(e)), e.let("req", out)]
 
     def implement(self, name, iface, own, methods):
@@ -230,7 +250,12 @@ class App:
         v = e.v
         for method, param, param_type, body_ in methods:
             self.k.dep(
-                self.pre, name + "_" + method, ["self", param], ["t_pv", param_type], "t_void", self.with_app(body_)
+                self.pre,
+                name + "_" + method,
+                ["self", param],
+                ["t_pv", param_type],
+                "t_void",
+                self.with_app(body_),
             )
         # the upcast under its own name (`<name>_up` would be the `up` method's dependency), bound here so the
         # closures defined after it (event bodies) can take the child
@@ -244,7 +269,10 @@ class App:
                             p("iface", self._type(iface)),
                             # over the cell's address: the implementations own nothing (the app is the cell's)
                             p("self", v("t_pv")),
-                            p("methods", e.rec(*[p(m, v(name + "_" + m)) for m, *_ in methods])),
+                            p(
+                                "methods",
+                                e.rec(*[p(m, v(name + "_" + m)) for m, *_ in methods]),
+                            ),
                         ),
                     ),
                     "upcast",
@@ -284,7 +312,15 @@ class App:
                         e.rec(
                             p("callable", e.v(callable_t)),
                             p("capture", e.rec()),
-                            p("body", e.stage(e.seq(e.let(param, arg), self.with_app(as_seq(e, body_))))),
+                            p(
+                                "body",
+                                e.stage(
+                                    e.seq(
+                                        e.let(param, arg),
+                                        self.with_app(as_seq(e, body_)),
+                                    )
+                                ),
+                            ),
                         ),
                     ),
                     "make",
@@ -309,7 +345,9 @@ class App:
         `stop`."""
         e = self.e
         self.has_frame = True
-        self.closure("frame", "frame_cb_t", "time", e.seq(self.ui("frame_begin"), body_), False)
+        self.closure(
+            "frame", "frame_cb_t", "time", e.seq(self.ui("frame_begin"), body_), False
+        )
 
     def finish(self, start, fields, sync, fs, stop):
         """Defines the protocol's exports around the editor's code and returns the module's top level: `start`
@@ -341,9 +379,17 @@ class App:
                 *(start["variant"]["seq"] if "seq" in start["variant"] else [start]),
                 e.let(
                     "a",
-                    k.call("app_new", e.rec(*own_values, *[p(name, value) for name, value in fields.items()])),
+                    k.call(
+                        "app_new",
+                        e.rec(
+                            *own_values,
+                            *[p(name, value) for name, value in fields.items()],
+                        ),
+                    ),
                 ),
-                k.set(self.cell(), k.call("app_opt_some", k.m(v("a"), "move", e.tup()))),
+                k.set(
+                    self.cell(), k.call("app_opt_some", k.m(v("a"), "move", e.tup()))
+                ),
                 k.call("doc_open", *self.ts("app_doc_name"), *self.ts("app_doc_key")),
                 # the frame handler, owned by editor-ui's frame state until `stop`
                 self.ui("frame_set", k.m(v("frame_v"), "move", e.tup())),
@@ -361,22 +407,34 @@ class App:
                 k.set(self.cell(), k.call("app_opt_none")),
             ),
         )
-        self.export("alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n"))))
+        self.export(
+            "alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n")))
+        )
         self.export(
             "doc_ptr",
             [],
             "fn_ret_i32_t",
-            self.with_app(k.ret(k.addr(e.fld(k.lib("state", "st_doc", self.st()), "data")))),
+            self.with_app(
+                k.ret(k.addr(e.fld(k.lib("state", "st_doc", self.st()), "data")))
+            ),
         )
         self.export(
-            "doc_len", [], "fn_ret_i32_t", self.with_app(k.ret(e.fld(k.lib("state", "st_doc", self.st()), "len")))
+            "doc_len",
+            [],
+            "fn_ret_i32_t",
+            self.with_app(k.ret(e.fld(k.lib("state", "st_doc", self.st()), "len"))),
         )
         self.export(
             "on_doc",
             ["ptr", "len"],
             "fn_doc_t",
             self.with_app(
-                k.lib("state", "st_load", self.st(), k.str_of(k.ptr_of(v("ptr"), "t_pu8"), v("len"))),
+                k.lib(
+                    "state",
+                    "st_load",
+                    self.st(),
+                    k.str_of(k.ptr_of(v("ptr"), "t_pu8"), v("len")),
+                ),
                 k.lib("mem", "mem_free", v("ptr")),
                 sync,
                 self.ui("invalidate"),
@@ -411,7 +469,9 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render"))))
+        self.fin.append(
+            e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render")))
+        )
         return self.fin
 
     # --- staged ---
@@ -426,13 +486,10 @@ class App:
             return component.constant(e, k, "fs_status", variant)
 
         return [
-            k.if_(k.or_(k.lt(status_i, e.n(0)), k.gt(status_i, e.n(2))), component.trap(e)),
-            e.let(
-                "status",
-                k.ifelse(
-                    k.eq(status_i, e.n(0)), c("ok"), k.ifelse(k.eq(status_i, e.n(1)), c("failed"), c("no_memory"))
-                ),
+            k.if_(
+                k.or_(k.lt(status_i, e.n(0)), k.gt(status_i, e.n(1))), component.trap(e)
             ),
+            e.let("status", k.ifelse(k.eq(status_i, e.n(0)), c("ok"), c("failed"))),
         ]
 
     def cell(self):
@@ -444,7 +501,13 @@ class App:
         """A statement running `body` with the app record borrowed mutably as `__app` (`g`): a handler's or an
         export's run; no app (before `_start`, after `stop`) traps."""
         e = self.e
-        return e.match_of(self.cell(), "__app", None, p("some", e.seq(*body)), p("none", component.trap(e)))
+        return e.match_of(
+            self.cell(),
+            "__app",
+            None,
+            p("some", e.seq(*body)),
+            p("none", component.trap(e)),
+        )
 
     def g(self, name):
         """A field of the app record (`fields`, plus the record's own), in a handler's or an export's run."""
@@ -461,7 +524,8 @@ class App:
         own = [own for n, own in self.impls if n == name]
         assert len(own) == 1, name
         return e.mb.as_(
-            k.dcall(name + "_upcast", k.ptr_of(k.block_addr("app_cell"), "t_pv")), e.lower(self._type(own[0]))
+            k.dcall(name + "_upcast", k.ptr_of(k.block_addr("app_cell"), "t_pv")),
+            e.lower(self._type(own[0])),
         )
 
     def s(self, name):

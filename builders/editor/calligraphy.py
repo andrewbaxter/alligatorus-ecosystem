@@ -15,7 +15,15 @@ the layer list, the clear button and the canvas."""
 
 from .app import App
 from ..eco_mb import p
-from . import editor_canvas, editor_layers, editor_raster, editor_record, editor_smooth, editor_spline, vector_spline
+from . import (
+    editor_canvas,
+    editor_layers,
+    editor_raster,
+    editor_record,
+    editor_smooth,
+    editor_spline,
+    vector_spline,
+)
 
 # The editor's file requests (the protocol's `req` tag): the raster's PNG write.
 FS_REQS = [("png", 1)]
@@ -102,7 +110,9 @@ def module(e):
         """The enumeration constant `variant` of `name`, exported by the library `lib_`."""
         return e.call(e.lower(e.fld(e.v(lib_), name + "_" + variant)), e.tup())
 
-    CV0, LL0, REC0, SM0, ED0, RS0 = (lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"])
+    CV0, LL0, REC0, SM0, ED0, RS0 = (
+        lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"]
+    )
 
     def g(name):
         return app.g(name)
@@ -143,7 +153,13 @@ def module(e):
     def RS(fn, *args):
         return RS0(fn, rss(), *args)
 
-    refresh = e.seq(LL("ll_sync"), REC("rec_sync"), SM("sm_sync", g("rec")), ED("ed_sync", sms()), RS("rs_sync"))
+    refresh = e.seq(
+        LL("ll_sync"),
+        REC("rec_sync"),
+        SM("sm_sync", g("rec")),
+        ED("ed_sync", sms()),
+        RS("rs_sync"),
+    )
 
     def changed():
         """A change of the document by the editor: an undo level, then everything follows it."""
@@ -151,15 +167,30 @@ def module(e):
 
     def sel_is(layer):
         """Whether `layer` is the selected layer."""
-        return e.match_of(LL("ll_selected"), "__s", None, p("some", k.eq(v("__s"), e.n(layer))), p("none", k.b(False)))
+        return e.match_of(
+            LL("ll_selected"),
+            "__s",
+            None,
+            p("some", k.eq(v("__s"), e.n(layer))),
+            p("none", k.b(False)),
+        )
 
     # the canvas's child: pointer events in the area the canvas did not take, to the selected layer's tool
     pointer = e.seq(
         k.if_(
             sel_is(LAYER_STROKES),
-            e.match_of(REC("rec_pointer", v("ptr")), "_", None, p("some", changed()), p("none", e.seq())),
+            e.match_of(
+                REC("rec_pointer", v("ptr")),
+                "_",
+                None,
+                p("some", changed()),
+                p("none", e.seq()),
+            ),
         ),
-        k.if_(sel_is(LAYER_SPLINES), k.if_(ED("ed_pointer", sms(), cvs(), v("ptr")), changed())),
+        k.if_(
+            sel_is(LAYER_SPLINES),
+            k.if_(ED("ed_pointer", sms(), cvs(), v("ptr")), changed()),
+        ),
     )
 
     app.implement(
@@ -172,7 +203,10 @@ def module(e):
                 "dblclick",
                 "ptr",
                 "pointer_t",
-                k.if_(sel_is(LAYER_SPLINES), k.if_(ED("ed_insert", sms(), cvs(), v("ptr")), changed())),
+                k.if_(
+                    sel_is(LAYER_SPLINES),
+                    k.if_(ED("ed_insert", sms(), cvs(), v("ptr")), changed()),
+                ),
             ),
         ],
     )
@@ -186,15 +220,27 @@ def module(e):
                 v("app_el"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_opts(
+                    e, k, e.lower(app._type("canvas.cv_opts_t"))
+                ),
             ),
         ),
         e.let("side", app.ui("el", v("app_el"), app.s("s_div"), app.s("s_side"))),
-        e.let("ll", LL0("ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer"))),
+        e.let(
+            "ll",
+            LL0(
+                "ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer")
+            ),
+        ),
         *[LL0("ll_add", v("ll"), e.n(id_), app.s(n)) for id_, n in LAYERS],
         e.let("rec", REC0("rec_new", v("st"), app.s("k_strokes"))),
         e.let("props_strokes", LL0("ll_props", v("ll"), e.n(LAYER_STROKES))),
-        e.let("b_clear", app.ui("button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear"))),
+        e.let(
+            "b_clear",
+            app.ui(
+                "button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear")
+            ),
+        ),
         *[
             e.let(name, LL0("ll_props", v("ll"), e.n(layer)))
             for name, layer in [
@@ -226,7 +272,13 @@ def module(e):
             k.m(
                 v("chans"),
                 "push",
-                ED0("ed_chd", lib_constant("edit", "chk", kind), e.n(slot), f(scale), app.s("c_name%d" % i)),
+                ED0(
+                    "ed_chd",
+                    lib_constant("edit", "chk", kind),
+                    e.n(slot),
+                    f(scale),
+                    app.s("c_name%d" % i),
+                ),
             )
             for i, (kind, slot, scale, _, _) in enumerate(CHANNELS)
         ],
@@ -257,7 +309,10 @@ def module(e):
                 app.handler("on_raster"),
             ),
         ),
-        e.let("l_key", app.ui("listen", v("app_el"), app.s("e_keydown"), app.handler("on_key"))),
+        e.let(
+            "l_key",
+            app.ui("listen", v("app_el"), app.s("e_keydown"), app.handler("on_key")),
+        ),
     )
     fields = {
         name: k.m(v(name), "move", e.tup())
@@ -266,14 +321,22 @@ def module(e):
 
     app.event(
         "on_key",
-        k.if_(sel_is(LAYER_SPLINES), k.if_(ED("ed_key", sms(), v("ev")), app.ui("stop", v("ev")), changed())),
+        k.if_(
+            sel_is(LAYER_SPLINES),
+            k.if_(ED("ed_key", sms(), v("ev")), app.ui("stop", v("ev")), changed()),
+        ),
     )
     # fit: the splines' extent
     app.event("on_fit", CV("cv_fit", ED("ed_extent")))
     # a layer's visibility or opacity changed (the list wrote it): an undo level
     app.event("on_layer", changed())
     # removing strokes or changing a smoothing amount drops what depended on it, in the same change
-    stale = e.seq(REC("rec_sync"), SM("sm_stale", g("rec")), SM("sm_sync", g("rec")), ED("ed_stale", sms()))
+    stale = e.seq(
+        REC("rec_sync"),
+        SM("sm_stale", g("rec")),
+        SM("sm_sync", g("rec")),
+        ED("ed_stale", sms()),
+    )
     app.event("on_clear", e.seq(REC("rec_clear"), stale, changed()))
     app.event("on_smooth", e.seq(stale, changed()))
     app.event("on_edit", changed())
@@ -289,8 +352,12 @@ def module(e):
         e.seq(
             CV("cv_begin"),
             k.if_(visible(LAYER_BRUSH), RS("rs_draw", cvs(), opacity(LAYER_BRUSH))),
-            k.if_(visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))),
-            k.if_(visible(LAYER_SMOOTHING), SM("sm_draw", cvs(), opacity(LAYER_SMOOTHING))),
+            k.if_(
+                visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))
+            ),
+            k.if_(
+                visible(LAYER_SMOOTHING), SM("sm_draw", cvs(), opacity(LAYER_SMOOTHING))
+            ),
             k.if_(visible(LAYER_SPLINES), ED("ed_draw", cvs(), opacity(LAYER_SPLINES))),
             k.if_(
                 RS("rs_frame", eds(), cvs()),
@@ -308,7 +375,7 @@ def module(e):
         )
     )
     written = e.match_of(
-        v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False)), p("no_memory", k.b(False))
+        v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False))
     )
     fs = e.match_of(v("req"), "_", None, p("png", RS("rs_written", written)))
     return app.finish(start, fields, refresh, fs, e.seq())

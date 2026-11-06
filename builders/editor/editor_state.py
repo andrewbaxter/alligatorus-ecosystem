@@ -101,26 +101,57 @@ def module(e):
     x.append(e.let("opt_bytes_r", e.call(e.fld(e.v("option"), "type"), e.v("bytes_t"))))
     for f_, g in [("t", "type"), ("some", "some"), ("none", "none")]:
         x.append(e.let("opt_bytes_" + f_, e.fld(e.v("opt_bytes_r"), g)))
-    record(e, x, "change", [("sec", "sec_t"), ("id", "t_i32"), ("before", "opt_bytes_t"), ("after", "opt_bytes_t")])
+    record(
+        e,
+        x,
+        "change",
+        [
+            ("sec", "sec_t"),
+            ("id", "t_i32"),
+            ("before", "opt_bytes_t"),
+            ("after", "opt_bytes_t"),
+        ],
+    )
     record(e, x, "extra", [("key", "bytes_t"), ("value", "bytes_t")])
     x.append(e.let("opt_str_r", e.call(e.fld(e.v("option"), "type"), e.v("str_t"))))
     for f in ["t", "some", "none"]:
-        x.append(e.let("opt_str_" + f, e.fld(e.v("opt_str_r"), "type" if f == "t" else f)))
+        x.append(
+            e.let("opt_str_" + f, e.fld(e.v("opt_str_r"), "type" if f == "t" else f))
+        )
     vec(e, x, "entries", "bytes_t", lib="idmap")
     vec(e, x, "changes", "change_t")
     vec(e, x, "extras", "extra_t")
     map_(e, x, "pending", "t_i32", "t_i32")
     record(
-        e, x, "section", [("key", "bytes_t"), ("entries", "entries_t"), ("changed", "ints_t"), ("pending", "pending_t")]
+        e,
+        x,
+        "section",
+        [
+            ("key", "bytes_t"),
+            ("entries", "entries_t"),
+            ("changed", "ints_t"),
+            ("pending", "pending_t"),
+        ],
     )
     vec(e, x, "sections", "section_t")
     # The store's block: the struct of its fields, shared (shared-wasm.atz keeps the count beside it): the handle,
     # the owned type (an owner), the constructor (an owner out) and `clone` (another owner from a borrow).
-    x.append(e.let("st_s", e.call(e.fld(e.v("wasm"), "record"), e.rec(*[p(f_, e.v(t_)) for f_, t_ in ST_FIELDS]))))
+    x.append(
+        e.let(
+            "st_s",
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(*[p(f_, e.v(t_)) for f_, t_ in ST_FIELDS]),
+            ),
+        )
+    )
     x.append(
         e.let(
             "st_sh",
-            e.call(e.fld(e.v("shared"), "type"), e.rec(p("struct", e.v("st_s")), p("destroy", e.stage(e.seq())))),
+            e.call(
+                e.fld(e.v("shared"), "type"),
+                e.rec(p("struct", e.v("st_s")), p("destroy", e.stage(e.seq()))),
+            ),
         )
     )
     for f_, g in [
@@ -191,7 +222,12 @@ def module(e):
             e.let("doc", new_bytes()),
             e.let("level", new_bytes()),
             e.let("extra", k.call("extras_new", e.tup())),
-            e.ret(e.call(k.lo("st_make"), e.rec(*[p(f, k.m(v(f), "move", e.tup())) for f, _ in ST_FIELDS]))),
+            e.ret(
+                e.call(
+                    k.lo("st_make"),
+                    e.rec(*[p(f, k.m(v(f), "move", e.tup())) for f, _ in ST_FIELDS]),
+                )
+            ),
         ),
     )
     k.dep(
@@ -251,7 +287,10 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(e.let("ch", k.mut(e.fld(sec(v("sec")), "changed"), "ints")), T("ints_add", v("ch"), v("id"))),
+        e.seq(
+            e.let("ch", k.mut(e.fld(sec(v("sec")), "changed"), "ints")),
+            T("ints_add", v("ch"), v("id")),
+        ),
     )
     # Sets entry `id` to `text` (a buffer the store takes); marks it changed.
     k.dep(
@@ -291,7 +330,12 @@ def module(e):
                 k.m(v("ents"), "get", v("id")),
                 "pl",
                 None,
-                p("some", k.ret(k.call("opt_str_some", k.bytes_str(e.mb.field(v("pl"), e.n(0)))))),
+                p(
+                    "some",
+                    k.ret(
+                        k.call("opt_str_some", k.bytes_str(e.mb.field(v("pl"), e.n(0))))
+                    ),
+                ),
                 p("none", k.ret(k.call("opt_str_none", e.tup()))),
             ),
         ),
@@ -303,7 +347,13 @@ def module(e):
         ["st_mut"],
         "t_void",
         e.seq(
-            k.for_("s", 0, secs_count(), "secs", k.m(e.fld(sec_at(v("s")), "pending"), "clear", e.tup())),
+            k.for_(
+                "s",
+                0,
+                secs_count(),
+                "secs",
+                k.m(e.fld(sec_at(v("s")), "pending"), "clear", e.tup()),
+            ),
             k.m(st("changes"), "clear", e.tup()),
         ),
     )
@@ -320,7 +370,13 @@ def module(e):
                     k.m(v("pending"), "get", v("id")),
                     "pl",
                     None,
-                    p("some", e.mb.set(v("found"), k.call("opt_i32_some", e.mb.field(v("pl"), e.n(0))))),
+                    p(
+                        "some",
+                        e.mb.set(
+                            v("found"),
+                            k.call("opt_i32_some", e.mb.field(v("pl"), e.n(0))),
+                        ),
+                    ),
                     p("none", e.seq()),
                 ),
             ),
@@ -344,7 +400,13 @@ def module(e):
                                 "some",
                                 e.seq(
                                     *bytes_copy("ob", v("o")),
-                                    e.mb.set(v("old"), k.call("opt_bytes_some", k.m(v("ob"), "move", e.tup()))),
+                                    e.mb.set(
+                                        v("old"),
+                                        k.call(
+                                            "opt_bytes_some",
+                                            k.m(v("ob"), "move", e.tup()),
+                                        ),
+                                    ),
                                 ),
                             ),
                             p("none", e.seq()),
@@ -367,7 +429,10 @@ def module(e):
                             e.mb.set(v("at"), k.sub(e.fld(v("chs"), "len"), e.n(1))),
                         ),
                         e.seq(
-                            e.let("pending", k.mut(e.fld(sec(v("sec")), "pending"), "pending")),
+                            e.let(
+                                "pending",
+                                k.mut(e.fld(sec(v("sec")), "pending"), "pending"),
+                            ),
                             k.m(v("pending"), "put", e.tup(v("id"), v("at"))),
                         ),
                     ),
@@ -379,7 +444,10 @@ def module(e):
                 *(
                     [
                         *bytes_copy("ab", after_text),
-                        k.set(e.fld(v("c3"), "after"), k.call("opt_bytes_some", k.m(v("ab"), "move", e.tup()))),
+                        k.set(
+                            e.fld(v("c3"), "after"),
+                            k.call("opt_bytes_some", k.m(v("ab"), "move", e.tup())),
+                        ),
                     ]
                     if after_text is not None
                     else [k.set(e.fld(v("c3"), "after"), k.call("opt_bytes_none"))]
@@ -398,7 +466,13 @@ def module(e):
         e.seq(
             *change_recorded(
                 k.bytes_str(v("text")),
-                k.dcall("st_set_raw", v("st"), v("sec"), v("id"), k.m(v("text"), "move", e.tup())),
+                k.dcall(
+                    "st_set_raw",
+                    v("st"),
+                    v("sec"),
+                    v("id"),
+                    k.m(v("text"), "move", e.tup()),
+                ),
             )
         ),
     )
@@ -409,7 +483,9 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(*change_recorded(None, k.dcall("st_remove_raw", v("st"), v("sec"), v("id")))),
+        e.seq(
+            *change_recorded(None, k.dcall("st_remove_raw", v("st"), v("sec"), v("id")))
+        ),
     )
     k.dep(
         x,
@@ -419,7 +495,9 @@ def module(e):
         "t_void",
         e.seq(
             *bytes_copy("copy", k.bytes_str(v("text"))),
-            k.dcall("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())),
+            k.dcall(
+                "st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())
+            ),
         ),
     )
     k.dep(
@@ -430,13 +508,22 @@ def module(e):
         "t_void",
         e.seq(
             e.match_of(
-                k.dcall("st_find", v("st"), v("sec"), v("id")), "_", None, p("none", k.ret()), p("some", e.seq())
+                k.dcall("st_find", v("st"), v("sec"), v("id")),
+                "_",
+                None,
+                p("none", k.ret()),
+                p("some", e.seq()),
             ),
             k.dcall("st_change_del", v("st"), v("sec"), v("id")),
         ),
     )
     k.dep(
-        x, "st_count", ["st", "sec"], ["st_ref", "sec_t"], "t_i32", e.ret(e.fld(e.fld(sec(v("sec")), "entries"), "len"))
+        x,
+        "st_count",
+        ["st", "sec"],
+        ["st_ref", "sec_t"],
+        "t_i32",
+        e.ret(e.fld(e.fld(sec(v("sec")), "entries"), "len")),
     )
     k.dep(
         x,
@@ -452,7 +539,10 @@ def module(e):
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_i32"],
         "str_t",
-        e.seq(*entries_of(v("sec")), with_text(v("ents"), k.m(v("ents"), "id_at", v("i")), lambda s_: k.ret(s_))),
+        e.seq(
+            *entries_of(v("sec")),
+            with_text(v("ents"), k.m(v("ents"), "id_at", v("i")), lambda s_: k.ret(s_)),
+        ),
     )
     k.dep(
         x,
@@ -609,7 +699,12 @@ def module(e):
                         "array_begin",
                         e.seq(
                             e.let("sec", k.call("opt_sec_none")),
-                            expect("string", e.mb.set(v("sec"), k.dcall("st_section_of", v("st"), v("ev")))),
+                            expect(
+                                "string",
+                                e.mb.set(
+                                    v("sec"), k.dcall("st_section_of", v("st"), v("ev"))
+                                ),
+                            ),
                             e.let("id", k.i32(0)),
                             expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
                             # before, then after: the side the direction wants is kept
@@ -618,12 +713,18 @@ def module(e):
                             k.ifelse(
                                 k.not_(v("redo")),
                                 e.seq(
-                                    e.mb.set(v("has"), J("jp_value_or_null", v("p"), v("val"))),
+                                    e.mb.set(
+                                        v("has"),
+                                        J("jp_value_or_null", v("p"), v("val")),
+                                    ),
                                     J("jp_skip", v("p")),
                                 ),
                                 e.seq(
                                     J("jp_skip", v("p")),
-                                    e.mb.set(v("has"), J("jp_value_or_null", v("p"), v("val"))),
+                                    e.mb.set(
+                                        v("has"),
+                                        J("jp_value_or_null", v("p"), v("val")),
+                                    ),
                                 ),
                             ),
                             expect("array_end"),
@@ -636,9 +737,20 @@ def module(e):
                                     "some",
                                     k.ifelse(
                                         v("has"),
-                                        k.dcall("st_set_raw", v("st"), v("s"), v("id"), k.m(v("val"), "move", e.tup())),
+                                        k.dcall(
+                                            "st_set_raw",
+                                            v("st"),
+                                            v("s"),
+                                            v("id"),
+                                            k.m(v("val"), "move", e.tup()),
+                                        ),
                                         e.seq(
-                                            k.dcall("st_remove_raw", v("st"), v("s"), v("id")),
+                                            k.dcall(
+                                                "st_remove_raw",
+                                                v("st"),
+                                                v("s"),
+                                                v("id"),
+                                            ),
                                             k.m(v("val"), "drop", e.tup()),
                                         ),
                                     ),
@@ -671,14 +783,21 @@ def module(e):
                     e.let("n", k.dcall("st_count", v("st"), v("sh"))),
                     k.if_(k.eq(v("n"), e.n(0)), k.brk("drop")),
                     k.dcall(
-                        "st_remove_raw", v("st"), v("sh"), k.dcall("st_id_at", v("st"), v("sh"), k.sub(v("n"), e.n(1)))
+                        "st_remove_raw",
+                        v("st"),
+                        v("sh"),
+                        k.dcall("st_id_at", v("st"), v("sh"), k.sub(v("n"), e.n(1))),
                     ),
                 ),
             ),
             k.m(st("extra"), "clear", e.tup()),
             k.dcall("st_changes_clear", v("st")),
             # an empty text is the empty document
-            k.if_(k.eq(e.fld(v("text"), "len"), e.n(0)), k.dcall("st_serialize", v("st")), k.ret()),
+            k.if_(
+                k.eq(e.fld(v("text"), "len"), e.n(0)),
+                k.dcall("st_serialize", v("st")),
+                k.ret(),
+            ),
             e.let("p", J("jp_new", v("text"))),
             expect("object_begin"),
             k.loop(
@@ -708,8 +827,14 @@ def module(e):
                                             k.call(
                                                 "extra_make",
                                                 e.rec(
-                                                    p("key", k.m(v("ka"), "move", e.tup())),
-                                                    p("value", k.m(v("va"), "move", e.tup())),
+                                                    p(
+                                                        "key",
+                                                        k.m(v("ka"), "move", e.tup()),
+                                                    ),
+                                                    p(
+                                                        "value",
+                                                        k.m(v("va"), "move", e.tup()),
+                                                    ),
                                                 ),
                                             ),
                                         ),
@@ -729,15 +854,25 @@ def module(e):
                                                 p(
                                                     "key",
                                                     e.seq(
-                                                        e.let("id", J("jr_int", v("ev"))),
+                                                        e.let(
+                                                            "id", J("jr_int", v("ev"))
+                                                        ),
                                                         e.let("ev_text", new_bytes()),
-                                                        J("jp_value", v("p"), v("ev_text")),
+                                                        J(
+                                                            "jp_value",
+                                                            v("p"),
+                                                            v("ev_text"),
+                                                        ),
                                                         k.dcall(
                                                             "st_set_raw",
                                                             v("st"),
                                                             v("sec"),
                                                             v("id"),
-                                                            k.m(v("ev_text"), "move", e.tup()),
+                                                            k.m(
+                                                                v("ev_text"),
+                                                                "move",
+                                                                e.tup(),
+                                                            ),
                                                         ),
                                                     ),
                                                 ),
@@ -754,7 +889,9 @@ def module(e):
         ),
     )
     k.dep(x, "st_doc", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
-    k.dep(x, "st_level_text", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level"))))
+    k.dep(
+        x, "st_level_text", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level")))
+    )
     k.dep(
         x,
         "st_changed_count",

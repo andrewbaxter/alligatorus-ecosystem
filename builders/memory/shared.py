@@ -85,7 +85,9 @@ def _imports(e, kind, out):
 
 def _count_cell(e, ptr, depth):
     """The count cell of the block `ptr` points at (the pointer types are host locals, `depth` stages up)."""
-    return e.mb.field(conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pi32"), depth)), e.n(0))
+    return e.mb.field(
+        conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pi32"), depth)), e.n(0)
+    )
 
 
 def _release_body(e):
@@ -109,13 +111,14 @@ def _adopt_body(e):
     return e.seq(e.mb.set(_count_cell(e, e.v("p"), BODY_HOST), e.n(1)), e.ret(e.v("p")))
 
 
-def _clone_body(e):
-    """Over a reference `p` to a shared value: one more count, and the plain pointer (the caller adopts it as a
-    shared value of its own: `clone(a) as own`)."""
+def _clone_body(e, count_cell):
+    """Over a reference `p` to a shared value: one more count (`count_cell(q)`, the count of the plain pointer `q`)
+    and the plain pointer (the caller adopts it as a shared value of its own: `clone(a) as own`; the owning
+    constructor over the record dependency adopts it as an owner)."""
     q = e.v("q")
     return e.seq(
         e.let("q", e.call(e.fld(e.v("p"), "raw"), e.tup())),
-        e.mb.set(_count_cell(e, q, BODY_HOST), e.mb.operator_add(_count_cell(e, q, BODY_HOST), e.n(1))),
+        e.mb.set(count_cell(q), e.mb.operator_add(count_cell(q), e.n(1))),
         e.ret(q),
     )
 
@@ -124,33 +127,39 @@ def _fn_type(e, params, ret):
     return fn_type_of(e, e.lower(e.v("lib")), params, ret)
 
 
-def _wasm_count_cell(e, data_ptr, depth):
-    """The count cell of the block whose record `data_ptr` points at: the block starts `off` bytes before (the host
-    locals `off`, `i32`, `pv`, `pi32` and the conversions are `depth` stages up)."""
-    blk = conv(
+def _wasm_block(e, data_ptr, depth):
+    """The block whose record `data_ptr` points at, as `pv`: it starts `off` bytes before (the host locals `off`,
+    `pu8`, `pv` and the conversion are `depth` stages up)."""
+    return conv(
         e,
-        up(e, e.v("int_to_ptr"), depth),
+        up(e, e.v("ptr_cast"), depth),
         e.mb.operator_sub(
-            conv(e, up(e, e.v("ptr_to_int"), depth), data_ptr, up(e, e.v("i32"), depth)), up(e, e.v("off"), depth)
+            conv(e, up(e, e.v("ptr_cast"), depth), data_ptr, up(e, e.v("pu8"), depth)),
+            up(e, e.v("off"), depth),
         ),
         up(e, e.v("pv"), depth),
     )
-    return e.mb.field(conv(e, up(e, e.v("ptr_cast"), depth), blk, up(e, e.v("pi32"), depth)), e.n(0))
+
+
+def _wasm_count_cell(e, data_ptr, depth):
+    """The count cell of the block whose record `data_ptr` points at (the host locals `pi32` and the rest of
+    `_wasm_block`'s are `depth` stages up)."""
+    return e.mb.field(
+        conv(
+            e,
+            up(e, e.v("ptr_cast"), depth),
+            _wasm_block(e, data_ptr, depth),
+            up(e, e.v("pi32"), depth),
+        ),
+        e.n(0),
+    )
 
 
 def _wasm_release_body(e):
     """Over the record handle `p`: one less; at zero the user's destroy, the owned fields' drop, then the block
     freed."""
     cell = _wasm_count_cell(e, e.v("p"), BODY_HOST)
-    blk = conv(
-        e,
-        up(e, e.v("int_to_ptr"), BODY_HOST),
-        e.mb.operator_sub(
-            conv(e, up(e, e.v("ptr_to_int"), BODY_HOST), e.v("p"), up(e, e.v("i32"), BODY_HOST)),
-            up(e, e.v("off"), BODY_HOST),
-        ),
-        up(e, e.v("pv"), BODY_HOST),
-    )
+    blk = _wasm_block(e, e.v("p"), BODY_HOST)
     return e.seq(
         e.let("n", e.mb.operator_sub(cell, e.n(1))),
         e.if_else(
@@ -165,30 +174,25 @@ def _wasm_release_body(e):
     )
 
 
-def _wasm_clone_body(e):
-    """Over a reference `p` to a shared record: one more count, and the handle (the owning constructor over this
-    dependency adopts it: `clone(r)` yields an owner)."""
-    q = e.v("q")
-    cell = _wasm_count_cell(e, q, BODY_HOST)
-    return e.seq(
-        e.let("q", e.call(e.fld(e.v("p"), "raw"), e.tup())),
-        e.mb.set(cell, e.mb.operator_add(cell, e.n(1))),
-        e.ret(q),
-    )
-
-
 def _wasm_ctor(e, x):
     """`shctor_new`: the constructor over the block (`size` the block's bytes, `off` the record's offset in it,
-    `store` the record's store constructor): allocate, count one, store the fields at the record, yield the handle."""
+    `store` the record's store constructor): allocate, count one, store the fields at the record, yield the handle.
+    """
 
     def count_cell(blk):
-        return e.mb.field(conv(e, up(e, e.v("ptr_cast"), BODY_MOD), blk, e.lower(in_(e, "pi32"))), e.n(0))
+        return e.mb.field(
+            conv(e, up(e, e.v("ptr_cast"), BODY_MOD), blk, e.lower(in_(e, "pi32"))),
+            e.n(0),
+        )
 
     data = conv(
         e,
-        up(e, e.v("int_to_ptr"), BODY_MOD),
+        up(e, e.v("ptr_cast"), BODY_MOD),
         e.mb.operator_add(
-            conv(e, up(e, e.v("ptr_to_int"), BODY_MOD), e.v("__b"), e.lower(in_(e, "i32"))), e.lower(in_(e, "off"))
+            conv(
+                e, up(e, e.v("ptr_cast"), BODY_MOD), e.v("__b"), e.lower(in_(e, "pu8"))
+            ),
+            e.lower(in_(e, "off")),
         ),
         e.lower(in_(e, "rt")),
     )
@@ -203,7 +207,10 @@ def _wasm_ctor(e, x):
                         e.let("__b", record_wasm.alloc(e, e.lower(in_(e, "size")))),
                         e.mb.set(count_cell(e.v("__b")), e.n(1)),
                         e.let("__p", data),
-                        e.call(e.lower(in_(e, "store")), e.tup(e.v("__p"), graft(e, a(e, "argument")))),
+                        e.call(
+                            e.lower(in_(e, "store")),
+                            e.tup(e.v("__p"), graft(e, a(e, "argument"))),
+                        ),
                         e.mb.return_to("m", e.v("__p")),
                     ),
                 ),
@@ -211,7 +218,12 @@ def _wasm_ctor(e, x):
         )
     ]
     record_wasm.ctor_type(
-        e, x, "shctor_new", "shared constructor new", make, [("off", e.mb.types_int()), ("store", e.mb.eval_value())]
+        e,
+        x,
+        "shctor_new",
+        "shared constructor new",
+        make,
+        [("pu8", tm.ty(e)), ("off", e.mb.types_int()), ("store", e.mb.eval_value())],
     )
 
 
@@ -229,29 +241,48 @@ def _wasm_module(e):
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
-    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
+    x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.fld(e.v("lib"), "u8"))))
+    for name in ["ptr_cast", "ptr_to_int"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
     _wasm_ctor(e, x)
     parts = []
     parts += argument_fields(e, label, "fields")
     parts += const_type_arg(e, label, field(e, e.v("fields"), "struct"), "struct")
     parts += const_arg(e, label, field(e, e.v("fields"), "destroy"), "expr", "destroy")
-    for tname in ["pv", "pi32", "i32", "ptr_cast", "ptr_to_int", "int_to_ptr"]:
+    for tname in ["pv", "pi32", "pu8", "i32", "ptr_cast", "ptr_to_int"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
     # The record over the struct: its handle, store and fields-only drop; the block is the count then the record,
     # the record at the struct's alignment.
     parts += tm.macro_types(
-        e, label, e.fld(e.v("record"), "over"), e.lower(e.v("struct")), "lay", ["raw"], values=["store", "drop"]
+        e,
+        label,
+        e.fld(e.v("record"), "over"),
+        e.lower(e.v("struct")),
+        "lay",
+        ["raw"],
+        values=["store", "drop"],
     )
     parts.append(e.let("rtt", e.v("lay_raw")))
     parts.append(e.let("rt_m", e.lower(e.v("handle_m"))))
-    parts.append(e.let("size", bim0(e, e.v("rt_m"), "size", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m")))))
-    parts.append(e.let("st", bim0(e, e.v("rt_m"), "st", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m")))))
+    parts.append(
+        e.let(
+            "size",
+            bim0(e, e.v("rt_m"), "size", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m"))),
+        )
+    )
+    parts.append(
+        e.let(
+            "st",
+            bim0(e, e.v("rt_m"), "st", lookup_v(e, xx(e), e.v("rtt"), e.v("rt_m"))),
+        )
+    )
     parts += align_of(e, label, e.v("st"), "al")
     parts.append(e.let("off", tm.round_up(e, e.int_of(4), e.v("al"))))
     parts.append(e.let("bsize", e.mb.operator_add(e.v("off"), e.v("size"))))
     parts.append(e.let("drop", e.v("lay_drop")))
-    parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("rtt"))))))
+    parts.append(
+        e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("rtt")))))
+    )
     parts.append(e.let("release_t", _fn_type(e, [e.v("rtt")], e.lower(e.v("void")))))
     for fn, params, body_ in [
         ("destroy_dep", ["self"], e.v("destroy")),
@@ -264,7 +295,12 @@ def _wasm_module(e):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.rec(
                         p("name", e.cat(e.v("name"), e.s("_" + fn))),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p(
+                            "params",
+                            e.list_new(
+                                e.mb.types_string(), *[e.s(pn) for pn in params]
+                            ),
+                        ),
                         p("ty", e.v("release_t")),
                         p("body", body_),
                     ),
@@ -297,7 +333,7 @@ def _wasm_module(e):
                     "shctor_new",
                     p("size", e.v("bsize")),
                     p("rt", e.v("rtt")),
-                    *[p(f, e.v(f)) for f in ["pv", "pi32", "i32"]],
+                    *[p(f, e.v(f)) for f in ["pv", "pi32", "i32", "pu8"]],
                     p("off", e.v("off")),
                     p("store", e.v("lay_store")),
                 ),
@@ -313,7 +349,12 @@ def _wasm_module(e):
                     p("name", e.cat(e.v("name"), e.s("_clone"))),
                     p("params", e.list_new(e.mb.types_string(), e.s("p"))),
                     p("ty", _fn_type(e, [e.v("ref")], e.v("rtt"))),
-                    p("body", e.stage(_wasm_clone_body(e))),
+                    p(
+                        "body",
+                        e.stage(
+                            _clone_body(e, lambda q: _wasm_count_cell(e, q, BODY_HOST))
+                        ),
+                    ),
                 ),
             ),
         )
@@ -323,7 +364,8 @@ def _wasm_module(e):
             e.let(
                 out,
                 e.call(
-                    e.lower(e.fld(e.v("destructor"), "owning_of")), e.rec(p("own", e.v("own")), p("new", e.v(inner)))
+                    e.lower(e.fld(e.v("destructor"), "owning_of")),
+                    e.rec(p("own", e.v("own")), p("new", e.v(inner))),
                 ),
             )
         )
@@ -370,11 +412,16 @@ def _llvm_module(e):
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "shared.type: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "shared.type: argument has no value")),
+        ),
         e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "shared.type: argument must be {under, destroy}")),
+            ret_m(
+                e, err_cve(e, loc(e), "shared.type: argument must be {under, destroy}")
+            ),
         ),
         e.let(
             "fields",
@@ -383,12 +430,20 @@ def _llvm_module(e):
                 asp_iface(e, "record"),
                 "take_fields",
                 e.fld(e.v("rk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("value", cve_value(e, e.v("argv"))),
+                ),
             ),
         ),
     ]
     for name in ["under", "destroy"]:
-        parts.append(e.let(name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))))
+        parts.append(
+            e.let(
+                name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))
+            )
+        )
         parts.append(
             e.if_only(
                 e.not_(cve_has(e, e.v(name + "cv"))),
@@ -399,12 +454,17 @@ def _llvm_module(e):
     # The destroy function is called from the release dependency, so it must be a constant callable (a dependency
     # or an extern): a lowering wrapper.
     parts.extend(const_arg(e, "shared.type", e.v("destroycv"), "wrapper", "destroy"))
-    parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under"))))))
+    parts.append(
+        e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under")))))
+    )
     for tname in ["pv", "pi32", "ptr_cast"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
     parts.append(e.let("release_t", _fn_type(e, [e.v("under")], e.lower(e.v("void")))))
     parts.append(e.let("id_t", _fn_type(e, [e.v("under")], e.v("under"))))
-    for fn, fn_t, fbody in [("release", "release_t", _release_body(e)), ("adopt", "id_t", _adopt_body(e))]:
+    for fn, fn_t, fbody in [
+        ("release", "release_t", _release_body(e)),
+        ("adopt", "id_t", _adopt_body(e)),
+    ]:
         parts.append(
             e.let(
                 fn,
@@ -445,7 +505,10 @@ def _llvm_module(e):
                     p("name", e.cat(e.v("name"), e.s("_clone"))),
                     p("params", e.list_new(e.mb.types_string(), e.s("p"))),
                     p("ty", _fn_type(e, [e.v("ref")], e.v("under"))),
-                    p("body", e.stage(_clone_body(e))),
+                    p(
+                        "body",
+                        e.stage(_clone_body(e, lambda q: _count_cell(e, q, BODY_HOST))),
+                    ),
                 ),
             ),
         )

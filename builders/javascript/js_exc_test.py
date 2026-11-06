@@ -4,6 +4,8 @@ node and compares its lines and exit): a language `throw` out of a function decl
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
 which no catch takes."""
 
+from .js import fn_t
+
 
 def _jsf(e, name):
     return e.fld(e.v("js"), name)
@@ -14,10 +16,7 @@ def _def(e, kind, *fields):
 
 
 def _fn(e, params, ret, throws=None):
-    fields = [e.p("params", e.tup(*params)), e.p("ret", ret)]
-    if throws is not None:
-        fields.append(e.p("throws", throws))
-    return _def(e, "fn", *fields)
+    return fn_t(e, e.v("js"), params, ret, throws)
 
 
 def _s(e, text):
@@ -58,7 +57,9 @@ def module(e):
         ("str", "String", _fn(e, [number], string)),
         ("parse", "JSON.parse", _fn(e, [string], e.v("parsed_t"), e.v("syntax_t"))),
     ]:
-        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
+        top.append(
+            e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_)))
+        )
     # The owned number logs itself when destroyed: the destroy body calls the declared host functions.
     top.append(
         e.let(
@@ -73,7 +74,8 @@ def module(e):
                             e.call(
                                 e.lower(e.v("log")),
                                 e.mb.operator_add(
-                                    e.mb.as_(e.s("drop "), e.lower(string)), e.call(e.lower(e.v("str")), e.v("self"))
+                                    e.mb.as_(e.s("drop "), e.lower(string)),
+                                    e.call(e.lower(e.v("str")), e.v("self")),
                                 ),
                             )
                         ),
@@ -104,7 +106,10 @@ def module(e):
                                     e.mb.operator_gt(e.v("n"), e.n(2)),
                                     e.call(
                                         e.lower(_jsf(e, "throw")),
-                                        e.mb.operator_add(_s(e, "big "), e.call(e.lower(e.v("str")), e.v("n"))),
+                                        e.mb.operator_add(
+                                            _s(e, "big "),
+                                            e.call(e.lower(e.v("str")), e.v("n")),
+                                        ),
                                     ),
                                 ),
                                 e.mb.return_to("f", e.v("n")),
@@ -121,7 +126,9 @@ def module(e):
         _try(
             e,
             e.seq(
-                _log(e, e.mb.operator_add(_s(e, "ok "), _num(e, e.call(check, e.n(1))))),
+                _log(
+                    e, e.mb.operator_add(_s(e, "ok "), _num(e, e.call(check, e.n(1))))
+                ),
                 _log(e, _num(e, e.call(check, e.n(5)))),
             ),
             "err",
@@ -139,7 +146,10 @@ def module(e):
         _try(
             e,
             e.seq(
-                e.let("o", e.mb.as_(e.mb.as_(e.n(7), e.lower(number)), e.lower(e.v("own_n")))),
+                e.let(
+                    "o",
+                    e.mb.as_(e.mb.as_(e.n(7), e.lower(number)), e.lower(e.v("own_n"))),
+                ),
                 _log(e, _num(e, e.call(check, e.n(9)))),
             ),
             "err",
@@ -148,7 +158,13 @@ def module(e):
         ),
         e.let(
             "v",
-            _try(e, e.call(check, e.n(1)), "err", string_s, e.mb.as_(e.n(0), e.lower(number))),
+            _try(
+                e,
+                e.call(check, e.n(1)),
+                "err",
+                string_s,
+                e.mb.as_(e.n(0), e.lower(number)),
+            ),
         ),
         _log(e, e.mb.operator_add(_s(e, "v "), _num(e, e.v("v")))),
         _try(
@@ -160,7 +176,12 @@ def module(e):
         ),
     )
     top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
+    top.append(
+        e.let(
+            "out",
+            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))),
+        )
+    )
     top.append(
         e.ret(
             e.call(
@@ -168,7 +189,9 @@ def module(e):
                 e.map_new(
                     e.mb.types_string(),
                     e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+                    e.p(
+                        "main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))
+                    ),
                 ),
             )
         )

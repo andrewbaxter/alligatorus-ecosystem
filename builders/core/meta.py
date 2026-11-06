@@ -30,13 +30,23 @@ def module(e):
             raise AssertionError(tag)
         top.append(
             e.let(
-                "v_" + tag, e.call_m(e.v("value_u"), "variant", e.rec(e.p("tag", e.s(tag)), e.p("type_ref", type_ref)))
+                "v_" + tag,
+                e.call_m(
+                    e.v("value_u"),
+                    "variant",
+                    e.rec(e.p("tag", e.s(tag)), e.p("type_ref", type_ref)),
+                ),
             )
         )
     top.append(e.finish(e.v("d")))
     defs = []
     defs.append(e.p("value_t", _value_t(e)))
-    defs.append(e.p("other_t", e.rec(e.p("type", e.mb.types_string()), e.p("value", _value_t(e)))))
+    defs.append(
+        e.p(
+            "other_t",
+            e.rec(e.p("type", e.mb.types_string()), e.p("value", _value_t(e))),
+        )
+    )
     for tag in VARIANTS:
         defs.append(e.p(tag, e.v("v_" + tag)))
     top.append(e.ret(e.rec(*defs)))

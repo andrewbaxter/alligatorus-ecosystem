@@ -10,7 +10,17 @@ from .kit import Kit
 
 FILE = "math-wasm.atz"
 
-EXPORTS = ["m_sin", "m_cos", "m_exp", "m_log", "m_atan2", "m_pow", "m_clamp", "m_lerp", "m_hypot"]
+EXPORTS = [
+    "m_sin",
+    "m_cos",
+    "m_exp",
+    "m_log",
+    "m_atan2",
+    "m_pow",
+    "m_clamp",
+    "m_lerp",
+    "m_hypot",
+]
 
 
 def module(e):

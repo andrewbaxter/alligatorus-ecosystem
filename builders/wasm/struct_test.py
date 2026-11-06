@@ -7,7 +7,12 @@ prints `pass` or `fail` per check (19 checks)."""
 from .. import target_mb as tm
 from ..apps import AppTest
 
-BLOCKS = [("sblk", "s_t", 24), ("nblk", "n_t", 32), ("tblk", "t_t", 12), ("cell", "t_i32", 4)]
+BLOCKS = [
+    ("sblk", "s_t", 24),
+    ("nblk", "n_t", 32),
+    ("tblk", "t_t", 12),
+    ("cell", "t_i32", 4),
+]
 
 
 def _types(e, app):
@@ -18,14 +23,32 @@ def _types(e, app):
         "s_t",
         e.call(
             e.fld(lib, "record"),
-            e.rec(e.p("a", e.v("t_i1")), e.p("b", e.v("t_i32")), e.p("c", e.v("t_f64")), e.p("d", e.v("t_pi32"))),
+            e.rec(
+                e.p("a", e.v("t_i1")),
+                e.p("b", e.v("t_i32")),
+                e.p("c", e.v("t_f64")),
+                e.p("d", e.v("t_pi32")),
+            ),
         ),
     )
-    app.let("n_t", e.call(e.fld(lib, "record"), e.rec(e.p("inner", e.v("s_t")), e.p("z", e.v("t_i32")))))
+    app.let(
+        "n_t",
+        e.call(
+            e.fld(lib, "record"),
+            e.rec(e.p("inner", e.v("s_t")), e.p("z", e.v("t_i32"))),
+        ),
+    )
     app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
-    app.let("t_t", e.call(e.fld(lib, "record"), e.rec(e.p("t", e.v("pair_t")), e.p("w", e.v("t_i32")))))
+    app.let(
+        "t_t",
+        e.call(
+            e.fld(lib, "record"), e.rec(e.p("t", e.v("pair_t")), e.p("w", e.v("t_i32")))
+        ),
+    )
     for name in ["s_t", "n_t", "t_t", "f64", "u8"]:
-        app.ptr("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
+        app.ptr(
+            "t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name
+        )
 
 
 def _checks(e, lo, check):

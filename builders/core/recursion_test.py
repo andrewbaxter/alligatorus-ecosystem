@@ -3,6 +3,7 @@ and `even`/`odd` call each other, declared (`func_declare`) before their bodies 
 status is `fact(4) + 100 * even(10)` = 124."""
 
 from ..apps import AppTest
+from ..target_mb import lib_func_impl
 
 
 def module(e, kind):
@@ -17,7 +18,11 @@ def module(e, kind):
                 name,
                 e.call(
                     e.fld(lib, "func_declare"),
-                    e.rec(e.p("name", e.s(name)), e.p("params", e.tup(e.s("n"))), e.p("ty", e.v("i32_fn_t"))),
+                    e.rec(
+                        e.p("name", e.s(name)),
+                        e.p("params", e.tup(e.s("n"))),
+                        e.p("ty", e.v("i32_fn_t")),
+                    ),
                 ),
             )
         )
@@ -26,12 +31,7 @@ def module(e, kind):
         return e.call(lo(name), arg)
 
     def impl(name, body):
-        app.top.append(
-            e.let(
-                name,
-                e.call(e.fld(lib, "func_impl"), e.rec(e.p("dep", e.v(name)), e.p("body", e.stage(e.seq(e.ret(body)))))),
-            )
-        )
+        lib_func_impl(e, app.top, lib, name, body)
 
     n = e.v("n")
     impl(
@@ -42,8 +42,22 @@ def module(e, kind):
             e.mb.operator_mul(n, dcall("fact", e.mb.operator_sub(n, e.n(1)))),
         ),
     )
-    impl("even", e.if_else(e.eq(n, e.n(0)), e.mb.as_(e.n(1), lo("t_i32")), dcall("odd", e.mb.operator_sub(n, e.n(1)))))
-    impl("odd", e.if_else(e.eq(n, e.n(0)), e.mb.as_(e.n(0), lo("t_i32")), dcall("even", e.mb.operator_sub(n, e.n(1)))))
+    impl(
+        "even",
+        e.if_else(
+            e.eq(n, e.n(0)),
+            e.mb.as_(e.n(1), lo("t_i32")),
+            dcall("odd", e.mb.operator_sub(n, e.n(1))),
+        ),
+    )
+    impl(
+        "odd",
+        e.if_else(
+            e.eq(n, e.n(0)),
+            e.mb.as_(e.n(0), lo("t_i32")),
+            dcall("even", e.mb.operator_sub(n, e.n(1))),
+        ),
+    )
     return app.exit(
         e.mb.operator_add(
             dcall("fact", e.mb.as_(e.n(4), lo("t_i32"))),

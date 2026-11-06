@@ -17,7 +17,9 @@ from ..wasm.kit import Kit, library
 
 FILE = "editor-fit.atz"
 
-TYPE_EXPORTS = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
+TYPE_EXPORTS = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + [
+    "tsample_make"
+]
 EXPORTS = ["track_new", "fit_speeds", "fit_spline"]
 
 track_channel_at = sample_channel_at
@@ -37,12 +39,20 @@ def module(e):
         ("spline", vector_spline.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "spline", ["spline_mut", "node_mut", "geom", "interp"] + ["segs_" + f for f in ["t", "mut"]])
+    use(
+        e,
+        x,
+        "spline",
+        ["spline_mut", "node_mut", "geom", "interp"]
+        + ["segs_" + f for f in ["t", "mut"]],
+    )
     record(e, x, "tsample", [(c, "t_f64") for c in ["t", "x", "y"]] + [("c", "f64s_t")])
     # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vnew`)
     x.append(e.let("track_r", e.call(e.fld(e.v("vec"), "type"), e.v("tsample_t"))))
     for f_ in ["t", "own", "raw", "ref", "mut"]:
-        x.append(e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_)))
+        x.append(
+            e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_))
+        )
     x.append(e.let("track_vnew", e.fld(e.v("track_r"), "new")))
     v = e.v
     f = k.f64
@@ -81,18 +91,19 @@ def module(e):
 
     def gc(name):
         """The geometry constant `name`."""
-        return e.call(e.lower(e.fld(e.v("geom"), name)), e.tup())
+        return e.call(
+            e.lower(e.call_m(e.fld(e.v("geom"), "make"), "get", e.s(name))), e.tup()
+        )
 
     def ic(name):
         """The interpolation constant `name`."""
-        return e.call(e.lower(e.fld(e.v("interp"), name)), e.tup())
+        return e.call(
+            e.lower(e.call_m(e.fld(e.v("interp"), "make"), "get", e.s(name))), e.tup()
+        )
 
     def zeros(name, n):
         """Statements binding `name` to a new owned `f64s` of `n` zeros (the fit's scratch)."""
-        return [
-            e.let(name, k.call("f64s_new", e.tup())),
-            k.for_("__z", 0, n, "zeros_" + name, k.m(v(name), "push", f(0))),
-        ]
+        return [e.let(name, k.call("f64s_new", e.tup())), k.m(v(name), "zeroed", n)]
 
     def scratch(name, j):
         """The fit's scratch column `name` at `j`."""
@@ -105,10 +116,7 @@ def module(e):
 
     def izeros(name, n):
         """Statements binding `name` to a new owned `ints` of `n` zeros."""
-        return [
-            e.let(name, k.call("ints_new", e.tup())),
-            k.for_("__z", 0, n, "zeros_" + name, k.m(v(name), "push", k.i32(0))),
-        ]
+        return [e.let(name, k.call("ints_new", e.tup())), k.m(v(name), "zeroed", n)]
 
     # The speed (mm/s) at each sample of the track into `out`: the distance from the sample before over the time (at
     # least a millisecond); the first sample's is its successor's.
@@ -135,18 +143,36 @@ def module(e):
                             "dd",
                             M(
                                 "m_hypot",
-                                k.sub(at(v("track"), "x", v("j")), at(v("track"), "x", v("jp"))),
-                                k.sub(at(v("track"), "y", v("j")), at(v("track"), "y", v("jp"))),
+                                k.sub(
+                                    at(v("track"), "x", v("j")),
+                                    at(v("track"), "x", v("jp")),
+                                ),
+                                k.sub(
+                                    at(v("track"), "y", v("j")),
+                                    at(v("track"), "y", v("jp")),
+                                ),
                             ),
                         ),
                         e.let(
-                            "dt", k.fmax(k.sub(at(v("track"), "t", v("j")), at(v("track"), "t", v("jp"))), e.n(1e-3))
+                            "dt",
+                            k.fmax(
+                                k.sub(
+                                    at(v("track"), "t", v("j")),
+                                    at(v("track"), "t", v("jp")),
+                                ),
+                                e.n(1e-3),
+                            ),
                         ),
-                        k.m(v("out"), "push", k.div(k.mul(v("dd"), e.n(1000)), v("dt"))),
+                        k.m(
+                            v("out"), "push", k.div(k.mul(v("dd"), e.n(1000)), v("dt"))
+                        ),
                     ),
                 ),
             ),
-            k.if_(k.gt(v("n"), e.n(1)), k.set(k.m(v("out"), "at", e.n(0)), k.m(v("out"), "at", e.n(1)))),
+            k.if_(
+                k.gt(v("n"), e.n(1)),
+                k.set(k.m(v("out"), "at", e.n(0)), k.m(v("out"), "at", e.n(1))),
+            ),
         ),
     )
     k.dep(
@@ -179,8 +205,14 @@ def module(e):
                         "dd",
                         M(
                             "m_hypot",
-                            k.sub(at(v("track"), "x", v("j")), at(v("track"), "x", v("jp"))),
-                            k.sub(at(v("track"), "y", v("j")), at(v("track"), "y", v("jp"))),
+                            k.sub(
+                                at(v("track"), "x", v("j")),
+                                at(v("track"), "x", v("jp")),
+                            ),
+                            k.sub(
+                                at(v("track"), "y", v("j")),
+                                at(v("track"), "y", v("jp")),
+                            ),
                         ),
                     ),
                     setv("acc", k.add(v("acc"), v("dd"))),
@@ -219,9 +251,16 @@ def module(e):
                     e.let("q", k.div(k.sub(v("dm"), v("dj")), v("sigma"))),
                     e.let("w", M("m_exp", k.mul(k.mul(v("q"), v("q")), e.n(-0.5)))),
                     setv("wsum", k.add(v("wsum"), v("w"))),
-                    setv("ax", k.add(v("ax"), k.mul(v("w"), at(v("track"), "x", v("m"))))),
-                    setv("ay", k.add(v("ay"), k.mul(v("w"), at(v("track"), "y", v("m"))))),
-                    setv("atime", k.add(v("atime"), k.mul(v("w"), at(v("track"), "t", v("m"))))),
+                    setv(
+                        "ax", k.add(v("ax"), k.mul(v("w"), at(v("track"), "x", v("m"))))
+                    ),
+                    setv(
+                        "ay", k.add(v("ay"), k.mul(v("w"), at(v("track"), "y", v("m"))))
+                    ),
+                    setv(
+                        "atime",
+                        k.add(v("atime"), k.mul(v("w"), at(v("track"), "t", v("m")))),
+                    ),
                     k.for_(
                         "c",
                         0,
@@ -229,7 +268,11 @@ def module(e):
                         "chs",
                         e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
                         k.set(
-                            scratch("sc", v("slot")), k.add(scratch("sc", v("slot")), k.mul(v("w"), tc(v("m"), v("c"))))
+                            scratch("sc", v("slot")),
+                            k.add(
+                                scratch("sc", v("slot")),
+                                k.mul(v("w"), tc(v("m"), v("c"))),
+                            ),
                         ),
                     ),
                 ),
@@ -242,7 +285,10 @@ def module(e):
                     v("nch"),
                     "norm",
                     e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
-                    k.set(scratch("sc", v("slot")), k.div(scratch("sc", v("slot")), v("wsum"))),
+                    k.set(
+                        scratch("sc", v("slot")),
+                        k.div(scratch("sc", v("slot")), v("wsum")),
+                    ),
                 ),
             ),
             # simplification: Ramer-Douglas-Peucker over the smoothed points, marking kept samples
@@ -266,8 +312,8 @@ def module(e):
                 e.let("bx", k.sub(scratch("sx", v("ib")), v("px"))),
                 e.let("by", k.sub(scratch("sy", v("ib")), v("py"))),
                 e.let("bl", M("m_hypot", v("bx"), v("by"))),
-                e.let("best", f(-1)),
-                e.let("bi", k.i32(-1)),
+                e.let("best", f(0)),
+                e.let("bi", k.add(v("ia"), e.n(1))),
                 k.for_(
                     "m",
                     k.add(v("ia"), e.n(1)),
@@ -279,11 +325,22 @@ def module(e):
                         "dmb",
                         k.ifelse(
                             k.gt(v("bl"), e.n(1e-9)),
-                            k.div(k.fabs(k.sub(k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx")))), v("bl")),
+                            k.div(
+                                k.fabs(
+                                    k.sub(
+                                        k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx"))
+                                    )
+                                ),
+                                v("bl"),
+                            ),
                             M("m_hypot", v("mx"), v("my")),
                         ),
                     ),
-                    k.if_(k.gt(v("dmb"), v("best")), setv("best", v("dmb")), setv("bi", v("m"))),
+                    k.if_(
+                        k.gt(v("dmb"), v("best")),
+                        setv("best", v("dmb")),
+                        setv("bi", v("m")),
+                    ),
                 ),
                 k.if_(
                     k.gt(v("best"), v("tol")),
@@ -311,7 +368,10 @@ def module(e):
                     0,
                     v("nch"),
                     "chs",
-                    k.set(chan(v("out"), v("i"), v("c")), scratch("sc", k.add(k.mul(v("j"), v("nch")), v("c")))),
+                    k.set(
+                        chan(v("out"), v("i"), v("c")),
+                        scratch("sc", k.add(k.mul(v("j"), v("nch")), v("c"))),
+                    ),
                     k.set(chani(v("out"), v("i"), v("c")), ic("linear")),
                 ),
             ),
@@ -324,10 +384,22 @@ def module(e):
                 e.fld(v("segs"), "len"),
                 "handles",
                 e.let("ib", k.add(v("i"), e.n(1))),
-                k.set(nat(v("out"), "hox", v("i")), k.sub(at(v("segs"), "x1", v("i")), nx(v("out"), v("i")))),
-                k.set(nat(v("out"), "hoy", v("i")), k.sub(at(v("segs"), "y1", v("i")), ny(v("out"), v("i")))),
-                k.set(nat(v("out"), "hix", v("ib")), k.sub(at(v("segs"), "x2", v("i")), nx(v("out"), v("ib")))),
-                k.set(nat(v("out"), "hiy", v("ib")), k.sub(at(v("segs"), "y2", v("i")), ny(v("out"), v("ib")))),
+                k.set(
+                    nat(v("out"), "hox", v("i")),
+                    k.sub(at(v("segs"), "x1", v("i")), nx(v("out"), v("i"))),
+                ),
+                k.set(
+                    nat(v("out"), "hoy", v("i")),
+                    k.sub(at(v("segs"), "y1", v("i")), ny(v("out"), v("i"))),
+                ),
+                k.set(
+                    nat(v("out"), "hix", v("ib")),
+                    k.sub(at(v("segs"), "x2", v("i")), nx(v("out"), v("ib"))),
+                ),
+                k.set(
+                    nat(v("out"), "hiy", v("ib")),
+                    k.sub(at(v("segs"), "y2", v("i")), ny(v("out"), v("ib"))),
+                ),
             ),
         ),
     )

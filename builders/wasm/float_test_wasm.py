@@ -91,9 +91,18 @@ def module(e):
         ["x"],
         ["t_f64"],
         "t_void",
-        e.seq(fresh(), e.let("ft", f64_text(v("x"))), line(v("ft")), parsed_line(v("ft"))),
+        e.seq(
+            fresh(), e.let("ft", f64_text(v("x"))), line(v("ft")), parsed_line(v("ft"))
+        ),
     )
-    k.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", e.seq(fresh(), parsed_line(v("s"))))
+    k.dep(
+        extra,
+        "show_parse",
+        ["s"],
+        ["str_t"],
+        "t_void",
+        e.seq(fresh(), parsed_line(v("s"))),
+    )
     # a projection of the unbound call result, twice (the `len` of the second call: a slice's second component);
     # each call into a buffer of its own (the second's growth would move the first's text)
     k.dep(
@@ -105,9 +114,23 @@ def module(e):
         e.seq(
             fresh(),
             fresh("out2"),
-            line(k.str_of(e.fld(f64_text(v("x")), "data"), e.fld(f64_text(v("x"), "out2"), "len"))),
+            line(
+                k.str_of(
+                    e.fld(f64_text(v("x")), "data"),
+                    e.fld(f64_text(v("x"), "out2"), "len"),
+                )
+            ),
         ),
     )
     body = [k.dcall("show_fields", k.f64(4.35))]
-    body += [k.dcall("show", k.f64(x)) for x in FLOATS] + [k.dcall("show_parse", k.sconst(name)) for name, _ in FPARSES]
-    return app_start(e, k, top, [("text", text_wasm.FILE, text_wasm.TYPE_EXPORTS + text_wasm.EXPORTS)], body, extra)
+    body += [k.dcall("show", k.f64(x)) for x in FLOATS] + [
+        k.dcall("show_parse", k.sconst(name)) for name, _ in FPARSES
+    ]
+    return app_start(
+        e,
+        k,
+        top,
+        [("text", text_wasm.FILE, text_wasm.TYPE_EXPORTS + text_wasm.EXPORTS)],
+        body,
+        extra,
+    )

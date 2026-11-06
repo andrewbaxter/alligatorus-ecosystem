@@ -7,10 +7,15 @@ pointers made from them (`ptr_of`)."""
 from ..eco_mb import p
 from ..target_mb import conv, is_const_expr
 from .wat import bind_types
-from ..apps import dep
+from ..target_mb import fn_const_type, lib_func_dep
 
 # The wasm types every module binds (bind_types, plus these pointer types).
-PTRS = [("t_pi32", "t_i32"), ("t_pf64", "t_f64"), ("t_pf32", "t_f32"), ("t_pu32", "t_u32")]
+PTRS = [
+    ("t_pi32", "t_i32"),
+    ("t_pf64", "t_f64"),
+    ("t_pf32", "t_f32"),
+    ("t_pu32", "t_u32"),
+]
 
 
 def as_seq(e, body_):
@@ -48,31 +53,34 @@ class Kit:
 
     def fn_t(self, params, ret):
         """A function type from type binding names (`t_i32`, ...)."""
-        e = self.e
-        return e.call(
-            e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret)))
-        )
+        return fn_const_type(self.e, "wasm", params, ret)
 
     def dep(self, out, name, params, param_types, ret, body_):
         """A dependency `name` (bound under that name in `out`): a function defined in the module that uses it."""
         e = self.e
-        dep(e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_))
+        lib_func_dep(
+            e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_)
+        )
+
+    def _data_dep(self, out, name, kind, field):
+        """A data dependency of the `kind` (`alloc_dep`, `cstr_dep`) bound under `name`, with its one `field`."""
+        e = self.e
+        out.append(
+            e.let(
+                name,
+                e.call(e.fld(e.v("wasm"), kind), e.rec(p("name", e.s(name)), field)),
+            )
+        )
 
     def block(self, out, name, size):
         """A zeroed block of `size` bytes, a dependency bound under `name` (its address is `addr(name)`)."""
-        e = self.e
-        out.append(
-            e.let(name, e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s(name)), p("size", e.n(size)))))
-        )
+        self._data_dep(out, name, "alloc_dep", p("size", self.e.n(size)))
 
     def text(self, out, name, text):
         """A NUL-terminated UTF-8 constant, a dependency bound under `name`: its call yields `(ptr(u8), int)`;
         `cstr(name)` is the pointer, `clen(name)` the byte length and `sconst(name)` the `str` over both.
         """
-        e = self.e
-        out.append(
-            e.let(name, e.call(e.fld(e.v("wasm"), "cstr_dep"), e.rec(p("name", e.s(name)), p("text", e.s(text)))))
-        )
+        self._data_dep(out, name, "cstr_dep", p("text", self.e.s(text)))
 
     # --- staged (target code) ---
 
@@ -92,7 +100,9 @@ class Kit:
     def lib(self, lib, f, *args):
         """A call of the function `f` exported by the imported module `lib`."""
         e = self.e
-        return e.call(e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args))
+        return e.call(
+            e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args)
+        )
 
     def i32(self, v):
         e = self.e
@@ -111,7 +121,9 @@ class Kit:
         e = self.e
         if is_const_expr(addr):
             return e.mb.as_(addr, self.lo(ptr_type))
-        return conv(e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type))
+        return conv(
+            e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type)
+        )
 
     def addr(self, ptr):
         """A pointer's address (i32)."""
@@ -150,6 +162,21 @@ class Kit:
     def sempty(self):
         """The empty `str` (over the first text dependency bound as `t_empty`)."""
         return self.sconst("t_empty")
+
+    def make(self, type_name, **fields):
+        """A record literal of the record type bound as `type_name`, its fields by keyword."""
+        e = self.e
+        return e.mb.as_(
+            e.rec(*[p(f, val) for f, val in fields.items()]), self.lo(type_name)
+        )
+
+    def some(self, opt, value):
+        """`some(value)` of the option whose constructors are bound as `<opt>_some`/`<opt>_none`."""
+        return self.e.call(self.lo(opt + "_some"), value)
+
+    def none(self, opt):
+        """`none` of the option bound as `<opt>_none`."""
+        return self.e.call(self.lo(opt + "_none"), self.e.tup())
 
     def sargs(self, s):
         """A `str` value as a hook's text argument: (ptr(u8), u32)."""
@@ -196,7 +223,9 @@ class Kit:
         return e.mb.labeled(
             label,
             e.foreach(
-                e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())), "_", e.mb.labeled(label + "_c", e.seq(*body))
+                e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
+                "_",
+                e.mb.labeled(label + "_c", e.seq(*body)),
             ),
         )
 
@@ -217,7 +246,9 @@ class Kit:
                     e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
                     "_",
                     e.seq(
-                        e.if_only(e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)),
+                        e.if_only(
+                            e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)
+                        ),
                         e.mb.labeled(label + "_c", e.seq(*body)),
                         e.mb.set(e.v(var), e.mb.operator_add(e.v(var), e.n(1))),
                     ),
@@ -319,4 +350,10 @@ class Kit:
 def library(e, x, type_exports, exports):
     """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
     function values."""
-    return x + [e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]))]
+    return x + [
+        e.ret(
+            e.rec(
+                *[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]
+            )
+        )
+    ]

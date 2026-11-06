@@ -44,10 +44,20 @@ def _opt_str(e):
     return e.call(e.mb.types_option(), str_(e))
 
 
+def _opt_int(e):
+    return e.call(e.mb.types_option(), int_t(e))
+
+
 def _some_str(e, opt, what):
     """The string of the option `opt`; none is a misuse of a `what` without one (the kinds without a member or an
     interface return before any read)."""
-    return e.match_of(opt, "__s", None, e.p("some", e.v("__s")), e.p("none", e.mb.panic(e.s("webidl: " + what))))
+    return e.match_of(
+        opt,
+        "__s",
+        None,
+        e.p("some", e.v("__s")),
+        e.p("none", e.mb.panic(e.s("webidl: " + what))),
+    )
 
 
 # Imports beside the spec's members, the `intrinsic` kind: name -> (parameter kinds, result kind). `string_len(h)`
@@ -57,6 +67,79 @@ def _some_str(e, opt, what):
 # (ECMAScript `Number(text)`); `handle_dup(h)` is a new owned handle of the object `h` names (a holder that must
 # outlive the handle it was given keeps one of its own); `handle_count()` is the number of live handles (a leak
 # check: it returns to what it was once everything made since is dropped).
+# The abi type kinds (`tkind`, a closed union in webidl.atz): what a parameter, a result or a callback result is at
+# the boundary; the scalars by their wasm type, a string, a buffer, a handle (an interface object, a sequence, any
+# other JS value).
+TKINDS = [
+    "void",
+    "bool",
+    "i8",
+    "u8",
+    "i16",
+    "u16",
+    "i32",
+    "u32",
+    "i64",
+    "u64",
+    "f32",
+    "f64",
+    "str",
+    "buf",
+    "handle",
+]
+# The hook kinds (`mkind`, a closed union in webidl.atz): what a webidl import does (webidl-wasm.atz's hooks).
+MKINDS = ["op", "get", "set", "ctor", "const", "callback", "global", "intrinsic"]
+# The variant constructors webidl.atz exports: `tk_<kind>` and `mk_<kind>`, each called with `()`.
+KIND_VARIANTS = ["tk_" + n for n in TKINDS] + ["mk_" + n for n in MKINDS]
+
+
+def kind_is(e, kind, *names):
+    """Whether the kind value `kind` (a `tkind` or `mkind`) is one of the variants `names`."""
+    return e.match_of(
+        kind,
+        "__k",
+        e.mb.as_(e.b(False), e.mb.types_bool()),
+        *[e.p(n, e.mb.as_(e.b(True), e.mb.types_bool())) for n in names],
+    )
+
+
+def kind_eq(e, mine, theirs, names):
+    """Whether two kind values of the same union (its variants `names`) are the same variant."""
+    return e.match_of(
+        mine, "__k", None, *[e.p(n, kind_is(e, theirs, n)) for n in names]
+    )
+
+
+def kind_name(e, kind, names):
+    """The variant name of the kind value `kind` (one of the union's variants `names`: `TKINDS` or `MKINDS`)."""
+    return e.match_of(kind, "__k", None, *[e.p(n, e.dstr(n)) for n in names])
+
+
+def tkind_t(e):
+    return e.fld(e.v("tkind_u"), "type")
+
+
+def mkind_t(e):
+    return e.fld(e.v("mkind_u"), "type")
+
+
+def ltkind(e, name):
+    """In a staged body of webidl.atz: the `tkind` value `name`."""
+    return e.call(e.lower_v("tk_" + name), e.tup())
+
+
+def lmkind(e, name):
+    """In a staged body of webidl.atz: the `mkind` value `name`."""
+    return e.call(e.lower_v("mk_" + name), e.tup())
+
+
+def tkind_slot(e, name):
+    """In a staged body of webidl.atz: the initial `tkind` value `name` of a record component assigned later (the
+    component's type is its initializer's: the whole union, declared here, since a component is not narrowed as a
+    binding is)."""
+    return e.mb.as_(ltkind(e, name), e.lower(tkind_t(e)))
+
+
 INTRINSICS = {
     "handle_dup": (["handle"], "handle"),
     "handle_count": ([], "u32"),
@@ -100,7 +183,11 @@ def _fn_def(e, out, name, arg_type, ret):
 
 def _fn_impl_void(e, out, name, body_expr):
     sig = e.fn_sigs.pop(name)
-    out.append(e.func_impl(e.v(name + "_b"), sig[0], e.option_type_none(), sig[2], e.stage(body_expr)))
+    out.append(
+        e.func_impl(
+            e.v(name + "_b"), sig[0], e.option_type_none(), sig[2], e.stage(body_expr)
+        )
+    )
 
 
 def _lex_t(e):
@@ -155,15 +242,15 @@ def _sig_of(e):
     return mk(
         e,
         "isig",
-        e.p("ok", e.eq(e.fld(e.v("st"), "ok"), num(e, 1))),
+        e.p("ok", e.fld(e.v("st"), "ok")),
         e.p("err", e.fld(e.v("st"), "err")),
         e.p("iface", e.fld(e.v("st"), "iface")),
         e.p("member", e.fld(e.v("st"), "member")),
         e.p("base", e.fld(e.v("st"), "base")),
         e.p("kind", a(e, "kind")),
-        e.p("self", e.eq(e.fld(e.v("st"), "self"), num(e, 1))),
+        e.p("self", e.fld(e.v("st"), "self")),
         e.p("args", e.v("args")),
-        e.p("ret_out", e.eq(e.fld(e.v("st"), "ret_out"), num(e, 1))),
+        e.p("ret_out", e.fld(e.v("st"), "ret_out")),
         e.p("ret_kind", e.fld(e.v("st"), "ret_kind")),
         e.p("ret_iface", e.fld(e.v("st"), "ret_iface")),
         e.p("cb_args", e.v("cb_args")),
@@ -187,7 +274,7 @@ def _intrinsic_sigs(e):
                         "iparam",
                         e.p("optional", e.b(False)),
                         e.p("nullable", e.b(False)),
-                        e.p("kind", e.dstr(kind)),
+                        e.p("kind", ltkind(e, kind)),
                         e.p("iface", e.opt_none(str_(e))),
                     ),
                 )
@@ -195,7 +282,11 @@ def _intrinsic_sigs(e):
         out.append(
             e.if_only(
                 e.eq(e.v("mname"), e.s(name)),
-                e.seq(*pushes, e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr(ret)), ret_m(e, _sig_of(e))),
+                e.seq(
+                    *pushes,
+                    e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, ret)),
+                    ret_m(e, _sig_of(e)),
+                ),
             )
         )
     out.append(_sig_err(e, e.cat(e.s("no intrinsic "), e.v("mname"))))
@@ -204,7 +295,9 @@ def _intrinsic_sigs(e):
 
 def _sig_err(e, message):
     return e.seq(
-        e.mb.set(e.fld(e.v("st"), "ok"), e.int_of(0)), e.mb.set(e.fld(e.v("st"), "err"), message), ret_m(e, _sig_of(e))
+        e.mb.set(e.fld(e.v("st"), "ok"), e.b(False)),
+        e.mb.set(e.fld(e.v("st"), "err"), message),
+        ret_m(e, _sig_of(e)),
     )
 
 
@@ -212,12 +305,19 @@ def _sig_call(e, iface, member, kind):
     return hf(
         e,
         "h_sig",
-        e.rec(e.p("table", a(e, "table")), e.p("iface", iface), e.p("member", member), e.p("kind", e.s(kind))),
+        e.rec(
+            e.p("table", a(e, "table")),
+            e.p("iface", iface),
+            e.p("member", member),
+            e.p("kind", lmkind(e, kind)),
+        ),
     )
 
 
 def _in_range(e, n, lo, hi):
-    return and_b(e, e.mb.operator_ge(n, num(e, ord(lo))), e.mb.operator_le(n, num(e, ord(hi))))
+    return and_b(
+        e, e.mb.operator_ge(n, num(e, ord(lo))), e.mb.operator_le(n, num(e, ord(hi)))
+    )
 
 
 def _utf8(e, bytes_):
@@ -231,11 +331,15 @@ def _utf8(e, bytes_):
 
 
 def _itype(e, name, nullable, args):
-    return mk(e, "itype", e.p("name", name), e.p("nullable", nullable), e.p("args", args))
+    return mk(
+        e, "itype", e.p("name", name), e.p("nullable", nullable), e.p("args", args)
+    )
 
 
 def _imember(e, kind, name, ty, args, readonly, static_, special):
-    return _imember_value(e, kind, name, ty, args, readonly, static_, special, e.dstr(""))
+    return _imember_value(
+        e, kind, name, ty, args, readonly, static_, special, e.dstr("")
+    )
 
 
 def _imember_value(e, kind, name, ty, args, readonly, static_, special, value):
@@ -254,12 +358,26 @@ def _imember_value(e, kind, name, ty, args, readonly, static_, special, value):
 
 
 def _ifound(e, found, iface, member, count):
-    return mk(e, "ifound", e.p("found", found), e.p("iface", iface), e.p("member", member), e.p("count", count))
+    return mk(
+        e,
+        "ifound",
+        e.p("found", found),
+        e.p("iface", iface),
+        e.p("member", member),
+        e.p("count", count),
+    )
 
 
 def _no_member(e):
     return _imember(
-        e, e.dstr(""), e.dstr(""), _no_type(e), e.list_new(lt(e, "iarg")), e.b(False), e.b(False), e.dstr("")
+        e,
+        e.dstr(""),
+        e.dstr(""),
+        _no_type(e),
+        e.list_new(lt(e, "iarg")),
+        e.b(False),
+        e.b(False),
+        e.dstr(""),
     )
 
 
@@ -306,25 +424,56 @@ def _push_def(e, def_):
 def module(e):
     x = []
     x.append(e.let("d", e.define()))
+    for u, names in [("tkind", TKINDS), ("mkind", MKINDS)]:
+        x.append(e.let(u + "_u", e.call_m0(e.v("d"), "union")))
+        for name in names:
+            x.append(
+                e.let(
+                    u[0] + "k_" + name,
+                    e.call_m(
+                        e.v(u + "_u"),
+                        "variant",
+                        e.rec(e.p("tag", e.s(name)), e.p("type_ref", e.tup())),
+                    ),
+                )
+            )
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.option_type_let())
-    def_obj(e, x, "tok", "webidl token", e.rec(e.p("kind", str_(e)), e.p("text", str_(e))))
+    def_obj(
+        e, x, "tok", "webidl token", e.rec(e.p("kind", str_(e)), e.p("text", str_(e)))
+    )
     accessor(e, x, "tok", "kind", str_(e))
     accessor(e, x, "tok", "text", str_(e))
     def_obj(
-        e, x, "lex", "webidl token stream", e.rec(e.p("toks", e.map_type(str_(e), t(e, "tok"))), e.p("n", int_t(e)))
+        e,
+        x,
+        "lex",
+        "webidl token stream",
+        e.rec(e.p("toks", e.map_type(str_(e), t(e, "tok"))), e.p("n", int_t(e))),
     )
     accessor(e, x, "lex", "toks", e.map_type(str_(e), t(e, "tok")))
     accessor(e, x, "lex", "n", int_t(e))
     def_obj(e, x, "cur", "webidl cursor", e.rec(e.p("i", int_t(e))))
     accessor(e, x, "cur", "i", int_t(e))
-    x.append(e.method_impl(e.v("cur"), "adv", e.tup(), e.option_type_none(), e.stage(e.incr(in_(e, "i")))))
+    x.append(
+        e.method_impl(
+            e.v("cur"),
+            "adv",
+            e.tup(),
+            e.option_type_none(),
+            e.stage(e.incr(in_(e, "i"))),
+        )
+    )
     def_obj(
         e,
         x,
         "itype",
         "webidl type",
-        e.rec(e.p("name", str_(e)), e.p("nullable", bool_t(e)), e.p("args", e.list_type(t(e, "itype")))),
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("nullable", bool_t(e)),
+            e.p("args", e.list_type(t(e, "itype"))),
+        ),
     )
     accessor(e, x, "itype", "name", str_(e))
     accessor(e, x, "itype", "nullable", bool_t(e))
@@ -334,7 +483,12 @@ def module(e):
         x,
         "iarg",
         "webidl argument",
-        e.rec(e.p("name", str_(e)), e.p("ty", t(e, "itype")), e.p("optional", bool_t(e)), e.p("variadic", bool_t(e))),
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("ty", t(e, "itype")),
+            e.p("optional", bool_t(e)),
+            e.p("variadic", bool_t(e)),
+        ),
     )
     accessor(e, x, "iarg", "name", str_(e))
     accessor(e, x, "iarg", "ty", t(e, "itype"))
@@ -391,7 +545,10 @@ def module(e):
         x,
         "itable",
         "webidl definition table",
-        e.rec(e.p("defs", e.map_type(str_(e), t(e, "idef"))), e.p("typedefs", e.map_type(str_(e), t(e, "itype")))),
+        e.rec(
+            e.p("defs", e.map_type(str_(e), t(e, "idef"))),
+            e.p("typedefs", e.map_type(str_(e), t(e, "itype"))),
+        ),
     )
     accessor(e, x, "itable", "defs", e.map_type(str_(e), t(e, "idef")))
     accessor(e, x, "itable", "typedefs", e.map_type(str_(e), t(e, "itype")))
@@ -400,7 +557,12 @@ def module(e):
         x,
         "ifound",
         "webidl member lookup",
-        e.rec(e.p("found", bool_t(e)), e.p("iface", str_(e)), e.p("member", t(e, "imember")), e.p("count", int_t(e))),
+        e.rec(
+            e.p("found", bool_t(e)),
+            e.p("iface", str_(e)),
+            e.p("member", t(e, "imember")),
+            e.p("count", int_t(e)),
+        ),
     )
     accessor(e, x, "ifound", "found", bool_t(e))
     accessor(e, x, "ifound", "iface", str_(e))
@@ -411,11 +573,16 @@ def module(e):
         x,
         "iparam",
         "webidl abi parameter",
-        e.rec(e.p("optional", bool_t(e)), e.p("nullable", bool_t(e)), e.p("kind", str_(e)), e.p("iface", _opt_str(e))),
+        e.rec(
+            e.p("optional", bool_t(e)),
+            e.p("nullable", bool_t(e)),
+            e.p("kind", tkind_t(e)),
+            e.p("iface", _opt_str(e)),
+        ),
     )
     accessor(e, x, "iparam", "optional", bool_t(e))
     accessor(e, x, "iparam", "nullable", bool_t(e))
-    accessor(e, x, "iparam", "kind", str_(e))
+    accessor(e, x, "iparam", "kind", tkind_t(e))
     accessor(e, x, "iparam", "iface", _opt_str(e))
     def_obj(
         e,
@@ -428,25 +595,40 @@ def module(e):
             e.p("iface", str_(e)),
             e.p("member", _opt_str(e)),
             e.p("base", _opt_str(e)),
-            e.p("kind", str_(e)),
+            e.p("kind", mkind_t(e)),
             e.p("self", bool_t(e)),
             e.p("args", e.list_type(t(e, "iparam"))),
             e.p("ret_out", bool_t(e)),
-            e.p("ret_kind", str_(e)),
+            e.p("ret_kind", tkind_t(e)),
             e.p("ret_iface", _opt_str(e)),
             e.p("cb_args", e.list_type(t(e, "iparam"))),
-            e.p("cb_ret", str_(e)),
+            e.p("cb_ret", tkind_t(e)),
         ),
     )
     for f in ["ok", "self", "ret_out"]:
         accessor(e, x, "isig", f, bool_t(e))
-    for f in ["err", "iface", "kind", "ret_kind", "cb_ret"]:
+    for f in ["err", "iface"]:
         accessor(e, x, "isig", f, str_(e))
+    accessor(e, x, "isig", "kind", mkind_t(e))
+    for f in ["ret_kind", "cb_ret"]:
+        accessor(e, x, "isig", f, tkind_t(e))
     for f in ["member", "base", "ret_iface"]:
         accessor(e, x, "isig", f, _opt_str(e))
     accessor(e, x, "isig", "args", e.list_type(t(e, "iparam")))
     accessor(e, x, "isig", "cb_args", e.list_type(t(e, "iparam")))
-    for vo in ["tok", "lex", "cur", "itype", "iarg", "imember", "idef", "itable", "ifound", "iparam", "isig"]:
+    for vo in [
+        "tok",
+        "lex",
+        "cur",
+        "itype",
+        "iarg",
+        "imember",
+        "idef",
+        "itable",
+        "ifound",
+        "iparam",
+        "isig",
+    ]:
         def_iface(e, x, vo + "_m")
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
         x.append(e.impl_interface(e.v(vo), t(e, vo + "_m")))
@@ -454,10 +636,26 @@ def module(e):
     _fn_def(e, x, "h_lex", str_(e), _lex_t(e))
     _fn_def(e, x, "h_peek", _lc(e), str_(e))
     _fn_def(e, x, "h_next", _lc(e), t(e, "tok"))
-    _fn_def(e, x, "h_accept", e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("text", str_(e))), bool_t(e))
-    _fn_def(e, x, "h_expect", e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("text", str_(e))), e.tup())
     _fn_def(
-        e, x, "h_skip_balanced", e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("close", str_(e))), e.tup()
+        e,
+        x,
+        "h_accept",
+        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("text", str_(e))),
+        bool_t(e),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_expect",
+        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("text", str_(e))),
+        e.tup(),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_skip_balanced",
+        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("close", str_(e))),
+        e.tup(),
     )
     _fn_def(e, x, "h_skip_ext", _lc(e), e.tup())
     _fn_def(e, x, "h_skip_to_semi", _lc(e), e.tup())
@@ -467,21 +665,33 @@ def module(e):
         e,
         x,
         "h_type_args",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "itype")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "itype"))),
+        ),
         e.tup(),
     )
     _fn_def(
         e,
         x,
         "h_union_rest",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "itype")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "itype"))),
+        ),
         e.tup(),
     )
     _fn_def(
         e,
         x,
         "h_args",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "iarg")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "iarg"))),
+        ),
         e.tup(),
     )
     _fn_def(e, x, "h_member", _lc(e), t(e, "imember"))
@@ -489,65 +699,124 @@ def module(e):
         e,
         x,
         "h_members",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "imember")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "imember"))),
+        ),
         e.tup(),
     )
     _fn_def(
         e,
         x,
         "h_enum_values",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(str_(e)))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(str_(e))),
+        ),
         e.tup(),
     )
     _fn_def(
         e,
         x,
         "h_def",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "idef")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "idef"))),
+        ),
         bool_t(e),
     )
     _fn_def(
         e,
         x,
         "h_defs",
-        e.rec(e.p("lex", _lex_t(e)), e.p("cur", _cur_t(e)), e.p("out", e.list_type(t(e, "idef")))),
+        e.rec(
+            e.p("lex", _lex_t(e)),
+            e.p("cur", _cur_t(e)),
+            e.p("out", e.list_type(t(e, "idef"))),
+        ),
         e.tup(),
     )
     _fn_def(e, x, "h_parse", str_(e), e.list_type(t(e, "idef")))
     _fn_def(e, x, "h_table", e.list_type(t(e, "idef")), t(e, "itable"))
-    _fn_def(e, x, "h_has", e.rec(e.p("defs", e.map_type(str_(e), t(e, "idef"))), e.p("name", str_(e))), bool_t(e))
     _fn_def(
-        e, x, "h_has_td", e.rec(e.p("typedefs", e.map_type(str_(e), t(e, "itype"))), e.p("name", str_(e))), bool_t(e)
+        e,
+        x,
+        "h_has",
+        e.rec(e.p("defs", e.map_type(str_(e), t(e, "idef"))), e.p("name", str_(e))),
+        bool_t(e),
     )
-    _fn_def(e, x, "h_resolve", e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))), t(e, "itype"))
-    _fn_def(e, x, "h_kind", e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))), str_(e))
+    _fn_def(
+        e,
+        x,
+        "h_has_td",
+        e.rec(
+            e.p("typedefs", e.map_type(str_(e), t(e, "itype"))), e.p("name", str_(e))
+        ),
+        bool_t(e),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_resolve",
+        e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))),
+        t(e, "itype"),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_kind",
+        e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))),
+        tkind_t(e),
+    )
     _fn_def(
         e,
         x,
         "h_param",
-        e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype")), e.p("optional", bool_t(e))),
+        e.rec(
+            e.p("table", t(e, "itable")),
+            e.p("ty", t(e, "itype")),
+            e.p("optional", bool_t(e)),
+        ),
         t(e, "iparam"),
     )
     _fn_def(
         e,
         x,
         "h_sig",
-        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("member", _opt_str(e)), e.p("kind", str_(e))),
+        e.rec(
+            e.p("table", t(e, "itable")),
+            e.p("iface", str_(e)),
+            e.p("member", _opt_str(e)),
+            e.p("kind", mkind_t(e)),
+        ),
         t(e, "isig"),
     )
-    _fn_def(e, x, "h_sig_name", e.rec(e.p("table", t(e, "itable")), e.p("name", str_(e))), t(e, "isig"))
+    _fn_def(
+        e,
+        x,
+        "h_sig_name",
+        e.rec(e.p("table", t(e, "itable")), e.p("name", str_(e))),
+        t(e, "isig"),
+    )
     _fn_def(
         e,
         x,
         "h_handle_iface",
-        e.rec(e.p("table", t(e, "itable")), e.p("kind", str_(e)), e.p("name", str_(e))),
+        e.rec(
+            e.p("table", t(e, "itable")), e.p("kind", tkind_t(e)), e.p("name", str_(e))
+        ),
         _opt_str(e),
     )
     _fn_def(
         e,
         x,
         "h_ancestor",
-        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("of", _opt_str(e))),
+        e.rec(
+            e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("of", _opt_str(e))
+        ),
         bool_t(e),
     )
     _fn_def(
@@ -562,7 +831,9 @@ def module(e):
         x,
         "h_abi_ret",
         e.rec(e.p("table", t(e, "itable")), e.p("ty", t(e, "itype"))),
-        e.rec(e.p("out", bool_t(e)), e.p("kind", str_(e)), e.p("iface", _opt_str(e))),
+        e.rec(
+            e.p("out", bool_t(e)), e.p("kind", tkind_t(e)), e.p("iface", _opt_str(e))
+        ),
     )
     _fn_def(
         e,
@@ -573,20 +844,36 @@ def module(e):
             e.p("iface", str_(e)),
             e.p("member", str_(e)),
             e.p("kind", str_(e)),
-            e.p("index", int_t(e)),
+            e.p("index", _opt_int(e)),
         ),
         t(e, "ifound"),
     )
-    _fn_def(e, x, "h_mangle", e.rec(e.p("iface", str_(e)), e.p("member", _opt_str(e)), e.p("kind", str_(e))), str_(e))
+    _fn_def(
+        e,
+        x,
+        "h_mangle",
+        e.rec(
+            e.p("iface", str_(e)), e.p("member", _opt_str(e)), e.p("kind", mkind_t(e))
+        ),
+        str_(e),
+    )
     _fn_def(e, x, "h_number", str_(e), e.types_double())
     _fn_def(
         e,
         x,
         "h_const_value",
-        e.rec(e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("member", str_(e))),
+        e.rec(
+            e.p("table", t(e, "itable")), e.p("iface", str_(e)), e.p("member", str_(e))
+        ),
         e.types_double(),
     )
-    _fn_def(e, x, "h_split_overload", str_(e), e.rec(e.p("base", str_(e)), e.p("index", int_t(e))))
+    _fn_def(
+        e,
+        x,
+        "h_split_overload",
+        str_(e),
+        e.rec(e.p("base", str_(e)), e.p("index", _opt_int(e))),
+    )
 
     emit = e.seq(
         e.if_only(
@@ -597,7 +884,12 @@ def module(e):
                     "put",
                     e.tup(
                         to_str(e, e.fld(e.v("st"), "count")),
-                        mk(e, "tok", e.p("kind", e.dstr("id")), e.p("text", _utf8(e, e.fld(e.v("st"), "tok")))),
+                        mk(
+                            e,
+                            "tok",
+                            e.p("kind", e.dstr("id")),
+                            e.p("text", _utf8(e, e.fld(e.v("st"), "tok"))),
+                        ),
                     ),
                 ),
                 e.incr(e.fld(e.v("st"), "count")),
@@ -606,7 +898,9 @@ def module(e):
             ),
         )
     )
-    push_byte = e.seq(push(e, e.fld(e.v("st"), "tok"), e.v("b")), e.incr(e.fld(e.v("st"), "n")))
+    push_byte = e.seq(
+        push(e, e.fld(e.v("st"), "tok"), e.v("b")), e.incr(e.fld(e.v("st"), "n"))
+    )
     emit_sym = e.seq(
         e.call_m(
             e.v("toks"),
@@ -629,7 +923,12 @@ def module(e):
             "put",
             e.tup(
                 to_str(e, e.fld(e.v("st"), "count")),
-                mk(e, "tok", e.p("kind", e.dstr("str")), e.p("text", _utf8(e, e.fld(e.v("st"), "tok")))),
+                mk(
+                    e,
+                    "tok",
+                    e.p("kind", e.dstr("str")),
+                    e.p("text", _utf8(e, e.fld(e.v("st"), "tok"))),
+                ),
             ),
         ),
         e.incr(e.fld(e.v("st"), "count")),
@@ -642,18 +941,30 @@ def module(e):
         or_b(
             e,
             _in_range(e, e.v("n"), "A", "Z"),
-            or_b(e, _in_range(e, e.v("n"), "0", "9"), or_b(e, _byte_is(e, e.v("n"), "_"), _byte_is(e, e.v("n"), "-"))),
+            or_b(
+                e,
+                _in_range(e, e.v("n"), "0", "9"),
+                or_b(e, _byte_is(e, e.v("n"), "_"), _byte_is(e, e.v("n"), "-")),
+            ),
         ),
     )
     numeric_word = and_b(
         e,
         e.mb.operator_gt(e.fld(e.v("st"), "n"), num(e, 0)),
-        or_b(e, _in_range(e, e.fld(e.v("st"), "first"), "0", "9"), _byte_is(e, e.fld(e.v("st"), "first"), "-")),
+        or_b(
+            e,
+            _in_range(e, e.fld(e.v("st"), "first"), "0", "9"),
+            _byte_is(e, e.fld(e.v("st"), "first"), "-"),
+        ),
     )
     is_space = or_b(
         e,
         _byte_is(e, e.v("n"), " "),
-        or_b(e, _byte_is(e, e.v("n"), "\n"), or_b(e, _byte_is(e, e.v("n"), "\t"), _byte_is(e, e.v("n"), "\r"))),
+        or_b(
+            e,
+            _byte_is(e, e.v("n"), "\n"),
+            or_b(e, _byte_is(e, e.v("n"), "\t"), _byte_is(e, e.v("n"), "\r")),
+        ),
     )
     plain = e.if_else(
         _byte_is(e, e.v("n"), "/"),
@@ -664,7 +975,10 @@ def module(e):
             e.if_else(
                 is_word_char,
                 e.seq(
-                    e.if_only(e.eq(e.fld(e.v("st"), "n"), num(e, 0)), e.mb.set(e.fld(e.v("st"), "first"), e.v("n"))),
+                    e.if_only(
+                        e.eq(e.fld(e.v("st"), "n"), num(e, 0)),
+                        e.mb.set(e.fld(e.v("st"), "first"), e.v("n")),
+                    ),
                     push_byte,
                 ),
                 e.if_else(
@@ -711,10 +1025,16 @@ def module(e):
                         ),
                         e.if_else(
                             e.eq(e.v("mode"), num(e, 2)),
-                            e.if_only(_byte_is(e, e.v("n"), "\n"), e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(0))),
+                            e.if_only(
+                                _byte_is(e, e.v("n"), "\n"),
+                                e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(0)),
+                            ),
                             e.if_else(
                                 e.eq(e.v("mode"), num(e, 3)),
-                                e.if_only(_byte_is(e, e.v("n"), "*"), e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(5))),
+                                e.if_only(
+                                    _byte_is(e, e.v("n"), "*"),
+                                    e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(5)),
+                                ),
                                 e.if_else(
                                     e.eq(e.v("mode"), num(e, 5)),
                                     e.if_else(
@@ -722,14 +1042,22 @@ def module(e):
                                         e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(0)),
                                         e.if_only(
                                             e.not_(_byte_is(e, e.v("n"), "*")),
-                                            e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(3)),
+                                            e.mb.set(
+                                                e.fld(e.v("st"), "mode"), e.int_of(3)
+                                            ),
                                         ),
                                     ),
                                     e.if_else(
                                         e.eq(e.v("mode"), num(e, 4)),
                                         e.if_else(
                                             _byte_is(e, e.v("n"), '"'),
-                                            e.seq(emit_str, e.mb.set(e.fld(e.v("st"), "mode"), e.int_of(0))),
+                                            e.seq(
+                                                emit_str,
+                                                e.mb.set(
+                                                    e.fld(e.v("st"), "mode"),
+                                                    e.int_of(0),
+                                                ),
+                                            ),
                                             push_byte,
                                         ),
                                         plain,
@@ -741,7 +1069,14 @@ def module(e):
                 ),
             ),
             emit,
-            e.ret(mk(e, "lex", e.p("toks", e.v("toks")), e.p("n", e.fld(e.v("st"), "count")))),
+            e.ret(
+                mk(
+                    e,
+                    "lex",
+                    e.p("toks", e.v("toks")),
+                    e.p("n", e.fld(e.v("st"), "count")),
+                )
+            ),
         ),
     )
     fn_impl(
@@ -751,13 +1086,18 @@ def module(e):
         body(
             e,
             e.if_only(
-                e.mb.operator_ge(e.call_m(a(e, "cur"), "i", e.tup()), e.call_m(a(e, "lex"), "n", e.tup())),
+                e.mb.operator_ge(
+                    e.call_m(a(e, "cur"), "i", e.tup()),
+                    e.call_m(a(e, "lex"), "n", e.tup()),
+                ),
                 ret_m(e, e.dstr("")),
             ),
             e.ret(
                 e.call_m(
                     e.call_m(
-                        e.call_m(a(e, "lex"), "toks", e.tup()), "get", to_str(e, e.call_m(a(e, "cur"), "i", e.tup()))
+                        e.call_m(a(e, "lex"), "toks", e.tup()),
+                        "get",
+                        to_str(e, e.call_m(a(e, "cur"), "i", e.tup())),
                     ),
                     "text",
                     e.tup(),
@@ -772,12 +1112,19 @@ def module(e):
         body(
             e,
             e.if_only(
-                e.mb.operator_ge(e.call_m(a(e, "cur"), "i", e.tup()), e.call_m(a(e, "lex"), "n", e.tup())),
+                e.mb.operator_ge(
+                    e.call_m(a(e, "cur"), "i", e.tup()),
+                    e.call_m(a(e, "lex"), "n", e.tup()),
+                ),
                 e.mb.panic(e.s("webidl: unexpected end of input")),
             ),
             e.let(
                 "t",
-                e.call_m(e.call_m(a(e, "lex"), "toks", e.tup()), "get", to_str(e, e.call_m(a(e, "cur"), "i", e.tup()))),
+                e.call_m(
+                    e.call_m(a(e, "lex"), "toks", e.tup()),
+                    "get",
+                    to_str(e, e.call_m(a(e, "cur"), "i", e.tup())),
+                ),
             ),
             e.call_m(a(e, "cur"), "adv", e.tup()),
             e.ret(e.v("t")),
@@ -802,7 +1149,15 @@ def module(e):
             e.let("t", _next_text(e)),
             e.if_only(
                 e.not_(e.eq(e.v("t"), a(e, "text"))),
-                e.mb.panic(e.cat(e.s("webidl: expected '"), a(e, "text"), e.s("' but found '"), e.v("t"), e.s("'"))),
+                e.mb.panic(
+                    e.cat(
+                        e.s("webidl: expected '"),
+                        a(e, "text"),
+                        e.s("' but found '"),
+                        e.v("t"),
+                        e.s("'"),
+                    )
+                ),
             ),
         ),
     )
@@ -824,7 +1179,13 @@ def module(e):
         ),
     )
     _fn_impl_void(
-        e, x, "h_skip_ext", e.if_only(_accept(e, "["), e.seq(_skip_balanced(e, "]"), hf(e, "h_skip_ext", _lc_args(e))))
+        e,
+        x,
+        "h_skip_ext",
+        e.if_only(
+            _accept(e, "["),
+            e.seq(_skip_balanced(e, "]"), hf(e, "h_skip_ext", _lc_args(e))),
+        ),
     )
     _fn_impl_void(
         e,
@@ -850,7 +1211,13 @@ def module(e):
         e.seq(
             e.let("p", _peek(e)),
             e.if_only(
-                e.not_(or_b(e, e.eq(e.v("p"), e.s(",")), or_b(e, e.eq(e.v("p"), e.s(")")), e.eq(e.v("p"), e.s(";"))))),
+                e.not_(
+                    or_b(
+                        e,
+                        e.eq(e.v("p"), e.s(",")),
+                        or_b(e, e.eq(e.v("p"), e.s(")")), e.eq(e.v("p"), e.s(";"))),
+                    )
+                ),
                 e.seq(
                     e.let("t", _next_text(e)),
                     e.if_only(e.eq(e.v("t"), e.s("(")), _skip_balanced(e, ")")),
@@ -882,8 +1249,15 @@ def module(e):
                 e.seq(
                     e.mb.set(e.fld(e.v("name"), "v"), e.v("first")),
                     e.if_only(
-                        or_b(e, e.eq(e.v("first"), e.s("unsigned")), e.eq(e.v("first"), e.s("unrestricted"))),
-                        e.mb.set(e.fld(e.v("name"), "v"), e.cat(e.fld(e.v("name"), "v"), e.s(" "), _next_text(e))),
+                        or_b(
+                            e,
+                            e.eq(e.v("first"), e.s("unsigned")),
+                            e.eq(e.v("first"), e.s("unrestricted")),
+                        ),
+                        e.mb.set(
+                            e.fld(e.v("name"), "v"),
+                            e.cat(e.fld(e.v("name"), "v"), e.s(" "), _next_text(e)),
+                        ),
                     ),
                     e.if_only(
                         and_b(
@@ -895,11 +1269,17 @@ def module(e):
                             ),
                             e.eq(_peek(e), e.s("long")),
                         ),
-                        e.mb.set(e.fld(e.v("name"), "v"), e.cat(e.fld(e.v("name"), "v"), e.s(" "), _next_text(e))),
+                        e.mb.set(
+                            e.fld(e.v("name"), "v"),
+                            e.cat(e.fld(e.v("name"), "v"), e.s(" "), _next_text(e)),
+                        ),
                     ),
                     e.if_only(
                         _accept(e, "<"),
-                        e.seq(hf(e, "h_type_args", _lc_args(e, e.p("out", e.v("args")))), _expect(e, ">")),
+                        e.seq(
+                            hf(e, "h_type_args", _lc_args(e, e.p("out", e.v("args")))),
+                            _expect(e, ">"),
+                        ),
                     ),
                 ),
             ),
@@ -913,7 +1293,10 @@ def module(e):
         "h_type_args",
         e.seq(
             push(e, a(e, "out"), _parse_type(e)),
-            e.if_only(_accept(e, ","), hf(e, "h_type_args", _lc_args(e, e.p("out", a(e, "out"))))),
+            e.if_only(
+                _accept(e, ","),
+                hf(e, "h_type_args", _lc_args(e, e.p("out", a(e, "out")))),
+            ),
         ),
     )
     _fn_impl_void(
@@ -922,7 +1305,10 @@ def module(e):
         "h_union_rest",
         e.if_only(
             _accept(e, "or"),
-            e.seq(push(e, a(e, "out"), _parse_type(e)), hf(e, "h_union_rest", _lc_args(e, e.p("out", a(e, "out"))))),
+            e.seq(
+                push(e, a(e, "out"), _parse_type(e)),
+                hf(e, "h_union_rest", _lc_args(e, e.p("out", a(e, "out")))),
+            ),
         ),
     )
     _fn_impl_void(
@@ -951,7 +1337,11 @@ def module(e):
                         e.p("variadic", e.v("variadic")),
                     ),
                 ),
-                e.if_else(_accept(e, ","), hf(e, "h_args", _lc_args(e, e.p("out", a(e, "out")))), _expect(e, ")")),
+                e.if_else(
+                    _accept(e, ","),
+                    hf(e, "h_args", _lc_args(e, e.p("out", a(e, "out")))),
+                    _expect(e, ")"),
+                ),
             ),
         ),
     )
@@ -962,8 +1352,17 @@ def module(e):
         body(
             e,
             hf(e, "h_skip_ext", _lc_args(e)),
-            e.let("st", e.rec(e.p("readonly", e.int_of(0)), e.p("static_", e.int_of(0)), e.p("special", e.dstr("")))),
-            e.if_only(_accept(e, "static"), e.mb.set(e.fld(e.v("st"), "static_"), e.int_of(1))),
+            e.let(
+                "st",
+                e.rec(
+                    e.p("readonly", e.int_of(0)),
+                    e.p("static_", e.int_of(0)),
+                    e.p("special", e.dstr("")),
+                ),
+            ),
+            e.if_only(
+                _accept(e, "static"), e.mb.set(e.fld(e.v("st"), "static_"), e.int_of(1))
+            ),
             e.if_only(
                 _accept(e, "stringifier"),
                 e.if_only(
@@ -984,12 +1383,24 @@ def module(e):
                 ),
             ),
             e.if_only(_accept(e, "inherit"), e.seq()),
-            e.if_only(_accept(e, "readonly"), e.mb.set(e.fld(e.v("st"), "readonly"), e.int_of(1))),
+            e.if_only(
+                _accept(e, "readonly"),
+                e.mb.set(e.fld(e.v("st"), "readonly"), e.int_of(1)),
+            ),
             e.if_only(_accept(e, "required"), e.seq()),
             e.if_only(_accept(e, "async"), e.seq()),
-            e.if_only(_accept(e, "getter"), e.mb.set(e.fld(e.v("st"), "special"), e.dstr("getter"))),
-            e.if_only(_accept(e, "setter"), e.mb.set(e.fld(e.v("st"), "special"), e.dstr("setter"))),
-            e.if_only(_accept(e, "deleter"), e.mb.set(e.fld(e.v("st"), "special"), e.dstr("deleter"))),
+            e.if_only(
+                _accept(e, "getter"),
+                e.mb.set(e.fld(e.v("st"), "special"), e.dstr("getter")),
+            ),
+            e.if_only(
+                _accept(e, "setter"),
+                e.mb.set(e.fld(e.v("st"), "special"), e.dstr("setter")),
+            ),
+            e.if_only(
+                _accept(e, "deleter"),
+                e.mb.set(e.fld(e.v("st"), "special"), e.dstr("deleter")),
+            ),
             e.if_only(
                 _accept(e, "const"),
                 e.seq(
@@ -1019,7 +1430,11 @@ def module(e):
                 or_b(
                     e,
                     e.eq(e.v("p"), e.s("iterable")),
-                    or_b(e, e.eq(e.v("p"), e.s("maplike")), e.eq(e.v("p"), e.s("setlike"))),
+                    or_b(
+                        e,
+                        e.eq(e.v("p"), e.s("maplike")),
+                        e.eq(e.v("p"), e.s("setlike")),
+                    ),
                 ),
                 e.seq(
                     e.let("kw", _next_text(e)),
@@ -1083,7 +1498,9 @@ def module(e):
                 ),
             ),
             e.let("ty", _parse_type(e)),
-            e.let("name", e.if_else(e.eq(_peek(e), e.s("(")), e.dstr(""), _next_text(e))),
+            e.let(
+                "name", e.if_else(e.eq(_peek(e), e.s("(")), e.dstr(""), _next_text(e))
+            ),
             e.if_only(_accept(e, "="), hf(e, "h_skip_default", _lc_args(e))),
             e.if_only(
                 _accept(e, ";"),
@@ -1164,7 +1581,9 @@ def module(e):
                 e.seq(
                     e.let("mixin", _accept(e, "mixin")),
                     e.let("name", _next_text(e)),
-                    e.let("parent", e.if_else(_accept(e, ":"), _next_text(e), e.dstr(""))),
+                    e.let(
+                        "parent", e.if_else(_accept(e, ":"), _next_text(e), e.dstr(""))
+                    ),
                     _expect(e, "{"),
                     e.let("members", e.list_new(lt(e, "imember"))),
                     hf(e, "h_members", _lc_args(e, e.p("out", e.v("members")))),
@@ -1173,7 +1592,9 @@ def module(e):
                         e,
                         _idef(
                             e,
-                            e.if_else(e.v("mixin"), e.dstr("mixin"), e.dstr("interface")),
+                            e.if_else(
+                                e.v("mixin"), e.dstr("mixin"), e.dstr("interface")
+                            ),
                             e.v("name"),
                             e.v("parent"),
                             e.v("partial"),
@@ -1185,17 +1606,31 @@ def module(e):
                 ),
             ),
             e.if_only(
-                or_b(e, e.eq(e.v("kw"), e.s("dictionary")), e.eq(e.v("kw"), e.s("namespace"))),
+                or_b(
+                    e,
+                    e.eq(e.v("kw"), e.s("dictionary")),
+                    e.eq(e.v("kw"), e.s("namespace")),
+                ),
                 e.seq(
                     e.let("name", _next_text(e)),
-                    e.let("parent", e.if_else(_accept(e, ":"), _next_text(e), e.dstr(""))),
+                    e.let(
+                        "parent", e.if_else(_accept(e, ":"), _next_text(e), e.dstr(""))
+                    ),
                     _expect(e, "{"),
                     e.let("members", e.list_new(lt(e, "imember"))),
                     hf(e, "h_members", _lc_args(e, e.p("out", e.v("members")))),
                     _expect(e, ";"),
                     _push_def(
                         e,
-                        _idef(e, e.v("kw"), e.v("name"), e.v("parent"), e.v("partial"), e.v("members"), _no_type(e)),
+                        _idef(
+                            e,
+                            e.v("kw"),
+                            e.v("name"),
+                            e.v("parent"),
+                            e.v("partial"),
+                            e.v("members"),
+                            _no_type(e),
+                        ),
                     ),
                     ret_m(e, e.b(True)),
                 ),
@@ -1217,7 +1652,13 @@ def module(e):
                             _no_type(e),
                         ),
                     ),
-                    hf(e, "h_enum_values", _lc_args(e, e.p("out", e.call_m(e.v("def"), "strings", e.tup())))),
+                    hf(
+                        e,
+                        "h_enum_values",
+                        _lc_args(
+                            e, e.p("out", e.call_m(e.v("def"), "strings", e.tup()))
+                        ),
+                    ),
                     _expect(e, ";"),
                     _push_def(e, e.v("def")),
                     ret_m(e, e.b(True)),
@@ -1254,7 +1695,9 @@ def module(e):
                             e.let("cname", _next_text(e)),
                             _expect(e, "{"),
                             e.let("cmembers", e.list_new(lt(e, "imember"))),
-                            hf(e, "h_members", _lc_args(e, e.p("out", e.v("cmembers")))),
+                            hf(
+                                e, "h_members", _lc_args(e, e.p("out", e.v("cmembers")))
+                            ),
                             _expect(e, ";"),
                             _push_def(
                                 e,
@@ -1329,7 +1772,8 @@ def module(e):
         x,
         "h_defs",
         e.if_only(
-            hf(e, "h_def", _lc_args(e, e.p("out", a(e, "out")))), hf(e, "h_defs", _lc_args(e, e.p("out", a(e, "out"))))
+            hf(e, "h_def", _lc_args(e, e.p("out", a(e, "out")))),
+            hf(e, "h_defs", _lc_args(e, e.p("out", a(e, "out")))),
         ),
     )
     fn_impl(
@@ -1341,7 +1785,15 @@ def module(e):
             e.let("lex", hf(e, "h_lex", e.v("arg"))),
             e.let("cur", mk(e, "cur", e.p("i", e.int_of(0)))),
             e.let("out", e.list_new(lt(e, "idef"))),
-            hf(e, "h_defs", e.rec(e.p("lex", e.v("lex")), e.p("cur", e.v("cur")), e.p("out", e.v("out")))),
+            hf(
+                e,
+                "h_defs",
+                e.rec(
+                    e.p("lex", e.v("lex")),
+                    e.p("cur", e.v("cur")),
+                    e.p("out", e.v("out")),
+                ),
+            ),
             e.ret(e.v("out")),
         ),
     )
@@ -1354,7 +1806,10 @@ def module(e):
             e.foreach(
                 a(e, "defs"),
                 "en",
-                e.if_only(e.eq(e.fld(e.v("en"), "key"), a(e, "name")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+                e.if_only(
+                    e.eq(e.fld(e.v("en"), "key"), a(e, "name")),
+                    ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
+                ),
             ),
             e.ret(dfalse(e)),
         ),
@@ -1368,7 +1823,10 @@ def module(e):
             e.foreach(
                 a(e, "typedefs"),
                 "en",
-                e.if_only(e.eq(e.fld(e.v("en"), "key"), a(e, "name")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+                e.if_only(
+                    e.eq(e.fld(e.v("en"), "key"), a(e, "name")),
+                    ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
+                ),
             ),
             e.ret(dfalse(e)),
         ),
@@ -1382,7 +1840,13 @@ def module(e):
             e.let("tds", e.call_m(a(e, "table"), "typedefs", e.tup())),
             e.let("name", e.call_m(a(e, "ty"), "name", e.tup())),
             e.if_only(
-                e.not_(hf(e, "h_has_td", e.rec(e.p("typedefs", e.v("tds")), e.p("name", e.v("name"))))),
+                e.not_(
+                    hf(
+                        e,
+                        "h_has_td",
+                        e.rec(e.p("typedefs", e.v("tds")), e.p("name", e.v("name"))),
+                    )
+                ),
                 ret_m(e, a(e, "ty")),
             ),
             e.let(
@@ -1390,14 +1854,21 @@ def module(e):
                 hf(
                     e,
                     "h_resolve",
-                    e.rec(e.p("table", a(e, "table")), e.p("ty", e.call_m(e.v("tds"), "get", e.v("name")))),
+                    e.rec(
+                        e.p("table", a(e, "table")),
+                        e.p("ty", e.call_m(e.v("tds"), "get", e.v("name"))),
+                    ),
                 ),
             ),
             e.ret(
                 _itype(
                     e,
                     e.call_m(e.v("r"), "name", e.tup()),
-                    or_b(e, e.call_m(a(e, "ty"), "nullable", e.tup()), e.call_m(e.v("r"), "nullable", e.tup())),
+                    or_b(
+                        e,
+                        e.call_m(a(e, "ty"), "nullable", e.tup()),
+                        e.call_m(e.v("r"), "nullable", e.tup()),
+                    ),
                     e.call_m(e.v("r"), "args", e.tup()),
                 )
             ),
@@ -1425,21 +1896,33 @@ def module(e):
     ]
     kind_entries = []
     for idl_name, kind in scalars:
-        kind_entries.append(e.p(idl_name, e.s(kind)))
+        kind_entries.append(e.p(idl_name, ltkind(e, kind)))
     buf_entries = []
     for name in BUF_NAMES:
-        buf_entries.append(e.p(name, e.s("buf")))
+        buf_entries.append(e.p(name, ltkind(e, "buf")))
     fn_impl(
         e,
         x,
         "h_kind",
         body(
             e,
-            e.let("bufs", e.map_new(str_(e), str_(e), *buf_entries)),
-            e.if_only(e.call_m(e.v("bufs"), "has", e.call_m(a(e, "ty"), "name", e.tup())), ret_m(e, e.dstr("buf"))),
-            e.let("r", hf(e, "h_resolve", e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))))),
+            e.let("bufs", e.map_new(str_(e), e.lower(tkind_t(e)), *buf_entries)),
+            e.if_only(
+                e.call_m(e.v("bufs"), "has", e.call_m(a(e, "ty"), "name", e.tup())),
+                ret_m(e, ltkind(e, "buf")),
+            ),
+            e.let(
+                "r",
+                hf(
+                    e,
+                    "h_resolve",
+                    e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
             e.let("name", e.call_m(e.v("r"), "name", e.tup())),
-            e.if_only(e.call_m(e.v("bufs"), "has", e.v("name")), ret_m(e, e.dstr("buf"))),
+            e.if_only(
+                e.call_m(e.v("bufs"), "has", e.v("name")), ret_m(e, ltkind(e, "buf"))
+            ),
             e.if_only(
                 e.eq(e.v("name"), e.s("union")),
                 e.seq(
@@ -1447,29 +1930,52 @@ def module(e):
                         e.call_m(e.v("r"), "args", e.tup()),
                         "ua",
                         e.if_only(
-                            e.eq(hf(e, "h_kind", e.rec(e.p("table", a(e, "table")), e.p("ty", e.v("ua")))), e.s("str")),
-                            ret_m(e, e.dstr("str")),
+                            kind_is(
+                                e,
+                                hf(
+                                    e,
+                                    "h_kind",
+                                    e.rec(
+                                        e.p("table", a(e, "table")),
+                                        e.p("ty", e.v("ua")),
+                                    ),
+                                ),
+                                "str",
+                            ),
+                            ret_m(e, ltkind(e, "str")),
                         ),
                     ),
-                    ret_m(e, e.dstr("handle")),
+                    ret_m(e, ltkind(e, "handle")),
                 ),
             ),
-            e.let("scalars", e.map_new(str_(e), str_(e), *kind_entries)),
+            e.let("scalars", e.map_new(str_(e), e.lower(tkind_t(e)), *kind_entries)),
             e.foreach(
                 e.v("scalars"),
                 "en",
-                e.if_only(e.eq(e.fld(e.v("en"), "key"), e.v("name")), ret_m(e, e.fld(e.v("en"), "value"))),
+                e.if_only(
+                    e.eq(e.fld(e.v("en"), "key"), e.v("name")),
+                    ret_m(e, e.fld(e.v("en"), "value")),
+                ),
             ),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
             e.if_only(
                 and_b(
                     e,
-                    hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", e.v("name")))),
-                    e.eq(e.call_m(e.call_m(e.v("defs"), "get", e.v("name")), "kind", e.tup()), e.s("enum")),
+                    hf(
+                        e,
+                        "h_has",
+                        e.rec(e.p("defs", e.v("defs")), e.p("name", e.v("name"))),
+                    ),
+                    e.eq(
+                        e.call_m(
+                            e.call_m(e.v("defs"), "get", e.v("name")), "kind", e.tup()
+                        ),
+                        e.s("enum"),
+                    ),
                 ),
-                ret_m(e, e.dstr("str")),
+                ret_m(e, ltkind(e, "str")),
             ),
-            e.ret(e.dstr("handle")),
+            e.ret(ltkind(e, "handle")),
         ),
     )
     fn_impl(
@@ -1478,8 +1984,22 @@ def module(e):
         "h_param",
         body(
             e,
-            e.let("r", hf(e, "h_resolve", e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))))),
-            e.let("k", hf(e, "h_kind", e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))))),
+            e.let(
+                "r",
+                hf(
+                    e,
+                    "h_resolve",
+                    e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
+            e.let(
+                "k",
+                hf(
+                    e,
+                    "h_kind",
+                    e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
             e.ret(
                 mk(
                     e,
@@ -1509,8 +2029,22 @@ def module(e):
         "h_abi_ret",
         body(
             e,
-            e.let("r", hf(e, "h_resolve", e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))))),
-            e.let("k", hf(e, "h_kind", e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))))),
+            e.let(
+                "r",
+                hf(
+                    e,
+                    "h_resolve",
+                    e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
+            e.let(
+                "k",
+                hf(
+                    e,
+                    "h_kind",
+                    e.rec(e.p("table", a(e, "table")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
             e.ret(
                 e.rec(
                     e.p("out", e.call_m(e.v("r"), "nullable", e.tup())),
@@ -1539,14 +2073,30 @@ def module(e):
         "h_handle_iface",
         body(
             e,
-            e.if_only(e.not_(e.eq(a(e, "kind"), e.s("handle"))), ret_m(e, e.opt_none(str_(e)))),
+            e.if_only(
+                e.not_(kind_is(e, a(e, "kind"), "handle")),
+                ret_m(e, e.opt_none(str_(e))),
+            ),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
             e.if_only(
-                e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "name"))))),
+                e.not_(
+                    hf(
+                        e,
+                        "h_has",
+                        e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "name"))),
+                    )
+                ),
                 ret_m(e, e.opt_none(str_(e))),
             ),
             e.if_only(
-                e.not_(e.eq(e.call_m(e.call_m(e.v("defs"), "get", a(e, "name")), "kind", e.tup()), e.s("interface"))),
+                e.not_(
+                    e.eq(
+                        e.call_m(
+                            e.call_m(e.v("defs"), "get", a(e, "name")), "kind", e.tup()
+                        ),
+                        e.s("interface"),
+                    )
+                ),
                 ret_m(e, e.opt_none(str_(e))),
             ),
             e.ret(e.opt_some(str_(e), a(e, "name"))),
@@ -1568,14 +2118,28 @@ def module(e):
                     e.seq(
                         e.if_only(
                             e.not_(
-                                hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", e.fld(e.v("cur"), "v"))))
+                                hf(
+                                    e,
+                                    "h_has",
+                                    e.rec(
+                                        e.p("defs", e.v("defs")),
+                                        e.p("name", e.fld(e.v("cur"), "v")),
+                                    ),
+                                )
                             ),
                             e.mb.return_label("walk"),
                         ),
                         e.let(
-                            "parent", e.call_m(e.call_m(e.v("defs"), "get", e.fld(e.v("cur"), "v")), "parent", e.tup())
+                            "parent",
+                            e.call_m(
+                                e.call_m(e.v("defs"), "get", e.fld(e.v("cur"), "v")),
+                                "parent",
+                                e.tup(),
+                            ),
                         ),
-                        e.if_only(e.eq(e.v("parent"), e.s("")), e.mb.return_label("walk")),
+                        e.if_only(
+                            e.eq(e.v("parent"), e.s("")), e.mb.return_label("walk")
+                        ),
                         push(e, e.v("out"), e.v("parent")),
                         e.mb.set(e.fld(e.v("cur"), "v"), e.v("parent")),
                     ),
@@ -1602,19 +2166,39 @@ def module(e):
                     e.p("none", ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
                 ),
             ),
-            e.if_only(e.eq(a(e, "iface"), e.v("ofn")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+            e.if_only(
+                e.eq(a(e, "iface"), e.v("ofn")),
+                ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
+            ),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
             e.if_only(
-                e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "iface"))))),
+                e.not_(
+                    hf(
+                        e,
+                        "h_has",
+                        e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "iface"))),
+                    )
+                ),
                 ret_m(e, e.mb.as_(e.b(False), bool_t(e))),
             ),
-            e.let("parent", e.call_m(e.call_m(e.v("defs"), "get", a(e, "iface")), "parent", e.tup())),
-            e.if_only(e.eq(e.v("parent"), e.s("")), ret_m(e, e.mb.as_(e.b(False), bool_t(e)))),
+            e.let(
+                "parent",
+                e.call_m(
+                    e.call_m(e.v("defs"), "get", a(e, "iface")), "parent", e.tup()
+                ),
+            ),
+            e.if_only(
+                e.eq(e.v("parent"), e.s("")), ret_m(e, e.mb.as_(e.b(False), bool_t(e)))
+            ),
             e.ret(
                 hf(
                     e,
                     "h_ancestor",
-                    e.rec(e.p("table", a(e, "table")), e.p("iface", e.v("parent")), e.p("of", a(e, "of"))),
+                    e.rec(
+                        e.p("table", a(e, "table")),
+                        e.p("iface", e.v("parent")),
+                        e.p("of", a(e, "of")),
+                    ),
                 )
             ),
         ),
@@ -1626,9 +2210,17 @@ def module(e):
         body(
             e,
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
-            e.let("none", _ifound(e, e.b(False), e.dstr(""), _no_member(e), e.int_of(0))),
+            e.let(
+                "none", _ifound(e, e.b(False), e.dstr(""), _no_member(e), e.int_of(0))
+            ),
             e.if_only(
-                e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "iface"))))),
+                e.not_(
+                    hf(
+                        e,
+                        "h_has",
+                        e.rec(e.p("defs", e.v("defs")), e.p("name", a(e, "iface"))),
+                    )
+                ),
                 ret_m(e, e.v("none")),
             ),
             e.let("def", e.call_m(e.v("defs"), "get", a(e, "iface"))),
@@ -1651,7 +2243,10 @@ def module(e):
             e.if_only(
                 e.eq(e.v("count"), num(e, 0)),
                 e.seq(
-                    e.if_only(e.eq(e.call_m(e.v("def"), "parent", e.tup()), e.s("")), ret_m(e, e.v("none"))),
+                    e.if_only(
+                        e.eq(e.call_m(e.v("def"), "parent", e.tup()), e.s("")),
+                        ret_m(e, e.v("none")),
+                    ),
                     ret_m(
                         e,
                         hf(
@@ -1668,12 +2263,24 @@ def module(e):
                     ),
                 ),
             ),
+            # no overload index names the one member; several members need one
+            e.if_only(
+                and_b(
+                    e,
+                    e.not_(e.fld(a(e, "index"), "is_some")),
+                    e.not_(e.eq(e.v("count"), num(e, 1))),
+                ),
+                ret_m(
+                    e,
+                    _ifound(e, e.b(False), a(e, "iface"), _no_member(e), e.v("count")),
+                ),
+            ),
             e.let(
                 "want",
                 e.if_else(
-                    and_b(e, e.mb.operator_lt(a(e, "index"), num(e, 0)), e.eq(e.v("count"), num(e, 1))),
+                    e.fld(a(e, "index"), "is_some"),
+                    e.fld(a(e, "index"), "value"),
                     e.int_of(0),
-                    a(e, "index"),
                 ),
             ),
             e.let("i", e.rec(e.p("v", e.int_of(0)))),
@@ -1683,7 +2290,12 @@ def module(e):
                 e.seq(
                     e.if_only(
                         e.eq(e.fld(e.v("i"), "v"), e.v("want")),
-                        ret_m(e, _ifound(e, e.b(True), a(e, "iface"), e.v("h"), e.v("count"))),
+                        ret_m(
+                            e,
+                            _ifound(
+                                e, e.b(True), a(e, "iface"), e.v("h"), e.v("count")
+                            ),
+                        ),
                     ),
                     e.incr(e.fld(e.v("i"), "v")),
                 ),
@@ -1701,8 +2313,8 @@ def module(e):
                 "st",
                 e.rec(
                     e.p("v", e.mb.as_(e.n(0), e.types_double())),
-                    e.p("neg", e.int_of(0)),
-                    e.p("hex", e.int_of(0)),
+                    e.p("neg", dfalse(e)),
+                    e.p("hex", dfalse(e)),
                     e.p("i", e.int_of(0)),
                 ),
             ),
@@ -1712,55 +2324,80 @@ def module(e):
                 e.seq(
                     e.let("n", e.mb.as_(e.v("b"), int_t(e))),
                     e.let("i", e.fld(e.v("st"), "i")),
+                    # the byte's value as a hex digit, none for another byte
                     e.let(
                         "digit",
                         e.if_else(
                             _in_range(e, e.v("n"), "0", "9"),
-                            e.mb.operator_sub(e.v("n"), e.int_of(ord("0"))),
+                            e.opt_some(
+                                int_t(e),
+                                e.mb.operator_sub(e.v("n"), e.int_of(ord("0"))),
+                            ),
                             e.if_else(
                                 _in_range(e, e.v("n"), "a", "f"),
-                                e.mb.operator_sub(e.v("n"), e.int_of(ord("a") - 10)),
+                                e.opt_some(
+                                    int_t(e),
+                                    e.mb.operator_sub(
+                                        e.v("n"), e.int_of(ord("a") - 10)
+                                    ),
+                                ),
                                 e.if_else(
                                     _in_range(e, e.v("n"), "A", "F"),
-                                    e.mb.operator_sub(e.v("n"), e.int_of(ord("A") - 10)),
-                                    e.int_of(-1),
+                                    e.opt_some(
+                                        int_t(e),
+                                        e.mb.operator_sub(
+                                            e.v("n"), e.int_of(ord("A") - 10)
+                                        ),
+                                    ),
+                                    e.opt_none(int_t(e)),
                                 ),
                             ),
                         ),
                     ),
                     e.if_else(
                         and_b(e, e.eq(e.v("i"), num(e, 0)), _byte_is(e, e.v("n"), "-")),
-                        e.mb.set(e.fld(e.v("st"), "neg"), e.int_of(1)),
+                        e.mb.set(e.fld(e.v("st"), "neg"), e.b(True)),
                         e.if_else(
                             and_b(
                                 e,
                                 e.eq(e.v("i"), num(e, 1)),
-                                or_b(e, _byte_is(e, e.v("n"), "x"), _byte_is(e, e.v("n"), "X")),
+                                or_b(
+                                    e,
+                                    _byte_is(e, e.v("n"), "x"),
+                                    _byte_is(e, e.v("n"), "X"),
+                                ),
                             ),
-                            e.mb.set(e.fld(e.v("st"), "hex"), e.int_of(1)),
+                            e.mb.set(e.fld(e.v("st"), "hex"), e.b(True)),
                             e.if_else(
                                 or_b(
                                     e,
-                                    e.mb.operator_lt(e.v("digit"), num(e, 0)),
+                                    e.not_(e.fld(e.v("digit"), "is_some")),
                                     and_b(
                                         e,
-                                        e.eq(e.fld(e.v("st"), "hex"), num(e, 0)),
-                                        e.mb.operator_gt(e.v("digit"), num(e, 9)),
+                                        e.not_(e.fld(e.v("st"), "hex")),
+                                        e.mb.operator_gt(
+                                            e.fld(e.v("digit"), "value"), num(e, 9)
+                                        ),
                                     ),
                                 ),
-                                e.mb.panic(e.cat(e.s("webidl: malformed number "), e.v("arg"))),
+                                e.mb.panic(
+                                    e.cat(e.s("webidl: malformed number "), e.v("arg"))
+                                ),
                                 e.mb.set(
                                     e.fld(e.v("st"), "v"),
                                     e.mb.operator_add(
                                         e.mb.operator_mul(
                                             e.fld(e.v("st"), "v"),
                                             e.if_else(
-                                                e.eq(e.fld(e.v("st"), "hex"), num(e, 1)),
+                                                e.fld(e.v("st"), "hex"),
                                                 e.mb.as_(e.n(16), e.types_double()),
                                                 e.mb.as_(e.n(10), e.types_double()),
                                             ),
                                         ),
-                                        e.mb.as_(e.v("digit"), e.types_double()),
+                                        e.mb.as_(
+                                            e.fld(e.v("digit"), "value"),
+                                            e.types_double(),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -1771,8 +2408,10 @@ def module(e):
             ),
             e.ret(
                 e.if_else(
-                    e.eq(e.fld(e.v("st"), "neg"), num(e, 1)),
-                    e.mb.operator_sub(e.mb.as_(e.n(0), e.types_double()), e.fld(e.v("st"), "v")),
+                    e.fld(e.v("st"), "neg"),
+                    e.mb.operator_sub(
+                        e.mb.as_(e.n(0), e.types_double()), e.fld(e.v("st"), "v")
+                    ),
                     e.fld(e.v("st"), "v"),
                 )
             ),
@@ -1794,15 +2433,28 @@ def module(e):
                         e.p("iface", a(e, "iface")),
                         e.p("member", a(e, "member")),
                         e.p("kind", e.s("const")),
-                        e.p("index", e.int_of(-1)),
+                        e.p("index", e.opt_none(int_t(e))),
                     ),
                 ),
             ),
             e.if_only(
                 e.not_(e.call_m(e.v("f"), "found", e.tup())),
-                e.mb.panic(e.cat(e.s("webidl: no const "), a(e, "member"), e.s(" on "), a(e, "iface"))),
+                e.mb.panic(
+                    e.cat(
+                        e.s("webidl: no const "),
+                        a(e, "member"),
+                        e.s(" on "),
+                        a(e, "iface"),
+                    )
+                ),
             ),
-            e.ret(hf(e, "h_number", e.call_m(e.call_m(e.v("f"), "member", e.tup()), "value", e.tup()))),
+            e.ret(
+                hf(
+                    e,
+                    "h_number",
+                    e.call_m(e.call_m(e.v("f"), "member", e.tup()), "value", e.tup()),
+                )
+            ),
         ),
     )
     fn_impl(
@@ -1814,7 +2466,7 @@ def module(e):
             e.let(
                 "st",
                 e.rec(
-                    e.p("hash", e.int_of(0)),
+                    e.p("hash", dfalse(e)),
                     e.p("a", e.list_new(e.mb.types_byte())),
                     e.p("b", e.list_new(e.mb.types_byte())),
                 ),
@@ -1823,23 +2475,39 @@ def module(e):
                 e.call(e.mb.eval_str_utf8(), e.v("arg")),
                 "b",
                 e.if_else(
-                    and_b(e, e.eq(e.fld(e.v("st"), "hash"), num(e, 0)), _byte_is(e, e.mb.as_(e.v("b"), int_t(e)), "#")),
-                    e.mb.set(e.fld(e.v("st"), "hash"), e.int_of(1)),
+                    and_b(
+                        e,
+                        e.not_(e.fld(e.v("st"), "hash")),
+                        _byte_is(e, e.mb.as_(e.v("b"), int_t(e)), "#"),
+                    ),
+                    e.mb.set(e.fld(e.v("st"), "hash"), e.b(True)),
                     e.if_else(
-                        e.eq(e.fld(e.v("st"), "hash"), num(e, 0)),
+                        e.not_(e.fld(e.v("st"), "hash")),
                         push(e, e.fld(e.v("st"), "a"), e.v("b")),
                         push(e, e.fld(e.v("st"), "b"), e.v("b")),
                     ),
                 ),
             ),
             e.if_only(
-                e.eq(e.fld(e.v("st"), "hash"), num(e, 0)),
-                ret_m(e, e.rec(e.p("base", e.v("arg")), e.p("index", e.int_of(-1)))),
+                e.not_(e.fld(e.v("st"), "hash")),
+                ret_m(
+                    e,
+                    e.rec(e.p("base", e.v("arg")), e.p("index", e.opt_none(int_t(e)))),
+                ),
             ),
             e.ret(
                 e.rec(
                     e.p("base", _utf8(e, e.fld(e.v("st"), "a"))),
-                    e.p("index", e.mb.as_(hf(e, "h_number", _utf8(e, e.fld(e.v("st"), "b"))), int_t(e))),
+                    e.p(
+                        "index",
+                        e.opt_some(
+                            int_t(e),
+                            e.mb.as_(
+                                hf(e, "h_number", _utf8(e, e.fld(e.v("st"), "b"))),
+                                int_t(e),
+                            ),
+                        ),
+                    ),
                 )
             ),
         ),
@@ -1855,23 +2523,26 @@ def module(e):
             e.let(
                 "st",
                 e.rec(
-                    e.p("ok", e.int_of(1)),
+                    e.p("ok", target_mb.dtrue(e)),
                     e.p("err", e.dstr("")),
                     e.p("iface", a(e, "iface")),
                     e.p("member", a(e, "member")),
                     e.p("base", e.opt_none(str_(e))),
-                    e.p("self", e.int_of(0)),
-                    e.p("ret_out", e.int_of(0)),
-                    e.p("ret_kind", e.dstr("void")),
+                    e.p("self", dfalse(e)),
+                    e.p("ret_out", dfalse(e)),
+                    e.p("ret_kind", tkind_slot(e, "void")),
                     e.p("ret_iface", e.opt_none(str_(e))),
-                    e.p("cb_ret", e.dstr("void")),
+                    e.p("cb_ret", tkind_slot(e, "void")),
                 ),
             ),
             e.if_only(
-                e.eq(a(e, "kind"), e.s("global")),
+                kind_is(e, a(e, "kind"), "global"),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), e.dstr("Window"))),
+                    e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
+                    e.mb.set(
+                        e.fld(e.v("st"), "ret_iface"),
+                        e.opt_some(str_(e), e.dstr("Window")),
+                    ),
                     ret_m(e, _sig_of(e)),
                 ),
             ),
@@ -1880,10 +2551,13 @@ def module(e):
             # the boundary) and returns the function's handle, typed as the callback; the function's parameters after
             # the object and its result are the callback's (`cb_args`, `cb_ret`).
             e.if_only(
-                e.eq(a(e, "kind"), e.s("callback")),
+                kind_is(e, a(e, "kind"), "callback"),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), a(e, "iface"))),
+                    e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
+                    e.mb.set(
+                        e.fld(e.v("st"), "ret_iface"),
+                        e.opt_some(str_(e), a(e, "iface")),
+                    ),
                     *[
                         push(
                             e,
@@ -1893,7 +2567,7 @@ def module(e):
                                 "iparam",
                                 e.p("optional", e.b(False)),
                                 e.p("nullable", e.b(False)),
-                                e.p("kind", e.dstr(kind)),
+                                e.p("kind", ltkind(e, kind)),
                                 e.p("iface", e.opt_none(str_(e))),
                             ),
                         )
@@ -1901,7 +2575,16 @@ def module(e):
                     ],
                     e.let("cdefs", e.call_m(a(e, "table"), "defs", e.tup())),
                     e.if_only(
-                        e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("cdefs")), e.p("name", a(e, "iface"))))),
+                        e.not_(
+                            hf(
+                                e,
+                                "h_has",
+                                e.rec(
+                                    e.p("defs", e.v("cdefs")),
+                                    e.p("name", a(e, "iface")),
+                                ),
+                            )
+                        ),
                         _sig_err(e, e.cat(e.s("no callback "), a(e, "iface"))),
                     ),
                     e.let("cdef", e.call_m(e.v("cdefs"), "get", a(e, "iface"))),
@@ -1921,12 +2604,20 @@ def module(e):
                         e.call_m(e.v("cdef"), "members", e.tup()),
                         "cm",
                         e.if_only(
-                            e.eq(e.call_m(e.v("cm"), "kind", e.tup()), e.s("op")), push(e, e.v("cops"), e.v("cm"))
+                            e.eq(e.call_m(e.v("cm"), "kind", e.tup()), e.s("op")),
+                            push(e, e.v("cops"), e.v("cm")),
                         ),
                     ),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("cops"), "len"), num(e, 1))),
-                        _sig_err(e, e.cat(e.s("callback "), a(e, "iface"), e.s(" must have exactly one operation"))),
+                        _sig_err(
+                            e,
+                            e.cat(
+                                e.s("callback "),
+                                a(e, "iface"),
+                                e.s(" must have exactly one operation"),
+                            ),
+                        ),
                     ),
                     e.let("cop", e.call_m(e.v("cops"), "get", e.int_of(0))),
                     e.foreach(
@@ -1953,7 +2644,10 @@ def module(e):
                                     e.rec(
                                         e.p("table", a(e, "table")),
                                         e.p("ty", e.call_m(e.v("ar"), "ty", e.tup())),
-                                        e.p("optional", e.call_m(e.v("ar"), "optional", e.tup())),
+                                        e.p(
+                                            "optional",
+                                            e.call_m(e.v("ar"), "optional", e.tup()),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -1964,7 +2658,10 @@ def module(e):
                         hf(
                             e,
                             "h_abi_ret",
-                            e.rec(e.p("table", a(e, "table")), e.p("ty", e.call_m(e.v("cop"), "ty", e.tup()))),
+                            e.rec(
+                                e.p("table", a(e, "table")),
+                                e.p("ty", e.call_m(e.v("cop"), "ty", e.tup())),
+                            ),
                         ),
                     ),
                     e.mb.set(e.fld(e.v("st"), "cb_ret"), e.fld(e.v("car"), "kind")),
@@ -1972,24 +2669,35 @@ def module(e):
                 ),
             ),
             # The member kinds: the member's name (its overload index split off), `constructor` for a constructor.
-            e.let("mname", _some_str(e, a(e, "member"), "member hook without a member")),
-            e.if_only(e.eq(a(e, "kind"), e.s("intrinsic")), e.seq(*_intrinsic_sigs(e))),
+            e.let(
+                "mname", _some_str(e, a(e, "member"), "member hook without a member")
+            ),
+            e.if_only(
+                kind_is(e, a(e, "kind"), "intrinsic"), e.seq(*_intrinsic_sigs(e))
+            ),
             e.let("sp", hf(e, "h_split_overload", e.v("mname"))),
             e.let("basev", e.rec(e.p("v", e.fld(e.v("sp"), "base")))),
             e.if_only(
-                e.eq(a(e, "kind"), e.s("ctor")),
+                kind_is(e, a(e, "kind"), "ctor"),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "member"), e.opt_some(str_(e), e.dstr("constructor"))),
+                    e.mb.set(
+                        e.fld(e.v("st"), "member"),
+                        e.opt_some(str_(e), e.dstr("constructor")),
+                    ),
                     e.mb.set(e.fld(e.v("basev"), "v"), e.dstr("constructor")),
                 ),
             ),
-            e.mb.set(e.fld(e.v("st"), "base"), e.opt_some(str_(e), e.fld(e.v("basev"), "v"))),
+            e.mb.set(
+                e.fld(e.v("st"), "base"), e.opt_some(str_(e), e.fld(e.v("basev"), "v"))
+            ),
             e.let(
                 "mkind",
                 e.if_else(
-                    e.eq(a(e, "kind"), e.s("op")),
+                    kind_is(e, a(e, "kind"), "op"),
                     e.dstr("op"),
-                    e.if_else(e.eq(a(e, "kind"), e.s("ctor")), e.dstr("ctor"), e.dstr("attr")),
+                    e.if_else(
+                        kind_is(e, a(e, "kind"), "ctor"), e.dstr("ctor"), e.dstr("attr")
+                    ),
                 ),
             ),
             e.let(
@@ -2030,21 +2738,38 @@ def module(e):
                 e.not_(e.call_m(e.v("f"), "found", e.tup())),
                 _sig_err(
                     e,
-                    e.cat(e.s("no "), e.v("mkind"), e.s(" "), e.v("mname"), e.s(" on "), a(e, "iface")),
+                    e.cat(
+                        e.s("no "),
+                        e.v("mkind"),
+                        e.s(" "),
+                        e.v("mname"),
+                        e.s(" on "),
+                        a(e, "iface"),
+                    ),
                 ),
             ),
             e.mb.set(e.fld(e.v("st"), "iface"), e.call_m(e.v("f"), "iface", e.tup())),
             e.let("m", e.call_m(e.v("f"), "member", e.tup())),
             e.if_only(
-                and_b(e, e.eq(a(e, "kind"), e.s("set")), e.call_m(e.v("m"), "readonly", e.tup())),
+                and_b(
+                    e,
+                    kind_is(e, a(e, "kind"), "set"),
+                    e.call_m(e.v("m"), "readonly", e.tup()),
+                ),
                 _sig_err(e, e.cat(e.s("readonly attribute "), e.v("mname"))),
             ),
             e.if_only(
-                e.not_(or_b(e, e.eq(a(e, "kind"), e.s("ctor")), e.call_m(e.v("m"), "static_", e.tup()))),
-                e.mb.set(e.fld(e.v("st"), "self"), e.int_of(1)),
+                e.not_(
+                    or_b(
+                        e,
+                        kind_is(e, a(e, "kind"), "ctor"),
+                        e.call_m(e.v("m"), "static_", e.tup()),
+                    )
+                ),
+                e.mb.set(e.fld(e.v("st"), "self"), e.b(True)),
             ),
             e.if_only(
-                or_b(e, e.eq(a(e, "kind"), e.s("op")), e.eq(a(e, "kind"), e.s("ctor"))),
+                kind_is(e, a(e, "kind"), "op", "ctor"),
                 e.foreach(
                     e.call_m(e.v("m"), "args", e.tup()),
                     "ar",
@@ -2069,7 +2794,10 @@ def module(e):
                                 e.rec(
                                     e.p("table", a(e, "table")),
                                     e.p("ty", e.call_m(e.v("ar"), "ty", e.tup())),
-                                    e.p("optional", e.call_m(e.v("ar"), "optional", e.tup())),
+                                    e.p(
+                                        "optional",
+                                        e.call_m(e.v("ar"), "optional", e.tup()),
+                                    ),
                                 ),
                             ),
                         ),
@@ -2077,7 +2805,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                e.eq(a(e, "kind"), e.s("set")),
+                kind_is(e, a(e, "kind"), "set"),
                 push(
                     e,
                     e.v("args"),
@@ -2093,31 +2821,42 @@ def module(e):
                 ),
             ),
             e.if_only(
-                e.eq(a(e, "kind"), e.s("ctor")),
+                kind_is(e, a(e, "kind"), "ctor"),
                 e.seq(
-                    e.mb.set(e.fld(e.v("st"), "ret_kind"), e.dstr("handle")),
-                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), a(e, "iface"))),
+                    e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
+                    e.mb.set(
+                        e.fld(e.v("st"), "ret_iface"),
+                        e.opt_some(str_(e), a(e, "iface")),
+                    ),
                 ),
             ),
             e.if_only(
-                or_b(e, e.eq(a(e, "kind"), e.s("op")), e.eq(a(e, "kind"), e.s("get"))),
+                kind_is(e, a(e, "kind"), "op", "get"),
                 e.seq(
                     e.let(
                         "ar",
                         hf(
                             e,
                             "h_abi_ret",
-                            e.rec(e.p("table", a(e, "table")), e.p("ty", e.call_m(e.v("m"), "ty", e.tup()))),
+                            e.rec(
+                                e.p("table", a(e, "table")),
+                                e.p("ty", e.call_m(e.v("m"), "ty", e.tup())),
+                            ),
                         ),
                     ),
-                    e.if_only(e.fld(e.v("ar"), "out"), e.mb.set(e.fld(e.v("st"), "ret_out"), e.int_of(1))),
+                    e.if_only(
+                        e.fld(e.v("ar"), "out"),
+                        e.mb.set(e.fld(e.v("st"), "ret_out"), e.b(True)),
+                    ),
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), e.fld(e.v("ar"), "kind")),
                     e.mb.set(e.fld(e.v("st"), "ret_iface"), e.fld(e.v("ar"), "iface")),
                 ),
             ),
             e.if_only(
-                e.eq(e.fld(e.v("st"), "ret_kind"), e.s("buf")),
-                _sig_err(e, e.cat(e.s("buffer-typed return of "), e.fld(e.v("basev"), "v"))),
+                kind_is(e, e.fld(e.v("st"), "ret_kind"), "buf"),
+                _sig_err(
+                    e, e.cat(e.s("buffer-typed return of "), e.fld(e.v("basev"), "v"))
+                ),
             ),
             e.ret(_sig_of(e)),
         ),
@@ -2135,7 +2874,15 @@ def module(e):
             *[
                 e.if_only(
                     e.eq(a(e, "name"), e.s(name)),
-                    ret_m(e, _sig_call(e, e.dstr(""), e.opt_some(str_(e), e.dstr(name)), "intrinsic")),
+                    ret_m(
+                        e,
+                        _sig_call(
+                            e,
+                            e.dstr(""),
+                            e.opt_some(str_(e), e.dstr(name)),
+                            "intrinsic",
+                        ),
+                    ),
                 )
                 for name in INTRINSICS
             ],
@@ -2155,7 +2902,11 @@ def module(e):
                 e.seq(
                     e.let("n", e.mb.as_(e.v("b"), int_t(e))),
                     e.if_else(
-                        and_b(e, e.eq(e.fld(e.v("st"), "dot"), num(e, 0)), _byte_is(e, e.v("n"), ".")),
+                        and_b(
+                            e,
+                            e.eq(e.fld(e.v("st"), "dot"), num(e, 0)),
+                            _byte_is(e, e.v("n"), "."),
+                        ),
                         e.mb.set(e.fld(e.v("st"), "dot"), e.int_of(1)),
                         e.if_else(
                             e.eq(e.fld(e.v("st"), "dot"), num(e, 0)),
@@ -2185,7 +2936,8 @@ def module(e):
                             e,
                             e.not_(e.v("set")),
                             e.mb.operator_lt(
-                                e.fld(e.v("i"), "v"), e.mb.operator_sub(e.fld(e.v("st"), "nb"), num(e, 1))
+                                e.fld(e.v("i"), "v"),
+                                e.mb.operator_sub(e.fld(e.v("st"), "nb"), num(e, 1)),
                             ),
                         ),
                         push(e, e.v("mb"), e.v("b")),
@@ -2200,9 +2952,12 @@ def module(e):
                 ret_m(e, _sig_call(e, e.v("iface"), e.opt_none(str_(e)), "callback")),
             ),
             e.let("member", e.opt_some(str_(e), e.v("mtext"))),
-            e.if_only(e.v("set"), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "set"))),
             e.if_only(
-                e.eq(e.v("mtext"), e.s("constructor")), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "ctor"))
+                e.v("set"), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "set"))
+            ),
+            e.if_only(
+                e.eq(e.v("mtext"), e.s("constructor")),
+                ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "ctor")),
             ),
             e.let("op", _sig_call(e, e.v("iface"), e.v("member"), "op")),
             e.if_only(e.call_m(e.v("op"), "ok", e.tup()), ret_m(e, e.v("op"))),
@@ -2215,15 +2970,23 @@ def module(e):
         "h_mangle",
         body(
             e,
-            e.if_only(e.eq(a(e, "kind"), e.s("callback")), ret_m(e, e.cat(a(e, "iface"), e.s("." + CALLBACK_MEMBER)))),
-            e.let("mname", _some_str(e, a(e, "member"), "import name of a member hook without a member")),
-            e.if_only(e.eq(a(e, "kind"), e.s("intrinsic")), ret_m(e, e.v("mname"))),
+            e.if_only(
+                kind_is(e, a(e, "kind"), "callback"),
+                ret_m(e, e.cat(a(e, "iface"), e.s("." + CALLBACK_MEMBER))),
+            ),
+            e.let(
+                "mname",
+                _some_str(
+                    e, a(e, "member"), "import name of a member hook without a member"
+                ),
+            ),
+            e.if_only(kind_is(e, a(e, "kind"), "intrinsic"), ret_m(e, e.v("mname"))),
             e.ret(
                 e.cat(
                     a(e, "iface"),
                     e.s("."),
                     e.v("mname"),
-                    e.if_else(e.eq(a(e, "kind"), e.s("set")), e.dstr("="), e.dstr("")),
+                    e.if_else(kind_is(e, a(e, "kind"), "set"), e.dstr("="), e.dstr("")),
                 )
             ),
         ),
@@ -2241,13 +3004,18 @@ def module(e):
                 e.v("arg"),
                 "d0",
                 e.seq(
-                    e.mb.set(e.fld(e.v("kind"), "v"), e.call_m(e.v("d0"), "kind", e.tup())),
+                    e.mb.set(
+                        e.fld(e.v("kind"), "v"), e.call_m(e.v("d0"), "kind", e.tup())
+                    ),
                     e.if_only(
                         e.eq(e.fld(e.v("kind"), "v"), e.s("typedef")),
                         e.call_m(
                             e.v("typedefs"),
                             "put",
-                            e.tup(e.call_m(e.v("d0"), "name", e.tup()), e.call_m(e.v("d0"), "ty", e.tup())),
+                            e.tup(
+                                e.call_m(e.v("d0"), "name", e.tup()),
+                                e.call_m(e.v("d0"), "ty", e.tup()),
+                            ),
                         ),
                     ),
                     e.if_only(
@@ -2260,7 +3028,11 @@ def module(e):
                                 e.not_(e.call_m(e.v("d0"), "partial", e.tup())),
                             ),
                         ),
-                        e.call_m(e.v("defs"), "put", e.tup(e.call_m(e.v("d0"), "name", e.tup()), e.v("d0"))),
+                        e.call_m(
+                            e.v("defs"),
+                            "put",
+                            e.tup(e.call_m(e.v("d0"), "name", e.tup()), e.v("d0")),
+                        ),
                     ),
                 ),
             ),
@@ -2274,7 +3046,10 @@ def module(e):
                         hf(
                             e,
                             "h_has",
-                            e.rec(e.p("defs", e.v("defs")), e.p("name", e.call_m(e.v("d1"), "name", e.tup()))),
+                            e.rec(
+                                e.p("defs", e.v("defs")),
+                                e.p("name", e.call_m(e.v("d1"), "name", e.tup())),
+                            ),
                         ),
                     ),
                     e.foreach(
@@ -2283,7 +3058,13 @@ def module(e):
                         push(
                             e,
                             e.call_m(
-                                e.call_m(e.v("defs"), "get", e.call_m(e.v("d1"), "name", e.tup())), "members", e.tup()
+                                e.call_m(
+                                    e.v("defs"),
+                                    "get",
+                                    e.call_m(e.v("d1"), "name", e.tup()),
+                                ),
+                                "members",
+                                e.tup(),
                             ),
                             e.v("m"),
                         ),
@@ -2302,31 +3083,56 @@ def module(e):
                             hf(
                                 e,
                                 "h_has",
-                                e.rec(e.p("defs", e.v("defs")), e.p("name", e.call_m(e.v("d2"), "name", e.tup()))),
+                                e.rec(
+                                    e.p("defs", e.v("defs")),
+                                    e.p("name", e.call_m(e.v("d2"), "name", e.tup())),
+                                ),
                             ),
                             hf(
                                 e,
                                 "h_has",
-                                e.rec(e.p("defs", e.v("defs")), e.p("name", e.call_m(e.v("d2"), "parent", e.tup()))),
+                                e.rec(
+                                    e.p("defs", e.v("defs")),
+                                    e.p("name", e.call_m(e.v("d2"), "parent", e.tup())),
+                                ),
                             ),
                         ),
                     ),
                     e.foreach(
                         e.call_m(
-                            e.call_m(e.v("defs"), "get", e.call_m(e.v("d2"), "parent", e.tup())), "members", e.tup()
+                            e.call_m(
+                                e.v("defs"),
+                                "get",
+                                e.call_m(e.v("d2"), "parent", e.tup()),
+                            ),
+                            "members",
+                            e.tup(),
                         ),
                         "m",
                         push(
                             e,
                             e.call_m(
-                                e.call_m(e.v("defs"), "get", e.call_m(e.v("d2"), "name", e.tup())), "members", e.tup()
+                                e.call_m(
+                                    e.v("defs"),
+                                    "get",
+                                    e.call_m(e.v("d2"), "name", e.tup()),
+                                ),
+                                "members",
+                                e.tup(),
                             ),
                             e.v("m"),
                         ),
                     ),
                 ),
             ),
-            e.ret(mk(e, "itable", e.p("defs", e.v("defs")), e.p("typedefs", e.v("typedefs")))),
+            e.ret(
+                mk(
+                    e,
+                    "itable",
+                    e.p("defs", e.v("defs")),
+                    e.p("typedefs", e.v("typedefs")),
+                )
+            ),
         ),
     )
 
@@ -2348,8 +3154,21 @@ def module(e):
         "ancestors",
     ]:
         defs.append(e.p(fn, e.v("h_" + fn)))
-    for obj in ["itype", "iarg", "imember", "idef", "itable", "ifound", "iparam", "isig"]:
+    for obj in [
+        "itype",
+        "iarg",
+        "imember",
+        "idef",
+        "itable",
+        "ifound",
+        "iparam",
+        "isig",
+    ]:
         defs.append(e.p(obj + "_t", t(e, obj)))
+    defs.append(e.p("tkind_t", tkind_t(e)))
+    defs.append(e.p("mkind_t", mkind_t(e)))
+    for name in KIND_VARIANTS:
+        defs.append(e.p(name, e.v(name)))
     x.append(e.ret(e.rec(*defs)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
@@ -2360,13 +3179,21 @@ def module(e):
     for file in SPEC_FILES:
         texts.append(
             e.seq(
-                e.let("f", e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "idl", file)),
+                e.let(
+                    "f",
+                    e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "idl", file),
+                ),
                 e.ret(
                     _utf8(
                         e,
                         e.mb.as_(
                             e.call_m(
-                                e.v("f"), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len")))
+                                e.v("f"),
+                                "read",
+                                e.rec(
+                                    e.p("offset", e.int_of(0)),
+                                    e.p("len", e.fld(e.v("f"), "len")),
+                                ),
                             ),
                             e.list_type(e.mb.types_byte()),
                         ),
@@ -2400,6 +3227,9 @@ def module(e):
         "ifound_t",
         "iparam_t",
         "isig_t",
+        "tkind_t",
+        "mkind_t",
+        *KIND_VARIANTS,
     ]
     ydefs = []
     for name in names:

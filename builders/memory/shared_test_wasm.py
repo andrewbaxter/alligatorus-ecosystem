@@ -13,13 +13,19 @@ EXPECTED_DESTROYS = 3
 def module(e):
     top = []
     wasi_setup(e, top)
-    for name, params, ret in [("start_fn_t", [], "t_void"), ("destroy_fn_t", ["t_pv"], "t_void")]:
+    for name, params, ret in [
+        ("start_fn_t", [], "t_void"),
+        ("destroy_fn_t", ["t_pv"], "t_void"),
+    ]:
         top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
@@ -32,14 +38,21 @@ def module(e):
             "expected",
             e.call(
                 e.fld(e.v("wasm"), "data_dep"),
-                e.rec(e.p("name", e.s("expected")), e.p("elem", e.v("t_i32")), e.p("values", e.tup(e.n(3)))),
+                e.rec(
+                    e.p("name", e.s("expected")),
+                    e.p("elem", e.v("t_i32")),
+                    e.p("values", e.tup(e.n(3))),
+                ),
             ),
         )
     )
     top.append(
         e.let(
             "count",
-            e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)))),
+            e.call(
+                e.fld(e.v("wasm"), "alloc_dep"),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4))),
+            ),
         )
     )
 
@@ -47,7 +60,10 @@ def module(e):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+        return e.mb.field(
+            tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
+            e.n(0),
+        )
 
     top.append(
         e.let(
@@ -58,7 +74,10 @@ def module(e):
                     e.p("name", e.s("destroy")),
                     e.p("params", e.tup(e.s("p"))),
                     e.p("ty", e.v("destroy_fn_t")),
-                    e.p("body", e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))))),
+                    e.p(
+                        "body",
+                        e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                    ),
                 ),
             ),
         )
@@ -73,18 +92,31 @@ def module(e):
             "blk_r",
             e.call(
                 e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self"))))),
+                e.rec(
+                    e.p("under", e.v("t_pv")),
+                    e.p(
+                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
+                    ),
+                ),
             ),
         )
     )
     top.append(e.let("blk_t", e.fld(e.v("blk_r"), "type")))
     top.append(e.let("blk_own", e.fld(e.v("blk_r"), "own")))
     wasi_proc_exit(e, top)
-    top.append(e.let("sp_s", e.call(e.fld(e.v("wasm"), "record"), e.rec(e.p("blk", e.v("blk_t"))))))
+    top.append(
+        e.let(
+            "sp_s",
+            e.call(e.fld(e.v("wasm"), "record"), e.rec(e.p("blk", e.v("blk_t")))),
+        )
+    )
     top.append(
         e.let(
             "sp",
-            e.call(e.fld(e.v("shared"), "type"), e.rec(e.p("struct", e.v("sp_s")), e.p("destroy", e.stage(e.seq())))),
+            e.call(
+                e.fld(e.v("shared"), "type"),
+                e.rec(e.p("struct", e.v("sp_s")), e.p("destroy", e.stage(e.seq()))),
+            ),
         )
     )
     for f in ["type", "new", "clone"]:
@@ -94,7 +126,9 @@ def module(e):
         return e.call(e.fld(lo("heap"), "malloc"), e.n(n))
 
     def new():
-        return e.call(lo("sp_new"), e.rec(e.p("blk", e.mb.as_(malloc(16), lo("blk_own")))))
+        return e.call(
+            lo("sp_new"), e.rec(e.p("blk", e.mb.as_(malloc(16), lo("blk_own"))))
+        )
 
     def clone(v):
         return e.call(lo("sp_clone"), v)
@@ -130,5 +164,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

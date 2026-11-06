@@ -9,7 +9,13 @@ def module(e):
     setup = []
     wasi_setup(e, setup)
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
 
     top = []

@@ -28,11 +28,19 @@ def record(e, x, name, fields):
     x.append(
         e.let(
             name + "_r",
-            e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields])))),
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.rec(*[p(f, e.v(t)) for f, t in fields]))),
+            ),
         )
     )
     for f in RECORD_PARTS:
-        x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), {"t": "type", "make": "new"}.get(f, f))))
+        x.append(
+            e.let(
+                name + "_" + f,
+                e.fld(e.v(name + "_r"), {"t": "type", "make": "new"}.get(f, f)),
+            )
+        )
 
 
 def shared_record(e, x, name, fields):
@@ -42,15 +50,27 @@ def shared_record(e, x, name, fields):
     constructor: an owner out) and `_clone` (another owner from a borrow). A component's state is such a record:
     the component owns one handle, every closure it registers owns another (`share`), so the state lives while any
     of them does and no closure holds a bare pointer."""
-    x.append(e.let(name + "_s", e.call(e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v(t)) for f, t in fields]))))
+    x.append(
+        e.let(
+            name + "_s",
+            e.call(
+                e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v(t)) for f, t in fields])
+            ),
+        )
+    )
     x.append(
         e.let(
             name + "_sh",
-            e.call(e.fld(e.v("shared"), "type"), e.rec(p("struct", e.v(name + "_s")), p("destroy", e.stage(e.seq())))),
+            e.call(
+                e.fld(e.v("shared"), "type"),
+                e.rec(p("struct", e.v(name + "_s")), p("destroy", e.stage(e.seq()))),
+            ),
         )
     )
     for f in ["t", "own", "ref", "mut", "raw", "new", "clone"]:
-        x.append(e.let(name + "_" + f, e.fld(e.v(name + "_sh"), "type" if f == "t" else f)))
+        x.append(
+            e.let(name + "_" + f, e.fld(e.v(name + "_sh"), "type" if f == "t" else f))
+        )
 
 
 def shared_new(e, k, name, fields):
@@ -69,7 +89,9 @@ def _lib_type(e, x, name, lib, arg):
     `_new`, `_ref`, `_mut`."""
     x.append(e.let(name + "_r", e.call(e.fld(e.v(lib), "type"), arg)))
     for f in VEC_PARTS:
-        x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
+        x.append(
+            e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f))
+        )
 
 
 def vec(e, x, name, elem, lib="vec"):
@@ -83,12 +105,20 @@ def map_(e, x, name, key, value):
 
 
 def enum(e, x, name, variants):
-    """An enumeration `name` (enum-wasm.atz under `enum`) of `variants`: binds `<name>_t` and a constructor
-    `<name>_<variant>` per variant (`constant` calls one)."""
-    x.append(e.let(name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(v) for v in variants]))))
+    """An enumeration `name` (enum-wasm.atz under `enum`) of `variants`: binds `<name>_t`, a constructor
+    `<name>_<variant>` per variant (`constant` calls one) and `<name>_of_index` (the variant at an index, an
+    option)."""
+    x.append(
+        e.let(
+            name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(v) for v in variants]))
+        )
+    )
     x.append(e.let(name + "_t", e.fld(e.v(name), "type")))
+    x.append(e.let(name + "_of_index", e.fld(e.v(name), "of_index")))
     for v in variants:
-        x.append(e.let(name + "_" + v, e.fld(e.v(name), v)))
+        x.append(
+            e.let(name + "_" + v, e.call_m(e.fld(e.v(name), "make"), "get", e.s(v)))
+        )
 
 
 def white(e, k, alpha):
@@ -115,7 +145,13 @@ def with_entry(e, k, map_, key, bind, kind, elem, *body):
         k.m(map_, "get", key),
         "__pl",
         None,
-        p("some", e.seq(e.let(bind, getattr(k, kind)(e.mb.field(e.v("__pl"), e.n(0)), elem)), *body)),
+        p(
+            "some",
+            e.seq(
+                e.let(bind, getattr(k, kind)(e.mb.field(e.v("__pl"), e.n(0)), elem)),
+                *body
+            ),
+        ),
         p("none", trap(e)),
     )
 
@@ -123,6 +159,16 @@ def with_entry(e, k, map_, key, bind, kind, elem, *body):
 def trap(e):
     """The wasm trap, in a staged body."""
     return e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
+
+
+def check_utf8(k, e, s, text):
+    """Test statements: the `str` or byte buffer `s` (fields `len`, method `at`) holds exactly the UTF-8 of `text`
+    (one check per byte, plus the length)."""
+    b = text.encode()
+    out = [k.check(k.eq(e.fld(s, "len"), e.n(len(b))))]
+    for i, c in enumerate(b):
+        out.append(k.check(k.eq(e.mb.as_(k.m(s, "at", e.n(i)), k.lo("t_i32")), e.n(c))))
+    return out
 
 
 RECORD_FILE = record_wasm.FILE

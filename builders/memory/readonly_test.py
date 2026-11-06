@@ -18,10 +18,18 @@ def module(e, mode):
     llvm_setup(e, setup)
     setup.append(e.let("readonly", e.import_local("readonly", "readonly.atz")))
     setup.append(
-        e.let("main_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+        e.let(
+            "main_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            ),
+        )
     )
     setup.append(e.let("ro_i32", e.call(e.fld(e.v("readonly"), "type"), e.v("t_i32"))))
-    setup.append(e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32"))))
+    setup.append(
+        e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32")))
+    )
 
     top = []
     puts = llvm_top(e, top, setup)
@@ -43,7 +51,11 @@ def module(e, mode):
             # both read as i32 (a read-only field is plain `final`: reads are the inner value)
             e.if_else(
                 e.eq(
-                    e.mb.operator_add(e.mb.as_(e.v("r"), _lo(e, "t_i32")), e.mb.as_(e.v("s"), _lo(e, "t_i32"))), e.n(12)
+                    e.mb.operator_add(
+                        e.mb.as_(e.v("r"), _lo(e, "t_i32")),
+                        e.mb.as_(e.v("s"), _lo(e, "t_i32")),
+                    ),
+                    e.n(12),
                 ),
                 e.call(puts, _lo(e, "s_ok")),
                 e.call(puts, _lo(e, "s_bad")),

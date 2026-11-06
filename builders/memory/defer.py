@@ -86,7 +86,10 @@ def module(e):
                     e.mb.types_bind_result(),
                     e.call(
                         e.mb.eval_bind_result(),
-                        e.rec(p("code", cve_code(e, a(e, "cv"))), p("binding", mk(e, "dbinding", p("cv", a(e, "cv"))))),
+                        e.rec(
+                            p("code", cve_code(e, a(e, "cv"))),
+                            p("binding", mk(e, "dbinding", p("cv", a(e, "cv")))),
+                        ),
                     ),
                 ),
             ),
@@ -101,15 +104,35 @@ def module(e):
                 "drop",
                 body(
                     e,
-                    e.let("r", unwrap_m(e, const_eval_in(e, xx(e), loc(e), in_(e, "body")), code_t(e))),
-                    e.if_only(e.not_(cve_has(e, e.v("r"))), ret_m(e, e.eresult_ok(code_t(e), cve_code(e, e.v("r"))))),
+                    e.let(
+                        "r",
+                        unwrap_m(
+                            e,
+                            const_eval_in(e, xx(e), loc(e), in_(e, "body")),
+                            code_t(e),
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(cve_has(e, e.v("r"))),
+                        ret_m(e, e.eresult_ok(code_t(e), cve_code(e, e.v("r")))),
+                    ),
                     e.let(
                         "dc",
                         unwrap_m(
                             e,
                             e.call(
                                 e.mb.eval_drop_value(),
-                                rec_xl(e, p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("r"))))),
+                                rec_xl(
+                                    e,
+                                    p(
+                                        "cv",
+                                        cv_of(
+                                            e,
+                                            code_none(e, loc(e)),
+                                            cve_value(e, e.v("r")),
+                                        ),
+                                    ),
+                                ),
                             ),
                             code_t(e),
                         ),
@@ -132,25 +155,42 @@ def module(e):
             ),
             # A staged body is an expr constant (the const form of `types.expr`, which converts to it).
             e.if_only(
-                e.not_(type_can_cast_from(e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, a(e, "argument")))),
+                e.not_(
+                    type_can_cast_from(
+                        e,
+                        xx(e),
+                        loc(e),
+                        e.mb.types_expr(),
+                        cve_type(e, a(e, "argument")),
+                    )
+                ),
                 ret_m(
                     e,
                     err_cve(
                         e,
                         loc(e),
-                        e.cat(e.s("defer.of takes a staged body, not a "), ty_desc(e, cve_type(e, a(e, "argument")))),
+                        e.cat(
+                            e.s("defer.of takes a staged body, not a "),
+                            ty_desc(e, cve_type(e, a(e, "argument"))),
+                        ),
                     ),
                 ),
             ),
             # The deferred value: its type over the staged body (a constant `types.expr`: its host cell).
-            e.let("cell", e.call(e.eval_builtin("expr_cell"), cve_value(e, a(e, "argument")))),
+            e.let(
+                "cell",
+                e.call(e.eval_builtin("expr_cell"), cve_value(e, a(e, "argument"))),
+            ),
             e.ret(
                 ok_cve(
                     e,
                     cv_of(
                         e,
                         code_none(e, loc(e)),
-                        e.call(e.eval_builtin("value_empty"), mk(e, "dfr", p("body", e.v("cell")))),
+                        e.call(
+                            e.eval_builtin("value_empty"),
+                            mk(e, "dfr", p("body", e.v("cell"))),
+                        ),
                     ),
                 )
             ),

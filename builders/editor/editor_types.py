@@ -24,6 +24,9 @@ from ..wasm.kit import Kit, library
 
 FILE = "editor-types.atz"
 
+# The fields of a rectangle record (`rect_t` world rectangles, raster-tiles' pixel `drect_t`).
+RECT_FIELDS = ["x0", "y0", "x1", "y1"]
+
 EXPORTS = [
     "t_pu8",
     "str_t",
@@ -45,15 +48,36 @@ EXPORTS = [
     "cblend_t",
     "cblend_normal",
     "cblend_difference",
-] + [pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new", "ref", "mut"]]
+] + [
+    pre + "_" + f
+    for pre in ["bytes", "ints", "f64s", "f32s"]
+    for f in ["t", "own", "raw", "new", "ref", "mut"]
+]
 FN_EXPORTS = ["ints_lower", "ints_add", "str_eq"]
 # A pointer event's record: the stylus channels are the recorder's columns (editor-record.atz).
+# The stylus fields (and the contact size): what the device may not give, options decided where the DOM is read.
+STYLUS_FIELDS = [
+    "pressure",
+    "tilt_x",
+    "tilt_y",
+    "twist",
+    "tangential",
+    "altitude",
+    "azimuth",
+    "width",
+    "height",
+]
 POINTER_FIELDS = (
-    [("kind", "pkind_t"), ("x", "t_f64"), ("y", "t_f64"), ("px", "t_f64"), ("py", "t_f64"), ("button", "t_i32")]
-    + [(c, "t_f64") for c in ["pressure", "tilt_x", "tilt_y", "twist", "tangential", "altitude", "azimuth"]]
+    [
+        ("kind", "pkind_t"),
+        ("x", "t_f64"),
+        ("y", "t_f64"),
+        ("px", "t_f64"),
+        ("py", "t_f64"),
+        ("button", "t_i32"),
+    ]
+    + [(c, "opt_f64_t") for c in STYLUS_FIELDS]
     + [
-        ("width", "t_f64"),
-        ("height", "t_f64"),
         ("time", "t_f64"),
         ("shift", "t_bool"),
         ("ctrl", "t_bool"),
@@ -74,12 +98,13 @@ def module(e):
     # a pointer event's kind
     component.enum(e, x, "pkind", ["down", "move", "up", "cancel"])
     # a colour (linear or sRGB by use: three or four f64 in 0..1) and the canvas's blend modes
-    x.append(e.let("rgb_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 3))))
-    x.append(e.let("rgba_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
-    component.enum(e, x, "cblend", ["normal", "difference"])
     x.append(
-        e.let("pointer_t", e.call(e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v(t)) for f, t in POINTER_FIELDS])))
+        e.let("rgb_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 3)))
     )
+    x.append(
+        e.let("rgba_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4)))
+    )
+    component.enum(e, x, "cblend", ["normal", "difference"])
     # an optional index or count
     x.append(e.let("opt_i32_r", e.call(e.fld(e.v("option"), "type"), e.v("t_i32"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
@@ -88,13 +113,29 @@ def module(e):
     x.append(e.let("opt_f64_r", e.call(e.fld(e.v("option"), "type"), e.v("t_f64"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
         x.append(e.let("opt_f64_" + f, e.fld(e.v("opt_f64_r"), g)))
+    x.append(
+        e.let(
+            "pointer_t",
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(*[p(f, e.v(t)) for f, t in POINTER_FIELDS]),
+            ),
+        )
+    )
     x.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
     x.append(e.let("str_t", e.fld(e.v("str_r"), "type")))
     x.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
-    for pre, elem in [("bytes", "t_u8"), ("ints", "t_i32"), ("f64s", "t_f64"), ("f32s", "t_f32")]:
+    for pre, elem in [
+        ("bytes", "t_u8"),
+        ("ints", "t_i32"),
+        ("f64s", "t_f64"),
+        ("f32s", "t_f32"),
+    ]:
         x.append(e.let(pre + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
+            x.append(
+                e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f))
+            )
     v = e.v
     k.dep(
         x,
@@ -109,7 +150,10 @@ def module(e):
                 0,
                 e.fld(v("a"), "len"),
                 "bytes",
-                k.if_(k.ne(k.m(v("a"), "at", v("i")), k.m(v("b"), "at", v("i"))), k.ret(k.b(False))),
+                k.if_(
+                    k.ne(k.m(v("a"), "at", v("i")), k.m(v("b"), "at", v("i"))),
+                    k.ret(k.b(False)),
+                ),
             ),
             e.ret(k.b(True)),
         ),
@@ -145,7 +189,10 @@ def module(e):
         e.seq(
             e.let("lo", k.dcall("ints_lower", v("a"), v("n"))),
             k.if_(
-                k.or_(k.ge(v("lo"), e.fld(v("a"), "len")), k.ne(k.m(v("a"), "at", v("lo")), v("n"))),
+                k.or_(
+                    k.ge(v("lo"), e.fld(v("a"), "len")),
+                    k.ne(k.m(v("a"), "at", v("lo")), v("n")),
+                ),
                 k.m(v("a"), "insert", e.tup(v("lo"), v("n"))),
             ),
         ),

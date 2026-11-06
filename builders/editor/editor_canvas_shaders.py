@@ -14,7 +14,10 @@ def module(e):
         return e.lower(e.fld(e.v("glsl"), name))
 
     def fn(name, *args):
-        return e.call(e.lower(e.fld(e.v("glsl"), "builtins", name)), args[0] if len(args) == 1 else e.tup(*args))
+        return e.call(
+            e.lower(e.fld(e.v("glsl"), "builtins", name)),
+            args[0] if len(args) == 1 else e.tup(*args),
+        )
 
     x.append(e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")))
     # The shader modules and the entry point's type are constants made in a lowered setup.
@@ -27,16 +30,23 @@ def module(e):
             "main_t",
             e.call(
                 e.fld(e.v("glsl"), "fn"),
-                e.rec(p("params", e.list_new(e.mb.eval_type())), p("ret", e.fld(e.v("glsl"), "void"))),
+                e.rec(
+                    p("params", e.list_new(e.mb.eval_type())),
+                    p("ret", e.fld(e.v("glsl"), "void")),
+                ),
             ),
         )
     )
-    gs.append(e.ret(e.rec(p("vs", e.v("vs")), p("fs", e.v("fs")), p("main_t", e.v("main_t")))))
+    gs.append(
+        e.ret(e.rec(p("vs", e.v("vs")), p("fs", e.v("fs")), p("main_t", e.v("main_t"))))
+    )
     x.append(e.let("gsh", e.lower(e.mb.seq(gs))))
     for n in ["vs", "fs", "main_t"]:
         x.append(e.let(n, e.fld(e.v("gsh"), n)))
     for gv in ["gl_VertexID", "gl_Position"]:
-        x.append(e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(p("name", e.s(gv))))))
+        x.append(
+            e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(p("name", e.s(gv)))))
+        )
     for name, kind, mod, ty_ in [
         ("u_rect", "uniform_fn", "vs", "vec4"),
         ("v_uv_out", "out_fn", "vs", "vec2"),
@@ -51,16 +61,26 @@ def module(e):
                 name,
                 e.call(
                     e.fld(e.v("glsl"), kind),
-                    e.rec(p("mod", e.v(mod)), p("name", e.s(glsl_name)), p("ty", e.fld(e.v("glsl"), ty_))),
+                    e.rec(
+                        p("mod", e.v(mod)),
+                        p("name", e.s(glsl_name)),
+                        p("ty", e.fld(e.v("glsl"), ty_)),
+                    ),
                 ),
             )
         )
     id_ = e.lower(e.v("gl_VertexID"))
     rect = e.lower(e.v("u_rect"))
     vertex = e.seq(
-        e.let("fx", e.call(e.fld(e.mb.operator_and(id_, e.n(1)), "to_float"), g("float"))),
-        e.let("fy", e.call(e.fld(e.mb.operator_shr(id_, e.n(1)), "to_float"), g("float"))),
-        e.mb.set(e.lower(e.v("v_uv_out")), e.mb.as_(e.tup(e.v("fx"), e.v("fy")), g("vec2"))),
+        e.let(
+            "fx", e.call(e.fld(e.mb.operator_and(id_, e.n(1)), "to_float"), g("float"))
+        ),
+        e.let(
+            "fy", e.call(e.fld(e.mb.operator_shr(id_, e.n(1)), "to_float"), g("float"))
+        ),
+        e.mb.set(
+            e.lower(e.v("v_uv_out")), e.mb.as_(e.tup(e.v("fx"), e.v("fy")), g("vec2"))
+        ),
         e.mb.set(
             e.lower(e.v("gl_Position")),
             e.mb.as_(
@@ -76,7 +96,10 @@ def module(e):
     )
     fragment = e.mb.set(
         e.lower(e.v("color")),
-        e.mb.operator_mul(fn("texture", e.lower(e.v("u_tex")), e.lower(e.v("v_uv"))), e.lower(e.v("u_alpha"))),
+        e.mb.operator_mul(
+            fn("texture", e.lower(e.v("u_tex")), e.lower(e.v("v_uv"))),
+            e.lower(e.v("u_alpha")),
+        ),
     )
     for mod, body_ in [("vs", vertex), ("fs", fragment)]:
         x.append(

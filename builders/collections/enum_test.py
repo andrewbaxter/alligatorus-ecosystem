@@ -50,7 +50,10 @@ def _next_body(e, lo):
         e.v("c"),
         "_",
         None,
-        *[e.p(n, e.call(lo("color_" + NAMES[(i + 1) % len(NAMES)]), e.tup())) for i, n in enumerate(NAMES)],
+        *[
+            e.p(n, e.call(lo("color_" + NAMES[(i + 1) % len(NAMES)]), e.tup()))
+            for i, n in enumerate(NAMES)
+        ],
     )
 
 
@@ -72,10 +75,14 @@ def _err_set_body(e, lo):
 def module(e, kind):
     app = AppTest(e, LLVM if kind == LLVM else WASM)
     app.setup.append(e.let("enum", e.import_local("enum", "enum-" + app.kind + ".atz")))
-    app.setup.append(e.let("color", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in NAMES]))))
+    app.setup.append(
+        e.let(
+            "color", e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(n) for n in NAMES]))
+        )
+    )
     app.let("color_t", e.fld(e.v("color"), "type"))
     for n in NAMES:
-        app.let("color_" + n, e.fld(e.v("color"), n))
+        app.let("color_" + n, e.call_m(e.fld(e.v("color"), "make"), "get", e.s(n)))
     app.fn_type("next_fn_t", ["color_t"], "color_t")
     app.sibling("vec")
     check = app.lower()

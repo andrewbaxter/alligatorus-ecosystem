@@ -102,7 +102,10 @@ def define(e, k, x):
             k.loop(
                 "bits",
                 k.if_(k.eq(v("m"), e.n(0)), k.brk("bits")),
-                k.if_(k.ne(k.band(v("m"), e.n(1)), e.n(0)), setv("r", k.mul(v("r"), v("base")))),
+                k.if_(
+                    k.ne(k.band(v("m"), e.n(1)), e.n(0)),
+                    setv("r", k.mul(v("r"), v("base"))),
+                ),
                 setv("base", k.mul(v("base"), v("base"))),
                 setv("m", k.shr(v("m"), e.n(1))),
             ),
@@ -120,16 +123,31 @@ def define(e, k, x):
             k.if_(k.gt(v("x"), e.n(709.782712893384)), k.ret(inf)),
             k.if_(k.lt(v("x"), e.n(-745.1332191019412)), k.ret(f(0))),
             e.let("kf", k.m(k.mul(v("x"), e.n(INV_LN2)), "nearest", e.tup())),
-            e.let("r", k.sub(k.sub(v("x"), k.mul(v("kf"), e.n(LN2_HI))), k.mul(v("kf"), e.n(LN2_LO)))),
+            e.let(
+                "r",
+                k.sub(
+                    k.sub(v("x"), k.mul(v("kf"), e.n(LN2_HI))),
+                    k.mul(v("kf"), e.n(LN2_LO)),
+                ),
+            ),
             e.let("rr", k.mul(v("r"), v("r"))),
             e.let("c", k.sub(v("r"), k.mul(v("rr"), _poly(k, v("rr"), EXP)))),
-            e.let("er", k.sub(f(1), k.sub(k.div(k.mul(v("r"), v("c")), k.sub(v("c"), e.n(2))), v("r")))),
+            e.let(
+                "er",
+                k.sub(
+                    f(1),
+                    k.sub(k.div(k.mul(v("r"), v("c")), k.sub(v("c"), e.n(2))), v("r")),
+                ),
+            ),
             e.let("ki", k.trunc(v("kf"))),
             # 2^k in two steps where it alone would underflow
             k.if_(
                 k.lt(v("ki"), e.n(-1000)),
                 k.ret(
-                    k.mul(k.mul(v("er"), k.dcall("m_pow2", k.add(v("ki"), e.n(500)))), k.dcall("m_pow2", k.i32(-500)))
+                    k.mul(
+                        k.mul(v("er"), k.dcall("m_pow2", k.add(v("ki"), e.n(500)))),
+                        k.dcall("m_pow2", k.i32(-500)),
+                    )
                 ),
             ),
             e.ret(k.mul(v("er"), k.dcall("m_pow2", v("ki")))),
@@ -167,12 +185,24 @@ def define(e, k, x):
             e.let("z", k.mul(v("sv"), v("sv"))),
             e.let("w", k.mul(v("z"), v("z"))),
             e.let("t1", k.mul(v("w"), _poly(k, v("w"), [LOG[1], LOG[3], LOG[5]]))),
-            e.let("t2", k.mul(v("z"), _poly(k, v("w"), [LOG[0], LOG[2], LOG[4], LOG[6]]))),
+            e.let(
+                "t2", k.mul(v("z"), _poly(k, v("w"), [LOG[0], LOG[2], LOG[4], LOG[6]]))
+            ),
             e.let("rr", k.add(v("t2"), v("t1"))),
             e.let("hfsq", k.mul(k.mul(e.n(0.5), v("fm")), v("fm"))),
-            e.let("lm", k.sub(v("fm"), k.sub(v("hfsq"), k.mul(v("sv"), k.add(v("hfsq"), v("rr")))))),
+            e.let(
+                "lm",
+                k.sub(
+                    v("fm"), k.sub(v("hfsq"), k.mul(v("sv"), k.add(v("hfsq"), v("rr"))))
+                ),
+            ),
             e.let("ef", k.to_f64(v("ex"))),
-            e.ret(k.add(k.mul(v("ef"), e.n(LN2_HI)), k.add(v("lm"), k.mul(v("ef"), e.n(LN2_LO))))),
+            e.ret(
+                k.add(
+                    k.mul(v("ef"), e.n(LN2_HI)),
+                    k.add(v("lm"), k.mul(v("ef"), e.n(LN2_LO))),
+                )
+            ),
         ),
     )
     k.dep(
@@ -198,12 +228,24 @@ def define(e, k, x):
         e.seq(
             k.if_(k.ne(v("x"), v("x")), k.ret(v("x"))),
             e.let("nf", k.m(k.mul(v("x"), e.n(TWO_OVER_PI)), "nearest", e.tup())),
-            e.let("y", k.sub(k.sub(v("x"), k.mul(v("nf"), e.n(PIO2_1))), k.mul(v("nf"), e.n(PIO2_1T)))),
+            e.let(
+                "y",
+                k.sub(
+                    k.sub(v("x"), k.mul(v("nf"), e.n(PIO2_1))),
+                    k.mul(v("nf"), e.n(PIO2_1T)),
+                ),
+            ),
             e.let("q", k.band(k.add(k.trunc(v("nf")), v("cosine")), e.n(3))),
             e.let("z", k.mul(v("y"), v("y"))),
-            e.let("ks", k.add(v("y"), k.mul(k.mul(v("z"), v("y")), _poly(k, v("z"), SIN)))),
             e.let(
-                "kc", k.add(k.sub(f(1), k.mul(e.n(0.5), v("z"))), k.mul(k.mul(v("z"), v("z")), _poly(k, v("z"), COS)))
+                "ks", k.add(v("y"), k.mul(k.mul(v("z"), v("y")), _poly(k, v("z"), SIN)))
+            ),
+            e.let(
+                "kc",
+                k.add(
+                    k.sub(f(1), k.mul(e.n(0.5), v("z"))),
+                    k.mul(k.mul(v("z"), v("z")), _poly(k, v("z"), COS)),
+                ),
             ),
             k.if_(k.eq(v("q"), e.n(0)), k.ret(v("ks"))),
             k.if_(k.eq(v("q"), e.n(1)), k.ret(v("kc"))),
@@ -211,8 +253,22 @@ def define(e, k, x):
             e.ret(k.neg(v("kc"))),
         ),
     )
-    k.dep(x, "m_sin", ["x"], ["t_f64"], "t_f64", e.ret(k.dcall("m_sincos", v("x"), k.i32(0))))
-    k.dep(x, "m_cos", ["x"], ["t_f64"], "t_f64", e.ret(k.dcall("m_sincos", v("x"), k.i32(1))))
+    k.dep(
+        x,
+        "m_sin",
+        ["x"],
+        ["t_f64"],
+        "t_f64",
+        e.ret(k.dcall("m_sincos", v("x"), k.i32(0))),
+    )
+    k.dep(
+        x,
+        "m_cos",
+        ["x"],
+        ["t_f64"],
+        "t_f64",
+        e.ret(k.dcall("m_sincos", v("x"), k.i32(1))),
+    )
     # atan of a non-negative x
     k.dep(
         x,
@@ -228,18 +284,37 @@ def define(e, k, x):
                     k.lt(v("x"), e.n(0.6875)),
                     e.seq(
                         setv("id", e.n(0)),
-                        setv("x", k.div(k.sub(k.mul(e.n(2), v("x")), e.n(1)), k.add(e.n(2), v("x")))),
+                        setv(
+                            "x",
+                            k.div(
+                                k.sub(k.mul(e.n(2), v("x")), e.n(1)),
+                                k.add(e.n(2), v("x")),
+                            ),
+                        ),
                     ),
                     k.ifelse(
                         k.lt(v("x"), e.n(1.1875)),
-                        e.seq(setv("id", e.n(1)), setv("x", k.div(k.sub(v("x"), e.n(1)), k.add(v("x"), e.n(1))))),
+                        e.seq(
+                            setv("id", e.n(1)),
+                            setv(
+                                "x", k.div(k.sub(v("x"), e.n(1)), k.add(v("x"), e.n(1)))
+                            ),
+                        ),
                         k.ifelse(
                             k.lt(v("x"), e.n(2.4375)),
                             e.seq(
                                 setv("id", e.n(2)),
-                                setv("x", k.div(k.sub(v("x"), e.n(1.5)), k.add(e.n(1), k.mul(e.n(1.5), v("x"))))),
+                                setv(
+                                    "x",
+                                    k.div(
+                                        k.sub(v("x"), e.n(1.5)),
+                                        k.add(e.n(1), k.mul(e.n(1.5), v("x"))),
+                                    ),
+                                ),
                             ),
-                            e.seq(setv("id", e.n(3)), setv("x", k.div(e.n(-1), v("x")))),
+                            e.seq(
+                                setv("id", e.n(3)), setv("x", k.div(e.n(-1), v("x")))
+                            ),
                         ),
                     ),
                 ),
@@ -248,19 +323,37 @@ def define(e, k, x):
             e.let("w", k.mul(v("z"), v("z"))),
             e.let("s1", k.mul(v("z"), _poly(k, v("w"), ATAN[0::2]))),
             e.let("s2", k.mul(v("w"), _poly(k, v("w"), ATAN[1::2]))),
-            k.if_(k.lt(v("id"), e.n(0)), k.ret(k.sub(v("x"), k.mul(v("x"), k.add(v("s1"), v("s2")))))),
+            k.if_(
+                k.lt(v("id"), e.n(0)),
+                k.ret(k.sub(v("x"), k.mul(v("x"), k.add(v("s1"), v("s2"))))),
+            ),
             *[
                 k.if_(
                     k.eq(v("id"), e.n(i)),
                     k.ret(
                         k.sub(
-                            f(ATAN_HI[i]), k.sub(k.sub(k.mul(v("x"), k.add(v("s1"), v("s2"))), e.n(ATAN_LO[i])), v("x"))
+                            f(ATAN_HI[i]),
+                            k.sub(
+                                k.sub(
+                                    k.mul(v("x"), k.add(v("s1"), v("s2"))),
+                                    e.n(ATAN_LO[i]),
+                                ),
+                                v("x"),
+                            ),
                         )
                     ),
                 )
                 for i in range(3)
             ],
-            e.ret(k.sub(f(ATAN_HI[3]), k.sub(k.sub(k.mul(v("x"), k.add(v("s1"), v("s2"))), e.n(ATAN_LO[3])), v("x")))),
+            e.ret(
+                k.sub(
+                    f(ATAN_HI[3]),
+                    k.sub(
+                        k.sub(k.mul(v("x"), k.add(v("s1"), v("s2"))), e.n(ATAN_LO[3])),
+                        v("x"),
+                    ),
+                )
+            ),
         ),
     )
     k.dep(
@@ -270,7 +363,10 @@ def define(e, k, x):
         ["t_f64", "t_f64"],
         "t_f64",
         e.seq(
-            k.if_(k.or_(k.ne(v("x"), v("x")), k.ne(v("y"), v("y"))), k.ret(k.add(v("x"), v("y")))),
+            k.if_(
+                k.or_(k.ne(v("x"), v("x")), k.ne(v("y"), v("y"))),
+                k.ret(k.add(v("x"), v("y"))),
+            ),
             k.if_(
                 k.eq(v("x"), e.n(0)),
                 k.if_(k.gt(v("y"), e.n(0)), k.ret(f(PI / 2))),
@@ -278,7 +374,10 @@ def define(e, k, x):
                 k.ret(f(0)),
             ),
             e.let("t", k.dcall("m_atan_pos", k.fabs(k.div(v("y"), v("x"))))),
-            e.let("a", k.ifelse(k.lt(k.mul(v("y"), v("x")), e.n(0)), k.neg(v("t")), v("t"))),
+            e.let(
+                "a",
+                k.ifelse(k.lt(k.mul(v("y"), v("x")), e.n(0)), k.neg(v("t")), v("t")),
+            ),
             k.if_(k.gt(v("x"), e.n(0)), k.ret(v("a"))),
             k.if_(k.ge(v("y"), e.n(0)), k.ret(k.add(v("a"), e.n(PI)))),
             e.ret(k.sub(v("a"), e.n(PI))),

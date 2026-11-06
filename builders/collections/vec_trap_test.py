@@ -15,7 +15,13 @@ def _llvm(e):
     setup = []
     llvm_setup(e, setup)
     setup.append(
-        e.let("main_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+        e.let(
+            "main_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            ),
+        )
     )
 
     top = []
@@ -53,7 +59,13 @@ def _wasm(e):
     wasi_setup(e, setup)
     setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     for name in ["ptr_cast", "ptr_to_int"]:
         setup.append(e.let(name, e.fld(e.v("wasm"), name)))
@@ -67,7 +79,11 @@ def _wasm(e):
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "import_fn"),
-                    e.rec(e.p("module", e.fld(e.v("wasi"), "module")), e.p("name", e.s(name)), e.p("ty", e.v(ty))),
+                    e.rec(
+                        e.p("module", e.fld(e.v("wasi"), "module")),
+                        e.p("name", e.s(name)),
+                        e.p("ty", e.v(ty)),
+                    ),
                 ),
             )
         )
@@ -83,7 +99,10 @@ def _wasm(e):
                 e.call(
                     e.fld(e.v("wasm"), "data_fn"),
                     e.rec(
-                        e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("elem", e.v("t_u32")), e.p("values", values)
+                        e.p("mod", e.v("m")),
+                        e.p("name", e.s(name)),
+                        e.p("elem", e.v("t_u32")),
+                        e.p("values", values),
                     ),
                 ),
             )
@@ -98,11 +117,22 @@ def _wasm(e):
     body = e.seq(
         e.let("s", e.call(lo("bytes_new"), e.tup())),
         *[method("s", "push", e.n(b)) for b in MESSAGE],
-        e.mb.set(e.mb.field(lo("iov"), e.n(0)), tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32"))),
-        e.mb.set(e.mb.field(lo("iov"), e.n(1)), e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32"))),
+        e.mb.set(
+            e.mb.field(lo("iov"), e.n(0)),
+            tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32")),
+        ),
+        e.mb.set(
+            e.mb.field(lo("iov"), e.n(1)),
+            e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32")),
+        ),
         e.call(
             lo("fd_write"),
-            e.tup(e.n(1), tm.conv(e, lo("ptr_cast"), lo("iov"), lo("t_pv")), e.n(1), lo("nwritten")),
+            e.tup(
+                e.n(1),
+                tm.conv(e, lo("ptr_cast"), lo("iov"), lo("t_pv")),
+                e.n(1),
+                lo("nwritten"),
+            ),
         ),
         e.let("v", e.call(lo("ints_new"), e.tup())),
         e.let("x", method("v", "at", e.n(0))),
@@ -123,7 +153,9 @@ def _wasm(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top
 
 

@@ -9,7 +9,19 @@ from ..target_mb import conv
 from . import record_wasm
 from ..apps import fails_check, wasi_finish, wasi_proc_exit, wasi_setup
 
-TYPES = ["m", "proc_exit_fn_t", "start_fn_t", "t_i32", "t_u32", "t_void", "t_f64", "t_pv", "t_pi32", "pair_t", "q_t"]
+TYPES = [
+    "m",
+    "proc_exit_fn_t",
+    "start_fn_t",
+    "t_i32",
+    "t_u32",
+    "t_void",
+    "t_f64",
+    "t_pv",
+    "t_pi32",
+    "pair_t",
+    "q_t",
+]
 CELLS = ["counter_cell", "b_cell"]
 DEPS = ["blk_destroy"]
 DECLARED = ["blk_t", "blk_own"]
@@ -23,21 +35,42 @@ def module(e):
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     top.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-    top.append(e.let("pair_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))))
-    top.append(e.let("q_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_f64"), e.v("t_i32")))))
+    top.append(
+        e.let(
+            "pair_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        )
+    )
+    top.append(
+        e.let(
+            "q_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_f64"), e.v("t_i32"))),
+        )
+    )
 
     def fn_t(params, ret):
         return e.call(
-            e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret)))
+            e.fld(e.v("wasm"), "fn"),
+            e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret))),
         )
 
     top.append(e.let("start_fn_t", fn_t([], "t_void")))
     top.append(e.let("unary_t", fn_t(["t_pv"], "t_void")))
     for name in CELLS:
-        top.append(e.let(name, e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s(name)), p("size", e.n(4))))))
+        top.append(
+            e.let(
+                name,
+                e.call(
+                    e.fld(e.v("wasm"), "alloc_dep"),
+                    e.rec(p("name", e.s(name)), p("size", e.n(4))),
+                ),
+            )
+        )
 
     def cell(ptr):
-        return e.mb.field(conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
+        return e.mb.field(
+            conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0)
+        )
 
     def block(name):
         return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
@@ -52,7 +85,12 @@ def module(e):
                     p("name", e.s("blk_destroy")),
                     p("params", e.tup(e.s("v"))),
                     p("ty", e.v("unary_t")),
-                    p("body", e.stage(e.seq(e.mb.set(counter, e.mb.operator_add(counter, e.n(1)))))),
+                    p(
+                        "body",
+                        e.stage(
+                            e.seq(e.mb.set(counter, e.mb.operator_add(counter, e.n(1))))
+                        ),
+                    ),
                 ),
             ),
         )
@@ -64,7 +102,10 @@ def module(e):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     p("under", e.v("t_pv")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("blk_destroy")), e.v("self")))),
+                    p(
+                        "destroy",
+                        e.stage(e.call(e.lower(e.v("blk_destroy")), e.v("self"))),
+                    ),
                 ),
             ),
         )
@@ -96,7 +137,11 @@ def module(e):
     )
     top.append(e.let("r_own", e.fld(e.v("r"), "own")))
     top.append(e.let("r_new", e.fld(e.v("r"), "new")))
-    top.append(e.let("empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))))
+    top.append(
+        e.let(
+            "empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))
+        )
+    )
     top.append(e.let("empty_own", e.fld(e.v("empty"), "own")))
     top.append(e.let("empty_new", e.fld(e.v("empty"), "new")))
 
@@ -109,7 +154,9 @@ def module(e):
     check = fails_check(e)
 
     def bcell(name):
-        return e.mb.field(conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
+        return e.mb.field(
+            conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0)
+        )
 
     def fld(v, name):
         return e.fld(e.v(v), name)
@@ -125,7 +172,13 @@ def module(e):
             e.mb.set(bcell("counter_cell"), e.n(0)),
             e.mb.set(bcell("b_cell"), e.n(7)),
             e.seq(
-                e.let("b", e.mb.as_(e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")), lo("blk_own"))),
+                e.let(
+                    "b",
+                    e.mb.as_(
+                        e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")),
+                        lo("blk_own"),
+                    ),
+                ),
                 e.let(
                     "r",
                     e.call(
@@ -135,14 +188,27 @@ def module(e):
                             p("x", e.mb.as_(e.n(2.5), lo("t_f64"))),
                             p("b", e.call(e.fld(e.v("b"), "move"), e.tup())),
                             p("p", pair(1, 2)),
-                            p("q", e.mb.as_(e.tup(e.mb.as_(e.n(0.5), lo("t_f64")), e.n(9)), lo("q_t"))),
+                            p(
+                                "q",
+                                e.mb.as_(
+                                    e.tup(e.mb.as_(e.n(0.5), lo("t_f64")), e.n(9)),
+                                    lo("q_t"),
+                                ),
+                            ),
                         ),
                     ),
                 ),
                 check(e.eq(fld("r", "n"), e.n(3))),
                 check(e.eq(fld("r", "x"), e.n(2.5))),
                 # the owned field reads as its under: the block's cell
-                check(e.eq(e.mb.field(conv(e, lo("ptr_cast"), fld("r", "b"), lo("t_pi32")), e.n(0)), e.n(7))),
+                check(
+                    e.eq(
+                        e.mb.field(
+                            conv(e, lo("ptr_cast"), fld("r", "b"), lo("t_pi32")), e.n(0)
+                        ),
+                        e.n(7),
+                    )
+                ),
                 e.mb.set(fld("r", "n"), e.mb.operator_add(fld("r", "n"), e.n(4))),
                 e.mb.set(fld("r", "x"), e.mb.operator_mul(fld("r", "x"), e.n(2))),
                 check(e.eq(fld("r", "n"), e.n(7))),

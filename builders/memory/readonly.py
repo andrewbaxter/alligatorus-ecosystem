@@ -14,7 +14,18 @@ Both have the runtime representation of `T` (retagged values).
 from ..core import values
 from ..eco_mb import p
 from . import borrows
-from .borrows import delegate_field, rec_xl, retag_m, retag_v
+from .borrows import (
+    binding_t,
+    binding_use,
+    const_str,
+    delegate_field,
+    dispatch,
+    rec_xl,
+    retag_m,
+    retag_v,
+    setter_set,
+    setter_t,
+)
 from .. import target_mb as tm
 from ..target_mb import (
     a,
@@ -70,39 +81,6 @@ FILE = "readonly.atz"
 TARGET = "readonly"
 
 
-def _binding_t(e):
-    return e.mb.eval_binding()
-
-
-def _setter_t(e):
-    return e.mb.builtin("eval", "binding_setter")
-
-
-def _setter_set(e, setter, binding, drop_modified):
-    return bim(e, _setter_t(e), "set", setter, rec_xl(e, p("new_binding", binding), p("drop_modified", drop_modified)))
-
-
-def _binding_use(e, binding, setter, code):
-    return bim(e, _binding_t(e), "use", binding, rec_xl(e, p("setter", setter), p("code", code)))
-
-
-def _dispatch(e, own_ids, fallback):
-    branches = []
-    for id_ in own_ids:
-        branches.append((e.eq(a(e, "key"), id_), e.opt_some(e.mb.types_aspect(), outer(e))))
-    return e.mb.if_of(branches, fallback)
-
-
-def _const_str(e, cv):
-    return bim(
-        e,
-        e.mb.eval_aspect_string_const(),
-        "get",
-        lookup_v(e, xx(e), cve_type(e, cv), e.mb.eval_aspect_string_const()),
-        cve_value(e, cv),
-    )
-
-
 def _wrapper_casts(e, under):
     """can_cast_from / cast_from / can_cast_to / cast_to for a wrapper that reads as `under`."""
     return [
@@ -119,9 +97,20 @@ def _wrapper_casts(e, under):
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
-            e.if_only(e.not_(cve_has(e, a(e, "cv"))), ret_m(e, err_cve(e, loc(e), "cast source has no value"))),
-            e.let("v", unwrap_m(e, cast_value(e, xx(e), loc(e), under(), a(e, "cv")), cve_t(e))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.if_only(
+                e.not_(cve_has(e, a(e, "cv"))),
+                ret_m(e, err_cve(e, loc(e), "cast source has no value")),
+            ),
+            e.let(
+                "v",
+                unwrap_m(
+                    e, cast_value(e, xx(e), loc(e), under(), a(e, "cv")), cve_t(e)
+                ),
+            ),
             e.ret(ok_cve(e, retag_m(e, e.v("v"), outer(e), cve_t(e)))),
         ),
         # A wrapped value converts to `under` itself (unwrapping it: the wrapper's identity is its own, so the under
@@ -133,13 +122,25 @@ def _wrapper_casts(e, under):
                 is_equal(e, xx(e), under(), a(e, "dest_type")),
             ),
             e.mb.as_(e.b(True), bool_t(e)),
-            bim(e, e.mb.eval_type(), "can_cast_to", under(), rec_xl(e, p("dest_type", a(e, "dest_type")))),
+            bim(
+                e,
+                e.mb.eval_type(),
+                "can_cast_to",
+                under(),
+                rec_xl(e, p("dest_type", a(e, "dest_type"))),
+            ),
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
             e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
-            e.if_only(is_equal(e, xx(e), under(), a(e, "dest_type")), ret_m(e, ok_cve(e, e.v("v")))),
+            e.if_only(
+                is_equal(e, xx(e), under(), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, e.v("v"))),
+            ),
             e.ret(
                 bim(
                     e,
@@ -176,41 +177,55 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
     x.append(
         e.impl_interface(
             e.v(obj),
-            _binding_t(e),
+            binding_t(e),
             p(
                 "use",
                 retag_v(
                     e,
-                    _binding_use(
+                    binding_use(
                         e,
                         in_(e, "inner"),
-                        mk(e, setter_obj, p("setter", a(e, "setter")), p("ty", wrap_type())),
+                        mk(
+                            e,
+                            setter_obj,
+                            p("setter", a(e, "setter")),
+                            p("ty", wrap_type()),
+                        ),
                         a(e, "code"),
                     ),
                     wrap_type(),
                 ),
             ),
-            p("drop", bim(e, _binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p("fork", make(bim0(e, _binding_t(e), "fork", in_(e, "inner")))),
+            p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
+            p("fork", make(bim0(e, binding_t(e), "fork", in_(e, "inner")))),
             p(
                 "merge",
                 body(
                     e,
-                    e.let("inners", e.list_new(_binding_t(e))),
+                    e.let("inners", e.list_new(binding_t(e))),
                     e.foreach(
                         a(e, "others"),
                         "o",
-                        e.push(e.v("inners"), e.call_m(reinterpret(e, e.v("o"), obj), "inner", e.tup())),
+                        e.push(
+                            e.v("inners"),
+                            e.call_m(reinterpret(e, e.v("o"), obj), "inner", e.tup()),
+                        ),
                     ),
                     e.let(
                         "m",
                         unwrap_m(
                             e,
-                            bim(e, _binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
-                            _binding_t(e),
+                            bim(
+                                e,
+                                binding_t(e),
+                                "merge",
+                                in_(e, "inner"),
+                                rec_xl(e, p("others", e.v("inners"))),
+                            ),
+                            binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(_binding_t(e), make(e.v("m")))),
+                    e.ret(e.eresult_ok(binding_t(e), make(e.v("m")))),
                 ),
             ),
         )
@@ -218,10 +233,10 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
     x.append(
         e.impl_interface(
             e.v(setter_obj),
-            _setter_t(e),
+            setter_t(e),
             p(
                 "set",
-                _setter_set(
+                setter_set(
                     e,
                     in_(e, "setter"),
                     mk(e, obj, p("inner", a(e, "new_binding")), p("ty", in_(e, "ty"))),
@@ -245,7 +260,7 @@ def _ro(e, x):
         x,
         "ro",
         e.cat(e.s("read-only "), ty_desc(e, under())),
-        _dispatch(
+        dispatch(
             e,
             [
                 asp_id(e, "set"),
@@ -264,7 +279,9 @@ def _ro(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "ro_m"),
-                    is_equal(e, xx(e), under(), acc(e, xx(e), a(e, "other"), "ro_m", "under")),
+                    is_equal(
+                        e, xx(e), under(), acc(e, xx(e), a(e, "other"), "ro_m", "under")
+                    ),
                 )
             ),
         ),
@@ -273,10 +290,23 @@ def _ro(e, x):
         e.impl_interface(
             e.v("ro"),
             e.mb.eval_aspect_set(),
-            p("set", err_cve(e, loc(e), e.cat(e.s("read-only "), ty_desc(e, under()), e.s(" cannot be assigned")))),
+            p(
+                "set",
+                err_cve(
+                    e,
+                    loc(e),
+                    e.cat(
+                        e.s("read-only "),
+                        ty_desc(e, under()),
+                        e.s(" cannot be assigned"),
+                    ),
+                ),
+            ),
         )
     )
-    delegate_field(e, x, "ro", under, lambda xx_: in_(e, "under"), "the value has no fields")
+    delegate_field(
+        e, x, "ro", under, lambda xx_: in_(e, "under"), "the value has no fields"
+    )
     _under_drop(e, x, "ro")
     borrows.bind_wrapping(
         e,
@@ -284,7 +314,9 @@ def _ro(e, x):
         "ro",
         "readonly",
         in_(e, "under"),
-        lambda inner, rt: (lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e))))(inner),
+        lambda inner, rt: (
+            lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e)))
+        )(inner),
     )
     _plain_binding(
         e,
@@ -313,7 +345,7 @@ def _sealed(e, x):
         x,
         "sealed",
         e.cat(e.s("sealed "), ty_desc(e, under())),
-        _dispatch(
+        dispatch(
             e,
             [
                 asp_id(e, "bind"),
@@ -330,7 +362,12 @@ def _sealed(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "sealed_m"),
-                    is_equal(e, xx(e), under(), acc(e, xx(e), a(e, "other"), "sealed_m", "under")),
+                    is_equal(
+                        e,
+                        xx(e),
+                        under(),
+                        acc(e, xx(e), a(e, "other"), "sealed_m", "under"),
+                    ),
                 )
             ),
         ),
@@ -348,12 +385,12 @@ def _sealed(e, x):
     x.append(
         e.impl_interface(
             e.v("sb"),
-            _binding_t(e),
+            binding_t(e),
             p(
                 "use",
                 retag_v(
                     e,
-                    _binding_use(
+                    binding_use(
                         e,
                         in_(e, "inner"),
                         mk(
@@ -375,39 +412,69 @@ def _sealed(e, x):
                     ),
                 ),
             ),
-            p("drop", bim(e, _binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p("fork", _sb(e, bim0(e, _binding_t(e), "fork", in_(e, "inner")), in_(e, "sealed"), in_(e, "done"))),
+            p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
+            p(
+                "fork",
+                _sb(
+                    e,
+                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
+                    in_(e, "sealed"),
+                    in_(e, "done"),
+                ),
+            ),
             p(
                 "merge",
                 body(
                     e,
-                    e.let("inners", e.list_new(_binding_t(e))),
+                    e.let("inners", e.list_new(binding_t(e))),
                     e.foreach(
                         a(e, "others"),
                         "o",
                         e.seq(
                             e.let("ob", reinterpret(e, e.v("o"), "sb")),
                             e.if_only(
-                                e.not_(e.eq(e.call_m(e.v("ob"), "done", e.tup()), in_(e, "done"))),
+                                e.not_(
+                                    e.eq(
+                                        e.call_m(e.v("ob"), "done", e.tup()),
+                                        in_(e, "done"),
+                                    )
+                                ),
                                 ret_m(
                                     e,
                                     e.eresult_err(
-                                        _binding_t(e), loc(e), e.s("value sealed in some branches but not others")
+                                        binding_t(e),
+                                        loc(e),
+                                        e.s(
+                                            "value sealed in some branches but not others"
+                                        ),
                                     ),
                                 ),
                             ),
-                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
+                            e.push(
+                                e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())
+                            ),
                         ),
                     ),
                     e.let(
                         "m",
                         unwrap_m(
                             e,
-                            bim(e, _binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
-                            _binding_t(e),
+                            bim(
+                                e,
+                                binding_t(e),
+                                "merge",
+                                in_(e, "inner"),
+                                rec_xl(e, p("others", e.v("inners"))),
+                            ),
+                            binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(_binding_t(e), _sb(e, e.v("m"), in_(e, "sealed"), in_(e, "done")))),
+                    e.ret(
+                        e.eresult_ok(
+                            binding_t(e),
+                            _sb(e, e.v("m"), in_(e, "sealed"), in_(e, "done")),
+                        )
+                    ),
                 ),
             ),
         )
@@ -415,10 +482,10 @@ def _sealed(e, x):
     x.append(
         e.impl_interface(
             e.v("sbsetter"),
-            _setter_t(e),
+            setter_t(e),
             p(
                 "set",
-                _setter_set(
+                setter_set(
                     e,
                     in_(e, "setter"),
                     _sb(e, a(e, "new_binding"), in_(e, "sealed"), in_(e, "done")),
@@ -447,7 +514,7 @@ def _sealed(e, x):
         x,
         "sref",
         e.cat(e.s("reference to "), ty_desc(e, in_(e, "sealed"))),
-        _dispatch(
+        dispatch(
             e,
             [
                 asp_id(e, "set"),
@@ -464,12 +531,21 @@ def _sealed(e, x):
         or_b(
             e,
             is_equal(e, xx(e), runder(), a(e, "dest_type")),
-            bim(e, e.mb.eval_type(), "can_cast_to", runder(), rec_xl(e, p("dest_type", a(e, "dest_type")))),
+            bim(
+                e,
+                e.mb.eval_type(),
+                "can_cast_to",
+                runder(),
+                rec_xl(e, p("dest_type", a(e, "dest_type"))),
+            ),
         ),
         body(
             e,
             e.let("v", retag_m(e, a(e, "cv"), runder(), cve_t(e))),
-            e.if_only(is_equal(e, xx(e), runder(), a(e, "dest_type")), ret_m(e, ok_cve(e, e.v("v")))),
+            e.if_only(
+                is_equal(e, xx(e), runder(), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, e.v("v"))),
+            ),
             e.ret(
                 bim(
                     e,
@@ -485,7 +561,16 @@ def _sealed(e, x):
             e,
             has(e, xx(e), a(e, "other"), "sref_m"),
             is_equal(
-                e, xx(e), runder(), acc(e, xx(e), acc(e, xx(e), a(e, "other"), "sref_m", "sealed"), "sealed_m", "under")
+                e,
+                xx(e),
+                runder(),
+                acc(
+                    e,
+                    xx(e),
+                    acc(e, xx(e), a(e, "other"), "sref_m", "sealed"),
+                    "sealed_m",
+                    "under",
+                ),
             ),
         ),
     )
@@ -500,8 +585,13 @@ def _sealed(e, x):
             e.if_only(
                 and_b(
                     e,
-                    has_b(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()),
-                    e.eq(_const_str(e, a(e, "key")), e.s("seal")),
+                    has_b(
+                        e,
+                        xx(e),
+                        cve_type(e, a(e, "key")),
+                        e.mb.eval_aspect_string_const(),
+                    ),
+                    e.eq(const_str(e, a(e, "key")), e.s("seal")),
                 ),
                 ret_m(
                     e,
@@ -512,7 +602,12 @@ def _sealed(e, x):
                             code_none(e, loc(e)),
                             e.call(
                                 e.eval_builtin("value_empty"),
-                                mk(e, "sseal", p("ref", outer(e)), p("self", a(e, "value"))),
+                                mk(
+                                    e,
+                                    "sseal",
+                                    p("ref", outer(e)),
+                                    p("self", a(e, "value")),
+                                ),
                             ),
                         ),
                     ),
@@ -532,18 +627,36 @@ def _sealed(e, x):
                         in_(e, "done"),
                         ret_m(
                             e,
-                            err_cve(e, loc(e), e.cat(e.s("sealed "), ty_desc(e, runder()), e.s(" cannot be assigned"))),
+                            err_cve(
+                                e,
+                                loc(e),
+                                e.cat(
+                                    e.s("sealed "),
+                                    ty_desc(e, runder()),
+                                    e.s(" cannot be assigned"),
+                                ),
+                            ),
                         ),
                     ),
                     e.if_only(
                         e.not_(cve_has(e, a(e, "value"))),
-                        ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
+                        ret_m(
+                            e, err_cve(e, loc(e), "assigned expression has no value")
+                        ),
                     ),
                     e.let("us", lookup(e, xx(e), runder(), e.mb.eval_aspect_set())),
                     e.if_only(
-                        e.not_(e.fld(e.v("us"), "is_some")), ret_m(e, err_cve(e, loc(e), "the value is not assignable"))
+                        e.not_(e.fld(e.v("us"), "is_some")),
+                        ret_m(e, err_cve(e, loc(e), "the value is not assignable")),
                     ),
-                    e.let("nv", unwrap_m(e, cast_value(e, xx(e), loc(e), runder(), a(e, "value")), cve_t(e))),
+                    e.let(
+                        "nv",
+                        unwrap_m(
+                            e,
+                            cast_value(e, xx(e), loc(e), runder(), a(e, "value")),
+                            cve_t(e),
+                        ),
+                    ),
                     e.let("sv", retag_m(e, a(e, "target"), runder(), cve_t(e))),
                     e.ret(
                         bim(
@@ -567,14 +680,18 @@ def _sealed(e, x):
                 e.eresult_err(
                     e.mb.types_bind_result(),
                     loc(e),
-                    e.s("a reference to a sealed binding cannot be bound; convert it to its type"),
+                    e.s(
+                        "a reference to a sealed binding cannot be bound; convert it to its type"
+                    ),
                 ),
             ),
         )
     )
     x.append(
         e.impl_interface(
-            e.v("sref"), e.mb.eval_aspect_drop_dynamic(), p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e))))
+            e.v("sref"),
+            e.mb.eval_aspect_drop_dynamic(),
+            p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
     # `.seal()`: marks the binding sealed; yields no value.
@@ -602,7 +719,7 @@ def _sealed(e, x):
                     e.let("r", in_(e, "ref")),
                     e.let(
                         "__s",
-                        _setter_set(
+                        setter_set(
                             e,
                             acc(e, xx(e), e.v("r"), "sref_m", "setter"),
                             _sb(
@@ -630,37 +747,88 @@ def module(e):
     def_iface(e, x, "ro_m", p("under", ty(e)))
     def_iface(e, x, "sealed_m", p("under", ty(e)))
     def_iface(
-        e, x, "sref_m", p("sealed", ty(e)), p("inner", _binding_t(e)), p("setter", _setter_t(e)), p("done", bool_t(e))
+        e,
+        x,
+        "sref_m",
+        p("sealed", ty(e)),
+        p("inner", binding_t(e)),
+        p("setter", setter_t(e)),
+        p("done", bool_t(e)),
     )
     def_obj(e, x, "ro", "read-only type", e.rec(p("under", ty(e))))
-    def_obj(e, x, "rob", "read-only binding", e.rec(p("inner", _binding_t(e)), p("ty", ty(e))))
-    def_obj(e, x, "robsetter", "read-only binding setter", e.rec(p("setter", _setter_t(e)), p("ty", ty(e))))
+    def_obj(
+        e,
+        x,
+        "rob",
+        "read-only binding",
+        e.rec(p("inner", binding_t(e)), p("ty", ty(e))),
+    )
+    def_obj(
+        e,
+        x,
+        "robsetter",
+        "read-only binding setter",
+        e.rec(p("setter", setter_t(e)), p("ty", ty(e))),
+    )
     def_obj(e, x, "sealed", "sealed type", e.rec(p("under", ty(e))))
-    def_obj(e, x, "sb", "sealed binding", e.rec(p("inner", _binding_t(e)), p("sealed", ty(e)), p("done", bool_t(e))))
+    def_obj(
+        e,
+        x,
+        "sb",
+        "sealed binding",
+        e.rec(p("inner", binding_t(e)), p("sealed", ty(e)), p("done", bool_t(e))),
+    )
     def_obj(
         e,
         x,
         "sbsetter",
         "sealed binding setter",
-        e.rec(p("setter", _setter_t(e)), p("sealed", ty(e)), p("done", bool_t(e))),
+        e.rec(p("setter", setter_t(e)), p("sealed", ty(e)), p("done", bool_t(e))),
     )
     def_obj(
         e,
         x,
         "sref",
         "sealed reference type",
-        e.rec(p("sealed", ty(e)), p("inner", _binding_t(e)), p("setter", _setter_t(e)), p("done", bool_t(e))),
+        e.rec(
+            p("sealed", ty(e)),
+            p("inner", binding_t(e)),
+            p("setter", setter_t(e)),
+            p("done", bool_t(e)),
+        ),
     )
     def_obj(e, x, "sseal", "seal", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
-    x.append(e.method_impl(e.v("rob"), "inner", e.tup(), e.option_type_some(_binding_t(e)), e.stage(in_(e, "inner"))))
-    for f, ft in [("inner", _binding_t(e)), ("done", bool_t(e))]:
-        x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+    x.append(
+        e.method_impl(
+            e.v("rob"),
+            "inner",
+            e.tup(),
+            e.option_type_some(binding_t(e)),
+            e.stage(in_(e, "inner")),
+        )
+    )
+    for f, ft in [("inner", binding_t(e)), ("done", bool_t(e))]:
+        x.append(
+            e.method_impl(
+                e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
+            )
+        )
     _ro(e, x)
     _sealed(e, x)
     fn_def(e, x, TARGET, "c_ro", ty(e), ty(e))
-    fn_impl(e, x, "c_ro", body(e, e.ret(e.mb.as_(mk(e, "ro", p("under", e.v("arg"))), ty(e)))))
+    fn_impl(
+        e,
+        x,
+        "c_ro",
+        body(e, e.ret(e.mb.as_(mk(e, "ro", p("under", e.v("arg"))), ty(e)))),
+    )
     fn_def(e, x, TARGET, "c_sealed", ty(e), ty(e))
-    fn_impl(e, x, "c_sealed", body(e, e.ret(e.mb.as_(mk(e, "sealed", p("under", e.v("arg"))), ty(e)))))
+    fn_impl(
+        e,
+        x,
+        "c_sealed",
+        body(e, e.ret(e.mb.as_(mk(e, "sealed", p("under", e.v("arg"))), ty(e)))),
+    )
     # The type factories as const functions (a constant type in, a constant type out); the host functions
     # (`h_type`, `h_sealed`) are for other libraries' host code.
     tm.const_factory(e, x, "ro_b", "readonly.type", e.v("c_ro"), "type")

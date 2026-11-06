@@ -15,15 +15,29 @@ def module(e):
     wasi_setup(e, setup)
 
     def fn_t(params, ret):
-        return e.call(e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", ret)))
+        return e.call(
+            e.fld(e.v("wasm"), "fn"),
+            e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", ret)),
+        )
 
     setup.append(e.let("start_fn_t", fn_t([], e.v("t_void"))))
     setup.append(e.let("bin_fn_t", fn_t(["t_i32", "t_i32"], e.v("t_i32"))))
-    setup.append(e.let("pair_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))))
+    setup.append(
+        e.let(
+            "pair_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        )
+    )
     setup.append(e.let("split_fn_t", fn_t(["t_i32"], e.v("pair_t"))))
-    setup.append(e.let("bin_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("bin_fn_t"))))
-    setup.append(e.let("split_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("split_fn_t"))))
-    setup.append(e.let("exit_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("proc_exit_fn_t"))))
+    setup.append(
+        e.let("bin_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("bin_fn_t")))
+    )
+    setup.append(
+        e.let("split_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("split_fn_t")))
+    )
+    setup.append(
+        e.let("exit_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("proc_exit_fn_t")))
+    )
     # the dependencies: add and mul (binary), split (a pair of the halves)
     for name, body_ in [
         ("add", e.seq(e.ret(e.mb.operator_add(e.v("a"), e.v("b"))))),
@@ -60,7 +74,10 @@ def module(e):
                                     e.mb.as_(
                                         e.tup(
                                             e.mb.operator_div(e.v("n"), e.n(2)),
-                                            e.mb.operator_sub(e.v("n"), e.mb.operator_div(e.v("n"), e.n(2))),
+                                            e.mb.operator_sub(
+                                                e.v("n"),
+                                                e.mb.operator_div(e.v("n"), e.n(2)),
+                                            ),
                                         ),
                                         e.lower(e.v("pair_t")),
                                     )
@@ -74,7 +91,13 @@ def module(e):
     )
     # a cell holding a reference as an i32
     setup.append(
-        e.let("cell", e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s("cell")), p("size", e.n(4)))))
+        e.let(
+            "cell",
+            e.call(
+                e.fld(e.v("wasm"), "alloc_dep"),
+                e.rec(p("name", e.s("cell")), p("size", e.n(4))),
+            ),
+        )
     )
     setup.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
     for name in CONVS:
@@ -93,7 +116,10 @@ def module(e):
                     p("name", e.s("sub")),
                     p("params", e.tup(e.s("a"), e.s("b"))),
                     p("ty", e.v("bin_fn_t")),
-                    p("body", e.stage(e.seq(e.ret(e.mb.operator_sub(e.v("a"), e.v("b")))))),
+                    p(
+                        "body",
+                        e.stage(e.seq(e.ret(e.mb.operator_sub(e.v("a"), e.v("b"))))),
+                    ),
                 ),
             ),
         )
@@ -105,7 +131,8 @@ def module(e):
         e.let(
             "vt",
             e.call(
-                e.fld(e.v("wasm"), "fnref_dep"), e.rec(p("name", e.s("vt")), p("fns", e.tup(e.v("add"), e.v("mul"))))
+                e.fld(e.v("wasm"), "fnref_dep"),
+                e.rec(p("name", e.s("vt")), p("fns", e.tup(e.v("add"), e.v("mul")))),
             ),
         )
     )
@@ -136,23 +163,44 @@ def module(e):
             check(e.eq(e.mb.field(e.v("halves"), e.n(0)), e.n(3))),
             check(e.eq(e.mb.field(e.v("halves"), e.n(1)), e.n(4))),
             e.let(
-                "pick", e.if_else(e.eq(e.call(e.v("r_add"), e.tup(e.n(1), e.n(1))), e.n(2)), e.v("r_mul"), e.v("r_add"))
+                "pick",
+                e.if_else(
+                    e.eq(e.call(e.v("r_add"), e.tup(e.n(1), e.n(1))), e.n(2)),
+                    e.v("r_mul"),
+                    e.v("r_add"),
+                ),
             ),
             check(e.eq(e.call(e.v("pick"), e.tup(e.n(5), e.n(6))), e.n(30))),
             check(e.eq(e.v("r_add"), ref("add"))),
             check(e.not_(e.eq(e.v("r_add"), e.v("r_mul")))),
             e.let("slot", conv("ptr_cast", e.call(lo("cell"), e.tup()), lo("t_pi32"))),
-            e.mb.set(e.mb.field(e.v("slot"), e.n(0)), conv("fnref_to_int", e.v("r_mul"), lo("t_i32"))),
-            e.let("back", conv("int_to_fnref", e.mb.field(e.v("slot"), e.n(0)), lo("bin_ref_t"))),
+            e.mb.set(
+                e.mb.field(e.v("slot"), e.n(0)),
+                conv("fnref_to_int", e.v("r_mul"), lo("t_i32")),
+            ),
+            e.let(
+                "back",
+                conv("int_to_fnref", e.mb.field(e.v("slot"), e.n(0)), lo("bin_ref_t")),
+            ),
             check(e.eq(e.call(e.v("back"), e.tup(e.n(6), e.n(7))), e.n(42))),
             e.let("vtp", e.call(lo("vt"), e.tup())),
-            e.let("second", conv("int_to_fnref", e.mb.field(e.v("vtp"), e.n(1)), lo("bin_ref_t"))),
+            e.let(
+                "second",
+                conv("int_to_fnref", e.mb.field(e.v("vtp"), e.n(1)), lo("bin_ref_t")),
+            ),
             check(e.eq(e.call(e.v("second"), e.tup(e.n(10), e.n(4))), e.n(40))),
-            check(e.eq(e.mb.field(e.v("vtp"), e.n(0)), conv("fnref_to_int", e.v("r_add"), lo("t_i32")))),
+            check(
+                e.eq(
+                    e.mb.field(e.v("vtp"), e.n(0)),
+                    conv("fnref_to_int", e.v("r_add"), lo("t_i32")),
+                )
+            ),
         ),
         e.let("r_exit", ref("proc_exit")),
         e.call(e.v("r_exit"), e.call(e.fld(e.v("fails"), "wrap"), lo("t_u32"))),
     )
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

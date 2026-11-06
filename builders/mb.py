@@ -38,7 +38,10 @@ class Mb:
 
     def bind(self, name, value):
         node_id = self._id()
-        return {"id": node_id, "variant": {"bind": {"name": self.str(name), "value": value}}}
+        return {
+            "id": node_id,
+            "variant": {"bind": {"name": self.str(name), "value": value}},
+        }
 
     def call(self, func, arg):
         return self._node("call", {"func": func, "arg": arg})
@@ -52,7 +55,9 @@ class Mb:
         return self._node("field", {"base": base, "key": key})
 
     def foreach(self, base, element_key, body):
-        return self._node("foreach", {"base": base, "element_key": element_key, "body": body})
+        return self._node(
+            "foreach", {"base": base, "element_key": element_key, "body": body}
+        )
 
     def graft(self, expr):
         return self._node("graft", expr)
@@ -61,7 +66,9 @@ class Mb:
         return self.call(self.builtin("source", "local"), path)
 
     def source_git(self, url, commit):
-        return self.call(self.builtin("source", "remote", "git"), self.tuple([url, commit]))
+        return self.call(
+            self.builtin("source", "remote", "git"), self.tuple([url, commit])
+        )
 
     def import_record(self, entries):
         """`entries`: list of (key expr, value expr)."""
@@ -89,7 +96,9 @@ class Mb:
         return self._node("lower", expr)
 
     def operator_binary(self, op, base, reference):
-        return self._node("operator_binary", {"op": op, "base": base, "reference": reference})
+        return self._node(
+            "operator_binary", {"op": op, "base": base, "reference": reference}
+        )
 
     def operator_unary(self, op, base):
         return self._node("operator_unary", {"op": op, "base": base})
@@ -231,6 +240,9 @@ class Mb:
     def eval_aspect_int(self):
         return self.builtin("eval", "aspect_int")
 
+    def eval_aspect_float_const(self):
+        return self.builtin("eval", "aspect_float_const")
+
     def eval_aspect_bool_const(self):
         return self.builtin("eval", "aspect_bool_const")
 
@@ -337,16 +349,27 @@ class Mb:
         return self.builtin("types", "option")
 
     def opt_some_type(self, type_expr):
-        return self.call(self.field(self.call(self.types_option(), self.eval_type()), self.str("some")), type_expr)
+        return self.call(
+            self.field(
+                self.call(self.types_option(), self.eval_type()), self.str("some")
+            ),
+            type_expr,
+        )
 
     def opt_none_type(self):
         return self.call(
-            self.field(self.call(self.types_option(), self.eval_type()), self.str("none")), self.tuple_of()
+            self.field(
+                self.call(self.types_option(), self.eval_type()), self.str("none")
+            ),
+            self.tuple_of(),
         )
 
     def opt_none_string(self):
         return self.call(
-            self.field(self.call(self.types_option(), self.types_string()), self.str("none")), self.tuple_of()
+            self.field(
+                self.call(self.types_option(), self.types_string()), self.str("none")
+            ),
+            self.tuple_of(),
         )
 
     def types_string(self):
@@ -372,7 +395,10 @@ class Mb:
         """`cases`: list of (condition, body); `else_body`: expr or None."""
         return self._node(
             "if",
-            {"conditions": [{"condition": c, "body": b} for c, b in cases], "fallback": _opt(else_body)},
+            {
+                "conditions": [{"condition": c, "body": b} for c, b in cases],
+                "fallback": _opt(else_body),
+            },
         )
 
     def match_of(self, base, element_key, cases, fallback):
@@ -393,8 +419,19 @@ class Mb:
             catch = None
         else:
             name, exception_type, catch_body = catch_clause
-            catch = {"binding_name": self.str(name), "exception_type": exception_type, "body": catch_body}
-        return self._node("try", {"body": body, "catch_clause": _opt(catch), "finally_block": _opt(finally_block)})
+            catch = {
+                "binding_name": self.str(name),
+                "exception_type": exception_type,
+                "body": catch_body,
+            }
+        return self._node(
+            "try",
+            {
+                "body": body,
+                "catch_clause": _opt(catch),
+                "finally_block": _opt(finally_block),
+            },
+        )
 
 
 def _java_double(value):
@@ -403,11 +440,19 @@ def _java_double(value):
         return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
     sign = "-" if value < 0 else ""
     parsed = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:e([+-]\d+))?", repr(abs(value)))
-    int_part, frac_part, exp_part = (parsed.group(1), parsed.group(2) or "", parsed.group(3))
+    int_part, frac_part, exp_part = (
+        parsed.group(1),
+        parsed.group(2) or "",
+        parsed.group(3),
+    )
     all_digits = int_part + frac_part
     digits = all_digits.lstrip("0")
     # value = 0.<digits> * 10^point
-    point = len(int_part) - (len(all_digits) - len(digits)) + (int(exp_part) if exp_part else 0)
+    point = (
+        len(int_part)
+        - (len(all_digits) - len(digits))
+        + (int(exp_part) if exp_part else 0)
+    )
     digits = digits.rstrip("0")
     if 1e-3 <= abs(value) < 1e7:
         if point <= 0:
@@ -420,7 +465,15 @@ def _java_double(value):
     return f"{sign}{digits[0]}.{frac}E{sci_exp}"
 
 
-_ESCAPES = {'"': '\\"', "\\": "\\\\", "\t": "\\t", "\b": "\\b", "\n": "\\n", "\r": "\\r", "\f": "\\f"}
+_ESCAPES = {
+    '"': '\\"',
+    "\\": "\\\\",
+    "\t": "\\t",
+    "\b": "\\b",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\f": "\\f",
+}
 _ESCAPE_RE = re.compile('["\\\\\x00-\x1f  ]')
 
 

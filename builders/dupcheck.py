@@ -13,7 +13,7 @@ import sys
 
 THRESHOLD = 0.85
 # Functions shorter than this (in tokens) are too small to be duplicates worth a shared helper.
-MIN_TOKENS = 60
+MIN_TOKENS = 40
 ROOT = pathlib.Path(__file__).resolve().parent
 
 
@@ -36,7 +36,11 @@ def _tokens(node):
             walk(child)
 
     body = node.body
-    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(getattr(body[0], "value", None), ast.Constant)
+    ):
         body = body[1:]
     for stmt in body:
         walk(stmt)
@@ -55,7 +59,14 @@ def functions():
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 toks = _tokens(node)
                 if len(toks) >= MIN_TOKENS:
-                    found.append((path.relative_to(ROOT), node.name, toks, (node.lineno, node.end_lineno)))
+                    found.append(
+                        (
+                            path.relative_to(ROOT),
+                            node.name,
+                            toks,
+                            (node.lineno, node.end_lineno),
+                        )
+                    )
     return found
 
 
@@ -95,7 +106,9 @@ def main():
     for a, b, ratio in sorted(found, key=lambda t: -t[2]):
         print(f"duplicate ({ratio:.2f}): {a} ~ {b}")
     if found:
-        print(f"{len(found)} duplicate function pair(s) in the builders", file=sys.stderr)
+        print(
+            f"{len(found)} duplicate function pair(s) in the builders", file=sys.stderr
+        )
         sys.exit(1)
 
 

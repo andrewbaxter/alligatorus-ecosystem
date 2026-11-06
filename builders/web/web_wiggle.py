@@ -22,7 +22,10 @@ def _fn_tup(e, name, *args):
 
 
 def block_fields(e):
-    return e.tup(e.tup(e.s("time"), e.fld(e.v("glsl"), "float")), e.tup(e.s("resolution"), e.fld(e.v("glsl"), "vec2")))
+    return e.tup(
+        e.tup(e.s("time"), e.fld(e.v("glsl"), "float")),
+        e.tup(e.s("resolution"), e.fld(e.v("glsl"), "vec2")),
+    )
 
 
 def shader_setup(e):
@@ -35,7 +38,10 @@ def shader_setup(e):
             "main_t",
             e.call(
                 e.fld(e.v("glsl"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.fld(e.v("glsl"), "void"))),
+                e.rec(
+                    e.p("params", e.list_new(e.mb.eval_type())),
+                    e.p("ret", e.fld(e.v("glsl"), "void")),
+                ),
             ),
         )
     )
@@ -50,7 +56,11 @@ def shaders(e, out):
                 "x",
                 e.mb.operator_sub(
                     e.call(
-                        e.fld(e.mb.operator_shl(e.mb.operator_and(id_, e.n(1)), e.n(2)), "to_float"), _g(e, "float")
+                        e.fld(
+                            e.mb.operator_shl(e.mb.operator_and(id_, e.n(1)), e.n(2)),
+                            "to_float",
+                        ),
+                        _g(e, "float"),
                     ),
                     e.n(1),
                 ),
@@ -59,12 +69,19 @@ def shaders(e, out):
                 "y",
                 e.mb.operator_sub(
                     e.call(
-                        e.fld(e.mb.operator_shl(e.mb.operator_and(id_, e.n(2)), e.n(1)), "to_float"), _g(e, "float")
+                        e.fld(
+                            e.mb.operator_shl(e.mb.operator_and(id_, e.n(2)), e.n(1)),
+                            "to_float",
+                        ),
+                        _g(e, "float"),
                     ),
                     e.n(1),
                 ),
             ),
-            e.mb.set(e.lower(e.v("gl_Position")), e.mb.as_(e.tup(e.v("x"), e.v("y"), e.n(0), e.n(1)), _g(e, "vec4"))),
+            e.mb.set(
+                e.lower(e.v("gl_Position")),
+                e.mb.as_(e.tup(e.v("x"), e.v("y"), e.n(0), e.n(1)), _g(e, "vec4")),
+            ),
         )
     )
     u = e.lower(e.v("u"))
@@ -73,15 +90,27 @@ def shaders(e, out):
     qy = e.fld(e.v("q"), "y")
     half = e.n(0.5)
     s_top = e.mb.operator_mul(e.mb.operator_add(qx, e.n(1)), half)
-    s_right = e.mb.operator_add(e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qy), e.n(1)), half), e.n(1))
-    s_bottom = e.mb.operator_add(e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qx), e.n(1)), half), e.n(2))
-    s_left = e.mb.operator_add(e.mb.operator_mul(e.mb.operator_add(qy, e.n(1)), half), e.n(3))
+    s_right = e.mb.operator_add(
+        e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qy), e.n(1)), half),
+        e.n(1),
+    )
+    s_bottom = e.mb.operator_add(
+        e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qx), e.n(1)), half),
+        e.n(2),
+    )
+    s_left = e.mb.operator_add(
+        e.mb.operator_mul(e.mb.operator_add(qy, e.n(1)), half), e.n(3)
+    )
     fragment_body = e.stage(
         e.seq(
             e.let(
                 "p",
                 e.mb.operator_sub(
-                    e.mb.operator_mul(e.mb.operator_div(e.fld(frag, "xy"), e.fld(u, "resolution")), e.n(2)), e.n(1)
+                    e.mb.operator_mul(
+                        e.mb.operator_div(e.fld(frag, "xy"), e.fld(u, "resolution")),
+                        e.n(2),
+                    ),
+                    e.n(1),
                 ),
             ),
             e.let("a", _fn(e, "abs", e.v("p"))),
@@ -91,8 +120,12 @@ def shaders(e, out):
                 "s",
                 e.if_else(
                     e.mb.operator_ge(e.fld(e.v("a"), "y"), e.fld(e.v("a"), "x")),
-                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "y"), e.n(0)), s_top, s_bottom),
-                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "x"), e.n(0)), s_right, s_left),
+                    e.if_else(
+                        e.mb.operator_gt(e.fld(e.v("p"), "y"), e.n(0)), s_top, s_bottom
+                    ),
+                    e.if_else(
+                        e.mb.operator_gt(e.fld(e.v("p"), "x"), e.n(0)), s_right, s_left
+                    ),
                 ),
             ),
             e.let(
@@ -109,15 +142,31 @@ def shaders(e, out):
                     e.n(0.05),
                 ),
             ),
-            e.let("dist", e.mb.operator_sub(e.v("d"), e.mb.operator_add(e.v("wave"), e.n(0.6)))),
+            e.let(
+                "dist",
+                e.mb.operator_sub(e.v("d"), e.mb.operator_add(e.v("wave"), e.n(0.6))),
+            ),
             e.let("aa", _fn(e, "fwidth", e.v("dist"))),
-            e.let("cov", _fn_tup(e, "smoothstep", e.mb.operator_neg(e.v("aa")), e.v("aa"), e.v("dist"))),
+            e.let(
+                "cov",
+                _fn_tup(
+                    e,
+                    "smoothstep",
+                    e.mb.operator_neg(e.v("aa")),
+                    e.v("aa"),
+                    e.v("dist"),
+                ),
+            ),
             e.mb.set(
                 e.lower(e.v("color")),
                 e.mb.as_(
                     e.tup(
                         _fn_tup(
-                            e, "mix", e.mb.as_(e.n(0), _g(e, "vec3")), e.mb.as_(e.n(0.5), _g(e, "vec3")), e.v("cov")
+                            e,
+                            "mix",
+                            e.mb.as_(e.n(0), _g(e, "vec3")),
+                            e.mb.as_(e.n(0.5), _g(e, "vec3")),
+                            e.v("cov"),
                         ),
                         e.n(1),
                     ),
@@ -127,13 +176,19 @@ def shaders(e, out):
         )
     )
     for gv in ["gl_VertexID", "gl_Position", "gl_FragCoord"]:
-        out.append(e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(e.p("name", e.s(gv))))))
+        out.append(
+            e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(e.p("name", e.s(gv)))))
+        )
     out.append(
         e.let(
             "color",
             e.call(
                 e.fld(e.v("glsl"), "out_fn"),
-                e.rec(e.p("mod", e.v("fs")), e.p("name", e.s("color")), e.p("ty", e.fld(e.v("glsl"), "vec4"))),
+                e.rec(
+                    e.p("mod", e.v("fs")),
+                    e.p("name", e.s("color")),
+                    e.p("ty", e.fld(e.v("glsl"), "vec4")),
+                ),
             ),
         )
     )
@@ -167,6 +222,14 @@ def _call(e, hook, *args):
     return e.call(e.lower(e.v(hook)), args[0] if len(args) == 1 else e.tup(*args))
 
 
+def _some(e, opt, value):
+    return e.call(e.lower(e.fld(e.v(opt), "some")), value)
+
+
+def _none(e, opt):
+    return e.call(e.lower(e.fld(e.v(opt), "none")), e.tup())
+
+
 def _str(e, name, text):
     return [e.lower(e.v(name)), e.n(len(text.encode()))]
 
@@ -182,7 +245,9 @@ CANVAS_STYLE = "width:" + str(int(SIZE_CM)) + "cm;height:" + str(int(SIZE_CM)) +
 def _byte_count(e, text):
     return e.seq(
         e.let("__n", e.rec(e.p("v", e.int_of(0)))),
-        e.foreach(e.call(e.mb.eval_str_utf8(), text), "_", e.incr(e.fld(e.v("__n"), "v"))),
+        e.foreach(
+            e.call(e.mb.eval_str_utf8(), text), "_", e.incr(e.fld(e.v("__n"), "v"))
+        ),
         e.ret(e.fld(e.v("__n"), "v")),
     )
 
@@ -193,16 +258,27 @@ def module(e):
     setup.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
     setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     bind_types(e, setup)
-    setup.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8"))))
+    setup.append(
+        e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8")))
+    )
     setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     setup.append(
         e.let(
             "frame_cb_t",
             e.fld(
-                e.call(e.fld(e.v("closure"), "callable"), e.rec(e.p("arg", e.v("t_f64")), e.p("ret", e.v("t_void")))),
+                e.call(
+                    e.fld(e.v("closure"), "callable"),
+                    e.rec(e.p("arg", e.v("t_f64")), e.p("ret", e.v("t_void"))),
+                ),
                 "type",
             ),
         )
@@ -212,13 +288,28 @@ def module(e):
     top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     top.append(e.let("web", e.import_local("web", "web-wasm.atz")))
     top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
+    top.append(e.let("option", e.import_local("option", "option-wasm.atz")))
+    # the options of the hooks' optional arguments: a text, any handle, the program and buffer handles
+    top.append(
+        e.let(
+            "opt_bytes",
+            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
+        )
+    )
+    top.append(e.let("any_h", e.call(e.fld(e.v("webidl"), "handle_any"), e.tup())))
+    for name, iface in [("prog_h", "WebGLProgram"), ("buf_h", "WebGLBuffer")]:
+        top.append(e.let(name, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
     top.extend(shader_setup(e))
     top.append(
         e.let(
             "u",
             e.call(
                 e.fld(e.v("uniforms"), "glsl_fn"),
-                e.rec(e.p("mod", e.v("fs")), e.p("name", e.s(BLOCK)), e.p("fields", block_fields(e))),
+                e.rec(
+                    e.p("mod", e.v("fs")),
+                    e.p("name", e.s(BLOCK)),
+                    e.p("fields", block_fields(e)),
+                ),
             ),
         )
     )
@@ -227,7 +318,11 @@ def module(e):
             "ub",
             e.call(
                 e.fld(e.v("uniforms"), "wasm_fn"),
-                e.rec(e.p("mod", e.v("m")), e.p("name", e.s(BLOCK)), e.p("fields", block_fields(e))),
+                e.rec(
+                    e.p("mod", e.v("m")),
+                    e.p("name", e.s(BLOCK)),
+                    e.p("fields", block_fields(e)),
+                ),
             ),
         )
     )
@@ -325,60 +420,152 @@ def module(e):
             must(
                 _call(e, "h_body", e.v("doc")),
                 "body",
-                _call(e, "h_set_attr", e.v("body"), style[0], style[1], body_style[0], body_style[1]),
-                e.let("canvas", _call(e, "h_create", e.v("doc"), canvas[0], canvas[1], e.n(0), e.n(0), e.n(0))),
-                _call(e, "h_set_attr", e.v("canvas"), style[0], style[1], canvas_style[0], canvas_style[1]),
+                _call(
+                    e,
+                    "h_set_attr",
+                    e.v("body"),
+                    style[0],
+                    style[1],
+                    body_style[0],
+                    body_style[1],
+                ),
+                e.let(
+                    "canvas",
+                    _call(
+                        e,
+                        "h_create",
+                        e.v("doc"),
+                        canvas[0],
+                        canvas[1],
+                        _none(e, "opt_bytes"),
+                    ),
+                ),
+                _call(
+                    e,
+                    "h_set_attr",
+                    e.v("canvas"),
+                    style[0],
+                    style[1],
+                    canvas_style[0],
+                    canvas_style[1],
+                ),
                 _call(e, "h_append", e.v("body"), e.v("canvas")),
                 e.let("dpr", _call(e, "h_dpr", e.v("win"))),
                 e.let("cw", _call(e, "h_client_width", e.v("canvas"))),
                 e.let(
                     "px",
                     e.call(
-                        e.fld(e.mb.operator_mul(e.mb.as_(e.v("cw"), e.lower(e.v("t_f64"))), e.v("dpr")), "trunc"),
+                        e.fld(
+                            e.mb.operator_mul(
+                                e.mb.as_(e.v("cw"), e.lower(e.v("t_f64"))), e.v("dpr")
+                            ),
+                            "trunc",
+                        ),
                         e.lower(e.v("t_i32")),
                     ),
                 ),
-                _call(e, "h_width", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
-                _call(e, "h_height", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
+                _call(
+                    e, "h_width", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))
+                ),
+                _call(
+                    e, "h_height", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))
+                ),
                 must(
-                    _call(e, "h_get_context", e.v("canvas"), webgl2[0], webgl2[1], e.n(0), e.n(0)),
+                    _call(
+                        e,
+                        "h_get_context",
+                        e.v("canvas"),
+                        webgl2[0],
+                        webgl2[1],
+                        _none(e, "any_h"),
+                    ),
                     "gl",
                     must(
-                        _call(e, "h_create_shader", e.v("gl"), e.lower(e.v("c_vertex"))),
+                        _call(
+                            e, "h_create_shader", e.v("gl"), e.lower(e.v("c_vertex"))
+                        ),
                         "vsh",
-                        _call(e, "h_shader_source", e.v("gl"), e.v("vsh"), e.lower(e.v("vsrc")), e.lower(e.v("vlen"))),
+                        _call(
+                            e,
+                            "h_shader_source",
+                            e.v("gl"),
+                            e.v("vsh"),
+                            e.lower(e.v("vsrc")),
+                            e.lower(e.v("vlen")),
+                        ),
                         _call(e, "h_compile_shader", e.v("gl"), e.v("vsh")),
                         must(
-                            _call(e, "h_create_shader", e.v("gl"), e.lower(e.v("c_fragment"))),
+                            _call(
+                                e,
+                                "h_create_shader",
+                                e.v("gl"),
+                                e.lower(e.v("c_fragment")),
+                            ),
                             "fsh",
                             _call(
-                                e, "h_shader_source", e.v("gl"), e.v("fsh"), e.lower(e.v("fsrc")), e.lower(e.v("flen"))
+                                e,
+                                "h_shader_source",
+                                e.v("gl"),
+                                e.v("fsh"),
+                                e.lower(e.v("fsrc")),
+                                e.lower(e.v("flen")),
                             ),
                             _call(e, "h_compile_shader", e.v("gl"), e.v("fsh")),
                             e.let("prog", _call(e, "h_create_program", e.v("gl"))),
                             _call(e, "h_attach", e.v("gl"), e.v("prog"), e.v("vsh")),
                             _call(e, "h_attach", e.v("gl"), e.v("prog"), e.v("fsh")),
                             _call(e, "h_link", e.v("gl"), e.v("prog")),
-                            _call(e, "h_use_program", e.v("gl"), e.n(1), e.v("prog")),
+                            _call(
+                                e,
+                                "h_use_program",
+                                e.v("gl"),
+                                _some(e, "prog_h", e.v("prog")),
+                            ),
                             e.let("buf", _call(e, "h_create_buffer", e.v("gl"))),
-                            _call(e, "h_bind_buffer", e.v("gl"), e.lower(e.v("c_uniform_buffer")), e.n(1), e.v("buf")),
+                            _call(
+                                e,
+                                "h_bind_buffer",
+                                e.v("gl"),
+                                e.lower(e.v("c_uniform_buffer")),
+                                _some(e, "buf_h", e.v("buf")),
+                            ),
                             _call(
                                 e,
                                 "h_bind_buffer_base",
                                 e.v("gl"),
                                 e.lower(e.v("c_uniform_buffer")),
                                 e.n(0),
-                                e.n(1),
-                                e.v("buf"),
+                                _some(e, "buf_h", e.v("buf")),
                             ),
-                            e.let("idx", _call(e, "h_block_index", e.v("gl"), e.v("prog"), block[0], block[1])),
-                            _call(e, "h_block_binding", e.v("gl"), e.v("prog"), e.v("idx"), e.n(0)),
+                            e.let(
+                                "idx",
+                                _call(
+                                    e,
+                                    "h_block_index",
+                                    e.v("gl"),
+                                    e.v("prog"),
+                                    block[0],
+                                    block[1],
+                                ),
+                            ),
+                            _call(
+                                e,
+                                "h_block_binding",
+                                e.v("gl"),
+                                e.v("prog"),
+                                e.v("idx"),
+                                e.n(0),
+                            ),
                             _call(e, "h_viewport", e.v("gl"), e.n(0), e.n(0), px, px),
                             e.mb.set(
                                 e.fld(e.lower(e.v("ub")), "resolution"),
                                 e.tup(
-                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
-                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
+                                    e.call(
+                                        e.fld(px, "to_float"), e.lower(e.v("t_f32"))
+                                    ),
+                                    e.call(
+                                        e.fld(px, "to_float"), e.lower(e.v("t_f32"))
+                                    ),
                                 ),
                             ),
                             e.let(
@@ -392,13 +579,21 @@ def module(e):
                             _call(e, "h_raf", e.v("win"), e.v("cb")),
                             # The callback handle outlives `_start`: it leaves ownership into its cell (the window
                             # and the context below, each where it is bound).
-                            e.mb.set(_cell(e, "cells", 2), e.call(e.fld(e.v("cb"), "forget"), e.tup())),
+                            e.mb.set(
+                                _cell(e, "cells", 2),
+                                e.call(e.fld(e.v("cb"), "forget"), e.tup()),
+                            ),
                         ),
                     ),
-                    e.mb.set(_cell(e, "cells", 1), e.call(e.fld(e.v("gl"), "forget"), e.tup())),
+                    e.mb.set(
+                        _cell(e, "cells", 1),
+                        e.call(e.fld(e.v("gl"), "forget"), e.tup()),
+                    ),
                 ),
             ),
-            e.mb.set(_cell(e, "cells", 0), e.call(e.fld(e.v("win"), "forget"), e.tup())),
+            e.mb.set(
+                _cell(e, "cells", 0), e.call(e.fld(e.v("win"), "forget"), e.tup())
+            ),
         )
     )
     frame_body = e.stage(
@@ -406,7 +601,10 @@ def module(e):
             e.let("t", e.v("arg")),
             e.mb.set(
                 e.fld(e.lower(e.v("ub")), "time"),
-                e.call(e.fld(e.mb.operator_mul(e.v("t"), e.n(0.001)), "to_float"), e.lower(e.v("t_f32"))),
+                e.call(
+                    e.fld(e.mb.operator_mul(e.v("t"), e.n(0.001)), "to_float"),
+                    e.lower(e.v("t_f32")),
+                ),
             ),
             e.let("gl", _cell(e, "cells", 1)),
             _call(
@@ -414,18 +612,41 @@ def module(e):
                 "h_buffer_data",
                 e.v("gl"),
                 e.lower(e.v("c_uniform_buffer")),
-                e.n(1),
-                tm.conv(e, e.lower(e.v("ptr_cast")), e.fld(e.lower(e.v("ub")), "ptr"), e.lower(e.v("t_pu8"))),
-                e.fld(e.lower(e.v("ub")), "size"),
+                _some(
+                    e,
+                    "opt_bytes",
+                    e.tup(
+                        tm.conv(
+                            e,
+                            e.lower(e.v("ptr_cast")),
+                            e.fld(e.lower(e.v("ub")), "ptr"),
+                            e.lower(e.v("t_pu8")),
+                        ),
+                        e.fld(e.lower(e.v("ub")), "size"),
+                    ),
+                ),
                 e.lower(e.v("c_dynamic_draw")),
             ),
-            _call(e, "h_draw_arrays", e.v("gl"), e.lower(e.v("c_triangles")), e.n(0), e.n(3)),
+            _call(
+                e,
+                "h_draw_arrays",
+                e.v("gl"),
+                e.lower(e.v("c_triangles")),
+                e.n(0),
+                e.n(3),
+            ),
             _call(e, "h_raf", _cell(e, "cells", 0), _cell(e, "cells", 2)),
         )
     )
     for bind, kind, iface, member in hooks:
         top.append(
-            e.let(bind, e.call(e.fld(e.v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
+            e.let(
+                bind,
+                e.call(
+                    e.fld(e.v("webidl"), kind),
+                    e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
+                ),
+            )
         )
     # the frame: a closure without captures (the window and callback handles are in the cells)
     top.append(
@@ -434,7 +655,11 @@ def module(e):
             e.fld(
                 e.call(
                     e.fld(e.v("closure"), "new"),
-                    e.rec(e.p("callable", e.v("frame_cb_t")), e.p("capture", e.rec()), e.p("body", frame_body)),
+                    e.rec(
+                        e.p("callable", e.v("frame_cb_t")),
+                        e.p("capture", e.rec()),
+                        e.p("body", frame_body),
+                    ),
                 ),
                 "make",
             ),

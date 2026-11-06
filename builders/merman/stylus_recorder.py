@@ -31,7 +31,9 @@ def module(e):
 
     def cvs():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_mut")))
+        return e.mb.as_(
+            e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_mut"))
+        )
 
     def CV(fn, *args):
         return k.lib("canvas", fn, cvs(), *args)
@@ -74,11 +76,16 @@ def module(e):
                 v("main"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_opts(
+                    e, k, e.lower(app._type("canvas.cv_opts_t"))
+                ),
             ),
         ),
         e.let("side", app.ui("el", v("main"), app.s("s_div"), app.s("s_side"))),
-        e.let("b_clear", app.ui("button", v("side"), app.s("t_clear"), app.handler("on_clear"))),
+        e.let(
+            "b_clear",
+            app.ui("button", v("side"), app.s("t_clear"), app.handler("on_clear")),
+        ),
         e.let("rec", k.lib("rec", "rec_new", v("st"), app.s("k_strokes"))),
     )
     fields = {name: k.m(v(name), "move", e.tup()) for name in ["cv", "rec", "b_clear"]}

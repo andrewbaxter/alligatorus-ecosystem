@@ -43,6 +43,7 @@ from .component import constant, record, trap, use
 from . import component, editor_mem, editor_types, editor_ui
 from ..wasm import math_wasm
 from ..wasm.kit import Kit, library
+from .. import target_mb as tm
 
 FILE = "editor-canvas.atz"
 SHADERS_FILE = "editor-canvas-shaders.atz"
@@ -56,7 +57,12 @@ def default_opts(e, k, opts_t):
     """The canvas's default options as a literal of `opts_t` (the `cv_opts_t` type, lowered), in a staged body."""
     return e.mb.as_(
         e.rec(
-            e.p("background", e.mb.as_(e.tup(e.n(GREY), e.n(GREY), e.n(GREY), e.n(1)), k.lo("rgba_t"))),
+            e.p(
+                "background",
+                e.mb.as_(
+                    e.tup(e.n(GREY), e.n(GREY), e.n(GREY), e.n(1)), k.lo("rgba_t")
+                ),
+            ),
             e.p("units", e.n(MM_PER_PX)),
             e.p("blend", e.call(k.lo("cblend_difference"), e.tup())),
         ),
@@ -213,7 +219,6 @@ TEXTS = {
     "t_webgl2": "webgl2",
     "t_round": "round",
     "t_white": "#fff",
-    "t_hexdigits": "0123456789abcdef",
     "t_source_over": "source-over",
     "t_difference": "difference",
     "t_style": "style",
@@ -329,6 +334,7 @@ def module(e):
     k.bind(x)
     x.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_u8"))))
     x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
+    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
     x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))
     for n in UI_TYPES:
         x.append(e.let(n, e.fld(e.v("ui"), n)))
@@ -339,8 +345,15 @@ def module(e):
         x,
         "types",
         ["pkind_t", "pkind_down", "pkind_move", "pkind_up", "pkind_cancel", "pointer_t"]
-        + ["rgb_t", "rgba_t", "cblend_t", "cblend_normal", "cblend_difference", "f64s_ref"]
-        + ["bytes_t", "bytes_mut", "bytes_new"],
+        + [
+            "rgb_t",
+            "rgba_t",
+            "cblend_t",
+            "cblend_normal",
+            "cblend_difference",
+            "f64s_ref",
+        ]
+        + ["bytes_t", "bytes_mut", "bytes_new", "opt_f64_some", "opt_f64_none"],
     )
     # the canvas's options: its background, the world units per CSS pixel at scale 1 and the blend of the grid and
     # vector layers over the picture
@@ -349,7 +362,11 @@ def module(e):
             "cv_opts_t",
             e.call(
                 e.fld(e.v("wasm"), "record"),
-                e.rec(p("background", e.v("rgba_t")), p("units", e.v("t_f64")), p("blend", e.v("cblend_t"))),
+                e.rec(
+                    p("background", e.v("rgba_t")),
+                    p("units", e.v("t_f64")),
+                    p("blend", e.v("cblend_t")),
+                ),
             ),
         )
     )
@@ -358,7 +375,11 @@ def module(e):
     for name, elem in VEC_TYPES:
         x.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
-            x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
+            x.append(
+                e.let(
+                    name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)
+                )
+            )
     # the child interface
     x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
     x.append(
@@ -371,7 +392,14 @@ def module(e):
                         "methods",
                         e.rec(
                             *[
-                                p(m, e.rec(p("arg", e.v("pointer_t")), p("ret", e.v("t_void")), p("self", e.s("mut"))))
+                                p(
+                                    m,
+                                    e.rec(
+                                        p("arg", e.v("pointer_t")),
+                                        p("ret", e.v("t_void")),
+                                        p("self", e.s("mut")),
+                                    ),
+                                )
                                 for m in CHILD_METHODS
                             ]
                         ),
@@ -381,7 +409,9 @@ def module(e):
         )
     )
     for f in ["t", "own", "raw", "ref", "mut"]:
-        x.append(e.let("cv_child_" + f, e.fld(e.v("cv_child_r"), f if f != "t" else "type")))
+        x.append(
+            e.let("cv_child_" + f, e.fld(e.v("cv_child_r"), f if f != "t" else "type"))
+        )
     for pre, iface in HANDLES:
         x.append(
             e.let(
@@ -393,8 +423,11 @@ def module(e):
                 ),
             )
         )
-        for f in ["raw", "t", "own", "ref", "mut"]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
+        for f in editor_ui.HANDLE_FIELDS:
+            x.append(
+                e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f))
+            )
+    editor_ui.hook_options(e, x)
     # the resize callback's argument: the observer's entries and the observer (owned handles, released unused)
     x.append(e.let("ro_args_t", k.tuple_t(["any_t", "ro_t"])))
     for c in CONSTS:
@@ -402,7 +435,10 @@ def module(e):
             e.let(
                 "k_" + c,
                 e.call(
-                    e.fld(e.v("webidl"), "const"), e.rec(p("iface", e.s("WebGL2RenderingContext")), p("member", e.s(c)))
+                    e.fld(e.v("webidl"), "const"),
+                    e.rec(
+                        p("iface", e.s("WebGL2RenderingContext")), p("member", e.s(c))
+                    ),
                 ),
             )
         )
@@ -412,7 +448,10 @@ def module(e):
     x.append(
         e.let(
             "ro_cb_r",
-            e.call(e.fld(e.v("closure"), "callable"), e.rec(p("arg", e.v("ro_args_t")), p("ret", e.v("t_void")))),
+            e.call(
+                e.fld(e.v("closure"), "callable"),
+                e.rec(p("arg", e.v("ro_args_t")), p("ret", e.v("t_void"))),
+            ),
         )
     )
     for f in ["t", "own", "raw", "ref", "mut"]:
@@ -425,7 +464,10 @@ def module(e):
         e.let(
             "h_ro_disconnect",
             e.call(
-                e.fld(e.v("webidl"), "op"), e.rec(p("iface", e.s("ResizeObserver")), p("member", e.s("disconnect")))
+                e.fld(e.v("webidl"), "op"),
+                e.rec(
+                    p("iface", e.s("ResizeObserver")), p("member", e.s("disconnect"))
+                ),
             ),
         )
     )
@@ -434,7 +476,11 @@ def module(e):
             "rorec_s",
             e.call(
                 e.fld(e.v("wasm"), "record"),
-                e.rec(p("ro", e.v("ro_t")), p("fn", e.v("ro_fn_t")), p("cb", e.v("ro_cb_t"))),
+                e.rec(
+                    p("ro", e.v("ro_t")),
+                    p("fn", e.v("ro_fn_t")),
+                    p("cb", e.v("ro_cb_t")),
+                ),
             ),
         )
     )
@@ -453,23 +499,41 @@ def module(e):
     x.append(
         e.let(
             "resize_r",
-            e.call(e.fld(e.v("record"), "owning"), e.rec(p("struct", e.v("rorec_s")), p("drop", e.v("ro_stop")))),
+            e.call(
+                e.fld(e.v("record"), "owning"),
+                e.rec(p("struct", e.v("rorec_s")), p("drop", e.v("ro_stop"))),
+            ),
         )
     )
     x.append(e.let("resize_t", e.fld(e.v("resize_r"), "type")))
     x.append(e.let("rorec_new", e.fld(e.v("resize_r"), "new")))
 
     # The record, the hooks and the dependencies.
-    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
     # an extent: a world rectangle, or none
-    x.append(e.let("rect_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
+    x.append(
+        e.let(
+            "rect_t",
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(*[p(f, e.v("t_f64")) for f in editor_types.RECT_FIELDS]),
+            ),
+        )
+    )
     x.append(e.let("rect_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("rect_t"))))
     for f in ["t", "some", "none"]:
-        x.append(e.let("rect_opt_" + f, e.fld(e.v("rect_opt_r"), "type" if f == "t" else f)))
+        x.append(
+            e.let("rect_opt_" + f, e.fld(e.v("rect_opt_r"), "type" if f == "t" else f))
+        )
     x.append(e.let("math", e.import_local("math", math_wasm.FILE)))
     for bind, kind, iface, member in HOOKS:
         x.append(
-            e.let(bind, e.call(e.fld(e.v("webidl"), kind), e.rec(p("iface", e.s(iface)), p("member", e.s(member)))))
+            e.let(
+                bind,
+                e.call(
+                    e.fld(e.v("webidl"), kind),
+                    e.rec(p("iface", e.s(iface)), p("member", e.s(member))),
+                ),
+            )
         )
     for name, text in TEXTS.items():
         k.text(x, name, text)
@@ -479,7 +543,8 @@ def module(e):
             e.let(
                 "c_" + name,
                 e.call(
-                    e.fld(e.v("wasm"), "cstr_dep"), e.rec(p("name", e.s(name)), p("text", e.fld(e.v("shaders"), name)))
+                    e.fld(e.v("wasm"), "cstr_dep"),
+                    e.rec(p("name", e.s(name)), p("text", e.fld(e.v("shaders"), name))),
                 ),
             )
         )
@@ -545,7 +610,7 @@ def module(e):
         ["canvas_ref", "t_pu8", "t_u32"],
         "any_t",
         e.match_of(
-            k.call("h_context", v("canvas"), v("kind"), v("len"), e.n(0), e.n(0)),
+            k.call("h_context", v("canvas"), v("kind"), v("len"), k.none("any")),
             "c",
             None,
             p("some", k.ret(k.m(v("c"), "move", e.tup()))),
@@ -625,7 +690,10 @@ def module(e):
         )
 
     def white(ctx):
-        return [k.call("x_stroke_style", cx(ctx), *t("t_white")), k.call("x_fill_style", cx(ctx), *t("t_white"))]
+        return [
+            k.call("x_stroke_style", cx(ctx), *t("t_white")),
+            k.call("x_fill_style", cx(ctx), *t("t_white")),
+        ]
 
     # The grid: lines every 1, 2 or 5 times a power of ten millimetres, at least 24 CSS pixels apart; the origin's
     # axes stronger.
@@ -735,7 +803,14 @@ def module(e):
             *[
                 e.seq(
                     k.call("x_reset", cx(ctx)),
-                    k.call("x_clear", cx(ctx), k.f64(0), k.f64(0), f64(c("pw")), f64(c("ph"))),
+                    k.call(
+                        "x_clear",
+                        cx(ctx),
+                        k.f64(0),
+                        k.f64(0),
+                        f64(c("pw")),
+                        f64(c("ph")),
+                    ),
                 )
                 for ctx in ["x_grid", "x_over"]
             ],
@@ -747,15 +822,16 @@ def module(e):
         ),
     )
 
-    def hexdigit(n):
-        return e.mb.as_(k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8"))
-
     def hex_push(buf, channel):
         """Pushes the channel (0..1) as two hex digits."""
-        return e.seq(
-            e.let("__b", k.trunc(k.add(k.mul(M("m_clamp", channel, k.f64(0), k.f64(1)), e.n(255)), e.n(0.5)))),
-            k.m(buf, "push", hexdigit(k.ushr(v("__b"), e.n(4)))),
-            k.m(buf, "push", hexdigit(k.band(v("__b"), e.n(15)))),
+        return U(
+            "hex_byte",
+            buf,
+            k.trunc(
+                k.add(
+                    k.mul(M("m_clamp", channel, k.f64(0), k.f64(1)), e.n(255)), e.n(0.5)
+                )
+            ),
         )
 
     # A colour as CSS text (`#rrggbb` for three channels, `#rrggbbaa` for four) in a byte buffer.
@@ -783,7 +859,9 @@ def module(e):
         "t_void",
         e.seq(
             e.let("buf", k.call("bytes_new", e.tup())),
-            k.dcall("cv_css", v("buf"), *[e.mb.field(v("color"), e.n(i)) for i in range(4)]),
+            k.dcall(
+                "cv_css", v("buf"), *[e.mb.field(v("color"), e.n(i)) for i in range(4)]
+            ),
             k.call(
                 "x_stroke_style",
                 cx("x_over"),
@@ -803,7 +881,10 @@ def module(e):
                 "_",
                 None,
                 p("normal", k.call("x_composite", cx("x_over"), *t("t_source_over"))),
-                p("difference", k.call("x_composite", cx("x_over"), *t("t_difference"))),
+                p(
+                    "difference",
+                    k.call("x_composite", cx("x_over"), *t("t_difference")),
+                ),
             ),
         ),
     )
@@ -815,9 +896,18 @@ def module(e):
         "t_void",
         e.seq(
             k.call("x_begin", cx("x_over")),
-            k.call("x_rect", cx("x_over"), v("x0"), v("y0"), k.sub(v("x1"), v("x0")), k.sub(v("y1"), v("y0"))),
+            k.call(
+                "x_rect",
+                cx("x_over"),
+                v("x0"),
+                v("y0"),
+                k.sub(v("x1"), v("x0")),
+                k.sub(v("y1"), v("y0")),
+            ),
             k.ifelse(
-                v("fill"), k.call("x_fill", cx("x_over"), e.n(0), e.n(0), e.n(0)), k.call("x_stroke", cx("x_over"))
+                v("fill"),
+                k.call("x_fill", cx("x_over"), k.none("opt_bytes")),
+                k.call("x_stroke", cx("x_over")),
             ),
         ),
     )
@@ -832,7 +922,12 @@ def module(e):
             e.let("n", k.div(e.mb.as_(e.fld(v("pts"), "len"), k.lo("t_i32")), e.n(2))),
             k.if_(k.lt(v("n"), e.n(2)), k.ret()),
             k.call("x_begin", cx("x_over")),
-            k.call("x_move", cx("x_over"), k.m(v("pts"), "at", e.n(0)), k.m(v("pts"), "at", e.n(1))),
+            k.call(
+                "x_move",
+                cx("x_over"),
+                k.m(v("pts"), "at", e.n(0)),
+                k.m(v("pts"), "at", e.n(1)),
+            ),
             k.for_(
                 "i",
                 1,
@@ -847,7 +942,9 @@ def module(e):
             ),
             k.call("x_close", cx("x_over")),
             k.ifelse(
-                v("fill"), k.call("x_fill", cx("x_over"), e.n(0), e.n(0), e.n(0)), k.call("x_stroke", cx("x_over"))
+                v("fill"),
+                k.call("x_fill", cx("x_over"), k.none("opt_bytes")),
+                k.call("x_stroke", cx("x_over")),
             ),
         ),
     )
@@ -859,12 +956,38 @@ def module(e):
         ["cv_mut", "t_f64", "t_f64", "str_t"],
         "t_void",
         e.seq(
-            e.let("px", k.add(k.mul(k.sub(v("x"), c("cx")), c("scale")), k.mul(c("w"), e.n(0.5)))),
-            e.let("py", k.add(k.mul(k.sub(v("y"), c("cy")), c("scale")), k.mul(c("h"), e.n(0.5)))),
+            e.let(
+                "px",
+                k.add(
+                    k.mul(k.sub(v("x"), c("cx")), c("scale")), k.mul(c("w"), e.n(0.5))
+                ),
+            ),
+            e.let(
+                "py",
+                k.add(
+                    k.mul(k.sub(v("y"), c("cy")), c("scale")), k.mul(c("h"), e.n(0.5))
+                ),
+            ),
             k.call("x_reset", cx("x_over")),
-            k.call("x_set_transform", cx("x_over"), c("dpr"), k.f64(0), k.f64(0), c("dpr"), k.f64(0), k.f64(0)),
+            k.call(
+                "x_set_transform",
+                cx("x_over"),
+                c("dpr"),
+                k.f64(0),
+                k.f64(0),
+                c("dpr"),
+                k.f64(0),
+                k.f64(0),
+            ),
             k.call("x_font", cx("x_over"), *t("t_font")),
-            k.call("x_fill_text", cx("x_over"), *k.sargs(v("text")), v("px"), v("py"), e.n(0), e.n(0)),
+            k.call(
+                "x_fill_text",
+                cx("x_over"),
+                *k.sargs(v("text")),
+                v("px"),
+                v("py"),
+                k.none("opt_f64"),
+            ),
             set_world("x_over"),
         ),
     )
@@ -889,9 +1012,20 @@ def module(e):
         "t_void",
         e.seq(
             k.call("x_begin", cx("x_over")),
-            k.call("x_arc", cx("x_over"), v("x"), v("y"), v("r"), k.f64(0), k.f64(6.283185307179586), e.n(0), e.n(0)),
+            k.call(
+                "x_arc",
+                cx("x_over"),
+                v("x"),
+                v("y"),
+                v("r"),
+                k.f64(0),
+                k.f64(6.283185307179586),
+                k.none("opt_bool"),
+            ),
             k.ifelse(
-                v("fill"), k.call("x_fill", cx("x_over"), e.n(0), e.n(0), e.n(0)), k.call("x_stroke", cx("x_over"))
+                v("fill"),
+                k.call("x_fill", cx("x_over"), k.none("opt_bytes")),
+                k.call("x_stroke", cx("x_over")),
             ),
         ),
     )
@@ -902,7 +1036,10 @@ def module(e):
         ["cv", "x", "y"],
         ["cv_mut", "t_f64", "t_f64"],
         "t_void",
-        e.seq(k.call("x_begin", cx("x_over")), k.call("x_move", cx("x_over"), v("x"), v("y"))),
+        e.seq(
+            k.call("x_begin", cx("x_over")),
+            k.call("x_move", cx("x_over"), v("x"), v("y")),
+        ),
     )
     k.dep(
         x,
@@ -912,7 +1049,9 @@ def module(e):
         "t_void",
         k.call("x_line", cx("x_over"), v("x"), v("y")),
     )
-    k.dep(x, "cv_stroke", ["cv"], ["cv_mut"], "t_void", k.call("x_stroke", cx("x_over")))
+    k.dep(
+        x, "cv_stroke", ["cv"], ["cv_mut"], "t_void", k.call("x_stroke", cx("x_over"))
+    )
     k.dep(
         x,
         "cv_tex_new",
@@ -921,11 +1060,35 @@ def module(e):
         "tex_t",
         e.seq(
             e.let("tex", k.call("g_create_tex", gl())),
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
-            k.call("g_tex_param", gl(), K("TEXTURE_2D"), K("TEXTURE_MIN_FILTER"), K("LINEAR_MIPMAP_LINEAR")),
-            k.call("g_tex_param", gl(), K("TEXTURE_2D"), K("TEXTURE_MAG_FILTER"), K("LINEAR")),
-            k.call("g_tex_param", gl(), K("TEXTURE_2D"), K("TEXTURE_WRAP_S"), K("CLAMP_TO_EDGE")),
-            k.call("g_tex_param", gl(), K("TEXTURE_2D"), K("TEXTURE_WRAP_T"), K("CLAMP_TO_EDGE")),
+            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.some("tex", v("tex"))),
+            k.call(
+                "g_tex_param",
+                gl(),
+                K("TEXTURE_2D"),
+                K("TEXTURE_MIN_FILTER"),
+                K("LINEAR_MIPMAP_LINEAR"),
+            ),
+            k.call(
+                "g_tex_param",
+                gl(),
+                K("TEXTURE_2D"),
+                K("TEXTURE_MAG_FILTER"),
+                K("LINEAR"),
+            ),
+            k.call(
+                "g_tex_param",
+                gl(),
+                K("TEXTURE_2D"),
+                K("TEXTURE_WRAP_S"),
+                K("CLAMP_TO_EDGE"),
+            ),
+            k.call(
+                "g_tex_param",
+                gl(),
+                K("TEXTURE_2D"),
+                K("TEXTURE_WRAP_T"),
+                K("CLAMP_TO_EDGE"),
+            ),
             e.ret(k.m(v("tex"), "move", e.tup())),
         ),
     )
@@ -936,7 +1099,7 @@ def module(e):
         ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_pu8"],
         "t_void",
         e.seq(
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
+            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.some("tex", v("tex"))),
             k.call(
                 "g_tex_image",
                 gl(),
@@ -948,9 +1111,15 @@ def module(e):
                 e.n(0),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                e.n(1),
-                v("ptr"),
-                k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
+                k.some(
+                    "opt_bytes",
+                    e.tup(
+                        v("ptr"),
+                        k.m(
+                            k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")
+                        ),
+                    ),
+                ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
         ),
@@ -964,7 +1133,7 @@ def module(e):
         ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_i32", "t_i32", "t_pu8"],
         "t_void",
         e.seq(
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
+            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.some("tex", v("tex"))),
             k.call(
                 "g_tex_sub",
                 gl(),
@@ -976,9 +1145,15 @@ def module(e):
                 v("h"),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                e.n(1),
-                v("ptr"),
-                k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
+                k.some(
+                    "opt_bytes",
+                    e.tup(
+                        v("ptr"),
+                        k.m(
+                            k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")
+                        ),
+                    ),
+                ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
         ),
@@ -1000,23 +1175,40 @@ def module(e):
         ["cv_mut", "tex_ref", "t_f64", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
-            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), e.n(1), v("tex")),
+            k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.some("tex", v("tex"))),
             k.call(
                 "g_uniform4f",
                 gl(),
-                e.n(1),
-                c("u_rect"),
+                k.some("uloc", c("u_rect")),
                 f32(clip_x(v("x0"))),
                 f32(clip_y(v("y0"))),
                 f32(clip_x(v("x1"))),
                 f32(clip_y(v("y1"))),
             ),
-            k.call("g_uniform1f", gl(), e.n(1), c("u_alpha"), f32(v("alpha"))),
+            k.call("g_uniform1f", gl(), k.some("uloc", c("u_alpha")), f32(v("alpha"))),
             k.call("g_draw", gl(), K("TRIANGLE_STRIP"), e.n(0), e.n(4)),
         ),
     )
+
     # The pointer record of the event `ev` as a `kind` event: the child's view of it (world and device positions,
     # button, stylus channels, time, modifiers).
+    def given(val):
+        """A double attribute `val` the DOM gave as an option: none when it is NaN (an attribute the device or the
+        browser does not have). A valued block: the attribute is read once, then the option is the block's return.
+        """
+        return tm.body(
+            e,
+            e.let("raw", val),
+            tm.ret_m(
+                e,
+                k.ifelse(
+                    k.ne(v("raw"), v("raw")),
+                    k.call("opt_f64_none", e.tup()),
+                    k.call("opt_f64_some", v("raw")),
+                ),
+            ),
+        )
+
     k.dep(
         x,
         "cv_event",
@@ -1036,16 +1228,34 @@ def module(e):
                         p("y", wy_of(v("oy"))),
                         p("px", v("ox")),
                         p("py", v("oy")),
-                        p("button", e.mb.as_(k.call("h_button", v("me")), k.lo("t_i32"))),
-                        p("pressure", f64(k.call("h_pressure", v("pe")))),
-                        p("tilt_x", k.to_f64(k.call("h_tilt_x", v("pe")))),
-                        p("tilt_y", k.to_f64(k.call("h_tilt_y", v("pe")))),
-                        p("twist", k.to_f64(k.call("h_twist", v("pe")))),
-                        p("tangential", f64(k.call("h_tangential", v("pe")))),
-                        p("altitude", k.call("h_altitude", v("pe"))),
-                        p("azimuth", k.call("h_azimuth", v("pe"))),
-                        p("width", k.call("h_width", v("pe"))),
-                        p("height", k.call("h_height", v("pe"))),
+                        p(
+                            "button",
+                            e.mb.as_(k.call("h_button", v("me")), k.lo("t_i32")),
+                        ),
+                        p("pressure", given(f64(k.call("h_pressure", v("pe"))))),
+                        p(
+                            "tilt_x",
+                            k.call(
+                                "opt_f64_some", k.to_f64(k.call("h_tilt_x", v("pe")))
+                            ),
+                        ),
+                        p(
+                            "tilt_y",
+                            k.call(
+                                "opt_f64_some", k.to_f64(k.call("h_tilt_y", v("pe")))
+                            ),
+                        ),
+                        p(
+                            "twist",
+                            k.call(
+                                "opt_f64_some", k.to_f64(k.call("h_twist", v("pe")))
+                            ),
+                        ),
+                        p("tangential", given(f64(k.call("h_tangential", v("pe"))))),
+                        p("altitude", given(k.call("h_altitude", v("pe")))),
+                        p("azimuth", given(k.call("h_azimuth", v("pe")))),
+                        p("width", given(k.call("h_width", v("pe")))),
+                        p("height", given(k.call("h_height", v("pe")))),
                         p("time", k.call("h_time", v("ev"))),
                         p("shift", k.call("h_shift", v("me"))),
                         p("ctrl", k.call("h_ctrl", v("me"))),
@@ -1063,7 +1273,15 @@ def module(e):
         ["cv"],
         ["cv_ref"],
         "rect_t",
-        e.ret(e.mb.as_(e.tup(wx_of(k.f64(0)), wy_of(k.f64(0)), wx_of(c("w")), wy_of(c("h"))), k.lo("rect_t"))),
+        e.ret(
+            k.make(
+                "rect_t",
+                x0=wx_of(k.f64(0)),
+                y0=wy_of(k.f64(0)),
+                x1=wx_of(c("w")),
+                y1=wy_of(c("h")),
+            )
+        ),
     )
     k.dep(
         x,
@@ -1078,24 +1296,40 @@ def module(e):
             k.if_(
                 k.eq(v("kind"), constant(e, k, "pkind", "down")),
                 e.let("button", e.mb.as_(k.call("h_button", v("me")), k.lo("t_i32"))),
-                k.if_(k.and_(k.ne(v("button"), e.n(1)), k.ne(v("button"), e.n(2))), k.ret(k.b(False))),
+                k.if_(
+                    k.and_(k.ne(v("button"), e.n(1)), k.ne(v("button"), e.n(2))),
+                    k.ret(k.b(False)),
+                ),
                 k.set(c("panning"), k.b(True)),
                 k.set(c("pan_x"), v("px")),
                 k.set(c("pan_y"), v("py")),
-                k.call("h_capture", c("c_over"), k.call("h_pointer_id", down("pev", v("ev")))),
+                k.call(
+                    "h_capture",
+                    c("c_over"),
+                    k.call("h_pointer_id", down("pev", v("ev"))),
+                ),
                 U("prevent", v("ev")),
                 k.ret(k.b(True)),
             ),
             k.if_(k.not_(c("panning")), k.ret(k.b(False))),
             # a cancelled pointer ends the pan where it is (the event's position means nothing)
             k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "cancel")), k.set(c("panning"), k.b(False)), k.ret(k.b(True))
+                k.eq(v("kind"), constant(e, k, "pkind", "cancel")),
+                k.set(c("panning"), k.b(False)),
+                k.ret(k.b(True)),
             ),
-            k.set(c("cx"), k.sub(c("cx"), k.div(k.sub(v("px"), c("pan_x")), c("scale")))),
-            k.set(c("cy"), k.sub(c("cy"), k.div(k.sub(v("py"), c("pan_y")), c("scale")))),
+            k.set(
+                c("cx"), k.sub(c("cx"), k.div(k.sub(v("px"), c("pan_x")), c("scale")))
+            ),
+            k.set(
+                c("cy"), k.sub(c("cy"), k.div(k.sub(v("py"), c("pan_y")), c("scale")))
+            ),
             k.set(c("pan_x"), v("px")),
             k.set(c("pan_y"), v("py")),
-            k.if_(k.eq(v("kind"), constant(e, k, "pkind", "up")), k.set(c("panning"), k.b(False))),
+            k.if_(
+                k.eq(v("kind"), constant(e, k, "pkind", "up")),
+                k.set(c("panning"), k.b(False)),
+            ),
             e.ret(k.b(True)),
         ),
     )
@@ -1109,7 +1343,14 @@ def module(e):
             U("prevent", v("ev")),
             e.let("dy", k.call("h_delta_y", down("wheel", v("ev")))),
             # lines and pages as about 16 and 400 pixels
-            e.let("mode", k.m(k.call("h_delta_mode", down("wheel", v("ev"))), "wrap", k.lo("t_i32"))),
+            e.let(
+                "mode",
+                k.m(
+                    k.call("h_delta_mode", down("wheel", v("ev"))),
+                    "wrap",
+                    k.lo("t_i32"),
+                ),
+            ),
             k.if_(k.eq(v("mode"), e.n(1)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(16)))),
             k.if_(k.eq(v("mode"), e.n(2)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(400)))),
             e.let("ox", k.call("h_offset_x", down("mouse", v("ev")))),
@@ -1117,9 +1358,22 @@ def module(e):
             e.let("wx", wx_of(v("ox"))),
             e.let("wy", wy_of(v("oy"))),
             e.let("f", M("m_exp", k.mul(v("dy"), e.n(-0.0015)))),
-            k.set(c("scale"), M("m_clamp", k.mul(c("scale"), v("f")), k.f64(0.01), k.f64(10000))),
-            k.set(c("cx"), k.sub(v("wx"), k.div(k.sub(v("ox"), k.mul(c("w"), e.n(0.5))), c("scale")))),
-            k.set(c("cy"), k.sub(v("wy"), k.div(k.sub(v("oy"), k.mul(c("h"), e.n(0.5))), c("scale")))),
+            k.set(
+                c("scale"),
+                M("m_clamp", k.mul(c("scale"), v("f")), k.f64(0.01), k.f64(10000)),
+            ),
+            k.set(
+                c("cx"),
+                k.sub(
+                    v("wx"), k.div(k.sub(v("ox"), k.mul(c("w"), e.n(0.5))), c("scale"))
+                ),
+            ),
+            k.set(
+                c("cy"),
+                k.sub(
+                    v("wy"), k.div(k.sub(v("oy"), k.mul(c("h"), e.n(0.5))), c("scale"))
+                ),
+            ),
         ),
     )
     k.dep(
@@ -1128,7 +1382,11 @@ def module(e):
         ["cv"],
         ["cv_mut"],
         "t_void",
-        e.seq(k.set(c("cx"), k.f64(0)), k.set(c("cy"), k.f64(0)), k.set(c("scale"), c("unit_px"))),
+        e.seq(
+            k.set(c("cx"), k.f64(0)),
+            k.set(c("cy"), k.f64(0)),
+            k.set(c("scale"), c("unit_px")),
+        ),
     )
     k.dep(
         x,
@@ -1148,22 +1406,42 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        *[e.mb.set(v(n), e.mb.field(v("r"), e.n(i))) for i, n in enumerate(["x0", "y0", "x1", "y1"])]
+                        *[
+                            e.mb.set(v(n), e.fld(v("r"), n))
+                            for n in editor_types.RECT_FIELDS
+                        ]
                     ),
                 ),
                 p("none", e.seq()),
             ),
-            k.if_(k.or_(k.le(v("x1"), v("x0")), k.le(v("y1"), v("y0"))), k.dcall("cv_recenter", v("cv")), k.ret()),
+            k.if_(
+                k.or_(k.le(v("x1"), v("x0")), k.le(v("y1"), v("y0"))),
+                k.dcall("cv_recenter", v("cv")),
+                k.ret(),
+            ),
             k.dcall("cv_measure", v("cv")),
             k.set(c("cx"), k.mul(k.add(v("x0"), v("x1")), e.n(0.5))),
             k.set(c("cy"), k.mul(k.add(v("y0"), v("y1")), e.n(0.5))),
             k.set(
                 c("scale"),
-                k.mul(k.fmin(k.div(c("w"), k.sub(v("x1"), v("x0"))), k.div(c("h"), k.sub(v("y1"), v("y0")))), e.n(0.9)),
+                k.mul(
+                    k.fmin(
+                        k.div(c("w"), k.sub(v("x1"), v("x0"))),
+                        k.div(c("h"), k.sub(v("y1"), v("y0"))),
+                    ),
+                    e.n(0.9),
+                ),
             ),
         ),
     )
-    k.dep(x, "cv_grid", ["cv"], ["cv_mut"], "t_void", k.set(c("grid_on"), k.not_(c("grid_on"))))
+    k.dep(
+        x,
+        "cv_grid",
+        ["cv"],
+        ["cv_mut"],
+        "t_void",
+        k.set(c("grid_on"), k.not_(c("grid_on"))),
+    )
     # The canvas's closures (editor-ui's `ev_cb`), each owning a share of its state: the toolbar's change its view;
     # the listeners'
     # pan (`cv_pointer`, else the child gets the event), zoom, suppress the context menu and pass double clicks on.
@@ -1172,7 +1450,10 @@ def module(e):
 
     def child(method, ev, kind):
         """The child's `method` with the pointer record of the event `ev`, as a `kind` event."""
-        return e.call(e.fld(e.fld(cap, "child"), method), k.dcall("cv_event", cap, ev, constant(e, k, "pkind", kind)))
+        return e.call(
+            e.fld(e.fld(cap, "child"), method),
+            k.dcall("cv_event", cap, ev, constant(e, k, "pkind", kind)),
+        )
 
     def coalesced(method, kind):
         """`method` once per coalesced event of the move `arg` (the event itself when it carries none)."""
@@ -1187,7 +1468,12 @@ def module(e):
                     0,
                     v("n"),
                     "coalesced",
-                    e.let("one", k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32")))),
+                    e.let(
+                        "one",
+                        k.call(
+                            "h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32"))
+                        ),
+                    ),
                     child(method, e.mb.as_(v("one"), k.lo("event_ref")), kind),
                 ),
             ),
@@ -1195,7 +1481,12 @@ def module(e):
 
     def unless_panned(kind, then):
         """`then` when the canvas did not take the `kind` event for its own pan."""
-        return k.if_(k.not_(k.dcall("cv_pointer", cap, e.v("arg"), constant(e, k, "pkind", kind))), then)
+        return k.if_(
+            k.not_(
+                k.dcall("cv_pointer", cap, e.v("arg"), constant(e, k, "pkind", kind))
+            ),
+            then,
+        )
 
     closures = [
         ("recenter_make", k.dcall("cv_recenter", cap)),
@@ -1206,7 +1497,11 @@ def module(e):
             unless_panned(
                 "down",
                 e.seq(
-                    k.call("h_capture", e.fld(cap, "c_over"), k.call("h_pointer_id", down("pev", e.v("arg")))),
+                    k.call(
+                        "h_capture",
+                        e.fld(cap, "c_over"),
+                        k.call("h_pointer_id", down("pev", e.v("arg"))),
+                    ),
                     child("down", e.v("arg"), "down"),
                 ),
             ),
@@ -1248,7 +1543,10 @@ def module(e):
                     e.rec(
                         p("callable", e.v("ro_cb_t")),
                         p("capture", e.rec(p("cv", e.v("cv_t")))),
-                        p("body", e.stage(e.seq(k.dcall("cv_measure", cap), U("invalidate")))),
+                        p(
+                            "body",
+                            e.stage(e.seq(k.dcall("cv_measure", cap), U("invalidate"))),
+                        ),
                     ),
                 ),
                 "make",
@@ -1272,8 +1570,18 @@ def module(e):
             # the background as an inline style
             e.seq(
                 e.let("css", k.call("bytes_new", e.tup())),
-                *[k.m(v("css"), "push", e.mb.as_(e.n(b), k.lo("t_u8"))) for b in b"background: "],
-                k.dcall("cv_css", v("css"), *[e.mb.field(e.fld(v("opts"), "background"), e.n(i)) for i in range(4)]),
+                *[
+                    k.m(v("css"), "push", e.mb.as_(e.n(b), k.lo("t_u8")))
+                    for b in b"background: "
+                ],
+                k.dcall(
+                    "cv_css",
+                    v("css"),
+                    *[
+                        e.mb.field(e.fld(v("opts"), "background"), e.n(i))
+                        for i in range(4)
+                    ],
+                ),
                 k.call(
                     "h_set_attr",
                     v("el"),
@@ -1287,7 +1595,10 @@ def module(e):
                 for cn in ["c_grid", "c_gl", "c_over"]
                 for stmt in [
                     e.let("cv_el", k.dcall("cv_canvas", v("el"))),
-                    e.let(cn, e.mb.as_(k.m(v("cv_el"), "move", e.tup()), k.lo("canvas_own"))),
+                    e.let(
+                        cn,
+                        e.mb.as_(k.m(v("cv_el"), "move", e.tup()), k.lo("canvas_own")),
+                    ),
                 ]
             ],
             # the grid and vector layers blend over the picture as the options say
@@ -1299,7 +1610,12 @@ def module(e):
                 p(
                     "difference",
                     e.seq(
-                        *[k.call("h_set_attr", v(cn), *t("t_style"), *t("t_blend_css")) for cn in ["c_grid", "c_over"]]
+                        *[
+                            k.call(
+                                "h_set_attr", v(cn), *t("t_style"), *t("t_blend_css")
+                            )
+                            for cn in ["c_grid", "c_over"]
+                        ]
                     ),
                 ),
             ),
@@ -1314,12 +1630,12 @@ def module(e):
             *shader(v("gl"), v("prog"), "VERTEX_SHADER", "c_vs_text"),
             *shader(v("gl"), v("prog"), "FRAGMENT_SHADER", "c_fs_text"),
             k.call("g_link", v("gl"), v("prog")),
-            k.call("g_use", v("gl"), e.n(1), v("prog")),
+            k.call("g_use", v("gl"), k.some("prog", v("prog"))),
             e.let("u_rect", k.dcall("cv_uloc", v("gl"), v("prog"), *t("t_u_rect"))),
             e.let("u_alpha", k.dcall("cv_uloc", v("gl"), v("prog"), *t("t_u_alpha"))),
             # the sampler reads texture unit 0, where `cv_image` binds the texture
             e.let("u_tex", k.dcall("cv_uloc", v("gl"), v("prog"), *t("t_u_tex"))),
-            k.call("g_uniform1i", v("gl"), e.n(1), v("u_tex"), k.i32(0)),
+            k.call("g_uniform1i", v("gl"), k.some("uloc", v("u_tex")), k.i32(0)),
             k.call("g_enable", v("gl"), K("BLEND")),
             k.call("g_blend", v("gl"), K("ONE"), K("ONE_MINUS_SRC_ALPHA")),
             e.let(
@@ -1350,14 +1666,26 @@ def module(e):
             # the listeners and the toolbar's buttons over closures sharing the state
             e.let("listeners", k.call("listeners_new", e.tup())),
             *[
-                k.m(v("listeners"), "push", U("listen", c("c_over"), ts("e_" + ev), closure(ev + "_make")))
-                for ev in ["down", "move", "up", "cancel", "dblclick", "wheel", "ctxmenu"]
+                k.m(
+                    v("listeners"),
+                    "push",
+                    U("listen", c("c_over"), ts("e_" + ev), closure(ev + "_make")),
+                )
+                for ev in [
+                    "down",
+                    "move",
+                    "up",
+                    "cancel",
+                    "dblclick",
+                    "wheel",
+                    "ctxmenu",
+                ]
             ],
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
             e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
             e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
-            k.call("h_ro_observe", v("ro"), c("el"), e.n(0), e.n(0)),
+            k.call("h_ro_observe", v("ro"), c("el"), k.none("any")),
             e.let(
                 "rrec",
                 k.call(
@@ -1370,15 +1698,24 @@ def module(e):
                 ),
             ),
             # the toolbar's buttons (`fit` is the editor's callable, taken owned), then the component record once
-            e.let("recenter_b", U("button", v("bar"), ts("t_recenter"), closure("recenter_make"))),
-            e.let("fit_b", U("button", v("bar"), ts("t_fit"), k.m(v("fit"), "move", e.tup()))),
+            e.let(
+                "recenter_b",
+                U("button", v("bar"), ts("t_recenter"), closure("recenter_make")),
+            ),
+            e.let(
+                "fit_b",
+                U("button", v("bar"), ts("t_fit"), k.m(v("fit"), "move", e.tup())),
+            ),
             e.let("grid_b", U("button", v("bar"), ts("t_grid"), closure("grid_make"))),
             e.ret(
                 k.call(
                     "cvc_make",
                     e.rec(
                         p("listeners", k.m(v("listeners"), "move", e.tup())),
-                        *[p(c, k.m(v(c + "_b"), "move", e.tup())) for c in ["recenter", "fit", "grid"]],
+                        *[
+                            p(c, k.m(v(c + "_b"), "move", e.tup()))
+                            for c in ["recenter", "fit", "grid"]
+                        ],
                         p("resize", k.m(v("rrec"), "move", e.tup())),
                         p("state", k.m(v("cv"), "move", e.tup())),
                     ),

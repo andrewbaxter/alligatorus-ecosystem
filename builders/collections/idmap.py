@@ -14,10 +14,17 @@ position `i` (traps outside the order). Dropping an owned idmap destroys the val
 
 from ..core import values
 from ..eco_mb import p
-from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_dispatch, levels_impl
+from ..memory.destructor import (
+    refuse_borrow_part,
+    floor_none,
+    floor_join,
+    levels_dispatch,
+    levels_impl,
+)
 from .. import target_mb as tm
 from ..memory import destructor, readonly
 from ..target_mb import (
+    header_cell,
     func_dep,
     owned_result,
     a,
@@ -52,7 +59,19 @@ FILE = "idmap-wasm.atz"
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
 BODY_MOD = 2
 BODY_SETUP = 1
-FIELDS = ["floor", "pv", "ppv", "value", "i32", "ro_i32", "map_raw", "ints_raw", "m_find", "m_put", "m_remove"]
+FIELDS = [
+    "floor",
+    "pv",
+    "ppv",
+    "value",
+    "i32",
+    "ro_i32",
+    "map_raw",
+    "ints_raw",
+    "m_find",
+    "m_put",
+    "m_remove",
+]
 METHODS = ["index_of", "put", "remove", "get", "id_at"]
 KINDS = {
     "index_of": ("shared", "value"),
@@ -65,25 +84,24 @@ KINDS = {
 
 def _func_dep(e, name, params, ty_, body_):
     return func_dep(
-        e, e.lower(e.fld(e.v("lib"), "h_func_dep")), e.cat(e.v("name"), e.s("_" + name)), params, ty_, e.stage(body_)
+        e,
+        e.lower(e.fld(e.v("lib"), "h_func_dep")),
+        e.cat(e.v("name"), e.s("_" + name)),
+        params,
+        ty_,
+        e.stage(body_),
     )
 
 
 def _dep(e, name, *args):
-    return e.call(up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args))
+    return e.call(
+        up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args)
+    )
 
 
 def _cell(e, m, index):
     """Header cell `index` (a pointer) of the idmap `m` in a dependency body."""
-    return e.mb.field(
-        conv(
-            e,
-            up(e, e.v("ptr_cast"), BODY_MOD),
-            e.mb.as_(m, up(e, e.v("pv"), BODY_SETUP)),
-            up(e, e.v("ppv"), BODY_SETUP),
-        ),
-        e.n(index),
-    )
+    return header_cell(e, m, index, "ppv", BODY_SETUP, cast_depth=BODY_MOD)
 
 
 def _order(e):
@@ -100,7 +118,10 @@ def _index_body(e):
     i32 = up(e, e.v("i32"), BODY_SETUP)
 
     def at(found, pos):
-        return e.mb.as_(e.tup(e.mb.as_(e.n(found), up(e, e.v("i1"), BODY_SETUP)), pos), up(e, e.v("ix_t"), BODY_SETUP))
+        return e.mb.as_(
+            e.tup(e.mb.as_(e.n(found), up(e, e.v("i1"), BODY_SETUP)), pos),
+            up(e, e.v("ix_t"), BODY_SETUP),
+        )
 
     return e.mb.labeled(
         "fn",
@@ -113,10 +134,21 @@ def _index_body(e):
                     up(e, e.call(e.fld(e.v("lib"), "loop_fn"), e.rec()), BODY_MOD),
                     "_",
                     e.seq(
-                        e.if_only(e.not_(e.mb.operator_lt(e.v("lo"), e.v("hi"))), e.mb.return_label("search")),
-                        e.let("mid", e.mb.operator_div(e.mb.operator_add(e.v("lo"), e.v("hi")), e.n(2))),
+                        e.if_only(
+                            e.not_(e.mb.operator_lt(e.v("lo"), e.v("hi"))),
+                            e.mb.return_label("search"),
+                        ),
+                        e.let(
+                            "mid",
+                            e.mb.operator_div(
+                                e.mb.operator_add(e.v("lo"), e.v("hi")), e.n(2)
+                            ),
+                        ),
                         e.let("at", e.call(e.fld(_order(e), "at"), e.v("mid"))),
-                        e.if_only(e.eq(e.v("at"), e.v("id")), e.mb.return_to("fn", at(1, e.v("mid")))),
+                        e.if_only(
+                            e.eq(e.v("at"), e.v("id")),
+                            e.mb.return_to("fn", at(1, e.v("mid"))),
+                        ),
                         e.if_else(
                             e.mb.operator_lt(e.v("at"), e.v("id")),
                             e.mb.set(e.v("lo"), e.mb.operator_add(e.v("mid"), e.n(1))),
@@ -137,7 +169,9 @@ def _find_body(e):
         e.ret(
             e.if_else(
                 e.mb.field(e.v("r"), e.n(0)),
-                e.call(up(e, e.v("idx_some"), BODY_SETUP), e.mb.field(e.v("r"), e.n(1))),
+                e.call(
+                    up(e, e.v("idx_some"), BODY_SETUP), e.mb.field(e.v("r"), e.n(1))
+                ),
                 e.call(up(e, e.v("idx_none"), BODY_SETUP), e.tup()),
             )
         ),
@@ -146,13 +180,20 @@ def _find_body(e):
 
 def _put_body(e):
     """put(m, id, v): the value into the map (taken when it has a destructor), the id into the order when new."""
-    stored = e.if_else(up(e, e.v("drops"), BODY_SETUP), e.call(e.fld(e.v("v"), "move"), e.tup()), e.v("v"))
+    stored = e.if_else(
+        up(e, e.v("drops"), BODY_SETUP),
+        e.call(e.fld(e.v("v"), "move"), e.tup()),
+        e.v("v"),
+    )
     return e.seq(
         e.call(e.fld(_map(e), "put"), e.tup(e.v("id"), stored)),
         e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
         e.if_only(
             e.not_(e.mb.field(e.v("r"), e.n(0))),
-            e.call(e.fld(_order(e), "insert"), e.tup(e.mb.field(e.v("r"), e.n(1)), e.v("id"))),
+            e.call(
+                e.fld(_order(e), "insert"),
+                e.tup(e.mb.field(e.v("r"), e.n(1)), e.v("id")),
+            ),
         ),
     )
 
@@ -163,7 +204,12 @@ def _remove_body(e):
         e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
         e.if_only(
             e.mb.field(e.v("r"), e.n(0)),
-            e.seq(e.let("__gone", e.call(e.fld(_order(e), "remove"), e.mb.field(e.v("r"), e.n(1))))),
+            e.seq(
+                e.let(
+                    "__gone",
+                    e.call(e.fld(_order(e), "remove"), e.mb.field(e.v("r"), e.n(1))),
+                )
+            ),
         ),
         e.ret(e.call(e.fld(_map(e), "remove"), e.v("id"))),
     )
@@ -185,8 +231,14 @@ def _new_body(e):
         ),
         e.let("__map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
         e.let("__order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
-        e.mb.set(_cell(e, e.v("m"), 0), e.mb.as_(e.call(e.fld(e.v("__map"), "forget"), e.tup()), pv)),
-        e.mb.set(_cell(e, e.v("m"), 1), e.mb.as_(e.call(e.fld(e.v("__order"), "forget"), e.tup()), pv)),
+        e.mb.set(
+            _cell(e, e.v("m"), 0),
+            e.mb.as_(e.call(e.fld(e.v("__map"), "forget"), e.tup()), pv),
+        ),
+        e.mb.set(
+            _cell(e, e.v("m"), 1),
+            e.mb.as_(e.call(e.fld(e.v("__order"), "forget"), e.tup()), pv),
+        ),
         e.ret(e.v("m")),
     )
 
@@ -215,32 +267,67 @@ def _setup(e, out):
         ["raw", "own"],
         ["new"],
     )
-    out += tm.macro_types(e, label, e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "intsr", ["raw", "own"], ["new"])
+    out += tm.macro_types(
+        e,
+        label,
+        e.fld(e.v("vec"), "type"),
+        e.lower(e.v("i32")),
+        "intsr",
+        ["raw", "own"],
+        ["new"],
+    )
     for pre, src in [("map", "mapr"), ("ints", "intsr")]:
         for f in ["raw", "own", "new"]:
             out.append(e.let(pre + "_" + f, e.v(src + "_" + f)))
-    out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32")
+    out += tm.macro_type(
+        e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32"
+    )
     # a position in the order, or none: `index_of`'s result
     out += tm.macro_types(
-        e, label, e.fld(e.v("option"), "type"), e.lower(e.v("i32")), "idx", ["type"], ["some", "none"]
+        e,
+        label,
+        e.fld(e.v("option"), "type"),
+        e.lower(e.v("i32")),
+        "idx",
+        ["type"],
+        ["some", "none"],
     )
     lib = e.lower(e.v("lib"))
     for name, params, fn_params, ret, fbody in [
         ("m_index", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("ix_t"), _index_body),
         ("m_find", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("idx_type"), _find_body),
-        ("m_put", ("m", "id", "v"), [e.v("pv"), e.v("i32"), e.v("value")], e.v("void"), _put_body),
+        (
+            "m_put",
+            ("m", "id", "v"),
+            [e.v("pv"), e.v("i32"), e.v("value")],
+            e.v("void"),
+            _put_body,
+        ),
         ("m_remove", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("i1"), _remove_body),
         ("new", (), [], e.v("pv"), _new_body),
         ("free", ("m",), [e.v("pv")], e.v("void"), _free_body),
     ]:
         out.append(
-            e.let(name, _func_dep(e, name.replace("m_", ""), params, fn_type_of(e, lib, fn_params, ret), fbody(e)))
+            e.let(
+                name,
+                _func_dep(
+                    e,
+                    name.replace("m_", ""),
+                    params,
+                    fn_type_of(e, lib, fn_params, ret),
+                    fbody(e),
+                ),
+            )
         )
     out.append(
         e.let(
             "raw",
             e.mb.as_(
-                e.call(e.lower(e.fld(e.v("it"), "new")), e.rec(*[p(f, e.v(f)) for f in FIELDS])), e.mb.eval_type()
+                e.call(
+                    e.lower(e.fld(e.v("it"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in FIELDS]),
+                ),
+                e.mb.eval_type(),
             ),
         )
     )
@@ -274,7 +361,11 @@ def _it(e, x):
     fields = [
         p(
             f,
-            e.fld(e.v("destructor"), "floor_t") if f == "floor" else e.mb.eval_value() if f.startswith("m_") else ty(e),
+            (
+                e.fld(e.v("destructor"), "floor_t")
+                if f == "floor"
+                else e.mb.eval_value() if f.startswith("m_") else ty(e)
+            ),
         )
         for f in FIELDS
     ]
@@ -283,9 +374,11 @@ def _it(e, x):
         return e.mb.as_(e.mb.field(self_as("ppv"), e.n(index)), e.lower(in_(e, field)))
 
     places = {
-        "len": lambda self_as: e.mb.as_(e.fld(part(self_as, 1, "ints_raw"), "len"), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(
+            e.fld(part(self_as, 1, "ints_raw"), "len"), e.lower(in_(e, "ro_i32"))
+        ),
     }
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "it",
@@ -308,7 +401,10 @@ def _it(e, x):
 
     def self_part(index, field):
         return e.mb.as_(
-            e.mb.field(conv(e, up(e, e.v("ptr_cast"), 2), self_v(e), e.lower(e.v("ppv"))), e.n(index)),
+            e.mb.field(
+                conv(e, up(e, e.v("ptr_cast"), 2), self_v(e), e.lower(e.v("ppv"))),
+                e.n(index),
+            ),
             e.lower(e.v(field)),
         )
 
@@ -327,20 +423,28 @@ def _it(e, x):
         if kind == "remove":
             return e.call(dep("remove"), e.tup(self_v(e), graft(e, a(e, "argument"))))
         if kind == "get":
-            return e.call(e.fld(self_part(0, "map_raw"), "get"), graft(e, a(e, "argument")))
+            return e.call(
+                e.fld(self_part(0, "map_raw"), "get"), graft(e, a(e, "argument"))
+            )
         if kind == "id_at":
-            return e.call(e.fld(self_part(1, "ints_raw"), "at"), graft(e, a(e, "argument")))
+            return e.call(
+                e.fld(self_part(1, "ints_raw"), "at"), graft(e, a(e, "argument"))
+            )
         raise AssertionError(kind)
 
     handle_methods(
         e,
         x,
-        meth,
+        "it",
         "it_m",
         fields,
         METHODS,
         method_body,
-        kind_prelude={"put": tuple_elements(e, "idmap: put takes (id, value)", a(e, "argument"), "__put", 2)},
+        method_prelude={
+            "put": tuple_elements(
+                e, "idmap: put takes (id, value)", a(e, "argument"), "__put", 2
+            )
+        },
     )
 
 
@@ -359,7 +463,9 @@ def module(e):
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
     # index's result: whether the id is in the order, and a position
-    x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32")))))
+    x.append(
+        e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32"))))
+    )
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
@@ -368,9 +474,14 @@ def module(e):
     _it(e, x)
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "idmap.type: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "idmap.type: argument has no value")),
+        ),
         *const_type_arg(e, "idmap.type", e.v("argv"), "value"),
-        refuse_borrow_part(e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)),
+        refuse_borrow_part(
+            e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)
+        ),
         e.let("floor", floor_join(e, floor_none(e), e.v("value"), cve_t(e))),
         e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
         e.let("drops", has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic())),

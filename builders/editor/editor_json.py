@@ -52,16 +52,14 @@ def next_event(k, e, parser):
     return k.m(e.fld(parser, "p"), "next", e.tup())
 
 
-def _trap(k, e):
-    return e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
-
-
 def expect(k, e, parser, kind, *then):
     """Builders: the parser's next event must be `kind` (anything else: a malformed text, a trap); the statements
     `then` follow, seeing the event's payload as `ev`."""
     from ..eco_mb import p as _p
 
-    return e.match_of(next_event(k, e, parser), "ev", _trap(k, e), _p(kind, e.seq(*then)))
+    return e.match_of(
+        next_event(k, e, parser), "ev", component.trap(e), _p(kind, e.seq(*then))
+    )
 
 
 def read_object(k, e, J, parser, cases):
@@ -74,7 +72,11 @@ def read_object(k, e, J, parser, cases):
         if not remaining:
             return J("jp_skip", parser)
         key, stmts = remaining[0]
-        return k.ifelse(k.lib("types", "str_eq", e.v("ev"), key), e.seq(*stmts), dispatch(remaining[1:]))
+        return k.ifelse(
+            k.lib("types", "str_eq", e.v("ev"), key),
+            e.seq(*stmts),
+            dispatch(remaining[1:]),
+        )
 
     return [
         expect(k, e, parser, "object_begin"),
@@ -83,7 +85,7 @@ def read_object(k, e, J, parser, cases):
             e.match_of(
                 next_event(k, e, parser),
                 "ev",
-                _trap(k, e),
+                component.trap(e),
                 _p("object_end", k.brk("fields")),
                 _p("key", dispatch(list(cases))),
             ),
@@ -105,7 +107,7 @@ def read_array(k, e, parser, label, kind, *per_element):
             e.match_of(
                 next_event(k, e, parser),
                 "ev",
-                _trap(k, e),
+                component.trap(e),
                 _p("array_end", k.brk(label)),
                 _p(kind, e.seq(*per_element)),
             ),
@@ -128,18 +130,35 @@ def module(e):
         ("record", component.RECORD_FILE),
     )
     x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
-    use(e, x, "types", ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"])
+    use(
+        e,
+        x,
+        "types",
+        ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"],
+    )
     # the reader over a text and the sink into a byte vec, the parser and the writer over them
     for f in ["read", "new", "free"]:
         x.append(e.let("sr_" + f, e.fld(e.fld(e.v("json"), "slice_reader"), f)))
     x.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
     x.append(
-        e.let("jpar", e.call(e.fld(e.v("json"), "parser"), e.rec(p("name", e.s("slice")), p("read", e.v("sr_read")))))
+        e.let(
+            "jpar",
+            e.call(
+                e.fld(e.v("json"), "parser"),
+                e.rec(p("name", e.s("slice")), p("read", e.v("sr_read"))),
+            ),
+        )
     )
     for f in ["type", "raw", "new"]:
         x.append(e.let("jpar_" + f, e.fld(e.v("jpar"), f)))
     x.append(
-        e.let("jwr", e.call(e.fld(e.v("json"), "writer"), e.rec(p("name", e.s("vec")), p("write", e.v("vw_write")))))
+        e.let(
+            "jwr",
+            e.call(
+                e.fld(e.v("json"), "writer"),
+                e.rec(p("name", e.s("vec")), p("write", e.v("vw_write"))),
+            ),
+        )
     )
     x.append(e.let("jw_t", e.fld(e.v("jwr"), "type")))
     x.append(e.let("jw_raw", e.fld(e.v("jwr"), "raw")))
@@ -176,7 +195,11 @@ def module(e):
         ["bytes_mut"],
         "jw_t",
         # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
-        e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
+        e.ret(
+            e.mb.as_(
+                e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t")
+            )
+        ),
     )
     # The number's shortest text (text-wasm.atz, in a buffer of the call's own), then the writer's `number`.
     k.dep(
@@ -228,11 +251,32 @@ def module(e):
                     p("key", w("key", v("ev"))),
                     p(
                         "object_begin",
-                        e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), k.add(v("depth"), e.n(1)))),
+                        e.seq(
+                            w("object_begin", e.tup()),
+                            e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
+                        ),
                     ),
-                    p("object_end", e.seq(w("object_end", e.tup()), e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))))),
-                    p("array_begin", e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), k.add(v("depth"), e.n(1))))),
-                    p("array_end", e.seq(w("array_end", e.tup()), e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))))),
+                    p(
+                        "object_end",
+                        e.seq(
+                            w("object_end", e.tup()),
+                            e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
+                        ),
+                    ),
+                    p(
+                        "array_begin",
+                        e.seq(
+                            w("array_begin", e.tup()),
+                            e.mb.set(v("depth"), k.add(v("depth"), e.n(1))),
+                        ),
+                    ),
+                    p(
+                        "array_end",
+                        e.seq(
+                            w("array_end", e.tup()),
+                            e.mb.set(v("depth"), k.sub(v("depth"), e.n(1))),
+                        ),
+                    ),
                 ),
                 k.if_(k.le(v("depth"), e.n(0)), k.brk(label)),
             ),
@@ -247,12 +291,27 @@ def module(e):
         e.seq(
             e.let(
                 "rd",
-                e.mb.as_(k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")), k.lo("rd_own")),
+                e.mb.as_(
+                    k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")),
+                    k.lo("rd_own"),
+                ),
             ),
             # the parser keeps the block's raw pointer; the record made below owns both, the block outliving the parser
-            e.let("pr", e.mb.as_(e.call(k.lo("jpar_new"), k.m(v("rd"), "raw", e.tup())), k.lo("jpar_type"))),
+            e.let(
+                "pr",
+                e.mb.as_(
+                    e.call(k.lo("jpar_new"), k.m(v("rd"), "raw", e.tup())),
+                    k.lo("jpar_type"),
+                ),
+            ),
             e.ret(
-                k.call("jp_make", e.rec(p("p", k.m(v("pr"), "move", e.tup())), p("rd", k.m(v("rd"), "move", e.tup()))))
+                k.call(
+                    "jp_make",
+                    e.rec(
+                        p("p", k.m(v("pr"), "move", e.tup())),
+                        p("rd", k.m(v("rd"), "move", e.tup())),
+                    ),
+                )
             ),
         ),
     )
@@ -273,7 +332,11 @@ def module(e):
         e.seq(
             e.let("r", k.f64(0.0)),
             e.match_of(
-                k.lib("text", "f64_parse", v("s")), "pv", None, p("some", e.mb.set(v("r"), v("pv"))), p("none", trap(e))
+                k.lib("text", "f64_parse", v("s")),
+                "pv",
+                None,
+                p("some", e.mb.set(v("r"), v("pv"))),
+                p("none", trap(e)),
             ),
             e.ret(v("r")),
         ),
@@ -289,7 +352,11 @@ def module(e):
         e.seq(
             e.let("r", k.i32(0)),
             e.match_of(
-                k.lib("text", "int_parse", v("s")), "pv", None, p("some", e.mb.set(v("r"), v("pv"))), p("none", trap(e))
+                k.lib("text", "int_parse", v("s")),
+                "pv",
+                None,
+                p("some", e.mb.set(v("r"), v("pv"))),
+                p("none", trap(e)),
             ),
             e.ret(v("r")),
         ),
@@ -343,7 +410,11 @@ def module(e):
         ["p", "out"],
         ["jp_mut", "bytes_mut"],
         "t_void",
-        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
+        e.seq(
+            k.m(v("out"), "clear", e.tup()),
+            e.let("w", k.dcall("jw_new", v("out"))),
+            *replay("value")
+        ),
     )
     # The value's first event decides: `null` is absent; anything else is written after its first piece.
     k.dep(
@@ -367,9 +438,15 @@ def module(e):
                 p("number", w("number", v("ev"))),
                 p("string", w("string", v("ev"))),
                 p("key", trap(e)),
-                p("object_begin", e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), e.n(1)))),
+                p(
+                    "object_begin",
+                    e.seq(w("object_begin", e.tup()), e.mb.set(v("depth"), e.n(1))),
+                ),
                 p("object_end", trap(e)),
-                p("array_begin", e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), e.n(1)))),
+                p(
+                    "array_begin",
+                    e.seq(w("array_begin", e.tup()), e.mb.set(v("depth"), e.n(1))),
+                ),
                 p("array_end", trap(e)),
             ),
             k.if_(k.gt(v("depth"), e.n(0)), *replay_rest("rest")),

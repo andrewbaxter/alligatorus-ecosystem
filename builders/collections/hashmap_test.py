@@ -14,7 +14,11 @@ def module(e, kind):
     app.sibling("set")
     top = app.top
     lo = app.lo
-    top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
+    top.append(
+        e.let(
+            "imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))
+        )
+    )
     top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
     for tname in ["imap", "iset"]:
         for f in ["type", "own", "new"]:
@@ -27,7 +31,11 @@ def module(e, kind):
         [
             e.seq(
                 e.let("mp", e.call(lo("imap_new"), e.tup())),
-                app.counted_loop("fill", COUNT, method("mp", "put", e.v("i"), e.mb.operator_mul(e.v("i"), e.n(3)))),
+                app.counted_loop(
+                    "fill",
+                    COUNT,
+                    method("mp", "put", e.v("i"), e.mb.operator_mul(e.v("i"), e.n(3))),
+                ),
                 check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT))),
                 check((method("mp", "has", e.n(150)))),
                 check(

@@ -12,13 +12,19 @@ EXPECTED_DESTROYS = 5
 def module(e):
     top = []
     wasi_setup(e, top)
-    for name, params, ret in [("start_fn_t", [], "t_void"), ("release_fn_t", ["t_pv"], "t_void")]:
+    for name, params, ret in [
+        ("start_fn_t", [], "t_void"),
+        ("release_fn_t", ["t_pv"], "t_void"),
+    ]:
         top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
@@ -31,7 +37,11 @@ def module(e):
             "cells",
             e.call(
                 e.fld(e.v("wasm"), "data_dep"),
-                e.rec(e.p("name", e.s("cells")), e.p("elem", e.v("t_i32")), e.p("values", e.tup(e.n(0)))),
+                e.rec(
+                    e.p("name", e.s("cells")),
+                    e.p("elem", e.v("t_i32")),
+                    e.p("values", e.tup(e.n(0))),
+                ),
             ),
         )
     )
@@ -67,7 +77,9 @@ def module(e):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
+                    e.p(
+                        "destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))
+                    ),
                 ),
             ),
         )
@@ -93,7 +105,10 @@ def module(e):
                     e.p("params", e.tup()),
                     e.p(
                         "ty",
-                        e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("owned_blk")))),
+                        e.call(
+                            e.fld(e.v("wasm"), "fn"),
+                            e.rec(e.p("params", e.tup()), e.p("ret", e.v("owned_blk"))),
+                        ),
                     ),
                     e.p("body", e.stage(e.seq(e.ret(owned(malloc(16)))))),
                 ),
@@ -111,7 +126,15 @@ def module(e):
             e.let("d", e.call(lo("make"), e.tup())),
             # a write into the block through its raw pointer (`raw()`: the binding stays the owner)
             e.mb.set(
-                e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(e.fld(e.v("c"), "raw"), e.tup()), lo("t_pi32")), e.n(0)),
+                e.mb.field(
+                    tm.conv(
+                        e,
+                        lo("ptr_cast"),
+                        e.call(e.fld(e.v("c"), "raw"), e.tup()),
+                        lo("t_pi32"),
+                    ),
+                    e.n(0),
+                ),
                 e.n(5),
             ),
         ),
@@ -134,5 +157,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

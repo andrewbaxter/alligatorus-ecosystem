@@ -74,7 +74,10 @@ def _index_body(e):
             "walk",
             e.mb.loop(
                 e.seq(
-                    e.if_only(e.not_(e.fld(_cv(e, "cur"), "is_some")), e.mb.return_label("walk")),
+                    e.if_only(
+                        e.not_(e.fld(_cv(e, "cur"), "is_some")),
+                        e.mb.return_label("walk"),
+                    ),
                     push(e, e.v("chain"), e.fld(_cv(e, "cur"), "value")),
                     e.mb.set(_cv(e, "cur"), e.fld(_cv(e, "cur"), "value", "site")),
                 )
@@ -86,14 +89,22 @@ def _index_body(e):
             "fold",
             e.mb.loop(
                 e.seq(
-                    e.if_only(e.mb.operator_lt(_cv(e, "j"), e.int_of(0)), e.mb.return_label("fold")),
+                    e.if_only(
+                        e.mb.operator_lt(_cv(e, "j"), e.int_of(0)),
+                        e.mb.return_label("fold"),
+                    ),
                     e.let("l", e.call_m(e.v("chain"), "get", _cv(e, "j"))),
                     e.let("src", e.fld(e.v("l"), "source", "value")),
                     e.let(
                         "ex",
                         e.if_else(
                             e.fld(e.v("l"), "expr", "is_some"),
-                            e.opt_some(e.mb.types_int(), e.mb.as_(e.fld(e.v("l"), "expr", "value"), e.mb.types_int())),
+                            e.opt_some(
+                                e.mb.types_int(),
+                                e.mb.as_(
+                                    e.fld(e.v("l"), "expr", "value"), e.mb.types_int()
+                                ),
+                            ),
                             e.opt_none(e.mb.types_int()),
                         ),
                     ),
@@ -110,7 +121,11 @@ def _index_body(e):
                     e.if_else(
                         e.call_m(in_(e, "keys"), "has", e.v("key")),
                         e.mb.set(
-                            _cv(e, "parent"), e.opt_some(e.mb.types_int(), _get_int(e, in_(e, "keys"), e.v("key")))
+                            _cv(e, "parent"),
+                            e.opt_some(
+                                e.mb.types_int(),
+                                _get_int(e, in_(e, "keys"), e.v("key")),
+                            ),
                         ),
                         e.seq(
                             e.let("idx", e.fld(in_(e, "f_source"), "len")),
@@ -118,7 +133,10 @@ def _index_body(e):
                             push(e, in_(e, "f_expr"), e.v("ex")),
                             push(e, in_(e, "f_parent"), _cv(e, "parent")),
                             _put(e, in_(e, "keys"), e.v("key"), e.v("idx")),
-                            e.mb.set(_cv(e, "parent"), e.opt_some(e.mb.types_int(), e.v("idx"))),
+                            e.mb.set(
+                                _cv(e, "parent"),
+                                e.opt_some(e.mb.types_int(), e.v("idx")),
+                            ),
                             e.let("sk", e.to_str(e.v("src"))),
                             e.if_only(
                                 e.not_(e.call_m(in_(e, "seen"), "has", e.v("sk"))),
@@ -197,7 +215,15 @@ def module(e):
         ),
     )
     method(e, top, "table", "index", e.types_loc(), e.mb.types_int(), _index_body(e))
-    method(e, top, "table", "count", e.tup(), e.mb.types_int(), e.fld(in_(e, "f_source"), "len"))
+    method(
+        e,
+        top,
+        "table",
+        "count",
+        e.tup(),
+        e.mb.types_int(),
+        e.fld(in_(e, "f_source"), "len"),
+    )
     method(e, top, "table", "render", e.tup(), e.mb.types_string(), _render_body(e))
     top.append(e.let("new_b", e.def_func(e.v("d"), "srcmap.new")))
     top.append(
@@ -221,5 +247,7 @@ def module(e):
         )
     )
     top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("table_t", _table_t(e)), p("new", e.fld(e.v("new_b"), "func")))))
+    top.append(
+        e.ret(e.rec(p("table_t", _table_t(e)), p("new", e.fld(e.v("new_b"), "func"))))
+    )
     return top

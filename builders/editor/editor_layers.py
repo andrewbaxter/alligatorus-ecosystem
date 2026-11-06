@@ -81,7 +81,12 @@ ROW_FIELDS = [
     ("id", "t_i32"),
 ]
 # The row's listeners (in the component; each owns its closure, a share of the state), by the layer's id.
-ROWL_FIELDS = [("l_sel", "listener_t"), ("l_check", "listener_t"), ("l_range", "listener_t"), ("id", "t_i32")]
+ROWL_FIELDS = [
+    ("l_sel", "listener_t"),
+    ("l_check", "listener_t"),
+    ("l_range", "listener_t"),
+    ("id", "t_i32"),
+]
 # The state: the elements, the rows, the selection, the write buffer and the editor's callable.
 STATE_FIELDS = [
     ("st", "st_t"),
@@ -159,7 +164,9 @@ def module(e):
     def over(kind, *body_):
         """Statements of an operation over the component `llc`: `ll` bound to a borrow (`kind`: ref or mut) of its
         state, then `body_`."""
-        return e.seq(e.let("ll", getattr(k, kind)(e.fld(v("llc"), "state"), "ll")), *body_)
+        return e.seq(
+            e.let("ll", getattr(k, kind)(e.fld(v("llc"), "state"), "ll")), *body_
+        )
 
     def row_at(i, kind="ref"):
         """Statements binding `r` to a borrow (`kind`: ref or mut) of row `i`."""
@@ -175,11 +182,23 @@ def module(e):
 
     def sel_is(id_):
         """Whether layer `id_` is the selected one."""
-        return e.match_of(ll("selected"), "__s", None, p("some", k.eq(id_, v("__s"))), p("none", k.b(False)))
+        return e.match_of(
+            ll("selected"),
+            "__s",
+            None,
+            p("some", k.eq(id_, v("__s"))),
+            p("none", k.b(False)),
+        )
 
     def found(id_, bind, *body_):
         """A statement running `body_` with `bind` the position of layer `id_`'s row; a missing layer traps."""
-        return e.match_of(k.dcall("ll_find", v("ll"), id_), bind, None, p("some", e.seq(*body_)), p("none", trap(e)))
+        return e.match_of(
+            k.dcall("ll_find", v("ll"), id_),
+            bind,
+            None,
+            p("some", e.seq(*body_)),
+            p("none", trap(e)),
+        )
 
     k.dep(
         x,
@@ -216,7 +235,10 @@ def module(e):
             e.ret(
                 k.call(
                     "llc_make",
-                    e.rec(p("rowls", k.call("rowls_new", e.tup())), p("state", k.m(v("ll"), "move", e.tup()))),
+                    e.rec(
+                        p("rowls", k.call("rowls_new", e.tup())),
+                        p("state", k.m(v("ll"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -253,7 +275,11 @@ def module(e):
             e.fld(ll("rows"), "len"),
             "rows",
             *row_at(v("i")),
-            k.ifelse(sel_is(rf("id")), U("class", rf("row"), ts("c_layer_sel")), U("class", rf("row"), ts("c_layer"))),
+            k.ifelse(
+                sel_is(rf("id")),
+                U("class", rf("row"), ts("c_layer_sel")),
+                U("class", rf("row"), ts("c_layer")),
+            ),
             U("hide", rf("props"), k.not_(sel_is(rf("id")))),
         ),
     )
@@ -300,7 +326,8 @@ def module(e):
         ["ll_mut", "t_i32"],
         "t_void",
         e.seq(
-            with_row(v("id"), "mut", k.set(rf("opacity"), U("value", rf("range")))), k.dcall("ll_put", v("ll"), v("id"))
+            with_row(v("id"), "mut", k.set(rf("opacity"), U("value", rf("range")))),
+            k.dcall("ll_put", v("ll"), v("id")),
         ),
     )
     k.dep(
@@ -309,7 +336,10 @@ def module(e):
         ["ll", "id"],
         ["ll_mut", "t_i32"],
         "t_void",
-        e.seq(k.set(ll("selected"), k.call("opt_i32_some", v("id"))), k.dcall("ll_show", v("ll"))),
+        e.seq(
+            k.set(ll("selected"), k.call("opt_i32_some", v("id"))),
+            k.dcall("ll_show", v("ll")),
+        ),
     )
     # The rows' closures (editor-ui's `ev_cb`): each captures the list and its layer's id, runs the handler and,
     # after a change of the document, the editor's `changed` with the event.
@@ -321,7 +351,12 @@ def module(e):
         cap = e.v("self")
         steps = [k.dcall(handler, e.fld(cap, "ll"), e.fld(cap, "id"))]
         if notify:
-            steps.append(e.call(e.fld(e.fld(e.fld(cap, "ll"), "changed"), "call"), k.m(e.v("arg"), "move", e.tup())))
+            steps.append(
+                e.call(
+                    e.fld(e.fld(e.fld(cap, "ll"), "changed"), "call"),
+                    k.m(e.v("arg"), "move", e.tup()),
+                )
+            )
         x.append(
             e.let(
                 name,
@@ -330,7 +365,10 @@ def module(e):
                         e.fld(e.v("closure"), "new"),
                         e.rec(
                             p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(p("ll", e.v("ll_t")), p("id", e.v("t_i32")))),
+                            p(
+                                "capture",
+                                e.rec(p("ll", e.v("ll_t")), p("id", e.v("t_i32"))),
+                            ),
                             p("body", e.stage(e.seq(*steps))),
                         ),
                     ),
@@ -342,7 +380,10 @@ def module(e):
     def row_closure(name):
         """A row's closure (owned, for its listener) owning a share of the state and capturing the layer's id:
         `lo(name)({ll, id})`."""
-        return e.call(k.lo(name), e.rec(p("ll", component.share(e, k, "ll", v("ll"))), p("id", v("id"))))
+        return e.call(
+            k.lo(name),
+            e.rec(p("ll", component.share(e, k, "ll", v("ll"))), p("id", v("id"))),
+        )
 
     k.dep(
         x,
@@ -353,15 +394,29 @@ def module(e):
         over(
             "mut",
             k.if_(k.eq(v("id"), e.n(0)), trap(e)),
-            e.match_of(k.dcall("ll_find", v("ll"), v("id")), "_", None, p("some", trap(e)), p("none", e.seq())),
+            e.match_of(
+                k.dcall("ll_find", v("ll"), v("id")),
+                "_",
+                None,
+                p("some", trap(e)),
+                p("none", e.seq()),
+            ),
             e.let("row", U("el", ll("list"), ts("t_div"), ts("c_layer"))),
-            e.let("l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))),
+            e.let(
+                "l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))
+            ),
             e.let("check", U("input_check", v("row"), k.b(True))),
-            e.let("l_check", U("listen", v("check"), ts("t_change"), row_closure("check_make"))),
+            e.let(
+                "l_check",
+                U("listen", v("check"), ts("t_change"), row_closure("check_make")),
+            ),
             e.let("label", U("el", v("row"), ts("t_span"), ts("c_name"))),
             U("text", v("label"), v("name")),
             e.let("range", U("input_range", v("row"), f(0), f(1), f(0.05), f(1))),
-            e.let("l_range", U("listen", v("range"), ts("t_input_ev"), row_closure("range_make"))),
+            e.let(
+                "l_range",
+                U("listen", v("range"), ts("t_input_ev"), row_closure("range_make")),
+            ),
             e.let("props", U("el", ll("props"), ts("t_div"), ts("c_section"))),
             k.m(
                 ll("rows"),
@@ -369,7 +424,10 @@ def module(e):
                 k.call(
                     "row_make",
                     e.rec(
-                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["row", "check", "range", "props"]],
+                        *[
+                            p(name, k.m(v(name), "move", e.tup()))
+                            for name in ["row", "check", "range", "props"]
+                        ],
                         p("visible", k.b(True)),
                         p("opacity", f(1)),
                         p("id", v("id")),
@@ -382,7 +440,10 @@ def module(e):
                 k.call(
                     "rowl_make",
                     e.rec(
-                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["l_sel", "l_check", "l_range"]],
+                        *[
+                            p(name, k.m(v(name), "move", e.tup()))
+                            for name in ["l_sel", "l_check", "l_range"]
+                        ],
                         p("id", v("id")),
                     ),
                 ),
@@ -408,7 +469,9 @@ def module(e):
             found(
                 v("id"),
                 "i",
-                e.seq(*row_at(v("i")), U("remove", rf("row")), U("remove", rf("props"))),
+                e.seq(
+                    *row_at(v("i")), U("remove", rf("row")), U("remove", rf("props"))
+                ),
                 e.seq(e.let("gone", k.m(ll("rows"), "remove", v("i")))),
             ),
             # the row's listeners, by the id
@@ -418,8 +481,13 @@ def module(e):
                 e.fld(e.fld(v("llc"), "rowls"), "len"),
                 "rowls",
                 k.if_(
-                    k.eq(e.fld(k.m(e.fld(v("llc"), "rowls"), "at", v("j")), "id"), v("id")),
-                    e.seq(e.let("gone", k.m(e.fld(v("llc"), "rowls"), "remove", v("j")))),
+                    k.eq(
+                        e.fld(k.m(e.fld(v("llc"), "rowls"), "at", v("j")), "id"),
+                        v("id"),
+                    ),
+                    e.seq(
+                        e.let("gone", k.m(e.fld(v("llc"), "rowls"), "remove", v("j")))
+                    ),
                     k.brk("rowls"),
                 ),
             ),
@@ -428,7 +496,12 @@ def module(e):
                 sel_is(v("id")),
                 k.ifelse(
                     k.gt(e.fld(ll("rows"), "len"), e.n(0)),
-                    k.set(ll("selected"), k.call("opt_i32_some", e.fld(k.m(ll("rows"), "at", e.n(0)), "id"))),
+                    k.set(
+                        ll("selected"),
+                        k.call(
+                            "opt_i32_some", e.fld(k.m(ll("rows"), "at", e.n(0)), "id")
+                        ),
+                    ),
                     k.set(ll("selected"), k.call("opt_i32_none")),
                 ),
             ),
@@ -446,9 +519,18 @@ def module(e):
             found(
                 v("id"),
                 "i",
-                k.if_(k.or_(k.lt(v("to"), e.n(0)), k.ge(v("to"), e.fld(ll("rows"), "len"))), trap(e)),
+                k.if_(
+                    k.or_(
+                        k.lt(v("to"), e.n(0)), k.ge(v("to"), e.fld(ll("rows"), "len"))
+                    ),
+                    trap(e),
+                ),
                 e.let("moved", k.m(ll("rows"), "remove", v("i"))),
-                k.m(ll("rows"), "insert", e.tup(v("to"), k.m(v("moved"), "move", e.tup()))),
+                k.m(
+                    ll("rows"),
+                    "insert",
+                    e.tup(v("to"), k.m(v("moved"), "move", e.tup())),
+                ),
                 *row_at(v("to")),
                 k.ifelse(
                     k.lt(k.add(v("to"), e.n(1)), e.fld(ll("rows"), "len")),
@@ -471,7 +553,14 @@ def module(e):
         ["llc", "id"],
         ["llc_ref", "t_i32"],
         "el_t",
-        over("ref", found(v("id"), "ri", k.ret(U("dup", e.fld(k.m(ll("rows"), "at", v("ri")), "props"))))),
+        over(
+            "ref",
+            found(
+                v("id"),
+                "ri",
+                k.ret(U("dup", e.fld(k.m(ll("rows"), "at", v("ri")), "props"))),
+            ),
+        ),
     )
     k.dep(
         x,
@@ -489,7 +578,14 @@ def module(e):
         "t_f64",
         over("ref", with_row(v("id"), "ref", k.ret(rf("opacity")))),
     )
-    k.dep(x, "ll_selected", ["llc"], ["llc_ref"], "opt_i32_t", over("ref", e.ret(ll("selected"))))
+    k.dep(
+        x,
+        "ll_selected",
+        ["llc"],
+        ["llc_ref"],
+        "opt_i32_t",
+        over("ref", e.ret(ll("selected"))),
+    )
     k.dep(
         x,
         "ll_sync",
@@ -535,7 +631,9 @@ def module(e):
                                                             e,
                                                             v("p"),
                                                             "bool",
-                                                            k.set(rf("visible"), v("ev")),
+                                                            k.set(
+                                                                rf("visible"), v("ev")
+                                                            ),
                                                         )
                                                     ],
                                                 ),
@@ -547,7 +645,10 @@ def module(e):
                                                             e,
                                                             v("p"),
                                                             "number",
-                                                            k.set(rf("opacity"), J("jr_num", v("ev"))),
+                                                            k.set(
+                                                                rf("opacity"),
+                                                                J("jr_num", v("ev")),
+                                                            ),
                                                         )
                                                     ],
                                                 ),
@@ -555,7 +656,13 @@ def module(e):
                                         ),
                                     ),
                                 ),
-                                p("none", e.seq(k.set(rf("visible"), k.b(True)), k.set(rf("opacity"), f(1)))),
+                                p(
+                                    "none",
+                                    e.seq(
+                                        k.set(rf("visible"), k.b(True)),
+                                        k.set(rf("opacity"), f(1)),
+                                    ),
+                                ),
                             ),
                             U("set_checked", rf("check"), rf("visible")),
                             U("set_value", rf("range"), rf("opacity")),

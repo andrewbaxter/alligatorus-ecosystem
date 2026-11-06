@@ -31,7 +31,9 @@ def module(e):
                     e,
                     xx(e),
                     loc(e),
-                    e.stage(e.seq(e.call(e.v("f"), e.s("a")), e.call(e.v("f"), e.s("b")))),
+                    e.stage(
+                        e.seq(e.call(e.v("f"), e.s("a")), e.call(e.v("f"), e.s("b")))
+                    ),
                 )
             ),
         ),
@@ -52,7 +54,8 @@ def module(e):
                         e.call(
                             e.fld(e.v("js"), "fn"),
                             e.rec(
-                                e.p("params", e.tup(e.fld(e.v("js"), "string"))), e.p("ret", e.fld(e.v("js"), "void"))
+                                e.p("params", e.tup(e.fld(e.v("js"), "string"))),
+                                e.p("ret", e.fld(e.v("js"), "void")),
                             ),
                         ),
                     ),
@@ -74,7 +77,12 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
+    top.append(
+        e.let(
+            "out",
+            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))),
+        )
+    )
     top.append(
         e.ret(
             e.call(
@@ -82,7 +90,16 @@ def module(e):
                 e.map_new(
                     e.mb.types_string(),
                     _bytes_t(e),
-                    e.p("main.js", _utf8(e, e.cat(e.fld(e.v("out"), "js"), e.s("//# sourceMappingURL=main.js.map\n")))),
+                    e.p(
+                        "main.js",
+                        _utf8(
+                            e,
+                            e.cat(
+                                e.fld(e.v("out"), "js"),
+                                e.s("//# sourceMappingURL=main.js.map\n"),
+                            ),
+                        ),
+                    ),
                     e.p("main.js.map", _utf8(e, e.fld(e.v("out"), "map"))),
                     e.p("frames.json", _utf8(e, e.fld(e.v("out"), "frames"))),
                 ),

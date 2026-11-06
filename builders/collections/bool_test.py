@@ -11,7 +11,10 @@ def _checks(e, lo, check, bump):
     """The checks: `bump()` adds one to the cell and yields 1 (so `bump() == 1` is a true boolean with an effect)."""
 
     def cell():
-        return e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+        return e.mb.field(
+            tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
+            e.n(0),
+        )
 
     def bumped():
         return e.eq(e.call(bump, e.tup()), e.n(1))
@@ -38,7 +41,10 @@ def _checks(e, lo, check, bump):
 
 
 def _bump_body(e, cell):
-    return e.seq(e.mb.set(cell, e.mb.operator_add(cell, e.n(1))), e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))))
+    return e.seq(
+        e.mb.set(cell, e.mb.operator_add(cell, e.n(1))),
+        e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))),
+    )
 
 
 def module(e, kind):
@@ -49,6 +55,8 @@ def module(e, kind):
     app.fn_type("bump_fn_t", [], "t_i32")
     check = app.lower()
     lo = app.lo
-    cell = e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+    cell = e.mb.field(
+        tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0)
+    )
     app.func("bump", [], "bump_fn_t", _bump_body(e, cell))
     return app.finish(_checks(e, lo, check, lo("bump")))

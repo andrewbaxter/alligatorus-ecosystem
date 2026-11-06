@@ -11,7 +11,13 @@ from .editor_fit import track_channel_at
 
 # A quarter circle of radius 50 mm recorded at 100 samples a second over a second: t, x, y, pressure.
 RAW = [
-    (i * 10.0, 50 * math.cos(math.pi / 2 * i / 100), 50 * math.sin(math.pi / 2 * i / 100), i / 100) for i in range(101)
+    (
+        i * 10.0,
+        50 * math.cos(math.pi / 2 * i / 100),
+        50 * math.sin(math.pi / 2 * i / 100),
+        i / 100,
+    )
+    for i in range(101)
 ]
 
 
@@ -33,7 +39,13 @@ def module(e):
             return e.fld(k.m(vec_, "at", i), name)
 
         def nat(sp, name, i):
-            return e.fld(e.mb.as_(k.m(e.fld(sp, "nodes"), "at", i), e.lower(e.fld(e.v("spline"), "node_mut"))), name)
+            return e.fld(
+                e.mb.as_(
+                    k.m(e.fld(sp, "nodes"), "at", i),
+                    e.lower(e.fld(e.v("spline"), "node_mut")),
+                ),
+                name,
+            )
 
         def count(vec_):
             return e.fld(vec_, "len")
@@ -49,7 +61,9 @@ def module(e):
                 tp, xp, yp, _ = RAW[i - 1]
                 speed = math.hypot(x - xp, y - yp) * 1000 / (t - tp)
             if i == 0:
-                speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
+                speed = (
+                    math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
+                )
             out += [
                 e.let("cs", k.call("f64s_new", e.tup())),
                 *[k.m(v("cs"), "push", k.f64(val)) for val in [pr, speed]],
@@ -86,19 +100,45 @@ def module(e):
                 e.let(
                     "off",
                     k.fabs(
-                        k.sub(k.lib("math", "m_hypot", col(v("smp"), "x", v("i")), col(v("smp"), "y", v("i"))), e.n(50))
+                        k.sub(
+                            k.lib(
+                                "math",
+                                "m_hypot",
+                                col(v("smp"), "x", v("i")),
+                                col(v("smp"), "y", v("i")),
+                            ),
+                            e.n(50),
+                        )
                     ),
                 ),
                 k.if_(k.gt(v("off"), v("worst")), e.mb.set(v("worst"), v("off"))),
             ),
             k.check(k.lt(v("worst"), e.n(0.3))),
             e.let("mid", k.div(e.mb.as_(count(v("smp")), k.lo("t_i32")), e.n(2))),
-            k.check(near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)),
-            k.check(near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(1)), e.n(math.pi * 25), 3.0)),
-            k.check(near(track_channel_at(k, e, v("track"), e.n(50), e.n(0)), e.n(0.5), 1e-9)),
+            k.check(
+                near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)
+            ),
+            k.check(
+                near(
+                    sample_channel_at(k, e, v("smp"), v("mid"), e.n(1)),
+                    e.n(math.pi * 25),
+                    3.0,
+                )
+            ),
+            k.check(
+                near(
+                    track_channel_at(k, e, v("track"), e.n(50), e.n(0)), e.n(0.5), 1e-9
+                )
+            ),
         ]
         return out
 
     return wasi_test.module(
-        e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE), ("fit", editor_fit.FILE)], checks
+        e,
+        [
+            ("math", math_wasm.FILE),
+            ("spline", vector_spline.FILE),
+            ("fit", editor_fit.FILE),
+        ],
+        checks,
     )

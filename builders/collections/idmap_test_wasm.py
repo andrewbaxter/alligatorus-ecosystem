@@ -8,7 +8,13 @@ def module(e):
     setup = []
     wasi_setup(e, setup)
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     # the owned value type, a constant for the idmap over it
     setup.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
@@ -46,18 +52,31 @@ def module(e):
             method(v, "get", e.n(id_)),
             "p",
             None,
-            e.p("some", e.mb.as_(e.fld(e.mb.field(e.v("p"), e.n(0)), "len"), lo("t_i32"))),
+            e.p(
+                "some",
+                e.mb.as_(e.fld(e.mb.field(e.v("p"), e.n(0)), "len"), lo("t_i32")),
+            ),
             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
         )
 
     def at(m, id_, index):
         """Whether `index_of(id_)` is `some(index)`."""
         return e.match_of(
-            method(m, "index_of", e.n(id_)), "i", None, e.p("some", e.eq(e.v("i"), e.n(index))), e.p("none", i1(0))
+            method(m, "index_of", e.n(id_)),
+            "i",
+            None,
+            e.p("some", e.eq(e.v("i"), e.n(index))),
+            e.p("none", i1(0)),
         )
 
     def absent(m, id_):
-        return e.match_of(method(m, "index_of", e.n(id_)), "i", None, e.p("some", i1(0)), e.p("none", i1(1)))
+        return e.match_of(
+            method(m, "index_of", e.n(id_)),
+            "i",
+            None,
+            e.p("some", i1(0)),
+            e.p("none", i1(1)),
+        )
 
     def i1(n):
         return e.mb.as_(e.n(n), lo("t_i1"))

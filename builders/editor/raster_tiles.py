@@ -10,9 +10,9 @@ An image is an owned record (`img_t`, `img_own`; `img_ref`/`img_mut` its borrow 
 `rt_data(img, i)` is tile `i`'s pixels (an `f32s` of `rt_tile_w * rt_tile_h * 4`), allocated zeroed when absent;
 `rt_has(img, i)` whether it is allocated and `rt_used(img)` how many are. `rt_mark(img, x0, y0, x1, y1)` makes the
 allocated tiles over a pixel rectangle (inclusive) dirty: each tile keeps the rectangle (tile pixels, inclusive:
-`drect_t`, four i32) painted on since its last redraw. Tiles: `rt_tiles(img)` is their count, `rt_dirty(img, i)` /
+`drect_t`, a record x0, y0, x1, y1 of i32) painted on since its last redraw. Tiles: `rt_tiles(img)` is their count, `rt_dirty(img, i)` /
 `rt_clean(img, i)` (an absent tile is never dirty), `rt_tile_w(img, i)` and `rt_tile_h(img, i)`,
-`rt_tile_rect(img, i)` (its world rectangle x0, y0, x1, y1: `rect_t`, four f64), `rt_tile_rgba(img, i, color, out)`
+`rt_tile_rect(img, i)` (its world rectangle: `rect_t`, a record x0, y0, x1, y1 of f64), `rt_tile_rgba(img, i, color, out)`
 (the dirty rectangle's pixels, the whole tile when absent or never redrawn, as opaque RGBA8 rows over white into
 the emptied `bytes` `out`; yields that rectangle). `rt_rgb8_row(img, color, y, out)` writes row `y` as RGB8 the
 same way (paper where no tile is)."""
@@ -25,7 +25,15 @@ from ..wasm.kit import Kit, library
 FILE = "raster-tiles.atz"
 TILE = 256
 
-TYPE_EXPORTS = ["img_t", "img_own", "img_raw", "img_ref", "img_mut", "rect_t", "drect_t"]
+TYPE_EXPORTS = [
+    "img_t",
+    "img_own",
+    "img_raw",
+    "img_ref",
+    "img_mut",
+    "rect_t",
+    "drect_t",
+]
 EXPORTS = [
     "rt_new",
     "rt_tile_at",
@@ -59,17 +67,30 @@ def module(e):
         ("color", raster_color.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
-    x.append(e.let("rect_t", k.tuple_t(["t_f64"] * 4)))
-    # a pixel rectangle in a tile (inclusive), or none
-    x.append(e.let("drect_t", k.tuple_t(["t_i32"] * 4)))
+    for name, elem in [("rect_t", "t_f64"), ("drect_t", "t_i32")]:
+        x.append(
+            e.let(
+                name,
+                e.call(
+                    e.fld(e.v("wasm"), "record"),
+                    e.rec(*[p(f, e.v(elem)) for f in editor_types.RECT_FIELDS]),
+                ),
+            )
+        )
     x.append(e.let("drect_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("drect_t"))))
     for f in ["t", "some", "none"]:
-        x.append(e.let("drect_opt_" + f, e.fld(e.v("drect_opt_r"), "type" if f == "t" else f)))
+        x.append(
+            e.let(
+                "drect_opt_" + f, e.fld(e.v("drect_opt_r"), "type" if f == "t" else f)
+            )
+        )
     # a tile: its pixels and the rectangle painted on since its last redraw
     record(e, x, "tile", [("data", "f32s_t"), ("dirty", "drect_opt_t")])
     x.append(e.let("tile_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("tile_t"))))
     for f in ["t", "some", "none"]:
-        x.append(e.let("tile_opt_" + f, e.fld(e.v("tile_opt_r"), "type" if f == "t" else f)))
+        x.append(
+            e.let("tile_opt_" + f, e.fld(e.v("tile_opt_r"), "type" if f == "t" else f))
+        )
     vec(e, x, "tiles", "tile_opt_t")
     record(
         e,
@@ -110,7 +131,13 @@ def module(e):
             e.let("tx", k.div(k.add(v("w"), e.n(TILE - 1)), e.n(TILE))),
             e.let("ty", k.div(k.add(v("h"), e.n(TILE - 1)), e.n(TILE))),
             e.let("tiles", k.call("tiles_new", e.tup())),
-            k.for_("i", 0, k.mul(v("tx"), v("ty")), "tiles", k.m(v("tiles"), "push", k.call("tile_opt_none", e.tup()))),
+            k.for_(
+                "i",
+                0,
+                k.mul(v("tx"), v("ty")),
+                "tiles",
+                k.m(v("tiles"), "push", k.call("tile_opt_none", e.tup())),
+            ),
             # one unpainted pixel: what an absent tile shows
             e.let("paper", k.call("f32s_new", e.tup())),
             k.for_("i", 0, e.n(4), "paper", k.m(v("paper"), "push", f32(0))),
@@ -141,7 +168,7 @@ def module(e):
         return k.mul(k.div(i, g("tx")), e.n(TILE))
 
     def drect(x0, y0, x1, y1):
-        return e.mb.as_(e.tup(x0, y0, x1, y1), k.lo("drect_t"))
+        return k.make("drect_t", x0=x0, y0=y0, x1=x1, y1=y1)
 
     def imin(a, b):
         return k.ifelse(k.lt(a, b), a, b)
@@ -155,7 +182,13 @@ def module(e):
         ["img", "i"],
         ["img_ref", "t_i32"],
         "t_i32",
-        e.ret(k.ifelse(k.gt(k.add(tile_x(v("i")), e.n(TILE)), g("w")), k.sub(g("w"), tile_x(v("i"))), k.i32(TILE))),
+        e.ret(
+            k.ifelse(
+                k.gt(k.add(tile_x(v("i")), e.n(TILE)), g("w")),
+                k.sub(g("w"), tile_x(v("i"))),
+                k.i32(TILE),
+            )
+        ),
     )
     k.dep(
         x,
@@ -163,7 +196,13 @@ def module(e):
         ["img", "i"],
         ["img_ref", "t_i32"],
         "t_i32",
-        e.ret(k.ifelse(k.gt(k.add(tile_y(v("i")), e.n(TILE)), g("h")), k.sub(g("h"), tile_y(v("i"))), k.i32(TILE))),
+        e.ret(
+            k.ifelse(
+                k.gt(k.add(tile_y(v("i")), e.n(TILE)), g("h")),
+                k.sub(g("h"), tile_y(v("i"))),
+                k.i32(TILE),
+            )
+        ),
     )
     k.dep(
         x,
@@ -171,7 +210,9 @@ def module(e):
         ["img", "x", "y"],
         ["img_ref", "t_i32", "t_i32"],
         "t_i32",
-        e.ret(k.add(k.mul(k.div(v("y"), e.n(TILE)), g("tx")), k.div(v("x"), e.n(TILE)))),
+        e.ret(
+            k.add(k.mul(k.div(v("y"), e.n(TILE)), g("tx")), k.div(v("x"), e.n(TILE)))
+        ),
     )
     k.dep(
         x,
@@ -180,8 +221,23 @@ def module(e):
         ["img_ref", "t_i32", "t_i32"],
         "t_i32",
         e.seq(
-            e.let("tw", k.dcall("rt_tile_w", v("img"), k.dcall("rt_tile_at", v("img"), v("x"), v("y")))),
-            e.ret(k.mul(k.add(k.mul(k.rem(v("y"), e.n(TILE)), v("tw")), k.rem(v("x"), e.n(TILE))), e.n(4))),
+            e.let(
+                "tw",
+                k.dcall(
+                    "rt_tile_w",
+                    v("img"),
+                    k.dcall("rt_tile_at", v("img"), v("x"), v("y")),
+                ),
+            ),
+            e.ret(
+                k.mul(
+                    k.add(
+                        k.mul(k.rem(v("y"), e.n(TILE)), v("tw")),
+                        k.rem(v("x"), e.n(TILE)),
+                    ),
+                    e.n(4),
+                )
+            ),
         ),
     )
     k.dep(
@@ -190,7 +246,15 @@ def module(e):
         ["img", "i"],
         ["img_ref", "t_i32"],
         "t_bool",
-        e.ret(e.match_of(k.m(g("tiles"), "at", v("i")), "_", None, p("some", k.b(True)), p("none", k.b(False)))),
+        e.ret(
+            e.match_of(
+                k.m(g("tiles"), "at", v("i")),
+                "_",
+                None,
+                p("some", k.b(True)),
+                p("none", k.b(False)),
+            )
+        ),
     )
     k.dep(x, "rt_used", ["img"], ["img_ref"], "t_i32", e.ret(g("used")))
     # Tile `i`'s pixels, allocated zeroed (unpainted) when absent.
@@ -206,7 +270,7 @@ def module(e):
                 e.let("tw", k.dcall("rt_tile_w", v("img"), v("i"))),
                 e.let("th", k.dcall("rt_tile_h", v("img"), v("i"))),
                 e.let("data", k.call("f32s_new", e.tup())),
-                k.for_("j", 0, k.mul(k.mul(v("tw"), v("th")), e.n(4)), "pixels", k.m(v("data"), "push", f32(0))),
+                k.m(v("data"), "zeroed", k.mul(k.mul(v("tw"), v("th")), e.n(4))),
                 k.set(g("used"), k.add(g("used"), e.n(1))),
                 e.seq(
                     e.let("tiles", k.mut(g("tiles"), "tiles")),
@@ -222,7 +286,12 @@ def module(e):
                                         "dirty",
                                         k.call(
                                             "drect_opt_some",
-                                            drect(k.i32(0), k.i32(0), k.sub(v("tw"), e.n(1)), k.sub(v("th"), e.n(1))),
+                                            drect(
+                                                k.i32(0),
+                                                k.i32(0),
+                                                k.sub(v("tw"), e.n(1)),
+                                                k.sub(v("th"), e.n(1)),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -258,10 +327,18 @@ def module(e):
             e.let("oy", tile_y(v("i"))),
             e.let("tw", k.dcall("rt_tile_w", v("img"), v("i"))),
             e.let("th", k.dcall("rt_tile_h", v("img"), v("i"))),
-            e.let("a", clamp_i(k.sub(v("x0"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))),
-            e.let("b", clamp_i(k.sub(v("y0"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))),
-            e.let("c", clamp_i(k.sub(v("x1"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))),
-            e.let("d", clamp_i(k.sub(v("y1"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))),
+            e.let(
+                "a", clamp_i(k.sub(v("x0"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))
+            ),
+            e.let(
+                "b", clamp_i(k.sub(v("y0"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))
+            ),
+            e.let(
+                "c", clamp_i(k.sub(v("x1"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))
+            ),
+            e.let(
+                "d", clamp_i(k.sub(v("y1"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))
+            ),
             e.match_of(
                 k.m(g("tiles"), "at", v("i")),
                 "t",
@@ -279,10 +356,10 @@ def module(e):
                                 k.call(
                                     "drect_opt_some",
                                     drect(
-                                        imin(v("a"), e.mb.field(v("r"), e.n(0))),
-                                        imin(v("b"), e.mb.field(v("r"), e.n(1))),
-                                        imax(v("c"), e.mb.field(v("r"), e.n(2))),
-                                        imax(v("d"), e.mb.field(v("r"), e.n(3))),
+                                        imin(v("a"), e.fld(v("r"), "x0")),
+                                        imin(v("b"), e.fld(v("r"), "y0")),
+                                        imax(v("c"), e.fld(v("r"), "x1")),
+                                        imax(v("d"), e.fld(v("r"), "y1")),
                                     ),
                                 ),
                             ),
@@ -290,7 +367,11 @@ def module(e):
                         p(
                             "none",
                             k.set(
-                                e.fld(v("t"), "dirty"), k.call("drect_opt_some", drect(v("a"), v("b"), v("c"), v("d")))
+                                e.fld(v("t"), "dirty"),
+                                k.call(
+                                    "drect_opt_some",
+                                    drect(v("a"), v("b"), v("c"), v("d")),
+                                ),
                             ),
                         ),
                     ),
@@ -308,10 +389,22 @@ def module(e):
         e.seq(
             # an empty rectangle (inclusive bounds crossed) marks nothing
             k.if_(k.or_(k.lt(v("x1"), v("x0")), k.lt(v("y1"), v("y0"))), k.ret()),
-            e.let("ta", clamp_i(k.div(v("x0"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1)))),
-            e.let("tb", clamp_i(k.div(v("x1"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1)))),
-            e.let("tc", clamp_i(k.div(v("y0"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1)))),
-            e.let("td", clamp_i(k.div(v("y1"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1)))),
+            e.let(
+                "ta",
+                clamp_i(k.div(v("x0"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1))),
+            ),
+            e.let(
+                "tb",
+                clamp_i(k.div(v("x1"), e.n(TILE)), k.i32(0), k.sub(g("tx"), e.n(1))),
+            ),
+            e.let(
+                "tc",
+                clamp_i(k.div(v("y0"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1))),
+            ),
+            e.let(
+                "td",
+                clamp_i(k.div(v("y1"), e.n(TILE)), k.i32(0), k.sub(g("ty"), e.n(1))),
+            ),
             k.for_(
                 "j",
                 v("tc"),
@@ -347,7 +440,16 @@ def module(e):
                 k.m(g("tiles"), "at", v("i")),
                 "t",
                 None,
-                p("some", e.match_of(e.fld(v("t"), "dirty"), "_", None, p("some", k.b(True)), p("none", k.b(False)))),
+                p(
+                    "some",
+                    e.match_of(
+                        e.fld(v("t"), "dirty"),
+                        "_",
+                        None,
+                        p("some", k.b(True)),
+                        p("none", k.b(False)),
+                    ),
+                ),
                 p("none", k.b(False)),
             )
         ),
@@ -373,20 +475,32 @@ def module(e):
         ["img_ref", "t_i32"],
         "rect_t",
         e.ret(
-            e.mb.as_(
-                e.tup(
-                    k.add(g("x0"), k.mul(k.to_f64(tile_x(v("i"))), g("mmpp"))),
-                    k.add(g("y0"), k.mul(k.to_f64(tile_y(v("i"))), g("mmpp"))),
-                    k.add(
-                        g("x0"),
-                        k.mul(k.to_f64(k.add(tile_x(v("i")), k.dcall("rt_tile_w", v("img"), v("i")))), g("mmpp")),
-                    ),
-                    k.add(
-                        g("y0"),
-                        k.mul(k.to_f64(k.add(tile_y(v("i")), k.dcall("rt_tile_h", v("img"), v("i")))), g("mmpp")),
+            k.make(
+                "rect_t",
+                x0=k.add(g("x0"), k.mul(k.to_f64(tile_x(v("i"))), g("mmpp"))),
+                y0=k.add(g("y0"), k.mul(k.to_f64(tile_y(v("i"))), g("mmpp"))),
+                x1=k.add(
+                    g("x0"),
+                    k.mul(
+                        k.to_f64(
+                            k.add(
+                                tile_x(v("i")), k.dcall("rt_tile_w", v("img"), v("i"))
+                            )
+                        ),
+                        g("mmpp"),
                     ),
                 ),
-                k.lo("rect_t"),
+                y1=k.add(
+                    g("y0"),
+                    k.mul(
+                        k.to_f64(
+                            k.add(
+                                tile_y(v("i")), k.dcall("rt_tile_h", v("img"), v("i"))
+                            )
+                        ),
+                        g("mmpp"),
+                    ),
+                ),
             )
         ),
     )
@@ -395,7 +509,10 @@ def module(e):
         """Pushes a pixel's display bytes (and 255 when `alpha`) from `data` (an `f32s` borrow) at `px_index`."""
         return e.seq(
             e.let("rgb", k.m(v("color"), "rgb", e.tup(data, px_index))),
-            *[k.m(out, "push", C("rc_srgb", e.mb.field(v("rgb"), e.n(c)))) for c in range(3)],
+            *[
+                k.m(out, "push", C("rc_srgb", e.mb.field(v("rgb"), e.n(c))))
+                for c in range(3)
+            ],
             *([k.m(out, "push", e.mb.as_(e.n(255), k.lo("t_u8")))] if alpha else []),
         )
 
@@ -405,7 +522,10 @@ def module(e):
             k.m(g("tiles"), "at", i),
             "t",
             None,
-            p("some", e.seq(e.let("data", k.ref(e.fld(v("t"), "data"), "f32s")), present)),
+            p(
+                "some",
+                e.seq(e.let("data", k.ref(e.fld(v("t"), "data"), "f32s")), present),
+            ),
             p("none", absent),
         )
 
@@ -419,7 +539,12 @@ def module(e):
             k.m(v("out"), "clear", e.tup()),
             e.let("tw", k.dcall("rt_tile_w", v("img"), v("i"))),
             e.let("th", k.dcall("rt_tile_h", v("img"), v("i"))),
-            e.let("full", drect(k.i32(0), k.i32(0), k.sub(v("tw"), e.n(1)), k.sub(v("th"), e.n(1)))),
+            e.let(
+                "full",
+                drect(
+                    k.i32(0), k.i32(0), k.sub(v("tw"), e.n(1)), k.sub(v("th"), e.n(1))
+                ),
+            ),
             e.match_of(
                 k.m(g("tiles"), "at", v("i")),
                 "t",
@@ -429,20 +554,32 @@ def module(e):
                     e.seq(
                         e.let("data", k.ref(e.fld(v("t"), "data"), "f32s")),
                         e.let(
-                            "r", e.match_of(e.fld(v("t"), "dirty"), "d", None, p("some", v("d")), p("none", v("full")))
+                            "r",
+                            e.match_of(
+                                e.fld(v("t"), "dirty"),
+                                "d",
+                                None,
+                                p("some", v("d")),
+                                p("none", v("full")),
+                            ),
                         ),
                         k.for_(
                             "yy",
-                            e.mb.field(v("r"), e.n(1)),
-                            k.add(e.mb.field(v("r"), e.n(3)), e.n(1)),
+                            e.fld(v("r"), "y0"),
+                            k.add(e.fld(v("r"), "y1"), e.n(1)),
                             "rows",
                             k.for_(
                                 "xx",
-                                e.mb.field(v("r"), e.n(0)),
-                                k.add(e.mb.field(v("r"), e.n(2)), e.n(1)),
+                                e.fld(v("r"), "x0"),
+                                k.add(e.fld(v("r"), "x1"), e.n(1)),
                                 "cols",
                                 push_rgb(
-                                    v("out"), v("data"), k.mul(k.add(k.mul(v("yy"), v("tw")), v("xx")), e.n(4)), True
+                                    v("out"),
+                                    v("data"),
+                                    k.mul(
+                                        k.add(k.mul(v("yy"), v("tw")), v("xx")), e.n(4)
+                                    ),
+                                    True,
                                 ),
                             ),
                         ),
@@ -454,7 +591,11 @@ def module(e):
                     e.seq(
                         e.let("paper", k.ref(g("paper"), "f32s")),
                         k.for_(
-                            "q", 0, k.mul(v("tw"), v("th")), "pixels", push_rgb(v("out"), v("paper"), k.i32(0), True)
+                            "q",
+                            0,
+                            k.mul(v("tw"), v("th")),
+                            "pixels",
+                            push_rgb(v("out"), v("paper"), k.i32(0), True),
                         ),
                         k.ret(v("full")),
                     ),
@@ -477,7 +618,12 @@ def module(e):
                 "cols",
                 with_tile(
                     k.dcall("rt_tile_at", v("img"), v("xx"), v("y")),
-                    push_rgb(v("out"), v("data"), k.dcall("rt_local", v("img"), v("xx"), v("y")), False),
+                    push_rgb(
+                        v("out"),
+                        v("data"),
+                        k.dcall("rt_local", v("img"), v("xx"), v("y")),
+                        False,
+                    ),
                     e.seq(
                         e.let("paper", k.ref(g("paper"), "f32s")),
                         push_rgb(v("out"), v("paper"), k.i32(0), False),

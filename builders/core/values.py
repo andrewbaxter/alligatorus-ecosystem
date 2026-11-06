@@ -79,7 +79,10 @@ def _eres_cve_t(e):
 def _arg_cve(e, label):
     return [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), label + ": argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), label + ": argument has no value")),
+        ),
     ]
 
 
@@ -90,7 +93,16 @@ def _need(e, label, typ, iface, what):
         e.let("ik", lookup(e, xx(e), typ, e.lower(e.fld(e.v(iface), "type")))),
         e.if_only(
             e.not_(e.fld(e.v("ik"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), e.cat(e.s(label + ": type "), ty_desc(e, typ), e.s(" has no " + what)))),
+            ret_m(
+                e,
+                err_cve(
+                    e,
+                    loc(e),
+                    e.cat(
+                        e.s(label + ": type "), ty_desc(e, typ), e.s(" has no " + what)
+                    ),
+                ),
+            ),
         ),
     ]
 
@@ -110,12 +122,24 @@ def module(e):
     # with `match`; its constructors take `()`.
     for union, variants in [
         ("bkind_u", [("bk_ref", "ref"), ("bk_mut", "mut")]),
-        ("mself_u", [("ms_shared", "shared"), ("ms_mut", "mut"), ("ms_inherit", "inherit")]),
+        (
+            "mself_u",
+            [("ms_shared", "shared"), ("ms_mut", "mut"), ("ms_inherit", "inherit")],
+        ),
         ("mresult_u", [("mr_value", "value"), ("mr_borrow", "borrow")]),
     ]:
         top.append(e.let(union, e.call_m0(e.v("d"), "union")))
         for name, tag in variants:
-            top.append(e.let(name, e.call_m(e.v(union), "variant", e.rec(p("tag", e.s(tag)), p("type_ref", e.rec())))))
+            top.append(
+                e.let(
+                    name,
+                    e.call_m(
+                        e.v(union),
+                        "variant",
+                        e.rec(p("tag", e.s(tag)), p("type_ref", e.rec())),
+                    ),
+                )
+            )
     top.append(e.let("retag", e.call_m0(e.v("d"), "interface")))
     top.append(e.interface_impl(e.v("retag"), False))
     top.append(
@@ -150,35 +174,59 @@ def module(e):
         e,
         top,
         "hash_i",
-        ("hash", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        (
+            "hash",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
         id_name="hash_id",
     )
     def_iface(
         e,
         top,
         "eq_i",
-        ("eq", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("a", cve_t(e)), p("b", cve_t(e))), _eres_cve_t(e)),
+        (
+            "eq",
+            e.rec(
+                p("xx", xx_t(e)), p("loc", loc_t(e)), p("a", cve_t(e)), p("b", cve_t(e))
+            ),
+            _eres_cve_t(e),
+        ),
         id_name="eq_id",
     )
     def_iface(
-        e, top, "zero_i", ("zero", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), _eres_cve_t(e)), id_name="zero_id"
+        e,
+        top,
+        "zero_i",
+        ("zero", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), _eres_cve_t(e)),
+        id_name="zero_id",
     )
     def_iface(e, top, "ident_i", ("ident", e.tup(), unique_t(e)), id_name="ident_id")
     def_iface(
         e,
         top,
         "leaves_i",
-        ("leaves", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))), e.call(e.mb.types_eresult(), e.tup())),
+        (
+            "leaves",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))),
+            e.call(e.mb.types_eresult(), e.tup()),
+        ),
         id_name="leaves_id",
     )
     def_iface(
         e,
         top,
         "plain_i",
-        ("plain", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        (
+            "plain",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
         id_name="plain_id",
     )
-    def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
+    def_iface(
+        e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id"
+    )
     def_iface(
         e,
         top,
@@ -186,7 +234,10 @@ def module(e):
         (
             "method_kinds",
             e.tup(),
-            e.rec(p("self", e.fld(e.v("mself_u"), "type")), p("result", e.fld(e.v("mresult_u"), "type"))),
+            e.rec(
+                p("self", e.fld(e.v("mself_u"), "type")),
+                p("result", e.fld(e.v("mresult_u"), "type")),
+            ),
         ),
         id_name="mkind_id",
     )
@@ -218,10 +269,14 @@ def module(e):
         body(
             e,
             *_arg_cve(e, "values.eq"),
-            e.let("tk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple"))),
+            e.let(
+                "tk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple"))
+            ),
             e.if_only(
                 e.not_(e.fld(e.v("tk"), "is_some")),
-                ret_m(e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")),
+                ret_m(
+                    e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")
+                ),
             ),
             e.let("parts", e.map_new(e.mb.types_string(), cve_t(e))),
             e.let("ni", e.rec(p("i", e.int_of(0)))),
@@ -231,17 +286,32 @@ def module(e):
                     asp_iface(e, "tuple"),
                     "take_elements",
                     e.fld(e.v("tk"), "value"),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("value", cve_value(e, e.v("argv"))),
+                    ),
                 ),
                 "er",
                 e.seq(
-                    e.call_m(e.v("parts"), "put", e.tup(e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er")))),
+                    e.call_m(
+                        e.v("parts"),
+                        "put",
+                        e.tup(
+                            e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er"))
+                        ),
+                    ),
                     e.incr(e.fld(e.v("ni"), "i")),
                 ),
             ),
             e.if_only(
                 e.not_(e.eq(e.fld(e.v("ni"), "i"), e.int_of(2))),
-                ret_m(e, err_cve(e, loc(e), "values.eq: argument must be a tuple of two values")),
+                ret_m(
+                    e,
+                    err_cve(
+                        e, loc(e), "values.eq: argument must be a tuple of two values"
+                    ),
+                ),
             ),
             e.let("av", e.call_m(e.v("parts"), "get", e.s("0"))),
             e.let("bv", e.call_m(e.v("parts"), "get", e.s("1"))),
@@ -252,7 +322,12 @@ def module(e):
                     e.lower(e.fld(e.v("eq_i"), "type")),
                     "eq",
                     _impl(e),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("a", e.v("av")), p("b", e.v("bv"))),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("a", e.v("av")),
+                        p("b", e.v("bv")),
+                    ),
                 )
             ),
         ),
@@ -267,7 +342,10 @@ def module(e):
             *_arg_cve(e, "values.size"),
             *const_type_arg(e, "values.size", e.v("argv"), "st"),
             *_need(e, "values.size", e.v("st"), "size_i", "size"),
-            e.let("n", bim(e, e.lower(e.fld(e.v("size_i"), "type")), "size", _impl(e), xx(e))),
+            e.let(
+                "n",
+                bim(e, e.lower(e.fld(e.v("size_i"), "type")), "size", _impl(e), xx(e)),
+            ),
             e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("n"))))),
         ),
     )
@@ -281,7 +359,12 @@ def module(e):
             *_arg_cve(e, "values.align"),
             *const_type_arg(e, "values.align", e.v("argv"), "st"),
             *_need(e, "values.align", e.v("st"), "align_i", "alignment"),
-            e.let("n", bim(e, e.lower(e.fld(e.v("align_i"), "type")), "align", _impl(e), xx(e))),
+            e.let(
+                "n",
+                bim(
+                    e, e.lower(e.fld(e.v("align_i"), "type")), "align", _impl(e), xx(e)
+                ),
+            ),
             e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("n"))))),
         ),
     )
@@ -308,7 +391,11 @@ def module(e):
                 e.match_of(
                     e.call(
                         e.mb.reinterpret(),
-                        e.tup(loc(e), cve_value(e, a(e, "cv")), e.lower(e.fld(e.v("retag"), "type"))),
+                        e.tup(
+                            loc(e),
+                            cve_value(e, a(e, "cv")),
+                            e.lower(e.fld(e.v("retag"), "type")),
+                        ),
                     ),
                     "__t",
                     None,
@@ -323,7 +410,12 @@ def module(e):
         top,
         "values",
         "retag_value",
-        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e)), p("type", e.mb.eval_type())),
+        e.rec(
+            p("xx", xx_t(e)),
+            p("loc", loc_t(e)),
+            p("cv", cve_t(e)),
+            p("type", e.mb.eval_type()),
+        ),
         cve_t(e),
     )
     fn_impl(
@@ -336,7 +428,11 @@ def module(e):
             e.match_of(
                 e.call(
                     e.mb.reinterpret(),
-                    e.tup(loc(e), cve_value(e, a(e, "cv")), e.mb.builtin("types", "value_dynamic")),
+                    e.tup(
+                        loc(e),
+                        cve_value(e, a(e, "cv")),
+                        e.mb.builtin("types", "value_dynamic"),
+                    ),
                 ),
                 "__d",
                 None,
@@ -352,7 +448,10 @@ def module(e):
                                     "value",
                                     e.call(
                                         e.eval_builtin("value_dynamic"),
-                                        e.rec(p("source", e.fld(e.v("__d"), "source")), p("type", a(e, "type"))),
+                                        e.rec(
+                                            p("source", e.fld(e.v("__d"), "source")),
+                                            p("type", a(e, "type")),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -374,7 +473,10 @@ def module(e):
                                 "retag",
                                 e.call(
                                     e.mb.must_reinterpret(),
-                                    e.tup(cve_value(e, a(e, "cv")), e.lower(e.fld(e.v("retag"), "type"))),
+                                    e.tup(
+                                        cve_value(e, a(e, "cv")),
+                                        e.lower(e.fld(e.v("retag"), "type")),
+                                    ),
                                 ),
                                 a(e, "type"),
                             ),

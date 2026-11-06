@@ -23,12 +23,17 @@ ZSTD_LEVEL = 19
 
 
 def _decompress(path):
-    return subprocess.run(["zstd", "-d", "-q", "-c", str(path)], check=True, capture_output=True).stdout.decode()
+    return subprocess.run(
+        ["zstd", "-d", "-q", "-c", str(path)], check=True, capture_output=True
+    ).stdout.decode()
 
 
 def _compress(text):
     return subprocess.run(
-        ["zstd", f"-{ZSTD_LEVEL}", "-q", "-c"], input=text.encode(), check=True, capture_output=True
+        ["zstd", f"-{ZSTD_LEVEL}", "-q", "-c"],
+        input=text.encode(),
+        check=True,
+        capture_output=True,
     ).stdout
 
 

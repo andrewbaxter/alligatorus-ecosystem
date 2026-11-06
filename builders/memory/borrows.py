@@ -86,7 +86,9 @@ def setter_t(e):
 
 def must(e, res):
     """Unwraps an eresult inside a host function, rethrowing its errors."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
+    return e.match_of(
+        res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r")))
+    )
 
 
 def rec_xl(e, *fields):
@@ -117,7 +119,13 @@ def under_bind(e, label, under, br_t, between=()):
             e.not_(e.fld(e.v("ub"), "is_some")),
             ret_m(
                 e,
-                e.eresult_err(br_t, loc(e), e.cat(e.s(label + ": "), ty_desc(e, under), e.s(" cannot be bound"))),
+                e.eresult_err(
+                    br_t,
+                    loc(e),
+                    e.cat(
+                        e.s(label + ": "), ty_desc(e, under), e.s(" cannot be bound")
+                    ),
+                ),
             ),
         ),
         *between,
@@ -126,7 +134,13 @@ def under_bind(e, label, under, br_t, between=()):
             "r",
             unwrap_m(
                 e,
-                bim(e, e.mb.eval_aspect_bind(), "bind", e.fld(e.v("ub"), "value"), rec_xl(e, p("cv", e.v("v")))),
+                bim(
+                    e,
+                    e.mb.eval_aspect_bind(),
+                    "bind",
+                    e.fld(e.v("ub"), "value"),
+                    rec_xl(e, p("cv", e.v("v"))),
+                ),
                 br_t,
             ),
         ),
@@ -145,7 +159,11 @@ def under_initial_bind(e, label, under, slot):
                 e.eresult_err(
                     binding_t(e),
                     loc(e),
-                    e.cat(e.s(label + ": "), ty_desc(e, under), e.s(" cannot be a parameter")),
+                    e.cat(
+                        e.s(label + ": "),
+                        ty_desc(e, under),
+                        e.s(" cannot be a parameter"),
+                    ),
                 ),
             ),
         ),
@@ -173,7 +191,10 @@ def slot_retagged(e, under):
         e,
         e.lower(e.fld(e.v("values"), "retag_slot")),
         "retag_slot",
-        e.call(e.mb.must_reinterpret(), e.tup(a(e, "slot"), e.lower(e.fld(e.v("values"), "retag_slot")))),
+        e.call(
+            e.mb.must_reinterpret(),
+            e.tup(a(e, "slot"), e.lower(e.fld(e.v("values"), "retag_slot"))),
+        ),
         under,
     )
 
@@ -201,7 +222,10 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
                                 e.mb.eval_bind_result(),
                                 e.rec(
                                     p("code", e.fld(e.v("r"), "code")),
-                                    p("binding", make_binding(e.fld(e.v("r"), "binding"), br_t)),
+                                    p(
+                                        "binding",
+                                        make_binding(e.fld(e.v("r"), "binding"), br_t),
+                                    ),
                                 ),
                             ),
                         )
@@ -218,9 +242,13 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
                 "initial_bind",
                 body(
                     e,
-                    *under_initial_bind(e, label, under, a(e, "slot") if slot is None else slot),
+                    *under_initial_bind(
+                        e, label, under, a(e, "slot") if slot is None else slot
+                    ),
                     *pre,
-                    e.ret(e.eresult_ok(binding_t(e), make_binding(e.v("r"), binding_t(e)))),
+                    e.ret(
+                        e.eresult_ok(binding_t(e), make_binding(e.v("r"), binding_t(e)))
+                    ),
                 ),
             ),
         )
@@ -236,7 +264,14 @@ def cat_m(e, first, second, ret_inner):
         e,
         try_er(
             e,
-            hf_rec(e, "h_cat", p("xx", xx(e)), p("loc", loc(e)), p("first", first), p("second", second)),
+            hf_rec(
+                e,
+                "h_cat",
+                p("xx", xx(e)),
+                p("loc", loc(e)),
+                p("first", first),
+                p("second", second),
+            ),
             code_t(e),
         ),
         ret_inner,
@@ -244,11 +279,19 @@ def cat_m(e, first, second, ret_inner):
 
 
 def setter_set(e, setter, binding, drop_modified):
-    return bim(e, setter_t(e), "set", setter, rec_xl(e, p("new_binding", binding), p("drop_modified", drop_modified)))
+    return bim(
+        e,
+        setter_t(e),
+        "set",
+        setter,
+        rec_xl(e, p("new_binding", binding), p("drop_modified", drop_modified)),
+    )
 
 
 def binding_use(e, binding, setter, code):
-    return bim(e, binding_t(e), "use", binding, rec_xl(e, p("setter", setter), p("code", code)))
+    return bim(
+        e, binding_t(e), "use", binding, rec_xl(e, p("setter", setter), p("code", code))
+    )
 
 
 def consumed(e):
@@ -272,7 +315,9 @@ def const_str(e, cv):
 def dispatch(e, own_ids, fallback):
     branches = []
     for id_ in own_ids:
-        branches.append((e.eq(a(e, "key"), id_), e.opt_some(e.mb.types_aspect(), outer(e))))
+        branches.append(
+            (e.eq(a(e, "key"), id_), e.opt_some(e.mb.types_aspect(), outer(e)))
+        )
     return e.mb.if_of(branches, fallback)
 
 
@@ -316,7 +361,11 @@ def bk(e, mut):
 def is_mut(e, kind):
     """Whether the borrow kind `kind` is the mutable one."""
     return e.match_of(
-        kind, "__k", None, p("mut", e.mb.as_(e.b(True), bool_t(e))), p("ref", e.mb.as_(e.b(False), bool_t(e)))
+        kind,
+        "__k",
+        None,
+        p("mut", e.mb.as_(e.b(True), bool_t(e))),
+        p("ref", e.mb.as_(e.b(False), bool_t(e))),
     )
 
 
@@ -336,12 +385,21 @@ def kind_above(e, asked, given):
 
 def ms_is(e, mself, tag):
     """Whether the method self kind `mself` is the variant `tag` (`shared`, `mut`, `inherit`)."""
-    return e.match_of(mself, "__m", e.mb.as_(e.b(False), bool_t(e)), p(tag, e.mb.as_(e.b(True), bool_t(e))))
+    return e.match_of(
+        mself,
+        "__m",
+        e.mb.as_(e.b(False), bool_t(e)),
+        p(tag, e.mb.as_(e.b(True), bool_t(e))),
+    )
 
 
 def mr_is_borrow(e, mresult):
     return e.match_of(
-        mresult, "__r", None, p("borrow", e.mb.as_(e.b(True), bool_t(e))), p("value", e.mb.as_(e.b(False), bool_t(e)))
+        mresult,
+        "__r",
+        None,
+        p("borrow", e.mb.as_(e.b(True), bool_t(e))),
+        p("value", e.mb.as_(e.b(False), bool_t(e))),
     )
 
 
@@ -367,7 +425,12 @@ def _reserve(e, gen, root, path):
     return e.call_m(
         tr(e),
         "reserve",
-        e.rec(p("gen", gen), p("root", root), p("path", path), p("id", e.call_m(tr(e), "next_id", e.tup()))),
+        e.rec(
+            p("gen", gen),
+            p("root", root),
+            p("path", path),
+            p("id", e.call_m(tr(e), "next_id", e.tup())),
+        ),
     )
 
 
@@ -416,12 +479,22 @@ def has_owned(e, owned):
 
 
 def _unreserve(e, origin, held):
-    """Statement value: reservation `held` of the reference with provenance `origin` ends (nothing when `held` is
-    none: no reservation)."""
-    return e.if_else(
+    """Statement: reservation `held` of the reference with provenance `origin` ends (nothing when `held` is none: no
+    reservation)."""
+    return e.if_only(
         e.fld(held, "is_some"),
-        e.call_m(tr(e), "unreserve", e.rec(p("root", origin_root(e, origin)), p("id", e.fld(held, "value")))),
-        e.int_of(0),
+        e.seq(
+            e.let(
+                "__rel",
+                e.call_m(
+                    tr(e),
+                    "unreserve",
+                    e.rec(
+                        p("root", origin_root(e, origin)), p("id", e.fld(held, "value"))
+                    ),
+                ),
+            )
+        ),
     )
 
 
@@ -429,18 +502,34 @@ def lb_acc(e, typ, field):
     return acc(e, xx(e), typ, "lb_m", field)
 
 
+def is_lb_over(e, under_, dest):
+    """Whether `dest` is a borrow type over `under_` or over a type it converts to (an upcast)."""
+    return and_b(
+        e,
+        is_lb(e, dest),
+        or_b(
+            e,
+            is_equal(e, xx(e), under_, lb_acc(e, dest, "under")),
+            type_can_convert(e, xx(e), loc(e), under_, lb_acc(e, dest, "under")),
+        ),
+    )
+
+
 def _is_runtime(e, cv):
     """Whether the value of `cv` is a runtime value (one a reference can be retagged over), not a constant
     (values.atz's `is_runtime_value`)."""
     return e.call(
-        e.lower(e.fld(e.v("values"), "is_runtime_value")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", cv))
+        e.lower(e.fld(e.v("values"), "is_runtime_value")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", cv)),
     )
 
 
 def key_text(e, keycv):
     """A field key as a path component: its text for a constant string, else `*` (an index)."""
     return e.if_else(
-        has_b(e, xx(e), cve_type(e, keycv), e.mb.eval_aspect_string_const()), const_str(e, keycv), e.dstr("*")
+        has_b(e, xx(e), cve_type(e, keycv), e.mb.eval_aspect_string_const()),
+        const_str(e, keycv),
+        e.dstr("*"),
     )
 
 
@@ -497,7 +586,13 @@ def root_drop_m(e, gen, id_, what, ret_inner):
         e.call_m(
             tr(e),
             "root_drop",
-            e.rec(p("loc", loc(e)), p("gen", gen), p("root", id_), p("id", id_), p("what", e.s(what))),
+            e.rec(
+                p("loc", loc(e)),
+                p("gen", gen),
+                p("root", id_),
+                p("id", id_),
+                p("what", e.s(what)),
+            ),
         ),
         ret_inner,
     )
@@ -510,7 +605,9 @@ def plain_refused(e, owned, under):
         ty_desc(e, owned),
         e.s(" cannot become a plain "),
         ty_desc(e, under),
-        e.s(" (the plain value could outlive the borrow): declare a ref or mut of the owned type there, or move() or"),
+        e.s(
+            " (the plain value could outlive the borrow): declare a ref or mut of the owned type there, or move() or"
+        ),
         e.s(" forget() the owner"),
     )
 
@@ -577,8 +674,10 @@ def _braw(e, x):
                             cve_t(e),
                         ),
                     ),
-                    e.let("__rel", _unreserve(e, in_(e, "origin"), in_(e, "held"))),
-                    e.ret(ok_cve(e, retag_m(e, in_(e, "self"), in_(e, "under"), cve_t(e)))),
+                    _unreserve(e, in_(e, "origin"), in_(e, "held")),
+                    e.ret(
+                        ok_cve(e, retag_m(e, in_(e, "self"), in_(e, "under"), cve_t(e)))
+                    ),
                 ),
             ),
             p("exception_type", e.option_type_lowered_none()),
@@ -606,7 +705,10 @@ def delegate_field(e, x, obj, under, under_x, missing, wrap=None, prelude=()):
                     e,
                     *prelude,
                     e.let("uf", lookup(e, xx(e), under(), asp_iface(e, "field"))),
-                    e.if_only(e.not_(e.fld(e.v("uf"), "is_some")), ret_m(e, err_cve(e, loc(e), missing))),
+                    e.if_only(
+                        e.not_(e.fld(e.v("uf"), "is_some")),
+                        ret_m(e, err_cve(e, loc(e), missing)),
+                    ),
                     e.let("v", retag_m(e, a(e, "value"), under(), cve_t(e))),
                     e.let(
                         "r",
@@ -629,7 +731,10 @@ def delegate_field(e, x, obj, under, under_x, missing, wrap=None, prelude=()):
                 body(
                     e,
                     e.let("uf", lookup(e, xx(e), under(), asp_iface(e, "field"))),
-                    e.if_only(e.not_(e.fld(e.v("uf"), "is_some")), ret_m(e, e.option_type_lowered_none())),
+                    e.if_only(
+                        e.not_(e.fld(e.v("uf"), "is_some")),
+                        ret_m(e, e.option_type_lowered_none()),
+                    ),
                     e.ret(
                         bim(
                             e,
@@ -646,9 +751,25 @@ def delegate_field(e, x, obj, under, under_x, missing, wrap=None, prelude=()):
                 "keys",
                 body(
                     e,
-                    e.let("uf", lookup(e, e.v("arg"), under_x(e.v("arg")), asp_iface(e, "field"))),
-                    e.if_only(e.not_(e.fld(e.v("uf"), "is_some")), ret_m(e, e.list_new(e.mb.types_constkey()))),
-                    e.ret(bim(e, asp_iface(e, "field"), "keys", e.fld(e.v("uf"), "value"), e.v("arg"))),
+                    e.let(
+                        "uf",
+                        lookup(
+                            e, e.v("arg"), under_x(e.v("arg")), asp_iface(e, "field")
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(e.fld(e.v("uf"), "is_some")),
+                        ret_m(e, e.list_new(e.mb.types_constkey())),
+                    ),
+                    e.ret(
+                        bim(
+                            e,
+                            asp_iface(e, "field"),
+                            "keys",
+                            e.fld(e.v("uf"), "value"),
+                            e.v("arg"),
+                        )
+                    ),
                 ),
             ),
         )
@@ -660,7 +781,11 @@ def lunion_dispatch(e, under, cap, origin, path, held):
     `lunion` over that aspect (resolved here, where the context is at hand) carrying the reference's provenance.
     """
     return (
-        and_b(e, e.eq(a(e, "key"), asp_id(e, "union")), has_b(e, xx(e), under, asp_iface(e, "union"))),
+        and_b(
+            e,
+            e.eq(a(e, "key"), asp_id(e, "union")),
+            has_b(e, xx(e), under, asp_iface(e, "union")),
+        ),
         e.opt_some(
             e.mb.types_aspect(),
             mk(
@@ -692,7 +817,11 @@ def _lunion_impl(e, x):
                     asp_iface(e, "union"),
                     "test",
                     in_(e, "inner"),
-                    rec_xl(e, p("base", a(e, "base")), p("variant_index", a(e, "variant_index"))),
+                    rec_xl(
+                        e,
+                        p("base", a(e, "base")),
+                        p("variant_index", a(e, "variant_index")),
+                    ),
                 ),
             ),
             p(
@@ -708,7 +837,11 @@ def _lunion_impl(e, x):
                                 asp_iface(e, "union"),
                                 "extract",
                                 in_(e, "inner"),
-                                rec_xl(e, p("base", a(e, "base")), p("variant_index", a(e, "variant_index"))),
+                                rec_xl(
+                                    e,
+                                    p("base", a(e, "base")),
+                                    p("variant_index", a(e, "variant_index")),
+                                ),
                             ),
                         ),
                     ),
@@ -737,7 +870,14 @@ def _host_fns(e, x):
     def xl():
         return [p("xx", e.types_expr_context()), p("loc", e.types_loc())]
 
-    fn_def(e, x, TARGET, "h_cat", e.rec(*xl(), p("first", code_t(e)), p("second", code_t(e))), code_t(e))
+    fn_def(
+        e,
+        x,
+        TARGET,
+        "h_cat",
+        e.rec(*xl(), p("first", code_t(e)), p("second", code_t(e))),
+        code_t(e),
+    )
     fn_throws(e, "h_cat", errs_t(e))
     fn_impl(
         e,
@@ -745,8 +885,12 @@ def _host_fns(e, x):
         "h_cat",
         body(
             e,
-            e.if_only(e.not_(is_target_code(e, a(e, "first"))), ret_m(e, a(e, "second"))),
-            e.if_only(e.not_(is_target_code(e, a(e, "second"))), ret_m(e, a(e, "first"))),
+            e.if_only(
+                e.not_(is_target_code(e, a(e, "first"))), ret_m(e, a(e, "second"))
+            ),
+            e.if_only(
+                e.not_(is_target_code(e, a(e, "second"))), ret_m(e, a(e, "first"))
+            ),
             e.ret(
                 must(
                     e,
@@ -755,7 +899,13 @@ def _host_fns(e, x):
                         e.mb.eval_target(),
                         "seq",
                         e.fld(xx(e), "target"),
-                        e.rec(p("loc", loc(e)), p("entries", e.list_new(code_t(e), a(e, "first"), a(e, "second")))),
+                        e.rec(
+                            p("loc", loc(e)),
+                            p(
+                                "entries",
+                                e.list_new(code_t(e), a(e, "first"), a(e, "second")),
+                            ),
+                        ),
                     ),
                 )
             ),
@@ -836,16 +986,28 @@ def _host_fns(e, x):
         came from is consumed by this access, and a plain result is a copy nothing checks).
         """
         return e.if_else(
-            and_b(e, tracked, and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r")))),
+            and_b(
+                e,
+                tracked,
+                and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+            ),
             e.if_else(
                 e.fld(a(e, "held"), "is_some"),
                 a(e, "held"),
-                e.opt_some(int_t(e), _reserve(e, origin_gen(e, a(e, "origin")), origin_root(e, a(e, "origin")), path)),
+                e.opt_some(
+                    int_t(e),
+                    _reserve(
+                        e,
+                        origin_gen(e, a(e, "origin")),
+                        origin_root(e, a(e, "origin")),
+                        path,
+                    ),
+                ),
             ),
             e.mb.labeled(
                 "hz",
                 e.seq(
-                    e.let("__rel", _unreserve(e, a(e, "origin"), a(e, "held"))),
+                    _unreserve(e, a(e, "origin"), a(e, "held")),
                     e.mb.return_to("hz", e.opt_none(int_t(e))),
                 ),
             ),
@@ -872,7 +1034,12 @@ def _host_fns(e, x):
                             mk(
                                 e,
                                 "lmeth",
-                                p("mcv", cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "r")))),
+                                p(
+                                    "mcv",
+                                    cv_of(
+                                        e, code_none(e, loc(e)), cve_value(e, a(e, "r"))
+                                    ),
+                                ),
                                 p("cap", a(e, "cap")),
                                 p("origin", a(e, "origin")),
                                 p("path", a(e, "path")),
@@ -890,7 +1057,11 @@ def _host_fns(e, x):
                     e.let(
                         "h1",
                         hold(
-                            or_b(e, lb_acc(e, e.v("rt"), "declared"), has_owned(e, lb_acc(e, e.v("rt"), "owned"))),
+                            or_b(
+                                e,
+                                lb_acc(e, e.v("rt"), "declared"),
+                                has_owned(e, lb_acc(e, e.v("rt"), "owned")),
+                            ),
                             e.v("npath"),
                         ),
                     ),
@@ -920,7 +1091,15 @@ def _host_fns(e, x):
                     e,
                     has_b(e, xx(e), e.v("rt"), deref_t_v(e)),
                     has(
-                        e, xx(e), bim0(e, deref_t_v(e), "pointee", lookup_v(e, xx(e), e.v("rt"), deref_t_v(e))), "lb_m"
+                        e,
+                        xx(e),
+                        bim0(
+                            e,
+                            deref_t_v(e),
+                            "pointee",
+                            lookup_v(e, xx(e), e.v("rt"), deref_t_v(e)),
+                        ),
+                        "lb_m",
                     ),
                 ),
             ),
@@ -937,7 +1116,11 @@ def _host_fns(e, x):
                                 e,
                                 a(e, "cap"),
                                 e.v("rt"),
-                                e.if_else(e.v("to_borrow"), e.opt_some(ty(e), e.v("rt")), e.opt_none(ty(e))),
+                                e.if_else(
+                                    e.v("to_borrow"),
+                                    e.opt_some(ty(e), e.v("rt")),
+                                    e.opt_none(ty(e)),
+                                ),
                                 e.b(False),
                                 a(e, "origin"),
                                 e.v("npath"),
@@ -947,7 +1130,7 @@ def _host_fns(e, x):
                     ),
                 ),
             ),
-            e.let("__rel", _unreserve(e, a(e, "origin"), a(e, "held"))),
+            _unreserve(e, a(e, "origin"), a(e, "held")),
             e.ret(a(e, "r")),
         ),
     )
@@ -959,8 +1142,19 @@ def merge_gen(e, set_, self_gen, self_id, others, obj):
     return [
         e.let("cands", e.list_new(int_t(e))),
         e.push(e.v("cands"), self_gen),
-        e.foreach(others, "o2", e.push(e.v("cands"), e.call_m(reinterpret(e, e.v("o2"), obj), "gen", e.tup()))),
-        e.let("mgen", e.call_m(set_, "merge_gen", e.rec(p("gens", e.v("cands")), p("id", self_id)))),
+        e.foreach(
+            others,
+            "o2",
+            e.push(
+                e.v("cands"), e.call_m(reinterpret(e, e.v("o2"), obj), "gen", e.tup())
+            ),
+        ),
+        e.let(
+            "mgen",
+            e.call_m(
+                set_, "merge_gen", e.rec(p("gens", e.v("cands")), p("id", self_id))
+            ),
+        ),
     ]
 
 
@@ -977,7 +1171,10 @@ def is_lb(e, typ):
     return and_b(
         e,
         has_b(e, xx(e), typ, ident_t),
-        e.eq(bim0(e, ident_t, "ident", lookup_v(e, xx(e), typ, ident_t)), lv(e, "lborrow_ident_id")),
+        e.eq(
+            bim0(e, ident_t, "ident", lookup_v(e, xx(e), typ, ident_t)),
+            lv(e, "lborrow_ident_id"),
+        ),
     )
 
 
@@ -1010,17 +1207,23 @@ def _lborrow(e, x):
         ("path", path_t(e)),
         ("held", opt_int_t(e)),
     ]
-    x.append(e.impl_interface(e.v("lborrow"), t(e, "lb_m"), *[p(f, in_(e, f)) for f, _ in fields]))
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"), t(e, "lb_m"), *[p(f, in_(e, f)) for f, _ in fields]
+        )
+    )
 
     def under():
         return in_(e, "under")
 
     def use_(kind, ret_inner):
-        return use_m(e, in_(e, "origin"), in_(e, "path"), kind, in_(e, "held"), ret_inner)
+        return use_m(
+            e, in_(e, "origin"), in_(e, "path"), kind, in_(e, "held"), ret_inner
+        )
 
     def release():
         """Statement: the reservation ends (the value is consumed, converted, bound or dropped)."""
-        return e.let("__rel", _unreserve(e, in_(e, "origin"), in_(e, "held")))
+        return _unreserve(e, in_(e, "origin"), in_(e, "held"))
 
     def same_lb(other):
         """Whether `other` is a borrow type of this kind over this under (its provenance aside)."""
@@ -1032,7 +1235,10 @@ def _lborrow(e, x):
                 kind_eq(e, in_(e, "kind"), lb_acc(e, other, "kind")),
                 and_b(
                     e,
-                    e.eq(has_owned(e, in_(e, "owned")), has_owned(e, lb_acc(e, other, "owned"))),
+                    e.eq(
+                        has_owned(e, in_(e, "owned")),
+                        has_owned(e, lb_acc(e, other, "owned")),
+                    ),
                     is_equal(e, xx(e), under(), lb_acc(e, other, "under")),
                 ),
             ),
@@ -1066,28 +1272,43 @@ def _lborrow(e, x):
     def is_lb_over_convertible(dest):
         """Whether `dest` is a borrow type over a type this under converts to (an upcast of the referent)."""
         return and_b(
-            e,
-            is_lb(e, dest),
-            and_b(
-                e,
-                e.not_(is_equal(e, xx(e), under(), lb_acc(e, dest, "under"))),
-                type_can_convert(e, xx(e), loc(e), under(), lb_acc(e, dest, "under")),
-            ),
+            e, e.not_(is_lb_of(e, dest, under())), is_lb_over(e, under(), dest)
         )
 
     self_type(
         e,
         x,
         "lborrow",
-        e.cat(e.if_else(is_mut(e, in_(e, "kind")), e.dstr("mut "), e.dstr("ref ")), ty_desc(e, under())),
+        e.cat(
+            e.if_else(is_mut(e, in_(e, "kind")), e.dstr("mut "), e.dstr("ref ")),
+            ty_desc(e, under()),
+        ),
         e.mb.if_of(
             [
-                (e.eq(a(e, "key"), asp_id(e, "field")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "set")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "initial_bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), e.mb.eval_aspect_drop_dynamic_id()), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), lv(e, "lb_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "field")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "set")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "bind")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "initial_bind")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), e.mb.eval_aspect_drop_dynamic_id()),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), lv(e, "lb_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 (
                     and_b(
                         e,
@@ -1109,7 +1330,11 @@ def _lborrow(e, x):
                         and_b(
                             e,
                             e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
-                            and_b(e, has_origin(e, in_(e, "origin")), has_owned(e, in_(e, "owned"))),
+                            and_b(
+                                e,
+                                has_origin(e, in_(e, "origin")),
+                                has_owned(e, in_(e, "owned")),
+                            ),
                         ),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
@@ -1128,7 +1353,16 @@ def _lborrow(e, x):
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
         # plain value of its under type (a raw handle kept in a record, a host import's result): an unchecked root.
-        body(e, e.ret(or_b(e, same_lb(a(e, "source_type")), is_equal(e, xx(e), under(), a(e, "source_type"))))),
+        body(
+            e,
+            e.ret(
+                or_b(
+                    e,
+                    same_lb(a(e, "source_type")),
+                    is_equal(e, xx(e), under(), a(e, "source_type")),
+                )
+            ),
+        ),
         body(e, e.ret(ok_cve(e, retag_m(e, a(e, "cv"), outer(e), cve_t(e))))),
         # A reference casts to a borrow type whose kind it allows over the same under (a reborrow) or over a type the
         # under converts to (an upcast, the provenance kept) and, unless it is a borrow of an owned thing with a root
@@ -1139,8 +1373,14 @@ def _lborrow(e, x):
             e,
             and_b(
                 e,
-                or_b(e, is_lb_of(e, a(e, "dest_type"), under()), is_lb_over_convertible(a(e, "dest_type"))),
-                e.not_(kind_above(e, lb_acc(e, a(e, "dest_type"), "kind"), in_(e, "kind"))),
+                or_b(
+                    e,
+                    is_lb_of(e, a(e, "dest_type"), under()),
+                    is_lb_over_convertible(a(e, "dest_type")),
+                ),
+                e.not_(
+                    kind_above(e, lb_acc(e, a(e, "dest_type"), "kind"), in_(e, "kind"))
+                ),
             ),
             or_b(
                 e,
@@ -1156,11 +1396,26 @@ def _lborrow(e, x):
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.if_only(
                         kind_above(e, e.v("bk"), in_(e, "kind")),
-                        ret_m(e, err_cve(e, loc(e), "a shared reference cannot be borrowed mutably")),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "a shared reference cannot be borrowed mutably",
+                            ),
+                        ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     release(),
-                    ret_m(e, ok_cve(e, retag_m(e, a(e, "cv"), reborrow(e.v("bk"), e.b(True)), cve_t(e)))),
+                    ret_m(
+                        e,
+                        ok_cve(
+                            e,
+                            retag_m(
+                                e, a(e, "cv"), reborrow(e.v("bk"), e.b(True)), cve_t(e)
+                            ),
+                        ),
+                    ),
                 ),
             ),
             e.if_only(
@@ -1169,7 +1424,14 @@ def _lborrow(e, x):
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.if_only(
                         kind_above(e, e.v("bk"), in_(e, "kind")),
-                        ret_m(e, err_cve(e, loc(e), "a shared reference cannot be borrowed mutably")),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "a shared reference cannot be borrowed mutably",
+                            ),
+                        ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     release(),
@@ -1186,17 +1448,37 @@ def _lborrow(e, x):
                             ),
                         ),
                     ),
-                    ret_m(e, ok_cve(e, retag_m(e, e.v("uc"), upcast_borrow(a(e, "dest_type")), cve_t(e)))),
+                    ret_m(
+                        e,
+                        ok_cve(
+                            e,
+                            retag_m(
+                                e, e.v("uc"), upcast_borrow(a(e, "dest_type")), cve_t(e)
+                            ),
+                        ),
+                    ),
                 ),
             ),
             e.if_only(
-                and_b(e, has_owned(e, in_(e, "owned")), has_origin(e, in_(e, "origin"))),
-                ret_m(e, err_cve(e, loc(e), plain_refused(e, e.fld(in_(e, "owned"), "value"), under()))),
+                and_b(
+                    e, has_owned(e, in_(e, "owned")), has_origin(e, in_(e, "origin"))
+                ),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        plain_refused(e, e.fld(in_(e, "owned"), "value"), under()),
+                    ),
+                ),
             ),
             e.let("__u2", use_(bk(e, False), cve_t(e))),
             release(),
             e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
-            e.if_only(is_equal(e, xx(e), under(), a(e, "dest_type")), ret_m(e, ok_cve(e, e.v("v")))),
+            e.if_only(
+                is_equal(e, xx(e), under(), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, e.v("v"))),
+            ),
             e.ret(cast_value(e, xx(e), loc(e), a(e, "dest_type"), e.v("v"))),
         ),
         same_lb(a(e, "other")),
@@ -1215,7 +1497,9 @@ def _lborrow(e, x):
                         ty_desc(e, outer(e)),
                         e.s(") of its own "),
                         ty_desc(e, e.fld(in_(e, "owned"), "value")),
-                        e.s(": return an owned value (move() it out) or a borrow of a parameter"),
+                        e.s(
+                            ": return an owned value (move() it out) or a borrow of a parameter"
+                        ),
                     ),
                 ),
             ),
@@ -1261,7 +1545,12 @@ def _lborrow(e, x):
                     has_owned(e, in_(e, "owned")),
                     and_b(
                         e,
-                        has_b(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()),
+                        has_b(
+                            e,
+                            xx(e),
+                            cve_type(e, a(e, "key")),
+                            e.mb.eval_aspect_string_const(),
+                        ),
                         e.eq(const_str(e, a(e, "key")), e.s("raw")),
                     ),
                 ),
@@ -1294,11 +1583,16 @@ def _lborrow(e, x):
                     e,
                     e.if_only(
                         e.not_(is_mut(e, in_(e, "kind"))),
-                        ret_m(e, err_cve(e, loc(e), "assignment through a shared reference")),
+                        ret_m(
+                            e,
+                            err_cve(e, loc(e), "assignment through a shared reference"),
+                        ),
                     ),
                     e.if_only(
                         e.not_(cve_has(e, a(e, "value"))),
-                        ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
+                        ret_m(
+                            e, err_cve(e, loc(e), "assigned expression has no value")
+                        ),
                     ),
                     e.let("__u", use_(bk(e, True), cve_t(e))),
                     release(),
@@ -1318,24 +1612,45 @@ def _lborrow(e, x):
                                     e.mb.eval_aspect_set(),
                                     "set",
                                     e.fld(e.v("us"), "value"),
-                                    rec_xl(e, p("target", e.v("sv0")), p("value", a(e, "value"))),
+                                    rec_xl(
+                                        e,
+                                        p("target", e.v("sv0")),
+                                        p("value", a(e, "value")),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
-                    e.let("os", lookup(e, xx(e), e.fld(in_(e, "owned"), "value"), e.mb.eval_aspect_set())),
+                    e.let(
+                        "os",
+                        lookup(
+                            e,
+                            xx(e),
+                            e.fld(in_(e, "owned"), "value"),
+                            e.mb.eval_aspect_set(),
+                        ),
+                    ),
                     e.if_only(
                         e.not_(e.fld(e.v("os"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "the owned value is not assignable")),
+                        ret_m(
+                            e, err_cve(e, loc(e), "the owned value is not assignable")
+                        ),
                     ),
-                    e.let("sv", retag_m(e, a(e, "target"), e.fld(in_(e, "owned"), "value"), cve_t(e))),
+                    e.let(
+                        "sv",
+                        retag_m(
+                            e, a(e, "target"), e.fld(in_(e, "owned"), "value"), cve_t(e)
+                        ),
+                    ),
                     e.ret(
                         bim(
                             e,
                             e.mb.eval_aspect_set(),
                             "set",
                             e.fld(e.v("os"), "value"),
-                            rec_xl(e, p("target", e.v("sv")), p("value", a(e, "value"))),
+                            rec_xl(
+                                e, p("target", e.v("sv")), p("value", a(e, "value"))
+                            ),
                         )
                     ),
                 ),
@@ -1344,7 +1659,9 @@ def _lborrow(e, x):
     )
 
     def lbb(inner, gen, id_):
-        return mk(e, "lbb", p("inner", inner), p("lb", outer(e)), p("gen", gen), p("id", id_))
+        return mk(
+            e, "lbb", p("inner", inner), p("lb", outer(e)), p("gen", gen), p("id", id_)
+        )
 
     # Binding: a declared borrow type, or a derived reference to an owned thing (at the kind it allows: cast it to
     # its ref type to hold less), binds as a tracked borrow (registered with its root when it has one; a root itself
@@ -1358,10 +1675,18 @@ def _lborrow(e, x):
                 body(
                     e,
                     *under_bind(
-                        e, "reference", under(), br_t, between=[e.let("__u", use_(bk(e, False), br_t)), release()]
+                        e,
+                        "reference",
+                        under(),
+                        br_t,
+                        between=[e.let("__u", use_(bk(e, False), br_t)), release()],
                     ),
                     e.if_only(
-                        and_b(e, e.not_(in_(e, "declared")), e.not_(has_owned(e, in_(e, "owned")))),
+                        and_b(
+                            e,
+                            e.not_(in_(e, "declared")),
+                            e.not_(has_owned(e, in_(e, "owned"))),
+                        ),
                         ret_m(e, e.eresult_ok(br_t, e.v("r"))),
                     ),
                     e.let("gen", e.call_m(tr(e), "cur_gen", e.tup())),
@@ -1397,7 +1722,14 @@ def _lborrow(e, x):
                                 e.mb.eval_bind_result(),
                                 e.rec(
                                     p("code", e.fld(e.v("r"), "code")),
-                                    p("binding", lbb(e.fld(e.v("r"), "binding"), e.v("gen"), e.v("id"))),
+                                    p(
+                                        "binding",
+                                        lbb(
+                                            e.fld(e.v("r"), "binding"),
+                                            e.v("gen"),
+                                            e.v("id"),
+                                        ),
+                                    ),
                                 ),
                             ),
                         )
@@ -1415,7 +1747,9 @@ def _lborrow(e, x):
                 "initial_bind",
                 body(
                     e,
-                    *under_initial_bind(e, "reference", under(), slot_retagged(e, under())),
+                    *under_initial_bind(
+                        e, "reference", under(), slot_retagged(e, under())
+                    ),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
@@ -1434,7 +1768,12 @@ def _lborrow(e, x):
         e.impl_interface(
             e.v("lborrow"),
             e.mb.eval_aspect_drop_dynamic(),
-            p("drop", body(e, release(), e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e)))))),
+            p(
+                "drop",
+                body(
+                    e, release(), e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e))))
+                ),
+            ),
         )
     )
     # Consuming the value (it becomes a runtime operand) ends its reservation; the under type converts it.
@@ -1472,7 +1811,13 @@ def _lborrow(e, x):
                 body(
                     e,
                     e.ret(
-                        bim(e, dynamic_t, "jvm_class", lookup_v(e, e.v("arg"), in_(e, "under"), dynamic_t), e.v("arg"))
+                        bim(
+                            e,
+                            dynamic_t,
+                            "jvm_class",
+                            lookup_v(e, e.v("arg"), in_(e, "under"), dynamic_t),
+                            e.v("arg"),
+                        )
                     ),
                 ),
             ),
@@ -1490,7 +1835,14 @@ def _lbb_impl(e, x):
         return lb_acc(e, in_(e, "lb"), f)
 
     def lbb(inner, gen, id_):
-        return mk(e, "lbb", p("inner", inner), p("lb", in_(e, "lb")), p("gen", gen), p("id", id_))
+        return mk(
+            e,
+            "lbb",
+            p("inner", inner),
+            p("lb", in_(e, "lb")),
+            p("gen", gen),
+            p("id", id_),
+        )
 
     x.append(
         e.impl_interface(
@@ -1500,7 +1852,9 @@ def _lbb_impl(e, x):
                 "use",
                 e.seq(
                     e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
-                    e.let("rid", _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e))),
+                    e.let(
+                        "rid", _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e))
+                    ),
                     e.ret(
                         retag_v(
                             e,
@@ -1535,7 +1889,12 @@ def _lbb_impl(e, x):
                 "drop",
                 body(
                     e,
-                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped", code_t(e))),
+                    e.let(
+                        "__rd",
+                        root_drop_m(
+                            e, in_(e, "gen"), in_(e, "id"), "dropped", code_t(e)
+                        ),
+                    ),
                     e.if_only(
                         has_origin(e, lb_f("origin")),
                         e.seq(
@@ -1560,7 +1919,11 @@ def _lbb_impl(e, x):
                 "fork",
                 lbb(
                     bim0(e, binding_t(e), "fork", in_(e, "inner")),
-                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
+                    e.call_m(
+                        tr(e),
+                        "fork_gen",
+                        e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id"))),
+                    ),
                     in_(e, "id"),
                 ),
             ),
@@ -1572,18 +1935,33 @@ def _lbb_impl(e, x):
                     e.foreach(
                         a(e, "others"),
                         "o",
-                        e.push(e.v("inners"), e.call_m(reinterpret(e, e.v("o"), "lbb"), "inner", e.tup())),
+                        e.push(
+                            e.v("inners"),
+                            e.call_m(reinterpret(e, e.v("o"), "lbb"), "inner", e.tup()),
+                        ),
                     ),
-                    *merge_gen(e, tr(e), in_(e, "gen"), in_(e, "id"), a(e, "others"), "lbb"),
+                    *merge_gen(
+                        e, tr(e), in_(e, "gen"), in_(e, "id"), a(e, "others"), "lbb"
+                    ),
                     e.let(
                         "m",
                         unwrap_m(
                             e,
-                            bim(e, binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
+                            bim(
+                                e,
+                                binding_t(e),
+                                "merge",
+                                in_(e, "inner"),
+                                rec_xl(e, p("others", e.v("inners"))),
+                            ),
                             binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(binding_t(e), lbb(e.v("m"), e.v("mgen"), in_(e, "id")))),
+                    e.ret(
+                        e.eresult_ok(
+                            binding_t(e), lbb(e.v("m"), e.v("mgen"), in_(e, "id"))
+                        )
+                    ),
                 ),
             ),
         )
@@ -1644,17 +2022,32 @@ def _lmeth(e, x):
                 "call",
                 body(
                     e,
-                    e.let("kinds", bim0(e, _mkind_t(e), "method_kinds", lookup_v(e, xx(e), mt(), _mkind_t(e)))),
+                    e.let(
+                        "kinds",
+                        bim0(
+                            e,
+                            _mkind_t(e),
+                            "method_kinds",
+                            lookup_v(e, xx(e), mt(), _mkind_t(e)),
+                        ),
+                    ),
                     e.let("sk", e.fld(e.v("kinds"), "self")),
                     e.if_only(
-                        and_b(e, ms_is(e, e.v("sk"), "mut"), e.not_(is_mut(e, in_(e, "cap")))),
+                        and_b(
+                            e,
+                            ms_is(e, e.v("sk"), "mut"),
+                            e.not_(is_mut(e, in_(e, "cap"))),
+                        ),
                         ret_m(
                             e,
                             err_cve(
                                 e,
                                 loc(e),
                                 e.cat(
-                                    ty_desc(e, mt()), e.s(" mutates its receiver, reached through a shared reference")
+                                    ty_desc(e, mt()),
+                                    e.s(
+                                        " mutates its receiver, reached through a shared reference"
+                                    ),
                                 ),
                             ),
                         ),
@@ -1668,7 +2061,11 @@ def _lmeth(e, x):
                                     e,
                                     in_(e, "origin"),
                                     in_(e, "path"),
-                                    e.if_else(ms_is(e, e.v("sk"), "mut"), bk(e, True), bk(e, False)),
+                                    e.if_else(
+                                        ms_is(e, e.v("sk"), "mut"),
+                                        bk(e, True),
+                                        bk(e, False),
+                                    ),
                                     in_(e, "held"),
                                     cve_t(e),
                                 ),
@@ -1684,14 +2081,18 @@ def _lmeth(e, x):
                                 asp_iface(e, "function"),
                                 "call",
                                 fimpl(),
-                                rec_xl(e, p("function", in_(e, "mcv")), p("argument", a(e, "argument"))),
+                                rec_xl(
+                                    e,
+                                    p("function", in_(e, "mcv")),
+                                    p("argument", a(e, "argument")),
+                                ),
                             ),
                         ),
                     ),
                     e.let("is_borrow", mr_is_borrow(e, e.fld(e.v("kinds"), "result"))),
-                    e.let(
-                        "__rel",
-                        e.if_else(e.v("is_borrow"), e.int_of(0), _unreserve(e, in_(e, "origin"), in_(e, "held"))),
+                    e.if_only(
+                        e.not_(e.v("is_borrow")),
+                        _unreserve(e, in_(e, "origin"), in_(e, "held")),
                     ),
                     *call_result(
                         e,
@@ -1714,7 +2115,13 @@ def _lmeth(e, x):
             ),
             p(
                 "exception_type",
-                bim(e, asp_iface(e, "function"), "exception_type", fimpl(), rec_xl(e, p("function", in_(e, "mcv")))),
+                bim(
+                    e,
+                    asp_iface(e, "function"),
+                    "exception_type",
+                    fimpl(),
+                    rec_xl(e, p("function", in_(e, "mcv"))),
+                ),
             ),
         )
     )
@@ -1726,7 +2133,16 @@ def _derive_fns(e, x):
     reference reads as its under; any other type: as itself)."""
     for name, mut in [("c_ref", False), ("c_mut", True)]:
         fn_def(
-            e, x, TARGET, name, e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("type", ty(e))), ty(e)
+            e,
+            x,
+            TARGET,
+            name,
+            e.rec(
+                p("xx", e.types_expr_context()),
+                p("loc", e.types_loc()),
+                p("type", ty(e)),
+            ),
+            ty(e),
         )
         fn_impl(
             e,
@@ -1739,8 +2155,16 @@ def _derive_fns(e, x):
                     lb(
                         e,
                         bk(e, mut),
-                        e.if_else(e.v("__ho"), acc(e, xx(e), a(e, "type"), "owner_m", "under"), a(e, "type")),
-                        e.if_else(e.v("__ho"), e.opt_some(ty(e), a(e, "type")), e.opt_none(ty(e))),
+                        e.if_else(
+                            e.v("__ho"),
+                            acc(e, xx(e), a(e, "type"), "owner_m", "under"),
+                            a(e, "type"),
+                        ),
+                        e.if_else(
+                            e.v("__ho"),
+                            e.opt_some(ty(e), a(e, "type")),
+                            e.opt_none(ty(e)),
+                        ),
                         e.b(True),
                         no_origin(e),
                         empty_path(e),
@@ -1766,17 +2190,39 @@ def defs(e, x):
     ]
     def_iface(e, x, "lb_m", *lb_fields)
     def_obj(e, x, "lborrow", "borrow type", e.rec(*lb_fields))
-    def_obj(e, x, "lbb", "borrow binding", e.rec(p("inner", binding_t(e)), p("lb", ty(e)), *gen_id))
-    def_obj(e, x, "lbs", "borrow binding setter", e.rec(p("setter", setter_t(e)), p("lb", ty(e)), *gen_id))
+    def_obj(
+        e,
+        x,
+        "lbb",
+        "borrow binding",
+        e.rec(p("inner", binding_t(e)), p("lb", ty(e)), *gen_id),
+    )
+    def_obj(
+        e,
+        x,
+        "lbs",
+        "borrow binding setter",
+        e.rec(p("setter", setter_t(e)), p("lb", ty(e)), *gen_id),
+    )
     for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
-        x.append(e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+        x.append(
+            e.method_impl(
+                e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
+            )
+        )
     provenance = [
         p("cap", bkind_t(e)),
         p("origin", opt_origin_t(e)),
         p("path", path_t(e)),
         p("held", opt_int_t(e)),
     ]
-    def_obj(e, x, "lunion", "tracked match", e.rec(p("inner", asp_iface(e, "union")), *provenance))
+    def_obj(
+        e,
+        x,
+        "lunion",
+        "tracked match",
+        e.rec(p("inner", asp_iface(e, "union")), *provenance),
+    )
     def_obj(e, x, "lmeth", "tracked method", e.rec(p("mcv", cve_t(e)), *provenance))
     def_obj(
         e,
@@ -1803,7 +2249,14 @@ def build(e, x):
     _derive_fns(e, x)
 
 
-VALUE_EXPORTS = ["tracker", "h_cat", "h_use", "h_wrap", "lborrow_ident_id", "owner_m_id"]
+VALUE_EXPORTS = [
+    "tracker",
+    "h_cat",
+    "h_use",
+    "h_wrap",
+    "lborrow_ident_id",
+    "owner_m_id",
+]
 TYPE_EXPORTS = ["lb_m", "owner_m"]
 NEW_EXPORTS = ["lborrow", "lunion", "braw"]
 

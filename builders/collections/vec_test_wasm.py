@@ -15,11 +15,22 @@ def module(e):
     wasi_setup(e, setup)
     setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     for name in ["ptr_cast", "ptr_to_int"]:
         setup.append(e.let(name, e.fld(e.v("wasm"), name)))
-    setup.append(e.let("pair_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))))
+    setup.append(
+        e.let(
+            "pair_t",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        )
+    )
 
     top = []
     wasi_top(e, top, setup)
@@ -49,7 +60,10 @@ def module(e):
                 e.call(
                     e.fld(e.v("wasm"), "data_fn"),
                     e.rec(
-                        e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("elem", e.v("t_u32")), e.p("values", values)
+                        e.p("mod", e.v("m")),
+                        e.p("name", e.s(name)),
+                        e.p("elem", e.v("t_u32")),
+                        e.p("values", values),
                     ),
                 ),
             )
@@ -71,7 +85,12 @@ def module(e):
 
     def counted_loop(label, limit, body):
         return apps.counted_loop(
-            e, e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())), lo("t_i32"), label, limit, body
+            e,
+            e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
+            lo("t_i32"),
+            label,
+            limit,
+            body,
         )
 
     wasi_finish(
@@ -86,7 +105,12 @@ def module(e):
                 check(e.mb.operator_ge(e.fld(e.v("v"), "cap"), e.n(COUNT))),
                 e.let("sum", e.mb.as_(e.n(0), lo("t_i32"))),
                 counted_loop(
-                    "sum", COUNT, e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i"))))
+                    "sum",
+                    COUNT,
+                    e.mb.set(
+                        e.v("sum"),
+                        e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i"))),
+                    ),
                 ),
                 check(e.eq(e.v("sum"), e.n(COUNT * (COUNT - 1) // 2))),
                 e.let("s", method("v", "slice", e.tup())),
@@ -95,7 +119,12 @@ def module(e):
                 counted_loop(
                     "sum2",
                     COUNT,
-                    e.mb.set(e.v("sum2"), e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i")))),
+                    e.mb.set(
+                        e.v("sum2"),
+                        e.mb.operator_add(
+                            e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))
+                        ),
+                    ),
                 ),
                 check(e.eq(e.v("sum2"), e.n(COUNT * (COUNT - 1) // 2))),
                 e.let("s2", e.call(e.fld(e.v("s"), "sub"), e.tup(e.n(10), e.n(20)))),
@@ -163,9 +192,13 @@ def module(e):
                 e.let("s", e.call(lo("bytes_new"), e.tup())),
                 *[method("s", "push", e.n(b)) for b in MESSAGE],
                 e.mb.set(
-                    e.mb.field(lo("iov"), e.n(0)), tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32"))
+                    e.mb.field(lo("iov"), e.n(0)),
+                    tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32")),
                 ),
-                e.mb.set(e.mb.field(lo("iov"), e.n(1)), e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32"))),
+                e.mb.set(
+                    e.mb.field(lo("iov"), e.n(1)),
+                    e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32")),
+                ),
                 e.call(
                     lo("fd_write"),
                     e.tup(

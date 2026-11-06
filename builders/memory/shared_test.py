@@ -17,7 +17,9 @@ def module(e):
     top = []
     llvm_setup(e, top)
     puts = e.lower(e.fld(e.v("c"), "puts"))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
+    top.append(
+        e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void")))
+    )
     for name, params, ret in [
         ("main_fn_t", [], e.fld(e.v("llvm"), "i32")),
         ("destroy_fn_t", ["t_pv"], e.fld(e.v("llvm"), "void")),
@@ -26,7 +28,11 @@ def module(e):
             e.let(
                 name,
                 e.call(
-                    e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", ret))
+                    e.fld(e.v("llvm"), "fn"),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", ret),
+                    ),
                 ),
             )
         )
@@ -35,13 +41,19 @@ def module(e):
     top.append(
         e.let(
             "s_destroy",
-            e.call(e.fld(e.v("llvm"), "cstr_dep"), e.rec(e.p("name", e.s("s_destroy")), e.p("text", e.s("destroy")))),
+            e.call(
+                e.fld(e.v("llvm"), "cstr_dep"),
+                e.rec(e.p("name", e.s("s_destroy")), e.p("text", e.s("destroy"))),
+            ),
         )
     )
     top.append(
         e.let(
             "count",
-            e.call(e.fld(e.v("llvm"), "alloc_dep"), e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32")))),
+            e.call(
+                e.fld(e.v("llvm"), "alloc_dep"),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
+            ),
         )
     )
 
@@ -63,7 +75,9 @@ def module(e):
                             e.seq(
                                 e.call(
                                     e.lower(e.fld(e.v("c"), "puts")),
-                                    e.mb.field(e.call(_lo(e, "s_destroy"), e.tup()), e.n(0)),
+                                    e.mb.field(
+                                        e.call(_lo(e, "s_destroy"), e.tup()), e.n(0)
+                                    ),
                                 ),
                                 e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
                             )

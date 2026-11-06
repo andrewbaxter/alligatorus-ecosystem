@@ -21,7 +21,12 @@ def _types(e, app, implement):
         app.ptr("t_p" + name, name)
 
     def impl(name, fields):
-        app.setup.append(e.call(e.fld(lib, "record_impl"), e.rec(e.p("rec", e.v(name)), e.p("fields", e.rec(*fields)))))
+        app.setup.append(
+            e.call(
+                e.fld(lib, "record_impl"),
+                e.rec(e.p("rec", e.v(name)), e.p("fields", e.rec(*fields))),
+            )
+        )
 
     if implement:
         impl("node", [e.p("next", e.v("t_pnode")), e.p("v", e.v("t_i32"))])

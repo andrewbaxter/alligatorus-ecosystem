@@ -88,7 +88,10 @@ def _delegated(e, key):
     alignment, hashing, equality and assignment (never the target's integer aspect: that is what lets a numeric
     literal convert and what `wrap`/`trunc` read)."""
     ids = [e.lower(e.fld(e.v("lib"), "type_id"))]
-    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
+    ids += [
+        e.lower(e.fld(e.v("values"), n))
+        for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
+    ]
     ids += [asp_id(e, n) for n in ["initial_bind", "bind"]]
     test = e.eq(key, ids[0])
     for i in ids[1:]:
@@ -103,12 +106,22 @@ def _fn(e, x):
     def_empty_binding(e, x, "hebinding", "handle conversion binding")
     def_iface(e, x, "hf_m", *fields)
     def_obj(e, x, "hf", "handle conversion", e.rec(*fields))
-    x.append(e.impl_interface(e.v("hf"), t(e, "hf_m"), *[p(f, in_(e, f)) for f, _ in FN_FIELDS]))
+    x.append(
+        e.impl_interface(
+            e.v("hf"), t(e, "hf_m"), *[p(f, in_(e, f)) for f, _ in FN_FIELDS]
+        )
+    )
     self_type(
         e,
         x,
         "hf",
-        e.cat(e.s("handle."), in_(e, "name"), e.s("("), ty_desc(e, in_(e, "from")), e.s(")")),
+        e.cat(
+            e.s("handle."),
+            in_(e, "name"),
+            e.s("("),
+            ty_desc(e, in_(e, "from")),
+            e.s(")"),
+        ),
         e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
         no_cast_from(e),
         cast_from_panic(e),
@@ -122,19 +135,38 @@ def _fn(e, x):
                     has(e, xx(e), a(e, "other"), "hf_m"),
                     and_b(
                         e,
-                        is_equal(e, xx(e), in_(e, "from"), acc(e, xx(e), a(e, "other"), "hf_m", "from")),
-                        is_equal(e, xx(e), in_(e, "to"), acc(e, xx(e), a(e, "other"), "hf_m", "to")),
+                        is_equal(
+                            e,
+                            xx(e),
+                            in_(e, "from"),
+                            acc(e, xx(e), a(e, "other"), "hf_m", "from"),
+                        ),
+                        is_equal(
+                            e,
+                            xx(e),
+                            in_(e, "to"),
+                            acc(e, xx(e), a(e, "other"), "hf_m", "to"),
+                        ),
                     ),
                 )
             ),
         ),
     )
-    x.append(e.impl_interface(e.v("hf"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "hebinding"))))
+    x.append(
+        e.impl_interface(
+            e.v("hf"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "hebinding"))
+        )
+    )
 
     def convert(from_, to):
         """Statements ending the call: the argument as `from_`, viewed as `to`, after the callee's own code."""
         return [
-            e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, from_), a(e, "argument")))),
+            e.let(
+                "c",
+                unwrap_cve_m(
+                    e, cast_value(e, xx(e), loc(e), in_(e, from_), a(e, "argument"))
+                ),
+            ),
             e.let("r", retag_values(e, e.v("c"), in_(e, to))),
             ret_m(
                 e,
@@ -143,7 +175,11 @@ def _fn(e, x):
                     cv_of(
                         e,
                         unwrap_m(
-                            e, code_seq(e, cve_code(e, a(e, "function")), cve_code(e, e.v("r"))), e.mb.types_cve()
+                            e,
+                            code_seq(
+                                e, cve_code(e, a(e, "function")), cve_code(e, e.v("r"))
+                            ),
+                            e.mb.types_cve(),
                         ),
                         cve_value(e, e.v("r")),
                     ),
@@ -166,7 +202,9 @@ def _objs(e, x):
     fields = [p(f, ft(e)) for f, ft in FIELDS]
     def_iface(e, x, "ht_m", *fields)
     def_obj(e, x, "ht", "handle type", e.rec(*fields))
-    x.append(e.impl_interface(e.v("ht"), t(e, "ht_m"), *[p(f, in_(e, f)) for f, _ in FIELDS]))
+    x.append(
+        e.impl_interface(e.v("ht"), t(e, "ht_m"), *[p(f, in_(e, f)) for f, _ in FIELDS])
+    )
     # ---- the type: the under type's storage aspects; only itself converts into it, it converts to nothing ----
     self_type(
         e,
@@ -175,10 +213,22 @@ def _objs(e, x):
         e.cat(e.s("handle("), ty_desc(e, in_(e, "under")), e.s(")")),
         e.mb.if_of(
             [
-                (e.eq(a(e, "key"), lv(e, "ht_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), op_id(e, "eq")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), op_id(e, "ne")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "set")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (
+                    e.eq(a(e, "key"), lv(e, "ht_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), op_id(e, "eq")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), op_id(e, "ne")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "set")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
             ],
             e.if_else(
                 _delegated(e, a(e, "key")),
@@ -211,7 +261,12 @@ def _objs(e, x):
                 "set",
                 body(
                     e,
-                    e.let("hv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")))),
+                    e.let(
+                        "hv",
+                        unwrap_cve_m(
+                            e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value"))
+                        ),
+                    ),
                     e.ret(
                         bim(
                             e,
@@ -240,7 +295,12 @@ def _objs(e, x):
             try_er(
                 e,
                 e.seq(
-                    e.let("rc", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "reference")))),
+                    e.let(
+                        "rc",
+                        unwrap_cve_m(
+                            e, cast_value(e, xx(e), loc(e), outer(e), a(e, "reference"))
+                        ),
+                    ),
                     e.ret(
                         unwrap_cve_m(
                             e,
@@ -252,8 +312,14 @@ def _objs(e, x):
                                 e.rec(
                                     p("xx", xx(e)),
                                     p("loc", loc(e)),
-                                    p("base", retag_values(e, a(e, "base"), in_(e, "under"))),
-                                    p("reference", retag_values(e, e.v("rc"), in_(e, "under"))),
+                                    p(
+                                        "base",
+                                        retag_values(e, a(e, "base"), in_(e, "under")),
+                                    ),
+                                    p(
+                                        "reference",
+                                        retag_values(e, e.v("rc"), in_(e, "under")),
+                                    ),
                                 ),
                             ),
                         )
@@ -270,7 +336,9 @@ def _setup(e):
     out = [e.let("type", e.lower(e.v("ht_i")))]
     for kind in KINDS:
         out.append(e.let(kind, e.lower(e.v(kind + "_w"))))
-    out.append(e.ret(e.rec(p("type", e.v("type")), *[p(kind, e.v(kind)) for kind in KINDS])))
+    out.append(
+        e.ret(e.rec(p("type", e.v("type")), *[p(kind, e.v(kind)) for kind in KINDS]))
+    )
     return e.mb.seq(out)
 
 
@@ -284,17 +352,30 @@ def module(e, kind):
     _objs(e, x)
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "handle.type: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "handle.type: argument has no value")),
+        ),
         *const_type_arg(e, "handle.type", e.v("argv"), "under"),
         e.let("ht_i", mk(e, "ht", p("id", fresh_unique(e)), p("under", e.v("under")))),
         e.let("ht_t", e.mb.as_(e.v("ht_i"), e.mb.eval_type())),
         *[
-            e.let(k_ + "_i", mk(e, "hf", p("name", e.s(k_)), p("from", e.v(from_)), p("to", e.v(to))))
+            e.let(
+                k_ + "_i",
+                mk(
+                    e, "hf", p("name", e.s(k_)), p("from", e.v(from_)), p("to", e.v(to))
+                ),
+            )
             for k_, (from_, to) in CONVERSIONS.items()
         ],
         # The conversions' lowering wrappers, made here (host code) and lowered into the result.
         *[e.let(k_ + "_w", lower_wrap(e, e.v(k_ + "_i"))) for k_ in KINDS],
-        e.ret(e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))))),
+        e.ret(
+            e.eresult_ok(
+                e.mb.types_cve(),
+                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))),
+            )
+        ),
     ]
     const_fn(
         e,

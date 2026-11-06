@@ -12,7 +12,13 @@ def module(e):
     setup.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
     setup.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     for name in ["ptr_cast", "ptr_to_int"]:
         setup.append(e.let(name, e.fld(e.v("wasm"), name)))
@@ -52,7 +58,11 @@ def module(e):
             check(e.eq(e.mb.operator_mod(i32(e.v("a")), e.n(8)), e.n(0))),
             check(e.mb.operator_gt(i32(e.v("b")), i32(e.v("a")))),
             check(e.mb.operator_gt(i32(e.v("c")), i32(e.v("b")))),
-            check(e.mb.operator_ge(e.mb.operator_sub(i32(e.v("b")), i32(e.v("a"))), e.n(32))),
+            check(
+                e.mb.operator_ge(
+                    e.mb.operator_sub(i32(e.v("b")), i32(e.v("a"))), e.n(32)
+                )
+            ),
             e.mb.set(cell(e.v("a"), 0), e.n(42)),
             e.mb.set(cell(e.v("a"), 5), e.n(7)),
             e.mb.set(cell(e.v("b"), 24), e.n(9)),

@@ -9,7 +9,7 @@ sink, shared by both parsers and both writers.
 
 from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
-from ..target_mb import int_as
+from ..target_mb import fn_const_type, int_as
 from ..wasm.wat import bind_types
 
 WASM = "wasm"
@@ -30,10 +30,6 @@ def _byte(e, b):
     return int_as(e, b, _lo(e, "t_u8"))
 
 
-def _fn_t(e, lib, params, ret):
-    return e.call(e.fld(e.v(lib), "fn"), e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))))
-
-
 def _json_lets(e, top, lib_file, vec_file, t_u8):
     """The parser over the slice reader, the writer over the vec sink, and the byte vec type."""
     top.append(e.let("json", e.import_local("json", lib_file)))
@@ -46,12 +42,24 @@ def _json_lets(e, top, lib_file, vec_file, t_u8):
         top.append(e.let("sr_" + f, e.fld(e.v("sr"), f)))
     top.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
     top.append(
-        e.let("jp", e.call(e.fld(e.v("json"), "parser"), e.rec(e.p("name", e.s("slice")), e.p("read", e.v("sr_read")))))
+        e.let(
+            "jp",
+            e.call(
+                e.fld(e.v("json"), "parser"),
+                e.rec(e.p("name", e.s("slice")), e.p("read", e.v("sr_read"))),
+            ),
+        )
     )
     for f in ["type", "own", "new"]:
         top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
     top.append(
-        e.let("jw", e.call(e.fld(e.v("json"), "writer"), e.rec(e.p("name", e.s("vec")), e.p("write", e.v("vw_write")))))
+        e.let(
+            "jw",
+            e.call(
+                e.fld(e.v("json"), "writer"),
+                e.rec(e.p("name", e.s("vec")), e.p("write", e.v("vw_write"))),
+            ),
+        )
     )
     for f in ["type", "own", "new"]:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
@@ -74,7 +82,9 @@ def _body(e, docs, write_byte, t_i32):
         w = f"w{i}"
 
         def piece(name, *args):
-            return e.p(name, method(w, name, *args) if args else method(w, name, e.tup()))
+            return e.p(
+                name, method(w, name, *args) if args else method(w, name, e.tup())
+            )
 
         return e.match_of(
             method(f"p{i}", "next", e.tup()),
@@ -83,7 +93,10 @@ def _body(e, docs, write_byte, t_i32):
             e.p("end", e.mb.set(e.v(f"done{i}"), e.n(1))),
             e.p(
                 "error",
-                e.seq(method(w, "int", e.mb.operator_sub(e.n(0), e.v("ev"))), e.mb.set(e.v(f"done{i}"), e.n(1))),
+                e.seq(
+                    method(w, "int", e.mb.operator_sub(e.n(0), e.v("ev"))),
+                    e.mb.set(e.v(f"done{i}"), e.n(1)),
+                ),
             ),
             piece("null"),
             piece("bool", e.v("ev")),
@@ -104,8 +117,13 @@ def _body(e, docs, write_byte, t_i32):
                 "out",
                 e.mb.loop(
                     e.seq(
-                        e.if_only(e.mb.operator_ge(e.v("j"), e.v("n")), e.mb.return_label("out")),
-                        write_byte(e.mb.as_(method(f"v{i}p", "at", e.v("j")), _lo(e, t_i32))),
+                        e.if_only(
+                            e.mb.operator_ge(e.v("j"), e.v("n")),
+                            e.mb.return_label("out"),
+                        ),
+                        write_byte(
+                            e.mb.as_(method(f"v{i}p", "at", e.v("j")), _lo(e, t_i32))
+                        ),
                         e.mb.set(e.v("j"), e.mb.operator_add(e.v("j"), e.n(1))),
                     )
                 ),
@@ -119,7 +137,12 @@ def _body(e, docs, write_byte, t_i32):
         parts.append(e.let(f"p{i}", e.call(_lo(e, "jp_new"), e.v(f"r{i}"))))
         parts.append(e.let(f"v{i}p", e.call(_lo(e, "bytes_new"), e.tup())))
         # the writer keeps the buffer's raw pointer; the buffer's binding outlives it
-        parts.append(e.let(f"w{i}", e.call(_lo(e, "jw_new"), e.call(e.fld(e.v(f"v{i}p"), "raw"), e.tup()))))
+        parts.append(
+            e.let(
+                f"w{i}",
+                e.call(_lo(e, "jw_new"), e.call(e.fld(e.v(f"v{i}p"), "raw"), e.tup())),
+            )
+        )
         parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))
     parts.append(
         e.mb.labeled(
@@ -127,7 +150,9 @@ def _body(e, docs, write_byte, t_i32):
             e.mb.loop(
                 e.seq(
                     e.if_only(
-                        e.mb.operator_ge(e.mb.operator_add(e.v("done0"), e.v("done1")), e.n(2)),
+                        e.mb.operator_ge(
+                            e.mb.operator_add(e.v("done0"), e.v("done1")), e.n(2)
+                        ),
                         e.mb.return_label("both"),
                     ),
                     step(0),
@@ -150,7 +175,7 @@ def _llvm(e, mode):
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     for prim in ["i32", "u8", "void"]:
         setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
-    setup.append(e.let("main_fn_t", _fn_t(e, "llvm", [], "t_i32")))
+    setup.append(e.let("main_fn_t", fn_const_type(e, "llvm", [], "t_i32")))
     top = setup
     for i, doc in enumerate(DOCS):
         top.append(e.let(f"doc{i}", e.call_m(e.v("ll"), "cstr", e.s(doc))))
@@ -186,20 +211,26 @@ def _wasm(e):
     setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
     setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     bind_types(e, setup)
-    setup.append(e.let("start_fn_t", _fn_t(e, "wasm", [], "t_void")))
+    setup.append(e.let("start_fn_t", fn_const_type(e, "wasm", [], "t_void")))
     setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
     for name, size in [("ch", 4), ("iov", 8), ("nwritten", 4)]:
         setup.append(
             e.let(
                 name,
-                e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(e.p("name", e.s("out_" + name)), e.p("size", e.n(size)))),
+                e.call(
+                    e.fld(e.v("wasm"), "alloc_dep"),
+                    e.rec(e.p("name", e.s("out_" + name)), e.p("size", e.n(size))),
+                ),
             )
         )
     for i, doc in enumerate(DOCS):
         setup.append(
             e.let(
                 f"doc{i}",
-                e.call(e.fld(e.v("wasm"), "cstr_dep"), e.rec(e.p("name", e.s(f"doc{i}")), e.p("text", e.s(doc)))),
+                e.call(
+                    e.fld(e.v("wasm"), "cstr_dep"),
+                    e.rec(e.p("name", e.s(f"doc{i}")), e.p("text", e.s(doc))),
+                ),
             )
         )
     for name in ["ptr_cast", "ptr_to_int"]:
@@ -221,7 +252,9 @@ def _wasm(e):
     _json_lets(e, top, "json-wasm.atz", "vec-wasm.atz", "t_u8")
 
     def block(name, ptr_type):
-        return tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type))
+        return tm.conv(
+            e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type)
+        )
 
     def write_byte(b):
         """One byte to stdout through fd_write (unbuffered: this app prints little)."""
@@ -231,8 +264,16 @@ def _wasm(e):
                 e.mb.field(block("iov", "t_pu32"), e.n(0)),
                 tm.conv(e, _lo(e, "ptr_to_int"), block("ch", "t_pv"), _lo(e, "t_u32")),
             ),
-            e.mb.set(e.mb.field(block("iov", "t_pu32"), e.n(1)), e.mb.as_(e.n(1), _lo(e, "t_u32"))),
-            e.call(_lo(e, "fd_write"), e.tup(e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32"))),
+            e.mb.set(
+                e.mb.field(block("iov", "t_pu32"), e.n(1)),
+                e.mb.as_(e.n(1), _lo(e, "t_u32")),
+            ),
+            e.call(
+                _lo(e, "fd_write"),
+                e.tup(
+                    e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32")
+                ),
+            ),
         )
 
     docs = [_text(e, f"doc{i}") for i in range(len(DOCS))]
@@ -252,7 +293,9 @@ def _wasm(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top
 
 

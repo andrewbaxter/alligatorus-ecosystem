@@ -27,9 +27,17 @@ class Extern:
         for param in self.params:
             ps.append(e.v("t_" + param))
         return e.call(
-            llvm("fn_varargs" if self.varargs else "fn"), e.rec(p("params", e.tup(*ps)), p("ret", e.v("t_" + self.ret)))
+            llvm("fn_varargs" if self.varargs else "fn"),
+            e.rec(p("params", e.tup(*ps)), p("ret", e.v("t_" + self.ret))),
         )
 
     def declare(self, e, extern_fn, const_fn_type, *libs):
         lib_exprs = [e.s(lib) for lib in libs]
-        return e.call(extern_fn, e.rec(p("name", e.s(self.name)), p("ty", const_fn_type), p("libs", e.tup(*lib_exprs))))
+        return e.call(
+            extern_fn,
+            e.rec(
+                p("name", e.s(self.name)),
+                p("ty", const_fn_type),
+                p("libs", e.tup(*lib_exprs)),
+            ),
+        )

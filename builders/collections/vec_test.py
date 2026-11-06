@@ -27,7 +27,13 @@ def module(e, mode):
     setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
     setup.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_u8"))))
     setup.append(
-        e.let("main_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+        e.let(
+            "main_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+            ),
+        )
     )
 
     top = []
@@ -70,7 +76,13 @@ def module(e, mode):
         check(e.not_(method("bv", "at", e.n(1)))),
         check(method("bv", "at", e.n(2))),
         e.let("sum", e.mb.as_(e.n(0), _lo(e, "t_i32"))),
-        counted_loop("sum", COUNT, e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i"))))),
+        counted_loop(
+            "sum",
+            COUNT,
+            e.mb.set(
+                e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))
+            ),
+        ),
         check(e.eq(e.v("sum"), e.n(COUNT * (COUNT - 1) // 2))),
         e.let("s", method("v", "slice", e.tup())),
         check(e.eq(e.fld(e.v("s"), "len"), e.n(COUNT))),
@@ -78,7 +90,10 @@ def module(e, mode):
         counted_loop(
             "sum2",
             COUNT,
-            e.mb.set(e.v("sum2"), e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i")))),
+            e.mb.set(
+                e.v("sum2"),
+                e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))),
+            ),
         ),
         check(e.eq(e.v("sum2"), e.n(COUNT * (COUNT - 1) // 2))),
         e.let("s2", e.call(e.fld(e.v("s"), "sub"), e.tup(e.n(10), e.n(20)))),

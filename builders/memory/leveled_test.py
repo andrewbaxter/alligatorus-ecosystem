@@ -17,23 +17,41 @@ def module(e, mode):
     top = []
     wasi_setup(e, top)
     top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
-    for name, params, ret in [("start_fn_t", [], "t_void"), ("release_fn_t", ["t_pv"], "t_void")]:
+    for name, params, ret in [
+        ("start_fn_t", [], "t_void"),
+        ("release_fn_t", ["t_pv"], "t_void"),
+    ]:
         top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
-    top.append(e.let("lt", e.call(e.fld(e.v("lifetimes"), "set"), e.rec(e.p("name", e.s("t")), e.p("count", e.n(2))))))
+    top.append(
+        e.let(
+            "lt",
+            e.call(
+                e.fld(e.v("lifetimes"), "set"),
+                e.rec(e.p("name", e.s("t")), e.p("count", e.n(2))),
+            ),
+        )
+    )
     top.append(
         e.let(
             "L0",
             e.call(
                 e.fld(e.v("lifetimes"), "at"),
-                e.rec(e.p("set", e.v("lt")), e.p("index", e.n(0)), e.p("under", e.v("t_pv"))),
+                e.rec(
+                    e.p("set", e.v("lt")),
+                    e.p("index", e.n(0)),
+                    e.p("under", e.v("t_pv")),
+                ),
             ),
         )
     )
@@ -48,7 +66,11 @@ def module(e, mode):
             "cells",
             e.call(
                 e.fld(e.v("wasm"), "data_dep"),
-                e.rec(e.p("name", e.s("cells")), e.p("elem", e.v("t_i32")), e.p("values", e.tup(e.n(0)))),
+                e.rec(
+                    e.p("name", e.s("cells")),
+                    e.p("elem", e.v("t_i32")),
+                    e.p("values", e.tup(e.n(0))),
+                ),
             ),
         )
     )
@@ -84,13 +106,23 @@ def module(e, mode):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
+                    e.p(
+                        "destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))
+                    ),
                 ),
             ),
         )
     )
     top.append(e.let("own_blk", e.fld(e.v("owned_r"), "own")))
-    top.append(e.let("rec_r", e.call(e.fld(e.v("record"), "type"), e.rec(e.p("fields", e.rec(e.p("a", e.v("L0"))))))))
+    top.append(
+        e.let(
+            "rec_r",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(e.p("fields", e.rec(e.p("a", e.v("L0"))))),
+            ),
+        )
+    )
     top.append(e.let("rec_t", e.fld(e.v("rec_r"), "type")))
     top.append(e.let("rec_new", e.fld(e.v("rec_r"), "new")))
 
@@ -120,13 +152,22 @@ def module(e, mode):
     uses = [
         e.let("a", owned(malloc(16))),
         # the record takes a level 0 reference to `a` (its binding becomes a level 0 owner) and is bound at level 1
-        e.let("r", e.mb.as_(e.call(lo("rec_new"), e.rec(e.p("a", e.mb.as_(e.v("a"), lo("L0"))))), lo("rl_t"))),
+        e.let(
+            "r",
+            e.mb.as_(
+                e.call(lo("rec_new"), e.rec(e.p("a", e.mb.as_(e.v("a"), lo("L0"))))),
+                lo("rl_t"),
+            ),
+        ),
         # a copy of the reference, read back from the record: live at level 0 until its block ends
         e.let("q", e.fld(e.v("r"), "a")),
     ]
     if mode == ERR_DROP:
         uses.append(e.let("b", e.call(e.fld(e.v("a"), "move"), e.tup())))
-    body = e.seq(e.seq(*uses), e.call(lo("proc_exit"), e.call(e.fld(cell(), "wrap"), lo("t_u32"))))
+    body = e.seq(
+        e.seq(*uses),
+        e.call(lo("proc_exit"), e.call(e.fld(cell(), "wrap"), lo("t_u32"))),
+    )
     top.append(
         e.let(
             "start",
@@ -142,5 +183,7 @@ def module(e, mode):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

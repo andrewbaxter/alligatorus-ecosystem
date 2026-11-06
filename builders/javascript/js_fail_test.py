@@ -24,7 +24,12 @@ def module(e, case):
     top.append(
         e.let(
             "log",
-            _def(e, "global_fn", e.p("name", e.s("console.log")), e.p("ty", _fn(e, [string], _jsf(e, "void")))),
+            _def(
+                e,
+                "global_fn",
+                e.p("name", e.s("console.log")),
+                e.p("ty", _fn(e, [string], _jsf(e, "void"))),
+            ),
         )
     )
     top.append(e.let("point", _def(e, "object", e.p("name", e.s("Point")))))
@@ -56,7 +61,12 @@ def module(e, case):
     else:
         staged = e.call(e.lower(_jsf(e, "throw")), e.mb.as_(e.s("x"), e.lower(string)))
     top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
+    top.append(
+        e.let(
+            "out",
+            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))),
+        )
+    )
     top.append(
         e.ret(
             e.call(
@@ -64,7 +74,9 @@ def module(e, case):
                 e.map_new(
                     e.mb.types_string(),
                     e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+                    e.p(
+                        "main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))
+                    ),
                 ),
             )
         )

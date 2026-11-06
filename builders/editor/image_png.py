@@ -59,7 +59,15 @@ def module(e):
                 e.rec(
                     p("name", e.s("png_crc_table")),
                     p("elem", e.v("t_i32")),
-                    p("values", e.tup(*[e.n(c - (1 << 32) if c >= 1 << 31 else c) for c in _crc_table()])),
+                    p(
+                        "values",
+                        e.tup(
+                            *[
+                                e.n(c - (1 << 32) if c >= 1 << 31 else c)
+                                for c in _crc_table()
+                            ]
+                        ),
+                    ),
                 ),
             ),
         )
@@ -99,8 +107,18 @@ def module(e):
                 0,
                 e.fld(v("s"), "len"),
                 "bytes",
-                e.let("ix", k.band(e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF))),
-                setv("c", e.mb.operator_xor(e.mb.field(v("table"), v("ix")), k.ushr(v("c"), e.n(8)))),
+                e.let(
+                    "ix",
+                    k.band(
+                        e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)
+                    ),
+                ),
+                setv(
+                    "c",
+                    e.mb.operator_xor(
+                        e.mb.field(v("table"), v("ix")), k.ushr(v("c"), e.n(8))
+                    ),
+                ),
             ),
             e.ret(e.mb.operator_xor(v("c"), e.n(-1))),
         ),
@@ -119,7 +137,11 @@ def module(e):
             *[
                 k.set(
                     k.m(a, "at", k.add(v("len_at"), e.n(i))),
-                    k.m(k.band(k.ushr(v("dlen"), e.n(sh)), e.n(0xFF)), "wrap", k.lo("t_u8")),
+                    k.m(
+                        k.band(k.ushr(v("dlen"), e.n(sh)), e.n(0xFF)),
+                        "wrap",
+                        k.lo("t_u8"),
+                    ),
                 )
                 for i, sh in enumerate([24, 16, 8, 0])
             ],
@@ -129,7 +151,9 @@ def module(e):
                 k.dcall(
                     "png_crc",
                     k.str_of(
-                        k.ptr_of(k.add(k.addr(e.fld(a, "data")), v("type_at")), "t_pu8"),
+                        k.ptr_of(
+                            k.add(k.addr(e.fld(a, "data")), v("type_at")), "t_pu8"
+                        ),
                         k.sub(e.fld(a, "len"), v("type_at")),
                     ),
                 ),
@@ -159,8 +183,16 @@ def module(e):
                 put(v("out"), 0),
                 put(v("out"), 0),
             ),
-            e.let("ppm", k.trunc(k.floor(k.add(k.div(v("dpi"), e.n(0.0254)), e.n(0.5))))),
-            chunk(v("out"), "pHYs", be32(v("out"), v("ppm")), be32(v("out"), v("ppm")), put(v("out"), 1)),
+            e.let(
+                "ppm", k.trunc(k.floor(k.add(k.div(v("dpi"), e.n(0.0254)), e.n(0.5))))
+            ),
+            chunk(
+                v("out"),
+                "pHYs",
+                be32(v("out"), v("ppm")),
+                be32(v("out"), v("ppm")),
+                put(v("out"), 1),
+            ),
             e.ret(
                 k.call(
                     "pw_make",
@@ -190,14 +222,28 @@ def module(e):
             chunk(
                 v("o"),
                 "IDAT",
-                k.if_(pw("first"), put(v("o"), 0x78), put(v("o"), 0x01), k.set(pw("first"), k.b(False))),
+                k.if_(
+                    pw("first"),
+                    put(v("o"), 0x78),
+                    put(v("o"), 0x01),
+                    k.set(pw("first"), k.b(False)),
+                ),
                 put(v("o"), k.ifelse(v("last"), k.i32(1), k.i32(0))),
                 put(v("o"), v("n")),
                 put(v("o"), k.ushr(v("n"), e.n(8))),
                 put(v("o"), e.mb.operator_xor(v("n"), e.n(0xFFFF))),
                 put(v("o"), k.ushr(e.mb.operator_xor(v("n"), e.n(0xFFFF)), e.n(8))),
-                k.for_("i", 0, v("n"), "copy", k.m(v("o"), "push", k.m(v("blk"), "at", v("i")))),
-                k.if_(v("last"), be32(v("o"), k.bor(k.shl(pw("ad_b"), e.n(16)), pw("ad_a")))),
+                k.for_(
+                    "i",
+                    0,
+                    v("n"),
+                    "copy",
+                    k.m(v("o"), "push", k.m(v("blk"), "at", v("i"))),
+                ),
+                k.if_(
+                    v("last"),
+                    be32(v("o"), k.bor(k.shl(pw("ad_b"), e.n(16)), pw("ad_a"))),
+                ),
             ),
             k.m(v("blk"), "clear", e.tup()),
         ),
@@ -212,7 +258,8 @@ def module(e):
             k.set(pw("ad_a"), k.rem(k.add(pw("ad_a"), v("b")), e.n(65521))),
             k.set(pw("ad_b"), k.rem(k.add(pw("ad_b"), pw("ad_a")), e.n(65521))),
             k.if_(
-                k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)), k.dcall("png_flush", v("pw"), v("out"), k.b(False))
+                k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)),
+                k.dcall("png_flush", v("pw"), v("out"), k.b(False)),
             ),
         )
 
@@ -226,7 +273,9 @@ def module(e):
             k.if_(k.ne(e.fld(v("row"), "len"), k.mul(pw("w"), e.n(3))), trap(e)),
             k.if_(k.ge(pw("rows"), pw("h")), trap(e)),
             take(k.i32(0)),
-            k.for_("i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))),
+            k.for_(
+                "i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))
+            ),
             k.set(pw("rows"), k.add(pw("rows"), e.n(1))),
         ),
     )

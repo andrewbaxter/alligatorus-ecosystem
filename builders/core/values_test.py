@@ -25,20 +25,28 @@ def _lo(e, name):
 def _check(e, hash_expr):
     """1 when the hash misses the vector, else 0 (an i32)."""
     return e.if_else(
-        e.eq(hash_expr, e.n(EXPECTED)), e.mb.as_(e.n(0), _lo(e, "t_i32")), e.mb.as_(e.n(1), _lo(e, "t_i32"))
+        e.eq(hash_expr, e.n(EXPECTED)),
+        e.mb.as_(e.n(0), _lo(e, "t_i32")),
+        e.mb.as_(e.n(1), _lo(e, "t_i32")),
     )
 
 
 def _i64(e, hi, lo):
     """A 64-bit constant from two 32-bit halves (host numbers are doubles)."""
     return e.mb.operator_or(
-        e.mb.operator_shl(e.mb.as_(e.n(hi), _lo(e, "t_i64")), e.n(32)), e.mb.as_(e.n(lo), _lo(e, "t_i64"))
+        e.mb.operator_shl(e.mb.as_(e.n(hi), _lo(e, "t_i64")), e.n(32)),
+        e.mb.as_(e.n(lo), _lo(e, "t_i64")),
     )
 
 
 def _seed_and_hash(e, hash_fn):
     def key_cell(i):
-        return e.mb.field(tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, "key"), e.tup()), _lo(e, "t_pi64")), e.n(i))
+        return e.mb.field(
+            tm.conv(
+                e, _lo(e, "ptr_cast"), e.call(_lo(e, "key"), e.tup()), _lo(e, "t_pi64")
+            ),
+            e.n(i),
+        )
 
     return [
         e.mb.set(key_cell(0), _i64(e, *KEY[0])),
@@ -56,7 +64,13 @@ def module(e, kind, mode=APP):
         for t in ["i32", "i64"]:
             setup.append(e.let("t_" + t, e.fld(lib, t)))
         setup.append(
-            e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+            e.let(
+                "main_fn_t",
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+                ),
+            )
         )
         mod = e.v("ll")
     else:
@@ -67,7 +81,13 @@ def module(e, kind, mode=APP):
         bind_types(e, setup)
         setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
         setup.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+            e.let(
+                "start_fn_t",
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+                ),
+            )
         )
         mod = e.v("m")
     setup.append(e.let("values", e.import_local("values", "values.atz")))
@@ -101,7 +121,10 @@ def module(e, kind, mode=APP):
         top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
         return top
     body = e.seq(
-        *_seed_and_hash(e, hash_fn), e.call(_lo(e, "proc_exit"), e.call(e.fld(e.v("status"), "wrap"), _lo(e, "t_u32")))
+        *_seed_and_hash(e, hash_fn),
+        e.call(
+            _lo(e, "proc_exit"), e.call(e.fld(e.v("status"), "wrap"), _lo(e, "t_u32"))
+        )
     )
     top.append(
         e.let(
@@ -118,5 +141,7 @@ def module(e, kind, mode=APP):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

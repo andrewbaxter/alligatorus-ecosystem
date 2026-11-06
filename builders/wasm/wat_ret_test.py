@@ -13,14 +13,21 @@ def module(e):
     bind_types(e, setup)
     setup.append(
         e.let(
-            "f_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup(e.v("t_i32"))), e.p("ret", e.v("t_f64"))))
+            "f_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup(e.v("t_i32"))), e.p("ret", e.v("t_f64"))),
+            ),
         )
     )
 
     top = []
     top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
     lowered(e, top, setup)
-    body = e.seq(e.if_only(e.eq(e.v("x"), e.n(0)), e.ret(e.tup(e.v("x"), e.v("x")))), e.ret(e.tup(e.v("x"), e.n(1))))
+    body = e.seq(
+        e.if_only(e.eq(e.v("x"), e.n(0)), e.ret(e.tup(e.v("x"), e.v("x")))),
+        e.ret(e.tup(e.v("x"), e.n(1))),
+    )
     top.append(
         e.call(
             e.fld(e.v("wasm"), "export_fn"),
@@ -33,5 +40,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

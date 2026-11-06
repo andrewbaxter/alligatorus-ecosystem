@@ -110,7 +110,9 @@ HOOKS = [
 ]
 
 # The handle types bound: (binding prefix, interface; None: `handle_any()`, the handle of anything JS hands over:
-# functions and strings).
+# functions and strings), each under `<prefix>_<field>` (`t` the owned type; `opt`/`some`/`none` the raw handle's
+# option for a hook's optional or nullable argument).
+HANDLE_FIELDS = ["raw", "t", "own", "ref", "mut", "opt", "some", "none"]
 HANDLES = [
     ("key", "KeyboardEvent"),
     ("node", "Node"),
@@ -158,9 +160,27 @@ TEXTS = {
 
 # The names the module exports beside its widgets: the string, byte vec, handle and callable types.
 SHARED_TYPES = (
-    ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_own", "bytes_raw", "bytes_ref", "bytes_mut", "bytes_new", "rgb_t"]
+    [
+        "t_pu8",
+        "str_t",
+        "str_of",
+        "bytes_t",
+        "bytes_own",
+        "bytes_raw",
+        "bytes_ref",
+        "bytes_mut",
+        "bytes_new",
+        "rgb_t",
+    ]
     + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "own", "ref", "mut"]]
-    + ["ev_cb_t", "ev_cb_raw", "ev_cb_ref", "frame_cb_t", "frame_cb_raw", "frame_cb_ref"]
+    + [
+        "ev_cb_t",
+        "ev_cb_raw",
+        "ev_cb_ref",
+        "frame_cb_t",
+        "frame_cb_raw",
+        "frame_cb_ref",
+    ]
 )
 WIDGETS = [("button", "el_t"), ("inputw", "input_t"), ("selectw", "select_t")]
 TYPE_EXPORTS = (
@@ -179,6 +199,7 @@ EXPORTS = [
     "class",
     "remove",
     "dup",
+    "hex_byte",
     "append",
     "insert_before",
     "listen",
@@ -186,6 +207,8 @@ EXPORTS = [
     "input",
     "input_range",
     "input_check",
+    "input_text",
+    "select_el",
     "button",
     "range",
     "select",
@@ -214,10 +237,23 @@ EXPORTS = [
 ]
 
 
+def hook_options(e, x):
+    """Binds the options of a hook's optional text (`opt_bytes_*`, over webidl's `bytes_t`) and boolean (`opt_bool_*`)
+    arguments, in a module with `webidl`, `option` and the wasm types bound."""
+    for pre, elem in [
+        ("opt_bytes", e.fld(e.v("webidl"), "bytes_t")),
+        ("opt_bool", e.v("t_bool")),
+    ]:
+        x.append(e.let(pre + "_r", e.call(e.fld(e.v("option"), "type"), elem)))
+        for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
+            x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), g)))
+
+
 def shared_types(e, k, x):
     """The types every editor module shares, made here: the handles, the callables, the byte vec and the string."""
     k.bind(x)
     x.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
+    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
     x.append(e.let("textlib", e.import_local("textlib", text_wasm.FILE)))
     x.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
@@ -234,17 +270,27 @@ def shared_types(e, k, x):
                 ),
             )
         )
-        for f in ["raw", "t", "own", "ref", "mut"]:
-            x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
+        for f in HANDLE_FIELDS:
+            x.append(
+                e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f))
+            )
+    hook_options(e, x)
     for name, arg in [("ev_cb", "event_t"), ("frame_cb", "t_f64")]:
         x.append(
             e.let(
                 name + "_r",
-                e.call(e.fld(e.v("closure"), "callable"), e.rec(p("arg", e.v(arg)), p("ret", e.v("t_void")))),
+                e.call(
+                    e.fld(e.v("closure"), "callable"),
+                    e.rec(p("arg", e.v(arg)), p("ret", e.v("t_void"))),
+                ),
             )
         )
         for f in ["t", "raw", "ref", "mut"]:
-            x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
+            x.append(
+                e.let(
+                    name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)
+                )
+            )
 
 
 def module(e):
@@ -259,21 +305,35 @@ def module(e):
             "h_unlisten",
             e.call(
                 e.fld(e.v("webidl"), "op"),
-                e.rec(p("iface", e.s("EventTarget")), p("member", e.s("removeEventListener"))),
+                e.rec(
+                    p("iface", e.s("EventTarget")),
+                    p("member", e.s("removeEventListener")),
+                ),
             ),
         )
     )
     v = e.v
-    # The frame state: a record (its pointer in the module's cell, 0 for none) holding the handler's JS function and
-    # the pending request (its id, 0 for none).
-    record(e, x, "fstate", [("fn", "frame_fn_t"), ("cb", "frame_cb_t"), ("pending", "t_i32")])
+    # The frame state: a record holding the handler's JS function and the pending request's id (none when no frame
+    # is requested).
+    record(
+        e,
+        x,
+        "fstate",
+        [("fn", "frame_fn_t"), ("cb", "frame_cb_t"), ("pending", "opt_i32_t")],
+    )
     # the module's one global: a static block holding an option of the owned frame state (none until `frame_set`,
     # none again after `frame_clear`: assigning it drops the state)
-    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
-    x.append(e.let("fstate_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("fstate_t"))))
+    x.append(
+        e.let("fstate_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("fstate_t")))
+    )
     for f, g in [("t", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
         x.append(e.let("fstate_opt_" + f, e.fld(e.v("fstate_opt_r"), g)))
-    x.append(e.let("fcell_s", e.call(e.fld(e.v("wasm"), "record"), e.rec(p("fs", e.v("fstate_opt_t"))))))
+    x.append(
+        e.let(
+            "fcell_s",
+            e.call(e.fld(e.v("wasm"), "record"), e.rec(p("fs", e.v("fstate_opt_t")))),
+        )
+    )
     x.append(e.let("fcell_lay", e.call(e.fld(e.v("record"), "over"), e.v("fcell_s"))))
     x.append(e.let("fcell_raw", e.fld(e.v("fcell_lay"), "raw")))
     x.append(
@@ -281,7 +341,10 @@ def module(e):
             "ui_frame",
             e.call(
                 e.fld(e.v("wasm"), "alloc_dep"),
-                e.rec(p("name", e.s("ui_frame")), p("size", e.fld(e.v("fcell_lay"), "size"))),
+                e.rec(
+                    p("name", e.s("ui_frame")),
+                    p("size", e.fld(e.v("fcell_lay"), "size")),
+                ),
             ),
         )
     )
@@ -316,10 +379,8 @@ def module(e):
                 e.fld(v("r"), "target"),
                 e.fld(e.fld(v("r"), "ev"), "data"),
                 k.m(e.fld(e.fld(v("r"), "ev"), "len"), "wrap", k.lo("t_u32")),
-                e.n(1),
-                e.fld(v("r"), "fn"),
-                e.n(0),
-                e.n(0),
+                k.some("any", e.fld(v("r"), "fn")),
+                k.none("any"),
             ),
         ),
     )
@@ -328,7 +389,10 @@ def module(e):
     x.append(
         e.let(
             "listener_r",
-            e.call(e.fld(e.v("record"), "owning"), e.rec(p("struct", e.v("lrec_s")), p("drop", e.v("unlisten")))),
+            e.call(
+                e.fld(e.v("record"), "owning"),
+                e.rec(p("struct", e.v("lrec_s")), p("drop", e.v("unlisten"))),
+            ),
         )
     )
     x.append(e.let("listener_t", e.fld(e.v("listener_r"), "type")))
@@ -338,7 +402,13 @@ def module(e):
     # The widget records and the dependencies.
     for bind, kind, iface, member in HOOKS:
         x.append(
-            e.let(bind, e.call(e.fld(e.v("webidl"), kind), e.rec(p("iface", e.s(iface)), p("member", e.s(member)))))
+            e.let(
+                bind,
+                e.call(
+                    e.fld(e.v("webidl"), kind),
+                    e.rec(p("iface", e.s(iface)), p("member", e.s(member))),
+                ),
+            )
         )
     for name, text in TEXTS.items():
         k.text(x, name, text)
@@ -348,12 +418,19 @@ def module(e):
                 w + "_r",
                 e.call(
                     e.fld(e.v("record"), "type"),
-                    e.rec(p("fields", e.rec(p("el", e.v(el_t)), p("listener", e.v("listener_t"))))),
+                    e.rec(
+                        p(
+                            "fields",
+                            e.rec(p("el", e.v(el_t)), p("listener", e.v("listener_t"))),
+                        )
+                    ),
                 ),
             )
         )
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
-            x.append(e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f)))
+            x.append(
+                e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f))
+            )
 
     def s(value):
         return k.sargs(value)
@@ -367,9 +444,6 @@ def module(e):
     def dep(name, params, types, ret, body_):
         k.dep(x, name, params, types, ret, body_)
 
-    def trap():
-        return e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
-
     # The owned document of a node (an element in a document has one; a missing one traps).
     dep(
         "node_doc",
@@ -381,7 +455,7 @@ def module(e):
             "d",
             None,
             p("some", k.ret(k.m(v("d"), "move", e.tup()))),
-            p("none", trap()),
+            p("none", component.trap(e)),
         ),
     )
 
@@ -397,13 +471,18 @@ def module(e):
         e.seq(
             *with_doc(
                 v("parent"),
-                e.let("style", k.call("h_create", v("doc"), *t("t_style"), e.n(0), e.n(0), e.n(0))),
-                k.call("h_text", v("style"), e.n(1), *s(v("css"))),
+                e.let(
+                    "style",
+                    k.call("h_create", v("doc"), *t("t_style"), k.none("opt_bytes")),
+                ),
+                k.call("h_text", v("style"), k.some("opt_bytes", e.tup(*s(v("css"))))),
                 k.call("h_append", v("parent"), v("style")),
             )
         ),
     )
-    dep("init", ["root"], ["el_ref"], "t_void", k.dcall("style", v("root"), ts("t_css")))
+    dep(
+        "init", ["root"], ["el_ref"], "t_void", k.dcall("style", v("root"), ts("t_css"))
+    )
     dep(
         "el",
         ["parent", "tag", "cls"],
@@ -412,8 +491,14 @@ def module(e):
         e.seq(
             *with_doc(
                 v("parent"),
-                e.let("el", k.call("h_create", v("doc"), *s(v("tag")), e.n(0), e.n(0), e.n(0))),
-                k.if_(k.gt(e.fld(v("cls"), "len"), e.n(0)), k.call("h_class", v("el"), *s(v("cls")))),
+                e.let(
+                    "el",
+                    k.call("h_create", v("doc"), *s(v("tag")), k.none("opt_bytes")),
+                ),
+                k.if_(
+                    k.gt(e.fld(v("cls"), "len"), e.n(0)),
+                    k.call("h_class", v("el"), *s(v("cls"))),
+                ),
                 k.call("h_append", v("parent"), v("el")),
                 e.ret(k.m(v("el"), "move", e.tup())),
             )
@@ -423,7 +508,13 @@ def module(e):
     def el(parent, tag, cls):
         return k.dcall("el", parent, ts(tag), ts(cls))
 
-    dep("text", ["el", "s"], ["node_ref", "str_t"], "t_void", k.call("h_text", v("el"), e.n(1), *s(v("s"))))
+    dep(
+        "text",
+        ["el", "s"],
+        ["node_ref", "str_t"],
+        "t_void",
+        k.call("h_text", v("el"), k.some("opt_bytes", e.tup(*s(v("s"))))),
+    )
     dep(
         "attr",
         ["el", "name", "value"],
@@ -445,10 +536,6 @@ def module(e):
                 k.m(v("n"), "wrap", k.lo("t_u32")),
             ),
         ]
-
-    def bytes_str(b):
-        """A byte vec's contents as a `str`."""
-        return k.str_of(e.fld(b, "data"), e.fld(b, "len"))
 
     # a number attribute: the shortest text of the double (text-wasm.atz)
     dep(
@@ -473,17 +560,35 @@ def module(e):
             k.call("h_del_attr", v("el"), *t("t_hidden")),
         ),
     )
-    dep("class", ["el", "cls"], ["el_ref", "str_t"], "t_void", k.call("h_class", v("el"), *s(v("cls"))))
+    dep(
+        "class",
+        ["el", "cls"],
+        ["el_ref", "str_t"],
+        "t_void",
+        k.call("h_class", v("el"), *s(v("cls"))),
+    )
     dep("remove", ["el"], ["el_ref"], "t_void", k.call("h_remove", v("el")))
     # Another owned handle of an element (a JS object is shared by its handles: each is released on its own).
-    dep("dup", ["el"], ["el_ref"], "el_t", e.ret(e.mb.as_(k.call("h_dup", v("el")), k.lo("el_own"))))
-    dep("append", ["parent", "el"], ["node_ref", "node_ref"], "t_void", k.call("h_append", v("parent"), v("el")))
+    dep(
+        "dup",
+        ["el"],
+        ["el_ref"],
+        "el_t",
+        e.ret(e.mb.as_(k.call("h_dup", v("el")), k.lo("el_own"))),
+    )
+    dep(
+        "append",
+        ["parent", "el"],
+        ["node_ref", "node_ref"],
+        "t_void",
+        k.call("h_append", v("parent"), v("el")),
+    )
     dep(
         "insert_before",
         ["parent", "el", "ref"],
         ["node_ref", "node_ref", "node_ref"],
         "t_void",
-        k.call("h_insert_before", v("parent"), v("el"), e.n(1), v("ref")),
+        k.call("h_insert_before", v("parent"), v("el"), k.some("node", v("ref"))),
     )
 
     def fplace():
@@ -492,7 +597,9 @@ def module(e):
 
     def with_fstate(*body):
         """A statement running `body` with the frame state borrowed mutably as `fs` when there is one."""
-        return e.match_of(fplace(), "fs", None, p("some", e.seq(*body)), p("none", e.seq()))
+        return e.match_of(
+            fplace(), "fs", None, p("some", e.seq(*body)), p("none", e.seq())
+        )
 
     def win():
         return e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())
@@ -512,7 +619,7 @@ def module(e):
                     e.rec(
                         p("fn", k.m(v("fn"), "move", e.tup())),
                         p("cb", k.m(v("cb"), "move", e.tup())),
-                        p("pending", k.i32(0)),
+                        p("pending", k.call("opt_i32_none")),
                     ),
                 ),
             ),
@@ -526,30 +633,61 @@ def module(e):
         "t_void",
         e.seq(
             with_fstate(
-                k.if_(
-                    k.ne(e.fld(v("fs"), "pending"), e.n(0)),
-                    e.let("win", win()),
-                    k.call("h_caf", v("win"), k.m(e.fld(v("fs"), "pending"), "wrap", k.lo("t_u32"))),
+                e.match_of(
+                    e.fld(v("fs"), "pending"),
+                    "__p",
+                    None,
+                    p(
+                        "some",
+                        e.seq(
+                            e.let("win", win()),
+                            k.call(
+                                "h_caf", v("win"), k.m(v("__p"), "wrap", k.lo("t_u32"))
+                            ),
+                        ),
+                    ),
+                    p("none", e.seq()),
                 ),
             ),
             # the state drops with the value the cell held: its function and handler are released
             k.set(fplace(), k.call("fstate_opt_none")),
         ),
     )
-    dep("frame_begin", [], [], "t_void", with_fstate(k.set(e.fld(v("fs"), "pending"), e.n(0))))
+    dep(
+        "frame_begin",
+        [],
+        [],
+        "t_void",
+        with_fstate(k.set(e.fld(v("fs"), "pending"), k.call("opt_i32_none"))),
+    )
     dep(
         "invalidate",
         [],
         [],
         "t_void",
         with_fstate(
-            k.if_(
-                k.eq(e.fld(v("fs"), "pending"), e.n(0)),
-                e.let("win", win()),
-                k.set(
-                    e.fld(v("fs"), "pending"),
-                    k.m(k.call("h_raf", v("win"), e.fld(v("fs"), "fn")), "wrap", k.lo("t_i32")),
+            e.match_of(
+                e.fld(v("fs"), "pending"),
+                "__p",
+                None,
+                p(
+                    "none",
+                    e.seq(
+                        e.let("win", win()),
+                        k.set(
+                            e.fld(v("fs"), "pending"),
+                            k.call(
+                                "opt_i32_some",
+                                k.m(
+                                    k.call("h_raf", v("win"), e.fld(v("fs"), "fn")),
+                                    "wrap",
+                                    k.lo("t_i32"),
+                                ),
+                            ),
+                        ),
+                    ),
                 ),
+                p("some", e.seq()),
             )
         ),
     )
@@ -567,7 +705,11 @@ def module(e):
                             "body",
                             e.stage(
                                 e.seq(
-                                    k.m(e.fld(e.v("self"), "cb"), "call", k.m(e.v("arg"), "move", e.tup())),
+                                    k.m(
+                                        e.fld(e.v("self"), "cb"),
+                                        "call",
+                                        k.m(e.v("arg"), "move", e.tup()),
+                                    ),
                                     k.dcall("invalidate"),
                                 )
                             ),
@@ -586,9 +728,22 @@ def module(e):
         e.seq(
             # the JS function calls the wrapper (the handler, then a frame request) by its pointer: the listener owns
             # the wrapper, which owns the handler, while listening
-            e.let("wrap", e.call(k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup()))))),
-            e.let("fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))),
-            k.call("h_listen", v("target"), *s(v("ev")), e.n(1), v("fn"), e.n(0), e.n(0)),
+            e.let(
+                "wrap",
+                e.call(
+                    k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))
+                ),
+            ),
+            e.let(
+                "fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))
+            ),
+            k.call(
+                "h_listen",
+                v("target"),
+                *s(v("ev")),
+                k.some("any", v("fn")),
+                k.none("any"),
+            ),
             # The listener keeps a handle of its own to the target: its removal does not depend on who else still
             # holds the element.
             e.let("tdup", k.call("h_dup", v("target"))),
@@ -599,7 +754,12 @@ def module(e):
                 k.call(
                     "lrec_new",
                     e.rec(
-                        p("target", e.mb.as_(k.m(v("tdup"), "move", e.tup()), k.lo("target_own"))),
+                        p(
+                            "target",
+                            e.mb.as_(
+                                k.m(v("tdup"), "move", e.tup()), k.lo("target_own")
+                            ),
+                        ),
                         p("ev", k.m(v("evb"), "move", e.tup())),
                         p("fn", k.m(v("fn"), "move", e.tup())),
                         p("wrap", k.m(v("wrap"), "move", e.tup())),
@@ -632,6 +792,15 @@ def module(e):
             e.ret(e.mb.as_(k.m(v("in0"), "move", e.tup()), k.lo("input_own"))),
         ),
     )
+
+    def row(parent, label):
+        """A labeled row in `parent`: binds `row`."""
+        return [e.let("row", k.dcall("row", parent, label))]
+
+    def input_(kind):
+        """An input of type `kind` in the row (binds `in`, an owned `HTMLInputElement`)."""
+        return [e.let("in", k.dcall("input", v("row"), ts(kind)))]
+
     dep(
         "input_range",
         ["parent", "min", "max", "step", "value"],
@@ -658,13 +827,24 @@ def module(e):
         ),
     )
 
-    def row(parent, label):
-        """A labeled row in `parent`: binds `row`."""
-        return [e.let("row", k.dcall("row", parent, label))]
-
-    def input_(kind):
-        """An input of type `kind` in the row (binds `in`, an owned `HTMLInputElement`)."""
-        return [e.let("in", k.dcall("input", v("row"), ts(kind)))]
+    dep(
+        "input_text",
+        ["parent"],
+        ["node_ref"],
+        "input_t",
+        e.ret(k.dcall("input", v("parent"), ts("t_textfield"))),
+    )
+    dep(
+        "select_el",
+        ["parent", "label"],
+        ["node_ref", "str_t"],
+        "select_t",
+        e.seq(
+            *row(v("parent"), v("label")),
+            e.let("sel", el(v("row"), "t_select", "c_input")),
+            e.ret(e.mb.as_(k.m(v("sel"), "move", e.tup()), k.lo("select_own"))),
+        ),
+    )
 
     dep(
         "button",
@@ -674,11 +854,17 @@ def module(e):
         e.seq(
             e.let("b", el(v("parent"), "t_button", "c_button")),
             k.dcall("text", v("b"), v("label")),
-            e.let("l", k.dcall("listen", v("b"), ts("t_click"), k.m(v("cb"), "move", e.tup()))),
+            e.let(
+                "l",
+                k.dcall("listen", v("b"), ts("t_click"), k.m(v("cb"), "move", e.tup())),
+            ),
             e.ret(
                 k.call(
                     "button_new",
-                    e.rec(p("el", k.m(v("b"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("b"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -690,12 +876,25 @@ def module(e):
         "inputw_t",
         e.seq(
             *row(v("parent"), v("label")),
-            e.let("in", k.dcall("input_range", v("row"), v("min"), v("max"), v("step"), v("value"))),
-            e.let("l", k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup()))),
+            e.let(
+                "in",
+                k.dcall(
+                    "input_range", v("row"), v("min"), v("max"), v("step"), v("value")
+                ),
+            ),
+            e.let(
+                "l",
+                k.dcall(
+                    "listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())
+                ),
+            ),
             e.ret(
                 k.call(
                     "inputw_new",
-                    e.rec(p("el", k.m(v("in"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("in"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -706,14 +905,20 @@ def module(e):
         ["node_ref", "str_t", "ev_cb_t"],
         "selectw_t",
         e.seq(
-            *row(v("parent"), v("label")),
-            e.let("sel0", el(v("row"), "t_select", "c_input")),
-            e.let("sel", e.mb.as_(k.m(v("sel0"), "move", e.tup()), k.lo("select_own"))),
-            e.let("l", k.dcall("listen", v("sel"), ts("t_change"), k.m(v("cb"), "move", e.tup()))),
+            e.let("sel", k.dcall("select_el", v("parent"), v("label"))),
+            e.let(
+                "l",
+                k.dcall(
+                    "listen", v("sel"), ts("t_change"), k.m(v("cb"), "move", e.tup())
+                ),
+            ),
             e.ret(
                 k.call(
                     "selectw_new",
-                    e.rec(p("el", k.m(v("sel"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("sel"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -736,11 +941,19 @@ def module(e):
         e.seq(
             *row(v("parent"), v("label")),
             e.let("in", k.dcall("input_check", v("row"), v("checked"))),
-            e.let("l", k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup()))),
+            e.let(
+                "l",
+                k.dcall(
+                    "listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())
+                ),
+            ),
             e.ret(
                 k.call(
                     "inputw_new",
-                    e.rec(p("el", k.m(v("in"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("in"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -752,12 +965,20 @@ def module(e):
         "inputw_t",
         e.seq(
             *row(v("parent"), v("label")),
-            *input_("t_textfield"),
-            e.let("l", k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup()))),
+            e.let("in", k.dcall("input_text", v("row"))),
+            e.let(
+                "l",
+                k.dcall(
+                    "listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())
+                ),
+            ),
             e.ret(
                 k.call(
                     "inputw_new",
-                    e.rec(p("el", k.m(v("in"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("in"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -770,19 +991,45 @@ def module(e):
         e.seq(
             *row(v("parent"), v("label")),
             *input_("t_color"),
-            e.let("l", k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup()))),
+            e.let(
+                "l",
+                k.dcall(
+                    "listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())
+                ),
+            ),
             e.ret(
                 k.call(
                     "inputw_new",
-                    e.rec(p("el", k.m(v("in"), "move", e.tup())), p("listener", k.m(v("l"), "move", e.tup()))),
+                    e.rec(
+                        p("el", k.m(v("in"), "move", e.tup())),
+                        p("listener", k.m(v("l"), "move", e.tup())),
+                    ),
                 )
             ),
         ),
     )
     dep("value", ["el"], ["input_ref"], "t_f64", e.ret(k.call("h_value_num", v("el"))))
-    dep("set_value", ["el", "x"], ["input_ref", "t_f64"], "t_void", k.call("h_set_value_num", v("el"), v("x")))
-    dep("selected", ["el"], ["select_ref"], "t_i32", e.ret(k.call("h_selected", v("el"))))
-    dep("set_selected", ["el", "i"], ["select_ref", "t_i32"], "t_void", k.call("h_set_selected", v("el"), v("i")))
+    dep(
+        "set_value",
+        ["el", "x"],
+        ["input_ref", "t_f64"],
+        "t_void",
+        k.call("h_set_value_num", v("el"), v("x")),
+    )
+    dep(
+        "selected",
+        ["el"],
+        ["select_ref"],
+        "t_i32",
+        e.ret(k.call("h_selected", v("el"))),
+    )
+    dep(
+        "set_selected",
+        ["el", "i"],
+        ["select_ref", "t_i32"],
+        "t_void",
+        k.call("h_set_selected", v("el"), v("i")),
+    )
     dep("checked", ["el"], ["input_ref"], "t_bool", e.ret(k.call("h_checked", v("el"))))
     dep(
         "set_checked",
@@ -803,7 +1050,13 @@ def module(e):
             e.ret(k.m(v("buf"), "move", e.tup())),
         ),
     )
-    dep("textbox_set", ["el", "s"], ["input_ref", "str_t"], "t_void", k.call("h_set_value_str", v("el"), *s(v("s"))))
+    dep(
+        "textbox_set",
+        ["el", "s"],
+        ["input_ref", "str_t"],
+        "t_void",
+        k.call("h_set_value_str", v("el"), *s(v("s"))),
+    )
     # a keyboard event's key name (`Delete`, `a`, ...)
     dep(
         "key",
@@ -833,13 +1086,18 @@ def module(e):
         e.seq(
             e.let("buf", k.dcall("textbox_get", v("el"))),
             # a color input's value is always `#rrggbb` (the DOM's contract: anything else is a malformed page)
-            k.if_(k.ne(e.fld(v("buf"), "len"), e.n(7)), trap()),
+            k.if_(k.ne(e.fld(v("buf"), "len"), e.n(7)), component.trap(e)),
             e.ret(
                 e.mb.as_(
                     e.tup(
                         *[
                             k.div(
-                                k.to_f64(k.add(k.mul(hexat(v("buf"), 1 + 2 * i), e.n(16)), hexat(v("buf"), 2 + 2 * i))),
+                                k.to_f64(
+                                    k.add(
+                                        k.mul(hexat(v("buf"), 1 + 2 * i), e.n(16)),
+                                        hexat(v("buf"), 2 + 2 * i),
+                                    )
+                                ),
                                 e.n(255),
                             )
                             for i in range(3)
@@ -852,7 +1110,21 @@ def module(e):
     )
 
     def hexdigit(n):
-        return e.mb.as_(k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8"))
+        return e.mb.as_(
+            k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8")
+        )
+
+    # A byte as two lowercase hex digits appended to a byte buffer.
+    dep(
+        "hex_byte",
+        ["buf", "b"],
+        ["bytes_mut", "t_i32"],
+        "t_void",
+        e.seq(
+            k.m(v("buf"), "push", hexdigit(k.shr(v("b"), e.n(4)))),
+            k.m(v("buf"), "push", hexdigit(k.band(v("b"), e.n(15)))),
+        ),
+    )
 
     dep(
         "color_set",
@@ -871,17 +1143,24 @@ def module(e):
                         k.trunc(
                             k.fmin(
                                 k.fmax(
-                                    k.floor(k.add(k.mul(e.mb.field(v("rgb"), e.n(i)), e.n(255)), e.n(0.5))), k.f64(0)
+                                    k.floor(
+                                        k.add(
+                                            k.mul(
+                                                e.mb.field(v("rgb"), e.n(i)), e.n(255)
+                                            ),
+                                            e.n(0.5),
+                                        )
+                                    ),
+                                    k.f64(0),
                                 ),
                                 k.f64(255),
                             )
                         ),
                     ),
-                    k.m(v("buf"), "push", hexdigit(k.shr(v("b%d" % i), e.n(4)))),
-                    k.m(v("buf"), "push", hexdigit(k.band(v("b%d" % i), e.n(15)))),
+                    k.dcall("hex_byte", v("buf"), v("b%d" % i)),
                 ]
             ],
-            k.dcall("textbox_set", v("el"), bytes_str(v("buf"))),
+            k.dcall("textbox_set", v("el"), k.bytes_str(v("buf"))),
         ),
     )
     dep("prevent", ["ev"], ["event_ref"], "t_void", k.call("h_prevent", v("ev")))

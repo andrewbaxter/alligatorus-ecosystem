@@ -22,7 +22,13 @@ def _host(e):
         e.let(
             "bytes",
             e.mb.as_(
-                e.call_m(e.v("f"), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len")))),
+                e.call_m(
+                    e.v("f"),
+                    "read",
+                    e.rec(
+                        e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))
+                    ),
+                ),
                 e.list_type(e.mb.builtin("types", "ubyte")),
             ),
         )
@@ -31,7 +37,8 @@ def _host(e):
         e.let(
             "r",
             e.call(
-                e.fld(e.fld(e.v("jd"), "reader"), "new"), e.rec(e.p("bytes", e.v("bytes")), e.p("pos", e.int_of(0)))
+                e.fld(e.fld(e.v("jd"), "reader"), "new"),
+                e.rec(e.p("bytes", e.v("bytes")), e.p("pos", e.int_of(0))),
             ),
         )
     )
@@ -44,7 +51,9 @@ def _host(e):
         return e.call_m(e.v(v), name, args[0] if len(args) == 1 else e.tup(*args))
 
     def piece(name, *args):
-        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
+        return e.p(
+            name, method("w", name, *args) if args else method("w", name, e.tup())
+        )
 
     out.append(
         e.mb.labeled(
@@ -86,7 +95,9 @@ def _host(e):
             ),
         )
     )
-    out.append(e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len")))
+    out.append(
+        e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len"))
+    )
     return out
 
 
@@ -100,7 +111,13 @@ def module(e):
     for name in ["fd_write", "proc_exit"]:
         setup.append(e.let(name + "_fn_t", e.fld(e.v("wasi"), name + "_t")))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
     setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
 
@@ -131,7 +148,10 @@ def module(e):
                 e.call(
                     e.fld(e.v("wasm"), "data_fn"),
                     e.rec(
-                        e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("elem", e.v("t_u32")), e.p("values", values)
+                        e.p("mod", e.v("m")),
+                        e.p("name", e.s(name)),
+                        e.p("elem", e.v("t_u32")),
+                        e.p("values", values),
                     ),
                 ),
             )
@@ -141,12 +161,20 @@ def module(e):
             e.lower(e.v("fd_write")),
             e.tup(
                 e.n(1),
-                tm.conv(e, e.lower(e.v("ptr_cast")), e.lower(e.v("iov")), e.lower(e.v("t_pv"))),
+                tm.conv(
+                    e,
+                    e.lower(e.v("ptr_cast")),
+                    e.lower(e.v("iov")),
+                    e.lower(e.v("t_pv")),
+                ),
                 e.n(1),
                 e.lower(e.v("nwritten")),
             ),
         ),
-        e.call(e.lower(e.v("proc_exit")), e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_u32")))),
+        e.call(
+            e.lower(e.v("proc_exit")),
+            e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_u32"))),
+        ),
     )
     top.append(
         e.let(
@@ -163,5 +191,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

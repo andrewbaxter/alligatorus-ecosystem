@@ -18,9 +18,17 @@ def module(e, mode):
     bind_types(e, setup)
     setup.append(e.let("fd_write_fn_t", e.fld(e.v("wasi"), "fd_write_t")))
     setup.append(
-        e.let("start_fn_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+        e.let(
+            "start_fn_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+            ),
+        )
     )
-    setup.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
+    setup.append(
+        e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void")))
+    )
 
     top = setup
     top.append(
@@ -46,7 +54,13 @@ def module(e, mode):
                     e.p("mod", e.v("m")),
                     e.p("name", e.s("iov")),
                     e.p("elem", e.v("t_u32")),
-                    e.p("values", e.tup(e.call_m(e.v("m"), "addr", e.v("hello")), e.n(len(MESSAGE.encode())))),
+                    e.p(
+                        "values",
+                        e.tup(
+                            e.call_m(e.v("m"), "addr", e.v("hello")),
+                            e.n(len(MESSAGE.encode())),
+                        ),
+                    ),
                 ),
             ),
         )
@@ -101,7 +115,9 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+        top.append(
+            e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+        )
     elif mode == WAT:
         top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("m"), "render"), "wat")))
     else:

@@ -53,10 +53,15 @@ def module(e):
             k.check(k.eq(c("m_hypot", k.f64(3), k.f64(4)), e.n(5))),
             *[
                 k.check(
-                    k.le(k.fabs(k.sub(c(fn, *[k.f64(a) for a in args]), e.n(want))), e.n(abs(want) * 2e-15 + 1e-300))
+                    k.le(
+                        k.fabs(k.sub(c(fn, *[k.f64(a) for a in args]), e.n(want))),
+                        e.n(abs(want) * 2e-15 + 1e-300),
+                    )
                 )
                 for fn, args, want in MATH_CASES
             ],
         ]
 
-    return wasi_test.module(e, [("math", math_wasm.FILE), ("mem", editor_mem.FILE)], checks)
+    return wasi_test.module(
+        e, [("math", math_wasm.FILE), ("mem", editor_mem.FILE)], checks
+    )

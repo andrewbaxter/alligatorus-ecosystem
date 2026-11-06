@@ -4,6 +4,7 @@ status is the index of the first failed check."""
 
 from ..eco_mb import p
 from . import wasi_test, editor_json, editor_state
+from .component import check_utf8
 
 
 def module(e):
@@ -18,7 +19,8 @@ def module(e):
 
         def text(t):
             return k.str_of(
-                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"), k.i32(len(t.encode()))
+                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"),
+                k.i32(len(t.encode())),
             )
 
         def buf(t):
@@ -33,12 +35,7 @@ def module(e):
             )
 
         def same(s, t):
-            """Whether the `str` `s` is exactly the UTF-8 of `t` (one check per byte, plus the length)."""
-            b = t.encode()
-            out = [k.check(k.eq(e.fld(s, "len"), e.n(len(b))))]
-            for i, c in enumerate(b):
-                out.append(k.check(k.eq(e.mb.as_(k.m(s, "at", e.n(i)), k.lo("t_i32")), e.n(c))))
-            return out
+            return check_utf8(k, e, s, t)
 
         def doc_is(t):
             return same(S("st_doc", v("st")), t)
@@ -50,7 +47,9 @@ def module(e):
             return e.match_of(opt, "o", None, p("some", k.i32(1)), p("none", k.i32(0)))
 
         def put(sec, id_, t):
-            return e.seq(e.let("__t", buf(t)), S("st_put", v("st"), v(sec), e.n(id_), v("__t")))
+            return e.seq(
+                e.let("__t", buf(t)), S("st_put", v("st"), v(sec), e.n(id_), v("__t"))
+            )
 
         return [
             e.let("st", S("st_new")),
@@ -94,7 +93,11 @@ def module(e):
             S("st_level", v("st"), k.bytes_str(v("l2")), k.b(True)),
             # A loaded document replaces everything (its values re-emitted compactly); a section nobody registered
             # stays as it is.
-            S("st_load", v("st"), text(' {"zz": {"9" : true}, "a": {"5": 5, "2": [ 1 ]}} ')),
+            S(
+                "st_load",
+                v("st"),
+                text(' {"zz": {"9" : true}, "a": {"5": 5, "2": [ 1 ]}} '),
+            ),
             *doc_is('{"a":{"2":[1],"5":5},"bb":{},"zz":{"9":true}}'),
             k.check(k.eq(has(S("st_get", v("st"), v("b"), e.n(2))), e.n(0))),
             k.check(k.eq(has(S("st_get", v("st"), v("a"), e.n(5))), e.n(1))),
@@ -103,4 +106,6 @@ def module(e):
             *doc_is('{"a":{},"bb":{}}'),
         ]
 
-    return wasi_test.module(e, [("json", editor_json.FILE), ("state", editor_state.FILE)], checks)
+    return wasi_test.module(
+        e, [("json", editor_json.FILE), ("state", editor_state.FILE)], checks
+    )

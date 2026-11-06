@@ -16,7 +16,8 @@ LLVM = "llvm"
 
 def func(e, lib, mod, name, params, fn_t, body_, kind="func_fn"):
     """A function `name` of the module binding `mod` (`func_fn`, or `export_fn` for an export) over the target
-    binding `lib`: its parameters' names, its type binding `fn_t` and its staged body."""
+    binding `lib`: its parameters' names, its type binding `fn_t` and its staged body.
+    """
     return e.let(
         name,
         e.call(
@@ -29,25 +30,6 @@ def func(e, lib, mod, name, params, fn_t, body_, kind="func_fn"):
                 e.p("body", e.stage(body_)),
             ),
         ),
-    )
-
-
-def dep(e, out, lib, name, params, ty, body_):
-    """A function dependency `name` (bound in `out`) over the target binding `lib`: its parameters' names, its type
-    `ty` (an expression) and its body (an expression, staged)."""
-    out.append(
-        e.let(
-            name,
-            e.call(
-                e.fld(e.v(lib), "func_dep"),
-                e.rec(
-                    p("name", e.s(name)),
-                    p("params", e.tup(*[e.s(pn) for pn in params])),
-                    p("ty", ty),
-                    p("body", e.stage(body_)),
-                ),
-            ),
-        )
     )
 
 
@@ -78,7 +60,10 @@ def fn_types(e, setup, lib, specs):
                 name,
                 e.call(
                     e.fld(e.v(lib), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
+                    e.rec(
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
+                        e.p("ret", e.v(ret)),
+                    ),
                 ),
             )
         )
@@ -123,7 +108,9 @@ def wasi_proc_exit(e, top):
 
 def fails_check(e):
     """A check adding one to `fails` when its condition fails."""
-    return lambda cond: e.if_only(e.not_(cond), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.n(1))))
+    return lambda cond: e.if_only(
+        e.not_(cond), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.n(1)))
+    )
 
 
 def wasi_finish(e, top, lo, checks):
@@ -139,7 +126,9 @@ def wasi_finish(e, top, lo, checks):
 def wasi_entry(e, top, body):
     """The `_start` export running `body`, then the build."""
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
 
 
 def llvm_setup(e, setup):
@@ -165,7 +154,9 @@ def llvm_puts(e, top):
 
 def llvm_check(e, puts, lo):
     """A check printing `pass` or `fail`."""
-    return lambda cond: e.if_else(cond, e.call(puts, lo("s_pass")), e.call(puts, lo("s_fail")))
+    return lambda cond: e.if_else(
+        cond, e.call(puts, lo("s_pass")), e.call(puts, lo("s_fail"))
+    )
 
 
 def llvm_finish(e, top, checks):
@@ -222,11 +213,18 @@ class AppTest:
         """A static block `name` of the type `ty_name` (`size` bytes: wasm sizes its blocks, llvm types them)."""
         e = self.e
         sized = e.p("size", e.n(size)) if self.kind == WASM else e.p("ty", e.v(ty_name))
-        self.let(name, e.call(e.fld(self.lib_v(), "alloc_dep"), e.rec(e.p("name", e.s(name)), sized)))
+        self.let(
+            name,
+            e.call(
+                e.fld(self.lib_v(), "alloc_dep"), e.rec(e.p("name", e.s(name)), sized)
+            ),
+        )
 
     def sibling(self, name):
         """The library `name` of the app's kind (`<name>-<kind>.atz`), imported in `top`."""
-        self.top.append(self.e.let(name, self.e.import_local(name, name + "-" + self.kind + ".atz")))
+        self.top.append(
+            self.e.let(name, self.e.import_local(name, name + "-" + self.kind + ".atz"))
+        )
 
     def lower(self):
         """Lowers the setup into `top`; the check."""
@@ -259,13 +257,22 @@ class AppTest:
         """The entry exiting with `status` (an i32 expression); the module's statements."""
         e = self.e
         if self.kind == WASM:
-            return self.entry(e.call(self.lo("proc_exit"), e.call(e.fld(status, "wrap"), self.lo("t_u32"))))
+            return self.entry(
+                e.call(
+                    self.lo("proc_exit"),
+                    e.call(e.fld(status, "wrap"), self.lo("t_u32")),
+                )
+            )
         return self.entry(e.seq(e.ret(status)))
 
     def err_entry(self, body):
         """The WASI entry running `body`, a build error, then exiting 0; the module's statements."""
         e = self.e
-        return self.entry(e.seq(body, e.call(self.lo("proc_exit"), e.mb.as_(e.n(0), self.lo("t_u32")))))
+        return self.entry(
+            e.seq(
+                body, e.call(self.lo("proc_exit"), e.mb.as_(e.n(0), self.lo("t_u32")))
+            )
+        )
 
     def loop(self):
         """The target's infinite loop value, lowered."""

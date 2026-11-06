@@ -16,13 +16,25 @@ def module(e):
     x = []
     k.bind(x)
     v = e.v
-    k.dep(x, "r_next", ["state"], ["t_i32"], "t_i32", e.ret(k.add(k.mul(v("state"), e.n(MULTIPLIER)), e.n(INCREMENT))))
+    k.dep(
+        x,
+        "r_next",
+        ["state"],
+        ["t_i32"],
+        "t_i32",
+        e.ret(k.add(k.mul(v("state"), e.n(MULTIPLIER)), e.n(INCREMENT))),
+    )
     k.dep(
         x,
         "r_unit",
         ["state"],
         ["t_i32"],
         "t_f64",
-        e.ret(k.div(k.m(k.ushr(v("state"), e.n(8)), "to_float", k.lo("t_f64")), e.n(16777216))),
+        e.ret(
+            k.div(
+                k.m(k.ushr(v("state"), e.n(8)), "to_float", k.lo("t_f64")),
+                e.n(16777216),
+            )
+        ),
     )
     return library(e, x, [], EXPORTS)

@@ -37,7 +37,9 @@ def _checks(e, lo, check, bump):
 
 def _bump_body(e, lo):
     """bump(h): the handle of the next integer."""
-    return e.call(lo("sec_of"), e.mb.operator_add(e.call(lo("sec_raw"), e.v("h")), e.n(1)))
+    return e.call(
+        lo("sec_of"), e.mb.operator_add(e.call(lo("sec_raw"), e.v("h")), e.n(1))
+    )
 
 
 def _err_body(e, lo):
@@ -47,7 +49,9 @@ def _err_body(e, lo):
 
 def module(e, kind):
     app = AppTest(e, LLVM if kind == LLVM else WASM)
-    app.setup.append(e.let("handle", e.import_local("handle", "handle-" + app.kind + ".atz")))
+    app.setup.append(
+        e.let("handle", e.import_local("handle", "handle-" + app.kind + ".atz"))
+    )
     app.setup.append(e.let("sec", e.call(e.fld(e.v("handle"), "type"), e.v("t_i32"))))
     app.let("sec_t", e.fld(e.v("sec"), "type"))
     for n in ["of", "raw"]:

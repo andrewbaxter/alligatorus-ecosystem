@@ -2,7 +2,8 @@
 mutable field places, built on the target's composite (`wasm.record`, the struct: its C layout is the one layout).
 
 `record.type({fields: {name: type, ...}})` yields `{type, own, raw, new}` for constant field types (each with
-values.atz's `size` aspect): `raw` is the record handle type (a `ptr(void)` by representation), `type` its owned
+values.atz's `size` aspect): `raw` is the record handle type (the struct's pointer type `ptr(st)` by
+representation), `type` its owned
 form (destructor.atz) and `own` the adopting type. `new({name: value, ...})` (a constant callable: its lowering
 wrapper, the function value where lowered) allocates the record (wasm-alloc.atz) and stores every field; `new(...)
 as own` owns it. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field of an owned
@@ -12,7 +13,7 @@ and the record's destroy destroys it. Dropping an owned record destroys its owne
 
 The fields are laid out by the struct of their stored types (`wasm.record({name: stored type})`, `rt.st`): each at
 its C offset in canonical key order, the size the struct's; a record without fields has no storage (a null pointer,
-which `free` ignores). A field's place is the struct's field through the handle viewed as `ptr(st)`.
+which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(st)`.
 
 `record.over(S)`, for a struct type `S` (a `wasm.record` whose fields are the declared types, owned ones included),
 yields `{raw, store, destroy, drop, size}` (see `_over`), and `record.owning({struct: S, drop})` the same
@@ -27,11 +28,18 @@ make its constructor and its destroy dependency.
 """
 
 from ..eco_mb import p
-from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_dispatch, levels_impl
+from ..memory.destructor import (
+    refuse_borrow_part,
+    floor_none,
+    floor_join,
+    levels_dispatch,
+    levels_impl,
+)
 from .. import target_mb as tm
 from ..core import values
 from ..memory import destructor, lifetimes
 from ..target_mb import (
+    composite_parts,
     argument_fields,
     field,
     owned_result,
@@ -39,6 +47,7 @@ from ..target_mb import (
     lower_wrap,
     a,
     acc,
+    conv,
     accessor,
     alloc_or_trap,
     and_b,
@@ -105,7 +114,8 @@ BODY_MOD = 2
 BODY_HOST = 1
 
 # The constructor kinds: `new` allocates and stores (through `store`, over the record argument), `drop` destroys the
-# owned fields.
+# owned fields. A constructor carries the record handle type and the target types it allocates and frees with; the
+# pointer conversion is the module's.
 CTOR_TYPES = ["rt", "pv", "pi32", "i32"]
 
 
@@ -116,12 +126,19 @@ def _field_access(e, c, name):
 def place_lets(e, bind, ptr_cv, c, pst, which):
     """Host statements binding `bind` to the place of the field `c` in the record at `ptr_cv` (a code value of the
     handle, a variable reference), viewed as `which` (`ty` the stored type, `ref` the read type): the struct's
-    field through the pointer viewed as `pst` (`ptr(st)`), retagged to that type (the same representation)."""
+    field through the pointer as its representation `pst` (`ptr(st)`), retagged to that type (the same
+    representation).
+    """
     return [
         e.let(bind + "_v", retag_values(e, ptr_cv, pst)),
         e.let(
             bind + "_k",
-            unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(_field_access(e, c, "name"))))),
+            unwrap_cve_m(
+                e,
+                const_eval_in(
+                    e, xx(e), loc(e), e.stage(e.lower(_field_access(e, c, "name")))
+                ),
+            ),
         ),
         e.let(
             bind + "_p",
@@ -163,12 +180,12 @@ def rfield(e, x):
 
 
 def rt(e, x, desc):
-    """The record handle type `rt`: a `ptr(void)` whose fields are the record's field places (the struct `st`'s,
-    through the handle viewed as `pst`); two handle types are equal when their structs are."""
+    """The record handle type `rt`: the struct's pointer `pst` whose fields are the record's field places (the
+    struct `st`'s, through the handle as that pointer); two handle types are equal when their structs are.
+    """
     fields = [
         p("caps", e.list_type(t(e, "rfield"))),
         p("size", e.mb.types_int()),
-        p("pv", ty(e)),
         p("floor", e.fld(e.v("destructor"), "floor_t")),
         p("st", ty(e)),
         p("pst", ty(e)),
@@ -177,7 +194,11 @@ def rt(e, x, desc):
     field_body = body(
         e,
         e.if_only(
-            e.not_(has_b(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const())),
+            e.not_(
+                has_b(
+                    e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()
+                )
+            ),
             ret_m(e, err_cve(e, loc(e), desc + ": field must be a constant string")),
         ),
         e.let(
@@ -186,7 +207,9 @@ def rt(e, x, desc):
                 e,
                 e.mb.eval_aspect_string_const(),
                 "get",
-                lookup_v(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()),
+                lookup_v(
+                    e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()
+                ),
                 cve_value(e, a(e, "key")),
             ),
         ),
@@ -196,7 +219,9 @@ def rt(e, x, desc):
             e.if_only(
                 e.eq(_field_access(e, e.v("c"), "name"), e.v("key")),
                 e.seq(
-                    *place_lets(e, "__pl", a(e, "value"), e.v("c"), in_(e, "pst"), "ref"),
+                    *place_lets(
+                        e, "__pl", a(e, "value"), e.v("c"), in_(e, "pst"), "ref"
+                    ),
                     ret_m(e, ok_cve(e, e.v("__pl"))),
                 ),
             ),
@@ -206,7 +231,12 @@ def rt(e, x, desc):
     keys = e.seq(
         e.let("ks", e.list_new(e.mb.types_constkey())),
         e.foreach(
-            in_(e, "caps"), "c", e.push(e.v("ks"), e.mb.as_(_field_access(e, e.v("c"), "name"), e.mb.types_constkey()))
+            in_(e, "caps"),
+            "c",
+            e.push(
+                e.v("ks"),
+                e.mb.as_(_field_access(e, e.v("c"), "name"), e.mb.types_constkey()),
+            ),
         ),
         e.ret(e.v("ks")),
     )
@@ -219,7 +249,7 @@ def rt(e, x, desc):
         fields,
         {},
         [],
-        under="pv",
+        under="pst",
         from_under=True,
         desc_expr=e.s(desc),
         identity="st",
@@ -233,29 +263,14 @@ def codes_seq(e, codes):
     """The target's sequence of the host code values in the list `codes`; errors return an eresult(cve)."""
     return unwrap_m(
         e,
-        bim(e, e.mb.eval_target(), "seq", e.fld(xx(e), "target"), e.rec(p("loc", loc(e)), p("entries", codes))),
+        bim(
+            e,
+            e.mb.eval_target(),
+            "seq",
+            e.fld(xx(e), "target"),
+            e.rec(p("loc", loc(e)), p("entries", codes)),
+        ),
         e.mb.types_cve(),
-    )
-
-
-def _elements(e, cv):
-    return bim(
-        e,
-        asp_iface(e, "tuple"),
-        "take_elements",
-        lookup_v(e, xx(e), cve_type(e, cv), asp_iface(e, "tuple")),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
-    )
-
-
-def record_fields_of(e, cv):
-    """The fields (a map of name to code-value) of the record `cv`, which is known to be one."""
-    return bim(
-        e,
-        asp_iface(e, "record"),
-        "take_fields",
-        lookup_v(e, xx(e), cve_type(e, cv), asp_iface(e, "record")),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
     )
 
 
@@ -279,24 +294,41 @@ def store_parts(e, label):
     owned field takes the owned value: a temporary or a binding's `move()`, which the record owns from then on,
     stored as its under) into its place."""
     return [
-        e.let("els", _elements(e, a(e, "argument"))),
+        e.let("els", composite_parts(e, a(e, "argument"), "tuple")),
         e.let("pcv", unwrap_cve_m(e, e.call_m(e.v("els"), "get", e.int_of(0)))),
         e.let("rcv", unwrap_cve_m(e, e.call_m(e.v("els"), "get", e.int_of(1)))),
         e.if_only(
             e.not_(has_b(e, xx(e), cve_type(e, e.v("rcv")), asp_iface(e, "record"))),
             ret_m(e, err_cve(e, loc(e), label + ": new takes a record of the fields")),
         ),
-        e.let("fields", record_fields_of(e, e.v("rcv"))),
+        e.let("fields", composite_parts(e, e.v("rcv"), "record")),
         e.let("codes", e.list_new(code_t(e))),
         e.push(e.v("codes"), cve_code(e, e.v("pcv"))),
         e.foreach(
             acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
             "c",
             e.seq(
-                e.let("fcv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", _field_access(e, e.v("c"), "name")))),
+                e.let(
+                    "fcv",
+                    unwrap_cve_m(
+                        e,
+                        e.call_m(
+                            e.v("fields"), "get", _field_access(e, e.v("c"), "name")
+                        ),
+                    ),
+                ),
                 e.let(
                     "ocv",
-                    unwrap_cve_m(e, cast_value(e, xx(e), loc(e), _field_access(e, e.v("c"), "owned"), e.v("fcv"))),
+                    unwrap_cve_m(
+                        e,
+                        cast_value(
+                            e,
+                            xx(e),
+                            loc(e),
+                            _field_access(e, e.v("c"), "owned"),
+                            e.v("fcv"),
+                        ),
+                    ),
                 ),
                 e.let(
                     "vcv",
@@ -306,8 +338,18 @@ def store_parts(e, label):
                         e.v("ocv"),
                     ),
                 ),
-                *place_lets(e, "pl", e.v("pcv"), e.v("c"), acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"), "ty"),
-                e.let("scv", staged_in(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv"))))),
+                *place_lets(
+                    e,
+                    "pl",
+                    e.v("pcv"),
+                    e.v("c"),
+                    acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
+                    "ty",
+                ),
+                e.let(
+                    "scv",
+                    staged_in(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv")))),
+                ),
                 e.push(e.v("codes"), cve_code(e, e.v("scv"))),
             ),
         ),
@@ -326,7 +368,14 @@ def drop_parts(e):
             e.if_only(
                 _field_access(e, e.v("c"), "drops"),
                 e.seq(
-                    *place_lets(e, "pl", a(e, "argument"), e.v("c"), acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"), "ty"),
+                    *place_lets(
+                        e,
+                        "pl",
+                        a(e, "argument"),
+                        e.v("c"),
+                        acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
+                        "ty",
+                    ),
                     e.push(
                         e.v("codes"),
                         cve_code(
@@ -336,7 +385,10 @@ def drop_parts(e):
                                 e.seq(
                                     e.let(
                                         "__o",
-                                        e.mb.as_(graft(e, e.v("pl")), e.lower(_field_access(e, e.v("c"), "own"))),
+                                        e.mb.as_(
+                                            graft(e, e.v("pl")),
+                                            e.lower(_field_access(e, e.v("c"), "own")),
+                                        ),
                                     )
                                 ),
                             ),
@@ -354,11 +406,17 @@ def ctor_type(e, x, obj, desc, call_stmts, extra_fields):
     value, in a body) whose call emits
     the code of `call_stmts` (host statements) over the record's types and `extra_fields`; two are equal when they
     are the same constructor over equal record types."""
-    spec = [("size", e.mb.types_int())] + [(f, ty(e)) for f in CTOR_TYPES] + extra_fields
+    spec = (
+        [("size", e.mb.types_int())] + [(f, ty(e)) for f in CTOR_TYPES] + extra_fields
+    )
     fields = [p(f, ft) for f, ft in spec]
     def_iface(e, x, obj + "_m", *fields)
     def_obj(e, x, obj, desc, e.rec(*fields))
-    x.append(e.impl_interface(e.v(obj), t(e, obj + "_m"), *[p(f, in_(e, f)) for f, _ in spec]))
+    x.append(
+        e.impl_interface(
+            e.v(obj), t(e, obj + "_m"), *[p(f, in_(e, f)) for f, _ in spec]
+        )
+    )
     self_type(
         e,
         x,
@@ -375,7 +433,12 @@ def ctor_type(e, x, obj, desc, call_stmts, extra_fields):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), obj + "_m"),
-                    is_equal(e, xx(e), in_(e, "rt"), acc(e, xx(e), a(e, "other"), obj + "_m", "rt")),
+                    is_equal(
+                        e,
+                        xx(e),
+                        in_(e, "rt"),
+                        acc(e, xx(e), a(e, "other"), obj + "_m", "rt"),
+                    ),
                 )
             ),
         ),
@@ -397,7 +460,17 @@ def rctor(e, x):
 
     def new_parts():
         return [
-            e.let("store", lower_wrap(e, mk(e, "rctor_store", *[p(f, in_(e, f)) for f in ["size"] + CTOR_TYPES]))),
+            e.let(
+                "store",
+                lower_wrap(
+                    e,
+                    mk(
+                        e,
+                        "rctor_store",
+                        *[p(f, in_(e, f)) for f in ["size"] + CTOR_TYPES],
+                    ),
+                ),
+            ),
             *call_result(
                 e,
                 staged_in(
@@ -405,16 +478,32 @@ def rctor(e, x):
                     e.mb.labeled(
                         "m",
                         e.seq(
-                            e.let("__p", alloc(e, e.lower(in_(e, "size")))),
-                            e.call(e.lower(e.v("store")), e.tup(e.v("__p"), graft(e, a(e, "argument")))),
-                            e.mb.return_to("m", e.mb.as_(e.v("__p"), e.lower(in_(e, "rt")))),
+                            # the allocation as the struct's pointer: the handle's representation
+                            e.let(
+                                "__p",
+                                conv(
+                                    e,
+                                    up(e, e.v("ptr_cast"), BODY_MOD),
+                                    alloc(e, e.lower(in_(e, "size"))),
+                                    e.lower(acc(e, xx(e), in_(e, "rt"), "rt_m", "pst")),
+                                ),
+                            ),
+                            e.call(
+                                e.lower(e.v("store")),
+                                e.tup(e.v("__p"), graft(e, a(e, "argument"))),
+                            ),
+                            e.mb.return_to(
+                                "m", e.mb.as_(e.v("__p"), e.lower(in_(e, "rt")))
+                            ),
                         ),
                     ),
                 ),
             ),
         ]
 
-    ctor_type(e, x, "rctor_store", "record constructor store", store_parts(e, "record"), [])
+    ctor_type(
+        e, x, "rctor_store", "record constructor store", store_parts(e, "record"), []
+    )
     ctor_type(e, x, "rctor_drop", "record constructor drop", drop_parts(e), [])
     ctor_type(e, x, "rctor_new", "record constructor new", new_parts(), [])
 
@@ -439,8 +528,19 @@ def types_of_record_cv(e, label, cv, bind):
             ),
             bind + "_en",
             e.seq(
-                *const_type_arg(e, label, unwrap_cve_m(e, e.fld(e.v(bind + "_en"), "value")), bind + "_ty"),
-                e.call_m(e.v(bind), "put", e.tup(key_str(e, e.fld(e.v(bind + "_en"), "key")), e.v(bind + "_ty"))),
+                *const_type_arg(
+                    e,
+                    label,
+                    unwrap_cve_m(e, e.fld(e.v(bind + "_en"), "value")),
+                    bind + "_ty",
+                ),
+                e.call_m(
+                    e.v(bind),
+                    "put",
+                    e.tup(
+                        key_str(e, e.fld(e.v(bind + "_en"), "key")), e.v(bind + "_ty")
+                    ),
+                ),
             ),
         ),
     ]
@@ -453,14 +553,29 @@ def types_of_struct(e, label, st, bind):
         e.let(bind + "_rk", lookup(e, xx(e), st, asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v(bind + "_rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), label + ": struct must be a record type (wasm.record)")),
+            ret_m(
+                e,
+                err_cve(
+                    e, loc(e), label + ": struct must be a record type (wasm.record)"
+                ),
+            ),
         ),
         e.let(bind, e.map_new(str_(e), ty(e))),
         e.foreach(
-            bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v(bind + "_rk"), "value")),
+            bim0(
+                e,
+                asp_iface(e, "record"),
+                "field_types",
+                e.fld(e.v(bind + "_rk"), "value"),
+            ),
             bind + "_en",
             e.call_m(
-                e.v(bind), "put", e.tup(key_str(e, e.fld(e.v(bind + "_en"), "key")), e.fld(e.v(bind + "_en"), "value"))
+                e.v(bind),
+                "put",
+                e.tup(
+                    key_str(e, e.fld(e.v(bind + "_en"), "key")),
+                    e.fld(e.v(bind + "_en"), "value"),
+                ),
             ),
         ),
     ]
@@ -482,25 +597,49 @@ def fields_parts(e, label, tmap):
             e.seq(
                 e.let("cname", e.fld(e.v("cent"), "key")),
                 e.let("cty", e.fld(e.v("cent"), "value")),
-                refuse_borrow_part(e, label, e.cat(e.s("field "), e.v("cname")), e.v("cty"), fail_ret(e)),
-                e.mb.set(e.fld(e.v("fl"), "v"), floor_join(e, e.fld(e.v("fl"), "v"), e.v("cty"), cve_t(e))),
+                refuse_borrow_part(
+                    e,
+                    label,
+                    e.cat(e.s("field "), e.v("cname")),
+                    e.v("cty"),
+                    fail_ret(e),
+                ),
+                e.mb.set(
+                    e.fld(e.v("fl"), "v"),
+                    floor_join(e, e.fld(e.v("fl"), "v"), e.v("cty"), cve_t(e)),
+                ),
                 # a level reference (`L<i>`) field is plain data: its level is the record's floor
                 e.let(
                     "cdrops",
                     and_b(
                         e,
                         has_b(e, xx(e), e.v("cty"), e.mb.eval_aspect_drop_dynamic()),
-                        e.not_(has_b(e, xx(e), e.v("cty"), e.lower(e.fld(e.v("destructor"), "lat_m")))),
+                        e.not_(
+                            has_b(
+                                e,
+                                xx(e),
+                                e.v("cty"),
+                                e.lower(e.fld(e.v("destructor"), "lat_m")),
+                            )
+                        ),
                     ),
                 ),
                 e.if_only(
-                    and_b(e, e.v("cdrops"), e.not_(has_b(e, xx(e), e.v("cty"), e.v("owned_m")))),
+                    and_b(
+                        e,
+                        e.v("cdrops"),
+                        e.not_(has_b(e, xx(e), e.v("cty"), e.v("owned_m"))),
+                    ),
                     ret_m(
                         e,
                         err_cve(
                             e,
                             loc(e),
-                            e.cat(e.s(label + ": field "), e.v("cname"), e.s(" drops but is not an owned type")),
+                            e.cat(
+                                e.s(label + ": field "),
+                                e.v("cname"),
+                                e.s(" drops but is not an owned type"),
+                            ),
                         ),
                     ),
                 ),
@@ -508,7 +647,14 @@ def fields_parts(e, label, tmap):
                     "craw",
                     e.if_else(
                         e.v("cdrops"),
-                        bim0(e, e.v("owned_m"), "under", e.fld(lookup(e, xx(e), e.v("cty"), e.v("owned_m")), "value")),
+                        bim0(
+                            e,
+                            e.v("owned_m"),
+                            "under",
+                            e.fld(
+                                lookup(e, xx(e), e.v("cty"), e.v("owned_m")), "value"
+                            ),
+                        ),
                         e.v("cty"),
                     ),
                 ),
@@ -526,7 +672,11 @@ def fields_parts(e, label, tmap):
                                 e.v("cdrops"),
                                 e.call(
                                     e.lower(e.fld(e.v("lifetimes"), "mut")),
-                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("cty"))),
+                                    e.rec(
+                                        p("xx", xx(e)),
+                                        p("loc", loc(e)),
+                                        p("type", e.v("cty")),
+                                    ),
                                 ),
                                 e.v("cty"),
                             ),
@@ -535,7 +685,10 @@ def fields_parts(e, label, tmap):
                             "own",
                             e.if_else(
                                 e.v("cdrops"),
-                                e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("cty")),
+                                e.call(
+                                    e.lower(e.fld(e.v("destructor"), "adopt")),
+                                    e.v("cty"),
+                                ),
                                 e.v("cty"),
                             ),
                         ),
@@ -547,7 +700,9 @@ def fields_parts(e, label, tmap):
         )
     )
     # The layout is the struct of the stored types: the target's composite, laid out as C does.
-    parts.append(e.let("st", e.call(e.lower(e.fld(e.v("lib"), "h_record")), e.v("stored"))))
+    parts.append(
+        e.let("st", e.call(e.lower(e.fld(e.v("lib"), "h_record")), e.v("stored")))
+    )
     parts.append(e.let("pst", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("st"))))
     parts += size_of(e, label, e.v("st"), "size")
     parts.append(
@@ -559,7 +714,6 @@ def fields_parts(e, label, tmap):
                     "rt",
                     p("caps", e.v("caps")),
                     p("size", e.v("size")),
-                    p("pv", e.v("pv")),
                     p("floor", e.fld(e.v("fl"), "v")),
                     p("st", e.v("st")),
                     p("pst", e.v("pst")),
@@ -576,7 +730,14 @@ def ctor(e, obj, extra):
     `extra` fields (pairs)."""
     return lower_wrap(
         e,
-        mk(e, obj, p("size", e.v("size")), p("rt", e.v("rtt")), *[p(f, e.v(f)) for f in ["pv", "pi32", "i32"]], *extra),
+        mk(
+            e,
+            obj,
+            p("size", e.v("size")),
+            p("rt", e.v("rtt")),
+            *[p(f, e.v(f)) for f in ["pv", "pi32", "i32"]],
+            *extra,
+        ),
     )
 
 
@@ -587,7 +748,15 @@ def destroy_body(e, dropt_expr, hooks):
     steps = [
         *[e.call(up(e, hook, BODY_HOST), e.v("self")) for hook in hooks],
         e.call(up(e, dropt_expr, BODY_HOST), e.v("self")),
-        e.call(up(e, e.fld(e.v("heap"), "free"), BODY_MOD), e.mb.as_(e.v("self"), up(e, e.v("pv"), BODY_HOST))),
+        e.call(
+            up(e, e.fld(e.v("heap"), "free"), BODY_MOD),
+            conv(
+                e,
+                up(e, e.v("ptr_cast"), BODY_MOD),
+                e.mb.as_(e.v("self"), up(e, e.v("pst"), BODY_HOST)),
+                up(e, e.v("pv"), BODY_HOST),
+            ),
+        ),
     ]
     return e.stage(e.seq(*steps))
 
@@ -624,7 +793,9 @@ def _owned_result(e, destroy):
             "__owned",
             e.call(
                 e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(p("under", e.v("rtt")), p("destroy", destroy), p("new", e.v("newt"))),
+                e.rec(
+                    p("under", e.v("rtt")), p("destroy", destroy), p("new", e.v("newt"))
+                ),
             ),
         ),
         tm.const_result(
@@ -641,7 +812,9 @@ def _type(e, x):
     parts = []
     parts += argument_fields(e, "record.type", "fields")
     parts += host_lets(e)
-    parts += types_of_record_cv(e, "record.type", field(e, e.v("fields"), "fields"), "tmap")
+    parts += types_of_record_cv(
+        e, "record.type", field(e, e.v("fields"), "fields"), "tmap"
+    )
     parts += fields_parts(e, "record.type", e.v("tmap"))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor_new", [])))
@@ -653,7 +826,7 @@ def _type(e, x):
         "record.type",
         body(e, *parts),
         result=owned_result(("raw", "type"), ("new", "wrapper")),
-        arg=("rec", [("fields", ("rec_any", "type"))]),
+        arg=("rec", [("fields", ("map", "type"))]),
     )
 
 
@@ -672,12 +845,17 @@ def _over(e, x):
     parts += fields_parts(e, "record.over", e.v("tmap"))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("storet", ctor(e, "rctor_store", [])))
-    parts.append(e.let("destroy", e.mb.as_(destroy_body(e, e.v("dropt"), []), e.mb.types_expr())))
+    parts.append(
+        e.let("destroy", e.mb.as_(destroy_body(e, e.v("dropt"), []), e.mb.types_expr()))
+    )
     # the dependency's body: the staged drop (a stage over host values is a constant)
     parts.append(
         e.let(
             "drop_body",
-            e.mb.as_(e.stage(e.call(up(e, e.v("dropt"), BODY_HOST), e.v("self"))), e.mb.types_expr()),
+            e.mb.as_(
+                e.stage(e.call(up(e, e.v("dropt"), BODY_HOST), e.v("self"))),
+                e.mb.types_expr(),
+            ),
         )
     )
     parts.append(
@@ -686,9 +864,17 @@ def _over(e, x):
             e.call(
                 e.lower(e.fld(e.v("lib"), "h_func_dep")),
                 e.rec(
-                    p("name", e.cat(e.s("record_drop_"), ident_of(e, ty_desc(e, e.v("rtt"))))),
+                    p(
+                        "name",
+                        e.cat(e.s("record_drop_"), ident_of(e, ty_desc(e, e.v("rtt")))),
+                    ),
                     p("params", e.list_new(e.mb.types_string(), e.s("self"))),
-                    p("ty", fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt")], e.lower(e.v("void")))),
+                    p(
+                        "ty",
+                        fn_type_of(
+                            e, e.lower(e.v("lib")), [e.v("rtt")], e.lower(e.v("void"))
+                        ),
+                    ),
                     p("body", e.v("drop_body")),
                 ),
             ),
@@ -712,7 +898,13 @@ def _over(e, x):
         body(e, *parts),
         result=(
             "rec",
-            [("raw", "type"), ("store", "wrapper"), ("destroy", "expr"), ("drop", "wrapper"), ("size", "int")],
+            [
+                ("raw", "type"),
+                ("store", "wrapper"),
+                ("destroy", "expr"),
+                ("drop", "wrapper"),
+                ("size", "int"),
+            ],
         ),
         arg="type",
     )
@@ -732,10 +924,17 @@ def _owning(e, x):
     parts += const_arg(e, label, field(e, e.v("fields"), "drop"), "wrapper", "drop")
     parts.append(
         e.if_only(
-            e.not_(has_b(e, xx(e), tm.wrap_type(e, e.v("drop")), asp_iface(e, "function"))),
+            e.not_(
+                has_b(e, xx(e), tm.wrap_type(e, e.v("drop")), asp_iface(e, "function"))
+            ),
             ret_m(
                 e,
-                err_cve(e, loc(e), label + ": drop must be a dependency over the layout, lowered from an inner level"),
+                err_cve(
+                    e,
+                    loc(e),
+                    label
+                    + ": drop must be a dependency over the layout, lowered from an inner level",
+                ),
             ),
         )
     )
@@ -766,7 +965,10 @@ def module(e):
     x.append(
         e.ret(
             e.rec(
-                *[p(n, e.fld(e.v(n + "_b"), "func")) for n in ["type", "over", "owning"]],
+                *[
+                    p(n, e.fld(e.v(n + "_b"), "func"))
+                    for n in ["type", "over", "owning"]
+                ],
                 # the handle type's interface (size, fields, struct), for a library reading an `over` result
                 p("handle_m", t(e, "rt_m")),
             )

@@ -28,7 +28,13 @@ def module(e, kind):
         for t in ["i32", "void"]:
             setup.append(e.let("t_" + t, e.fld(lib, t)))
         setup.append(
-            e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+            e.let(
+                "main_fn_t",
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+                ),
+            )
         )
         cell_arg = e.p("ty", e.v("t_i32"))
     else:
@@ -39,17 +45,32 @@ def module(e, kind):
         bind_types(e, setup)
         setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
         setup.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
+            e.let(
+                "start_fn_t",
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+                ),
+            )
         )
         cell_arg = e.p("size", e.n(4))
     setup.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     setup.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     setup.append(
         e.let(
-            "tick_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup(e.v("t_i32"))), e.p("ret", e.v("t_void"))))
+            "tick_fn_t",
+            e.call(
+                e.fld(lib, "fn"),
+                e.rec(e.p("params", e.tup(e.v("t_i32"))), e.p("ret", e.v("t_void"))),
+            ),
         )
     )
-    setup.append(e.let("cells", e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s("cells")), cell_arg))))
+    setup.append(
+        e.let(
+            "cells",
+            e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s("cells")), cell_arg)),
+        )
+    )
 
     top = []
     lowered(e, top, setup)
@@ -60,7 +81,15 @@ def module(e, kind):
     mod = e.v("ll" if kind == LLVM else "m")
 
     def cell():
-        return e.mb.field(tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, "cells"), e.tup()), _lo(e, "t_pi32")), e.n(0))
+        return e.mb.field(
+            tm.conv(
+                e,
+                _lo(e, "ptr_cast"),
+                e.call(_lo(e, "cells"), e.tup()),
+                _lo(e, "t_pi32"),
+            ),
+            e.n(0),
+        )
 
     top.append(
         e.let(
@@ -74,7 +103,14 @@ def module(e, kind):
                     e.p("ty", e.v("tick_fn_t")),
                     e.p(
                         "body",
-                        e.stage(e.mb.set(cell(), e.mb.operator_add(e.mb.operator_mul(cell(), e.n(4)), e.v("k")))),
+                        e.stage(
+                            e.mb.set(
+                                cell(),
+                                e.mb.operator_add(
+                                    e.mb.operator_mul(cell(), e.n(4)), e.v("k")
+                                ),
+                            )
+                        ),
                     ),
                 ),
             ),
@@ -89,7 +125,11 @@ def module(e, kind):
             name,
             e.call(
                 e.fld(_lo(e, "defer"), "of"),
-                e.stage(e.call(up(e, e.v("tick"), 2), e.mb.as_(e.n(k), up(e, e.v("t_i32"), 2)))),
+                e.stage(
+                    e.call(
+                        up(e, e.v("tick"), 2), e.mb.as_(e.n(k), up(e, e.v("t_i32"), 2))
+                    )
+                ),
             ),
         )
 
@@ -136,7 +176,13 @@ def module(e, kind):
                     e.p(
                         "body",
                         e.stage(
-                            e.seq(body, e.call(_lo(e, "proc_exit"), e.call(e.fld(cell(), "wrap"), _lo(e, "t_u32"))))
+                            e.seq(
+                                body,
+                                e.call(
+                                    _lo(e, "proc_exit"),
+                                    e.call(e.fld(cell(), "wrap"), _lo(e, "t_u32")),
+                                ),
+                            )
                         ),
                     ),
                 ),

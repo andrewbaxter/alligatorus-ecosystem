@@ -54,7 +54,10 @@ def _spa(e, c):
 
 
 def _pod_new(e):
-    return e.call(e.lower(e.fld(e.v("pod_b"), "new")), e.rec(e.p("bytes", e.list_new(e.mb.builtin("types", "ubyte")))))
+    return e.call(
+        e.lower(e.fld(e.v("pod_b"), "new")),
+        e.rec(e.p("bytes", e.list_new(e.mb.builtin("types", "ubyte")))),
+    )
 
 
 def _pod_bytes(e):
@@ -66,7 +69,9 @@ def _self(e, method, arg):
 
 
 def _byte_of(e, v, shift):
-    return e.mb.operator_and(v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255))
+    return e.mb.operator_and(
+        v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)
+    )
 
 
 def _pod_method(e, out, name, arg, ret, body):
@@ -84,7 +89,14 @@ def module(e):
         exprs.append(e.let(c.name, e.mb.num(c.value)))
     exprs.append(e.let("pod_b", e.def_object(e.v("d"), "spa pod builder")))
     exprs.append(e.object_impl(e.v("pod_b"), e.rec(e.p("bytes", e.list_type(byte_t)))))
-    _pod_method(e, exprs, "bytes", e.tup(), e.option_type_some(e.list_type(byte_t)), _pod_bytes(e))
+    _pod_method(
+        e,
+        exprs,
+        "bytes",
+        e.tup(),
+        e.option_type_some(e.list_type(byte_t)),
+        _pod_bytes(e),
+    )
     _pod_method(
         e,
         exprs,
@@ -114,7 +126,10 @@ def module(e):
     for _ in range(7):
         pad_steps.append(
             e.if_only(
-                e.mb.operator_ne(e.mb.operator_mod(_self(e, "len", e.tup()), e.int_of(8)), e.int_of(0)),
+                e.mb.operator_ne(
+                    e.mb.operator_mod(_self(e, "len", e.tup()), e.int_of(8)),
+                    e.int_of(0),
+                ),
                 e.push(_pod_bytes(e), e.n(0)),
             )
         )
@@ -125,7 +140,9 @@ def module(e):
         "append",
         pod_t,
         e.option_type_none(),
-        e.foreach(e.call_m(e.v("arg"), "bytes", e.tup()), "b", e.push(_pod_bytes(e), e.v("b"))),
+        e.foreach(
+            e.call_m(e.v("arg"), "bytes", e.tup()), "b", e.push(_pod_bytes(e), e.v("b"))
+        ),
     )
     _pod_method(
         e,
@@ -154,7 +171,12 @@ def module(e):
                     e,
                     "pod",
                     e.rec(
-                        e.p("ty", _spa(e, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT)),
+                        e.p(
+                            "ty",
+                            _spa(
+                                e, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT
+                            ),
+                        ),
                         e.p("body", e.v("b")),
                     ),
                 ),
@@ -171,11 +193,20 @@ def module(e):
             e.call_m(e.v("b"), "u32", e.n(4)),
             e.call_m(e.v("b"), "u32", _spa(e, SPA_TYPE_ID)),
             e.foreach(e.v("arg"), "v", e.call_m(e.v("b"), "u32", e.v("v"))),
-            _self(e, "pod", e.rec(e.p("ty", _spa(e, SPA_TYPE_ARRAY)), e.p("body", e.v("b")))),
+            _self(
+                e,
+                "pod",
+                e.rec(e.p("ty", _spa(e, SPA_TYPE_ARRAY)), e.p("body", e.v("b"))),
+            ),
         ),
     )
     _pod_method(
-        e, exprs, "prop", int_t, e.option_type_none(), e.seq(_self(e, "u32", e.v("arg")), _self(e, "u32", e.n(0)))
+        e,
+        exprs,
+        "prop",
+        int_t,
+        e.option_type_none(),
+        e.seq(_self(e, "u32", e.v("arg")), _self(e, "u32", e.n(0))),
     )
     _pod_method(
         e,
@@ -188,12 +219,22 @@ def module(e):
             e.call_m(e.v("b"), "u32", e.fld(e.v("arg"), "ty")),
             e.call_m(e.v("b"), "u32", e.fld(e.v("arg"), "id")),
             e.call_m(e.v("b"), "append", e.fld(e.v("arg"), "props")),
-            _self(e, "pod", e.rec(e.p("ty", _spa(e, SPA_TYPE_OBJECT)), e.p("body", e.v("b")))),
+            _self(
+                e,
+                "pod",
+                e.rec(e.p("ty", _spa(e, SPA_TYPE_OBJECT)), e.p("body", e.v("b"))),
+            ),
         ),
     )
     exprs.append(e.let("new_pod_b", e.def_func(e.v("d"), "new_pod")))
     exprs.append(
-        e.func_impl(e.v("new_pod_b"), e.tup(), e.option_type_some(pod_t), e.mb.opt_none_type(), e.stage(_pod_new(e)))
+        e.func_impl(
+            e.v("new_pod_b"),
+            e.tup(),
+            e.option_type_some(pod_t),
+            e.mb.opt_none_type(),
+            e.stage(_pod_new(e)),
+        )
     )
     exprs.append(e.finish(e.v("d")))
     exports = []

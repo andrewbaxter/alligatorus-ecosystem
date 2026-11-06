@@ -8,11 +8,17 @@ is destructor.atz's owned type over it, whose destroy function is the `webidl.re
 the table slot), and `own` its adopting type. A hook's parameters take the raw handle of their interface (a
 borrowed use: an owned handle's binding converts through its reference); a hook returning a handle yields an owned
 one of the returned interface, released when the binding holding it is dropped; a handle stored for the app's
-lifetime is `.forget()`-ed into its cell. A hook whose result is nullable yields an option (option-wasm.atz) of the
-result (an owned option over an owned handle or string handle, an option of the scalar otherwise), the import
-returning the option's pair; it is read with `match`. A callback hook takes the callable's `(call, object)` pair
-(closure-wasm.atz's `callback_of`), whose call function type must be the callback's signature behind the object
-pointer, and yields the owned handle of the callback's name.
+lifetime is `.forget()`-ed into its cell. A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t`
+is that pair as one tuple type. An optional or nullable argument is an option (option-wasm.atz) of the argument's
+type (`bytes_t` for a string or buffer; an option of an option when both), the import taking the option's pair:
+`handle(name)` yields `opt` (the option of the raw handle), `some` (a const function making one from an owned
+handle or a borrow of one: the handle as the plain value it is at the boundary, as a hook argument of the handle
+type is) and `none` for them; a scalar's or bytes' option is option-wasm.atz's own. A hook whose result is nullable
+yields an option of the result (an owned option over an owned handle or string handle, an option of the scalar
+otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes the callable's
+`(call, object)` pair (closure-wasm.atz's `callback_of`), whose call function type must be the callback's signature
+behind the object pointer (its optional or nullable arguments options likewise), and yields the owned handle of the
+callback's name.
 """
 
 from ..core import values
@@ -36,6 +42,7 @@ from ..target_mb import (
     acc,
     asp_id,
     bind_empty,
+    boundary_arg,
     def_empty_binding,
     asp_iface,
     bim,
@@ -71,10 +78,10 @@ from ..target_mb import (
     loc,
     loc_t,
     lookup,
+    lower_wrap,
     lv,
     mk,
     no_cast_to,
-    num,
     ok_cve,
     or_b,
     push,
@@ -85,6 +92,7 @@ from ..target_mb import (
     throw_err,
     try_er,
     ty,
+    ty_desc,
     unwrap_cve_m,
     unwrap_cve_t,
     unwrap_m,
@@ -92,7 +100,7 @@ from ..target_mb import (
     xx_t,
 )
 from ..wasm.wat import bind_types
-from .webidl import CALLBACK_BOUNDARY
+from .webidl import CALLBACK_BOUNDARY, MKINDS, TKINDS, kind_eq, kind_is, kind_name
 
 
 def _callback_pair(e, callt):
@@ -106,22 +114,43 @@ def _callback_pair(e, callt):
 MODULE = "webidl"
 
 
-KINDS = ["op", "get", "set", "ctor", "const", "callback", "intrinsic"]
+# The hook kinds webidl-wasm.atz offers as const functions (`webidl.op`, ...): webidl.atz's `mkind` variants but
+# `global` (the global object is `webidl.global`'s own import, by name).
+HOOK_KINDS = [k for k in MKINDS if k != "global"]
 
-
-def _kind_of(kind):
-    return KINDS.index(kind)
+# The wasm type of a scalar or handle parameter by its abi kind (a string or buffer is its pointer and length, or
+# the bytes record when it may be absent: the caller's choice), and of a result (a string or handle result is the
+# new handle's i32; a buffer result is refused by `sig`).
+WPARAM_TYPES = [
+    ("handle", "t_i32"),
+    ("bool", "t_i1"),
+    ("i8", "t_i8"),
+    ("u8", "t_u8"),
+    ("i16", "t_i16"),
+    ("u16", "t_u16"),
+    ("i32", "t_i32"),
+    ("u32", "t_u32"),
+    ("i64", "t_i64"),
+    ("u64", "t_u64"),
+    ("f32", "t_f32"),
+    ("f64", "t_f64"),
+]
+WRET_TYPES = [("void", "t_void"), ("str", "t_i32")] + WPARAM_TYPES
 
 
 def _kind_is(e, kind):
-    return e.eq(in_(e, "kind"), num(e, _kind_of(kind)))
+    return kind_is(e, in_(e, "kind"), kind)
 
 
-def _kind_str(e):
-    expr = e.dstr(KINDS[-1])
-    for i in range(len(KINDS) - 2, -1, -1):
-        expr = e.if_else(_kind_is(e, KINDS[i]), e.dstr(KINDS[i]), expr)
-    return expr
+def _kind_type(e, kind, pairs, what):
+    """The wasm type `kind` maps to in `pairs` (a module type let, lowered); a kind outside them is impossible here
+    (the callers decide strings, buffers and void before)."""
+    return e.match_of(
+        kind,
+        "__k",
+        e.mb.panic(e.s("webidl-wasm: no " + what + " type for the kind")),
+        *[p(k, e.mb.as_(e.lower_v(t), ty(e))) for k, t in pairs],
+    )
 
 
 def _webidl(e, fn):
@@ -132,9 +161,50 @@ def _opt_str(e):
     return e.call(e.mb.types_option(), str_(e))
 
 
+def _opt_types(e, elem):
+    """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types)."""
+    return unwrap_m(
+        e,
+        try_er(
+            e,
+            e.call(
+                e.lower(e.fld(e.v("option"), "types")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem)),
+            ),
+            e.lower(e.fld(e.v("option"), "types_t")),
+        ),
+        cve_t(e),
+    )
+
+
+def _opt_param(e, out, ap, base):
+    """Host statements pushing to `out` the parameter type of the argument `ap`: `base` (the argument's own type),
+    in an option when the argument is nullable, in another when it is optional (the import takes the pairs, the
+    optional's tag first)."""
+    return e.seq(
+        e.let("vt", e.rec(p("v", base))),
+        e.if_only(
+            e.call_m(ap, "nullable", e.tup()),
+            e.mb.set(
+                e.fld(e.v("vt"), "v"),
+                e.fld(_opt_types(e, e.fld(e.v("vt"), "v")), "type"),
+            ),
+        ),
+        e.if_only(
+            e.call_m(ap, "optional", e.tup()),
+            e.mb.set(
+                e.fld(e.v("vt"), "v"),
+                e.fld(_opt_types(e, e.fld(e.v("vt"), "v")), "type"),
+            ),
+        ),
+        push(e, out, e.fld(e.v("vt"), "v")),
+    )
+
+
 def _raw_of(e, name):
     """In a hook's host code: the raw handle type of the interface `name` (an option: none is any handle; an i32 by
-    representation), carrying its ancestors' names (so the type needs no spec table where it is used)."""
+    representation), carrying its ancestors' names (so the type needs no spec table where it is used).
+    """
     return e.mb.as_(
         mk(
             e,
@@ -149,7 +219,10 @@ def _raw_of(e, name):
                     None,
                     p(
                         "some",
-                        e.call(_webidl(e, "ancestors"), e.rec(p("table", _webidl(e, "spec")), p("iface", e.v("n")))),
+                        e.call(
+                            _webidl(e, "ancestors"),
+                            e.rec(p("table", _webidl(e, "spec")), p("iface", e.v("n"))),
+                        ),
                     ),
                     p("none", e.list_new(str_(e))),
                 ),
@@ -174,10 +247,105 @@ def _handle_types(e, name):
     )
 
 
+def _handle_result(e):
+    """The result of `webidl.handle`/`handle_any` over the host bindings `raw` and `hr` (`_handle_types`): the types
+    and the raw handle's option with its constructors (`some` converting its argument as the boundary does).
+    """
+    return [
+        e.let("optr", _opt_types(e, e.v("raw"))),
+        e.let(
+            "some_w",
+            lower_wrap(
+                e,
+                mk(
+                    e,
+                    "wi_some",
+                    p("elem", e.v("raw")),
+                    p("some", e.fld(e.v("optr"), "some")),
+                ),
+            ),
+        ),
+        const_result(
+            e,
+            ("raw", e.v("raw")),
+            ("type", e.fld(e.v("hr"), "type")),
+            ("own", e.fld(e.v("hr"), "own")),
+            ("ref", e.fld(e.v("hr"), "ref")),
+            ("mut", e.fld(e.v("hr"), "mut")),
+            ("opt", e.fld(e.v("optr"), "type")),
+            ("some", e.v("some_w")),
+            ("none", e.fld(e.v("optr"), "none")),
+        ),
+    ]
+
+
+def _some_type(e, x):
+    """`wi_some{elem, some}`: the constructor of an option over the raw handle type `elem` from a hook argument: its
+    argument converted as a hook's argument of the handle type is (an owned handle or a borrow of one as the plain
+    handle: `boundary_arg`), then option-wasm.atz's `some`."""
+    def_iface(e, x, "wi_some_m")
+    def_obj(
+        e,
+        x,
+        "wi_some",
+        "webidl handle option constructor",
+        e.rec(p("elem", ty(e)), p("some", e.mb.eval_value())),
+    )
+    self_type(
+        e,
+        x,
+        "wi_some",
+        e.cat(e.s("webidl some of "), ty_desc(e, in_(e, "elem"))),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(e, e.ret(has(e, xx(e), a(e, "other"), "wi_some_m"))),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("wi_some"),
+            e.mb.eval_aspect_bind(),
+            p("bind", bind_empty(e, "wiebinding")),
+        )
+    )
+    x.append(e.impl_interface(e.v("wi_some"), t(e, "wi_some_m")))
+    x.append(
+        e.impl_interface(
+            e.v("wi_some"),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    e.let("pv", boundary_arg(e, a(e, "argument"))),
+                    *call_result(
+                        e,
+                        unwrap_cve_m(
+                            e,
+                            const_eval_in(
+                                e,
+                                xx(e),
+                                loc(e),
+                                e.stage(
+                                    e.call(e.lower(in_(e, "some")), graft(e, e.v("pv")))
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
+        )
+    )
+
+
 def _handle_fn(e, x):
-    """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type,
-    own}`: the raw handle type (one per name: any two are the same type), destructor.atz's owned type over it
-    (destroyed by the release import) and its adopting type."""
+    """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type, own,
+    ref, mut, opt, some, none}`: the raw handle type (one per name: any two are the same type), destructor.atz's
+    owned type over it (destroyed by the release import), its adopting and borrow types, and the raw handle's option
+    with its constructors."""
     const_fn(
         e,
         x,
@@ -187,11 +355,26 @@ def _handle_fn(e, x):
             e,
             e.let("argv", a(e, "argument")),
             e.if_only(
-                e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "webidl.handle: argument has no value"))
+                e.not_(cve_has(e, e.v("argv"))),
+                ret_m(e, err_cve(e, loc(e), "webidl.handle: argument has no value")),
             ),
             e.if_only(
-                e.not_(has_b(e, xx(e), cve_type(e, e.v("argv")), e.mb.eval_aspect_string_const())),
-                ret_m(e, err_cve(e, loc(e), "webidl.handle: the interface name must be a constant string")),
+                e.not_(
+                    has_b(
+                        e,
+                        xx(e),
+                        cve_type(e, e.v("argv")),
+                        e.mb.eval_aspect_string_const(),
+                    )
+                ),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        "webidl.handle: the interface name must be a constant string",
+                    ),
+                ),
             ),
             e.let(
                 "name",
@@ -199,20 +382,18 @@ def _handle_fn(e, x):
                     e,
                     e.mb.eval_aspect_string_const(),
                     "get",
-                    lookup_v(e, xx(e), cve_type(e, e.v("argv")), e.mb.eval_aspect_string_const()),
+                    lookup_v(
+                        e,
+                        xx(e),
+                        cve_type(e, e.v("argv")),
+                        e.mb.eval_aspect_string_const(),
+                    ),
                     cve_value(e, e.v("argv")),
                 ),
             ),
             e.let("raw", _raw_of(e, e.opt_some(str_(e), e.v("name")))),
             e.let("hr", _handle_types(e, e.opt_some(str_(e), e.v("name")))),
-            const_result(
-                e,
-                ("raw", e.v("raw")),
-                ("type", e.fld(e.v("hr"), "type")),
-                ("own", e.fld(e.v("hr"), "own")),
-                ("ref", e.fld(e.v("hr"), "ref")),
-                ("mut", e.fld(e.v("hr"), "mut")),
-            ),
+            *_handle_result(e),
         ),
         d="d_ops",
     )
@@ -227,14 +408,7 @@ def _handle_fn(e, x):
             e,
             e.let("raw", _raw_of(e, e.opt_none(str_(e)))),
             e.let("hr", _handle_types(e, e.opt_none(str_(e)))),
-            const_result(
-                e,
-                ("raw", e.v("raw")),
-                ("type", e.fld(e.v("hr"), "type")),
-                ("own", e.fld(e.v("hr"), "own")),
-                ("ref", e.fld(e.v("hr"), "ref")),
-                ("mut", e.fld(e.v("hr"), "mut")),
-            ),
+            *_handle_result(e),
         ),
         d="d_ops",
     )
@@ -248,20 +422,50 @@ def _raw_type(e, x):
     desc = "webidl handle"
     def_iface(e, x, "wi_raw_m", p("name", _opt_str(e)))
     def_obj(
-        e, x, "wi_raw", desc, e.rec(p("name", _opt_str(e)), p("under", ty(e)), p("ancestors", e.list_type(str_(e))))
+        e,
+        x,
+        "wi_raw",
+        desc,
+        e.rec(
+            p("name", _opt_str(e)),
+            p("under", ty(e)),
+            p("ancestors", e.list_type(str_(e))),
+        ),
     )
-    x.append(e.impl_interface(e.v("wi_raw"), t(e, "wi_raw_m"), p("name", in_(e, "name"))))
+    x.append(
+        e.impl_interface(e.v("wi_raw"), t(e, "wi_raw_m"), p("name", in_(e, "name")))
+    )
 
     def name_text(name):
-        return e.match_of(name, "__n", None, p("some", e.v("__n")), p("none", e.dstr("(any)")))
+        return e.match_of(
+            name, "__n", None, p("some", e.v("__n")), p("none", e.dstr("(any)"))
+        )
 
     def same_name(x_, y_):
         return e.match_of(
             x_,
             "__a",
             None,
-            p("some", e.match_of(y_, "__b", None, p("some", e.eq(e.v("__a"), e.v("__b"))), p("none", dfalse(e)))),
-            p("none", e.match_of(y_, "__b", None, p("some", dfalse(e)), p("none", e.mb.as_(e.b(True), bool_t(e))))),
+            p(
+                "some",
+                e.match_of(
+                    y_,
+                    "__b",
+                    None,
+                    p("some", e.eq(e.v("__a"), e.v("__b"))),
+                    p("none", dfalse(e)),
+                ),
+            ),
+            p(
+                "none",
+                e.match_of(
+                    y_,
+                    "__b",
+                    None,
+                    p("some", dfalse(e)),
+                    p("none", e.mb.as_(e.b(True), bool_t(e))),
+                ),
+            ),
         )
 
     self_type(
@@ -271,9 +475,18 @@ def _raw_type(e, x):
         e.cat(e.s("webidl handle "), name_text(in_(e, "name"))),
         e.mb.if_of(
             [
-                (e.eq(a(e, "key"), asp_id(e, "bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "initial_bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), lv(e, "wi_raw_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "bind")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "initial_bind")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), lv(e, "wi_raw_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
             ],
             type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
         ),
@@ -297,7 +510,10 @@ def _raw_type(e, x):
                     e.foreach(
                         in_(e, "ancestors"),
                         "an",
-                        e.if_only(e.eq(e.v("an"), e.v("sn")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+                        e.if_only(
+                            e.eq(e.v("an"), e.v("sn")),
+                            ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
+                        ),
                     ),
                 ),
             ),
@@ -308,7 +524,9 @@ def _raw_type(e, x):
                     or_b(
                         e,
                         is_equal(e, xx(e), in_(e, "under"), a(e, "source_type")),
-                        type_can_cast_from(e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")),
+                        type_can_cast_from(
+                            e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")
+                        ),
                     ),
                 )
             ),
@@ -316,8 +534,16 @@ def _raw_type(e, x):
         # A runtime value retagged (values.atz): a handle is a wasm i32 value (a constant becomes one first).
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
-            e.let("uv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let(
+                "uv",
+                unwrap_cve_m(
+                    e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv"))
+                ),
+            ),
             e.if_only(
                 e.not_(
                     e.call(
@@ -325,14 +551,22 @@ def _raw_type(e, x):
                         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("uv"))),
                     )
                 ),
-                ret_m(e, err_cve(e, loc(e), desc + ": only runtime values can become one")),
+                ret_m(
+                    e, err_cve(e, loc(e), desc + ": only runtime values can become one")
+                ),
             ),
             e.ret(ok_cve(e, retag_values(e, e.v("uv"), outer(e)))),
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), in_(e, "under"), a(e, "dest_type")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
-            e.if_only(e.not_(has(e, xx(e), a(e, "dest_type"), "wi_raw_m")), ret_m(e, dfalse(e))),
+            e.if_only(
+                is_equal(e, xx(e), in_(e, "under"), a(e, "dest_type")),
+                ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
+            ),
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "dest_type"), "wi_raw_m")),
+                ret_m(e, dfalse(e)),
+            ),
             e.let(
                 "of",
                 e.match_of(
@@ -346,7 +580,9 @@ def _raw_type(e, x):
             e.foreach(
                 in_(e, "ancestors"),
                 "an",
-                e.if_only(e.eq(e.v("an"), e.v("of")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
+                e.if_only(
+                    e.eq(e.v("an"), e.v("of")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))
+                ),
             ),
             e.ret(dfalse(e)),
         ),
@@ -357,7 +593,9 @@ def _raw_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "wi_raw_m"),
-                    same_name(in_(e, "name"), acc(e, xx(e), a(e, "other"), "wi_raw_m", "name")),
+                    same_name(
+                        in_(e, "name"), acc(e, xx(e), a(e, "other"), "wi_raw_m", "name")
+                    ),
                 )
             ),
         ),
@@ -372,6 +610,12 @@ def module(e):
     x.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_types(e, x)
+    x.append(
+        e.let(
+            "t_bytes",
+            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_pu8"), e.v("t_u32"))),
+        )
+    )
     for t_ in ["i16", "u16"]:
         x.append(e.let("t_" + t_, e.fld(e.v("wasm"), t_)))
     x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
@@ -382,7 +626,10 @@ def module(e):
     setup0.append(
         e.let(
             "release_t",
-            e.call(e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup(e.v("t_i32"))), p("ret", e.v("t_void")))),
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(p("params", e.tup(e.v("t_i32"))), p("ret", e.v("t_void"))),
+            ),
         )
     )
     setup0.append(e.ret(e.rec(p("release_t", e.v("release_t")))))
@@ -393,7 +640,11 @@ def module(e):
             "release",
             e.call(
                 e.fld(e.v("wasm"), "import_fn"),
-                e.rec(p("module", e.s(MODULE)), p("name", e.s("release")), p("ty", e.v("release_t"))),
+                e.rec(
+                    p("module", e.s(MODULE)),
+                    p("name", e.s("release")),
+                    p("ty", e.v("release_t")),
+                ),
             ),
         )
     )
@@ -418,13 +669,21 @@ def module(e):
     x.append(e.let("d_ops", e.define()))
     x.append(e.option_type_let())
     def_empty_binding(e, x, "wiebinding", "webidl hook binding")
-    def_iface(e, x, "wop_m", p("kind", int_t(e)), d="d_ops")
-    def_obj(e, x, "wop_t", "webidl binding hook", e.rec(p("kind", int_t(e))), d="d_ops")
+    mkind_t = e.fld(e.v("webidl"), "mkind_t")
+    def_iface(e, x, "wop_m", p("kind", mkind_t), d="d_ops")
+    def_obj(e, x, "wop_t", "webidl binding hook", e.rec(p("kind", mkind_t)), d="d_ops")
     # A hook returning a handle: calls the import (rebuilt from its type and name), then wraps the i32 as an owned
     # handle of the returned interface (`webidl.handle`).
     def_iface(e, x, "wret_m")
-    def_obj(e, x, "wret", "webidl owning hook", e.rec(p("ity", ty(e)), p("name", str_(e)), p("wrap", ty(e))))
+    def_obj(
+        e,
+        x,
+        "wret",
+        "webidl owning hook",
+        e.rec(p("ity", ty(e)), p("name", str_(e)), p("wrap", ty(e))),
+    )
     _raw_type(e, x)
+    _some_type(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
     _handle_fn(e, x)
@@ -440,7 +699,11 @@ def module(e):
         cast_to_panic(e),
         body(e, e.ret(has(e, xx(e), a(e, "other"), "wret_m"))),
     )
-    x.append(e.impl_interface(e.v("wret"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
+    x.append(
+        e.impl_interface(
+            e.v("wret"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))
+        )
+    )
     x.append(e.impl_interface(e.v("wret"), t(e, "wret_m")))
     x.append(
         e.impl_interface(
@@ -451,7 +714,14 @@ def module(e):
                 body(
                     e,
                     # The caller's context may be a target function body (no builtins), so the string is made here.
-                    e.let("fnv", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "ity")))),
+                    e.let(
+                        "fnv",
+                        cv_of(
+                            e,
+                            code_none(e, loc(e)),
+                            e.call(e.eval_builtin("value_empty"), in_(e, "ity")),
+                        ),
+                    ),
                     *call_result(
                         e,
                         unwrap_cve_m(
@@ -462,7 +732,10 @@ def module(e):
                                 loc(e),
                                 e.stage(
                                     e.mb.as_(
-                                        e.call(graft(e, e.v("fnv")), graft(e, a(e, "argument"))),
+                                        e.call(
+                                            graft(e, e.v("fnv")),
+                                            graft(e, a(e, "argument")),
+                                        ),
                                         e.lower(in_(e, "wrap")),
                                     )
                                 ),
@@ -482,7 +755,12 @@ def module(e):
         x,
         "wopt",
         "webidl optional hook",
-        e.rec(p("ity", ty(e)), p("name", str_(e)), p("oft", e.mb.eval_value()), p("pown", ty(e))),
+        e.rec(
+            p("ity", ty(e)),
+            p("name", str_(e)),
+            p("oft", e.mb.eval_value()),
+            p("pown", ty(e)),
+        ),
     )
     self_type(
         e,
@@ -496,7 +774,11 @@ def module(e):
         cast_to_panic(e),
         body(e, e.ret(has(e, xx(e), a(e, "other"), "wopt_m"))),
     )
-    x.append(e.impl_interface(e.v("wopt"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
+    x.append(
+        e.impl_interface(
+            e.v("wopt"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))
+        )
+    )
     x.append(e.impl_interface(e.v("wopt"), t(e, "wopt_m")))
     x.append(
         e.impl_interface(
@@ -506,7 +788,14 @@ def module(e):
                 "call",
                 body(
                     e,
-                    e.let("fnv", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "ity")))),
+                    e.let(
+                        "fnv",
+                        cv_of(
+                            e,
+                            code_none(e, loc(e)),
+                            e.call(e.eval_builtin("value_empty"), in_(e, "ity")),
+                        ),
+                    ),
                     *call_result(
                         e,
                         unwrap_cve_m(
@@ -519,7 +808,13 @@ def module(e):
                                     e.mb.labeled(
                                         "c",
                                         e.seq(
-                                            e.let("__r", e.call(graft(e, e.v("fnv")), graft(e, a(e, "argument")))),
+                                            e.let(
+                                                "__r",
+                                                e.call(
+                                                    graft(e, e.v("fnv")),
+                                                    graft(e, a(e, "argument")),
+                                                ),
+                                            ),
                                             e.mb.return_to(
                                                 "c",
                                                 e.call(
@@ -527,7 +822,10 @@ def module(e):
                                                     e.tup(
                                                         e.mb.field(e.v("__r"), e.n(0)),
                                                         e.mb.as_(
-                                                            e.mb.field(e.v("__r"), e.n(1)), e.lower(in_(e, "pown"))
+                                                            e.mb.field(
+                                                                e.v("__r"), e.n(1)
+                                                            ),
+                                                            e.lower(in_(e, "pown")),
                                                         ),
                                                     ),
                                                 ),
@@ -547,7 +845,7 @@ def module(e):
         e,
         x,
         "wop_t",
-        e.cat(e.s("webidl "), _kind_str(e)),
+        e.cat(e.s("webidl "), kind_name(e, in_(e, "kind"), MKINDS)),
         e.aspect_dispatch(lv(e, "wop_m_id"), asp_id(e, "function"), asp_id(e, "bind")),
         can_cast_from_self(e),
         cast_from_self(e),
@@ -555,14 +853,36 @@ def module(e):
         cast_to_panic(e),
         body(
             e,
-            e.if_only(e.not_(has(e, xx(e), a(e, "other"), "wop_m")), ret_m(e, dfalse(e))),
-            e.ret(e.eq(in_(e, "kind"), acc(e, xx(e), a(e, "other"), "wop_m", "kind"))),
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "other"), "wop_m")), ret_m(e, dfalse(e))
+            ),
+            e.ret(
+                kind_eq(
+                    e,
+                    in_(e, "kind"),
+                    acc(e, xx(e), a(e, "other"), "wop_m", "kind"),
+                    MKINDS,
+                )
+            ),
         ),
     )
     x.append(e.impl_interface(e.v("wop_t"), t(e, "wop_m"), p("kind", in_(e, "kind"))))
-    x.append(e.impl_interface(e.v("wop_t"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
+    x.append(
+        e.impl_interface(
+            e.v("wop_t"),
+            e.mb.eval_aspect_bind(),
+            p("bind", bind_empty(e, "wiebinding")),
+        )
+    )
 
-    fn_def(e, x, "webidl", "h_str", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), str_(e))
+    fn_def(
+        e,
+        x,
+        "webidl",
+        "h_str",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+        str_(e),
+    )
     fn_throws(e, "h_str", errs_t(e))
     fn_impl(
         e,
@@ -570,56 +890,34 @@ def module(e):
         "h_str",
         body(
             e,
-            e.let("c", unwrap_cve_t(e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv")))))),
-            e.let("sk", lookup(e, xx(e), cve_type(e, e.v("c")), e.mb.eval_aspect_string_const())),
-            e.if_only(
-                e.not_(e.fld(e.v("sk"), "is_some")), throw_err(e, loc(e), "webidl: iface and member must be strings")
+            e.let(
+                "c",
+                unwrap_cve_t(
+                    e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv"))))
+                ),
             ),
-            e.ret(bim(e, e.mb.eval_aspect_string_const(), "get", e.fld(e.v("sk"), "value"), cve_value(e, e.v("c")))),
+            e.let(
+                "sk",
+                lookup(
+                    e, xx(e), cve_type(e, e.v("c")), e.mb.eval_aspect_string_const()
+                ),
+            ),
+            e.if_only(
+                e.not_(e.fld(e.v("sk"), "is_some")),
+                throw_err(e, loc(e), "webidl: iface and member must be strings"),
+            ),
+            e.ret(
+                bim(
+                    e,
+                    e.mb.eval_aspect_string_const(),
+                    "get",
+                    e.fld(e.v("sk"), "value"),
+                    cve_value(e, e.v("c")),
+                )
+            ),
         ),
     )
 
-    wkinds_pairs = [
-        ("flag", "t_i32"),
-        ("handle", "t_i32"),
-        ("ptr", "t_pu8"),
-        ("len", "t_u32"),
-        ("bool", "t_i1"),
-        ("i8", "t_i8"),
-        ("u8", "t_u8"),
-        ("i16", "t_i16"),
-        ("u16", "t_u16"),
-        ("i32", "t_i32"),
-        ("u32", "t_u32"),
-        ("i64", "t_i64"),
-        ("u64", "t_u64"),
-        ("f32", "t_f32"),
-        ("f64", "t_f64"),
-    ]
-    wkinds_entries = []
-    for key, type_name in wkinds_pairs:
-        wkinds_entries.append(p(key, e.lower_v(type_name)))
-    wkinds = e.map_new(str_(e), ty(e), *wkinds_entries)
-    wrets_pairs = [
-        ("void", "t_void"),
-        ("str", "t_i32"),
-        ("handle", "t_i32"),
-        ("bool", "t_i1"),
-        ("i8", "t_i8"),
-        ("u8", "t_u8"),
-        ("i16", "t_i16"),
-        ("u16", "t_u16"),
-        ("i32", "t_i32"),
-        ("u32", "t_u32"),
-        ("i64", "t_i64"),
-        ("u64", "t_u64"),
-        ("f32", "t_f32"),
-        ("f64", "t_f64"),
-    ]
-    wrets_entries = []
-    for key, type_name in wrets_pairs:
-        wrets_entries.append(p(key, e.lower_v(type_name)))
-    wrets = e.map_new(str_(e), ty(e), *wrets_entries)
     x.append(
         e.impl_interface(
             e.v("wop_t"),
@@ -628,16 +926,30 @@ def module(e):
                 "call",
                 body(
                     e,
-                    e.let("kind", _kind_str(e)),
+                    e.let("kind", in_(e, "kind")),
                     e.let("argv", a(e, "argument")),
                     e.if_only(
                         e.not_(cve_has(e, e.v("argv"))),
-                        ret_m(e, err_cve(e, loc(e), "webidl: hook argument has no value")),
+                        ret_m(
+                            e, err_cve(e, loc(e), "webidl: hook argument has no value")
+                        ),
                     ),
-                    e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
+                    e.let(
+                        "rk",
+                        lookup(
+                            e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record")
+                        ),
+                    ),
                     e.if_only(
                         e.not_(e.fld(e.v("rk"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "webidl: hook argument must be {iface, member}")),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "webidl: hook argument must be {iface, member}",
+                            ),
+                        ),
                     ),
                     e.let(
                         "fields",
@@ -646,7 +958,11 @@ def module(e):
                             asp_iface(e, "record"),
                             "take_fields",
                             e.fld(e.v("rk"), "value"),
-                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                            e.rec(
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("value", cve_value(e, e.v("argv"))),
+                            ),
                         ),
                     ),
                     e.let(
@@ -660,7 +976,15 @@ def module(e):
                                     "h_str",
                                     p("xx", xx(e)),
                                     p("loc", loc(e)),
-                                    p("cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("iface")))),
+                                    p(
+                                        "cv",
+                                        unwrap_cve_m(
+                                            e,
+                                            e.call_m(
+                                                e.v("fields"), "get", e.s("iface")
+                                            ),
+                                        ),
+                                    ),
                                 ),
                                 str_(e),
                             ),
@@ -682,7 +1006,17 @@ def module(e):
                                             "h_str",
                                             p("xx", xx(e)),
                                             p("loc", loc(e)),
-                                            p("cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("member")))),
+                                            p(
+                                                "cv",
+                                                unwrap_cve_m(
+                                                    e,
+                                                    e.call_m(
+                                                        e.v("fields"),
+                                                        "get",
+                                                        e.s("member"),
+                                                    ),
+                                                ),
+                                            ),
                                         ),
                                         str_(e),
                                     ),
@@ -701,7 +1035,10 @@ def module(e):
                                 e.call(
                                     _webidl(e, "const_value"),
                                     e.rec(
-                                        p("table", e.lower(e.fld(e.v("webidl"), "spec"))),
+                                        p(
+                                            "table",
+                                            e.lower(e.fld(e.v("webidl"), "spec")),
+                                        ),
                                         p("iface", e.v("iface")),
                                         p("member", e.v("member")),
                                     ),
@@ -714,7 +1051,14 @@ def module(e):
                                     unwrap_cve_m(
                                         e,
                                         const_eval_in(
-                                            e, xx(e), loc(e), e.stage(e.lower(e.mb.as_(e.v("value"), int_t(e))))
+                                            e,
+                                            xx(e),
+                                            loc(e),
+                                            e.stage(
+                                                e.lower(
+                                                    e.mb.as_(e.v("value"), int_t(e))
+                                                )
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -742,21 +1086,37 @@ def module(e):
                     ),
                     e.if_only(
                         e.not_(e.call_m(e.v("sig"), "ok", e.tup())),
-                        ret_m(e, err_cve(e, loc(e), e.cat(e.s("webidl: "), e.call_m(e.v("sig"), "err", e.tup())))),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                e.cat(
+                                    e.s("webidl: "),
+                                    e.call_m(e.v("sig"), "err", e.tup()),
+                                ),
+                            ),
+                        ),
                     ),
-                    e.let("wkinds", wkinds),
-                    e.let("wrets", wrets),
                     # The parameter types: handles as the raw handle type of their interface, the rest by kind.
                     e.let("params", e.list_new(ty(e))),
                     e.if_only(
                         e.call_m(e.v("sig"), "self", e.tup()),
-                        push(e, e.v("params"), _raw_of(e, e.opt_some(str_(e), e.call_m(e.v("sig"), "iface", e.tup())))),
+                        push(
+                            e,
+                            e.v("params"),
+                            _raw_of(
+                                e,
+                                e.opt_some(
+                                    str_(e), e.call_m(e.v("sig"), "iface", e.tup())
+                                ),
+                            ),
+                        ),
                     ),
                     # A callback hook's one parameter: the callable's `(call, object)` pair (closure.callback_of),
                     # the call's function type derived from the callback's signature: the object pointer, then its
                     # arguments (a handle or a string as a new owned handle of its interface, an optional or nullable
-                    # one as a presence flag then the value) as one parameter (a tuple of them when several), and its
-                    # scalar result.
+                    # one as an option of it) as one parameter (a tuple of them when several), and its scalar result.
                     e.if_only(
                         _kind_is(e, "callback"),
                         e.seq(
@@ -766,53 +1126,58 @@ def module(e):
                                 "cp",
                                 e.seq(
                                     e.if_only(
-                                        e.call_m(e.v("cp"), "optional", e.tup()),
-                                        push(e, e.v("cparams"), e.call_m(e.v("wkinds"), "get", e.s("flag"))),
-                                    ),
-                                    e.if_only(
-                                        e.call_m(e.v("cp"), "nullable", e.tup()),
-                                        push(e, e.v("cparams"), e.call_m(e.v("wkinds"), "get", e.s("flag"))),
-                                    ),
-                                    e.if_only(
-                                        e.eq(e.call_m(e.v("cp"), "kind", e.tup()), e.s("buf")),
+                                        kind_is(
+                                            e,
+                                            e.call_m(e.v("cp"), "kind", e.tup()),
+                                            "buf",
+                                        ),
                                         ret_m(
                                             e,
                                             err_cve(
                                                 e,
                                                 loc(e),
                                                 e.cat(
-                                                    e.s("webidl: buffer callback arguments are not supported: "),
+                                                    e.s(
+                                                        "webidl: buffer callback arguments are not supported: "
+                                                    ),
                                                     e.v("iface"),
                                                 ),
                                             ),
                                         ),
                                     ),
-                                    e.if_else(
-                                        or_b(
-                                            e,
-                                            e.eq(e.call_m(e.v("cp"), "kind", e.tup()), e.s("handle")),
-                                            e.eq(e.call_m(e.v("cp"), "kind", e.tup()), e.s("str")),
-                                        ),
-                                        push(
-                                            e,
-                                            e.v("cparams"),
-                                            e.fld(_handle_types(e, e.call_m(e.v("cp"), "iface", e.tup())), "type"),
-                                        ),
-                                        push(
-                                            e,
-                                            e.v("cparams"),
-                                            e.call_m(e.v("wkinds"), "get", e.call_m(e.v("cp"), "kind", e.tup())),
+                                    _opt_param(
+                                        e,
+                                        e.v("cparams"),
+                                        e.v("cp"),
+                                        e.if_else(
+                                            kind_is(
+                                                e,
+                                                e.call_m(e.v("cp"), "kind", e.tup()),
+                                                "handle",
+                                                "str",
+                                            ),
+                                            e.fld(
+                                                _handle_types(
+                                                    e,
+                                                    e.call_m(
+                                                        e.v("cp"), "iface", e.tup()
+                                                    ),
+                                                ),
+                                                "type",
+                                            ),
+                                            _kind_type(
+                                                e,
+                                                e.call_m(e.v("cp"), "kind", e.tup()),
+                                                WPARAM_TYPES,
+                                                "parameter",
+                                            ),
                                         ),
                                     ),
                                 ),
                             ),
                             e.let("crk", e.call_m(e.v("sig"), "cb_ret", e.tup())),
                             e.if_only(
-                                or_b(
-                                    e,
-                                    e.eq(e.v("crk"), e.s("handle")),
-                                    or_b(e, e.eq(e.v("crk"), e.s("str")), e.eq(e.v("crk"), e.s("buf"))),
-                                ),
+                                kind_is(e, e.v("crk"), "handle", "str", "buf"),
                                 ret_m(
                                     e,
                                     err_cve(
@@ -820,30 +1185,46 @@ def module(e):
                                         loc(e),
                                         e.cat(
                                             e.s("webidl: callback result of kind "),
-                                            e.v("crk"),
+                                            kind_name(e, e.v("crk"), TKINDS),
                                             e.s(" is not supported: "),
                                             e.v("iface"),
                                         ),
                                     ),
                                 ),
                             ),
-                            e.let("cret", e.call_m(e.v("wrets"), "get", e.v("crk"))),
+                            e.let(
+                                "cret", _kind_type(e, e.v("crk"), WRET_TYPES, "result")
+                            ),
                             count_let(e, "ncp"),
                             count_loop(e, "ncp", e.v("cparams")),
                             e.let("fparams", e.list_new(ty(e), e.lower_v("t_pv"))),
                             e.if_only(
                                 e.eq(e.fld(e.v("ncp"), "v"), e.int_of(1)),
-                                push(e, e.v("fparams"), e.call_m(e.v("cparams"), "get", e.int_of(0))),
+                                push(
+                                    e,
+                                    e.v("fparams"),
+                                    e.call_m(e.v("cparams"), "get", e.int_of(0)),
+                                ),
                             ),
                             e.if_only(
                                 e.mb.operator_gt(e.fld(e.v("ncp"), "v"), e.int_of(1)),
-                                push(e, e.v("fparams"), e.call(e.lower(e.fld(e.v("wasm"), "h_tuple")), e.v("cparams"))),
+                                push(
+                                    e,
+                                    e.v("fparams"),
+                                    e.call(
+                                        e.lower(e.fld(e.v("wasm"), "h_tuple")),
+                                        e.v("cparams"),
+                                    ),
+                                ),
                             ),
                             e.let(
                                 "callt",
                                 e.call(
                                     e.lower(e.fld(e.v("wasm"), "h_fn")),
-                                    e.rec(p("params", e.v("fparams")), p("ret", e.v("cret"))),
+                                    e.rec(
+                                        p("params", e.v("fparams")),
+                                        p("ret", e.v("cret")),
+                                    ),
                                 ),
                             ),
                             # the boundary's two i32s (webidl.atz's `CALLBACK_BOUNDARY`) typed: the call's function
@@ -864,31 +1245,45 @@ def module(e):
                             e.call_m(e.v("sig"), "args", e.tup()),
                             "ap",
                             e.seq(
-                                e.if_only(
-                                    e.call_m(e.v("ap"), "optional", e.tup()),
-                                    push(e, e.v("params"), e.call_m(e.v("wkinds"), "get", e.s("flag"))),
-                                ),
-                                e.if_only(
-                                    e.call_m(e.v("ap"), "nullable", e.tup()),
-                                    push(e, e.v("params"), e.call_m(e.v("wkinds"), "get", e.s("flag"))),
-                                ),
-                                e.if_else(
+                                e.let("ak", e.call_m(e.v("ap"), "kind", e.tup())),
+                                e.let("abytes", kind_is(e, e.v("ak"), "str", "buf")),
+                                e.let(
+                                    "absent_able",
                                     or_b(
                                         e,
-                                        e.eq(e.call_m(e.v("ap"), "kind", e.tup()), e.s("str")),
-                                        e.eq(e.call_m(e.v("ap"), "kind", e.tup()), e.s("buf")),
+                                        e.call_m(e.v("ap"), "optional", e.tup()),
+                                        e.call_m(e.v("ap"), "nullable", e.tup()),
                                     ),
+                                ),
+                                # a required string or buffer is its two parameters; any other argument is one
+                                e.if_else(
+                                    and_b(e, e.v("abytes"), e.not_(e.v("absent_able"))),
                                     e.seq(
-                                        push(e, e.v("params"), e.call_m(e.v("wkinds"), "get", e.s("ptr"))),
-                                        push(e, e.v("params"), e.call_m(e.v("wkinds"), "get", e.s("len"))),
+                                        push(e, e.v("params"), e.lower_v("t_pu8")),
+                                        push(e, e.v("params"), e.lower_v("t_u32")),
                                     ),
-                                    e.if_else(
-                                        e.eq(e.call_m(e.v("ap"), "kind", e.tup()), e.s("handle")),
-                                        push(e, e.v("params"), _raw_of(e, e.call_m(e.v("ap"), "iface", e.tup()))),
-                                        push(
-                                            e,
-                                            e.v("params"),
-                                            e.call_m(e.v("wkinds"), "get", e.call_m(e.v("ap"), "kind", e.tup())),
+                                    _opt_param(
+                                        e,
+                                        e.v("params"),
+                                        e.v("ap"),
+                                        e.if_else(
+                                            e.v("abytes"),
+                                            e.mb.as_(e.lower_v("t_bytes"), ty(e)),
+                                            e.if_else(
+                                                kind_is(e, e.v("ak"), "handle"),
+                                                _raw_of(
+                                                    e,
+                                                    e.call_m(
+                                                        e.v("ap"), "iface", e.tup()
+                                                    ),
+                                                ),
+                                                _kind_type(
+                                                    e,
+                                                    e.v("ak"),
+                                                    WPARAM_TYPES,
+                                                    "parameter",
+                                                ),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -897,7 +1292,7 @@ def module(e):
                     ),
                     e.let("ret_out", e.call_m(e.v("sig"), "ret_out", e.tup())),
                     e.let("rkind", e.call_m(e.v("sig"), "ret_kind", e.tup())),
-                    e.let("rhandle", or_b(e, e.eq(e.v("rkind"), e.s("handle")), e.eq(e.v("rkind"), e.s("str")))),
+                    e.let("rhandle", kind_is(e, e.v("rkind"), "handle", "str")),
                     e.let(
                         "rty",
                         e.if_else(
@@ -906,17 +1301,18 @@ def module(e):
                                 e.lower(e.fld(e.v("wasm"), "h_tuple")),
                                 e.list_new(
                                     ty(e),
-                                    e.call_m(e.v("wrets"), "get", e.s("i32")),
-                                    e.call_m(e.v("wrets"), "get", e.v("rkind")),
+                                    e.mb.as_(e.lower_v("t_i32"), ty(e)),
+                                    _kind_type(e, e.v("rkind"), WRET_TYPES, "result"),
                                 ),
                             ),
-                            e.call_m(e.v("wrets"), "get", e.v("rkind")),
+                            _kind_type(e, e.v("rkind"), WRET_TYPES, "result"),
                         ),
                     ),
                     e.let(
                         "fnty",
                         e.call(
-                            e.lower(e.fld(e.v("wasm"), "h_fn")), e.rec(p("params", e.v("params")), p("ret", e.v("rty")))
+                            e.lower(e.fld(e.v("wasm"), "h_fn")),
+                            e.rec(p("params", e.v("params")), p("ret", e.v("rty"))),
                         ),
                     ),
                     e.let(
@@ -934,7 +1330,11 @@ def module(e):
                         "ity",
                         e.call(
                             e.lower(e.fld(e.v("wasm"), "h_import_t")),
-                            e.rec(p("module", e.s(MODULE)), p("name", e.v("name")), p("ty", e.v("fnty"))),
+                            e.rec(
+                                p("module", e.s(MODULE)),
+                                p("name", e.v("name")),
+                                p("ty", e.v("fnty")),
+                            ),
                         ),
                     ),
                     e.if_only(
@@ -944,19 +1344,41 @@ def module(e):
                                 "rhts",
                                 e.if_else(
                                     e.v("rhandle"),
-                                    _handle_types(e, e.call_m(e.v("sig"), "ret_iface", e.tup())),
+                                    _handle_types(
+                                        e, e.call_m(e.v("sig"), "ret_iface", e.tup())
+                                    ),
                                     e.rec(
-                                        p("type", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
-                                        p("own", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
+                                        p(
+                                            "type",
+                                            _kind_type(
+                                                e, e.v("rkind"), WRET_TYPES, "result"
+                                            ),
+                                        ),
+                                        p(
+                                            "own",
+                                            _kind_type(
+                                                e, e.v("rkind"), WRET_TYPES, "result"
+                                            ),
+                                        ),
                                         *[
                                             p(
                                                 kname,
                                                 e.call(
-                                                    e.lower(e.fld(e.v("destructor"), kname)),
+                                                    e.lower(
+                                                        e.fld(e.v("destructor"), kname)
+                                                    ),
                                                     e.rec(
                                                         p("xx", xx(e)),
                                                         p("loc", loc(e)),
-                                                        p("type", e.call_m(e.v("wrets"), "get", e.v("rkind"))),
+                                                        p(
+                                                            "type",
+                                                            _kind_type(
+                                                                e,
+                                                                e.v("rkind"),
+                                                                WRET_TYPES,
+                                                                "result",
+                                                            ),
+                                                        ),
                                                     ),
                                                 ),
                                             )
@@ -974,7 +1396,9 @@ def module(e):
                                         e.call(
                                             e.lower(e.fld(e.v("option"), "types")),
                                             e.rec(
-                                                p("xx", xx(e)), p("loc", loc(e)), p("elem", e.fld(e.v("rhts"), "type"))
+                                                p("xx", xx(e)),
+                                                p("loc", loc(e)),
+                                                p("elem", e.fld(e.v("rhts"), "type")),
                                             ),
                                         ),
                                         e.lower(e.fld(e.v("option"), "types_t")),
@@ -999,8 +1423,14 @@ def module(e):
                                                         "wopt",
                                                         p("ity", e.v("ity")),
                                                         p("name", e.v("name")),
-                                                        p("oft", e.fld(e.v("optr"), "of")),
-                                                        p("pown", e.fld(e.v("rhts"), "own")),
+                                                        p(
+                                                            "oft",
+                                                            e.fld(e.v("optr"), "of"),
+                                                        ),
+                                                        p(
+                                                            "pown",
+                                                            e.fld(e.v("rhts"), "own"),
+                                                        ),
                                                     ),
                                                 ),
                                                 p("data", e.v("name")),
@@ -1034,7 +1464,12 @@ def module(e):
                                                         "wrap",
                                                         e.fld(
                                                             _handle_types(
-                                                                e, e.call_m(e.v("sig"), "ret_iface", e.tup())
+                                                                e,
+                                                                e.call_m(
+                                                                    e.v("sig"),
+                                                                    "ret_iface",
+                                                                    e.tup(),
+                                                                ),
                                                             ),
                                                             "own",
                                                         ),
@@ -1049,7 +1484,16 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.ret(ok_cve(e, cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), e.v("ity"))))),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                code_none(e, loc(e)),
+                                e.call(e.eval_builtin("value_empty"), e.v("ity")),
+                            ),
+                        )
+                    ),
                 ),
             ),
             p("exception_type", e.option_type_lowered_none()),
@@ -1063,26 +1507,38 @@ def module(e):
     defs.append(p("handle", e.fld(e.v("handle_b"), "func")))
     defs.append(p("handle_any", e.fld(e.v("handle_any_b"), "func")))
     defs.append(p("t_i32", e.v("t_i32")))
+    defs.append(p("bytes_t", e.v("t_bytes")))
     defs.append(p("release_t", e.v("release_t")))
-    defs.append(p("global_t", e.call(e.fld(e.v("wasm"), "fn"), e.rec(p("params", e.tup()), p("ret", e.v("t_i32"))))))
+    defs.append(
+        p(
+            "global_t",
+            e.call(
+                e.fld(e.v("wasm"), "fn"),
+                e.rec(p("params", e.tup()), p("ret", e.v("t_i32"))),
+            ),
+        )
+    )
     x.append(e.ret(e.rec(*defs)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     top = []
     top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    top.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     top.append(e.let("k", e.lower(e.mb.seq(x))))
     exports = []
     exports.append(p("module", e.s(MODULE)))
     top.append(e.let("gfn_d", e.define()))
     # The hook kinds as const functions: each calls its kind object's function aspect with the caller's argument.
-    for kind in KINDS:
+    for kind in HOOK_KINDS:
         top.append(
             e.let(
                 kind + "_o",
                 e.call(
                     e.fld(e.v("k"), "wop_t_new"),
-                    e.rec(p("kind", e.int_of(_kind_of(kind)))),
+                    e.rec(
+                        p("kind", e.call(e.fld(e.v("webidl"), "mk_" + kind), e.tup()))
+                    ),
                 ),
             )
         )
@@ -1102,7 +1558,11 @@ def module(e):
                     p(
                         "function",
                         cv_of(
-                            e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), e.lower(e.v(kind + "_o")))
+                            e,
+                            code_none(e, loc(e)),
+                            e.call(
+                                e.eval_builtin("value_empty"), e.lower(e.v(kind + "_o"))
+                            ),
                         ),
                     ),
                     p("argument", a(e, "argument")),
@@ -1113,13 +1573,18 @@ def module(e):
         exports.append(p(kind, e.fld(e.v(kind + "_b"), "func")))
     exports.append(p("handle", e.fld(e.v("k"), "handle")))
     exports.append(p("handle_any", e.fld(e.v("k"), "handle_any")))
+    exports.append(p("bytes_t", e.fld(e.v("k"), "bytes_t")))
     # `global` is a set of its own: code that calls it (in a function body) reaches only it, not the hook kinds
     # (whose definitions reach the spec table).
     top.append(e.let("gfn_global", e.define()))
     for special in ["global"]:
         ity = e.call(
             e.fld(e.v("wasm"), "import_t"),
-            e.rec(p("module", e.s(MODULE)), p("name", e.s(special)), p("ty", e.fld(e.v("k"), special + "_t"))),
+            e.rec(
+                p("module", e.s(MODULE)),
+                p("name", e.s(special)),
+                p("ty", e.fld(e.v("k"), special + "_t")),
+            ),
         )
         top.append(
             e.let(
@@ -1160,7 +1625,12 @@ def module(e):
                     p(
                         "function",
                         cv_of(
-                            e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), e.lower(e.v(special + "_o")))
+                            e,
+                            code_none(e, loc(e)),
+                            e.call(
+                                e.eval_builtin("value_empty"),
+                                e.lower(e.v(special + "_o")),
+                            ),
                         ),
                     ),
                     p("argument", a(e, "argument")),
