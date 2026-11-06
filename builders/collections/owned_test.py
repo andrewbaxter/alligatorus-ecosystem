@@ -2,20 +2,26 @@
 (destructor.atz owned blocks over `ptr(void)`); the exit status is the number of destroy calls, expected 12:
 vec: pop (1, the popped binding drops), assigning through `at(0)` (1, the old element), clear (2), the owned vec's
 drop (2); map: an overwriting put (1), remove (1), clear (2), the owned map's drop (1); a labeled block yielding an
-owned binding's value by `move()` (1: the moved binding does not drop, the block's value does). ERR_ALIAS (llvm)
+owned binding's value by `move()` (1: the moved binding does not drop, the block's value does); an assignment whose
+right side moves the binding out into a function yielding a fresh block (2: the moved-out value when the function
+returns, the assigned one with the binding; nothing at the assignment). ERR_ALIAS (llvm)
 holds a shared borrow of an element across a `push` of the vec, which must fail to compile; ERR_TEMP (llvm) does the
 same with an unbound element reference: the first element of a tuple whose second element pushes to the vec; ERR_RECV
-(llvm) calls a method on an owned temporary (a fresh vec), which would never be destroyed."""
+(llvm) calls a method on an owned temporary (a fresh vec), which would never be destroyed.
+"""
 
 from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
-from ..target_mb import fn_of
 from ..wasm.wat import bind_types
+from ..apps import wasi_proc_exit
 
 LLVM = "llvm"
 WASM = "wasm"
-FILES = {LLVM: "owned-test.atz", WASM: "owned-test-wasm.atz"}  # plus owned-test-ir.atz: the llvm IR logged
-EXPECTED_DESTROYS = 12
+FILES = {
+    LLVM: "owned-test.atz",
+    WASM: "owned-test-wasm.atz",
+}  # plus owned-test-ir.atz: the llvm IR logged
+EXPECTED_DESTROYS = 14
 ERR_ALIAS = "err_alias"
 ERR_TEMP = "err_temp"
 ERR_RECV = "err_recv"
@@ -26,111 +32,139 @@ def _lo(e, name):
 
 
 def module(e, kind, mode=APP):
-    setup = []
+    top = []
     if kind == LLVM:
-        setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+        top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
         lib = e.v("llvm")
         for t in ["i32", "void"]:
-            setup.append(e.let("t_" + t, e.fld(lib, t)))
-        setup.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
-        setup.append(
+            top.append(e.let("t_" + t, e.fld(lib, t)))
+        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+        top.append(
             e.let(
                 "main_fn_t",
-                e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_i32")))),
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+                ),
             )
         )
         count_arg = e.p("ty", e.v("t_i32"))
-        exported = ["llvm", "ll", "c", "t_i32", "t_pv", "main_fn_t"]
     else:
-        setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
+        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
+        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
         lib = e.v("wasm")
-        bind_types(e, setup)
-        setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-        setup.append(
+        bind_types(e, top)
+        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
+        top.append(
             e.let(
                 "start_fn_t",
-                e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_void")))),
+                e.call(
+                    e.fld(lib, "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+                ),
             )
         )
-        count_arg = e.p("size", e.int_of(4))
-        exported = ["m", "t_i32", "t_u32", "t_pv", "proc_exit_fn_t", "start_fn_t"]
-    setup.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
-    setup.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
-    setup.append(
+        count_arg = e.p("size", e.n(4))
+    top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
+    top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
+    top.append(
         e.let(
             "destroy_fn_t",
             e.call(
                 e.fld(lib, "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type(), e.v("t_pv"))), e.p("ret", e.v("t_void"))),
+                e.rec(e.p("params", e.tup(e.v("t_pv"))), e.p("ret", e.v("t_void"))),
             ),
         )
     )
-    setup.append(e.let("count", e.call(e.fld(lib, "alloc_dep"), e.rec(e.p("name", e.s("destroy_count")), count_arg))))
+    top.append(
+        e.let(
+            "count",
+            e.call(
+                e.fld(lib, "alloc_dep"),
+                e.rec(e.p("name", e.s("destroy_count")), count_arg),
+            ),
+        )
+    )
 
     def cell():
         return e.mb.field(
-            tm.conv(e, _lo(e, "ptr_cast"), e.call(fn_of(e, _lo(e, "count")), e.tup()), _lo(e, "t_pi32")), e.n(0)
+            tm.conv(
+                e,
+                _lo(e, "ptr_cast"),
+                e.call(_lo(e, "count"), e.tup()),
+                _lo(e, "t_pi32"),
+            ),
+            e.n(0),
         )
 
     # The destroy function (a dependency) counts into the zeroed block.
-    setup.append(
+    top.append(
         e.let(
             "destroy",
             e.call(
                 e.fld(lib, "func_dep"),
                 e.rec(
                     e.p("name", e.s("destroy")),
-                    e.p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                    e.p("params", e.tup(e.s("p"))),
                     e.p("ty", e.v("destroy_fn_t")),
-                    e.p("body", e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))))),
+                    e.p(
+                        "body",
+                        e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                    ),
                 ),
             ),
         )
     )
-    exported += ["t_pi32", "ptr_cast", "count", "destroy"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
-    # The owned block type, one lifting level above the setup: a const function's result is a value of the context
+    # The owned block type, one stage above the top: a const function's result is a value of the context
     # it ran in, so `destructor.type` takes the lifted destroy dependency, and the collections (below) take the
     # lifted owned type as their constant element type.
-    setup2 = []
-    setup2.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        setup2.append(e.let(n, e.fld(e.v("k"), n)))
-    setup2.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
-    setup2.append(
+    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(
         e.let(
             "blk",
             e.call(
                 e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.v("destroy"))),
+                e.rec(
+                    e.p("under", e.v("t_pv")),
+                    e.p(
+                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
+                    ),
+                ),
             ),
         )
     )
     for f in ["type", "own", "ref"]:
-        setup2.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    exported += ["blk_type", "blk_own", "blk_ref"]
-    setup2.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
+        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
 
-    top = []
-    if kind == WASM:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup2))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
     if kind == WASM:
         top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
+    # A function taking a block owned (destroyed when it returns) and yielding a fresh one, owned by the caller.
+    top.append(
+        e.let(
+            "renew_fn_t",
+            e.call(
+                e.fld(lib, "fn"),
+                e.rec(
+                    e.p("params", e.tup(e.v("blk_type"))), e.p("ret", e.v("blk_type"))
+                ),
+            ),
+        )
+    )
     top.append(e.let("vec", e.import_local("vec", "vec-" + kind + ".atz")))
     top.append(e.let("map", e.import_local("map", "map-" + kind + ".atz")))
     top.append(e.let("blks", e.call(e.fld(e.v("vec"), "type"), e.v("blk_type"))))
     for f in ["own", "new"]:
         top.append(e.let("blks_" + f, e.fld(e.v("blks"), f)))
-    top.append(e.let("bmap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("blk_type")))))
+    top.append(
+        e.let(
+            "bmap",
+            e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("blk_type"))),
+        )
+    )
     for f in ["own", "new"]:
         top.append(e.let("bmap_" + f, e.fld(e.v("bmap"), f)))
 
@@ -142,6 +176,21 @@ def module(e, kind, mode=APP):
     def block():
         """A fresh owned block (an owned temporary)."""
         return e.mb.as_(malloc(), _lo(e, "blk_own"))
+
+    top.append(
+        e.let(
+            "renew",
+            e.call(
+                e.fld(lib, "func_dep"),
+                e.rec(
+                    e.p("name", e.s("renew")),
+                    e.p("params", e.tup(e.s("old"))),
+                    e.p("ty", e.v("renew_fn_t")),
+                    e.p("body", e.stage(block())),
+                ),
+            ),
+        )
+    )
 
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
@@ -172,8 +221,18 @@ def module(e, kind, mode=APP):
             method("m", "put", e.n(4), block()),
             e.let(
                 "w",
-                e.mb.labeled("lb", e.seq(e.let("t", block()), e.mb.return_to("lb", method("t", "move", e.tup())))),
+                e.mb.labeled(
+                    "lb",
+                    e.seq(
+                        e.let("t", block()),
+                        e.mb.return_to("lb", method("t", "move", e.tup())),
+                    ),
+                ),
             ),
+            # an assignment whose right side moves the binding out first: the moved value drops with the block that
+            # took it (1), nothing drops at the assignment, the new value drops with the binding (1)
+            e.let("x", block()),
+            e.mb.set(e.v("x"), e.call(_lo(e, "renew"), method("x", "move", e.tup()))),
         ),
     )
     if mode in (ERR_ALIAS, ERR_TEMP, ERR_RECV):
@@ -188,10 +247,17 @@ def module(e, kind, mode=APP):
             if mode == ERR_ALIAS
             else e.tup(
                 method("v", "at", e.n(0)),
-                e.mb.labeled("grow", e.seq(method("v", "push", block()), e.mb.return_to("grow", e.n(0)))),
+                e.mb.labeled(
+                    "grow",
+                    e.seq(method("v", "push", block()), e.mb.return_to("grow", e.n(0))),
+                ),
             )
         )
-        bad = e.seq(e.let("v", e.call(_lo(e, "blks_new"), e.tup())), method("v", "push", block()), held)
+        bad = e.seq(
+            e.let("v", e.call(_lo(e, "blks_new"), e.tup())),
+            method("v", "push", block()),
+            held,
+        )
         if mode == ERR_RECV:
             bad = e.call(e.fld(e.call(_lo(e, "blks_new"), e.tup()), "push"), block())
         top.append(
@@ -229,19 +295,7 @@ def module(e, kind, mode=APP):
         )
         top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
         return top
-    top.append(
-        e.let(
-            "proc_exit",
-            e.call(
-                e.fld(e.v("wasm"), "import_fn"),
-                e.rec(
-                    e.p("module", e.fld(e.v("wasi"), "module")),
-                    e.p("name", e.s("proc_exit")),
-                    e.p("ty", e.v("proc_exit_fn_t")),
-                ),
-            ),
-        )
-    )
+    wasi_proc_exit(e, top)
     top.append(
         e.let(
             "start",
@@ -255,12 +309,20 @@ def module(e, kind, mode=APP):
                     e.p(
                         "body",
                         e.stage(
-                            e.seq(body, e.call(_lo(e, "proc_exit"), e.call(e.fld(cell(), "wrap"), _lo(e, "t_u32"))))
+                            e.seq(
+                                body,
+                                e.call(
+                                    _lo(e, "proc_exit"),
+                                    e.call(e.fld(cell(), "wrap"), _lo(e, "t_u32")),
+                                ),
+                            )
                         ),
                     ),
                 ),
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

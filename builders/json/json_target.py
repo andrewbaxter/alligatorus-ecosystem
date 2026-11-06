@@ -14,8 +14,8 @@ next byte of input or a negative int at its end; the value passed to it is whate
 - on a parser value, `next()` yields the next event: one value or structural token of the document, consumed
   through `read`, as a value of the event union `event.type`, read with `match`. The variants are `end` (the
   document is complete; every later call yields it too), `error` (an int code: 1 unexpected byte, 2 unexpected
-  end of input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (an int,
-  1 or 0), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
+  end of input, 4 data after the document, 5 bad escape; every later call yields it too), `null`, `bool` (the
+  target's boolean, `i1`), `number`, `string` and `key` (a byte slice, slice.atz, of the token's content, valid until the next
   call or the parser's drop; keys arrive before their values, strings decoded), `object_begin`, `object_end`,
   `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is
   no depth limit.
@@ -45,27 +45,34 @@ sink appending to a byte vec: `{write}`, taking the vec's pointer. Both are depe
 
 from ..core import values
 from ..eco_mb import p
+from .. import target_mb as tm
 from ..memory import destructor
 from ..target_mb import (
+    header_cell,
+    lib_func_dep,
+    TargetKind,
+    func_dep,
+    owned_result,
+    const_arg,
+    lower_wrap,
     fn_type_of,
     up,
     a,
     acc,
-    alloc_or_trap,
     and_b,
     asp_id,
+    bind_empty,
+    def_empty_binding,
     asp_iface,
     bim,
     body,
-    can_cast_from_unit,
-    cast_from_empty,
+    no_cast_from,
+    cast_from_panic,
     cast_to_panic,
     cast_value,
     code_none,
     codes,
-    const_eval_in,
     const_fn,
-    const_type_arg,
     conv,
     cv_of,
     cve_code,
@@ -76,7 +83,6 @@ from ..target_mb import (
     def_iface,
     def_obj,
     err_cve,
-    fn_of,
     graft,
     handle_methods,
     handle_type,
@@ -84,7 +90,6 @@ from ..target_mb import (
     has_b,
     ident_of,
     in_,
-    int_as,
     is_const,
     is_equal,
     loc,
@@ -98,10 +103,6 @@ from ..target_mb import (
     outer,
     ret_m,
     retag_values,
-    rt_bind_impl,
-    rt_dispatch,
-    rt_lift_impl,
-    rt_use_impl,
     self_type,
     self_v,
     staged_in,
@@ -135,7 +136,7 @@ INT_EVENTS = ["error", "bool"]
 # What the event type carries: the target's i32, the byte pointer type, the target's unit (the payload type of the
 # bare variants), the tuple type `(i32 tag, ptr(u8) data, i32 len, i32 value)` the event is a view of, and the
 # byte slice constructor (the payload of number, string and key is a slice).
-EVENT_BASE = ["i32", "pu8", "unit", "pt", "slice_t", "slice_of"]
+EVENT_BASE = ["i32", "bool", "pu8", "unit", "pt", "slice_t", "slice_of"]
 
 WRITER_PIECES = {
     "null": [],
@@ -157,34 +158,13 @@ WRITER_FIELDS = ["pv", "pi32", "ppv"] + list(WRITER_PIECES)
 # caller's context also sits one below the host body.
 BODY_MOD = 2
 BODY_HOST = 1
-SETUP_MOD = 2
 
 
-class _Target:
-    """What differs between the wasm and llvm modules: imports, the allocator, sizes, pointer width, null."""
-
-    def __init__(self, kind):
-        self.kind = kind
+class _Target(TargetKind):
+    """json's module kinds: the sibling libraries, llvm's null byte pointer bound in host code."""
 
     def imports(self, e, out):
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-            out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-            out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-        out.append(e.let("slice", e.import_local("slice", "slice-" + self.kind + ".atz")))
-        out.append(e.let("vec", e.import_local("vec", "vec-" + self.kind + ".atz")))
-
-    def module_lets(self, e, out):
-        """Module-level types the null reference needs."""
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "pu8_gt",
-                    e.call(e.fld(e.v("lib"), "global_t"), e.rec(p("ty", e.v("pu8")), p("mem", e.b(False)))),
-                )
-            )
+        super().imports(e, out, heap=True, libs=("slice", "vec"))
 
     def null_let(self, e, out, depth):
         """In host code `depth` below the module: llvm's null byte pointer (a reference whose type must be a
@@ -195,41 +175,20 @@ class _Target:
                     "null_v",
                     e.call(
                         up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8_gt"), depth))),
+                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
                     ),
                 )
             )
             out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
 
-    def null(self, e, pu8):
+    def null_ptr(self, e, pu8):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
         pointer type."""
         if self.kind == WASM:
             return e.mb.as_(e.n(0), pu8)
-        return conv(e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8)
-
-    def size(self, e, n, depth):
-        """`n` as the allocator's size argument."""
-        if self.kind == WASM:
-            return n
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "u64"), depth))
-
-    def trap(self, e, depth):
-        """A trap statement in target code: the target's trap, a callable type, called through its function value."""
-        return e.call(fn_of(e, up(e, e.fld(e.v("lib"), "trap"), depth)), e.tup())
-
-    def malloc(self, e, n, depth):
-        """`n` bytes from the heap, or a trap when the allocation fails."""
-        return alloc_or_trap(
-            e,
-            e.call(up(e, e.fld(e.v("heap"), "malloc"), depth), self.size(e, n, depth)),
-            up(e, e.v("ptr_to_int"), depth),
-            up(e, e.v("i32" if self.kind == WASM else "i64"), depth),
-            self.trap(e, depth),
+        return conv(
+            e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8
         )
-
-    def free(self, e, ptr, depth):
-        return e.call(up(e, e.fld(e.v("heap"), "free"), depth), ptr)
 
 
 def _variant(e, key, type_):
@@ -241,18 +200,12 @@ def _variant(e, key, type_):
 
 def _pcell(e, h, slot, depth):
     """Pointer slot `slot` of the header `h` (a ptr(void) place)."""
-    return e.mb.field(
-        conv(e, up(e, e.v("ptr_cast"), depth), e.mb.as_(h, up(e, e.v("pv"), depth)), up(e, e.v("ppv"), depth)),
-        e.n(slot),
-    )
+    return header_cell(e, h, slot, "ppv", depth)
 
 
 def _cell(e, h, index, depth):
     """i32 cell `index` of the header `h`."""
-    return e.mb.field(
-        conv(e, up(e, e.v("ptr_cast"), depth), e.mb.as_(h, up(e, e.v("pv"), depth)), up(e, e.v("pi32"), depth)),
-        e.n(index),
-    )
+    return header_cell(e, h, index, "pi32", depth)
 
 
 def _event_objs(e, x, tg):
@@ -260,20 +213,25 @@ def _event_objs(e, x, tg):
     base_fields = [p(f, ty(e)) for f in EVENT_BASE]
     evc_fields = [p("kind", str_(e))] + base_fields
     def_iface(e, x, "evc_m", *evc_fields)
+    def_empty_binding(e, x, "jsonebinding", "json event constructor binding")
     def_obj(e, x, "evc", "json event constructor", e.rec(*evc_fields))
     def_iface(e, x, "evt_m", *base_fields)
     def_obj(e, x, "evt", "json event type", e.rec(*base_fields))
     no = no_cast_to(e)
 
-    x.append(e.impl_interface(e.v("evc"), t(e, "evc_m"), *[p(f, in_(e, f)) for f, _ in evc_fields]))
+    x.append(
+        e.impl_interface(
+            e.v("evc"), t(e, "evc_m"), *[p(f, in_(e, f)) for f, _ in evc_fields]
+        )
+    )
     self_type(
         e,
         x,
         "evc",
         e.cat(e.s("json.event."), in_(e, "kind")),
-        rt_dispatch(e, e.mb.types_string(), e.aspect_dispatch(asp_id(e, "function"))),
-        can_cast_from_unit(e),
-        cast_from_empty(e),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        no_cast_from(e),
+        cast_from_panic(e),
         no,
         cast_to_panic(e),
         body(
@@ -287,20 +245,33 @@ def _event_objs(e, x, tg):
             ),
         ),
     )
-    rt_lift_impl(e, x, "evc")
-    rt_bind_impl(e, x, "evc", e.mb.types_string())
-    rt_use_impl(e, x, "evc")
+    x.append(
+        e.impl_interface(
+            e.v("evc"),
+            e.mb.eval_aspect_bind(),
+            p("bind", bind_empty(e, "jsonebinding")),
+        )
+    )
 
     def result(tuple_cv):
         """Ends a constructor call: the tuple `tuple_cv` viewed as the event type, after the callee's own code."""
         return e.seq(
             e.let("tv", tuple_cv),
-            e.let("ev", retag_values(e, e.v("tv"), mk(e, "evt", *[p(f, in_(e, f)) for f in EVENT_BASE]))),
+            e.let(
+                "ev",
+                retag_values(
+                    e, e.v("tv"), mk(e, "evt", *[p(f, in_(e, f)) for f in EVENT_BASE])
+                ),
+            ),
             ret_m(
                 e,
                 ok_cve(
                     e,
-                    cv_of(e, codes(e, cve_code(e, a(e, "function")), cve_code(e, e.v("ev"))), cve_value(e, e.v("ev"))),
+                    cv_of(
+                        e,
+                        codes(e, cve_code(e, a(e, "function")), cve_code(e, e.v("ev"))),
+                        cve_value(e, e.v("ev")),
+                    ),
                 ),
             ),
         )
@@ -323,31 +294,99 @@ def _event_objs(e, x, tg):
                             e.let("s", graft(e, a(e, "argument"))),
                             e.mb.return_to(
                                 "ev",
-                                as_pt(e.tup(tag(kind), e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len"), e.n(0))),
+                                as_pt(
+                                    e.tup(
+                                        tag(kind),
+                                        e.fld(e.v("s"), "data"),
+                                        e.fld(e.v("s"), "len"),
+                                        e.n(0),
+                                    )
+                                ),
                             ),
                         ),
                     ),
                 )
             )
-        if kind in INT_EVENTS:
+        if kind == "bool":
             return e.seq(
-                e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument")))),
+                e.let(
+                    "c",
+                    unwrap_cve_m(
+                        e,
+                        cast_value(e, xx(e), loc(e), in_(e, "bool"), a(e, "argument")),
+                    ),
+                ),
                 result(
                     staged_in(
-                        e, as_pt(e.tup(tag(kind), tg.null(e, e.lower(in_(e, "pu8"))), e.n(0), graft(e, e.v("c"))))
+                        e,
+                        as_pt(
+                            e.tup(
+                                tag(kind),
+                                tg.null_ptr(e, e.lower(in_(e, "pu8"))),
+                                e.n(0),
+                                e.if_else(
+                                    graft(e, e.v("c")),
+                                    e.mb.as_(e.n(1), e.lower(in_(e, "i32"))),
+                                    e.mb.as_(e.n(0), e.lower(in_(e, "i32"))),
+                                ),
+                            )
+                        ),
+                    )
+                ),
+            )
+        if kind in INT_EVENTS:
+            return e.seq(
+                e.let(
+                    "c",
+                    unwrap_cve_m(
+                        e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))
+                    ),
+                ),
+                result(
+                    staged_in(
+                        e,
+                        as_pt(
+                            e.tup(
+                                tag(kind),
+                                tg.null_ptr(e, e.lower(in_(e, "pu8"))),
+                                e.n(0),
+                                graft(e, e.v("c")),
+                            )
+                        ),
                     )
                 ),
             )
         return e.seq(
-            e.let("z", staged_in(e, as_pt(e.tup(tag(kind), tg.null(e, e.lower(in_(e, "pu8"))), e.n(0), e.n(0))))),
-            result(cv_of(e, codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("z"))), cve_value(e, e.v("z")))),
+            e.let(
+                "z",
+                staged_in(
+                    e,
+                    as_pt(
+                        e.tup(
+                            tag(kind),
+                            tg.null_ptr(e, e.lower(in_(e, "pu8"))),
+                            e.n(0),
+                            e.n(0),
+                        )
+                    ),
+                ),
+            ),
+            result(
+                cv_of(
+                    e,
+                    codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("z"))),
+                    cve_value(e, e.v("z")),
+                )
+            ),
         )
 
     parts = []
     tg.null_let(e, parts, 1)
     for kind in EVENTS:
         parts.append(e.if_only(e.eq(in_(e, "kind"), e.s(kind)), ctor(kind)))
-    parts.append(e.ret(err_cve(e, loc(e), e.cat(e.s("json: unknown event "), in_(e, "kind")))))
+    parts.append(
+        e.ret(err_cve(e, loc(e), e.cat(e.s("json: unknown event "), in_(e, "kind"))))
+    )
     x.append(
         e.impl_interface(
             e.v("evc"),
@@ -358,7 +397,11 @@ def _event_objs(e, x, tg):
     )
 
     # The event type: the tuple's aspects, except that it has no components and matches as a union.
-    x.append(e.impl_interface(e.v("evt"), t(e, "evt_m"), *[p(f, in_(e, f)) for f in EVENT_BASE]))
+    x.append(
+        e.impl_interface(
+            e.v("evt"), t(e, "evt_m"), *[p(f, in_(e, f)) for f in EVENT_BASE]
+        )
+    )
     self_type(
         e,
         x,
@@ -366,9 +409,18 @@ def _event_objs(e, x, tg):
         e.s("json.event"),
         e.mb.if_of(
             [
-                (e.eq(a(e, "key"), asp_id(e, "union")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), lv(e, "evt_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                (e.eq(a(e, "key"), asp_id(e, "field")), e.opt_none(e.mb.types_aspect())),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "union")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), lv(e, "evt_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), asp_id(e, "field")),
+                    e.opt_none(e.mb.types_aspect()),
+                ),
             ],
             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
         ),
@@ -384,10 +436,18 @@ def _event_objs(e, x, tg):
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
             e.if_only(
                 e.not_(is_equal(e, xx(e), in_(e, "pt"), cve_type(e, a(e, "cv")))),
-                ret_m(e, err_cve(e, loc(e), "json: only the event tuple can become an event")),
+                ret_m(
+                    e,
+                    err_cve(
+                        e, loc(e), "json: only the event tuple can become an event"
+                    ),
+                ),
             ),
             e.ret(ok_cve(e, retag_values(e, a(e, "cv"), outer(e)))),
         ),
@@ -399,6 +459,8 @@ def _event_objs(e, x, tg):
     def payload_type(kind):
         if kind in SLICE_EVENTS:
             return in_(e, "slice_t")
+        if kind == "bool":
+            return in_(e, "bool")
         if kind in INT_EVENTS:
             return in_(e, "i32")
         return in_(e, "unit")
@@ -409,12 +471,30 @@ def _event_objs(e, x, tg):
     def extract(kind):
         if kind in SLICE_EVENTS:
             payload = e.mb.as_(
-                e.tup(e.mb.field(graft(e, e.v("tv")), e.n(1)), e.mb.field(graft(e, e.v("tv")), e.n(2))),
+                e.tup(
+                    e.mb.field(graft(e, e.v("tv")), e.n(1)),
+                    e.mb.field(graft(e, e.v("tv")), e.n(2)),
+                ),
                 e.lower(in_(e, "slice_of")),
             )
             return ret_m(e, e.eresult_ok(cve_t(e), staged_in(e, payload)))
+        if kind == "bool":
+            return ret_m(
+                e,
+                e.eresult_ok(
+                    cve_t(e),
+                    staged_in(
+                        e, e.not_(e.eq(e.mb.field(graft(e, e.v("tv")), e.n(3)), e.n(0)))
+                    ),
+                ),
+            )
         if kind in INT_EVENTS:
-            return ret_m(e, e.eresult_ok(cve_t(e), staged_in(e, e.mb.field(graft(e, e.v("tv")), e.n(3)))))
+            return ret_m(
+                e,
+                e.eresult_ok(
+                    cve_t(e), staged_in(e, e.mb.field(graft(e, e.v("tv")), e.n(3)))
+                ),
+            )
         return ret_m(
             e,
             e.eresult_ok(
@@ -422,10 +502,7 @@ def _event_objs(e, x, tg):
                 cv_of(
                     e,
                     code_none(e, loc(e)),
-                    e.call(
-                        e.eval_builtin("value_object_const"),
-                        e.rec(p("type", in_(e, "unit")), p("data", e.tup())),
-                    ),
+                    e.call(e.eval_builtin("value_empty"), in_(e, "unit")),
                 ),
             ),
         )
@@ -450,7 +527,13 @@ def _event_objs(e, x, tg):
                     e.ret(
                         e.eresult_ok(
                             cve_t(e),
-                            staged_in(e, e.eq(e.mb.field(graft(e, e.v("tv")), e.n(0)), e.lower(e.v("vi")))),
+                            staged_in(
+                                e,
+                                e.eq(
+                                    e.mb.field(graft(e, e.v("tv")), e.n(0)),
+                                    e.lower(e.v("vi")),
+                                ),
+                            ),
                         )
                     ),
                 ),
@@ -461,7 +544,9 @@ def _event_objs(e, x, tg):
                     e,
                     e.let("tv", tuple_of(a(e, "base"))),
                     *[
-                        e.if_only(e.eq(a(e, "variant_index"), e.int_of(i)), extract(kind))
+                        e.if_only(
+                            e.eq(a(e, "variant_index"), e.int_of(i)), extract(kind)
+                        )
                         for i, kind in enumerate(EVENTS)
                     ],
                     e.ret(err_cve(e, loc(e), "json: no such event variant")),
@@ -476,21 +561,25 @@ def _dep(e, out, name, fn, fn_t, params, fbody):
     out.append(
         e.let(
             fn,
-            e.call(
-                e.lower(e.fld(e.v("lib"), "func_dep")),
-                e.rec(
-                    p("name", e.cat(e.v(name), e.s("_" + fn))),
-                    p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                    p("ty", fn_t),
-                    p("body", e.stage(fbody)),
-                ),
+            func_dep(
+                e,
+                e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                e.cat(e.v(name), e.s("_" + fn)),
+                params,
+                fn_t,
+                e.stage(fbody),
             ),
         )
     )
 
 
 def _fn_t(e, params, ret, depth):
-    """A function type over host-level types, `depth` below the module."""
+    """A function type over types `depth` below the module: at the module level (0) the const function `lib.fn` over
+    constants, below it the host function."""
+    if depth == 0:
+        return e.call(
+            e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret))
+        )
     return fn_type_of(e, up(e, e.v("lib"), depth), params, ret)
 
 
@@ -514,7 +603,17 @@ def _buffer_types(e, x):
     """`jbuf`, a byte vec's pointer with json.atz's buffer methods (bytes as ints), and `jview`, a (pointer, length)
     tuple with its view methods."""
     fields = [p(f, ty(e)) for f in BUF_FIELDS]
-    meth = handle_type(e, x, "jbuf", "jbuf_m", "json byte buffer", fields, {}, BUF_METHODS, kinds=BUF_KINDS)
+    handle_type(
+        e,
+        x,
+        "jbuf",
+        "jbuf_m",
+        "json byte buffer",
+        fields,
+        {},
+        BUF_METHODS,
+        kinds=BUF_KINDS,
+    )
 
     def vec():
         return e.mb.as_(self_v(e), e.lower(e.v("bytes_raw")))
@@ -528,7 +627,9 @@ def _buffer_types(e, x):
             return e.if_else(
                 is_const(e, xx(e), cve_type(e, a(e, "argument"))),
                 staged_in(e, e.call(e.fld(vec(), "push"), e.mb.as_(arg, u8))),
-                staged_in(e, e.call(e.fld(vec(), "push"), e.call(e.fld(arg, "wrap"), u8))),
+                staged_in(
+                    e, e.call(e.fld(vec(), "push"), e.call(e.fld(arg, "wrap"), u8))
+                ),
             )
         if kind == "clear":
             return e.call(e.fld(vec(), "clear"), e.tup())
@@ -538,15 +639,20 @@ def _buffer_types(e, x):
         if kind == "len":
             return e.fld(vec(), "len")
         if kind == "at":
-            return e.mb.as_(e.call(e.fld(vec(), "at"), graft(e, a(e, "argument"))), e.lower(e.v("i32")))
+            return e.mb.as_(
+                e.call(e.fld(vec(), "at"), graft(e, a(e, "argument"))),
+                e.lower(e.v("i32")),
+            )
         if kind == "slice":
             return e.call(e.fld(vec(), "slice"), e.tup())
         raise AssertionError(kind)
 
-    handle_methods(e, x, meth, "jbuf_m", fields, BUF_METHODS, buf_body, host=("push",))
+    handle_methods(
+        e, x, "jbuf", "jbuf_m", fields, BUF_METHODS, buf_body, host=("push",)
+    )
 
     fields = [p(f, ty(e)) for f in VIEW_FIELDS]
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "jview",
@@ -567,7 +673,10 @@ def _buffer_types(e, x):
             return e.mb.field(tv(), e.n(1))
         if kind == "at":
             return e.mb.as_(
-                e.mb.field(e.mb.as_(e.mb.field(tv(), e.n(0)), e.lower(e.v("pu8"))), graft(e, a(e, "argument"))),
+                e.mb.field(
+                    e.mb.as_(e.mb.field(tv(), e.n(0)), e.lower(e.v("pu8"))),
+                    graft(e, a(e, "argument")),
+                ),
                 e.lower(e.v("i32")),
             )
         raise AssertionError(kind)
@@ -575,12 +684,12 @@ def _buffer_types(e, x):
     handle_methods(
         e,
         x,
-        meth,
+        "jview",
         "jview_m",
         fields,
         VIEW_METHODS,
         view_body,
-        prelude=[e.let("tv", retag_values(e, e.v("recv"), e.v("pt2")))],
+        prelude=lambda: [e.let("tv", retag_values(e, e.v("recv"), e.v("pt2")))],
     )
 
 
@@ -598,11 +707,21 @@ def _parser_new_body(e, tg):
         # their under values.
         e.let("__data", e.call(up(e, e.v("bytes_new"), d), e.tup())),
         e.let("__stack", e.call(up(e, e.v("bytes_new"), d), e.tup())),
-        e.mb.set(_pcell(e, e.v("h"), PTR_SLOT["data"], d), e.call(e.fld(e.v("__data"), "forget"), e.tup())),
-        e.mb.set(_pcell(e, e.v("h"), PTR_SLOT["stack"], d), e.call(e.fld(e.v("__stack"), "forget"), e.tup())),
+        e.mb.set(
+            _pcell(e, e.v("h"), PTR_SLOT["data"], d),
+            e.call(e.fld(e.v("__data"), "forget"), e.tup()),
+        ),
+        e.mb.set(
+            _pcell(e, e.v("h"), PTR_SLOT["stack"], d),
+            e.call(e.fld(e.v("__stack"), "forget"), e.tup()),
+        ),
     ]
     for name, index in REGISTER_CELL.items():
-        stmts.append(e.mb.set(_cell(e, e.v("h"), index, d), e.n(json.UNREAD if name == "c" else 0)))
+        stmts.append(
+            e.mb.set(
+                _cell(e, e.v("h"), index, d), e.n(json.UNREAD if name == "c" else 0)
+            )
+        )
     stmts.append(e.ret(e.v("h")))
     return e.seq(*stmts)
 
@@ -611,10 +730,16 @@ def _parser_free_body(e, tg):
     d = BODY_MOD
 
     def owned_vec(slot):
-        return e.mb.as_(e.mb.as_(_pcell(e, e.v("p"), slot, d), up(e, e.v("bytes_raw"), d)), up(e, e.v("bytes_own"), d))
+        return e.mb.as_(
+            e.mb.as_(_pcell(e, e.v("p"), slot, d), up(e, e.v("bytes_raw"), d)),
+            up(e, e.v("bytes_own"), d),
+        )
 
     return e.seq(
-        e.seq(e.let("data", owned_vec(PTR_SLOT["data"])), e.let("stack", owned_vec(PTR_SLOT["stack"]))),
+        e.seq(
+            e.let("data", owned_vec(PTR_SLOT["data"])),
+            e.let("stack", owned_vec(PTR_SLOT["stack"])),
+        ),
         tg.free(e, e.v("p"), d),
     )
 
@@ -623,26 +748,27 @@ def _parser_next_body(e, tg):
     d = BODY_MOD
     ops = [
         p("int", up(e, e.v("i32"), d)),
-        p("read", fn_of(e, up(e, e.v("read"), BODY_HOST))),
-        p("event", e.rec(*[p(kind, fn_of(e, up(e, e.v("ev_" + kind), BODY_HOST))) for kind in EVENTS])),
+        p("read", up(e, e.v("read"), BODY_HOST)),
+        p(
+            "event",
+            e.rec(*[p(kind, up(e, e.v("ev_" + kind), BODY_HOST)) for kind in EVENTS]),
+        ),
         p("p", e.mb.as_(e.v("p"), up(e, e.v("places"), BODY_HOST))),
     ]
     return e.seq(e.ret(e.call(up(e, e.fld(e.v("json"), "next"), d), e.rec(*ops))))
 
 
-def _parser_setup(e):
-    """Staged in the caller's context: the parser types over the lowered dependencies, and the events."""
-    out = []
-    for name in ["new", "free", "next", "event_t"] + ["ev_" + kind for kind in EVENTS]:
-        out.append(e.let(name, e.lower(e.v(name))))
-    for name in ["pv", "pi32", "ppv", "ptr_cast"]:
-        out.append(e.let(name, up(e, e.v(name), SETUP_MOD)))
-    out.append(e.let("buf", e.lower(e.v("buf"))))
+def _parser_setup(e, out):
+    """In the const function's host body: the parser types over the dependencies, and the events; the result
+    constant."""
     out.append(
         e.let(
             "raw",
             e.mb.as_(
-                e.call(up(e, e.fld(e.v("jpt"), "new"), SETUP_MOD), e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS])),
+                e.call(
+                    e.lower(e.fld(e.v("jpt"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS]),
+                ),
                 e.mb.eval_type(),
             ),
         )
@@ -651,28 +777,28 @@ def _parser_setup(e):
         e.let(
             "owned_r",
             e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "owning"),
-                e.rec(p("under", e.v("raw")), p("destroy", fn_of(e, e.v("free"))), p("new", e.v("new"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.rec(
+                    p("under", e.v("raw")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
+                    p("new", e.v("new")),
+                ),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.fld(e.v("owned_r"), "ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("raw", e.v("raw")),
-                p("new", e.fld(e.v("owned_r"), "new")),
-                p(
-                    "event",
-                    e.rec(p("type", e.v("event_t")), *[p(kind, fn_of(e, e.v("ev_" + kind))) for kind in EVENTS]),
-                ),
-            )
+        tm.const_result(
+            e,
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("raw")),
+            ("new", e.fld(e.v("owned_r"), "new")),
+            (
+                "event",
+                [("type", e.v("event_t"))]
+                + [(kind, e.v("ev_" + kind)) for kind in EVENTS],
+            ),
         )
     )
-    return e.mb.seq(out)
 
 
 def _handle_places(e, slots, cells, vec_slots=()):
@@ -681,7 +807,9 @@ def _handle_places(e, slots, cells, vec_slots=()):
     for name, slot in slots.items():
         places[name] = lambda self_as, slot=slot: e.mb.field(self_as("ppv"), e.n(slot))
     for name, index in cells.items():
-        places[name] = lambda self_as, index=index: e.mb.field(self_as("pi32"), e.n(index))
+        places[name] = lambda self_as, index=index: e.mb.field(
+            self_as("pi32"), e.n(index)
+        )
     for name, slot in vec_slots:
         places[name] = lambda self_as, slot=slot: e.mb.as_(
             e.mb.field(self_as("ppv"), e.n(slot)), e.lower(in_(e, "buf"))
@@ -690,11 +818,15 @@ def _handle_places(e, slots, cells, vec_slots=()):
 
 
 def _parser_const_fn(e, x, tg):
-    fields = [p(f, ty(e)) for f in PARSER_FIELDS]
+    # `next` (the reader dependency) is a lowering wrapper.
+    fields = [p(f, e.mb.eval_value() if f == "next" else ty(e)) for f in PARSER_FIELDS]
     places = _handle_places(
-        e, {"ctx": PTR_SLOT["ctx"]}, REGISTER_CELL, [("data", PTR_SLOT["data"]), ("stack", PTR_SLOT["stack"])]
+        e,
+        {"ctx": PTR_SLOT["ctx"]},
+        REGISTER_CELL,
+        [("data", PTR_SLOT["data"]), ("stack", PTR_SLOT["stack"])],
     )
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "jpt",
@@ -708,13 +840,16 @@ def _parser_const_fn(e, x, tg):
     )
 
     def method_body(kind):
-        return e.call(fn_of(e, e.lower(e.v("next"))), self_v(e))
+        return e.call(e.lower(e.v("next")), self_v(e))
 
-    handle_methods(e, x, meth, "jpt_m", fields, ["next"], method_body)
+    handle_methods(e, x, "jpt", "jpt_m", fields, ["next"], method_body)
 
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "json.parser: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "json.parser: argument has no value")),
+        ),
         e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("rk"), "is_some")),
@@ -727,19 +862,33 @@ def _parser_const_fn(e, x, tg):
                 asp_iface(e, "record"),
                 "take_fields",
                 e.fld(e.v("rk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("value", cve_value(e, e.v("argv"))),
+                ),
             ),
         ),
         e.let("readcv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("read")))),
-        e.if_only(e.not_(cve_has(e, e.v("readcv"))), ret_m(e, err_cve(e, loc(e), "json.parser: read has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("readcv"))),
+            ret_m(e, err_cve(e, loc(e), "json.parser: read has no value")),
+        ),
         e.let("namecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("name")))),
         e.if_only(
-            e.not_(has_b(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const())),
+            e.not_(
+                has_b(
+                    e,
+                    xx(e),
+                    cve_type(e, e.v("namecv")),
+                    e.mb.eval_aspect_string_const(),
+                )
+            ),
             ret_m(e, err_cve(e, loc(e), "json.parser: name must be a constant string")),
         ),
         # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
-        # or an import), which is a callable type.
-        *const_type_arg(e, "json.parser", e.v("readcv"), "read"),
+        # or an import): a lowering wrapper.
+        *const_arg(e, "json.parser", e.v("readcv"), "wrapper", "read"),
         e.let(
             "name",
             e.cat(
@@ -750,7 +899,12 @@ def _parser_const_fn(e, x, tg):
                         e,
                         e.mb.eval_aspect_string_const(),
                         "get",
-                        lookup_v(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const()),
+                        lookup_v(
+                            e,
+                            xx(e),
+                            cve_type(e, e.v("namecv")),
+                            e.mb.eval_aspect_string_const(),
+                        ),
                         cve_value(e, e.v("namecv")),
                     ),
                 ),
@@ -764,7 +918,10 @@ def _parser_const_fn(e, x, tg):
         e.let(
             "event_t",
             e.mb.as_(
-                e.call(e.lower(e.fld(e.v("evt"), "new")), e.rec(*[p(f, e.v(f)) for f in EVENT_BASE])),
+                e.call(
+                    e.lower(e.fld(e.v("evt"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in EVENT_BASE]),
+                ),
                 e.mb.eval_type(),
             ),
         )
@@ -773,12 +930,14 @@ def _parser_const_fn(e, x, tg):
         parts.append(
             e.let(
                 "ev_" + kind,
-                e.mb.as_(
+                lower_wrap(
+                    e,
                     e.call(
                         e.lower(e.fld(e.v("evc"), "new")),
-                        e.rec(p("kind", e.s(kind)), *[p(f, e.v(f)) for f in EVENT_BASE]),
+                        e.rec(
+                            p("kind", e.s(kind)), *[p(f, e.v(f)) for f in EVENT_BASE]
+                        ),
                     ),
-                    e.mb.eval_type(),
                 ),
             )
         )
@@ -791,7 +950,11 @@ def _parser_const_fn(e, x, tg):
         e.let(
             "buf",
             e.mb.as_(
-                e.call(e.lower(e.fld(e.v("jbuf"), "new")), e.rec(*[p(f, e.v(f)) for f in BUF_FIELDS])), e.mb.eval_type()
+                e.call(
+                    e.lower(e.fld(e.v("jbuf"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in BUF_FIELDS]),
+                ),
+                e.mb.eval_type(),
             ),
         )
     )
@@ -802,7 +965,11 @@ def _parser_const_fn(e, x, tg):
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jpt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in PARSER_FIELDS if f != "next"], p("next", e.v("pv"))),
+                    # `next` is not made yet (its body reads these places): a stand-in wrapper, never called.
+                    e.rec(
+                        *[p(f, e.v(f)) for f in PARSER_FIELDS if f != "next"],
+                        p("next", lower_wrap(e, e.v("pv"))),
+                    ),
                 ),
                 e.mb.eval_type(),
             ),
@@ -811,12 +978,23 @@ def _parser_const_fn(e, x, tg):
     _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _parser_new_body(e, tg))
     _dep(e, parts, "name", "free", e.v("free_t"), ["p"], _parser_free_body(e, tg))
     _dep(e, parts, "name", "next", e.v("next_t"), ["p"], _parser_next_body(e, tg))
-    parts.append(
-        e.ret(
-            e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_parser_setup(e)))))
-        )
+    _parser_setup(e, parts)
+    const_fn(
+        e,
+        x,
+        "parser_b",
+        "json.parser",
+        body(e, *parts),
+        result=owned_result(
+            ("raw", "type"),
+            ("new", "wrapper"),
+            (
+                "event",
+                ("rec", [("type", "type")] + [(kind, "wrapper") for kind in EVENTS]),
+            ),
+        ),
+        arg=("rec", [("name", "str"), ("read", "wrapper")]),
     )
-    const_fn(e, x, "parser_b", "json.parser", body(e, *parts))
 
 
 # ---- the writer ----
@@ -825,7 +1003,7 @@ def _parser_const_fn(e, x, tg):
 def _writer_piece_body(e, tg, piece):
     d = BODY_MOD
     ops = [
-        p("write", fn_of(e, up(e, e.v("write"), BODY_HOST))),
+        p("write", up(e, e.v("write"), BODY_HOST)),
         p("w", e.mb.as_(e.v("w"), up(e, e.v("places"), BODY_HOST))),
     ]
     params = WRITER_PIECES[piece]
@@ -841,7 +1019,10 @@ def _writer_piece_body(e, tg, piece):
     return e.seq(
         e.let(
             "sv",
-            e.mb.as_(e.mb.as_(e.tup(e.v("ptr"), e.v("len")), up(e, e.v("pt2"), d)), up(e, e.v("view"), BODY_HOST)),
+            e.mb.as_(
+                e.mb.as_(e.tup(e.v("ptr"), e.v("len")), up(e, e.v("pt2"), d)),
+                up(e, e.v("view"), BODY_HOST),
+            ),
         ),
         call,
     )
@@ -857,17 +1038,16 @@ def _writer_new_body(e, tg):
     )
 
 
-def _writer_setup(e):
-    out = []
-    for name in ["new", "free"] + list(WRITER_PIECES):
-        out.append(e.let(name, e.lower(e.v(name))))
-    for name in ["pv", "pi32", "ppv", "ptr_cast"]:
-        out.append(e.let(name, up(e, e.v(name), SETUP_MOD)))
+def _writer_setup(e, out):
+    """In the const function's host body: the writer types over the dependencies; the result constant."""
     out.append(
         e.let(
             "raw",
             e.mb.as_(
-                e.call(up(e, e.fld(e.v("jwt"), "new"), SETUP_MOD), e.rec(*[p(f, e.v(f)) for f in WRITER_FIELDS])),
+                e.call(
+                    e.lower(e.fld(e.v("jwt"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in WRITER_FIELDS]),
+                ),
                 e.mb.eval_type(),
             ),
         )
@@ -876,30 +1056,32 @@ def _writer_setup(e):
         e.let(
             "owned_r",
             e.call(
-                e.fld(up(e, e.v("destructor"), SETUP_MOD), "owning"),
-                e.rec(p("under", e.v("raw")), p("destroy", fn_of(e, e.v("free"))), p("new", e.v("new"))),
+                e.lower(e.fld(e.v("destructor"), "h_owning")),
+                e.rec(
+                    p("under", e.v("raw")),
+                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
+                    p("new", e.v("new")),
+                ),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("owned_r"), "type")),
-                p("own", e.fld(e.v("owned_r"), "own")),
-                p("ref", e.fld(e.v("owned_r"), "ref")),
-                p("mut", e.fld(e.v("owned_r"), "mut")),
-                p("raw", e.v("raw")),
-                p("new", e.fld(e.v("owned_r"), "new")),
-            )
+        tm.const_result(
+            e,
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
+            ("raw", e.v("raw")),
+            ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
-    return e.mb.seq(out)
 
 
 def _writer_const_fn(e, x, tg):
-    fields = [p(f, ty(e)) for f in WRITER_FIELDS]
+    # The writer pieces are dependencies: lowering wrappers.
+    fields = [
+        p(f, e.mb.eval_value() if f in WRITER_PIECES else ty(e)) for f in WRITER_FIELDS
+    ]
     places = _handle_places(e, {"ctx": 0}, {"pending": PENDING_CELL})
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "jwt",
@@ -915,34 +1097,42 @@ def _writer_const_fn(e, x, tg):
     def method_body(kind):
         if kind == "clear":
             return e.mb.set(
-                e.mb.field(conv(e, e.lower(e.v("ptr_cast")), self_v(e), e.lower(e.v("pi32"))), e.n(PENDING_CELL)),
+                e.mb.field(
+                    conv(e, e.lower(e.v("ptr_cast")), self_v(e), e.lower(e.v("pi32"))),
+                    e.n(PENDING_CELL),
+                ),
                 e.n(0),
             )
         params = WRITER_PIECES[kind]
-        dep = fn_of(e, e.lower(e.v(kind)))
+        dep = e.lower(e.v(kind))
         if not params:
             return e.call(dep, self_v(e))
         if params == ["v"]:
             return e.call(dep, e.tup(self_v(e), graft(e, a(e, "argument"))))
         return e.seq(
             e.let("s", graft(e, a(e, "argument"))),
-            e.call(dep, e.tup(self_v(e), e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len"))),
+            e.call(
+                dep, e.tup(self_v(e), e.fld(e.v("s"), "data"), e.fld(e.v("s"), "len"))
+            ),
         )
 
     handle_methods(
         e,
         x,
-        meth,
+        "jwt",
         "jwt_m",
         fields,
         WRITER_METHODS,
         method_body,
-        prelude=[e.let("ptr_cast", e.lower(e.v("ptr_cast")))],
+        prelude=lambda: [e.let("ptr_cast", e.lower(e.v("ptr_cast")))],
     )
 
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "json.writer: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "json.writer: argument has no value")),
+        ),
         e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("rk"), "is_some")),
@@ -955,17 +1145,31 @@ def _writer_const_fn(e, x, tg):
                 asp_iface(e, "record"),
                 "take_fields",
                 e.fld(e.v("rk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("argv")))),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("value", cve_value(e, e.v("argv"))),
+                ),
             ),
         ),
         e.let("writecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("write")))),
-        e.if_only(e.not_(cve_has(e, e.v("writecv"))), ret_m(e, err_cve(e, loc(e), "json.writer: write has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("writecv"))),
+            ret_m(e, err_cve(e, loc(e), "json.writer: write has no value")),
+        ),
         e.let("namecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("name")))),
         e.if_only(
-            e.not_(has_b(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const())),
+            e.not_(
+                has_b(
+                    e,
+                    xx(e),
+                    cve_type(e, e.v("namecv")),
+                    e.mb.eval_aspect_string_const(),
+                )
+            ),
             ret_m(e, err_cve(e, loc(e), "json.writer: name must be a constant string")),
         ),
-        *const_type_arg(e, "json.writer", e.v("writecv"), "write"),
+        *const_arg(e, "json.writer", e.v("writecv"), "wrapper", "write"),
         e.let(
             "name",
             e.cat(
@@ -976,14 +1180,19 @@ def _writer_const_fn(e, x, tg):
                         e,
                         e.mb.eval_aspect_string_const(),
                         "get",
-                        lookup_v(e, xx(e), cve_type(e, e.v("namecv")), e.mb.eval_aspect_string_const()),
+                        lookup_v(
+                            e,
+                            xx(e),
+                            cve_type(e, e.v("namecv")),
+                            e.mb.eval_aspect_string_const(),
+                        ),
                         cve_value(e, e.v("namecv")),
                     ),
                 ),
             ),
         ),
     ]
-    for name in ["pv", "pu8", "i32", "void", "ptr_cast"]:
+    for name in ["pv", "pu8", "i32", "bool", "void", "ptr_cast"]:
         parts.append(e.let(name, e.lower(e.v(name))))
     parts.append(e.let("new_t", _fn_t(e, [e.v("pv")], e.v("pv"), 1)))
     parts.append(e.let("w_t", _fn_t(e, [e.v("pv")], e.v("void"), 1)))
@@ -993,7 +1202,10 @@ def _writer_const_fn(e, x, tg):
         e.let(
             "view",
             e.mb.as_(
-                e.call(e.lower(e.fld(e.v("jview"), "new")), e.rec(*[p(f, e.v(f)) for f in VIEW_FIELDS])),
+                e.call(
+                    e.lower(e.fld(e.v("jview"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in VIEW_FIELDS]),
+                ),
                 e.mb.eval_type(),
             ),
         )
@@ -1005,25 +1217,46 @@ def _writer_const_fn(e, x, tg):
             e.mb.as_(
                 e.call(
                     e.lower(e.fld(e.v("jwt"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in ["pv", "pi32", "ppv"]], *[p(k, e.v("pv")) for k in WRITER_PIECES]),
+                    # The pieces are not made yet (their bodies read these places): stand-in wrappers, never called.
+                    e.rec(
+                        *[p(f, e.v(f)) for f in ["pv", "pi32", "ppv"]],
+                        *[p(k, lower_wrap(e, e.v("pv"))) for k in WRITER_PIECES],
+                    ),
                 ),
                 e.mb.eval_type(),
             ),
         )
     )
     parts.append(e.let("wi_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 1)))
-    parts.append(e.let("ws_t", _fn_t(e, [e.v("pv"), e.v("pu8"), e.v("i32")], e.v("void"), 1)))
+    parts.append(e.let("wb_t", _fn_t(e, [e.v("pv"), e.v("bool")], e.v("void"), 1)))
+    parts.append(
+        e.let("ws_t", _fn_t(e, [e.v("pv"), e.v("pu8"), e.v("i32")], e.v("void"), 1))
+    )
     _dep(e, parts, "name", "new", e.v("new_t"), ["ctx"], _writer_new_body(e, tg))
     _dep(e, parts, "name", "free", e.v("w_t"), ["w"], tg.free(e, e.v("w"), BODY_MOD))
     for piece, params in WRITER_PIECES.items():
-        fn_t = {0: "w_t", 1: "wi_t", 2: "ws_t"}[len(params)]
-        _dep(e, parts, "name", piece, e.v(fn_t), ["w"] + params, _writer_piece_body(e, tg, piece))
-    parts.append(
-        e.ret(
-            e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_writer_setup(e)))))
+        fn_t = (
+            "wb_t" if piece == "bool" else {0: "w_t", 1: "wi_t", 2: "ws_t"}[len(params)]
         )
+        _dep(
+            e,
+            parts,
+            "name",
+            piece,
+            e.v(fn_t),
+            ["w"] + params,
+            _writer_piece_body(e, tg, piece),
+        )
+    _writer_setup(e, parts)
+    const_fn(
+        e,
+        x,
+        "writer_b",
+        "json.writer",
+        body(e, *parts),
+        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        arg=("rec", [("name", "str"), ("write", "wrapper")]),
     )
-    const_fn(e, x, "writer_b", "json.writer", body(e, *parts))
 
 
 # ---- a reader over memory and a sink into a vec ----
@@ -1038,20 +1271,7 @@ def _readers(e, x, tg):
     d = 1
 
     def dep(name, fn_t, params, fbody):
-        x.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("lib"), "func_dep"),
-                    e.rec(
-                        p("name", e.s(name)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                        p("ty", e.v(fn_t)),
-                        p("body", e.stage(fbody)),
-                    ),
-                ),
-            )
-        )
+        lib_func_dep(e, x, "lib", name, params, e.v(fn_t), fbody)
 
     x.append(e.let("sr_new_t", _fn_t(e, [e.v("pu8"), e.v("i32")], e.v("pv"), 0)))
     x.append(e.let("sr_free_t", _fn_t(e, [e.v("pv")], e.v("void"), 0)))
@@ -1062,7 +1282,10 @@ def _readers(e, x, tg):
         e.seq(
             e.let("b", e.mb.as_(e.n(-1), up(e, e.v("i32"), d))),
             e.if_only(
-                e.mb.operator_lt(_cell(e, e.v("r"), SR_POS_CELL, d), _cell(e, e.v("r"), SR_LEN_CELL, d)),
+                e.mb.operator_lt(
+                    _cell(e, e.v("r"), SR_POS_CELL, d),
+                    _cell(e, e.v("r"), SR_LEN_CELL, d),
+                ),
                 e.seq(
                     e.mb.set(
                         e.v("b"),
@@ -1094,7 +1317,10 @@ def _readers(e, x, tg):
         ["ptr", "len"],
         e.seq(
             e.let("r", tg.malloc(e, e.n(SR_HEADER), d)),
-            e.mb.set(_pcell(e, e.v("r"), 0, d), conv(e, up(e, e.v("ptr_cast"), d), e.v("ptr"), up(e, e.v("pv"), d))),
+            e.mb.set(
+                _pcell(e, e.v("r"), 0, d),
+                conv(e, up(e, e.v("ptr_cast"), d), e.v("ptr"), up(e, e.v("pv"), d)),
+            ),
             e.mb.set(_cell(e, e.v("r"), SR_LEN_CELL, d), e.v("len")),
             e.mb.set(_cell(e, e.v("r"), SR_POS_CELL, d), e.n(0)),
             e.ret(e.v("r")),
@@ -1134,6 +1360,7 @@ def module(e, kind):
     x.append(e.option_type_let())
     for prim in ["i32", "u8", "void", "unit"]:
         x.append(e.let(prim, e.fld(e.v("lib"), prim)))
+    x.append(e.let("bool", e.fld(e.v("lib"), "i1")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
@@ -1146,14 +1373,15 @@ def module(e, kind):
             "pt",
             e.call(
                 e.fld(e.v("lib"), "tuple"),
-                e.list_new(e.mb.eval_type(), e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")),
+                e.tup(e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")),
             ),
         )
     )
-    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.list_new(e.mb.eval_type(), e.v("pu8"), e.v("i32")))))
+    x.append(
+        e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("i32"))))
+    )
     x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
     x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
-    tg.module_lets(e, x)
     x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
     for f in ["type", "own", "raw", "new"]:
         x.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
@@ -1166,18 +1394,17 @@ def module(e, kind):
     _writer_const_fn(e, x, tg)
     _readers(e, x, tg)
     x.append(e.finish(e.v("d")))
-    exports = ["parser", "writer", "read_t", "write_t", "slice_reader", "vec_writer"]
     x.append(
         e.ret(
             e.rec(
                 p("parser", e.fld(e.v("parser_b"), "func")),
                 p("writer", e.fld(e.v("writer_b"), "func")),
-                *[p(n, e.v(n)) for n in ["read_t", "write_t", "slice_reader", "vec_writer"]],
+                *[
+                    p(n, e.v(n))
+                    for n in ["read_t", "write_t", "slice_reader", "vec_writer"]
+                ],
             )
         )
     )
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(*[p(n, e.fld(e.v("k"), n)) for n in exports])))
-    return top
+    return x

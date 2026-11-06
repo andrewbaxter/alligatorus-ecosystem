@@ -1,25 +1,24 @@
-"""defer.atz: a call run when a scope ends, Go's `defer`. `defer.of((f, arg))` takes a callable `f` and its argument
-`arg` as values (evaluated where the call is written: their borrows and types are checked there, and what they load is
-read then) and yields a constant value (no runtime representation, nothing moves) whose drop emits the call `f(arg)`
-(its result, when it has one, dropped with it). So `let _d = defer.of((c.free, p))` runs `free(p)` when the binding
-`_d` drops: at its block's end and on every exit through it (a return, a labeled return), in reverse binding order
-like every drop, after the bindings made later and before those made earlier (so what the argument loads, bound
-before it, is still live). A defer value that is not bound is a temporary: it drops at once and its call runs
+"""defer.atz: code run when a scope ends, Go's `defer`. `defer.of(stage(body))` takes a staged body and yields a
+constant value (no runtime representation, nothing moves) whose drop emits the body (compiled at the drop site, in its
+scope; its result, when it has one, dropped with it). So `let _d = defer.of(stage(free(p)))` runs `free(p)` when the
+binding `_d` drops: at its block's end and on every exit through it (a return, a labeled return), in reverse binding
+order like every drop, after the bindings made later and before those made earlier (so what the body loads, bound
+before it, is still live). A defer value that is not bound is a temporary: it drops at once and its body runs
 there."""
 
 from ..core import values
 from ..eco_mb import p
+from .borrows import rec_xl
 from ..target_mb import (
     a,
     asp_id,
-    asp_iface,
-    bim,
     body,
     bool_t,
     cast_to_panic,
     code_none,
     code_seq,
     code_t,
+    const_eval_in,
     const_fn,
     cv_of,
     cve_code,
@@ -30,14 +29,13 @@ from ..target_mb import (
     def_obj,
     err_cve,
     in_,
+    type_can_cast_from,
     loc,
-    lookup,
     mk,
     ok_cve,
     outer,
     ret_m,
     self_type,
-    tuple_elements,
     ty_desc,
     unwrap_m,
     xx,
@@ -46,16 +44,12 @@ from ..target_mb import (
 FILE = "defer.atz"
 
 
-def _rec_xl(e, *fields):
-    return e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields)
-
-
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    def_obj(e, x, "dfr", "deferred call", e.rec(p("fn", cve_t(e)), p("arg", cve_t(e))))
+    def_obj(e, x, "dfr", "deferred body", e.rec(p("body", e.mb.types_expr())))
     # The binding of a defer value: a constant (loading it yields the value again), dropped through the value's drop.
     def_obj(e, x, "dbinding", "deferred call binding", e.rec(p("cv", cve_t(e))))
     x.append(
@@ -63,7 +57,7 @@ def module(e):
             e.v("dbinding"),
             e.mb.eval_binding(),
             p("use", cv_of(e, code_none(e, loc(e)), cve_value(e, in_(e, "cv")))),
-            p("drop", e.call(e.mb.eval_drop_value(), _rec_xl(e, p("cv", in_(e, "cv"))))),
+            p("drop", e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", in_(e, "cv"))))),
             p("fork", outer(e)),
             p("merge", e.eresult_ok(e.mb.eval_binding(), outer(e))),
         )
@@ -73,7 +67,7 @@ def module(e):
         e,
         x,
         "dfr",
-        e.cat(e.s("deferred "), ty_desc(e, cve_type(e, in_(e, "fn")))),
+        e.s("deferred body"),
         e.aspect_dispatch(e.mb.eval_aspect_drop_dynamic_id(), asp_id(e, "bind")),
         no,
         cast_to_panic(e),
@@ -81,9 +75,6 @@ def module(e):
         cast_to_panic(e),
         no,
     )
-
-    def fn_aspect(fcv):
-        return lookup(e, xx(e), cve_type(e, fcv), asp_iface(e, "function"))
 
     x.append(
         e.impl_interface(
@@ -95,13 +86,16 @@ def module(e):
                     e.mb.types_bind_result(),
                     e.call(
                         e.mb.eval_bind_result(),
-                        e.rec(p("code", cve_code(e, a(e, "cv"))), p("binding", mk(e, "dbinding", p("cv", a(e, "cv"))))),
+                        e.rec(
+                            p("code", cve_code(e, a(e, "cv"))),
+                            p("binding", mk(e, "dbinding", p("cv", a(e, "cv")))),
+                        ),
                     ),
                 ),
             ),
         )
     )
-    # Dropping the value emits the call: the function's and the argument's code, the call, and the drop of its result.
+    # Dropping the value emits the body, compiled at the drop site, and the drop of its result.
     x.append(
         e.impl_interface(
             e.v("dfr"),
@@ -110,29 +104,35 @@ def module(e):
                 "drop",
                 body(
                     e,
-                    e.let("fk", fn_aspect(in_(e, "fn"))),
                     e.let(
                         "r",
                         unwrap_m(
                             e,
-                            bim(
-                                e,
-                                asp_iface(e, "function"),
-                                "call",
-                                e.fld(e.v("fk"), "value"),
-                                _rec_xl(e, p("function", in_(e, "fn")), p("argument", in_(e, "arg"))),
-                            ),
+                            const_eval_in(e, xx(e), loc(e), in_(e, "body")),
                             code_t(e),
                         ),
                     ),
-                    e.if_only(e.not_(cve_has(e, e.v("r"))), ret_m(e, e.eresult_ok(code_t(e), cve_code(e, e.v("r"))))),
+                    e.if_only(
+                        e.not_(cve_has(e, e.v("r"))),
+                        ret_m(e, e.eresult_ok(code_t(e), cve_code(e, e.v("r")))),
+                    ),
                     e.let(
                         "dc",
                         unwrap_m(
                             e,
                             e.call(
                                 e.mb.eval_drop_value(),
-                                _rec_xl(e, p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("r"))))),
+                                rec_xl(
+                                    e,
+                                    p(
+                                        "cv",
+                                        cv_of(
+                                            e,
+                                            code_none(e, loc(e)),
+                                            cve_value(e, e.v("r")),
+                                        ),
+                                    ),
+                                ),
                             ),
                             code_t(e),
                         ),
@@ -153,15 +153,33 @@ def module(e):
                 e.not_(cve_has(e, a(e, "argument"))),
                 ret_m(e, err_cve(e, loc(e), "defer.of: the argument has no value")),
             ),
-            *tuple_elements(e, "defer.of takes (function, argument)", a(e, "argument"), "__fa", 2),
-            e.let("fcv", e.call_m(e.v("__fa"), "get", e.int_of(0))),
-            e.let("acv", e.call_m(e.v("__fa"), "get", e.int_of(1))),
+            # A staged body is an expr constant (the const form of `types.expr`, which converts to it).
             e.if_only(
-                e.not_(e.fld(fn_aspect(e.v("fcv")), "is_some")),
+                e.not_(
+                    type_can_cast_from(
+                        e,
+                        xx(e),
+                        loc(e),
+                        e.mb.types_expr(),
+                        cve_type(e, a(e, "argument")),
+                    )
+                ),
                 ret_m(
                     e,
-                    err_cve(e, loc(e), e.cat(e.s("defer.of: not callable: "), ty_desc(e, cve_type(e, e.v("fcv"))))),
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s("defer.of takes a staged body, not a "),
+                            ty_desc(e, cve_type(e, a(e, "argument"))),
+                        ),
+                    ),
                 ),
+            ),
+            # The deferred value: its type over the staged body (a constant `types.expr`: its host cell).
+            e.let(
+                "cell",
+                e.call(e.eval_builtin("expr_cell"), cve_value(e, a(e, "argument"))),
             ),
             e.ret(
                 ok_cve(
@@ -170,11 +188,8 @@ def module(e):
                         e,
                         code_none(e, loc(e)),
                         e.call(
-                            e.eval_builtin("value_object_const"),
-                            e.rec(
-                                p("type", mk(e, "dfr", p("fn", e.v("fcv")), p("arg", e.v("acv")))),
-                                p("data", e.tup()),
-                            ),
+                            e.eval_builtin("value_empty"),
+                            mk(e, "dfr", p("body", e.v("cell"))),
                         ),
                     ),
                 )
@@ -184,7 +199,4 @@ def module(e):
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("of", e.fld(e.v("of_b"), "func")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("of", e.fld(e.v("k"), "of")))))
-    return top
+    return x

@@ -10,7 +10,7 @@ from collections import namedtuple
 
 from ..memory import destructor
 from . import spa_pod
-from ..llvm.extern import Extern, bind_types, global_t, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_top
 
 LIB = "pipewire-0.3"
 
@@ -22,15 +22,29 @@ _EXTERNS = [
     Extern("pw_main_loop_run", ["pv"], "i32", False),
     Extern("pw_main_loop_quit", ["pv"], "i32", False),
     Extern("pw_main_loop_destroy", ["pv"], "void", False),
-    Extern("pw_stream_new_simple", ["pv", "pu8", "pv", "p_pw_stream_events", "pv"], "pv", False),
-    Extern("pw_stream_connect", ["pv", "u32", "u32", "u32", "p_params_arr", "u32"], "i32", False),
+    Extern(
+        "pw_stream_new_simple",
+        ["pv", "pu8", "pv", "p_pw_stream_events", "pv"],
+        "pv",
+        False,
+    ),
+    Extern(
+        "pw_stream_connect",
+        ["pv", "u32", "u32", "u32", "p_params_arr", "u32"],
+        "i32",
+        False,
+    ),
     Extern("pw_stream_destroy", ["pv"], "void", False),
     Extern("pw_properties_new", ["pu8"], "pv", True),
     Extern("pw_properties_free", ["pv"], "void", False),
 ]
 
 # (member, destroy extern): owned pointer types made in the builder body, where the externs are constants
-_OWNED = [("main_loop", "pw_main_loop_destroy"), ("stream", "pw_stream_destroy"), ("properties", "pw_properties_free")]
+_OWNED = [
+    ("main_loop", "pw_main_loop_destroy"),
+    ("stream", "pw_stream_destroy"),
+    ("properties", "pw_properties_free"),
+]
 
 _Konst = namedtuple("_Konst", ["name", "value"])
 
@@ -51,7 +65,12 @@ _Struct = namedtuple("_Struct", ["name", "fields"])
 _STRUCTS = [
     _Struct(
         "spa_chunk",
-        [_Field("offset", "u32"), _Field("size", "u32"), _Field("stride", "i32"), _Field("flags", "i32")],
+        [
+            _Field("offset", "u32"),
+            _Field("size", "u32"),
+            _Field("stride", "i32"),
+            _Field("flags", "i32"),
+        ],
     ),
     _Struct("spa_pod", [_Field("size", "u32"), _Field("type", "u32")]),
     _Struct(
@@ -73,13 +92,16 @@ _STRUCTS = [
     ),
 ]
 
-_TailStruct = namedtuple("_TailStruct", ["name", "fields", "views", "after", "len", "align"])
+_TailStruct = namedtuple(
+    "_TailStruct", ["name", "fields", "views", "next", "after", "len", "align"]
+)
 
 _TAIL_STRUCTS = [
     _TailStruct(
         "spa_pod_control",
         [_Field("offset", "u32"), _Field("type", "u32"), _Field("value", "spa_pod")],
         [_Field("body", "u8"), _Field("words", "u32")],
+        "next",
         "value",
         ["value", "size"],
         8,
@@ -88,6 +110,7 @@ _TAIL_STRUCTS = [
         "spa_pod_sequence",
         [_Field("pod", "spa_pod"), _Field("unit", "u32"), _Field("pad", "u32")],
         [_Field("controls", "spa_pod_control")],
+        "next",
         "pod",
         ["pod", "size"],
         8,
@@ -115,11 +138,26 @@ def _field(e, llvm, name, ty):
 
 
 def _field_list(e, llvm, fields):
-    return e.list_new(llvm("field_t"), *fields)
+    return e.tup(*fields)
 
 
 def _struct_of(e, llvm, name, fields):
-    return e.call(llvm("struct"), e.rec(e.p("name", name), e.p("fields", _field_list(e, llvm, fields))))
+    return e.call(
+        llvm("struct"),
+        e.rec(e.p("name", name), e.p("fields", _field_list(e, llvm, fields))),
+    )
+
+
+def _h_field(e, llvm, name, ty):
+    """A field in host code (the host function: its type may be made at the host's runtime)."""
+    return e.call(llvm("h_field"), e.rec(e.p("name", e.s(name)), e.p("ty", ty)))
+
+
+def _h_struct_of(e, llvm, name, fields):
+    return e.call(
+        llvm("h_struct"),
+        e.rec(e.p("name", name), e.p("fields", e.list_new(llvm("field_t"), *fields))),
+    )
 
 
 # Pod values: ("id", SpaConst) | ("int", int) | ("id_array", [SpaConst])
@@ -132,11 +170,16 @@ _POD_AUDIO_F32_MONO_48K = _PodObject(
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
         _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
+        _PodProp(
+            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)
+        ),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 48000)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 1)),
-        _PodProp(spa_pod.SPA_FORMAT_AUDIO_POSITION, ("id_array", [spa_pod.SPA_AUDIO_CHANNEL_UNKNOWN])),
+        _PodProp(
+            spa_pod.SPA_FORMAT_AUDIO_POSITION,
+            ("id_array", [spa_pod.SPA_AUDIO_CHANNEL_UNKNOWN]),
+        ),
     ],
 )
 
@@ -145,7 +188,9 @@ _POD_AUDIO_F32_STEREO_44K1 = _PodObject(
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
         _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
+        _PodProp(
+            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)
+        ),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 44100)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 2)),
@@ -160,8 +205,12 @@ _POD_MIDI_CONTROL = _PodObject(
     spa_pod.SPA_TYPE_OBJECT_FORMAT,
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)),
-        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)),
+        _PodProp(
+            spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)
+        ),
+        _PodProp(
+            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)
+        ),
     ],
 )
 
@@ -180,7 +229,9 @@ def _pod_value(e, props, value):
         values = []
         for v in data:
             values.append(_spa_ref(e, v))
-        return e.call_m(e.v(props), "pod_id_array", e.list_new(e.mb.types_int(), *values))
+        return e.call_m(
+            e.v(props), "pod_id_array", e.list_new(e.mb.types_int(), *values)
+        )
     raise AssertionError(kind)
 
 
@@ -212,13 +263,19 @@ _Global = namedtuple("_Global", ["name", "global_name", "init"])
 
 _POD_GLOBALS = [
     _Global("pod_audio_f32_mono_48k", "pw.pod.audio_f32_mono_48k", "audio"),
-    _Global("pod_audio_f32_stereo_44k1", "pw.pod.audio_f32_stereo_44k1", "audio_stereo_44k1"),
+    _Global(
+        "pod_audio_f32_stereo_44k1", "pw.pod.audio_f32_stereo_44k1", "audio_stereo_44k1"
+    ),
     _Global("pod_midi_control", "pw.pod.midi_control", "midi"),
 ]
 
 _PARAMS_GLOBALS = [
     _Global("params_audio", "pw.params.audio", "pod_audio_f32_mono_48k"),
-    _Global("params_audio_stereo_44k1", "pw.params.audio_stereo_44k1", "pod_audio_f32_stereo_44k1"),
+    _Global(
+        "params_audio_stereo_44k1",
+        "pw.params.audio_stereo_44k1",
+        "pod_audio_f32_stereo_44k1",
+    ),
     _Global("params_midi", "pw.params.midi", "pod_midi_control"),
 ]
 
@@ -260,8 +317,9 @@ def module(e):
                                 llvm("tail"),
                                 e.rec(
                                     e.p("views", _field_list(e, llvm, views)),
+                                    e.p("next", e.s(s.next)),
                                     e.p("after", e.s(s.after)),
-                                    e.p("len", e.list_new(e.mb.types_string(), *len_)),
+                                    e.p("len", e.tup(*len_)),
                                     e.p("align", e.n(s.align)),
                                 ),
                             ),
@@ -272,33 +330,34 @@ def module(e):
         )
     # The stream parameters: a pointer to a one-pod array of pod pointers (the globals below, and connect's argument).
     exprs.append(
-        e.let("params_arr_t", e.call(llvm("array"), e.rec(e.p("elem", e.v("t_pv")), e.p("count", e.int_of(1)))))
+        e.let(
+            "params_arr_t",
+            e.call(
+                llvm("array"), e.rec(e.p("elem", e.v("t_pv")), e.p("count", e.n(1)))
+            ),
+        )
     )
     exprs.append(e.let("t_p_params_arr", e.call(llvm("ptr"), e.v("params_arr_t"))))
     members = []
     for ex in _EXTERNS:
         members.append(ex.name)
         exprs.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-        exprs.append(e.let(ex.name + "_t", ex.extern_t(e, llvm, e.v(ex.name + "_fn_t"), LIB)))
+        exprs.append(e.let(ex.name + "_t", e.mb.eval_value()))
     for name, _ in _OWNED:
         members.append(name)
         exprs.append(e.let(name + "_t", e.mb.eval_type()))
         members.append("own_" + name)
         exprs.append(e.let("own_" + name + "_t", e.mb.eval_type()))
-    exprs.append(e.let("konst_t", global_t(e, llvm, e.v("t_u32"))))
+    exprs.append(e.let("konst_t", e.mb.builtin("types", "uint")))
     for k in _KONSTS:
         members.append(k.name)
         exprs.append(e.let(k.name + "_t", e.v("konst_t")))
     _pod_build(e, exprs, "audio", _POD_AUDIO_F32_MONO_48K)
     _pod_build(e, exprs, "audio_stereo_44k1", _POD_AUDIO_F32_STEREO_44K1)
     _pod_build(e, exprs, "midi", _POD_MIDI_CONTROL)
-    exprs.append(e.let("const_bytes", e.call(llvm("const_list"), llvm("u8"))))
-    for g in _POD_GLOBALS:
+    for g in _POD_GLOBALS + _PARAMS_GLOBALS:
         members.append(g.name)
-        exprs.append(e.let(g.name + "_t", llvm("gref_t")))
-    for g in _PARAMS_GLOBALS:
-        members.append(g.name)
-        exprs.append(e.let(g.name + "_t", global_t(e, llvm, e.v("t_p_params_arr"))))
+        exprs.append(e.let(g.name + "_t", e.mb.eval_value()))
 
     exprs.append(e.let("d", e.define()))
     exprs.append(e.option_type_let())
@@ -309,7 +368,13 @@ def module(e):
     exprs.append(e.object_impl(e.v("pw_o"), e.rec(*inner_fields)))
     for m in members:
         exprs.append(
-            e.method_impl(e.v("pw_o"), m, e.tup(), e.option_type_some(e.v(m + "_t")), e.stage(e.fld(e.v("inner"), m)))
+            e.method_impl(
+                e.v("pw_o"),
+                m,
+                e.tup(),
+                e.option_type_some(e.v(m + "_t")),
+                e.stage(e.fld(e.v("inner"), m)),
+            )
         )
     struct_names = []
     for s in _STRUCTS:
@@ -319,7 +384,11 @@ def module(e):
     for name in struct_names:
         exprs.append(
             e.method_impl(
-                e.v("pw_o"), name, e.tup(), e.option_type_some(e.mb.eval_type()), e.stage(e.lower_v("t_" + name))
+                e.v("pw_o"),
+                name,
+                e.tup(),
+                e.option_type_some(e.mb.eval_type()),
+                e.stage(e.lower_v("t_" + name)),
             )
         )
 
@@ -328,18 +397,31 @@ def module(e):
 
     spa_data = []
     for f in _SPA_DATA_FIELDS:
-        spa_data.append(_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
-    spa_data.append(_field(e, llvm_lowered, "data", e.call(llvm_lowered("ptr"), e.fld(e.v("arg"), "payload"))))
-    spa_data.append(_field(e, llvm_lowered, "chunk", e.lower_v("t_p_spa_chunk")))
+        spa_data.append(_h_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
+    spa_data.append(
+        _h_field(
+            e,
+            llvm_lowered,
+            "data",
+            e.call(llvm_lowered("h_ptr"), e.fld(e.v("arg"), "payload")),
+        )
+    )
+    spa_data.append(_h_field(e, llvm_lowered, "chunk", e.lower_v("t_p_spa_chunk")))
     spa_buffer = [
-        _field(e, llvm_lowered, "n_metas", e.lower_v("t_u32")),
-        _field(e, llvm_lowered, "n_datas", e.lower_v("t_u32")),
-        _field(e, llvm_lowered, "metas", e.lower_v("t_pv")),
-        _field(e, llvm_lowered, "datas", e.call(llvm_lowered("ptr"), e.v("spa_data"))),
+        _h_field(e, llvm_lowered, "n_metas", e.lower_v("t_u32")),
+        _h_field(e, llvm_lowered, "n_datas", e.lower_v("t_u32")),
+        _h_field(e, llvm_lowered, "metas", e.lower_v("t_pv")),
+        _h_field(
+            e, llvm_lowered, "datas", e.call(llvm_lowered("h_ptr"), e.v("spa_data"))
+        ),
     ]
-    pw_buffer = [_field(e, llvm_lowered, "buffer", e.call(llvm_lowered("ptr"), e.v("spa_buffer")))]
+    pw_buffer = [
+        _h_field(
+            e, llvm_lowered, "buffer", e.call(llvm_lowered("h_ptr"), e.v("spa_buffer"))
+        )
+    ]
     for f in _PW_BUFFER_FIELDS:
-        pw_buffer.append(_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
+        pw_buffer.append(_h_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
     exprs.append(
         e.method_impl(
             e.v("pw_o"),
@@ -350,13 +432,30 @@ def module(e):
                 e.seq(
                     e.let(
                         "spa_data",
-                        _struct_of(e, llvm_lowered, e.cat(e.s("spa_data."), e.fld(e.v("arg"), "name")), spa_data),
+                        _h_struct_of(
+                            e,
+                            llvm_lowered,
+                            e.cat(e.s("spa_data."), e.fld(e.v("arg"), "name")),
+                            spa_data,
+                        ),
                     ),
                     e.let(
                         "spa_buffer",
-                        _struct_of(e, llvm_lowered, e.cat(e.s("spa_buffer."), e.fld(e.v("arg"), "name")), spa_buffer),
+                        _h_struct_of(
+                            e,
+                            llvm_lowered,
+                            e.cat(e.s("spa_buffer."), e.fld(e.v("arg"), "name")),
+                            spa_buffer,
+                        ),
                     ),
-                    e.ret(_struct_of(e, llvm_lowered, e.cat(e.s("pw_buffer."), e.fld(e.v("arg"), "name")), pw_buffer)),
+                    e.ret(
+                        _h_struct_of(
+                            e,
+                            llvm_lowered,
+                            e.cat(e.s("pw_buffer."), e.fld(e.v("arg"), "name")),
+                            pw_buffer,
+                        )
+                    ),
                 )
             ),
         )
@@ -369,10 +468,10 @@ def module(e):
             e.option_type_some(e.mb.eval_type()),
             e.stage(
                 e.call(
-                    llvm_lowered("fn"),
+                    llvm_lowered("h_fn"),
                     e.rec(
                         e.p("params", e.list_new(e.mb.eval_type(), e.lower_v("t_pv"))),
-                        e.p("ret", e.call(llvm_lowered("ptr"), e.v("arg"))),
+                        e.p("ret", e.call(llvm_lowered("h_ptr"), e.v("arg"))),
                     ),
                 )
             ),
@@ -386,11 +485,15 @@ def module(e):
             e.option_type_some(e.mb.eval_type()),
             e.stage(
                 e.call(
-                    llvm_lowered("fn"),
+                    llvm_lowered("h_fn"),
                     e.rec(
                         e.p(
                             "params",
-                            e.list_new(e.mb.eval_type(), e.lower_v("t_pv"), e.call(llvm_lowered("ptr"), e.v("arg"))),
+                            e.list_new(
+                                e.mb.eval_type(),
+                                e.lower_v("t_pv"),
+                                e.call(llvm_lowered("h_ptr"), e.v("arg")),
+                            ),
                         ),
                         e.p("ret", e.lower_v("t_i32")),
                     ),
@@ -403,7 +506,15 @@ def module(e):
     body = []
     for ex in _EXTERNS:
         body.append(
-            e.let(ex.name, ex.declare(e, e.lower(e.fld(e.v("llvm"), "extern_fn")), e.lower_v(ex.name + "_fn_t"), LIB))
+            e.let(
+                ex.name,
+                ex.declare(
+                    e,
+                    e.lower(e.fld(e.v("llvm"), "extern_fn")),
+                    e.lower_v(ex.name + "_fn_t"),
+                    LIB,
+                ),
+            )
         )
     for name, destroy in _OWNED:
         body.append(
@@ -411,7 +522,13 @@ def module(e):
                 name + "_r",
                 e.call(
                     e.lower(e.fld(e.v("destructor"), "type")),
-                    e.rec(e.p("under", e.lower_v("t_pv")), e.p("destroy", e.v(destroy))),
+                    e.rec(
+                        e.p("under", e.lower_v("t_pv")),
+                        e.p(
+                            "destroy",
+                            e.stage(e.call(e.lower(e.v(destroy)), e.v("self"))),
+                        ),
+                    ),
                 ),
             )
         )
@@ -419,24 +536,25 @@ def module(e):
         body.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
     for k in _KONSTS:
         body.append(
-            e.let(
-                k.name,
-                e.call(
-                    e.lower(e.fld(e.v("llvm"), "constant_fn")),
-                    e.rec(e.p("ty", e.lower_v("t_u32")), e.p("value", e.n(k.value))),
-                ),
-            )
+            e.let(k.name, e.mb.as_(e.n(k.value), e.mb.builtin("types", "uint")))
         )
     for g in _POD_GLOBALS:
         body.append(
             e.let(
                 g.name,
                 e.call(
-                    e.lower_v("const_bytes"),
+                    e.lower(llvm("const_list")),
                     e.rec(
                         e.p("mod", e.v("arg")),
                         e.p("name", e.s(g.global_name)),
-                        e.p("values", e.lower(e.call_m0(e.v(g.init + "_pod"), "bytes"))),
+                        e.p("elem", e.lower(llvm("u8"))),
+                        e.p(
+                            "values",
+                            e.call(
+                                e.lower(llvm("init_ubytes")),
+                                e.lower(e.call_m0(e.v(g.init + "_pod"), "bytes")),
+                            ),
+                        ),
                     ),
                 ),
             )
@@ -446,12 +564,18 @@ def module(e):
             e.let(
                 g.name,
                 e.call(
-                    e.lower(e.fld(e.v("llvm"), "global_const_fn")),
+                    e.lower(llvm("const_list")),
                     e.rec(
                         e.p("mod", e.v("arg")),
                         e.p("name", e.s(g.global_name)),
-                        e.p("ty", e.lower_v("params_arr_t")),
-                        e.p("init", e.tup(e.v(g.init))),
+                        e.p("elem", e.lower_v("t_pv")),
+                        e.p(
+                            "values",
+                            e.call(
+                                e.lower(llvm("init_ptrs")),
+                                e.list_new(e.mb.eval_value(), e.v(g.init)),
+                            ),
+                        ),
                     ),
                 ),
             )

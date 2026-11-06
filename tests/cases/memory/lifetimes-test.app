@@ -1,1 +1,0 @@
-memory/lifetimes-test.atz

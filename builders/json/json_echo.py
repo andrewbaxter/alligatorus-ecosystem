@@ -8,8 +8,8 @@ of the document into the writer. A malformed document prints `json error <code>`
 
 from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
-from ..target_mb import fn_of
 from ..wasm.wat import bind_types
+from ..target_mb import lib_func_dep
 
 WASM = "wasm"
 LLVM = "llvm"
@@ -33,33 +33,32 @@ def _lo(e, name):
 def _fn_t(e, lib, params, ret):
     return e.call(
         e.fld(e.v(lib), "fn"),
-        e.rec(e.p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
-    )
-
-
-def _dep(e, lib, name, params, fn_t, body_):
-    return e.let(
-        name,
-        e.call(
-            e.fld(e.v(lib), "func_dep"),
-            e.rec(
-                e.p("name", e.s(name)),
-                e.p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                e.p("ty", e.v(fn_t)),
-                e.p("body", e.stage(body_)),
-            ),
-        ),
+        e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
     )
 
 
 def _json_lets(e, top, lib_file, read, write):
     """The parser over `read` and the writer over `write`, as top-level values the body lowers."""
     top.append(e.let("json", e.import_local("json", lib_file)))
-    top.append(e.let("jp", e.call(e.fld(e.v("json"), "parser"), e.rec(e.p("name", e.s(read)), e.p("read", e.v(read))))))
+    top.append(
+        e.let(
+            "jp",
+            e.call(
+                e.fld(e.v("json"), "parser"),
+                e.rec(e.p("name", e.s(read)), e.p("read", e.v(read))),
+            ),
+        )
+    )
     for f in ["type", "own", "new"]:
         top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
     top.append(
-        e.let("jw", e.call(e.fld(e.v("json"), "writer"), e.rec(e.p("name", e.s(write)), e.p("write", e.v(write)))))
+        e.let(
+            "jw",
+            e.call(
+                e.fld(e.v("json"), "writer"),
+                e.rec(e.p("name", e.s(write)), e.p("write", e.v(write))),
+            ),
+        )
     )
     for f in ["type", "own", "new"]:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
@@ -72,7 +71,9 @@ def _echo(e, null, on_error, write_byte):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def piece(name, *args):
-        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
+        return e.p(
+            name, method("w", name, *args) if args else method("w", name, e.tup())
+        )
 
     return e.seq(
         e.let("p", e.call(_lo(e, "jp_new"), null)),
@@ -115,8 +116,7 @@ def _error_report(e, null, write_byte, code):
 
 
 def _llvm(e, mode):
-    # One lowered block: the module, the reader and sink dependencies (typed by the library's contract) and the
-    # entry point's type, computed so the parser and `func_fn` take them as constants.
+    # The module, the reader and sink dependencies (typed by the library's contract) and the entry point's type.
     setup = []
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
@@ -127,33 +127,25 @@ def _llvm(e, mode):
     setup.append(e.let("null", e.call_m(e.v("ll"), "null", e.tup())))
     setup.append(e.let("read_t", e.fld(e.v("json"), "read_t")))
     setup.append(e.let("write_t", e.fld(e.v("json"), "write_t")))
-    setup.append(
-        _dep(
-            e,
-            "llvm",
-            "stdin_read",
-            ["ctx"],
-            "read_t",
-            e.seq(e.ret(e.call(e.lower(e.fld(e.v("c"), "getchar")), e.tup()))),
-        )
+    lib_func_dep(
+        e,
+        setup,
+        "llvm",
+        "stdin_read",
+        ["ctx"],
+        e.v("read_t"),
+        e.seq(e.ret(e.call(e.lower(e.fld(e.v("c"), "getchar")), e.tup()))),
     )
-    setup.append(
-        _dep(
-            e,
-            "llvm",
-            "stdout_write",
-            ["ctx", "b"],
-            "write_t",
-            e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), e.v("b")), e.seq()),
-        )
+    lib_func_dep(
+        e,
+        setup,
+        "llvm",
+        "stdout_write",
+        ["ctx", "b"],
+        e.v("write_t"),
+        e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), e.v("b")), e.seq()),
     )
-    exported = ["llvm", "ll", "c", "main_fn_t", "null", "stdin_read", "stdout_write"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
-
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top = setup
     _json_lets(e, top, "json-llvm.atz", "stdin_read", "stdout_write")
 
     def write_byte(b):
@@ -161,7 +153,8 @@ def _llvm(e, mode):
 
     def on_error(code):
         return e.seq(
-            _error_report(e, _lo(e, "null"), write_byte, code), e.call(e.lower(e.fld(e.v("c"), "exit")), e.n(1))
+            _error_report(e, _lo(e, "null"), write_byte, code),
+            e.call(e.lower(e.fld(e.v("c"), "exit")), e.n(1)),
         )
 
     body = e.seq(_echo(e, _lo(e, "null"), on_error, write_byte), e.ret(e.n(0)))
@@ -185,8 +178,8 @@ def _llvm(e, mode):
 
 
 def _wasm(e):
-    # One lowered block: the module, the wasi imports (typed by wasi's exports), the stdio blocks, the reader,
-    # sink and flush dependencies (typed by the library's contract) and the entry point's type.
+    # The module, the wasi imports (typed by wasi's exports), the stdio blocks, the reader, sink and flush
+    # dependencies (typed by the library's contract) and the entry point's type.
     setup = []
     setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
     setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
@@ -226,7 +219,7 @@ def _wasm(e):
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(e.p("name", e.s("stdio_" + name)), e.p("size", e.int_of(size))),
+                    e.rec(e.p("name", e.s("stdio_" + name)), e.p("size", e.n(size))),
                 ),
             )
         )
@@ -236,7 +229,9 @@ def _wasm(e):
 
     def block(name, ptr_type):
         """A static block as a typed pointer (in a body)."""
-        return tm.conv(e, _lo_lib_fn("ptr_cast"), e.call(fn_of(e, _lo(e, name)), e.tup()), _lo(e, ptr_type))
+        return tm.conv(
+            e, _lo_lib_fn("ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type)
+        )
 
     def cell(index):
         return e.mb.field(block("cells", "t_pi32"), e.n(index))
@@ -249,7 +244,9 @@ def _wasm(e):
 
     def addr(name):
         """A static block's address as u32 (for an iovec)."""
-        return tm.conv(e, _lo_lib_fn("ptr_to_int"), block(name, "t_pv"), _lo(e, "t_u32"))
+        return tm.conv(
+            e, _lo_lib_fn("ptr_to_int"), block(name, "t_pv"), _lo(e, "t_u32")
+        )
 
     def count(name):
         """The i32 a wasi call stored in the block."""
@@ -262,10 +259,21 @@ def _wasm(e):
             e.mb.operator_ge(cell(CELL_IN_POS), cell(CELL_IN_LEN)),
             e.seq(
                 e.mb.set(e.mb.field(block("in_iov", "t_pu32"), e.n(0)), addr("inbuf")),
-                e.mb.set(e.mb.field(block("in_iov", "t_pu32"), e.n(1)), conv("t_u32", e.n(BUF))),
+                e.mb.set(
+                    e.mb.field(block("in_iov", "t_pu32"), e.n(1)),
+                    conv("t_u32", e.n(BUF)),
+                ),
                 e.let(
                     "errno",
-                    e.call(_lo(e, "fd_read"), e.tup(e.n(0), block("in_iov", "t_pv"), e.n(1), block("nread", "t_pu32"))),
+                    e.call(
+                        _lo(e, "fd_read"),
+                        e.tup(
+                            e.n(0),
+                            block("in_iov", "t_pv"),
+                            e.n(1),
+                            block("nread", "t_pu32"),
+                        ),
+                    ),
                 ),
                 e.if_only(
                     e.eq(e.v("errno"), e.n(0)),
@@ -273,7 +281,10 @@ def _wasm(e):
                         e.let("got", count("nread")),
                         e.if_only(
                             e.mb.operator_gt(e.v("got"), e.n(0)),
-                            e.seq(e.mb.set(cell(CELL_IN_LEN), e.v("got")), e.mb.set(cell(CELL_IN_POS), e.n(0))),
+                            e.seq(
+                                e.mb.set(cell(CELL_IN_LEN), e.v("got")),
+                                e.mb.set(cell(CELL_IN_POS), e.n(0)),
+                            ),
                         ),
                     ),
                 ),
@@ -283,7 +294,9 @@ def _wasm(e):
             e.mb.operator_lt(cell(CELL_IN_POS), cell(CELL_IN_LEN)),
             e.seq(
                 e.mb.set(e.v("r"), conv("t_i32", byte_at("inbuf", cell(CELL_IN_POS)))),
-                e.mb.set(cell(CELL_IN_POS), e.mb.operator_add(cell(CELL_IN_POS), e.n(1))),
+                e.mb.set(
+                    cell(CELL_IN_POS), e.mb.operator_add(cell(CELL_IN_POS), e.n(1))
+                ),
             ),
         ),
         e.ret(e.v("r")),
@@ -297,55 +310,54 @@ def _wasm(e):
                 e.mb.field(block("out_iov", "t_pu32"), e.n(1)),
                 e.call(e.fld(cell(CELL_OUT_LEN), "wrap"), _lo(e, "t_u32")),
             ),
-            e.call(_lo(e, "fd_write"), e.tup(e.n(1), block("out_iov", "t_pv"), e.n(1), block("nwritten", "t_pu32"))),
+            e.call(
+                _lo(e, "fd_write"),
+                e.tup(
+                    e.n(1),
+                    block("out_iov", "t_pv"),
+                    e.n(1),
+                    block("nwritten", "t_pu32"),
+                ),
+            ),
             e.mb.set(cell(CELL_OUT_LEN), e.n(0)),
         ),
     )
     # stdout_write(ctx, b): buffers a byte of stdout.
     write_body = e.seq(
-        e.if_only(e.mb.operator_ge(cell(CELL_OUT_LEN), e.n(BUF)), e.call(fn_of(e, _lo(e, "stdout_flush")), e.tup())),
-        e.mb.set(byte_at("outbuf", cell(CELL_OUT_LEN)), e.call(e.fld(e.v("b"), "wrap"), _lo(e, "t_u8"))),
+        e.if_only(
+            e.mb.operator_ge(cell(CELL_OUT_LEN), e.n(BUF)),
+            e.call(_lo(e, "stdout_flush"), e.tup()),
+        ),
+        e.mb.set(
+            byte_at("outbuf", cell(CELL_OUT_LEN)),
+            e.call(e.fld(e.v("b"), "wrap"), _lo(e, "t_u8")),
+        ),
         e.mb.set(cell(CELL_OUT_LEN), e.mb.operator_add(cell(CELL_OUT_LEN), e.n(1))),
     )
-    setup.append(_dep(e, "wasm", "stdin_read", ["ctx"], "read_t", read_body))
-    setup.append(_dep(e, "wasm", "stdout_flush", [], "flush_fn_t", flush_body))
-    setup.append(_dep(e, "wasm", "stdout_write", ["ctx", "b"], "write_t", write_body))
-    exported = [
-        "m",
-        "t_i32",
-        "t_u32",
-        "t_void",
-        "t_pv",
-        "t_pu32",
-        "start_fn_t",
-        "proc_exit",
-        "stdin_read",
-        "stdout_flush",
-        "stdout_write",
-    ]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
-
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    lib_func_dep(e, setup, "wasm", "stdin_read", ["ctx"], e.v("read_t"), read_body)
+    lib_func_dep(e, setup, "wasm", "stdout_flush", [], e.v("flush_fn_t"), flush_body)
+    lib_func_dep(
+        e, setup, "wasm", "stdout_write", ["ctx", "b"], e.v("write_t"), write_body
+    )
+    top = setup
     _json_lets(e, top, "json-wasm.atz", "stdin_read", "stdout_write")
 
     def null():
         return e.mb.as_(e.n(0), _lo(e, "t_pv"))
 
     def write_byte(b):
-        return e.call(fn_of(e, _lo(e, "stdout_write")), e.tup(null(), b))
+        return e.call(_lo(e, "stdout_write"), e.tup(null(), b))
 
     def on_error(code):
         return e.seq(
             _error_report(e, null(), write_byte, code),
-            e.call(fn_of(e, _lo(e, "stdout_flush")), e.tup()),
+            e.call(_lo(e, "stdout_flush"), e.tup()),
             e.call(_lo(e, "proc_exit"), conv("t_u32", e.n(1))),
         )
 
-    body = e.seq(_echo(e, null(), on_error, write_byte), e.call(fn_of(e, _lo(e, "stdout_flush")), e.tup()))
+    body = e.seq(
+        _echo(e, null(), on_error, write_byte), e.call(_lo(e, "stdout_flush"), e.tup())
+    )
     top.append(
         e.let(
             "start",
@@ -361,7 +373,9 @@ def _wasm(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top
 
 

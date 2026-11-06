@@ -28,24 +28,16 @@ class Extern:
             ps.append(e.v("t_" + param))
         return e.call(
             llvm("fn_varargs" if self.varargs else "fn"),
-            e.rec(p("params", e.list_new(e.mb.eval_type(), *ps)), p("ret", e.v("t_" + self.ret))),
-        )
-
-    def extern_t(self, e, llvm, const_fn_type, *libs):
-        lib_exprs = [e.s(lib) for lib in libs]
-        return e.call(
-            llvm("extern_t"),
-            e.rec(
-                p("name", e.s(self.name)),
-                p("ty", const_fn_type),
-                p("libs", e.list_new(e.mb.types_string(), *lib_exprs)),
-            ),
+            e.rec(p("params", e.tup(*ps)), p("ret", e.v("t_" + self.ret))),
         )
 
     def declare(self, e, extern_fn, const_fn_type, *libs):
         lib_exprs = [e.s(lib) for lib in libs]
-        return e.call(extern_fn, e.rec(p("name", e.s(self.name)), p("ty", const_fn_type), p("libs", e.tup(*lib_exprs))))
-
-
-def global_t(e, llvm, ty):
-    return e.call(llvm("global_t"), e.rec(p("ty", ty), p("mem", e.b(False))))
+        return e.call(
+            extern_fn,
+            e.rec(
+                p("name", e.s(self.name)),
+                p("ty", const_fn_type),
+                p("libs", e.tup(*lib_exprs)),
+            ),
+        )

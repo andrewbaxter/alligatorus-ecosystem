@@ -1,0 +1,4 @@
+{
+  "module": "../../code/wasm/wat-ret-err.atz",
+  "mode": "build_fail"
+}

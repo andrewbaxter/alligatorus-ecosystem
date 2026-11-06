@@ -14,7 +14,7 @@ DOC = "json-echo-dynamic.json"
 
 
 def _host(e):
-    """The compile-time block: parses the document and yields the compact text as `message` with a `status`."""
+    """The host statements parsing the document and binding the compact text as `message` (with a `status`)."""
     out = []
     out.append(e.let("jd", e.import_local("jd", json_dynamic.FILE)))
     out.append(e.let("f", e.import_local("doc", DOC)))
@@ -22,7 +22,13 @@ def _host(e):
         e.let(
             "bytes",
             e.mb.as_(
-                e.call_m(e.v("f"), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len")))),
+                e.call_m(
+                    e.v("f"),
+                    "read",
+                    e.rec(
+                        e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))
+                    ),
+                ),
                 e.list_type(e.mb.builtin("types", "ubyte")),
             ),
         )
@@ -31,7 +37,8 @@ def _host(e):
         e.let(
             "r",
             e.call(
-                e.fld(e.fld(e.v("jd"), "reader"), "new"), e.rec(e.p("bytes", e.v("bytes")), e.p("pos", e.int_of(0)))
+                e.fld(e.fld(e.v("jd"), "reader"), "new"),
+                e.rec(e.p("bytes", e.v("bytes")), e.p("pos", e.int_of(0))),
             ),
         )
     )
@@ -44,7 +51,9 @@ def _host(e):
         return e.call_m(e.v(v), name, args[0] if len(args) == 1 else e.tup(*args))
 
     def piece(name, *args):
-        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
+        return e.p(
+            name, method("w", name, *args) if args else method("w", name, e.tup())
+        )
 
     out.append(
         e.mb.labeled(
@@ -87,13 +96,7 @@ def _host(e):
         )
     )
     out.append(
-        e.ret(
-            e.rec(
-                e.p("message", e.v("message")),
-                e.p("len", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len")),
-                e.p("status", e.v("status")),
-            )
-        )
+        e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len"))
     )
     return out
 
@@ -112,22 +115,14 @@ def module(e):
             "start_fn_t",
             e.call(
                 e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_void"))),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
             ),
         )
     )
     setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    exported = ["m", "fd_write_fn_t", "proc_exit_fn_t", "start_fn_t", "t_u32", "t_pv", "ptr_cast"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
-    top = []
-    top.append(e.let("h", e.lower(e.mb.seq(_host(e)))))
-    top.append(e.let("message", e.fld(e.v("h"), "message")))
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top = setup
+    top.extend(_host(e))
     for name in ["fd_write", "proc_exit"]:
         top.append(
             e.let(
@@ -143,14 +138,20 @@ def module(e):
             )
         )
     top.append(e.let("text", e.call_m(e.v("m"), "cstr", e.v("message"))))
-    for name, values in [("iov", e.tup(e.v("text"), e.fld(e.v("h"), "len"))), ("nwritten", e.tup(e.n(0)))]:
+    for name, values in [
+        ("iov", e.tup(e.call_m(e.v("m"), "addr", e.v("text")), e.v("mlen"))),
+        ("nwritten", e.tup(e.n(0))),
+    ]:
         top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "data_fn"),
                     e.rec(
-                        e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("elem", e.v("t_u32")), e.p("values", values)
+                        e.p("mod", e.v("m")),
+                        e.p("name", e.s(name)),
+                        e.p("elem", e.v("t_u32")),
+                        e.p("values", values),
                     ),
                 ),
             )
@@ -160,12 +161,20 @@ def module(e):
             e.lower(e.v("fd_write")),
             e.tup(
                 e.n(1),
-                tm.conv(e, e.lower(e.v("ptr_cast")), e.lower(e.v("iov")), e.lower(e.v("t_pv"))),
+                tm.conv(
+                    e,
+                    e.lower(e.v("ptr_cast")),
+                    e.lower(e.v("iov")),
+                    e.lower(e.v("t_pv")),
+                ),
                 e.n(1),
                 e.lower(e.v("nwritten")),
             ),
         ),
-        e.call(e.lower(e.v("proc_exit")), e.mb.as_(e.lower(e.fld(e.v("h"), "status")), e.lower(e.v("t_u32")))),
+        e.call(
+            e.lower(e.v("proc_exit")),
+            e.mb.as_(e.lower(e.v("status")), e.lower(e.v("t_u32"))),
+        ),
     )
     top.append(
         e.let(
@@ -182,5 +191,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

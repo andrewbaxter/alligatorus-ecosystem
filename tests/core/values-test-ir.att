@@ -1,0 +1,9 @@
+{
+  "module": "../../code/core/values-test-ir.atz",
+  "mode": "build",
+  "log": "app.ll",
+  "check": [
+    "sh",
+    "../tools/ir-lines.sh"
+  ]
+}

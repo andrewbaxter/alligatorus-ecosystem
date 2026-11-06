@@ -1,0 +1,6 @@
+{
+  "module": "../../code/json/json-echo-libc.atz",
+  "mode": "run",
+  "stdin": "[true,false,null,true]",
+  "stdout": "[true,false,null,true]\n"
+}

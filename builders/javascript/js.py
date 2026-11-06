@@ -3,40 +3,50 @@ its runtime (globals, functions, constructors, object members) is declared with 
 
 Types: `number` and `bigint` (js's two numeric primitives, with js's operators: `/` divides as floats, the bitwise
 operators work as js defines them, `>>>` is number-only), `bool`, `string` (`+`, comparisons, `length`), `null` and
-`undefined` (their value is `() as js.null`), `void` (a function's absent result); the const functions `fn{params:
+`undefined` (their value is `() as js.null`), `void` (a function's absent result), `any` (a value of any js type,
+what a handle table holds: every js value converts into it with `as`; out of it only the named conversion
+`any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{params:
 (T, ...), ret}`, `ctor{params, ret}` (a call is `new`), `array{elem}` (`length`, `a[i]`, `push`, `foreach`; a tuple
 converts to an array literal), `object{name}` (a nominal object type, identified by its name; `members{object,
 fields, methods}` declares its members, so declarations can refer to each other; a record with exactly its fields
 converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an untagged union
 whose members have distinct runtime tags; `match` tests `typeof`/`=== null`/...). `global_fn{name, ty}`, `var_fn{mod,
 name, ty}` and `func_fn{mod, name, params, ty, body}` define and declare values. `as` converts losslessly
-(constants, members into unions); `n.to_bigint(())` and `b.to_number(())` convert between the numbers.
+(constants, members into unions, anything into `any`); `n.to_bigint(())` and `b.to_number(())` convert between the
+numbers. `gen_fn{mod, name, params, ty, loc, gen}` defines a function whose body `gen` (a callable: its function
+aspect) makes from the parameters, handed to it as one tuple code value: the shape of such a body is the
+generator's to decide (a library building glue over a spec builds its calls from lists).
 
 Every call and `new` lands in a fresh `var`; a binding of such a value is that variable itself (no copy), while a
 binding of any other expression copies it into a fresh `var`; operators, fields and literals are pure expressions.
-Bindings are never reassigned. Names: functions and temporaries are minted per module (`hint$n`); `declare`d
-variables keep their names for the module's text helpers (`func_text`, `assign_index`), which stay untyped text.
+Bindings are never reassigned. Names: functions, variables and temporaries are minted per module (`hint$n`).
 
 A `return` to a block exits with `break`: the block's landing is a marker statement, and when a region's statements
 (a function body, an `if`/`match` arm or condition, a loop body) are laid out, everything from the region's start to
 the marker is wrapped in a labeled block, `$Ln: { ... }`, as the wat target opens its `block`s. The wrap can take in
 variables the code after the block uses, so they are `var`s (function scoped) rather than block scoped `const`s.
 A returned runtime value goes into a slot variable whose type names it (`jt_slot`); later returns to the block convert
-into the first one's slot. Exceptions are not supported: the language's `throw` is the dynamic target's."""
+into the first one's slot. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
+landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
+
+The module's text is a list of lines (`jline`: the text and, for a line laid out from an instruction, the source
+frame it maps to); the render joins them and writes the source map (one segment per framed line) as JSON.
+"""
 
 from .. import target_mb
 from ..core import srcmap, values
 from .. import target_mb as tm
 from ..target_mb import (
-    ty_desc,
-    recv_of,
-    op_id,
-    op_iface,
-    as_object,
+    er_cve_t,
+    er_str_t,
+    must_v,
+    indent_of,
+    bind_fresh_impl,
     a,
     acc,
     accessor,
     and_b,
+    as_object,
     asp_id,
     asp_iface,
     bim,
@@ -75,7 +85,6 @@ from ..target_mb import (
     int_t,
     is_const,
     is_equal,
-    is_runtime,
     is_target_code,
     key_str,
     loc,
@@ -88,45 +97,69 @@ from ..target_mb import (
     method,
     mk,
     mk_arg,
-    must_v,
     no_cast_to,
     num,
     ok_cve,
+    op_id,
+    op_iface,
     or_b,
     outer,
-    panic_errs,
     push,
     reinterpret,
     ret_m,
-    rt_bind_impl,
-    rt_dispatch,
-    rt_lift_impl,
-    rt_use_impl,
     self_type,
     src_type,
     str_,
     structural_exits,
     t,
-    tag_value,
     target_drop_body,
     to_str,
     ty,
+    ty_desc,
     type_aspect,
     type_can_cast_from,
     unwrap_cve_m,
     unwrap_m,
-    voc_t,
     xx,
     xx_t,
+    errs_t,
+    must_throw,
 )
 
 TARGET = "js"
 
-JGFN_KINDS = ["global_fn", "func_fn", "var_fn", "fn", "ctor", "array", "object", "members", "union"]
+JGFN_KINDS = [
+    "global_fn",
+    "func_fn",
+    "gen_fn",
+    "var_fn",
+    "h_fn",
+    "fn",
+    "ctor",
+    "array",
+    "object",
+    "members",
+    "union",
+]
+# The kinds making types (const functions over constants); the other three are declarations (host functions).
+TYPE_KINDS = ["fn", "ctor", "array", "object", "members", "union"]
+# Host functions making types from host values (types computed at runtime, lists): what a library building glue over
+# a spec uses where the const factories want constants (`h_fn` beside them, declared with the declarations).
+HOST_TYPE_FNS = ["h_object", "h_array", "h_union", "h_members"]
 
 
 def _fn_def(e, out, name, arg_type, ret):
     return target_mb.fn_def(e, out, TARGET, name, arg_type, ret)
+
+
+def fn_t(e, js, params, ret, throws=None):
+    """For builders over the js target: `js.fn{params, ret[, throws]}` over the constant types `params` (a Python
+    list) and `ret`, `js` the expression of the target's module value where the call sits (`e.v("js")` at the
+    module level, lowered inside a body)."""
+    fields = [e.p("params", e.tup(*params)), e.p("ret", ret)]
+    if throws is not None:
+        fields.append(e.p("throws", throws))
+    return e.call(e.fld(js, "fn"), e.rec(*fields))
 
 
 VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -149,13 +182,25 @@ def _insts_new(e):
 
 
 def _inst(e, text, loc_):
-    return mk(e, "jinst", e.p("text", text), e.p("loc", loc_), e.p("label", e.opt_none(str_(e))))
+    return mk(
+        e,
+        "jinst",
+        e.p("text", text),
+        e.p("loc", loc_),
+        e.p("label", e.opt_none(str_(e))),
+    )
 
 
 def _label_inst(e, name, loc_):
     """The landing of the labeled block `name`: its closing `}`, whose opening is placed when its region is laid out
     (`h_resolve`)."""
-    return mk(e, "jinst", e.p("text", e.dstr("}")), e.p("loc", loc_), e.p("label", e.opt_some(str_(e), name)))
+    return mk(
+        e,
+        "jinst",
+        e.p("text", e.dstr("}")),
+        e.p("loc", loc_),
+        e.p("label", e.opt_some(str_(e), name)),
+    )
 
 
 def _cell(e, name, value):
@@ -180,10 +225,40 @@ def _string_t(e):
 
 def _jval(e, ty_, expr, temp=False, place=False):
     """A js value: its type and the expression reading it. `temp`: the expression is a fresh `var` of its own (a
-    binding reuses it); `place`: the expression can be assigned to (a variable, field or element)."""
+    binding reuses it); `place`: the expression can be assigned to (a variable, field or element).
+    """
     temp_ = e.b(temp) if isinstance(temp, bool) else temp
     place_ = e.b(place) if isinstance(place, bool) else place
-    return mk(e, "jval", e.p("ty", ty_), e.p("expr", expr), e.p("temp", temp_), e.p("place", place_))
+    return mk(
+        e,
+        "jval",
+        e.p("ty", ty_),
+        e.p("expr", expr),
+        e.p("temp", temp_),
+        e.p("place", place_),
+    )
+
+
+def _bind_impl(e, x, obj):
+    """`let` of an `obj` value: a value already in a fresh `var` of its own is the binding; anything else is copied
+    into one."""
+    bind_fresh_impl(
+        e,
+        x,
+        obj,
+        lambda br_t: unwrap_m(
+            e, cast_value(e, xx(e), loc(e), outer(e), a(e, "cv")), br_t
+        ),
+        _insts_new,
+        _append_code,
+        _code_of,
+        lambda v: _jv(e, v),
+        lambda br_t: _fresh(e, _xmod_ret(e, br_t)),
+        lambda r, v, vo: _inst(
+            e, _cat(e, "var ", r, " = ", e.call_m(vo, "expr", e.tup()), ";"), loc(e)
+        ),
+        lambda r: mk(e, "jbinding", e.p("name", r), e.p("ty", outer(e))),
+    )
 
 
 def _jv(e, cve_tp):
@@ -212,7 +287,14 @@ def _xmod(e):
 
 def _xmod_ret(e, ret_inner):
     return e.call_m(
-        unwrap_m(e, e.call(e.mb.reinterpret(), e.tup(loc(e), e.fld(xx(e), "target"), lt(e, "jtarget"))), ret_inner),
+        unwrap_m(
+            e,
+            e.call(
+                e.mb.reinterpret(),
+                e.tup(loc(e), e.fld(xx(e), "target"), lt(e, "jtarget")),
+            ),
+            ret_inner,
+        ),
         "mod",
         e.tup(),
     )
@@ -235,77 +317,82 @@ def _tag(e, xx_, typ):
 
 def _arm_stmts(e, cv_var):
     """Appends an arm's statements to `bo`, assigning its value (if any) to the result variable, converted to the
-    first valued arm's type (`rt`), and tracks in `st` whether arms have values and whether any falls through."""
+    first valued arm's type (`rt`), and tracks in `st` whether arms have values and whether any falls through.
+    """
     valued = cve_has(e, e.v(cv_var))
     return e.seq(
         e.if_only(e.not_(valued), _append_code(e, e.v("bo"), cve_code(e, e.v(cv_var)))),
         e.if_only(
             valued,
             e.seq(
-                e.mb.set(e.fld(e.v("st"), "has"), num(e, 1)),
-                e.if_only(
-                    e.eq(e.fld(e.v("st"), "typed"), num(e, 0)),
-                    e.seq(
-                        e.if_only(
-                            e.not_(_is_js(e, xx(e), e.v(cv_var))),
-                            ret_m(e, err_cve(e, loc(e), "the first valued branch must yield a js value")),
+                tm.arms_first_valued(
+                    e,
+                    cve_type(e, e.v(cv_var)),
+                    e.if_only(
+                        e.not_(_is_js(e, xx(e), e.v(cv_var))),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "the first valued branch must yield a js value",
+                            ),
                         ),
-                        push(e, e.v("rt"), cve_type(e, e.v(cv_var))),
-                        e.mb.set(e.fld(e.v("st"), "typed"), num(e, 1)),
                     ),
                 ),
-                e.let("bv", _to(e, e.call_m(e.v("rt"), "get", e.int_of(0)), e.v(cv_var))),
+                e.let("bv", _to(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var))),
                 _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
                 push(
                     e,
                     e.v("bo"),
-                    _inst(e, e.cat(e.fld(e.v("st"), "res"), e.s(" = "), _jv_expr(e, e.v("bv")), e.s(";")), loc(e)),
+                    _inst(
+                        e,
+                        e.cat(
+                            e.fld(e.v("st"), "res"),
+                            e.s(" = "),
+                            _jv_expr(e, e.v("bv")),
+                            e.s(";"),
+                        ),
+                        loc(e),
+                    ),
                 ),
             ),
         ),
         e.if_only(
             and_b(e, e.not_(valued), e.not_(cve_ended(e, e.v(cv_var)))),
-            e.mb.set(e.fld(e.v("st"), "novalue"), num(e, 1)),
+            e.mb.set(e.fld(e.v("st"), "novalue"), tm.dtrue(e)),
         ),
-        e.if_only(e.not_(cve_ended(e, e.v(cv_var))), e.mb.set(e.fld(e.v("st"), "ended"), num(e, 0))),
+        e.if_only(
+            e.not_(cve_ended(e, e.v(cv_var))),
+            e.mb.set(e.fld(e.v("st"), "ended"), tm.dfalse(e)),
+        ),
     )
 
 
-def _indent(e, depth):
-    """Two spaces per nesting level up to `depth` (bounded by the arm count)."""
-    return e.seq(
-        e.let("__pre", e.rec(e.p("v", e.dstr("")))),
-        e.let("__k", e.rec(e.p("v", e.int_of(0)))),
-        e.foreach(
-            e.v("arms"),
-            "_",
-            e.seq(
-                e.if_only(
-                    e.mb.operator_lt(e.fld(e.v("__k"), "v"), depth),
-                    e.mb.set(e.fld(e.v("__pre"), "v"), e.cat(e.fld(e.v("__pre"), "v"), e.s("  "))),
-                ),
-                e.incr(e.fld(e.v("__k"), "v")),
-            ),
-        ),
-        e.ret(e.fld(e.v("__pre"), "v")),
-    )
-
-
-def _push_indented(e, insts, pre, extra):
-    """Lays out a region's statements (`h_resolve`) and appends them to `out` indented."""
+def _resolved(e, insts, out, make):
+    """Lays out the statements `insts` (`h_resolve`) and appends `make(text, loc)` of each to `out`."""
     return e.foreach(
         hf(e, "h_resolve", insts),
         "i0",
         push(
             e,
-            e.v("out"),
-            _inst(e, e.cat(pre, e.s(extra), e.call_m(e.v("i0"), "text", e.tup())), e.call_m(e.v("i0"), "loc", e.tup())),
+            out,
+            make(
+                e.call_m(e.v("i0"), "text", e.tup()),
+                e.call_m(e.v("i0"), "loc", e.tup()),
+            ),
         ),
     )
 
 
-def _arms_t(e):
-    return e.list_type(e.rec(e.p("condition", cve_t(e)), e.p("body", cve_t(e))))
+def _push_indented(e, insts, pre, extra):
+    """Lays out a region's statements and appends them to `out` indented."""
+    return _resolved(
+        e,
+        insts,
+        e.v("out"),
+        lambda text, loc_: _inst(e, e.cat(pre, e.s(extra), text), loc_),
+    )
 
 
 def _arms_layout(e, *pre):
@@ -318,17 +405,7 @@ def _arms_layout(e, *pre):
         e.let("mod", _xmod(e)),
         e.let("out", _insts_new(e)),
         *pre,
-        e.let(
-            "st",
-            e.rec(
-                e.p("ended", e.int_of(1)),
-                e.p("has", e.int_of(0)),
-                e.p("novalue", e.int_of(0)),
-                e.p("typed", e.int_of(0)),
-                e.p("res", _fresh(e, e.v("mod"))),
-            ),
-        ),
-        e.let("rt", e.list_new(ty(e))),
+        tm.arms_state(e, e.p("res", _fresh(e, e.v("mod")))),
         count_let(e, "nc"),
         count_loop(e, "nc", e.v("arms")),
         e.let("ci", e.rec(e.p("v", e.int_of(0)))),
@@ -337,12 +414,20 @@ def _arms_layout(e, *pre):
             "br",
             e.seq(
                 e.let("c", _to(e, _bool_t(e), e.fld(e.v("br"), "condition"))),
-                e.let("pre", _indent(e, e.fld(e.v("ci"), "v"))),
+                e.let("pre", indent_of(e, e.v("arms"), e.fld(e.v("ci"), "v"))),
                 e.let("cl", _insts_new(e)),
                 _append_code(e, e.v("cl"), cve_code(e, e.v("c"))),
                 _push_indented(e, e.v("cl"), e.v("pre"), ""),
                 push(
-                    e, e.v("out"), _inst(e, e.cat(e.v("pre"), e.s("if ("), _jv_expr(e, e.v("c")), e.s(") {")), loc(e))
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e,
+                        e.cat(
+                            e.v("pre"), e.s("if ("), _jv_expr(e, e.v("c")), e.s(") {")
+                        ),
+                        loc(e),
+                    ),
                 ),
                 e.let("bo", _insts_new(e)),
                 e.let("b", e.fld(e.v("br"), "body")),
@@ -355,7 +440,11 @@ def _arms_layout(e, *pre):
                         e.mb.operator_lt(e.fld(e.v("ci"), "v"), e.fld(e.v("nc"), "v")),
                         e.fld(e.v("els"), "is_some"),
                     ),
-                    push(e, e.v("out"), _inst(e, e.cat(e.v("pre"), e.s("} else {")), loc(e))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(e, e.cat(e.v("pre"), e.s("} else {")), loc(e)),
+                    ),
                     push(e, e.v("out"), _inst(e, e.cat(e.v("pre"), e.s("}")), loc(e))),
                 ),
             ),
@@ -363,7 +452,7 @@ def _arms_layout(e, *pre):
         e.if_only(
             e.fld(e.v("els"), "is_some"),
             e.seq(
-                e.let("pre", _indent(e, e.fld(e.v("nc"), "v"))),
+                e.let("pre", indent_of(e, e.v("arms"), e.fld(e.v("nc"), "v"))),
                 e.let("bo", _insts_new(e)),
                 e.let("b", e.fld(e.v("els"), "value")),
                 _arm_stmts(e, "b"),
@@ -375,42 +464,58 @@ def _arms_layout(e, *pre):
                         e,
                         e.v("out"),
                         _inst(
-                            e, e.cat(_indent(e, e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 1))), e.s("}")), loc(e)
+                            e,
+                            e.cat(
+                                indent_of(
+                                    e,
+                                    e.v("arms"),
+                                    e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 1)),
+                                ),
+                                e.s("}"),
+                            ),
+                            loc(e),
                         ),
                     ),
                 ),
             ),
         ),
-        e.if_only(
-            e.not_(e.fld(e.v("els"), "is_some")),
-            e.seq(
-                e.mb.set(e.fld(e.v("st"), "ended"), num(e, 0)),
-                e.if_only(e.eq(e.fld(e.v("st"), "has"), num(e, 1)), e.mb.set(e.fld(e.v("st"), "novalue"), num(e, 1))),
-            ),
+        e.if_only(e.not_(e.fld(e.v("els"), "is_some")), tm.arms_no_else(e)),
+        e.let(
+            "depth",
+            e.rec(e.p("v", e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 2)))),
         ),
-        e.let("depth", e.rec(e.p("v", e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 2))))),
         e.foreach(
             e.v("arms"),
             "_",
             e.if_only(
                 e.mb.operator_ge(e.fld(e.v("depth"), "v"), num(e, 0)),
                 e.seq(
-                    push(e, e.v("out"), _inst(e, e.cat(_indent(e, e.fld(e.v("depth"), "v")), e.s("}")), loc(e))),
-                    e.mb.set(e.fld(e.v("depth"), "v"), e.mb.operator_sub(e.fld(e.v("depth"), "v"), num(e, 1))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(
+                            e,
+                            e.cat(
+                                indent_of(e, e.v("arms"), e.fld(e.v("depth"), "v")),
+                                e.s("}"),
+                            ),
+                            loc(e),
+                        ),
+                    ),
+                    e.mb.set(
+                        e.fld(e.v("depth"), "v"),
+                        e.mb.operator_sub(e.fld(e.v("depth"), "v"), num(e, 1)),
+                    ),
                 ),
             ),
         ),
-        e.if_only(
-            e.eq(e.fld(e.v("st"), "ended"), num(e, 1)),
-            ret_m(e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), _code_of(e, e.v("out"))))),
-        ),
-        e.if_only(e.eq(e.fld(e.v("st"), "has"), num(e, 0)), ret_m(e, ok_cve(e, cv_no(e, _code_of(e, e.v("out")))))),
-        e.if_only(
-            e.eq(e.fld(e.v("st"), "novalue"), num(e, 1)),
-            ret_m(e, err_cve(e, loc(e), "some branches yield a value and some do not")),
-        ),
+        *tm.arms_finish(e, _code_of(e, e.v("out")), "if"),
         e.let("all", _insts_new(e)),
-        push(e, e.v("all"), _inst(e, e.cat(e.s("var "), e.fld(e.v("st"), "res"), e.s(";")), loc(e))),
+        push(
+            e,
+            e.v("all"),
+            _inst(e, e.cat(e.s("var "), e.fld(e.v("st"), "res"), e.s(";")), loc(e)),
+        ),
         e.foreach(e.v("out"), "i0", push(e, e.v("all"), e.v("i0"))),
         e.ret(
             ok_cve(
@@ -418,7 +523,7 @@ def _arms_layout(e, *pre):
                 cv_of(
                     e,
                     _code_of(e, e.v("all")),
-                    _jval(e, e.call_m(e.v("rt"), "get", e.int_of(0)), e.fld(e.v("st"), "res")),
+                    _jval(e, e.fld(e.v("st"), "ty", "value"), e.fld(e.v("st"), "res")),
                 ),
             )
         ),
@@ -429,14 +534,19 @@ def _if_hook(e):
     """A structured `if` (`_arms_layout`) over the target's conditions."""
     return _arms_layout(
         e,
-        e.let("arms", e.list_new(e.rec(e.p("condition", cve_t(e)), e.p("body", cve_t(e))))),
+        e.let(
+            "arms", e.list_new(e.rec(e.p("condition", cve_t(e)), e.p("body", cve_t(e))))
+        ),
         e.foreach(
             a(e, "conditions"),
             "cb",
             push(
                 e,
                 e.v("arms"),
-                e.rec(e.p("condition", e.fld(e.v("cb"), "condition")), e.p("body", e.fld(e.v("cb"), "body"))),
+                e.rec(
+                    e.p("condition", e.fld(e.v("cb"), "condition")),
+                    e.p("body", e.fld(e.v("cb"), "body")),
+                ),
             ),
         ),
         e.let("els", a(e, "else")),
@@ -464,17 +574,16 @@ def _args_of(e, params):
     otherwise a tuple of one element per parameter)."""
     return unwrap_m(
         e,
-        hf_rec(e, "h_args", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "argument")), e.p("params", params)),
+        hf_rec(
+            e,
+            "h_args",
+            e.p("xx", xx(e)),
+            e.p("loc", loc(e)),
+            e.p("cv", a(e, "argument")),
+            e.p("params", params),
+        ),
         cve_t(e),
     )
-
-
-def _jgfn_kind(kind):
-    return JGFN_KINDS.index(kind)
-
-
-def _jgfn_is(e, kind):
-    return e.eq(in_(e, "kind"), num(e, _jgfn_kind(kind)))
 
 
 def _jgfn_staged(e, staged):
@@ -488,18 +597,20 @@ def _jgfn_field(e, key):
 
 
 def _push_utf8(e, out, text):
-    return e.foreach(e.call(e.mb.eval_str_utf8(), text), "__b", push(e, out, e.v("__b")))
-
-
-def _lines(e, insts, out, frames_out, indent):
-    """Lays out a function's or the module's statements (`h_resolve`), appending their text to `out` (a jmod's line
-    list) and each one's frame to `frames_out`."""
     return e.foreach(
-        hf(e, "h_resolve", insts),
-        "i0",
-        e.seq(
-            push(e, out, e.cat(e.s(indent), e.call_m(e.v("i0"), "text", e.tup()))),
-            push(e, frames_out, _frame(e, e.call_m(e.v("i0"), "loc", e.tup()))),
+        e.call(e.mb.eval_str_utf8(), text), "__b", push(e, out, e.v("__b"))
+    )
+
+
+def _lines(e, insts, out, indent):
+    """Lays out a function's or the module's statements, appending each as a line (its text and frame) to `out` (a
+    jmod's line list)."""
+    return _resolved(
+        e,
+        insts,
+        out,
+        lambda text, loc_: _line(
+            e, e.cat(e.s(indent), text), e.opt_some(int_t(e), _frame(e, loc_))
         ),
     )
 
@@ -508,8 +619,23 @@ def _frame(e, loc_):
     return e.call_m(in_(e, "frames"), "index", loc_)
 
 
-def _no_frame(e):
-    return e.int_of(-1)
+def _jw(e, piece, *args):
+    """One piece written to the json writer `w`."""
+    return e.call_m(e.v("w"), piece, args[0] if args else e.tup())
+
+
+def _utf8(e, text):
+    """A string's bytes, as the json writer takes keys and strings."""
+    return e.call(e.mb.eval_str_utf8(), text)
+
+
+def _line(e, text, frame):
+    """A module line: its text and the source frame it maps to (none for text with no source location)."""
+    return mk(e, "jline", e.p("text", text), e.p("frame", frame))
+
+
+def _line_plain(e, text):
+    return _line(e, text, e.opt_none(int_t(e)))
 
 
 # Each js type's own identity marker: a type that stands in for another (a slot, a global) answers every aspect of
@@ -522,6 +648,7 @@ JT_IDENT = [
     "jnull_m",
     "jundef_m",
     "jvoid_m",
+    "jany_m",
     "jfn_m",
     "jctor_m",
     "jslot_m",
@@ -554,7 +681,8 @@ def _cat(e, *parts):
 
 def _op_impl(e, x, obj, op_, rty, expr_of, unary=False):
     """`op_` on `obj` values: both operands converted to this type (`outer`), the result a pure expression of type
-    `rty`; `expr_of(a, b)` gives the expression (an expr) from the operands' expressions."""
+    `rty`; `expr_of(a, b)` gives the expression (an expr) from the operands' expressions.
+    """
     stmts = [e.let("o1", _to(e, outer(e), a(e, "base")))]
     if not unary:
         stmts.append(e.let("o2", _to(e, outer(e), a(e, "reference"))))
@@ -564,57 +692,12 @@ def _op_impl(e, x, obj, op_, rty, expr_of, unary=False):
         stmts.append(_append_code(e, e.v("out"), cve_code(e, e.v("o2"))))
     a_ = _jv_expr(e, e.v("o1"))
     b_ = None if unary else _jv_expr(e, e.v("o2"))
-    stmts.append(e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _jval(e, rty, expr_of(a_, b_))))))
-    x.append(e.impl_interface(e.v(obj), op_iface(e, op_), e.p(op_, body(e, *stmts))))
-
-
-def _bind_impl(e, x, obj):
-    """`let` of an `obj` value: a value already in a fresh `var` of its own is the binding; anything else is copied
-    into one."""
-    br_t = e.mb.types_bind_result()
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            e.mb.eval_aspect_bind(),
-            e.p(
-                "bind",
-                body(
-                    e,
-                    e.let("v", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "cv")), br_t)),
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    e.let("jv", _jv(e, e.v("v"))),
-                    e.let("temp", e.call_m(e.v("jv"), "temp", e.tup())),
-                    e.let(
-                        "r",
-                        e.if_else(e.v("temp"), e.call_m(e.v("jv"), "expr", e.tup()), _fresh(e, _xmod_ret(e, br_t))),
-                    ),
-                    e.if_only(
-                        e.not_(e.v("temp")),
-                        push(
-                            e,
-                            e.v("out"),
-                            _inst(
-                                e, _cat(e, "var ", e.v("r"), " = ", e.call_m(e.v("jv"), "expr", e.tup()), ";"), loc(e)
-                            ),
-                        ),
-                    ),
-                    e.ret(
-                        e.eresult_ok(
-                            br_t,
-                            e.call(
-                                e.mb.eval_bind_result(),
-                                e.rec(
-                                    e.p("code", _code_of(e, e.v("out"))),
-                                    e.p("binding", mk(e, "jbinding", e.p("name", e.v("r")), e.p("ty", outer(e)))),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
-            ),
+    stmts.append(
+        e.ret(
+            ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _jval(e, rty, expr_of(a_, b_))))
         )
     )
+    x.append(e.impl_interface(e.v(obj), op_iface(e, op_), e.p(op_, body(e, *stmts))))
 
 
 def _set_impl(e, x, obj):
@@ -631,7 +714,14 @@ def _set_impl(e, x, obj):
                     e.let("t", _to(e, outer(e), a(e, "target"))),
                     e.if_only(
                         e.not_(e.call_m(_jv(e, e.v("t")), "place", e.tup())),
-                        ret_m(e, err_cve(e, loc(e), "js: this value is not a variable, field or element")),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "js: this value is not a variable, field or element",
+                            ),
+                        ),
                     ),
                     e.let("v", _to(e, outer(e), a(e, "value"))),
                     e.let("out", _insts_new(e)),
@@ -640,7 +730,17 @@ def _set_impl(e, x, obj):
                     push(
                         e,
                         e.v("out"),
-                        _inst(e, _cat(e, _jv_expr(e, e.v("t")), " = ", _jv_expr(e, e.v("v")), ";"), loc(e)),
+                        _inst(
+                            e,
+                            _cat(
+                                e,
+                                _jv_expr(e, e.v("t")),
+                                " = ",
+                                _jv_expr(e, e.v("v")),
+                                ";",
+                            ),
+                            loc(e),
+                        ),
                     ),
                     e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
                 ),
@@ -650,16 +750,34 @@ def _set_impl(e, x, obj):
 
 
 def _js_type(
-    e, x, obj, desc, marker, aspect_ids, can_cast_from, cast_from, is_equal_, tag, marker_fields=(), exporter=None
+    e,
+    x,
+    obj,
+    desc,
+    marker,
+    aspect_ids,
+    can_cast_from,
+    cast_from,
+    is_equal_,
+    tag,
+    marker_fields=(),
+    exporter=None,
 ):
     """A js value type: `desc`, its own identity `marker` (implemented with `marker_fields`, pairs of a marker method
-    and its value), `jtype_m` (its runtime tag), `bind` and `set`, plus `aspect_ids` (implemented by the caller)."""
+    and its value), `jtype_m` (its runtime tag), `bind` and `set`, plus `aspect_ids` (implemented by the caller).
+    """
     self_type(
         e,
         x,
         obj,
         desc,
-        e.aspect_dispatch(lv(e, "jtype_m_id"), lv(e, marker + "_id"), asp_id(e, "bind"), asp_id(e, "set"), *aspect_ids),
+        e.aspect_dispatch(
+            lv(e, "jtype_m_id"),
+            lv(e, marker + "_id"),
+            asp_id(e, "bind"),
+            asp_id(e, "set"),
+            *aspect_ids,
+        ),
         can_cast_from,
         cast_from,
         no_cast_to(e),
@@ -667,8 +785,14 @@ def _js_type(
         is_equal_,
         exporter,
     )
-    x.append(e.impl_interface(e.v(obj), t(e, marker), *[e.p(k, v) for k, v in marker_fields]))
-    x.append(e.impl_interface(e.v(obj), t(e, "jtype_m"), e.p("tag", tag), e.p("base", outer(e))))
+    x.append(
+        e.impl_interface(e.v(obj), t(e, marker), *[e.p(k, v) for k, v in marker_fields])
+    )
+    x.append(
+        e.impl_interface(
+            e.v(obj), t(e, "jtype_m"), e.p("tag", tag), e.p("base", outer(e))
+        )
+    )
     _bind_impl(e, x, obj)
     _set_impl(e, x, obj)
 
@@ -681,7 +805,10 @@ def _stand_in_dispatch(e, own_marker, held):
         ident = or_b(e, ident, e.eq(a(e, "key"), lv(e, m + "_id")))
     return e.mb.if_of(
         [
-            (e.eq(a(e, "key"), lv(e, own_marker + "_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
+            (
+                e.eq(a(e, "key"), lv(e, own_marker + "_id")),
+                e.opt_some(e.mb.types_aspect(), outer(e)),
+            ),
             (ident, e.opt_none(e.mb.types_aspect())),
         ],
         type_aspect(e, xx(e), held, a(e, "key")),
@@ -689,7 +816,10 @@ def _stand_in_dispatch(e, own_marker, held):
 
 
 def _const_double(e, cv):
-    return e.call(e.eval_builtin("const_numeric_to_double"), e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, cv))))
+    return e.call(
+        e.eval_builtin("const_numeric_to_double"),
+        e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, cv))),
+    )
 
 
 def _num_literal(e, bigint):
@@ -704,7 +834,14 @@ def _num_literal(e, bigint):
         checks.append(
             e.if_only(
                 e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
-                ret_m(e, err_cve(e, loc(e), "js: a bigint literal must be an integer in the 64-bit range")),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        "js: a bigint literal must be an integer in the 64-bit range",
+                    ),
+                ),
             )
         )
         lit = _cat(e, to_str(e, e.v("l")), "n")
@@ -731,22 +868,67 @@ def _num_types(e, x):
             obj,
             e.s(desc),
             marker,
-            [asp_id(e, "field")] + [op_id(e, o) for o in bins + list(CMP_OPS) + ["neg", "bit_not"]],
-            body(e, e.ret(or_b(e, is_equal(e, xx(e), outer(e), src_type(e)), is_const(e, xx(e), src_type(e))))),
+            [asp_id(e, "field")]
+            + [op_id(e, o) for o in bins + list(CMP_OPS) + ["neg", "bit_not"]],
             body(
                 e,
-                e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
+                e.ret(
+                    or_b(
+                        e,
+                        is_equal(e, xx(e), outer(e), src_type(e)),
+                        is_const(e, xx(e), src_type(e)),
+                    )
+                ),
+            ),
+            body(
+                e,
+                e.if_only(
+                    is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                    ret_m(e, ok_cve(e, a(e, "cv"))),
+                ),
                 _num_literal(e, bigint),
             ),
             body(e, e.ret(has(e, xx(e), a(e, "other"), marker))),
             e.dstr(desc),
         )
         for o in bins:
-            _op_impl(e, x, obj, o, outer(e), lambda a_, b_, o=o: _cat(e, "(", a_, " " + NUM_BIN[o] + " ", b_, ")"))
-        _op_impl(e, x, obj, "neg", outer(e), lambda a_, b_: _cat(e, "(- ", a_, ")"), unary=True)
-        _op_impl(e, x, obj, "bit_not", outer(e), lambda a_, b_: _cat(e, "(~", a_, ")"), unary=True)
+            _op_impl(
+                e,
+                x,
+                obj,
+                o,
+                outer(e),
+                lambda a_, b_, o=o: _cat(e, "(", a_, " " + NUM_BIN[o] + " ", b_, ")"),
+            )
+        _op_impl(
+            e,
+            x,
+            obj,
+            "neg",
+            outer(e),
+            lambda a_, b_: _cat(e, "(- ", a_, ")"),
+            unary=True,
+        )
+        _op_impl(
+            e,
+            x,
+            obj,
+            "bit_not",
+            outer(e),
+            lambda a_, b_: _cat(e, "(~", a_, ")"),
+            unary=True,
+        )
         for o, js_op in CMP_OPS.items():
-            _op_impl(e, x, obj, o, _bool_t(e), lambda a_, b_, js_op=js_op: _cat(e, "(", a_, " " + js_op + " ", b_, ")"))
+            _op_impl(
+                e,
+                x,
+                obj,
+                o,
+                _bool_t(e),
+                lambda a_, b_, js_op=js_op: _cat(
+                    e, "(", a_, " " + js_op + " ", b_, ")"
+                ),
+            )
         # `n.to_bigint` / `b.to_number`: the conversion as a method, its data the receiver.
         x.append(
             e.impl_interface(
@@ -757,31 +939,40 @@ def _num_types(e, x):
                     body(
                         e,
                         e.if_only(
-                            e.not_(e.eq(hf_rec(e, "h_key_str", e.p("xx", xx(e)), e.p("cv", a(e, "key"))), e.s(conv))),
-                            ret_m(e, err_cve(e, loc(e), "js: a " + desc + "'s only field is " + conv)),
+                            e.not_(
+                                e.eq(
+                                    hf_rec(
+                                        e,
+                                        "h_key_str",
+                                        e.p("xx", xx(e)),
+                                        e.p("cv", a(e, "key")),
+                                    ),
+                                    e.s(conv),
+                                )
+                            ),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    "js: a " + desc + "'s only field is " + conv,
+                                ),
+                            ),
                         ),
                         e.let("v", _to(e, outer(e), a(e, "value"))),
                         e.ret(
                             ok_cve(
                                 e,
-                                cv_of(
+                                _method_value(
                                     e,
-                                    cve_code(e, e.v("v")),
-                                    e.call(
-                                        e.eval_builtin("value_object_const"),
-                                        e.rec(
-                                            e.p(
-                                                "type",
-                                                mk(
-                                                    e,
-                                                    "jconv",
-                                                    e.p("js", e.s(conv_js)),
-                                                    e.p("to", _unit_t(e, to_obj)),
-                                                    e.p("recv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("v")))),
-                                                ),
-                                            ),
-                                            e.p("data", e.tup()),
-                                        ),
+                                    e.v("v"),
+                                    _form_wrap(e, e.s(conv_js)),
+                                    mk(
+                                        e,
+                                        "jt_fn",
+                                        e.p("params", e.list_new(ty(e))),
+                                        e.p("ret", _unit_t(e, to_obj)),
+                                        e.p("throws", e.opt_none(ty(e))),
                                     ),
                                 ),
                             )
@@ -789,52 +980,27 @@ def _num_types(e, x):
                     ),
                 ),
                 e.p("type_opt", e.option_type_lowered_none()),
-                e.p("keys", e.list_new(e.mb.types_constkey(), e.mb.as_(e.s(conv), e.mb.types_constkey()))),
-            )
-        )
-    no = e.mb.as_(e.b(False), bool_t(e))
-    self_type(
-        e,
-        x,
-        "jconv",
-        e.cat(e.s("js conversion "), in_(e, "js")),
-        e.aspect_dispatch(asp_id(e, "function")),
-        no,
-        cast_to_panic(e),
-        no,
-        cast_to_panic(e),
-        no,
-    )
-    x.append(
-        e.impl_interface(
-            e.v("jconv"),
-            asp_iface(e, "function"),
-            e.p(
-                "call",
-                body(
-                    e,
-                    e.let("args", _args_of(e, e.list_new(ty(e)))),
-                    e.let("v", cv_of(e, cve_code(e, a(e, "function")), cve_value(e, recv_of(e)))),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                cve_code(e, e.v("v")),
-                                _jval(e, in_(e, "to"), _cat(e, in_(e, "js"), "(", _jv_expr(e, e.v("v")), ")")),
-                            ),
-                        )
+                e.p(
+                    "keys",
+                    e.list_new(
+                        e.mb.types_constkey(),
+                        e.mb.as_(e.s(conv), e.mb.types_constkey()),
                     ),
                 ),
-            ),
-            e.p("exception_type", e.option_type_lowered_none()),
+            )
         )
-    )
 
 
 def _eq_impls(e, x, obj):
     for o in ["eq", "ne"]:
-        _op_impl(e, x, obj, o, _bool_t(e), lambda a_, b_, o=o: _cat(e, "(", a_, " " + CMP_OPS[o] + " ", b_, ")"))
+        _op_impl(
+            e,
+            x,
+            obj,
+            o,
+            _bool_t(e),
+            lambda a_, b_, o=o: _cat(e, "(", a_, " " + CMP_OPS[o] + " ", b_, ")"),
+        )
 
 
 def _scalar_types(e, x):
@@ -860,7 +1026,9 @@ def _scalar_types(e, x):
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
-            e.if_only(is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
+            ),
             e.ret(
                 ok_cve(
                     e,
@@ -875,7 +1043,12 @@ def _scalar_types(e, x):
                                     e,
                                     e.eval_builtin("aspect_bool_const"),
                                     "get",
-                                    lookup_v(e, xx(e), e.v("st"), e.eval_builtin("aspect_bool_const")),
+                                    lookup_v(
+                                        e,
+                                        xx(e),
+                                        e.v("st"),
+                                        e.eval_builtin("aspect_bool_const"),
+                                    ),
                                     cve_value(e, a(e, "cv")),
                                 ),
                                 e.dstr("true"),
@@ -890,9 +1063,24 @@ def _scalar_types(e, x):
         e.dstr("boolean"),
     )
     for o, js_op in [("and", "&&"), ("or", "||"), ("xor", "!==")]:
-        _op_impl(e, x, "jt_bool", o, outer(e), lambda a_, b_, js_op=js_op: _cat(e, "(", a_, " " + js_op + " ", b_, ")"))
+        _op_impl(
+            e,
+            x,
+            "jt_bool",
+            o,
+            outer(e),
+            lambda a_, b_, js_op=js_op: _cat(e, "(", a_, " " + js_op + " ", b_, ")"),
+        )
     _eq_impls(e, x, "jt_bool")
-    _op_impl(e, x, "jt_bool", "bit_not", outer(e), lambda a_, b_: _cat(e, "(!", a_, ")"), unary=True)
+    _op_impl(
+        e,
+        x,
+        "jt_bool",
+        "bit_not",
+        outer(e),
+        lambda a_, b_: _cat(e, "(!", a_, ")"),
+        unary=True,
+    )
 
     _js_type(
         e,
@@ -914,12 +1102,18 @@ def _scalar_types(e, x):
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
-            e.if_only(is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
+            ),
             e.ret(
                 ok_cve(
                     e,
                     cv_of(
-                        e, cve_code(e, a(e, "cv")), _jval(e, outer(e), hf(e, "h_str_lit", _const_str(e, a(e, "cv"))))
+                        e,
+                        cve_code(e, a(e, "cv")),
+                        _jval(
+                            e, outer(e), hf(e, "h_str_lit", _const_str(e, a(e, "cv")))
+                        ),
                     ),
                 )
             ),
@@ -927,10 +1121,22 @@ def _scalar_types(e, x):
         body(e, e.ret(has(e, xx(e), a(e, "other"), "jstring_m"))),
         e.dstr("string"),
     )
-    _op_impl(e, x, "jt_string", "add", outer(e), lambda a_, b_: _cat(e, "(", a_, " + ", b_, ")"))
+    _op_impl(
+        e,
+        x,
+        "jt_string",
+        "add",
+        outer(e),
+        lambda a_, b_: _cat(e, "(", a_, " + ", b_, ")"),
+    )
     for o, js_op in CMP_OPS.items():
         _op_impl(
-            e, x, "jt_string", o, _bool_t(e), lambda a_, b_, js_op=js_op: _cat(e, "(", a_, " " + js_op + " ", b_, ")")
+            e,
+            x,
+            "jt_string",
+            o,
+            _bool_t(e),
+            lambda a_, b_, js_op=js_op: _cat(e, "(", a_, " " + js_op + " ", b_, ")"),
         )
     x.append(
         e.impl_interface(
@@ -941,8 +1147,20 @@ def _scalar_types(e, x):
                 body(
                     e,
                     e.if_only(
-                        e.not_(e.eq(hf_rec(e, "h_key_str", e.p("xx", xx(e)), e.p("cv", a(e, "key"))), e.s("length"))),
-                        ret_m(e, err_cve(e, loc(e), "js: a string's only field is length")),
+                        e.not_(
+                            e.eq(
+                                hf_rec(
+                                    e,
+                                    "h_key_str",
+                                    e.p("xx", xx(e)),
+                                    e.p("cv", a(e, "key")),
+                                ),
+                                e.s("length"),
+                            )
+                        ),
+                        ret_m(
+                            e, err_cve(e, loc(e), "js: a string's only field is length")
+                        ),
                     ),
                     e.let("v", _to(e, outer(e), a(e, "value"))),
                     e.ret(
@@ -951,27 +1169,48 @@ def _scalar_types(e, x):
                             cv_of(
                                 e,
                                 cve_code(e, e.v("v")),
-                                _jval(e, _unit_t(e, "jt_number"), _cat(e, _jv_expr(e, e.v("v")), ".length")),
+                                _jval(
+                                    e,
+                                    _unit_t(e, "jt_number"),
+                                    _cat(e, _jv_expr(e, e.v("v")), ".length"),
+                                ),
                             ),
                         )
                     ),
                 ),
             ),
             e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey(), e.mb.as_(e.s("length"), e.mb.types_constkey()))),
+            e.p(
+                "keys",
+                e.list_new(
+                    e.mb.types_constkey(),
+                    e.mb.as_(e.s("length"), e.mb.types_constkey()),
+                ),
+            ),
         )
     )
 
     # `null` and `undefined`: their one value is the literal, written `() as js.null`.
-    for obj, marker, lit in [("jt_null", "jnull_m", "null"), ("jt_undefined", "jundef_m", "undefined")]:
+    for obj, marker, lit in [
+        ("jt_null", "jnull_m", "null"),
+        ("jt_undefined", "jundef_m", "undefined"),
+    ]:
         empty = body(
             e,
-            e.if_only(e.not_(has_b(e, xx(e), src_type(e), asp_iface(e, "tuple"))), ret_m(e, dfalse(e))),
+            e.if_only(
+                e.not_(has_b(e, xx(e), src_type(e), asp_iface(e, "tuple"))),
+                ret_m(e, dfalse(e)),
+            ),
             count_let(e, "ne"),
             count_loop(
                 e,
                 "ne",
-                bim0(e, asp_iface(e, "tuple"), "element_types", lookup_v(e, xx(e), src_type(e), asp_iface(e, "tuple"))),
+                bim0(
+                    e,
+                    asp_iface(e, "tuple"),
+                    "element_types",
+                    lookup_v(e, xx(e), src_type(e), asp_iface(e, "tuple")),
+                ),
             ),
             e.ret(e.eq(e.fld(e.v("ne"), "v"), num(e, 0))),
         )
@@ -985,8 +1224,18 @@ def _scalar_types(e, x):
             body(e, e.ret(or_b(e, is_equal(e, xx(e), outer(e), src_type(e)), empty))),
             body(
                 e,
-                e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
-                e.ret(ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), _jval(e, outer(e), e.dstr(lit))))),
+                e.if_only(
+                    is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                    ret_m(e, ok_cve(e, a(e, "cv"))),
+                ),
+                e.ret(
+                    ok_cve(
+                        e,
+                        cv_of(
+                            e, cve_code(e, a(e, "cv")), _jval(e, outer(e), e.dstr(lit))
+                        ),
+                    )
+                ),
             ),
             body(e, e.ret(has(e, xx(e), a(e, "other"), marker))),
             e.dstr(lit),
@@ -1008,6 +1257,133 @@ def _scalar_types(e, x):
     x.append(e.impl_interface(e.v("jt_void"), t(e, "jvoid_m")))
 
 
+def _any_type(e, x):
+    """`any`: a value of any js type (the handle table's element): every js value converts into it (`as`, a retag
+    of the value's expression), `===`/`!==` compare identities, and `any_cast{value, to}` (a named conversion, as
+    the wasm pointer casts: `as` never does it) views it as any js type, unchecked."""
+
+    def retag(cv, to):
+        return ok_cve(e, cv_of(e, cve_code(e, cv), _jval(e, to, _jv_expr(e, cv))))
+
+    _js_type(
+        e,
+        x,
+        "jt_any",
+        e.s("any"),
+        "jany_m",
+        [op_id(e, "eq"), op_id(e, "ne")],
+        body(
+            e,
+            e.ret(
+                or_b(
+                    e,
+                    is_equal(e, xx(e), outer(e), src_type(e)),
+                    has(e, xx(e), src_type(e), "jtype_m"),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.ret(retag(a(e, "cv"), outer(e))),
+        ),
+        body(e, e.ret(has(e, xx(e), a(e, "other"), "jany_m"))),
+        e.dstr("any"),
+    )
+    _eq_impls(e, x, "jt_any")
+    tm.named_conv(
+        e,
+        x,
+        "any_cast_b",
+        "js.any_cast",
+        lambda st: has(e, xx(e), st, "jany_m"),
+        lambda to: has(e, xx(e), to, "jtype_m"),
+        retag,
+    )
+
+
+def _host_type_fns(e, x):
+    """`h_object{name}`, `h_array{elem}`, `h_union{variants: [{name, ty}, ...]}` and `h_members{object, fields,
+    methods}` (lists of `{name, ty}`): the type factories `object`, `array`, `union` and `members` over host values
+    (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a js.object
+    type (a library's misuse otherwise)."""
+    _fn_def(e, x, "h_object", e.rec(e.p("name", str_(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_object",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(
+                    mk(
+                        e,
+                        "jt_obj",
+                        e.p("id", tm.fresh_unique(e)),
+                        e.p("name", a(e, "name")),
+                        e.p("fields", e.list_new(_member_t(e))),
+                        e.p("methods", e.list_new(_member_t(e))),
+                        e.p(
+                            "artifact_id",
+                            e.opt_none(e.mb.builtin("types", "artifact_id_source")),
+                        ),
+                    ),
+                    ty(e),
+                )
+            ),
+        ),
+    )
+    _fn_def(e, x, "h_array", e.rec(e.p("elem", ty(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_array",
+        body(e, e.ret(e.mb.as_(mk(e, "jt_array", e.p("elem", a(e, "elem"))), ty(e)))),
+    )
+    _fn_def(e, x, "h_union", e.rec(e.p("variants", _members_t(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_union",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(mk(e, "jt_union", e.p("variants", a(e, "variants"))), ty(e))
+            ),
+        ),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_members",
+        e.rec(
+            e.p("object", ty(e)),
+            e.p("fields", _members_t(e)),
+            e.p("methods", _members_t(e)),
+        ),
+        tm.unit_t(e),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_members",
+        body(
+            e,
+            e.let("oo", reinterpret(e, a(e, "object"), "jt_obj")),
+            *[
+                e.foreach(
+                    a(e, kind), "en", e.call_m(e.v("oo"), "add_" + kind, e.v("en"))
+                )
+                for kind in ["fields", "methods"]
+            ],
+            e.ret(e.tup()),
+        ),
+    )
+
+
 def _same_types(e, xs, ys):
     """Whether the type lists `xs` and `ys` are pairwise equal."""
     return body(
@@ -1016,14 +1392,24 @@ def _same_types(e, xs, ys):
         count_loop(e, "__n1", xs),
         count_let(e, "__n2"),
         count_loop(e, "__n2", ys),
-        e.if_only(e.not_(e.eq(e.fld(e.v("__n1"), "v"), e.fld(e.v("__n2"), "v"))), ret_m(e, dfalse(e))),
+        e.if_only(
+            e.not_(e.eq(e.fld(e.v("__n1"), "v"), e.fld(e.v("__n2"), "v"))),
+            ret_m(e, dfalse(e)),
+        ),
         e.let("__i", e.rec(e.p("v", e.int_of(0)))),
         e.foreach(
             xs,
             "__x",
             e.seq(
                 e.if_only(
-                    e.not_(is_equal(e, xx(e), e.v("__x"), e.call_m(ys, "get", e.fld(e.v("__i"), "v")))),
+                    e.not_(
+                        is_equal(
+                            e,
+                            xx(e),
+                            e.v("__x"),
+                            e.call_m(ys, "get", e.fld(e.v("__i"), "v")),
+                        )
+                    ),
                     ret_m(e, dfalse(e)),
                 ),
                 e.incr(e.fld(e.v("__i"), "v")),
@@ -1037,7 +1423,11 @@ def _same_opt_type(e, a_, b_):
     """Whether the optional types `a_` and `b_` are both absent or both the same type."""
     return e.if_else(
         e.fld(a_, "is_some"),
-        and_b(e, e.fld(b_, "is_some"), is_equal(e, xx(e), e.fld(a_, "value"), e.fld(b_, "value"))),
+        and_b(
+            e,
+            e.fld(b_, "is_some"),
+            is_equal(e, xx(e), e.fld(a_, "value"), e.fld(b_, "value")),
+        ),
         e.not_(e.fld(b_, "is_some")),
     )
 
@@ -1049,29 +1439,72 @@ def _callable_type(e, x, obj, desc, marker, is_new):
         e,
         x,
         obj,
-        e.s(desc),
+        e.seq(
+            e.let("__ds", e.list_new(str_(e))),
+            e.foreach(
+                in_(e, "params"), "__p", push(e, e.v("__ds"), ty_desc(e, e.v("__p")))
+            ),
+            e.ret(
+                e.cat(
+                    e.s(desc + "("),
+                    e.join(e.v("__ds"), ", "),
+                    e.s(") -> "),
+                    ty_desc(e, in_(e, "ret")),
+                )
+            ),
+        ),
         marker,
         [asp_id(e, "function"), op_id(e, "eq"), op_id(e, "ne")],
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
         body(e, e.ret(ok_cve(e, a(e, "cv")))),
         body(
             e,
-            e.if_only(e.not_(has(e, xx(e), a(e, "other"), marker)), ret_m(e, dfalse(e))),
             e.if_only(
-                e.not_(is_equal(e, xx(e), in_(e, "ret"), acc(e, xx(e), a(e, "other"), marker, "ret"))),
+                e.not_(has(e, xx(e), a(e, "other"), marker)), ret_m(e, dfalse(e))
+            ),
+            e.if_only(
+                e.not_(
+                    is_equal(
+                        e,
+                        xx(e),
+                        in_(e, "ret"),
+                        acc(e, xx(e), a(e, "other"), marker, "ret"),
+                    )
+                ),
                 ret_m(e, dfalse(e)),
             ),
             e.if_only(
-                e.not_(_same_opt_type(e, in_(e, "throws"), acc(e, xx(e), a(e, "other"), marker, "throws"))),
+                e.not_(
+                    _same_opt_type(
+                        e,
+                        in_(e, "throws"),
+                        acc(e, xx(e), a(e, "other"), marker, "throws"),
+                    )
+                ),
                 ret_m(e, dfalse(e)),
             ),
-            e.ret(_same_types(e, in_(e, "params"), acc(e, xx(e), a(e, "other"), marker, "params"))),
+            e.ret(
+                _same_types(
+                    e, in_(e, "params"), acc(e, xx(e), a(e, "other"), marker, "params")
+                )
+            ),
         ),
         e.dstr("function"),
-        [("params", in_(e, "params")), ("ret", in_(e, "ret")), ("throws", in_(e, "throws"))],
+        [
+            ("params", in_(e, "params")),
+            ("ret", in_(e, "ret")),
+            ("throws", in_(e, "throws")),
+        ],
     )
     _eq_impls(e, x, obj)
-    call = _cat(e, "new " if is_new else "", _jv_expr(e, e.v("f")), "(", e.join(e.fld(e.v("args"), "exprs"), ", "), ")")
+    call = _cat(
+        e,
+        "new " if is_new else "",
+        _jv_expr(e, e.v("f")),
+        "(",
+        e.join(e.fld(e.v("args"), "exprs"), ", "),
+        ")",
+    )
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -1093,8 +1526,21 @@ def _callable_type(e, x, obj, desc, marker, is_new):
                         ),
                     ),
                     e.let("r", _fresh(e, _xmod(e))),
-                    push(e, e.v("out"), _inst(e, _cat(e, "var ", e.v("r"), " = ", call, ";"), loc(e))),
-                    e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _jval(e, in_(e, "ret"), e.v("r"), True)))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(e, _cat(e, "var ", e.v("r"), " = ", call, ";"), loc(e)),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                _code_of(e, e.v("out")),
+                                _jval(e, in_(e, "ret"), e.v("r"), True),
+                            ),
+                        )
+                    ),
                 ),
             ),
             e.p("exception_type", in_(e, "throws")),
@@ -1112,16 +1558,38 @@ def _slot_type(e, x):
         "jt_slot",
         e.cat(e.s("js slot "), in_(e, "name")),
         _stand_in_dispatch(e, "jslot_m", in_(e, "base")),
-        body(e, e.ret(type_can_cast_from(e, xx(e), loc(e), in_(e, "base"), src_type(e)))),
+        body(
+            e, e.ret(type_can_cast_from(e, xx(e), loc(e), in_(e, "base"), src_type(e)))
+        ),
         body(
             e,
             e.let("v", _to(e, in_(e, "base"), a(e, "cv"))),
             e.let("out", _insts_new(e)),
             _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-            push(e, e.v("out"), _inst(e, _cat(e, in_(e, "name"), " = ", _jv_expr(e, e.v("v")), ";"), loc(e))),
-            e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _jval(e, outer(e), in_(e, "name"))))),
+            push(
+                e,
+                e.v("out"),
+                _inst(
+                    e,
+                    _cat(e, in_(e, "name"), " = ", _jv_expr(e, e.v("v")), ";"),
+                    loc(e),
+                ),
+            ),
+            e.ret(
+                ok_cve(
+                    e,
+                    cv_of(
+                        e, _code_of(e, e.v("out")), _jval(e, outer(e), in_(e, "name"))
+                    ),
+                )
+            ),
         ),
-        body(e, e.ret(type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "base")))),
+        body(
+            e,
+            e.ret(
+                type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "base"))
+            ),
+        ),
         body(
             e,
             e.ret(
@@ -1130,7 +1598,11 @@ def _slot_type(e, x):
                     xx(e),
                     loc(e),
                     a(e, "dest_type"),
-                    cv_of(e, cve_code(e, a(e, "cv")), _jval(e, in_(e, "base"), in_(e, "name"))),
+                    cv_of(
+                        e,
+                        cve_code(e, a(e, "cv")),
+                        _jval(e, in_(e, "base"), in_(e, "name")),
+                    ),
                 )
             ),
         ),
@@ -1140,23 +1612,29 @@ def _slot_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "jslot_m"),
-                    e.eq(acc(e, xx(e), a(e, "other"), "jslot_m", "name"), in_(e, "name")),
+                    e.eq(
+                        acc(e, xx(e), a(e, "other"), "jslot_m", "name"), in_(e, "name")
+                    ),
                 )
             ),
         ),
     )
-    x.append(e.impl_interface(e.v("jt_slot"), t(e, "jslot_m"), e.p("name", in_(e, "name"))))
+    x.append(
+        e.impl_interface(e.v("jt_slot"), t(e, "jslot_m"), e.p("name", in_(e, "name")))
+    )
 
 
 def _global_type(e, x):
-    """`jglobal{ty}`: the type of compile-time constants naming a js variable or global of type `ty` (the constant's
-    data is the name). It stands in for `ty` (`_stand_in_dispatch`): used, it is that variable, a place."""
+    """`jglobal{name, ty}`: the type of a declaration naming the js variable or global `name` of type `ty` (its
+    values are empties: the declaration is the lowering wrapper over the type). It stands in for `ty`
+    (`_stand_in_dispatch`): used, it is that variable, a place.
+    """
     self_type(
         e,
         x,
         "jglobal",
-        e.cat(e.s("js global "), ty_desc(e, in_(e, "ty"))),
-        rt_dispatch(e, e.mb.types_string(), _stand_in_dispatch(e, "jglobal_m", in_(e, "ty"))),
+        e.cat(e.s("js global "), in_(e, "name"), e.s(": "), ty_desc(e, in_(e, "ty"))),
+        _stand_in_dispatch(e, "jglobal_m", in_(e, "ty")),
         can_cast_from_self(e),
         cast_from_self(e),
         body(
@@ -1165,20 +1643,29 @@ def _global_type(e, x):
                 or_b(
                     e,
                     is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                    type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")),
+                    type_can_cast_from(
+                        e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")
+                    ),
                 )
             ),
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
             e.ret(
                 cast_value(
                     e,
                     xx(e),
                     loc(e),
                     a(e, "dest_type"),
-                    cv_of(e, cve_code(e, a(e, "cv")), _jval(e, in_(e, "ty"), hf(e, "h_gref", a(e, "cv")), False, True)),
+                    cv_of(
+                        e,
+                        cve_code(e, a(e, "cv")),
+                        _jval(e, in_(e, "ty"), in_(e, "name"), False, True),
+                    ),
                 )
             ),
         ),
@@ -1188,15 +1675,24 @@ def _global_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "jglobal_m"),
-                    is_equal(e, xx(e), in_(e, "ty"), acc(e, xx(e), a(e, "other"), "jglobal_m", "ty")),
+                    is_equal(
+                        e,
+                        xx(e),
+                        in_(e, "ty"),
+                        acc(e, xx(e), a(e, "other"), "jglobal_m", "ty"),
+                    ),
                 )
             ),
         ),
     )
-    x.append(e.impl_interface(e.v("jglobal"), t(e, "jglobal_m"), e.p("ty", in_(e, "ty"))))
-    rt_lift_impl(e, x, "jglobal")
-    rt_bind_impl(e, x, "jglobal", e.mb.types_string())
-    rt_use_impl(e, x, "jglobal")
+    x.append(
+        e.impl_interface(
+            e.v("jglobal"),
+            t(e, "jglobal_m"),
+            e.p("name", in_(e, "name")),
+            e.p("ty", in_(e, "ty")),
+        )
+    )
 
 
 def _artifact_id_opt_t(e):
@@ -1209,7 +1705,8 @@ def _obj_exporter(e, x):
     the type's artifact id (kept on the type) and stores its body, any later one (a cycle back to it) is a reference
     to that id. The body's data is `{name, fields, methods}`, each member `{name, ty}` with `ty` the member type's
     artifact; its exporter is this exporter object. Import creates the type, registers it under its id before
-    importing the member types (so a cycle back resolves to it), then attaches the members."""
+    importing the member types (so a cycle back resolves to it), then attaches the members.
+    """
     art_t = e.mb.builtin("types", "artifact")
     obj_t = e.mb.builtin("types", "object")
     json_t = e.mb.builtin("types", "json_value")
@@ -1226,7 +1723,16 @@ def _obj_exporter(e, x):
                 e.call_m(e.v("o"), kind, e.tup()),
                 "mb",
                 e.seq(
-                    e.let("ex", bim(e, e.mb.eval_type(), "artifact_exporter", e.fld(e.v("mb"), "ty"), xx(e))),
+                    e.let(
+                        "ex",
+                        bim(
+                            e,
+                            e.mb.eval_type(),
+                            "artifact_exporter",
+                            e.fld(e.v("mb"), "ty"),
+                            xx(e),
+                        ),
+                    ),
                     e.if_only(
                         e.not_(e.fld(e.v("ex"), "is_some")),
                         ret_m(
@@ -1234,7 +1740,11 @@ def _obj_exporter(e, x):
                             e.eresult_err(
                                 art_t,
                                 loc(e),
-                                e.cat(e.s("js: member type of "), e.fld(e.v("mb"), "name"), e.s(" cannot be exported")),
+                                e.cat(
+                                    e.s("js: member type of "),
+                                    e.fld(e.v("mb"), "name"),
+                                    e.s(" cannot be exported"),
+                                ),
                             ),
                         ),
                     ),
@@ -1265,7 +1775,13 @@ def _obj_exporter(e, x):
                                 str_(e),
                                 json_t,
                                 e.p("name", json_str(e.fld(e.v("mb"), "name"))),
-                                e.p("ty", e.call(e.eval_builtin("artifact_json_encode"), e.v("ma"))),
+                                e.p(
+                                    "ty",
+                                    e.call(
+                                        e.eval_builtin("artifact_json_encode"),
+                                        e.v("ma"),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -1277,7 +1793,10 @@ def _obj_exporter(e, x):
     def json_get(obj, key, kind):
         return e.call(
             e.mb.must_reinterpret(),
-            e.tup(e.fld(e.call_m(obj, "get", e.s(key)), "value"), e.mb.builtin("types", kind)),
+            e.tup(
+                e.fld(e.call_m(obj, "get", e.s(key)), "value"),
+                e.mb.builtin("types", kind),
+            ),
         )
 
     x.append(
@@ -1293,7 +1812,14 @@ def _obj_exporter(e, x):
                     e.if_only(
                         e.fld(e.v("known"), "is_some"),
                         ret_m(
-                            e, e.eresult_ok(art_t, e.call(e.eval_builtin("artifact_ref"), e.fld(e.v("known"), "value")))
+                            e,
+                            e.eresult_ok(
+                                art_t,
+                                e.call(
+                                    e.eval_builtin("artifact_ref"),
+                                    e.fld(e.v("known"), "value"),
+                                ),
+                            ),
                         ),
                     ),
                     e.let(
@@ -1309,6 +1835,60 @@ def _obj_exporter(e, x):
                     e.call_m(e.v("o"), "set_artifact_id", e.v("id")),
                     e.let("fj", member_json("fields")),
                     e.let("mj", member_json("methods")),
+                    # the identity, exported as the unique's own artifact: the exporter of the unique value (its
+                    # constant form's artifact aspect), not of the unique type
+                    e.let(
+                        "uex",
+                        tm.bim0(
+                            e,
+                            tm.asp_iface(e, "artifact"),
+                            "exporter",
+                            e.fld(
+                                tm.lookup(
+                                    e,
+                                    xx(e),
+                                    tm.bim(
+                                        e,
+                                        tm.asp_iface(e, "dynamic_const"),
+                                        "const_form",
+                                        e.fld(
+                                            tm.lookup(
+                                                e,
+                                                xx(e),
+                                                tm.unique_t(e),
+                                                tm.asp_iface(e, "dynamic_const"),
+                                            ),
+                                            "value",
+                                        ),
+                                        xx(e),
+                                    ),
+                                    tm.asp_iface(e, "artifact"),
+                                ),
+                                "value",
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "ida",
+                        unwrap_m(
+                            e,
+                            bim(
+                                e,
+                                exporter_iface,
+                                "export",
+                                e.v("uex"),
+                                e.rec(
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p(
+                                        "value",
+                                        as_object(e, e.call_m(e.v("o"), "id", e.tup())),
+                                    ),
+                                ),
+                            ),
+                            art_t,
+                        ),
+                    ),
                     e.let(
                         "data",
                         e.call(
@@ -1316,7 +1896,17 @@ def _obj_exporter(e, x):
                             e.map_new(
                                 str_(e),
                                 json_t,
-                                e.p("name", json_str(e.call_m(e.v("o"), "name", e.tup()))),
+                                e.p(
+                                    "id",
+                                    e.call(
+                                        e.eval_builtin("artifact_json_encode"),
+                                        e.v("ida"),
+                                    ),
+                                ),
+                                e.p(
+                                    "name",
+                                    json_str(e.call_m(e.v("o"), "name", e.tup())),
+                                ),
                                 e.p("fields", e.v("fj")),
                                 e.p("methods", e.v("mj")),
                             ),
@@ -1326,9 +1916,26 @@ def _obj_exporter(e, x):
                     # An instance's data exports through its type's `artifact` aspect (as `artifact_exporter_impl`).
                     e.let(
                         "sdc",
-                        e.fld(lookup(e, xx(e), lt(e, "jobj_exporter"), asp_iface(e, "dynamic_const")), "value"),
+                        e.fld(
+                            lookup(
+                                e,
+                                xx(e),
+                                lt(e, "jobj_exporter"),
+                                asp_iface(e, "dynamic_const"),
+                            ),
+                            "value",
+                        ),
                     ),
-                    e.let("scf", bim(e, asp_iface(e, "dynamic_const"), "const_form", e.v("sdc"), xx(e))),
+                    e.let(
+                        "scf",
+                        bim(
+                            e,
+                            asp_iface(e, "dynamic_const"),
+                            "const_form",
+                            e.v("sdc"),
+                            xx(e),
+                        ),
+                    ),
                     e.let(
                         "sx",
                         e.opt_some(
@@ -1337,7 +1944,12 @@ def _obj_exporter(e, x):
                                 e,
                                 asp_iface(e, "artifact"),
                                 "exporter",
-                                e.fld(lookup(e, xx(e), e.v("scf"), asp_iface(e, "artifact")), "value"),
+                                e.fld(
+                                    lookup(
+                                        e, xx(e), e.v("scf"), asp_iface(e, "artifact")
+                                    ),
+                                    "value",
+                                ),
                             ),
                         ),
                     ),
@@ -1350,7 +1962,11 @@ def _obj_exporter(e, x):
                                 exporter_iface,
                                 "export",
                                 e.fld(e.v("sx"), "value"),
-                                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", as_object(e, outer(e)))),
+                                e.rec(
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("value", as_object(e, outer(e))),
+                                ),
                             ),
                             art_t,
                         ),
@@ -1359,11 +1975,22 @@ def _obj_exporter(e, x):
                         "bex",
                         e.match_of(
                             e.call(
-                                e.mb.reinterpret(), e.tup(loc(e), e.v("sa"), e.mb.builtin("types", "artifact_inline"))
+                                e.mb.reinterpret(),
+                                e.tup(
+                                    loc(e),
+                                    e.v("sa"),
+                                    e.mb.builtin("types", "artifact_inline"),
+                                ),
                             ),
                             "__i",
                             None,
-                            e.p("ok", e.call(e.eval_builtin("artifact_body_exporter_body"), e.fld(e.v("__i"), "body"))),
+                            e.p(
+                                "ok",
+                                e.call(
+                                    e.eval_builtin("artifact_body_exporter_body"),
+                                    e.fld(e.v("__i"), "body"),
+                                ),
+                            ),
                             e.p(
                                 "errs",
                                 e.call(
@@ -1371,7 +1998,10 @@ def _obj_exporter(e, x):
                                     e.fld(
                                         e.call(
                                             e.mb.must_reinterpret(),
-                                            e.tup(e.v("sa"), e.mb.builtin("types", "artifact_ref")),
+                                            e.tup(
+                                                e.v("sa"),
+                                                e.mb.builtin("types", "artifact_ref"),
+                                            ),
                                         ),
                                         "id",
                                     ),
@@ -1390,12 +2020,19 @@ def _obj_exporter(e, x):
                                 "body",
                                 e.call(
                                     e.eval_builtin("artifact_body"),
-                                    e.rec(e.p("data", e.v("data")), e.p("exporter", e.v("bex"))),
+                                    e.rec(
+                                        e.p("data", e.v("data")),
+                                        e.p("exporter", e.v("bex")),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
-                    e.ret(e.eresult_ok(art_t, e.call(e.eval_builtin("artifact_ref"), e.v("id")))),
+                    e.ret(
+                        e.eresult_ok(
+                            art_t, e.call(e.eval_builtin("artifact_ref"), e.v("id"))
+                        )
+                    ),
                 ),
             ),
             e.p(
@@ -1404,14 +2041,59 @@ def _obj_exporter(e, x):
                     e,
                     e.let(
                         "entries",
-                        e.call(e.mb.must_reinterpret(), e.tup(a(e, "data"), e.mb.builtin("types", "json_object"))),
+                        e.call(
+                            e.mb.must_reinterpret(),
+                            e.tup(a(e, "data"), e.mb.builtin("types", "json_object")),
+                        ),
                     ),
                     e.let(
                         "o",
                         mk(
                             e,
                             "jt_obj",
-                            e.p("name", e.fld(json_get(e.v("entries"), "name", "json_string"), "value")),
+                            e.p(
+                                "id",
+                                e.call(
+                                    e.mb.must_reinterpret(),
+                                    e.tup(
+                                        unwrap_m(
+                                            e,
+                                            e.call(
+                                                e.eval_builtin("artifact_import"),
+                                                e.rec(
+                                                    e.p("xx", xx(e)),
+                                                    e.p("loc", loc(e)),
+                                                    e.p(
+                                                        "artifact",
+                                                        e.call(
+                                                            e.eval_builtin(
+                                                                "artifact_json_decode"
+                                                            ),
+                                                            e.fld(
+                                                                e.call_m(
+                                                                    e.v("entries"),
+                                                                    "get",
+                                                                    e.s("id"),
+                                                                ),
+                                                                "value",
+                                                            ),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                            obj_t,
+                                        ),
+                                        tm.unique_t(e),
+                                    ),
+                                ),
+                            ),
+                            e.p(
+                                "name",
+                                e.fld(
+                                    json_get(e.v("entries"), "name", "json_string"),
+                                    "value",
+                                ),
+                            ),
                             e.p("fields", e.list_new(_member_t(e))),
                             e.p("methods", e.list_new(_member_t(e))),
                             e.p("artifact_id", a(e, "id")),
@@ -1432,13 +2114,21 @@ def _obj_exporter(e, x):
                     ),
                     *[
                         e.foreach(
-                            e.call_m(json_get(e.v("entries"), kind, "json_array"), "elements", e.tup()),
+                            e.call_m(
+                                json_get(e.v("entries"), kind, "json_array"),
+                                "elements",
+                                e.tup(),
+                            ),
                             "el",
                             e.seq(
                                 e.let(
                                     "me",
                                     e.call(
-                                        e.mb.must_reinterpret(), e.tup(e.v("el"), e.mb.builtin("types", "json_object"))
+                                        e.mb.must_reinterpret(),
+                                        e.tup(
+                                            e.v("el"),
+                                            e.mb.builtin("types", "json_object"),
+                                        ),
                                     ),
                                 ),
                                 e.let(
@@ -1453,8 +2143,17 @@ def _obj_exporter(e, x):
                                                 e.p(
                                                     "artifact",
                                                     e.call(
-                                                        e.eval_builtin("artifact_json_decode"),
-                                                        e.fld(e.call_m(e.v("me"), "get", e.s("ty")), "value"),
+                                                        e.eval_builtin(
+                                                            "artifact_json_decode"
+                                                        ),
+                                                        e.fld(
+                                                            e.call_m(
+                                                                e.v("me"),
+                                                                "get",
+                                                                e.s("ty"),
+                                                            ),
+                                                            "value",
+                                                        ),
                                                     ),
                                                 ),
                                             ),
@@ -1466,8 +2165,22 @@ def _obj_exporter(e, x):
                                     e.v("o"),
                                     "add_" + kind,
                                     e.rec(
-                                        e.p("name", e.fld(json_get(e.v("me"), "name", "json_string"), "value")),
-                                        e.p("ty", e.call(e.mb.must_reinterpret(), e.tup(e.v("mt"), ty(e)))),
+                                        e.p(
+                                            "name",
+                                            e.fld(
+                                                json_get(
+                                                    e.v("me"), "name", "json_string"
+                                                ),
+                                                "value",
+                                            ),
+                                        ),
+                                        e.p(
+                                            "ty",
+                                            e.call(
+                                                e.mb.must_reinterpret(),
+                                                e.tup(e.v("mt"), ty(e)),
+                                            ),
+                                        ),
                                     ),
                                 ),
                             ),
@@ -1492,24 +2205,78 @@ def _members_t(e):
 def _key_m(e, label):
     """In a `field` aspect body: binds `key` to the constant field name, else returns an error."""
     return [
-        e.let("sk", lookup(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const())),
+        e.let(
+            "sk",
+            lookup(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()),
+        ),
         e.if_only(
             e.not_(e.fld(e.v("sk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "js: " + label + " field names are constant strings")),
+            ret_m(
+                e,
+                err_cve(
+                    e, loc(e), "js: " + label + " field names are constant strings"
+                ),
+            ),
         ),
         e.let(
             "key",
-            bim(e, e.mb.eval_aspect_string_const(), "get", e.fld(e.v("sk"), "value"), cve_value(e, a(e, "key"))),
+            bim(
+                e,
+                e.mb.eval_aspect_string_const(),
+                "get",
+                e.fld(e.v("sk"), "value"),
+                cve_value(e, a(e, "key")),
+            ),
         ),
     ]
 
 
-def _method_value(e, recv_cv, name, sig):
-    """`recv.name` as a method value: typed `jt_method{name, sig}`, its expression the receiver's."""
+def _method_value(e, recv_cv, form, sig):
+    """A method value over the receiver `recv_cv`: typed `jt_method{form, sig}`, its expression the receiver's."""
     return cv_of(
         e,
         cve_code(e, recv_cv),
-        _jval(e, mk(e, "jt_method", e.p("name", name), e.p("sig", sig)), _jv_expr(e, recv_cv)),
+        _jval(
+            e,
+            mk(e, "jt_method", e.p("form", form), e.p("sig", sig)),
+            _jv_expr(e, recv_cv),
+        ),
+    )
+
+
+def _form_dot(e, name):
+    return e.call(e.lower_v("jmf_dot"), e.rec(e.p("name", name)))
+
+
+def _form_wrap(e, js):
+    return e.call(e.lower_v("jmf_wrap"), e.rec(e.p("js", js)))
+
+
+def _form_eq(e, fa, fb):
+    """Whether two method forms are the same member or the same wrapping function."""
+    no = e.mb.as_(e.b(False), bool_t(e))
+    return e.match_of(
+        fa,
+        "fa",
+        None,
+        e.p(
+            "dot",
+            e.match_of(
+                fb,
+                "fb",
+                no,
+                e.p("dot", e.eq(e.fld(e.v("fa"), "name"), e.fld(e.v("fb"), "name"))),
+            ),
+        ),
+        e.p(
+            "wrap",
+            e.match_of(
+                fb,
+                "fb",
+                no,
+                e.p("wrap", e.eq(e.fld(e.v("fa"), "js"), e.fld(e.v("fb"), "js"))),
+            ),
+        ),
     )
 
 
@@ -1530,7 +2297,8 @@ def _tuple_elems(e, cv, what):
     return [
         e.let("tk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "tuple"))),
         e.if_only(
-            e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, err_cve(e, loc(e), "js: " + what + " must be a tuple"))
+            e.not_(e.fld(e.v("tk"), "is_some")),
+            ret_m(e, err_cve(e, loc(e), "js: " + what + " must be a tuple")),
         ),
         e.let("elems", e.list_new(cve_t(e))),
         e.foreach(
@@ -1539,7 +2307,9 @@ def _tuple_elems(e, cv, what):
                 asp_iface(e, "tuple"),
                 "take_elements",
                 e.fld(e.v("tk"), "value"),
-                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))),
+                e.rec(
+                    e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))
+                ),
             ),
             "er",
             push(e, e.v("elems"), unwrap_cve_m(e, e.v("er"))),
@@ -1548,8 +2318,9 @@ def _tuple_elems(e, cv, what):
 
 
 def _array_type(e, x):
-    """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`, and
-    `foreach` (`for (var x of a)`); a tuple of elements converts to an array literal."""
+    """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`, `a.pop()` (the
+    last element, which an empty array has not: the caller's to know), and `foreach` (`for (var x of a)`); a tuple of
+    elements converts to an array literal."""
     elem = in_(e, "elem")
     _js_type(
         e,
@@ -1560,11 +2331,15 @@ def _array_type(e, x):
         [asp_id(e, "field"), asp_id(e, "iterable"), op_id(e, "eq"), op_id(e, "ne")],
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))
+            ),
             e.let("tk", lookup(e, xx(e), src_type(e), asp_iface(e, "tuple"))),
             e.if_only(e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, dfalse(e))),
             e.foreach(
-                bim0(e, asp_iface(e, "tuple"), "element_types", e.fld(e.v("tk"), "value")),
+                bim0(
+                    e, asp_iface(e, "tuple"), "element_types", e.fld(e.v("tk"), "value")
+                ),
                 "et",
                 e.if_only(
                     e.not_(type_can_cast_from(e, xx(e), loc(e), elem, e.v("et"))),
@@ -1575,7 +2350,10 @@ def _array_type(e, x):
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
             *_tuple_elems(e, a(e, "cv"), "an array literal"),
             e.let("out", _insts_new(e)),
             _append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
@@ -1593,7 +2371,11 @@ def _array_type(e, x):
                 ok_cve(
                     e,
                     cv_of(
-                        e, _code_of(e, e.v("out")), _jval(e, outer(e), _cat(e, "[", e.join(e.v("parts"), ", "), "]"))
+                        e,
+                        _code_of(e, e.v("out")),
+                        _jval(
+                            e, outer(e), _cat(e, "[", e.join(e.v("parts"), ", "), "]")
+                        ),
                     ),
                 )
             ),
@@ -1604,7 +2386,9 @@ def _array_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "jarray_m"),
-                    is_equal(e, xx(e), elem, acc(e, xx(e), a(e, "other"), "jarray_m", "elem")),
+                    is_equal(
+                        e, xx(e), elem, acc(e, xx(e), a(e, "other"), "jarray_m", "elem")
+                    ),
                 )
             ),
         ),
@@ -1619,7 +2403,12 @@ def _array_type(e, x):
         body(
             e,
             e.let("v", _to(e, outer(e), a(e, "value"))),
-            e.let("sk", lookup(e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const())),
+            e.let(
+                "sk",
+                lookup(
+                    e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()
+                ),
+            ),
             e.if_only(
                 e.not_(e.fld(e.v("sk"), "is_some")),
                 e.seq(
@@ -1634,7 +2423,13 @@ def _array_type(e, x):
                                 _jval(
                                     e,
                                     elem,
-                                    _cat(e, _jv_expr(e, e.v("v")), "[", _jv_expr(e, e.v("i")), "]"),
+                                    _cat(
+                                        e,
+                                        _jv_expr(e, e.v("v")),
+                                        "[",
+                                        _jv_expr(e, e.v("i")),
+                                        "]",
+                                    ),
                                     False,
                                     True,
                                 ),
@@ -1645,7 +2440,13 @@ def _array_type(e, x):
             ),
             e.let(
                 "key",
-                bim(e, e.mb.eval_aspect_string_const(), "get", e.fld(e.v("sk"), "value"), cve_value(e, a(e, "key"))),
+                bim(
+                    e,
+                    e.mb.eval_aspect_string_const(),
+                    "get",
+                    e.fld(e.v("sk"), "value"),
+                    cve_value(e, a(e, "key")),
+                ),
             ),
             e.if_only(
                 e.eq(e.v("key"), e.s("length")),
@@ -1656,7 +2457,13 @@ def _array_type(e, x):
                         cv_of(
                             e,
                             cve_code(e, e.v("v")),
-                            _jval(e, _unit_t(e, "jt_number"), _cat(e, _jv_expr(e, e.v("v")), ".length"), False, True),
+                            _jval(
+                                e,
+                                _unit_t(e, "jt_number"),
+                                _cat(e, _jv_expr(e, e.v("v")), ".length"),
+                                False,
+                                True,
+                            ),
                         ),
                     ),
                 ),
@@ -1670,7 +2477,7 @@ def _array_type(e, x):
                         _method_value(
                             e,
                             e.v("v"),
-                            e.s("push"),
+                            _form_dot(e, e.s("push")),
                             mk(
                                 e,
                                 "jt_fn",
@@ -1682,7 +2489,30 @@ def _array_type(e, x):
                     ),
                 ),
             ),
-            e.ret(err_cve(e, loc(e), e.cat(e.s("js: an array has no field "), e.v("key")))),
+            e.if_only(
+                e.eq(e.v("key"), e.s("pop")),
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        _method_value(
+                            e,
+                            e.v("v"),
+                            _form_dot(e, e.s("pop")),
+                            mk(
+                                e,
+                                "jt_fn",
+                                e.p("params", e.list_new(ty(e))),
+                                e.p("ret", elem),
+                                e.p("throws", e.opt_none(ty(e))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(
+                err_cve(e, loc(e), e.cat(e.s("js: an array has no field "), e.v("key")))
+            ),
         ),
     )
     x.append(
@@ -1690,7 +2520,15 @@ def _array_type(e, x):
             e.v("jt_array"),
             asp_iface(e, "iterable"),
             e.p("element_type", elem),
-            e.p("loop_binding", mk(e, "jbinding", e.p("name", _fresh(e, _xmod_must(e, e.v("arg")))), e.p("ty", elem))),
+            e.p(
+                "loop_binding",
+                mk(
+                    e,
+                    "jbinding",
+                    e.p("name", _fresh(e, _xmod_must(e, e.v("arg")))),
+                    e.p("ty", elem),
+                ),
+            ),
             e.p(
                 "element_access",
                 ok_cve(
@@ -1698,7 +2536,15 @@ def _array_type(e, x):
                     cv_of(
                         e,
                         code_none(e, loc(e)),
-                        _jval(e, elem, e.call_m(reinterpret(e, a(e, "loop"), "jbinding"), "name", e.tup())),
+                        _jval(
+                            e,
+                            elem,
+                            e.call_m(
+                                reinterpret(e, a(e, "loop"), "jbinding"),
+                                "name",
+                                e.tup(),
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -1709,11 +2555,27 @@ def _array_type(e, x):
                     e.let("arr", _to(e, outer(e), a(e, "base"))),
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("arr"))),
-                    e.let("name", e.call_m(reinterpret(e, a(e, "loop"), "jbinding"), "name", e.tup())),
+                    e.let(
+                        "name",
+                        e.call_m(
+                            reinterpret(e, a(e, "loop"), "jbinding"), "name", e.tup()
+                        ),
+                    ),
                     push(
                         e,
                         e.v("out"),
-                        _inst(e, _cat(e, "for (var ", e.v("name"), " of ", _jv_expr(e, e.v("arr")), ") {"), loc(e)),
+                        _inst(
+                            e,
+                            _cat(
+                                e,
+                                "for (var ",
+                                e.v("name"),
+                                " of ",
+                                _jv_expr(e, e.v("arr")),
+                                ") {",
+                            ),
+                            loc(e),
+                        ),
                     ),
                     e.let("bi", _insts_new(e)),
                     _append_code(e, e.v("bi"), a(e, "element_bind")),
@@ -1738,12 +2600,19 @@ def _seq_insts(e, *cvs):
 
 def _method_type(e, x):
     """`jt_method{name, sig}`: the method `name` of a receiver, a value whose expression is the receiver's; calling it
-    is `recv.name(args)` (so `this` is the receiver), and binding it binds the receiver."""
+    is `recv.name(args)` (so `this` is the receiver), and binding it binds the receiver.
+    """
     _js_type(
         e,
         x,
         "jt_method",
-        e.cat(e.s("method "), in_(e, "name")),
+        e.match_of(
+            in_(e, "form"),
+            "fm",
+            None,
+            e.p("dot", e.cat(e.s("method "), e.fld(e.v("fm"), "name"))),
+            e.p("wrap", e.cat(e.s("conversion "), e.fld(e.v("fm"), "js"))),
+        ),
         "jmethod_m",
         [asp_id(e, "function")],
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
@@ -1756,17 +2625,43 @@ def _method_type(e, x):
                     has(e, xx(e), a(e, "other"), "jmethod_m"),
                     and_b(
                         e,
-                        e.eq(acc(e, xx(e), a(e, "other"), "jmethod_m", "name"), in_(e, "name")),
-                        is_equal(e, xx(e), in_(e, "sig"), acc(e, xx(e), a(e, "other"), "jmethod_m", "sig")),
+                        _form_eq(
+                            e,
+                            in_(e, "form"),
+                            acc(e, xx(e), a(e, "other"), "jmethod_m", "form"),
+                        ),
+                        is_equal(
+                            e,
+                            xx(e),
+                            in_(e, "sig"),
+                            acc(e, xx(e), a(e, "other"), "jmethod_m", "sig"),
+                        ),
                     ),
                 )
             ),
         ),
         e.dstr("method"),
-        [("name", in_(e, "name")), ("sig", in_(e, "sig"))],
+        [("form", in_(e, "form")), ("sig", in_(e, "sig"))],
     )
     sig = in_(e, "sig")
-    call = _cat(e, _jv_expr(e, e.v("f")), ".", in_(e, "name"), "(", e.join(e.fld(e.v("args"), "exprs"), ", "), ")")
+    call = e.match_of(
+        in_(e, "form"),
+        "fm",
+        None,
+        e.p(
+            "dot",
+            _cat(
+                e,
+                _jv_expr(e, e.v("f")),
+                ".",
+                e.fld(e.v("fm"), "name"),
+                "(",
+                e.join(e.fld(e.v("args"), "exprs"), ", "),
+                ")",
+            ),
+        ),
+        e.p("wrap", _cat(e, e.fld(e.v("fm"), "js"), "(", _jv_expr(e, e.v("f")), ")")),
+    )
     x.append(
         e.impl_interface(
             e.v("jt_method"),
@@ -1789,8 +2684,21 @@ def _method_type(e, x):
                         ),
                     ),
                     e.let("r", _fresh(e, _xmod(e))),
-                    push(e, e.v("out"), _inst(e, _cat(e, "var ", e.v("r"), " = ", call, ";"), loc(e))),
-                    e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _jval(e, e.v("ret"), e.v("r"), True)))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(e, _cat(e, "var ", e.v("r"), " = ", call, ";"), loc(e)),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                _code_of(e, e.v("out")),
+                                _jval(e, e.v("ret"), e.v("r"), True),
+                            ),
+                        )
+                    ),
                 ),
             ),
             e.p("exception_type", acc(e, xx(e), in_(e, "sig"), "jfn_m", "throws")),
@@ -1805,13 +2713,18 @@ def _member_of(e, members, name_expr, bind):
         e.foreach(
             members,
             "__mb",
-            e.if_only(e.eq(e.fld(e.v("__mb"), "name"), name_expr), push(e, e.v(bind), e.fld(e.v("__mb"), "ty"))),
+            e.if_only(
+                e.eq(e.fld(e.v("__mb"), "name"), name_expr),
+                push(e, e.v(bind), e.fld(e.v("__mb"), "ty")),
+            ),
         ),
     ]
 
 
 def _count(e, list_):
-    return e.seq(count_let(e, "__c"), count_loop(e, "__c", list_), e.ret(e.fld(e.v("__c"), "v")))
+    return e.seq(
+        count_let(e, "__c"), count_loop(e, "__c", list_), e.ret(e.fld(e.v("__c"), "v"))
+    )
 
 
 def _object_type(e, x):
@@ -1829,25 +2742,36 @@ def _object_type(e, x):
         [asp_id(e, "field"), op_id(e, "eq"), op_id(e, "ne")],
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))
+            ),
             e.let("rk", lookup(e, xx(e), src_type(e), asp_iface(e, "record"))),
             e.if_only(e.not_(e.fld(e.v("rk"), "is_some")), ret_m(e, dfalse(e))),
             e.let("rn", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
-                bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")),
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
                 "en",
                 e.seq(
                     e.incr(e.fld(e.v("rn"), "v")),
                     *_member_of(e, fields, key_str(e, e.fld(e.v("en"), "key")), "ft"),
-                    e.if_only(e.eq(_count(e, e.v("ft")), e.int_of(0)), ret_m(e, dfalse(e))),
+                    e.if_only(
+                        e.eq(_count(e, e.v("ft")), e.int_of(0)), ret_m(e, dfalse(e))
+                    ),
                 ),
             ),
             e.ret(e.eq(e.fld(e.v("rn"), "v"), _count(e, fields))),
         ),
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
-            e.let("rk", lookup(e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "record"))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let(
+                "rk", lookup(e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "record"))
+            ),
             e.let(
                 "rf",
                 bim(
@@ -1855,7 +2779,11 @@ def _object_type(e, x):
                     asp_iface(e, "record"),
                     "take_fields",
                     e.fld(e.v("rk"), "value"),
-                    e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, a(e, "cv")))),
+                    e.rec(
+                        e.p("xx", xx(e)),
+                        e.p("loc", loc(e)),
+                        e.p("value", cve_value(e, a(e, "cv"))),
+                    ),
                 ),
             ),
             e.let("out", _insts_new(e)),
@@ -1870,18 +2798,28 @@ def _object_type(e, x):
                         _to(
                             e,
                             e.fld(e.v("fd"), "ty"),
-                            unwrap_cve_m(e, e.call_m(e.v("rf"), "get", e.fld(e.v("fd"), "name"))),
+                            unwrap_cve_m(
+                                e, e.call_m(e.v("rf"), "get", e.fld(e.v("fd"), "name"))
+                            ),
                         ),
                     ),
                     _append_code(e, e.v("out"), cve_code(e, e.v("fv"))),
-                    push(e, e.v("parts"), _cat(e, e.fld(e.v("fd"), "name"), ": ", _jv_expr(e, e.v("fv")))),
+                    push(
+                        e,
+                        e.v("parts"),
+                        _cat(e, e.fld(e.v("fd"), "name"), ": ", _jv_expr(e, e.v("fv"))),
+                    ),
                 ),
             ),
             e.ret(
                 ok_cve(
                     e,
                     cv_of(
-                        e, _code_of(e, e.v("out")), _jval(e, outer(e), _cat(e, "{", e.join(e.v("parts"), ", "), "}"))
+                        e,
+                        _code_of(e, e.v("out")),
+                        _jval(
+                            e, outer(e), _cat(e, "{", e.join(e.v("parts"), ", "), "}")
+                        ),
                     ),
                 )
             ),
@@ -1892,15 +2830,17 @@ def _object_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "jobj_m"),
-                    e.eq(acc(e, xx(e), a(e, "other"), "jobj_m", "name"), in_(e, "name")),
+                    e.eq(acc(e, xx(e), a(e, "other"), "jobj_m", "id"), in_(e, "id")),
                 )
             ),
         ),
         e.dstr("object"),
-        [("name", in_(e, "name"))],
+        [("id", in_(e, "id")), ("name", in_(e, "name"))],
         e.opt_some(
             e.eval_builtin("artifact_exporter"),
-            e.mb.as_(mk_arg(e, "jobj_exporter", e.tup()), e.eval_builtin("artifact_exporter")),
+            e.mb.as_(
+                mk_arg(e, "jobj_exporter", e.tup()), e.eval_builtin("artifact_exporter")
+            ),
         ),
     )
     _eq_impls(e, x, "jt_obj")
@@ -1923,16 +2863,41 @@ def _object_type(e, x):
                         cv_of(
                             e,
                             cve_code(e, e.v("v")),
-                            _jval(e, e.v("t0"), _cat(e, _jv_expr(e, e.v("v")), ".", e.v("key")), False, True),
+                            _jval(
+                                e,
+                                e.v("t0"),
+                                _cat(e, _jv_expr(e, e.v("v")), ".", e.v("key")),
+                                False,
+                                True,
+                            ),
                         ),
                     ),
                 ),
             ),
             *_member_of(e, in_(e, "methods"), e.v("key"), "mt"),
-            e.foreach(e.v("mt"), "t0", ret_m(e, ok_cve(e, _method_value(e, e.v("v"), e.v("key"), e.v("t0"))))),
-            e.ret(err_cve(e, loc(e), e.cat(e.s("js: "), in_(e, "name"), e.s(" has no member "), e.v("key")))),
+            e.foreach(
+                e.v("mt"),
+                "t0",
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        _method_value(e, e.v("v"), _form_dot(e, e.v("key")), e.v("t0")),
+                    ),
+                ),
+            ),
+            e.ret(
+                err_cve(
+                    e,
+                    loc(e),
+                    e.cat(
+                        e.s("js: "), in_(e, "name"), e.s(" has no member "), e.v("key")
+                    ),
+                )
+            ),
         ),
     )
+    accessor(e, x, "jt_obj", "id", tm.unique_t(e))
     accessor(e, x, "jt_obj", "name", str_(e))
     accessor(e, x, "jt_obj", "fields", _members_t(e))
     accessor(e, x, "jt_obj", "methods", _members_t(e))
@@ -1944,7 +2909,10 @@ def _object_type(e, x):
             e.mb.builtin("types", "artifact_id_source"),
             e.option_type_none(),
             e.stage(
-                e.mb.set(in_(e, "artifact_id"), e.opt_some(e.mb.builtin("types", "artifact_id_source"), e.v("arg")))
+                e.mb.set(
+                    in_(e, "artifact_id"),
+                    e.opt_some(e.mb.builtin("types", "artifact_id_source"), e.v("arg")),
+                )
             ),
         )
     )
@@ -1999,20 +2967,28 @@ def _union_type(e, x):
         "jt_union",
         e.seq(
             e.let("__ds", e.list_new(str_(e))),
-            e.foreach(variants, "__v", push(e, e.v("__ds"), ty_desc(e, e.fld(e.v("__v"), "ty")))),
+            e.foreach(
+                variants,
+                "__v",
+                push(e, e.v("__ds"), ty_desc(e, e.fld(e.v("__v"), "ty"))),
+            ),
             e.ret(e.join(e.v("__ds"), " | ")),
         ),
         "junion_m",
         [e.eval_builtin("aspect_union_id"), op_id(e, "eq"), op_id(e, "ne")],
         body(
             e,
-            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))
+            ),
             e.let("n", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
                 variants,
                 "vr",
                 e.if_only(
-                    type_can_cast_from(e, xx(e), loc(e), e.fld(e.v("vr"), "ty"), src_type(e)),
+                    type_can_cast_from(
+                        e, xx(e), loc(e), e.fld(e.v("vr"), "ty"), src_type(e)
+                    ),
                     e.incr(e.fld(e.v("n"), "v")),
                 ),
             ),
@@ -2021,16 +2997,28 @@ def _union_type(e, x):
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
-            e.if_only(is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.if_only(
+                is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
+            ),
             e.foreach(
                 variants,
                 "vr",
                 e.if_only(
-                    type_can_cast_from(e, xx(e), loc(e), e.fld(e.v("vr"), "ty"), e.v("st")),
+                    type_can_cast_from(
+                        e, xx(e), loc(e), e.fld(e.v("vr"), "ty"), e.v("st")
+                    ),
                     e.seq(
                         e.let("mv", _to(e, e.fld(e.v("vr"), "ty"), a(e, "cv"))),
                         ret_m(
-                            e, ok_cve(e, cv_of(e, cve_code(e, e.v("mv")), _jval(e, outer(e), _jv_expr(e, e.v("mv")))))
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    cve_code(e, e.v("mv")),
+                                    _jval(e, outer(e), _jv_expr(e, e.v("mv"))),
+                                ),
+                            ),
                         ),
                     ),
                 ),
@@ -2039,9 +3027,14 @@ def _union_type(e, x):
         ),
         body(
             e,
-            e.if_only(e.not_(has(e, xx(e), a(e, "other"), "junion_m")), ret_m(e, dfalse(e))),
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "other"), "junion_m")), ret_m(e, dfalse(e))
+            ),
             e.let("ov", acc(e, xx(e), a(e, "other"), "junion_m", "variants")),
-            e.if_only(e.not_(e.eq(_count(e, variants), _count(e, e.v("ov")))), ret_m(e, dfalse(e))),
+            e.if_only(
+                e.not_(e.eq(_count(e, variants), _count(e, e.v("ov")))),
+                ret_m(e, dfalse(e)),
+            ),
             e.let("i", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
                 variants,
@@ -2051,8 +3044,17 @@ def _union_type(e, x):
                     e.if_only(
                         or_b(
                             e,
-                            e.not_(e.eq(e.fld(e.v("vr"), "name"), e.fld(e.v("o0"), "name"))),
-                            e.not_(is_equal(e, xx(e), e.fld(e.v("vr"), "ty"), e.fld(e.v("o0"), "ty"))),
+                            e.not_(
+                                e.eq(e.fld(e.v("vr"), "name"), e.fld(e.v("o0"), "name"))
+                            ),
+                            e.not_(
+                                is_equal(
+                                    e,
+                                    xx(e),
+                                    e.fld(e.v("vr"), "ty"),
+                                    e.fld(e.v("o0"), "ty"),
+                                )
+                            ),
                         ),
                         ret_m(e, dfalse(e)),
                     ),
@@ -2076,7 +3078,10 @@ def _union_type(e, x):
             e.p(
                 "variants",
                 e.seq(
-                    e.let("__vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
+                    e.let(
+                        "__vs",
+                        e.list_new(e.mb.builtin("types", "aspect_union_variant")),
+                    ),
                     e.foreach(
                         variants,
                         "__v",
@@ -2086,7 +3091,13 @@ def _union_type(e, x):
                             e.call(
                                 e.eval_builtin("aspect_union_variant"),
                                 e.rec(
-                                    e.p("key", e.mb.as_(e.fld(e.v("__v"), "name"), e.mb.types_constkey())),
+                                    e.p(
+                                        "key",
+                                        e.mb.as_(
+                                            e.fld(e.v("__v"), "name"),
+                                            e.mb.types_constkey(),
+                                        ),
+                                    ),
                                     e.p("type", e.fld(e.v("__v"), "ty")),
                                 ),
                             ),
@@ -2110,7 +3121,11 @@ def _union_type(e, x):
                                     e,
                                     _bool_t(e),
                                     _union_test(
-                                        e, _tag(e, xx(e), variant_ty(a(e, "variant_index"))), _jv_expr(e, e.v("b"))
+                                        e,
+                                        _tag(
+                                            e, xx(e), variant_ty(a(e, "variant_index"))
+                                        ),
+                                        _jv_expr(e, e.v("b")),
                                     ),
                                 ),
                             ),
@@ -2129,7 +3144,11 @@ def _union_type(e, x):
                             cv_of(
                                 e,
                                 cve_code(e, e.v("b")),
-                                _jval(e, variant_ty(a(e, "variant_index")), _jv_expr(e, e.v("b"))),
+                                _jval(
+                                    e,
+                                    variant_ty(a(e, "variant_index")),
+                                    _jv_expr(e, e.v("b")),
+                                ),
                             ),
                         )
                     ),
@@ -2141,13 +3160,19 @@ def _union_type(e, x):
 
 def _match_hook(e):
     """`match`: the base's code once, then `_arms_layout` over the cases' tags (each test a `bool`); the else arm is
-    the fallback or, without one, the last case (the match is exhaustive, so it needs no test)."""
+    the fallback or, without one, the last case (the match is exhaustive, so it needs no test).
+    """
     fb = a(e, "fallback")
     return _arms_layout(
         e,
-        e.if_only(e.not_(cve_has(e, a(e, "base"))), ret_m(e, err_cve(e, loc(e), "js: match: the value has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, a(e, "base"))),
+            ret_m(e, err_cve(e, loc(e), "js: match: the value has no value")),
+        ),
         _append_code(e, e.v("out"), cve_code(e, a(e, "base"))),
-        e.let("arms", e.list_new(e.rec(e.p("condition", cve_t(e)), e.p("body", cve_t(e))))),
+        e.let(
+            "arms", e.list_new(e.rec(e.p("condition", cve_t(e)), e.p("body", cve_t(e))))
+        ),
         count_let(e, "ncase"),
         count_loop(e, "ncase", a(e, "cases")),
         e.let("elsm", e.map_new(str_(e), cve_t(e))),
@@ -2158,18 +3183,32 @@ def _match_hook(e):
             e.seq(
                 e.incr(e.fld(e.v("ci0"), "v")),
                 e.if_else(
-                    and_b(e, e.not_(e.fld(fb, "is_some")), e.eq(e.fld(e.v("ci0"), "v"), e.fld(e.v("ncase"), "v"))),
-                    e.call_m(e.v("elsm"), "put", e.tup(e.s("else"), e.fld(e.v("cs"), "body"))),
+                    and_b(
+                        e,
+                        e.not_(e.fld(fb, "is_some")),
+                        e.eq(e.fld(e.v("ci0"), "v"), e.fld(e.v("ncase"), "v")),
+                    ),
+                    e.call_m(
+                        e.v("elsm"), "put", e.tup(e.s("else"), e.fld(e.v("cs"), "body"))
+                    ),
                     push(
                         e,
                         e.v("arms"),
-                        e.rec(e.p("condition", e.fld(e.v("cs"), "test")), e.p("body", e.fld(e.v("cs"), "body"))),
+                        e.rec(
+                            e.p("condition", e.fld(e.v("cs"), "test")),
+                            e.p("body", e.fld(e.v("cs"), "body")),
+                        ),
                     ),
                 ),
             ),
         ),
         e.let(
-            "els", e.if_else(e.fld(fb, "is_some"), fb, e.opt_some(cve_t(e), e.call_m(e.v("elsm"), "get", e.s("else"))))
+            "els",
+            e.if_else(
+                e.fld(fb, "is_some"),
+                fb,
+                e.opt_some(cve_t(e), e.call_m(e.v("elsm"), "get", e.s("else"))),
+            ),
         ),
     )
 
@@ -2186,7 +3225,9 @@ def _exc_transfer(e, out, next_opt, val, mod=None):
         e.fld(next_opt, "is_some"),
         e.seq(
             e.let("__nl", _lbl(e, e.fld(next_opt, "value"), mod)),
-            push(e, out, _inst(e, _cat(e, "var ", e.v("__nl"), "x = ", val, ";"), loc(e))),
+            push(
+                e, out, _inst(e, _cat(e, "var ", e.v("__nl"), "x = ", val, ";"), loc(e))
+            ),
             push(e, out, _inst(e, _cat(e, "break ", e.v("__nl"), ";"), loc(e))),
         ),
         push(e, out, _inst(e, _cat(e, "throw ", val, ";"), loc(e))),
@@ -2205,7 +3246,11 @@ def _exc_hooks(e):
             e.eresult_ok(
                 code_t(e),
                 _code_of(
-                    e, e.list_new(lt(e, "jinst"), _inst(e, _cat(e, "break ", _lbl(e, a(e, "dest")), ";"), loc(e)))
+                    e,
+                    e.list_new(
+                        lt(e, "jinst"),
+                        _inst(e, _cat(e, "break ", _lbl(e, a(e, "dest")), ";"), loc(e)),
+                    ),
                 ),
             ),
         ),
@@ -2216,20 +3261,46 @@ def _exc_hooks(e):
                 e.let("ins", hf(e, "h_insts", a(e, "inner"))),
                 count_let(e, "ni"),
                 count_loop(e, "ni", e.v("ins")),
-                e.if_only(e.eq(e.fld(e.v("ni"), "v"), num(e, 0)), ret_m(e, e.eresult_ok(code_t(e), a(e, "inner")))),
+                e.if_only(
+                    e.eq(e.fld(e.v("ni"), "v"), num(e, 0)),
+                    ret_m(e, e.eresult_ok(code_t(e), a(e, "inner"))),
+                ),
                 e.let("d", _lbl(e, a(e, "dest"))),
                 e.let("ce", _fresh(e, in_(e, "mod"))),
                 e.let("out", _insts_new(e)),
                 push(e, e.v("out"), _inst(e, e.s("try {"), loc(e))),
                 _push_indented(e, e.v("ins"), e.dstr(""), "  "),
-                push(e, e.v("out"), _inst(e, _cat(e, "} catch (", e.v("ce"), ") {"), loc(e))),
                 push(
                     e,
                     e.v("out"),
-                    _inst(e, _cat(e, "  if (", e.v("ce"), " instanceof Panic$) throw ", e.v("ce"), ";"), loc(e)),
+                    _inst(e, _cat(e, "} catch (", e.v("ce"), ") {"), loc(e)),
                 ),
-                push(e, e.v("out"), _inst(e, _cat(e, "  var ", e.v("d"), "x = ", e.v("ce"), ";"), loc(e))),
-                push(e, e.v("out"), _inst(e, _cat(e, "  break ", e.v("d"), ";"), loc(e))),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e,
+                        _cat(
+                            e,
+                            "  if (",
+                            e.v("ce"),
+                            " instanceof Panic$) throw ",
+                            e.v("ce"),
+                            ";",
+                        ),
+                        loc(e),
+                    ),
+                ),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e, _cat(e, "  var ", e.v("d"), "x = ", e.v("ce"), ";"), loc(e)
+                    ),
+                ),
+                push(
+                    e, e.v("out"), _inst(e, _cat(e, "  break ", e.v("d"), ";"), loc(e))
+                ),
                 push(e, e.v("out"), _inst(e, e.s("}"), loc(e))),
                 e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
             ),
@@ -2250,7 +3321,11 @@ def _exc_hooks(e):
                             xx(e),
                             loc(e),
                             a(e, "caller_exc"),
-                            cv_of(e, code_none(e, loc(e)), _jval(e, a(e, "callee_exc"), _cat(e, e.v("k"), "x"))),
+                            cv_of(
+                                e,
+                                code_none(e, loc(e)),
+                                _jval(e, a(e, "callee_exc"), _cat(e, e.v("k"), "x")),
+                            ),
                         ),
                         "__r",
                         None,
@@ -2266,7 +3341,11 @@ def _exc_hooks(e):
                 ),
                 _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
                 _exc_transfer(e, e.v("out"), a(e, "next"), _jv_expr(e, e.v("v"))),
-                e.ret(e.eresult_ok(opt_code_t, e.opt_some(code_t(e), _code_of(e, e.v("out"))))),
+                e.ret(
+                    e.eresult_ok(
+                        opt_code_t, e.opt_some(code_t(e), _code_of(e, e.v("out")))
+                    )
+                ),
             ),
         ),
         # An unwinding cleanup: its landing, the drops, then on to the parent landing (or out of the function).
@@ -2289,12 +3368,20 @@ def _exc_hooks(e):
                 e,
                 e.if_only(
                     e.fld(a(e, "argument"), "is_some"),
-                    e.mb.panic(e.s("js target: exits carry their values in slots, not as arguments")),
+                    e.mb.panic(
+                        e.s(
+                            "js target: exits carry their values in slots, not as arguments"
+                        )
+                    ),
                 ),
                 e.let("out", _insts_new(e)),
                 push(e, e.v("out"), _label_inst(e, _lbl(e, a(e, "key")), loc(e))),
                 _append_code(e, e.v("out"), a(e, "cleanup")),
-                push(e, e.v("out"), _inst(e, _cat(e, "break ", _lbl(e, a(e, "next")), ";"), loc(e))),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(e, _cat(e, "break ", _lbl(e, a(e, "next")), ";"), loc(e)),
+                ),
                 e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
             ),
         ),
@@ -2303,7 +3390,12 @@ def _exc_hooks(e):
             e.eresult_ok(
                 e.mb.eval_binding(),
                 e.mb.as_(
-                    mk(e, "jbinding", e.p("name", _fresh(e, in_(e, "mod"))), e.p("ty", a(e, "type"))),
+                    mk(
+                        e,
+                        "jbinding",
+                        e.p("name", _fresh(e, in_(e, "mod"))),
+                        e.p("ty", a(e, "type")),
+                    ),
                     e.mb.eval_binding(),
                 ),
             ),
@@ -2321,17 +3413,7 @@ def _try_hook(e):
         e,
         e.let("mod", in_(e, "mod")),
         e.let("join", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-        e.let(
-            "st",
-            e.rec(
-                e.p("ended", e.int_of(1)),
-                e.p("has", e.int_of(0)),
-                e.p("novalue", e.int_of(0)),
-                e.p("typed", e.int_of(0)),
-                e.p("res", _fresh(e, e.v("mod"))),
-            ),
-        ),
-        e.let("rt", e.list_new(ty(e))),
+        tm.arms_state(e, e.p("res", _fresh(e, e.v("mod")))),
         e.let("bo", _insts_new(e)),
         e.let("b", a(e, "body")),
         _arm_stmts(e, "b"),
@@ -2353,7 +3435,11 @@ def _try_hook(e):
                         _cat(
                             e,
                             "var ",
-                            e.call_m(reinterpret(e, e.fld(e.v("cc"), "binding"), "jbinding"), "name", e.tup()),
+                            e.call_m(
+                                reinterpret(e, e.fld(e.v("cc"), "binding"), "jbinding"),
+                                "name",
+                                e.tup(),
+                            ),
                             " = ",
                             e.v("h"),
                             "x;",
@@ -2365,25 +3451,26 @@ def _try_hook(e):
                 _arm_stmts(e, "cb"),
                 e.if_only(
                     e.not_(cve_ended(e, e.v("cb"))),
-                    push(e, e.v("bo"), _inst(e, _cat(e, "break ", e.v("join"), ";"), loc(e))),
+                    push(
+                        e,
+                        e.v("bo"),
+                        _inst(e, _cat(e, "break ", e.v("join"), ";"), loc(e)),
+                    ),
                 ),
             ),
         ),
         push(e, e.v("bo"), _label_inst(e, e.v("join"), loc(e))),
         e.if_only(
-            e.fld(a(e, "finally_normal"), "is_some"), _append_code(e, e.v("bo"), e.fld(a(e, "finally_normal"), "value"))
+            e.fld(a(e, "finally_normal"), "is_some"),
+            _append_code(e, e.v("bo"), e.fld(a(e, "finally_normal"), "value")),
         ),
-        e.if_only(
-            e.eq(e.fld(e.v("st"), "ended"), num(e, 1)),
-            ret_m(e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), _code_of(e, e.v("bo"))))),
-        ),
-        e.if_only(e.eq(e.fld(e.v("st"), "has"), num(e, 0)), ret_m(e, ok_cve(e, cv_no(e, _code_of(e, e.v("bo")))))),
-        e.if_only(
-            e.eq(e.fld(e.v("st"), "novalue"), num(e, 1)),
-            ret_m(e, err_cve(e, loc(e), "try: the body and the catch must both yield a value or neither")),
-        ),
+        *tm.arms_finish(e, _code_of(e, e.v("bo")), "try"),
         e.let("all", _insts_new(e)),
-        push(e, e.v("all"), _inst(e, _cat(e, "var ", e.fld(e.v("st"), "res"), ";"), loc(e))),
+        push(
+            e,
+            e.v("all"),
+            _inst(e, _cat(e, "var ", e.fld(e.v("st"), "res"), ";"), loc(e)),
+        ),
         e.foreach(e.v("bo"), "i0", push(e, e.v("all"), e.v("i0"))),
         e.ret(
             ok_cve(
@@ -2391,7 +3478,7 @@ def _try_hook(e):
                 cv_of(
                     e,
                     _code_of(e, e.v("all")),
-                    _jval(e, e.call_m(e.v("rt"), "get", e.int_of(0)), e.fld(e.v("st"), "res")),
+                    _jval(e, e.fld(e.v("st"), "ty", "value"), e.fld(e.v("st"), "res")),
                 ),
             )
         ),
@@ -2403,21 +3490,32 @@ def _raise_types(e, x):
     enclosing function's exception type, along the core's exception destination (`eval.exc_dest`: the unwinding
     cleanups, then the catch or out of the function), as the dynamic target's `throw` does. `panic(message)` throws a
     `Panic$` error that no catch takes."""
-    for obj, marker, desc in [("jthrow", "jthrow_m", "js throw"), ("jpanic", "jpanic_m", "js panic")]:
+    for obj, marker, desc in [
+        ("jthrow", "jthrow_m", "js throw"),
+        ("jpanic", "jpanic_m", "js panic"),
+    ]:
         self_type(
             e,
             x,
             obj,
             e.s(desc),
-            e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
-            tm.can_cast_from_unit(e),
-            tm.cast_from_empty(e),
+            e.aspect_dispatch(
+                lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")
+            ),
+            tm.no_cast_from(e),
+            tm.cast_from_panic(e),
             no_cast_to(e),
             cast_to_panic(e),
             body(e, e.ret(has(e, xx(e), a(e, "other"), marker))),
         )
         x.append(e.impl_interface(e.v(obj), t(e, marker)))
-        x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), e.p("bind", tm.bind_empty(e, "jebinding"))))
+        x.append(
+            e.impl_interface(
+                e.v(obj),
+                e.mb.eval_aspect_bind(),
+                e.p("bind", tm.bind_empty(e, "jebinding")),
+            )
+        )
     exc = e.fld(xx(e), "current_exception_type")
     x.append(
         e.impl_interface(
@@ -2429,19 +3527,40 @@ def _raise_types(e, x):
                     e,
                     e.if_only(
                         e.not_(e.fld(exc, "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "js throw: the enclosing function declares no exception type")),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "js throw: the enclosing function declares no exception type",
+                            ),
+                        ),
                     ),
                     e.let("v", _to(e, e.fld(exc, "value"), a(e, "argument"))),
                     e.let(
                         "dest",
                         unwrap_cve_m(
-                            e, e.call(e.eval_builtin("exc_dest"), e.rec(e.p("xx", xx(e)), e.p("loc", loc(e))))
+                            e,
+                            e.call(
+                                e.eval_builtin("exc_dest"),
+                                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e))),
+                            ),
                         ),
                     ),
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    _exc_transfer(e, e.v("out"), e.v("dest"), _jv_expr(e, e.v("v")), _xmod(e)),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), _code_of(e, e.v("out"))))),
+                    _exc_transfer(
+                        e, e.v("out"), e.v("dest"), _jv_expr(e, e.v("v")), _xmod(e)
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            e.call(
+                                e.eval_builtin("codevalue_control_ended"),
+                                _code_of(e, e.v("out")),
+                            ),
+                        )
+                    ),
                 ),
             ),
             e.p("exception_type", e.option_type_lowered_none()),
@@ -2458,8 +3577,24 @@ def _raise_types(e, x):
                     e.let("v", _to(e, _string_t(e), a(e, "argument"))),
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    push(e, e.v("out"), _inst(e, _cat(e, "throw new Panic$(", _jv_expr(e, e.v("v")), ");"), loc(e))),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), _code_of(e, e.v("out"))))),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(
+                            e,
+                            _cat(e, "throw new Panic$(", _jv_expr(e, e.v("v")), ");"),
+                            loc(e),
+                        ),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            e.call(
+                                e.eval_builtin("codevalue_control_ended"),
+                                _code_of(e, e.v("out")),
+                            ),
+                        )
+                    ),
                 ),
             ),
             e.p("exception_type", e.option_type_lowered_none()),
@@ -2469,7 +3604,672 @@ def _raise_types(e, x):
 
 def _xmod_must(e, xx_):
     """The module of the target in the context `xx_` (always the js target in a js type's aspect)."""
-    return e.call_m(e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx_, "target"), lt(e, "jtarget"))), "mod", e.tup())
+    return e.call_m(
+        e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx_, "target"), lt(e, "jtarget"))),
+        "mod",
+        e.tup(),
+    )
+
+
+def _definition_fn(e, x, kind):
+    """`js.<kind>` for the type kinds (`fn`, `ctor`, `array`, `object`, `members`, `union`): a const function over
+    its record of constants (`fn`/`ctor` take an optional `throws`), yielding the type (`members`: no value).
+    """
+
+    def is_(k):
+        return e.mb.as_(e.b(kind == k), bool_t(e))
+
+    want = {
+        "fn": ["params", "ret"],
+        "ctor": ["params", "ret"],
+        "array": ["elem"],
+        "object": ["name"],
+        "members": ["object", "fields", "methods"],
+    }
+    stmts = [
+        e.let("argv", a(e, "argument")),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "js definition argument has no value")),
+        ),
+        e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
+        e.if_only(
+            e.not_(e.fld(e.v("rk"), "is_some")),
+            ret_m(e, err_cve(e, loc(e), "js definition argument must be a record")),
+        ),
+        e.let(
+            "fields",
+            bim(
+                e,
+                asp_iface(e, "record"),
+                "take_fields",
+                e.fld(e.v("rk"), "value"),
+                e.rec(
+                    e.p("xx", xx(e)),
+                    e.p("loc", loc(e)),
+                    e.p("value", cve_value(e, e.v("argv"))),
+                ),
+            ),
+        ),
+    ]
+    if kind == "union":
+        stmts += [
+            e.let("vs", e.list_new(_member_t(e))),
+            e.let("tags", e.list_new(str_(e))),
+            e.foreach(
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
+                "en",
+                e.seq(
+                    e.let("vk", key_str(e, e.fld(e.v("en"), "key"))),
+                    e.let("vcv", _jgfn_field(e, e.v("vk"))),
+                    *tm.const_type_arg(e, "js union", e.v("vcv"), "vt"),
+                    e.if_only(
+                        or_b(
+                            e,
+                            e.not_(has(e, xx(e), e.v("vt"), "jtype_m")),
+                            or_b(
+                                e,
+                                has(e, xx(e), e.v("vt"), "junion_m"),
+                                has(e, xx(e), e.v("vt"), "jmethod_m"),
+                            ),
+                        ),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                e.cat(
+                                    e.s(
+                                        "js union members must be plain js types, not "
+                                    ),
+                                    ty_desc(e, e.v("vt")),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let("vtag", _tag(e, xx(e), e.v("vt"))),
+                    e.foreach(
+                        e.v("tags"),
+                        "t0",
+                        e.if_only(
+                            e.eq(e.v("t0"), e.v("vtag")),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    e.cat(
+                                        e.s(
+                                            "js union members cannot be told apart: two have the runtime tag "
+                                        ),
+                                        e.v("vtag"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    push(e, e.v("tags"), e.v("vtag")),
+                    push(
+                        e,
+                        e.v("vs"),
+                        e.rec(e.p("name", e.v("vk")), e.p("ty", e.v("vt"))),
+                    ),
+                ),
+            ),
+            e.let("ut", mk(e, "jt_union", e.p("variants", e.v("vs")))),
+            ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("ut"), ty(e)))))),
+        ]
+    else:
+        stmts += [
+            # `fn` and `ctor` take an optional `throws`.
+            e.let("hast", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
+                "en0",
+                e.if_only(
+                    e.eq(key_str(e, e.fld(e.v("en0"), "key")), e.s("throws")),
+                    e.mb.set(e.fld(e.v("hast"), "v"), e.b(True)),
+                ),
+            ),
+            e.let(
+                "want",
+                e.if_else(
+                    e.fld(e.v("hast"), "v"),
+                    e.list_new(str_(e), *[e.s(w) for w in want[kind] + ["throws"]]),
+                    e.list_new(str_(e), *[e.s(w) for w in want[kind]]),
+                ),
+            ),
+            e.let("kc", e.rec(e.p("n", e.int_of(0)), e.p("bad", e.opt_none(str_(e))))),
+            e.foreach(
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
+                "en",
+                e.seq(
+                    e.incr(e.fld(e.v("kc"), "n")),
+                    e.let("ks", key_str(e, e.fld(e.v("en"), "key"))),
+                    e.let("hit", e.rec(e.p("v", dfalse(e)))),
+                    e.foreach(
+                        e.v("want"),
+                        "w",
+                        e.if_only(
+                            e.eq(e.v("w"), e.v("ks")),
+                            e.mb.set(e.fld(e.v("hit"), "v"), e.b(True)),
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(e.fld(e.v("hit"), "v")),
+                        e.mb.set(
+                            e.fld(e.v("kc"), "bad"), e.opt_some(str_(e), e.v("ks"))
+                        ),
+                    ),
+                ),
+            ),
+            count_let(e, "wn"),
+            count_loop(e, "wn", e.v("want")),
+            e.if_only(
+                or_b(
+                    e,
+                    e.fld(e.fld(e.v("kc"), "bad"), "is_some"),
+                    e.not_(e.eq(e.fld(e.v("kc"), "n"), e.fld(e.v("wn"), "v"))),
+                ),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s("js definition takes exactly the fields "),
+                            e.join(e.v("want"), ", "),
+                        ),
+                    ),
+                ),
+            ),
+        ]
+        if kind in ("fn", "ctor"):
+            stmts += [
+                e.let("ptys", e.list_new(ty(e))),
+                e.let("pcv", _jgfn_field(e, "params")),
+                e.let(
+                    "ptk",
+                    lookup(e, xx(e), cve_type(e, e.v("pcv")), asp_iface(e, "tuple")),
+                ),
+                e.if_only(
+                    e.not_(e.fld(e.v("ptk"), "is_some")),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e, loc(e), "js fn/ctor params must be a tuple of types"
+                        ),
+                    ),
+                ),
+                e.foreach(
+                    bim(
+                        e,
+                        asp_iface(e, "tuple"),
+                        "take_elements",
+                        e.fld(e.v("ptk"), "value"),
+                        e.rec(
+                            e.p("xx", xx(e)),
+                            e.p("loc", loc(e)),
+                            e.p("value", cve_value(e, e.v("pcv"))),
+                        ),
+                    ),
+                    "er",
+                    e.seq(
+                        e.let("ecv", unwrap_cve_m(e, e.v("er"))),
+                        *tm.const_type_arg(e, "js fn/ctor", e.v("ecv"), "pt"),
+                        e.if_only(
+                            e.not_(has(e, xx(e), e.v("pt"), "jtype_m")),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    e.cat(
+                                        e.s(
+                                            "js fn/ctor parameters must be js types, not "
+                                        ),
+                                        ty_desc(e, e.v("pt")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        push(e, e.v("ptys"), e.v("pt")),
+                    ),
+                ),
+                e.let("rcv", _jgfn_field(e, "ret")),
+                *tm.const_type_arg(e, "js fn/ctor", e.v("rcv"), "rt"),
+                e.if_only(
+                    e.not_(
+                        or_b(
+                            e,
+                            has(e, xx(e), e.v("rt"), "jtype_m"),
+                            and_b(e, is_("fn"), has(e, xx(e), e.v("rt"), "jvoid_m")),
+                        )
+                    ),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s(
+                                    "js fn/ctor ret must be a js type (or void for fn), not "
+                                ),
+                                ty_desc(e, e.v("rt")),
+                            ),
+                        ),
+                    ),
+                ),
+                e.let("thrs", e.list_new(ty(e))),
+                e.if_only(
+                    e.fld(e.v("hast"), "v"),
+                    e.seq(
+                        e.let("tcv", _jgfn_field(e, "throws")),
+                        *tm.const_type_arg(e, "js fn/ctor", e.v("tcv"), "tt"),
+                        e.if_only(
+                            e.not_(has(e, xx(e), e.v("tt"), "jtype_m")),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    e.cat(
+                                        e.s(
+                                            "js fn/ctor throws must be a js type, not "
+                                        ),
+                                        ty_desc(e, e.v("tt")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        push(e, e.v("thrs"), e.v("tt")),
+                    ),
+                ),
+                e.let(
+                    "thr",
+                    e.if_else(
+                        e.fld(e.v("hast"), "v"),
+                        e.opt_some(ty(e), e.call_m(e.v("thrs"), "get", e.int_of(0))),
+                        e.opt_none(ty(e)),
+                    ),
+                ),
+                e.let(
+                    "sig",
+                    e.if_else(
+                        is_("fn"),
+                        e.mb.as_(
+                            mk(
+                                e,
+                                "jt_fn",
+                                e.p("params", e.v("ptys")),
+                                e.p("ret", e.v("rt")),
+                                e.p("throws", e.v("thr")),
+                            ),
+                            ty(e),
+                        ),
+                        e.mb.as_(
+                            mk(
+                                e,
+                                "jt_ctor",
+                                e.p("params", e.v("ptys")),
+                                e.p("ret", e.v("rt")),
+                                e.p("throws", e.v("thr")),
+                            ),
+                            ty(e),
+                        ),
+                    ),
+                ),
+                ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.v("sig"))))),
+            ]
+        elif kind == "array":
+            stmts += [
+                e.let("ecv", _jgfn_field(e, "elem")),
+                *tm.const_type_arg(e, "js array", e.v("ecv"), "el"),
+                e.if_only(
+                    e.not_(has(e, xx(e), e.v("el"), "jtype_m")),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("js array elem must be a js type, not "),
+                                ty_desc(e, e.v("el")),
+                            ),
+                        ),
+                    ),
+                ),
+                e.let("at", mk(e, "jt_array", e.p("elem", e.v("el")))),
+                ret_m(
+                    e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("at"), ty(e)))))
+                ),
+            ]
+        elif kind == "members":
+            stmts += [
+                e.let("ocv", _jgfn_field(e, "object")),
+                *tm.const_type_arg(e, "js members", e.v("ocv"), "ot"),
+                e.if_only(
+                    e.not_(has(e, xx(e), e.v("ot"), "jobj_m")),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("js members object must be a js.object type, not "),
+                                ty_desc(e, e.v("ot")),
+                            ),
+                        ),
+                    ),
+                ),
+                e.let("oo", reinterpret(e, e.v("ot"), "jt_obj")),
+                *[
+                    e.seq(
+                        e.let(kind + "_cv", _jgfn_field(e, kind)),
+                        e.let(
+                            kind + "_rk",
+                            lookup(
+                                e,
+                                xx(e),
+                                cve_type(e, e.v(kind + "_cv")),
+                                asp_iface(e, "record"),
+                            ),
+                        ),
+                        e.if_only(
+                            e.not_(e.fld(e.v(kind + "_rk"), "is_some")),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    "js members " + kind + " must be a record of types",
+                                ),
+                            ),
+                        ),
+                        e.let(
+                            kind + "_f",
+                            bim(
+                                e,
+                                asp_iface(e, "record"),
+                                "take_fields",
+                                e.fld(e.v(kind + "_rk"), "value"),
+                                e.rec(
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("value", cve_value(e, e.v(kind + "_cv"))),
+                                ),
+                            ),
+                        ),
+                        e.foreach(
+                            bim0(
+                                e,
+                                asp_iface(e, "record"),
+                                "field_types",
+                                e.fld(e.v(kind + "_rk"), "value"),
+                            ),
+                            "en",
+                            e.seq(
+                                e.let("mk", key_str(e, e.fld(e.v("en"), "key"))),
+                                e.let(
+                                    "mcv",
+                                    unwrap_cve_m(
+                                        e, e.call_m(e.v(kind + "_f"), "get", e.v("mk"))
+                                    ),
+                                ),
+                                *tm.const_type_arg(e, "js members", e.v("mcv"), "mt"),
+                                e.if_only(
+                                    e.not_(
+                                        has(
+                                            e,
+                                            xx(e),
+                                            e.v("mt"),
+                                            (
+                                                "jfn_m"
+                                                if kind == "methods"
+                                                else "jtype_m"
+                                            ),
+                                        )
+                                    ),
+                                    ret_m(
+                                        e,
+                                        err_cve(
+                                            e,
+                                            loc(e),
+                                            e.cat(
+                                                e.s(
+                                                    "js members "
+                                                    + kind
+                                                    + " must be "
+                                                    + (
+                                                        "function types"
+                                                        if kind == "methods"
+                                                        else "js types"
+                                                    )
+                                                    + ", not "
+                                                ),
+                                                ty_desc(e, e.v("mt")),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                e.call_m(
+                                    e.v("oo"),
+                                    "add_" + kind,
+                                    e.rec(e.p("name", e.v("mk")), e.p("ty", e.v("mt"))),
+                                ),
+                            ),
+                        ),
+                    )
+                    for kind in ["fields", "methods"]
+                ],
+                ret_m(e, ok_cve(e, cv_no(e, code_none(e, loc(e))))),
+            ]
+        else:
+            stmts += [
+                e.let("namecv", _jgfn_staged(e, graft(e, _jgfn_field(e, "name")))),
+                e.if_only(
+                    e.not_(
+                        has_b(
+                            e,
+                            xx(e),
+                            cve_type(e, e.v("namecv")),
+                            e.mb.eval_aspect_string_const(),
+                        )
+                    ),
+                    ret_m(e, err_cve(e, loc(e), "js definition name must be constant")),
+                ),
+                e.let("name", _const_str(e, e.v("namecv"))),
+                e.let(
+                    "obt",
+                    mk(
+                        e,
+                        "jt_obj",
+                        e.p("id", tm.fresh_unique(e)),
+                        e.p("name", e.v("name")),
+                        e.p("fields", e.list_new(_member_t(e))),
+                        e.p("methods", e.list_new(_member_t(e))),
+                        e.p(
+                            "artifact_id",
+                            e.opt_none(e.mb.builtin("types", "artifact_id_source")),
+                        ),
+                    ),
+                ),
+                ret_m(
+                    e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("obt"), ty(e)))))
+                ),
+            ]
+    target_mb.const_fn(e, x, kind + "_b", "js." + kind, body(e, *stmts))
+
+
+def _declaration_fns(e, y):
+    """The declarations as host functions: `global_fn{name, ty}` (a js global of type `ty`), `var_fn{mod, name, ty}`
+    (a module variable, declared) and `func_fn{mod, name, params, ty, body}` (a function compiled into the module);
+    each yields the lowering wrapper over `jglobal` naming the symbol, so a declaration is a host value, and an empty
+    of that type (the place it names) inside a js body."""
+    mod_t = e.fld(e.v("mod_o"), "type")
+
+    def wrap(name, ty_):
+        return tm.lower_wrap(
+            e,
+            e.call(
+                e.fld(e.lower_v("k"), "jglobal_new"),
+                e.rec(e.p("name", name), e.p("ty", ty_)),
+            ),
+        )
+
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        "global_fn",
+        e.rec(e.p("name", str_(e)), e.p("ty", ty(e))),
+        e.mb.eval_value(),
+    )
+    tm.fn_impl(e, y, "global_fn", body(e, e.ret(wrap(a(e, "name"), a(e, "ty")))))
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        "var_fn",
+        e.rec(e.p("mod", mod_t), e.p("name", str_(e)), e.p("ty", ty(e))),
+        e.mb.eval_value(),
+    )
+    tm.fn_impl(
+        e,
+        y,
+        "var_fn",
+        body(
+            e,
+            e.let(
+                "n",
+                e.call_m(e.call_m(a(e, "mod"), "m", e.tup()), "variable", a(e, "name")),
+            ),
+            e.ret(wrap(e.v("n"), a(e, "ty"))),
+        ),
+    )
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        "func_fn",
+        e.rec(
+            e.p("mod", mod_t),
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("body", e.mb.types_expr()),
+        ),
+        e.mb.eval_value(),
+    )
+    tm.fn_throws(e, "func_fn", errs_t(e))
+    tm.fn_impl(
+        e,
+        y,
+        "func_fn",
+        body(
+            e,
+            e.let(
+                "sym",
+                must_throw(
+                    e,
+                    e.call_m(
+                        e.call_m(a(e, "mod"), "m", e.tup()),
+                        "func",
+                        e.rec(
+                            e.p("name", a(e, "name")),
+                            e.p("params", a(e, "params")),
+                            e.p("ty", a(e, "ty")),
+                            e.p("body", a(e, "body")),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(wrap(e.v("sym"), a(e, "ty"))),
+        ),
+    )
+    # `h_fn{params, ret, throws}`: a function type from a host list of parameter types (`fn` takes a tuple: this is
+    # for host code building signatures from lists, as a library building glue over a spec does).
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        "h_fn",
+        e.rec(
+            e.p("params", e.list_type(ty(e))),
+            e.p("ret", ty(e)),
+            e.p("throws", e.call(e.mb.types_option(), ty(e))),
+        ),
+        ty(e),
+    )
+    tm.fn_impl(
+        e,
+        y,
+        "h_fn",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(
+                    e.call(
+                        e.fld(e.lower_v("k"), "jt_fn_new"),
+                        e.rec(
+                            e.p("params", a(e, "params")),
+                            e.p("ret", a(e, "ret")),
+                            e.p("throws", a(e, "throws")),
+                        ),
+                    ),
+                    ty(e),
+                )
+            ),
+        ),
+    )
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        "gen_fn",
+        e.rec(
+            e.p("mod", mod_t),
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("loc", loc_t(e)),
+            e.p("gen", e.mb.eval_value()),
+        ),
+        e.mb.eval_value(),
+    )
+    tm.fn_throws(e, "gen_fn", errs_t(e))
+    tm.fn_impl(
+        e,
+        y,
+        "gen_fn",
+        body(
+            e,
+            e.let(
+                "sym",
+                must_throw(
+                    e,
+                    e.call_m(
+                        e.call_m(a(e, "mod"), "m", e.tup()),
+                        "func_gen",
+                        e.rec(
+                            e.p("name", a(e, "name")),
+                            e.p("params", a(e, "params")),
+                            e.p("ty", a(e, "ty")),
+                            e.p("loc", a(e, "loc")),
+                            e.p("gen", a(e, "gen")),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(wrap(e.v("sym"), a(e, "ty"))),
+        ),
+    )
 
 
 def module(e):
@@ -2494,10 +4294,20 @@ def module(e):
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
+    x.append(e.let("jsond", e.import_local("jsond", "json-dynamic.atz")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_iface(e, x, "jtype_m", e.p("tag", str_(e)), e.p("base", ty(e)))
-    for m in ["jnumber_m", "jbigint_m", "jbool_m", "jstring_m", "jnull_m", "jundef_m", "jvoid_m"]:
+    for m in [
+        "jnumber_m",
+        "jbigint_m",
+        "jbool_m",
+        "jstring_m",
+        "jnull_m",
+        "jundef_m",
+        "jvoid_m",
+        "jany_m",
+    ]:
         def_iface(e, x, m)
     for m in ["jfn_m", "jctor_m"]:
         def_iface(
@@ -2508,12 +4318,31 @@ def module(e):
             e.p("ret", ty(e)),
             e.p("throws", e.call(e.mb.types_option(), ty(e))),
         )
-    def_iface(e, x, "jglobal_m", e.p("ty", ty(e)))
+    def_iface(e, x, "jglobal_m", e.p("name", str_(e)), e.p("ty", ty(e)))
     def_iface(e, x, "jarray_m", e.p("elem", ty(e)))
-    def_iface(e, x, "jmethod_m", e.p("name", str_(e)), e.p("sig", ty(e)))
-    def_iface(e, x, "jobj_m", e.p("name", str_(e)))
+    # A method value's form: a member call `recv.name(args)` or a wrapping function `js(recv)` (the numeric
+    # conversions); the receiver is the value's expression either way.
+    x.append(e.let("jmform_u", e.call_m0(e.v("d"), "union")))
+    for name, tag, fields in [
+        ("jmf_dot", "dot", [("name", str_(e))]),
+        ("jmf_wrap", "wrap", [("js", str_(e))]),
+    ]:
+        x.append(
+            e.let(
+                name,
+                e.call_m(
+                    e.v("jmform_u"),
+                    "variant",
+                    e.rec(
+                        e.p("tag", e.s(tag)),
+                        e.p("type_ref", e.rec(*[e.p(f, ft) for f, ft in fields])),
+                    ),
+                ),
+            )
+        )
+    def_iface(e, x, "jmethod_m", e.p("form", t(e, "jmform_u")), e.p("sig", ty(e)))
+    def_iface(e, x, "jobj_m", e.p("id", tm.unique_t(e)), e.p("name", str_(e)))
     def_iface(e, x, "junion_m", e.p("variants", _members_t(e)))
-    def_iface(e, x, "jgfn_m", e.p("kind", int_t(e)))
     def_iface(e, x, "jinst_m")
     def_iface(e, x, "jlabel_m")
     def_iface(e, x, "jmod_m")
@@ -2526,9 +4355,19 @@ def module(e):
         x,
         "jinst",
         "js statement",
-        e.rec(e.p("text", str_(e)), e.p("loc", loc_t(e)), e.p("label", e.call(e.mb.types_option(), str_(e)))),
+        e.rec(
+            e.p("text", str_(e)),
+            e.p("loc", loc_t(e)),
+            e.p("label", e.call(e.mb.types_option(), str_(e))),
+        ),
     )
-    def_obj(e, x, "jlabel", "js block label", e.rec(e.p("key", e.types_jump_key()), e.p("name", str_(e))))
+    def_obj(
+        e,
+        x,
+        "jlabel",
+        "js block label",
+        e.rec(e.p("key", e.types_jump_key()), e.p("name", str_(e))),
+    )
     def_obj(e, x, "jcode", "js code", e.rec(e.p("insts", _insts_t(e))))
     x.append(e.impl_interface(e.v("jcode"), e.mb.builtin("eval", "code_dyn")))
     method(e, x, "jcode", "insts", e.tup(), _insts_t(e), in_(e, "insts"))
@@ -2537,15 +4376,34 @@ def module(e):
         x,
         "jval",
         "js value",
-        e.rec(e.p("ty", ty(e)), e.p("expr", str_(e)), e.p("temp", bool_t(e)), e.p("place", bool_t(e))),
+        e.rec(
+            e.p("ty", ty(e)),
+            e.p("expr", str_(e)),
+            e.p("temp", bool_t(e)),
+            e.p("place", bool_t(e)),
+        ),
     )
     x.append(
         e.impl_interface(
             e.v("jval"),
             e.fld(e.v("values"), "retag"),
-            e.p("retag", _jval(e, e.v("arg"), in_(e, "expr"), in_(e, "temp"), in_(e, "place"))),
+            e.p(
+                "retag",
+                _jval(e, e.v("arg"), in_(e, "expr"), in_(e, "temp"), in_(e, "place")),
+            ),
         )
     )
+    def_obj(
+        e,
+        x,
+        "jline",
+        "js module line",
+        e.rec(
+            e.p("text", str_(e)), e.p("frame", e.call(e.mb.types_option(), int_t(e)))
+        ),
+    )
+    accessor(e, x, "jline", "text", str_(e))
+    accessor(e, x, "jline", "frame", e.call(e.mb.types_option(), int_t(e)))
     def_obj(
         e,
         x,
@@ -2554,17 +4412,17 @@ def module(e):
         e.rec(
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
-            e.p("funcs", e.list_type(str_(e))),
-            e.p("func_frames", e.list_type(int_t(e))),
-            e.p("stmts", e.list_type(str_(e))),
-            e.p("stmt_frames", e.list_type(int_t(e))),
+            e.p("funcs", e.list_type(t(e, "jline"))),
+            e.p("stmts", e.list_type(t(e, "jline"))),
             e.p("exports", e.list_type(str_(e))),
             e.p("frames", e.fld(e.v("srcmap"), "table_t")),
             e.p("labels", e.list_type(t(e, "jlabel"))),
         ),
     )
     def_obj(e, x, "jtarget", "js target", e.rec(e.p("mod", _jmod_t(e))))
-    def_obj(e, x, "jbinding", "js binding", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
+    def_obj(
+        e, x, "jbinding", "js binding", e.rec(e.p("name", str_(e)), e.p("ty", ty(e)))
+    )
     for obj, desc in [
         ("jt_number", "js number type"),
         ("jt_bigint", "js bigint type"),
@@ -2573,28 +4431,43 @@ def module(e):
         ("jt_null", "js null type"),
         ("jt_undefined", "js undefined type"),
         ("jt_void", "js void type"),
+        ("jt_any", "js any type"),
     ]:
         def_obj(e, x, obj, desc, e.tup())
-    for obj, desc in [("jt_fn", "js function type"), ("jt_ctor", "js constructor type")]:
+    for obj, desc in [
+        ("jt_fn", "js function type"),
+        ("jt_ctor", "js constructor type"),
+    ]:
         def_obj(
             e,
             x,
             obj,
             desc,
             e.rec(
-                e.p("params", e.list_type(ty(e))), e.p("ret", ty(e)), e.p("throws", e.call(e.mb.types_option(), ty(e)))
+                e.p("params", e.list_type(ty(e))),
+                e.p("ret", ty(e)),
+                e.p("throws", e.call(e.mb.types_option(), ty(e))),
             ),
         )
-    def_obj(e, x, "jt_slot", "js slot type", e.rec(e.p("name", str_(e)), e.p("base", ty(e))))
-    def_obj(e, x, "jglobal", "js global type", e.rec(e.p("ty", ty(e))))
+    def_obj(
+        e, x, "jt_slot", "js slot type", e.rec(e.p("name", str_(e)), e.p("base", ty(e)))
+    )
+    def_obj(e, x, "jglobal", "js global", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
     def_obj(e, x, "jt_array", "js array type", e.rec(e.p("elem", ty(e))))
-    def_obj(e, x, "jt_method", "js method type", e.rec(e.p("name", str_(e)), e.p("sig", ty(e))))
+    def_obj(
+        e,
+        x,
+        "jt_method",
+        "js method type",
+        e.rec(e.p("form", t(e, "jmform_u")), e.p("sig", ty(e))),
+    )
     def_obj(
         e,
         x,
         "jt_obj",
         "js object type",
         e.rec(
+            e.p("id", tm.unique_t(e)),
             e.p("name", str_(e)),
             e.p("fields", _members_t(e)),
             e.p("methods", _members_t(e)),
@@ -2603,11 +4476,9 @@ def module(e):
     )
     def_obj(e, x, "jobj_exporter", "js object type exporter", e.tup())
     def_obj(e, x, "jt_union", "js union type", e.rec(e.p("variants", _members_t(e))))
-    def_obj(e, x, "jconv", "js conversion", e.rec(e.p("js", str_(e)), e.p("to", ty(e)), e.p("recv", cve_t(e))))
     def_obj(e, x, "jthrow", "js throw", e.tup())
     def_obj(e, x, "jpanic", "js panic", e.tup())
     tm.def_empty_binding(e, x, "jebinding", "js empty value binding")
-    def_obj(e, x, "jgfn_t", "js definition function", e.rec(e.p("kind", int_t(e))))
 
     _fn_def(e, x, "h_insts", code_t(e), _insts_t(e))
     _fn_def(e, x, "h_code", _insts_t(e), code_t(e))
@@ -2619,17 +4490,29 @@ def module(e):
         e.option_type_none(),
         e.option_type_none(),
     ]
-    _fn_def(e, x, "h_is_js", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), e.mb.types_bool())
+    _fn_def(
+        e,
+        x,
+        "h_is_js",
+        e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))),
+        e.mb.types_bool(),
+    )
     _fn_def(
         e,
         x,
         "h_args",
-        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e)), e.p("params", e.list_type(ty(e)))),
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("cv", cve_t(e)),
+            e.p("params", e.list_type(ty(e))),
+        ),
         e.mb.call(e.mb.types_eresult(), _args_t(e)),
     )
-    _fn_def(e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e))
+    _fn_def(
+        e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e)
+    )
     _fn_def(e, x, "h_key_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e))
-    _fn_def(e, x, "h_gref", cve_t(e), str_(e))
     _fn_def(e, x, "h_str_lit", str_(e), str_(e))
 
     fn_impl(
@@ -2651,15 +4534,38 @@ def module(e):
                             "r",
                             None,
                             e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p("errs", e.mb.panic(e.s("js: code belongs to another target"))),
+                            e.p(
+                                "errs",
+                                e.mb.panic(e.s("js: code belongs to another target")),
+                            ),
                         ),
                     ),
                 )
             ),
         ),
     )
-    fn_impl(e, x, "h_code", body(e, e.ret(e.mb.as_(mk_arg(e, "jcode", e.rec(e.p("insts", e.v("arg")))), code_t(e)))))
-    fn_impl(e, x, "h_append", body(e, e.foreach(hf(e, "h_insts", a(e, "code")), "i", push(e, a(e, "out"), e.v("i")))))
+    fn_impl(
+        e,
+        x,
+        "h_code",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(mk_arg(e, "jcode", e.rec(e.p("insts", e.v("arg")))), code_t(e))
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_append",
+        body(
+            e,
+            e.foreach(
+                hf(e, "h_insts", a(e, "code")), "i", push(e, a(e, "out"), e.v("i"))
+            ),
+        ),
+    )
     # A region's statements laid out: each landing wraps everything before it in the region in its labeled block. The
     # block's returns all come after the region's start, so a block opening there encloses them; blocks landing later
     # enclose the earlier ones.
@@ -2682,7 +4588,13 @@ def module(e):
                         e.seq(
                             e.let("w", _insts_new(e)),
                             push(
-                                e, e.v("w"), _inst(e, e.cat(e.v("l"), e.s(": {")), e.call_m(e.v("i0"), "loc", e.tup()))
+                                e,
+                                e.v("w"),
+                                _inst(
+                                    e,
+                                    e.cat(e.v("l"), e.s(": {")),
+                                    e.call_m(e.v("i0"), "loc", e.tup()),
+                                ),
                             ),
                             e.foreach(
                                 _cv(e, "out"),
@@ -2692,7 +4604,10 @@ def module(e):
                                     e.v("w"),
                                     _inst(
                                         e,
-                                        e.cat(e.s("  "), e.call_m(e.v("o"), "text", e.tup())),
+                                        e.cat(
+                                            e.s("  "),
+                                            e.call_m(e.v("o"), "text", e.tup()),
+                                        ),
                                         e.call_m(e.v("o"), "loc", e.tup()),
                                     ),
                                 ),
@@ -2700,7 +4615,11 @@ def module(e):
                             push(
                                 e,
                                 e.v("w"),
-                                _inst(e, e.call_m(e.v("i0"), "text", e.tup()), e.call_m(e.v("i0"), "loc", e.tup())),
+                                _inst(
+                                    e,
+                                    e.call_m(e.v("i0"), "text", e.tup()),
+                                    e.call_m(e.v("i0"), "loc", e.tup()),
+                                ),
                             ),
                             e.mb.set(_cv(e, "out"), e.v("w")),
                         ),
@@ -2717,7 +4636,13 @@ def module(e):
         "h_is_js",
         body(
             e,
-            e.ret(e.if_else(cve_has(e, a(e, "cv")), has(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m"), e.b(False))),
+            e.ret(
+                e.if_else(
+                    cve_has(e, a(e, "cv")),
+                    has(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m"),
+                    e.b(False),
+                )
+            ),
         ),
     )
     args_t = _args_t(e)
@@ -2736,12 +4661,31 @@ def module(e):
                 e.seq(
                     e.if_only(
                         e.not_(cve_has(e, a(e, "cv"))),
-                        ret_m(e, e.eresult_err(args_t, loc(e), e.s("js: the call argument has no value"))),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                args_t,
+                                loc(e),
+                                e.s("js: the call argument has no value"),
+                            ),
+                        ),
                     ),
-                    e.let("tk", lookup(e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "tuple"))),
+                    e.let(
+                        "tk",
+                        lookup(
+                            e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "tuple")
+                        ),
+                    ),
                     e.if_only(
                         e.not_(e.fld(e.v("tk"), "is_some")),
-                        ret_m(e, e.eresult_err(args_t, loc(e), e.s("js: the call arguments must be a tuple"))),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                args_t,
+                                loc(e),
+                                e.s("js: the call arguments must be a tuple"),
+                            ),
+                        ),
                     ),
                     e.foreach(
                         bim(
@@ -2749,7 +4693,11 @@ def module(e):
                             asp_iface(e, "tuple"),
                             "take_elements",
                             e.fld(e.v("tk"), "value"),
-                            e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, a(e, "cv")))),
+                            e.rec(
+                                e.p("xx", xx(e)),
+                                e.p("loc", loc(e)),
+                                e.p("value", cve_value(e, a(e, "cv"))),
+                            ),
                         ),
                         "er",
                         e.match_of(
@@ -2788,7 +4736,13 @@ def module(e):
                 "pt",
                 e.seq(
                     e.match_of(
-                        cast_value(e, xx(e), loc(e), e.v("pt"), e.call_m(e.v("elems"), "get", e.fld(e.v("i"), "v"))),
+                        cast_value(
+                            e,
+                            xx(e),
+                            loc(e),
+                            e.v("pt"),
+                            e.call_m(e.v("elems"), "get", e.fld(e.v("i"), "v")),
+                        ),
                         "__r",
                         None,
                         e.p(
@@ -2803,7 +4757,14 @@ def module(e):
                     e.incr(e.fld(e.v("i"), "v")),
                 ),
             ),
-            e.ret(e.eresult_ok(args_t, e.rec(e.p("code", _code_of(e, e.v("out"))), e.p("exprs", e.v("exprs"))))),
+            e.ret(
+                e.eresult_ok(
+                    args_t,
+                    e.rec(
+                        e.p("code", _code_of(e, e.v("out"))), e.p("exprs", e.v("exprs"))
+                    ),
+                )
+            ),
         ),
     )
     fn_impl(
@@ -2812,9 +4773,25 @@ def module(e):
         "h_const_str",
         body(
             e,
-            e.let("sk", lookup(e, xx(e), cve_type(e, a(e, "cv")), e.mb.eval_aspect_string_const())),
-            e.if_only(e.not_(e.fld(e.v("sk"), "is_some")), e.mb.panic(e.s("js: expected a constant string"))),
-            e.ret(bim(e, e.mb.eval_aspect_string_const(), "get", e.fld(e.v("sk"), "value"), cve_value(e, a(e, "cv")))),
+            e.let(
+                "sk",
+                lookup(
+                    e, xx(e), cve_type(e, a(e, "cv")), e.mb.eval_aspect_string_const()
+                ),
+            ),
+            e.if_only(
+                e.not_(e.fld(e.v("sk"), "is_some")),
+                e.mb.panic(e.s("js: expected a constant string")),
+            ),
+            e.ret(
+                bim(
+                    e,
+                    e.mb.eval_aspect_string_const(),
+                    "get",
+                    e.fld(e.v("sk"), "value"),
+                    cve_value(e, a(e, "cv")),
+                )
+            ),
         ),
     )
     fn_impl(
@@ -2837,23 +4814,6 @@ def module(e):
     fn_impl(
         e,
         x,
-        "h_gref",
-        body(
-            e,
-            e.ret(
-                e.call(
-                    e.mb.must_reinterpret(),
-                    e.tup(
-                        e.fld(e.call(e.mb.must_reinterpret(), e.tup(cve_value(e, e.v("arg")), voc_t(e))), "data"),
-                        str_(e),
-                    ),
-                )
-            ),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
         "h_str_lit",
         body(
             e,
@@ -2864,9 +4824,16 @@ def module(e):
                 e.call(e.mb.eval_str_utf8(), e.v("arg")),
                 "b",
                 e.seq(
-                    e.let("esc", e.call_m(e.v("table"), "get", to_str(e, e.mb.as_(e.v("b"), int_t(e))))),
+                    e.let(
+                        "esc",
+                        e.call_m(
+                            e.v("table"), "get", to_str(e, e.mb.as_(e.v("b"), int_t(e)))
+                        ),
+                    ),
                     e.if_else(
-                        e.eq(e.v("esc"), e.s("")), push(e, e.v("out"), e.v("b")), _push_utf8(e, e.v("out"), e.v("esc"))
+                        e.eq(e.v("esc"), e.s("")),
+                        push(e, e.v("out"), e.v("b")),
+                        _push_utf8(e, e.v("out"), e.v("esc")),
                     ),
                 ),
             ),
@@ -2877,7 +4844,9 @@ def module(e):
                     "__s",
                     None,
                     e.p("some", e.v("__s")),
-                    e.p("none", e.mb.panic(e.s("js: string literal is not valid UTF-8"))),
+                    e.p(
+                        "none", e.mb.panic(e.s("js: string literal is not valid UTF-8"))
+                    ),
                 )
             ),
         ),
@@ -2923,7 +4892,9 @@ def module(e):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
-            e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
+            e.stage(
+                e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))
+            ),
         )
     )
     method(
@@ -2933,7 +4904,11 @@ def module(e):
         "fresh",
         e.tup(),
         str_(e),
-        e.seq(e.let("n", in_(e, "n")), e.incr(in_(e, "n")), e.ret(e.cat(e.s("$"), to_str(e, e.v("n"))))),
+        e.seq(
+            e.let("n", in_(e, "n")),
+            e.incr(in_(e, "n")),
+            e.ret(e.cat(e.s("$"), to_str(e, e.v("n")))),
+        ),
     )
     # The label of a block's jump key: minted on the first exit or landing that names it.
     method(
@@ -2956,7 +4931,11 @@ def module(e):
             e.let("n", in_(e, "n")),
             e.incr(in_(e, "n")),
             e.let("name", e.cat(e.s("$L"), to_str(e, e.v("n")))),
-            push(e, in_(e, "labels"), mk(e, "jlabel", e.p("key", e.v("arg")), e.p("name", e.v("name")))),
+            push(
+                e,
+                in_(e, "labels"),
+                mk(e, "jlabel", e.p("key", e.v("arg")), e.p("name", e.v("name"))),
+            ),
             e.ret(e.v("name")),
         ),
     )
@@ -2968,7 +4947,11 @@ def module(e):
         "label_fresh",
         e.tup(),
         str_(e),
-        e.seq(e.let("n", in_(e, "n")), e.incr(in_(e, "n")), e.ret(e.cat(e.s("$L"), to_str(e, e.v("n"))))),
+        e.seq(
+            e.let("n", in_(e, "n")),
+            e.incr(in_(e, "n")),
+            e.ret(e.cat(e.s("$L"), to_str(e, e.v("n")))),
+        ),
     )
     # A module-unique name from a hint: every function the module defines gets one, so two definers with one hint
     # never collide; the module's whole text runs in a function scope, so no name reaches the page.
@@ -2982,7 +4965,61 @@ def module(e):
         e.seq(
             e.let("n", in_(e, "n")),
             e.incr(in_(e, "n")),
-            e.ret(e.cat(target_mb.ident_of(e, e.v("arg")), e.s("$"), to_str(e, e.v("n")))),
+            e.ret(
+                e.cat(target_mb.ident_of(e, e.v("arg")), e.s("$"), to_str(e, e.v("n")))
+            ),
+        ),
+    )
+    # `context({params, exc})`: the expression context a function body is compiled in: a scope binding each
+    # parameter to its own variable, this module as the target, the function's exception type.
+    method(
+        e,
+        x,
+        "jmod",
+        "context",
+        e.rec(
+            e.p("params", _params_t(e)), e.p("exc", e.call(e.mb.types_option(), ty(e)))
+        ),
+        e.types_expr_context(),
+        e.seq(
+            e.let("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
+            e.foreach(
+                a(e, "params"),
+                "pn",
+                e.call_m(
+                    e.v("entries"),
+                    "put",
+                    e.tup(
+                        e.fld(e.v("pn"), "name"),
+                        mk(
+                            e,
+                            "jbinding",
+                            e.p("name", e.fld(e.v("pn"), "name")),
+                            e.p("ty", e.fld(e.v("pn"), "ty")),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+            e.let(
+                "sc",
+                e.call(
+                    e.eval_builtin("scope"),
+                    e.rec(e.p("vx", e.v("vx")), e.p("entries", e.v("entries"))),
+                ),
+            ),
+            e.let("tgt", mk(e, "jtarget", e.p("mod", outer(e)))),
+            e.ret(
+                e.call(
+                    e.eval_builtin("expr_context"),
+                    e.rec(
+                        e.p("scope", e.v("sc")),
+                        e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
+                        e.p("vx", e.v("vx")),
+                        e.p("exception_type", a(e, "exc")),
+                    ),
+                )
+            ),
         ),
     )
     method(
@@ -2995,44 +5032,35 @@ def module(e):
             e.p("exc", e.call(e.mb.types_option(), ty(e))),
             e.p("body", e.mb.types_expr()),
         ),
-        cve_t(e),
-        e.seq(
-            e.let("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
-            e.foreach(
-                a(e, "params"),
-                "pn",
-                e.call_m(
-                    e.v("entries"),
-                    "put",
-                    e.tup(
-                        e.fld(e.v("pn"), "name"),
-                        mk(e, "jbinding", e.p("name", e.fld(e.v("pn"), "name")), e.p("ty", e.fld(e.v("pn"), "ty"))),
-                    ),
-                ),
-            ),
-            e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-            e.let("sc", e.call(e.eval_builtin("scope"), e.rec(e.p("vx", e.v("vx")), e.p("entries", e.v("entries"))))),
-            e.let("tgt", mk(e, "jtarget", e.p("mod", outer(e)))),
+        er_cve_t(e),
+        body(
+            e,
             e.let(
                 "ctx",
-                e.call(
-                    e.eval_builtin("expr_context"),
-                    e.rec(
-                        e.p("scope", e.v("sc")),
-                        e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
-                        e.p("vx", e.v("vx")),
-                        e.p("exception_type", a(e, "exc")),
+                e.call_m(
+                    outer(e),
+                    "context",
+                    e.rec(e.p("params", a(e, "params")), e.p("exc", a(e, "exc"))),
+                ),
+            ),
+            e.let(
+                "r",
+                unwrap_cve_m(
+                    e,
+                    e.call(
+                        e.mb.eval_const_eval_function(),
+                        e.rec(e.p("xx", e.v("ctx")), e.p("staged", a(e, "body"))),
                     ),
                 ),
             ),
-            e.ret(
-                must_v(
-                    e,
-                    TARGET,
-                    e.call(e.mb.eval_const_eval_function(), e.rec(e.p("xx", e.v("ctx")), e.p("staged", a(e, "body")))),
-                    "compile failed",
-                )
+            tm.fn_result_check(
+                e,
+                e.v("ctx"),
+                e.call(e.eval_builtin("expr_loc"), a(e, "body")),
+                e.v("r"),
+                lambda errs: ret_m(e, e.eresult_errs(cve_t(e), errs)),
             ),
+            e.ret(ok_cve(e, e.v("r"))),
         ),
     )
     method(
@@ -3041,15 +5069,68 @@ def module(e):
         "jmod",
         "func",
         e.rec(
-            e.p("name", str_(e)), e.p("params", e.list_type(str_(e))), e.p("ty", ty(e)), e.p("body", e.mb.types_expr())
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("body", e.mb.types_expr()),
         ),
-        str_(e),
-        e.seq(
-            e.let("fname", e.call_m(outer(e), "mint", a(e, "name"))),
+        er_str_t(e),
+        body(
+            e,
             e.let("floc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
             e.let("mxx", in_(e, "xx", "value")),
+            e.let(
+                "ps",
+                e.call_m(
+                    outer(e),
+                    "typed_params",
+                    e.rec(e.p("params", a(e, "params")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
+            e.let(
+                "r",
+                unwrap_m(
+                    e,
+                    e.call_m(
+                        outer(e),
+                        "lower",
+                        e.rec(
+                            e.p("params", e.v("ps")),
+                            e.p(
+                                "exc", acc(e, e.v("mxx"), a(e, "ty"), "jfn_m", "throws")
+                            ),
+                            e.p("body", a(e, "body")),
+                        ),
+                    ),
+                    str_(e),
+                ),
+            ),
+            e.ret(
+                e.call_m(
+                    outer(e),
+                    "func_of",
+                    e.rec(
+                        e.p("name", a(e, "name")),
+                        e.p("params", a(e, "params")),
+                        e.p("ty", a(e, "ty")),
+                        e.p("loc", e.v("floc")),
+                        e.p("r", e.v("r")),
+                    ),
+                )
+            ),
+        ),
+    )
+    # `typed_params({params, ty})`: the parameter names paired with the function type's parameter types.
+    method(
+        e,
+        x,
+        "jmod",
+        "typed_params",
+        e.rec(e.p("params", e.list_type(str_(e))), e.p("ty", ty(e))),
+        _params_t(e),
+        e.seq(
+            e.let("mxx", in_(e, "xx", "value")),
             e.let("ptys", acc(e, e.v("mxx"), a(e, "ty"), "jfn_m", "params")),
-            e.let("ret", acc(e, e.v("mxx"), a(e, "ty"), "jfn_m", "ret")),
             e.let("ps", e.list_new(_param_t(e))),
             e.let("pi", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
@@ -3059,51 +5140,218 @@ def module(e):
                     push(
                         e,
                         e.v("ps"),
-                        e.rec(e.p("name", e.v("pn")), e.p("ty", e.call_m(e.v("ptys"), "get", e.fld(e.v("pi"), "v")))),
+                        e.rec(
+                            e.p("name", e.v("pn")),
+                            e.p(
+                                "ty",
+                                e.call_m(e.v("ptys"), "get", e.fld(e.v("pi"), "v")),
+                            ),
+                        ),
                     ),
                     e.incr(e.fld(e.v("pi"), "v")),
                 ),
             ),
+            e.ret(e.v("ps")),
+        ),
+    )
+    # `func_gen({name, params, ty, loc, gen})`: a function whose body the callable `gen` makes from its parameters:
+    # `gen` is called (its function aspect, in the function's context) with the parameters as one tuple code value
+    # and yields the body's code value, which the function returns as `func` returns a body's.
+    method(
+        e,
+        x,
+        "jmod",
+        "func_gen",
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("loc", loc_t(e)),
+            e.p("gen", e.mb.eval_value()),
+        ),
+        er_str_t(e),
+        body(
+            e,
+            e.let("mxx", in_(e, "xx", "value")),
             e.let(
-                "r",
+                "ps",
                 e.call_m(
                     outer(e),
-                    "lower",
+                    "typed_params",
+                    e.rec(e.p("params", a(e, "params")), e.p("ty", a(e, "ty"))),
+                ),
+            ),
+            e.let(
+                "ctx",
+                e.call_m(
+                    outer(e),
+                    "context",
                     e.rec(
                         e.p("params", e.v("ps")),
                         e.p("exc", acc(e, e.v("mxx"), a(e, "ty"), "jfn_m", "throws")),
-                        e.p("body", a(e, "body")),
                     ),
                 ),
             ),
-            e.let("out", _insts_new(e)),
-            # A result converted to the return type carries the body's code; otherwise the body's code is all.
-            e.let(
-                "returns", and_b(e, e.not_(cve_ended(e, e.v("r"))), e.not_(has(e, e.v("mxx"), e.v("ret"), "jvoid_m")))
+            e.let("pcvs", e.list_new(e.call(e.mb.types_eresult(), cve_t(e)))),
+            e.foreach(
+                e.v("ps"),
+                "pn",
+                push(
+                    e,
+                    e.v("pcvs"),
+                    ok_cve(
+                        e,
+                        cv_of(
+                            e,
+                            code_none(e, a(e, "loc")),
+                            _jval(
+                                e,
+                                e.fld(e.v("pn"), "ty"),
+                                e.fld(e.v("pn"), "name"),
+                                False,
+                                True,
+                            ),
+                        ),
+                    ),
+                ),
             ),
-            e.if_only(e.not_(e.v("returns")), _append_code(e, e.v("out"), cve_code(e, e.v("r")))),
+            e.let(
+                "ptuple",
+                bim(
+                    e,
+                    e.mb.eval_target(),
+                    "tuple",
+                    e.mb.as_(
+                        mk(e, "jtarget", e.p("mod", outer(e))), e.mb.eval_target()
+                    ),
+                    e.rec(
+                        e.p("xx", e.v("ctx")),
+                        e.p("loc", a(e, "loc")),
+                        e.p("code", code_none(e, a(e, "loc"))),
+                        e.p("elements", e.v("pcvs")),
+                    ),
+                ),
+            ),
+            e.let(
+                "r",
+                unwrap_m(
+                    e,
+                    bim(
+                        e,
+                        asp_iface(e, "function"),
+                        "call",
+                        lookup_v(
+                            e,
+                            e.v("ctx"),
+                            tm.value_type(e, a(e, "gen")),
+                            asp_iface(e, "function"),
+                        ),
+                        e.rec(
+                            e.p("xx", e.v("ctx")),
+                            e.p("loc", a(e, "loc")),
+                            e.p(
+                                "function",
+                                cv_of(e, code_none(e, a(e, "loc")), a(e, "gen")),
+                            ),
+                            e.p("argument", e.v("ptuple")),
+                        ),
+                    ),
+                    str_(e),
+                ),
+            ),
+            tm.fn_result_check(
+                e,
+                e.v("ctx"),
+                a(e, "loc"),
+                e.v("r"),
+                lambda errs: ret_m(e, e.eresult_errs(str_(e), errs)),
+            ),
+            e.ret(
+                e.call_m(
+                    outer(e),
+                    "func_of",
+                    e.rec(
+                        e.p("name", a(e, "name")),
+                        e.p("params", a(e, "params")),
+                        e.p("ty", a(e, "ty")),
+                        e.p("loc", a(e, "loc")),
+                        e.p("r", e.v("r")),
+                    ),
+                )
+            ),
+        ),
+    )
+    # `func_of({name, params, ty, loc, r})`: the function `name` over `params` from its body's code value `r`: a
+    # result converted to the return type carries the body's code; otherwise the body's code is all.
+    method(
+        e,
+        x,
+        "jmod",
+        "func_of",
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("loc", loc_t(e)),
+            e.p("r", cve_t(e)),
+        ),
+        er_str_t(e),
+        body(
+            e,
+            e.let("fname", e.call_m(outer(e), "mint", a(e, "name"))),
+            e.let("floc", a(e, "loc")),
+            e.let("mxx", in_(e, "xx", "value")),
+            e.let("ret", acc(e, e.v("mxx"), a(e, "ty"), "jfn_m", "ret")),
+            e.let("r", a(e, "r")),
+            e.let("out", _insts_new(e)),
+            e.let(
+                "returns",
+                and_b(
+                    e,
+                    e.not_(cve_ended(e, e.v("r"))),
+                    e.not_(has(e, e.v("mxx"), e.v("ret"), "jvoid_m")),
+                ),
+            ),
             e.if_only(
-                and_b(e, e.not_(cve_ended(e, e.v("r"))), has(e, e.v("mxx"), e.v("ret"), "jvoid_m")),
+                e.not_(e.v("returns")),
+                _append_code(e, e.v("out"), cve_code(e, e.v("r"))),
+            ),
+            e.if_only(
+                and_b(
+                    e,
+                    e.not_(cve_ended(e, e.v("r"))),
+                    has(e, e.v("mxx"), e.v("ret"), "jvoid_m"),
+                ),
                 e.if_only(
                     cve_has(e, e.v("r")),
-                    e.mb.panic(
-                        e.cat(
-                            e.s("js: compile failed: function "),
-                            a(e, "name"),
-                            e.s(" returns void but its body yields a value"),
-                        )
+                    ret_m(
+                        e,
+                        e.eresult_err(
+                            str_(e),
+                            e.v("floc"),
+                            e.cat(
+                                e.s("function "),
+                                a(e, "name"),
+                                e.s(" returns void but its body yields a value"),
+                            ),
+                        ),
                     ),
                 ),
             ),
             # A sequence falls through without a value: a function with a result returns it (`return`).
             e.if_only(
                 and_b(e, e.v("returns"), e.not_(cve_has(e, e.v("r")))),
-                e.mb.panic(
-                    e.cat(
-                        e.s("js: compile failed: function "),
-                        a(e, "name"),
-                        e.s(" returns a value but its body yields none"),
-                    )
+                ret_m(
+                    e,
+                    e.eresult_err(
+                        str_(e),
+                        e.v("floc"),
+                        e.cat(
+                            e.s("function "),
+                            a(e, "name"),
+                            e.s(" returns a value but its body yields none"),
+                        ),
+                    ),
                 ),
             ),
             e.if_only(
@@ -3119,52 +5367,40 @@ def module(e):
                             push(
                                 e,
                                 e.v("out"),
-                                _inst(e, e.cat(e.s("return "), _jv_expr(e, e.v("__r")), e.s(";")), e.v("floc")),
+                                _inst(
+                                    e,
+                                    e.cat(
+                                        e.s("return "),
+                                        _jv_expr(e, e.v("__r")),
+                                        e.s(";"),
+                                    ),
+                                    e.v("floc"),
+                                ),
                             ),
                         ),
                     ),
-                    e.p("errs", panic_errs(e, "js", "compile failed: function result", e.v("__r"))),
+                    e.p("errs", ret_m(e, e.eresult_errs(str_(e), e.v("__r")))),
                 ),
             ),
-            e.let("ff", _frame(e, e.v("floc"))),
+            e.let("ff", e.opt_some(int_t(e), _frame(e, e.v("floc")))),
             push(
                 e,
                 in_(e, "funcs"),
-                e.cat(e.s("function "), e.v("fname"), e.s("("), e.join(a(e, "params"), ", "), e.s(") {")),
-            ),
-            push(e, in_(e, "func_frames"), e.v("ff")),
-            _lines(e, e.v("out"), in_(e, "funcs"), in_(e, "func_frames"), "  "),
-            push(e, in_(e, "funcs"), e.s("}")),
-            push(e, in_(e, "func_frames"), e.v("ff")),
-            e.ret(e.v("fname")),
-        ),
-    )
-    method(
-        e,
-        x,
-        "jmod",
-        "func_text",
-        e.rec(e.p("name", str_(e)), e.p("params", e.list_type(str_(e))), e.p("lines", e.list_type(str_(e)))),
-        str_(e),
-        e.seq(
-            e.let("fname", e.call_m(outer(e), "mint", a(e, "name"))),
-            push(
-                e,
-                in_(e, "funcs"),
-                e.cat(e.s("function "), e.v("fname"), e.s("("), e.join(a(e, "params"), ", "), e.s(") {")),
-            ),
-            push(e, in_(e, "func_frames"), _no_frame(e)),
-            e.foreach(
-                a(e, "lines"),
-                "l",
-                e.seq(
-                    push(e, in_(e, "funcs"), e.cat(e.s("  "), e.v("l"))),
-                    push(e, in_(e, "func_frames"), _no_frame(e)),
+                _line(
+                    e,
+                    e.cat(
+                        e.s("function "),
+                        e.v("fname"),
+                        e.s("("),
+                        e.join(a(e, "params"), ", "),
+                        e.s(") {"),
+                    ),
+                    e.v("ff"),
                 ),
             ),
-            push(e, in_(e, "funcs"), e.s("}")),
-            push(e, in_(e, "func_frames"), _no_frame(e)),
-            e.ret(e.v("fname")),
+            _lines(e, e.v("out"), in_(e, "funcs"), "  "),
+            push(e, in_(e, "funcs"), _line(e, e.s("}"), e.v("ff"))),
+            e.ret(e.eresult_ok(str_(e), e.v("fname"))),
         ),
     )
     # `export({name, as})`: the module's value `name` (a minted function name, or a declared variable) is exported
@@ -3176,50 +5412,37 @@ def module(e):
             e.rec(e.p("name", str_(e)), e.p("as", str_(e))),
             e.option_type_none(),
             e.stage(
-                push(e, in_(e, "exports"), e.cat(e.s("export { "), a(e, "name"), e.s(" as "), a(e, "as"), e.s(" };")))
+                push(
+                    e,
+                    in_(e, "exports"),
+                    e.cat(
+                        e.s("export { "),
+                        a(e, "name"),
+                        e.s(" as "),
+                        a(e, "as"),
+                        e.s(" };"),
+                    ),
+                )
             ),
         )
     )
+    # `variable(hint)`: a module variable, declared (`let`), its minted name.
     method(
         e,
         x,
         "jmod",
-        "declare",
+        "variable",
         str_(e),
         str_(e),
-        # A variable keeps its name: the module's text helpers (`func_text` lines) refer to variables by name, and
-        # a let-bound variable's minted name cannot reach text at the staged level. The module's function scope keeps
-        # the name from the page.
         e.seq(
-            push(e, in_(e, "stmts"), e.cat(e.s("let "), e.v("arg"), e.s(";"))),
-            push(e, in_(e, "stmt_frames"), _no_frame(e)),
-            e.ret(e.v("arg")),
-        ),
-    )
-    x.append(
-        e.method_impl(
-            e.v("jmod"),
-            "assign_index",
-            e.rec(e.p("target", str_(e)), e.p("key", str_(e)), e.p("value", str_(e))),
-            e.option_type_none(),
-            e.stage(
-                e.seq(
-                    push(
-                        e,
-                        in_(e, "stmts"),
-                        e.cat(
-                            a(e, "target"),
-                            e.s("["),
-                            hf(e, "h_str_lit", a(e, "key")),
-                            e.s("] = "),
-                            a(e, "value"),
-                            e.s(";"),
-                        ),
-                    ),
-                    push(e, in_(e, "stmt_frames"), _no_frame(e)),
-                )
+            e.let("vname", e.call_m(outer(e), "mint", e.v("arg"))),
+            push(
+                e,
+                in_(e, "stmts"),
+                _line_plain(e, e.cat(e.s("let "), e.v("vname"), e.s(";"))),
             ),
-        )
+            e.ret(e.v("vname")),
+        ),
     )
     x.append(
         e.method_impl(
@@ -3231,19 +5454,22 @@ def module(e):
                 e.seq(
                     e.let(
                         "r",
-                        e.call_m(
-                            outer(e),
-                            "lower",
-                            e.rec(
-                                e.p("params", e.list_new(_param_t(e))),
-                                e.p("exc", e.opt_none(ty(e))),
-                                e.p("body", e.v("arg")),
+                        must_v(
+                            e,
+                            e.call_m(
+                                outer(e),
+                                "lower",
+                                e.rec(
+                                    e.p("params", e.list_new(_param_t(e))),
+                                    e.p("exc", e.opt_none(ty(e))),
+                                    e.p("body", e.v("arg")),
+                                ),
                             ),
                         ),
                     ),
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("r"))),
-                    _lines(e, e.v("out"), in_(e, "stmts"), in_(e, "stmt_frames"), ""),
+                    _lines(e, e.v("out"), in_(e, "stmts"), ""),
                 )
             ),
         )
@@ -3256,70 +5482,81 @@ def module(e):
         e.rec(e.p("frames", str_(e))),
         _render_t(e),
         e.seq(
-            e.let("all", e.list_new(str_(e))),
-            e.let("fr", e.list_new(int_t(e))),
+            e.let("all", e.list_new(lt(e, "jline"))),
             # A module with exports is an ES module (its scope is private already); otherwise the text is wrapped in
             # a function so its names stay out of the page's global scope.
             e.let("es", e.mb.operator_gt(e.fld(in_(e, "exports"), "len"), e.int_of(0))),
-            push(e, e.v("all"), e.s('"use strict";')),
-            push(e, e.v("fr"), _no_frame(e)),
+            push(e, e.v("all"), _line_plain(e, e.s('"use strict";'))),
             e.if_only(
-                e.not_(e.v("es")),
-                e.seq(push(e, e.v("all"), e.s("(() => {")), push(e, e.v("fr"), _no_frame(e))),
+                e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("(() => {")))
             ),
             # A panic's error: guarded regions rethrow it, so no catch takes it.
-            push(e, e.v("all"), e.s("class Panic$ extends Error {}")),
-            push(e, e.v("fr"), _no_frame(e)),
+            push(e, e.v("all"), _line_plain(e, e.s("class Panic$ extends Error {}"))),
             e.foreach(in_(e, "funcs"), "f", push(e, e.v("all"), e.v("f"))),
-            e.foreach(in_(e, "func_frames"), "f", push(e, e.v("fr"), e.v("f"))),
             e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
-            e.foreach(in_(e, "stmt_frames"), "s", push(e, e.v("fr"), e.v("s"))),
             e.if_only(
-                e.not_(e.v("es")),
-                e.seq(push(e, e.v("all"), e.s("})();")), push(e, e.v("fr"), _no_frame(e))),
+                e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))
             ),
             e.foreach(
-                in_(e, "exports"),
-                "x",
-                e.seq(push(e, e.v("all"), e.v("x")), push(e, e.v("fr"), _no_frame(e))),
+                in_(e, "exports"), "x", push(e, e.v("all"), _line_plain(e, e.v("x")))
             ),
             # Source map v3 over one source, the sidecar: every line with a frame is one segment at column 0 whose
             # original line is the frame (the fields are deltas from the previous segment; only the line moves).
+            e.let("texts", e.list_new(str_(e))),
             e.let("segs", e.list_new(str_(e))),
             _cell(e, "prev", e.int_of(0)),
             e.foreach(
-                e.v("fr"),
-                "f",
-                e.if_else(
-                    e.mb.operator_lt(e.v("f"), e.int_of(0)),
-                    push(e, e.v("segs"), e.dstr("")),
-                    e.seq(
-                        push(
-                            e,
-                            e.v("segs"),
-                            e.cat(
-                                e.s("AA"),
-                                e.call_m(outer(e), "vlq", e.mb.operator_sub(e.v("f"), _cv(e, "prev"))),
-                                e.s("A"),
+                e.v("all"),
+                "ln",
+                e.seq(
+                    push(e, e.v("texts"), e.call_m(e.v("ln"), "text", e.tup())),
+                    e.let("fo", e.call_m(e.v("ln"), "frame", e.tup())),
+                    e.if_else(
+                        e.fld(e.v("fo"), "is_some"),
+                        e.seq(
+                            push(
+                                e,
+                                e.v("segs"),
+                                e.cat(
+                                    e.s("AA"),
+                                    e.call_m(
+                                        outer(e),
+                                        "vlq",
+                                        e.mb.operator_sub(
+                                            e.fld(e.v("fo"), "value"), _cv(e, "prev")
+                                        ),
+                                    ),
+                                    e.s("A"),
+                                ),
                             ),
+                            e.mb.set(_cv(e, "prev"), e.fld(e.v("fo"), "value")),
                         ),
-                        e.mb.set(_cv(e, "prev"), e.v("f")),
+                        push(e, e.v("segs"), e.dstr("")),
                     ),
                 ),
             ),
+            # Source map v3 over one source: json-dynamic.atz's writer (host json at compile time).
+            e.let(
+                "w",
+                e.call(e.fld(e.lower(e.fld(e.v("jsond"), "writer")), "new"), e.tup()),
+            ),
+            _jw(e, "object_begin"),
+            _jw(e, "key", _utf8(e, e.s("version"))),
+            _jw(e, "int", e.int_of(3)),
+            _jw(e, "key", _utf8(e, e.s("sources"))),
+            _jw(e, "array_begin"),
+            _jw(e, "string", _utf8(e, a(e, "frames"))),
+            _jw(e, "array_end"),
+            _jw(e, "key", _utf8(e, e.s("names"))),
+            _jw(e, "array_begin"),
+            _jw(e, "array_end"),
+            _jw(e, "key", _utf8(e, e.s("mappings"))),
+            _jw(e, "string", _utf8(e, e.join(e.v("segs"), ";"))),
+            _jw(e, "object_end"),
             e.ret(
                 e.rec(
-                    e.p("js", e.cat(e.join(e.v("all"), "\n"), e.s("\n"))),
-                    e.p(
-                        "map",
-                        e.cat(
-                            e.s('{"version":3,"sources":["'),
-                            a(e, "frames"),
-                            e.s('"],"names":[],"mappings":"'),
-                            e.join(e.v("segs"), ";"),
-                            e.s('"}\n'),
-                        ),
-                    ),
+                    e.p("js", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
+                    e.p("map", e.cat(e.call_m(e.v("w"), "text", e.tup()), e.s("\n"))),
                     e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                 )
             ),
@@ -3339,7 +5576,10 @@ def module(e):
                 "v",
                 e.if_else(
                     e.mb.operator_lt(e.v("arg"), e.int_of(0)),
-                    e.mb.operator_or(e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)), e.int_of(1)),
+                    e.mb.operator_or(
+                        e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)),
+                        e.int_of(1),
+                    ),
                     e.mb.operator_shl(e.v("arg"), e.int_of(1)),
                 ),
             ),
@@ -3349,7 +5589,9 @@ def module(e):
                 e.mb.loop(
                     e.seq(
                         e.let("digit", e.mb.operator_and(_cv(e, "v"), e.int_of(31))),
-                        e.mb.set(_cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))),
+                        e.mb.set(
+                            _cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))
+                        ),
                         e.let(
                             "d",
                             e.if_else(
@@ -3358,8 +5600,13 @@ def module(e):
                                 e.v("digit"),
                             ),
                         ),
-                        e.mb.set(_cv(e, "out"), e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d")))),
-                        e.if_only(e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")),
+                        e.mb.set(
+                            _cv(e, "out"),
+                            e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d"))),
+                        ),
+                        e.if_only(
+                            e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")
+                        ),
                     )
                 ),
             ),
@@ -3383,14 +5630,19 @@ def module(e):
                         "en",
                         e.seq(
                             _append_code(e, e.v("out"), e.v("en")),
-                            e.if_only(is_target_code(e, e.v("en")), e.mb.set(e.fld(e.v("st"), "any"), num(e, 1))),
+                            e.if_only(
+                                is_target_code(e, e.v("en")),
+                                e.mb.set(e.fld(e.v("st"), "any"), num(e, 1)),
+                            ),
                         ),
                     ),
                     e.ret(
                         e.eresult_ok(
                             code_t(e),
                             e.if_else(
-                                e.eq(e.fld(e.v("st"), "any"), num(e, 1)), _code_of(e, e.v("out")), code_none(e, loc(e))
+                                e.eq(e.fld(e.v("st"), "any"), num(e, 1)),
+                                _code_of(e, e.v("out")),
+                                code_none(e, loc(e)),
                             ),
                         )
                     ),
@@ -3406,15 +5658,21 @@ def module(e):
                             e,
                             e.list_new(
                                 lt(e, "jinst"),
-                                _label_inst(e, e.call_m(in_(e, "mod"), "label_of", a(e, "dest")), loc(e)),
+                                _label_inst(
+                                    e,
+                                    e.call_m(in_(e, "mod"), "label_of", a(e, "dest")),
+                                    loc(e),
+                                ),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.p("value_is_runtime", e.mb.bool(False)),
             structural_exits(e)[0],
             structural_exits(e)[1],
+            structural_exits(e)[2],
+            structural_exits(e)[3],
+            structural_exits(e)[4],
             # A carried value already sits in the slot its return stored it in.
             e.p(
                 "exit",
@@ -3427,7 +5685,11 @@ def module(e):
                         e.v("out"),
                         _inst(
                             e,
-                            e.cat(e.s("break "), e.call_m(in_(e, "mod"), "label_of", a(e, "dest")), e.s(";")),
+                            e.cat(
+                                e.s("break "),
+                                e.call_m(in_(e, "mod"), "label_of", a(e, "dest")),
+                                e.s(";"),
+                            ),
                             loc(e),
                         ),
                     ),
@@ -3440,17 +5702,19 @@ def module(e):
                 "return",
                 body(
                     e,
-                    e.if_only(e.not_(_is_js(e, xx(e), a(e, "cv"))), ret_m(e, a(e, "cv"))),
+                    e.if_only(
+                        e.not_(_is_js(e, xx(e), a(e, "cv"))),
+                        ret_m(e, ok_cve(e, a(e, "cv"))),
+                    ),
                     # A stand-in (a slot, a global) answers `base` with the type it holds.
-                    e.let("base", acc(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m", "base")),
+                    e.let(
+                        "base",
+                        acc(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m", "base"),
+                    ),
                     e.let(
                         "v",
-                        e.match_of(
-                            cast_value(e, xx(e), loc(e), e.v("base"), a(e, "cv")),
-                            "__r",
-                            None,
-                            e.p("ok", e.v("__r")),
-                            e.p("errs", panic_errs(e, "js target", "return value", e.v("__r"))),
+                        unwrap_cve_m(
+                            e, cast_value(e, xx(e), loc(e), e.v("base"), a(e, "cv"))
                         ),
                     ),
                     e.let("r", _fresh(e, in_(e, "mod"))),
@@ -3459,18 +5723,93 @@ def module(e):
                     push(
                         e,
                         e.v("out"),
-                        _inst(e, e.cat(e.s("var "), e.v("r"), e.s(" = "), _jv_expr(e, e.v("v")), e.s(";")), loc(e)),
+                        _inst(
+                            e,
+                            e.cat(
+                                e.s("var "),
+                                e.v("r"),
+                                e.s(" = "),
+                                _jv_expr(e, e.v("v")),
+                                e.s(";"),
+                            ),
+                            loc(e),
+                        ),
                     ),
                     e.ret(
-                        cv_of(
+                        ok_cve(
                             e,
-                            _code_of(e, e.v("out")),
-                            _jval(e, mk(e, "jt_slot", e.p("name", e.v("r")), e.p("base", e.v("base"))), e.v("r")),
+                            cv_of(
+                                e,
+                                _code_of(e, e.v("out")),
+                                _jval(
+                                    e,
+                                    mk(
+                                        e,
+                                        "jt_slot",
+                                        e.p("name", e.v("r")),
+                                        e.p("base", e.v("base")),
+                                    ),
+                                    e.v("r"),
+                                ),
+                            ),
                         )
                     ),
                 ),
             ),
-            e.p("stage", err_cve(e, loc(e), "js target: nested staging is not supported")),
+            e.p(
+                "stage",
+                body(
+                    e,
+                    e.foreach(
+                        a(e, "lower_values"),
+                        "__l",
+                        e.if_only(
+                            or_b(
+                                e,
+                                is_target_code(e, cve_code(e, e.v("__l"))),
+                                e.not_(cve_has(e, e.v("__l"))),
+                            ),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    "js target: a nested stage may lower constants only",
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.foreach(
+                        a(e, "graft_values"),
+                        "__g",
+                        ret_m(
+                            e,
+                            err_cve(
+                                e, loc(e), "js target: a nested stage may not graft"
+                            ),
+                        ),
+                    ),
+                    e.let("__ls", e.list_new(e.mb.eval_value())),
+                    e.foreach(
+                        a(e, "lower_values"),
+                        "__l",
+                        e.push(e.v("__ls"), cve_value(e, e.v("__l"))),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            e.call(
+                                e.eval_builtin("stage_const"),
+                                e.rec(
+                                    e.p("loc", loc(e)),
+                                    e.p("tree", a(e, "tree")),
+                                    e.p("lowers", e.v("__ls")),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
             e.p("if", _if_hook(e)),
             e.p(
                 "loop",
@@ -3478,9 +5817,19 @@ def module(e):
                     e,
                     e.let("out", _insts_new(e)),
                     push(e, e.v("out"), _inst(e, e.s("while (true) {"), loc(e))),
-                    _push_indented(e, hf(e, "h_insts", cve_code(e, a(e, "body"))), e.dstr(""), "  "),
+                    _push_indented(
+                        e, hf(e, "h_insts", cve_code(e, a(e, "body"))), e.dstr(""), "  "
+                    ),
                     push(e, e.v("out"), _inst(e, e.s("}"), loc(e))),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), _code_of(e, e.v("out"))))),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            e.call(
+                                e.eval_builtin("codevalue_control_ended"),
+                                _code_of(e, e.v("out")),
+                            ),
+                        )
+                    ),
                 ),
             ),
             e.p("match", _match_hook(e)),
@@ -3489,6 +5838,8 @@ def module(e):
 
     _num_types(e, x)
     _scalar_types(e, x)
+    _any_type(e, x)
+    _host_type_fns(e, x)
     _callable_type(e, x, "jt_fn", "js function", "jfn_m", False)
     _callable_type(e, x, "jt_ctor", "js constructor", "jctor_m", True)
     _slot_type(e, x)
@@ -3499,517 +5850,8 @@ def module(e):
     _union_type(e, x)
     _raise_types(e, x)
 
-    self_type(
-        e,
-        x,
-        "jgfn_t",
-        e.cat(e.s("js definition function "), to_str(e, in_(e, "kind"))),
-        rt_dispatch(e, lt(e, "jmod"), e.aspect_dispatch(lv(e, "jgfn_m_id"))),
-        can_cast_from_self(e),
-        cast_from_self(e),
-        no_cast_to(e),
-        cast_to_panic(e),
-        body(
-            e,
-            e.if_only(e.not_(has(e, xx(e), a(e, "other"), "jgfn_m")), ret_m(e, dfalse(e))),
-            e.ret(e.eq(in_(e, "kind"), acc(e, xx(e), a(e, "other"), "jgfn_m", "kind"))),
-        ),
-    )
-    x.append(e.impl_interface(e.v("jgfn_t"), t(e, "jgfn_m"), e.p("kind", in_(e, "kind"))))
-    rt_lift_impl(e, x, "jgfn_t")
-    rt_bind_impl(e, x, "jgfn_t", lt(e, "jmod"))
-    rt_use_impl(e, x, "jgfn_t")
-    target_mb.method(
-        e,
-        x,
-        "jgfn_t",
-        "call",
-        e.rec(e.p("xx", e.types_expr_context()), e.p("loc", loc_t(e)), e.p("argument", cve_t(e))),
-        e.mb.call(e.mb.types_eresult(), cve_t(e)),
-        body(
-            e,
-            e.let("argv", a(e, "argument")),
-            e.if_only(
-                e.not_(cve_has(e, e.v("argv"))),
-                ret_m(e, err_cve(e, loc(e), "js definition argument has no value")),
-            ),
-            e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
-            e.if_only(
-                e.not_(e.fld(e.v("rk"), "is_some")),
-                ret_m(e, err_cve(e, loc(e), "js definition argument must be a record")),
-            ),
-            e.let(
-                "fields",
-                bim(
-                    e,
-                    asp_iface(e, "record"),
-                    "take_fields",
-                    e.fld(e.v("rk"), "value"),
-                    e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, e.v("argv")))),
-                ),
-            ),
-            # `union{k: T, ...}`: the record's fields are the members.
-            e.if_only(
-                _jgfn_is(e, "union"),
-                e.seq(
-                    e.let("vs", e.list_new(_member_t(e))),
-                    e.let("tags", e.list_new(str_(e))),
-                    e.foreach(
-                        bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")),
-                        "en",
-                        e.seq(
-                            e.let("vk", key_str(e, e.fld(e.v("en"), "key"))),
-                            e.let("vcv", _jgfn_field(e, e.v("vk"))),
-                            *tm.const_type_arg(e, "js union", e.v("vcv"), "vt"),
-                            e.if_only(
-                                or_b(
-                                    e,
-                                    e.not_(has(e, xx(e), e.v("vt"), "jtype_m")),
-                                    or_b(
-                                        e, has(e, xx(e), e.v("vt"), "junion_m"), has(e, xx(e), e.v("vt"), "jmethod_m")
-                                    ),
-                                ),
-                                ret_m(
-                                    e,
-                                    err_cve(
-                                        e,
-                                        loc(e),
-                                        e.cat(
-                                            e.s("js union members must be plain js types, not "), ty_desc(e, e.v("vt"))
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.let("vtag", _tag(e, xx(e), e.v("vt"))),
-                            e.foreach(
-                                e.v("tags"),
-                                "t0",
-                                e.if_only(
-                                    e.eq(e.v("t0"), e.v("vtag")),
-                                    ret_m(
-                                        e,
-                                        err_cve(
-                                            e,
-                                            loc(e),
-                                            e.cat(
-                                                e.s("js union members cannot be told apart: two have the runtime tag "),
-                                                e.v("vtag"),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            push(e, e.v("tags"), e.v("vtag")),
-                            push(e, e.v("vs"), e.rec(e.p("name", e.v("vk")), e.p("ty", e.v("vt")))),
-                        ),
-                    ),
-                    e.let("ut", mk(e, "jt_union", e.p("variants", e.v("vs")))),
-                    ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("ut"), ty(e)))))),
-                ),
-            ),
-            # `fn` and `ctor` take an optional `throws`.
-            e.let("hast", e.rec(e.p("v", e.int_of(0)))),
-            e.foreach(
-                bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")),
-                "en0",
-                e.if_only(
-                    e.eq(key_str(e, e.fld(e.v("en0"), "key")), e.s("throws")),
-                    e.mb.set(e.fld(e.v("hast"), "v"), num(e, 1)),
-                ),
-            ),
-            e.let(
-                "want",
-                e.if_else(
-                    _jgfn_is(e, "global_fn"),
-                    e.list_new(str_(e), e.s("name"), e.s("ty")),
-                    e.if_else(
-                        _jgfn_is(e, "var_fn"),
-                        e.list_new(str_(e), e.s("mod"), e.s("name"), e.s("ty")),
-                        e.if_else(
-                            or_b(e, _jgfn_is(e, "fn"), _jgfn_is(e, "ctor")),
-                            e.if_else(
-                                e.eq(e.fld(e.v("hast"), "v"), num(e, 1)),
-                                e.list_new(str_(e), e.s("params"), e.s("ret"), e.s("throws")),
-                                e.list_new(str_(e), e.s("params"), e.s("ret")),
-                            ),
-                            e.if_else(
-                                _jgfn_is(e, "array"),
-                                e.list_new(str_(e), e.s("elem")),
-                                e.if_else(
-                                    _jgfn_is(e, "object"),
-                                    e.list_new(str_(e), e.s("name")),
-                                    e.if_else(
-                                        _jgfn_is(e, "members"),
-                                        e.list_new(str_(e), e.s("object"), e.s("fields"), e.s("methods")),
-                                        e.list_new(
-                                            str_(e), e.s("mod"), e.s("name"), e.s("params"), e.s("ty"), e.s("body")
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            e.let("kc", e.rec(e.p("n", e.int_of(0)), e.p("bad", e.dstr("")))),
-            e.foreach(
-                bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")),
-                "en",
-                e.seq(
-                    e.incr(e.fld(e.v("kc"), "n")),
-                    e.let("ks", key_str(e, e.fld(e.v("en"), "key"))),
-                    e.let("hit", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        e.v("want"),
-                        "w",
-                        e.if_only(e.eq(e.v("w"), e.v("ks")), e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1))),
-                    ),
-                    e.if_only(e.eq(e.fld(e.v("hit"), "v"), num(e, 0)), e.mb.set(e.fld(e.v("kc"), "bad"), e.v("ks"))),
-                ),
-            ),
-            count_let(e, "wn"),
-            count_loop(e, "wn", e.v("want")),
-            e.if_only(
-                or_b(
-                    e,
-                    e.not_(e.eq(e.fld(e.v("kc"), "bad"), e.s(""))),
-                    e.not_(e.eq(e.fld(e.v("kc"), "n"), e.fld(e.v("wn"), "v"))),
-                ),
-                ret_m(
-                    e,
-                    err_cve(
-                        e, loc(e), e.cat(e.s("js definition takes exactly the fields "), e.join(e.v("want"), ", "))
-                    ),
-                ),
-            ),
-            # `fn{params: (T, ...), ret}` and `ctor{params, ret}`: a function or constructor type, a constant.
-            e.if_only(
-                or_b(e, _jgfn_is(e, "fn"), _jgfn_is(e, "ctor")),
-                e.seq(
-                    e.let("ptys", e.list_new(ty(e))),
-                    e.let("pcv", _jgfn_field(e, "params")),
-                    e.let("ptk", lookup(e, xx(e), cve_type(e, e.v("pcv")), asp_iface(e, "tuple"))),
-                    e.if_only(
-                        e.not_(e.fld(e.v("ptk"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "js fn/ctor params must be a tuple of types")),
-                    ),
-                    e.foreach(
-                        bim(
-                            e,
-                            asp_iface(e, "tuple"),
-                            "take_elements",
-                            e.fld(e.v("ptk"), "value"),
-                            e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, e.v("pcv")))),
-                        ),
-                        "er",
-                        e.seq(
-                            e.let("ecv", unwrap_cve_m(e, e.v("er"))),
-                            *tm.const_type_arg(e, "js fn/ctor", e.v("ecv"), "pt"),
-                            e.if_only(
-                                e.not_(has(e, xx(e), e.v("pt"), "jtype_m")),
-                                ret_m(
-                                    e,
-                                    err_cve(
-                                        e,
-                                        loc(e),
-                                        e.cat(
-                                            e.s("js fn/ctor parameters must be js types, not "), ty_desc(e, e.v("pt"))
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            push(e, e.v("ptys"), e.v("pt")),
-                        ),
-                    ),
-                    e.let("rcv", _jgfn_field(e, "ret")),
-                    *tm.const_type_arg(e, "js fn/ctor", e.v("rcv"), "rt"),
-                    e.if_only(
-                        e.not_(
-                            or_b(
-                                e,
-                                has(e, xx(e), e.v("rt"), "jtype_m"),
-                                and_b(e, _jgfn_is(e, "fn"), has(e, xx(e), e.v("rt"), "jvoid_m")),
-                            )
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(
-                                    e.s("js fn/ctor ret must be a js type (or void for fn), not "),
-                                    ty_desc(e, e.v("rt")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let("thrs", e.list_new(ty(e))),
-                    e.if_only(
-                        e.eq(e.fld(e.v("hast"), "v"), num(e, 1)),
-                        e.seq(
-                            e.let("tcv", _jgfn_field(e, "throws")),
-                            *tm.const_type_arg(e, "js fn/ctor", e.v("tcv"), "tt"),
-                            e.if_only(
-                                e.not_(has(e, xx(e), e.v("tt"), "jtype_m")),
-                                ret_m(
-                                    e,
-                                    err_cve(
-                                        e,
-                                        loc(e),
-                                        e.cat(e.s("js fn/ctor throws must be a js type, not "), ty_desc(e, e.v("tt"))),
-                                    ),
-                                ),
-                            ),
-                            push(e, e.v("thrs"), e.v("tt")),
-                        ),
-                    ),
-                    e.let(
-                        "thr",
-                        e.if_else(
-                            e.eq(e.fld(e.v("hast"), "v"), num(e, 1)),
-                            e.opt_some(ty(e), e.call_m(e.v("thrs"), "get", e.int_of(0))),
-                            e.opt_none(ty(e)),
-                        ),
-                    ),
-                    e.let(
-                        "sig",
-                        e.if_else(
-                            _jgfn_is(e, "fn"),
-                            e.mb.as_(
-                                mk(
-                                    e,
-                                    "jt_fn",
-                                    e.p("params", e.v("ptys")),
-                                    e.p("ret", e.v("rt")),
-                                    e.p("throws", e.v("thr")),
-                                ),
-                                ty(e),
-                            ),
-                            e.mb.as_(
-                                mk(
-                                    e,
-                                    "jt_ctor",
-                                    e.p("params", e.v("ptys")),
-                                    e.p("ret", e.v("rt")),
-                                    e.p("throws", e.v("thr")),
-                                ),
-                                ty(e),
-                            ),
-                        ),
-                    ),
-                    ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.v("sig"))))),
-                ),
-            ),
-            e.if_only(
-                _jgfn_is(e, "array"),
-                e.seq(
-                    e.let("ecv", _jgfn_field(e, "elem")),
-                    *tm.const_type_arg(e, "js array", e.v("ecv"), "el"),
-                    e.if_only(
-                        e.not_(has(e, xx(e), e.v("el"), "jtype_m")),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e, loc(e), e.cat(e.s("js array elem must be a js type, not "), ty_desc(e, e.v("el")))
-                            ),
-                        ),
-                    ),
-                    e.let("at", mk(e, "jt_array", e.p("elem", e.v("el")))),
-                    ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("at"), ty(e)))))),
-                ),
-            ),
-            # `members{object, fields: {k: T}, methods: {k: fn}}` attaches members to a declared object type.
-            e.if_only(
-                _jgfn_is(e, "members"),
-                e.seq(
-                    e.let("ocv", _jgfn_field(e, "object")),
-                    *tm.const_type_arg(e, "js members", e.v("ocv"), "ot"),
-                    e.if_only(
-                        e.not_(has(e, xx(e), e.v("ot"), "jobj_m")),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(e.s("js members object must be a js.object type, not "), ty_desc(e, e.v("ot"))),
-                            ),
-                        ),
-                    ),
-                    e.let("oo", reinterpret(e, e.v("ot"), "jt_obj")),
-                    *[
-                        e.seq(
-                            e.let(kind + "_cv", _jgfn_field(e, kind)),
-                            e.let(
-                                kind + "_rk", lookup(e, xx(e), cve_type(e, e.v(kind + "_cv")), asp_iface(e, "record"))
-                            ),
-                            e.if_only(
-                                e.not_(e.fld(e.v(kind + "_rk"), "is_some")),
-                                ret_m(e, err_cve(e, loc(e), "js members " + kind + " must be a record of types")),
-                            ),
-                            e.let(
-                                kind + "_f",
-                                bim(
-                                    e,
-                                    asp_iface(e, "record"),
-                                    "take_fields",
-                                    e.fld(e.v(kind + "_rk"), "value"),
-                                    e.rec(
-                                        e.p("xx", xx(e)),
-                                        e.p("loc", loc(e)),
-                                        e.p("value", cve_value(e, e.v(kind + "_cv"))),
-                                    ),
-                                ),
-                            ),
-                            e.foreach(
-                                bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v(kind + "_rk"), "value")),
-                                "en",
-                                e.seq(
-                                    e.let("mk", key_str(e, e.fld(e.v("en"), "key"))),
-                                    e.let("mcv", unwrap_cve_m(e, e.call_m(e.v(kind + "_f"), "get", e.v("mk")))),
-                                    *tm.const_type_arg(e, "js members", e.v("mcv"), "mt"),
-                                    e.if_only(
-                                        e.not_(has(e, xx(e), e.v("mt"), "jfn_m" if kind == "methods" else "jtype_m")),
-                                        ret_m(
-                                            e,
-                                            err_cve(
-                                                e,
-                                                loc(e),
-                                                e.cat(
-                                                    e.s(
-                                                        "js members "
-                                                        + kind
-                                                        + " must be "
-                                                        + ("function types" if kind == "methods" else "js types")
-                                                        + ", not "
-                                                    ),
-                                                    ty_desc(e, e.v("mt")),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                    e.call_m(
-                                        e.v("oo"), "add_" + kind, e.rec(e.p("name", e.v("mk")), e.p("ty", e.v("mt")))
-                                    ),
-                                ),
-                            ),
-                        )
-                        for kind in ["fields", "methods"]
-                    ],
-                    ret_m(e, ok_cve(e, cv_no(e, code_none(e, loc(e))))),
-                ),
-            ),
-            e.let("namecv", _jgfn_staged(e, graft(e, _jgfn_field(e, "name")))),
-            e.if_only(
-                is_runtime(e, e.v("namecv")),
-                ret_m(e, err_cve(e, loc(e), "js definition name must be constant")),
-            ),
-            e.let("name", _const_str(e, e.v("namecv"))),
-            e.if_only(
-                _jgfn_is(e, "object"),
-                e.seq(
-                    e.let(
-                        "obt",
-                        mk(
-                            e,
-                            "jt_obj",
-                            e.p("name", e.v("name")),
-                            e.p("fields", e.list_new(_member_t(e))),
-                            e.p("methods", e.list_new(_member_t(e))),
-                            e.p("artifact_id", e.opt_none(e.mb.builtin("types", "artifact_id_source"))),
-                        ),
-                    ),
-                    ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("obt"), ty(e)))))),
-                ),
-            ),
-            e.let("tycv", _jgfn_field(e, "ty")),
-            *tm.const_type_arg(e, "js definition", e.v("tycv"), "ty"),
-            e.if_only(
-                e.not_(has(e, xx(e), e.v("ty"), "jtype_m")),
-                ret_m(
-                    e, err_cve(e, loc(e), e.cat(e.s("js definition ty must be a js type, not "), ty_desc(e, e.v("ty"))))
-                ),
-            ),
-            e.if_only(
-                _jgfn_is(e, "global_fn"),
-                ret_m(e, tag_value(e, e.v("namecv"), mk(e, "jglobal", e.p("ty", e.v("ty"))))),
-            ),
-            e.let("modcv", _jgfn_field(e, "mod")),
-            e.if_only(
-                _jgfn_is(e, "var_fn"),
-                e.seq(
-                    e.let(
-                        "varcv",
-                        _jgfn_staged(
-                            e,
-                            e.call_m(e.call_m(graft(e, e.v("modcv")), "m", e.tup()), "declare", e.lower(e.v("name"))),
-                        ),
-                    ),
-                    ret_m(e, tag_value(e, e.v("varcv"), mk(e, "jglobal", e.p("ty", e.v("ty"))))),
-                ),
-            ),
-            e.if_only(
-                e.not_(has(e, xx(e), e.v("ty"), "jfn_m")),
-                ret_m(
-                    e,
-                    err_cve(
-                        e, loc(e), e.cat(e.s("js func_fn ty must be a function type, not "), ty_desc(e, e.v("ty")))
-                    ),
-                ),
-            ),
-            e.let("pcv", _jgfn_field(e, "params")),
-            e.let("ptk", lookup(e, xx(e), cve_type(e, e.v("pcv")), asp_iface(e, "tuple"))),
-            e.if_only(
-                e.not_(e.fld(e.v("ptk"), "is_some")),
-                ret_m(e, err_cve(e, loc(e), "js function params must be a tuple of names")),
-            ),
-            e.let("names", e.list_new(str_(e))),
-            e.foreach(
-                bim(
-                    e,
-                    asp_iface(e, "tuple"),
-                    "take_elements",
-                    e.fld(e.v("ptk"), "value"),
-                    e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, e.v("pcv")))),
-                ),
-                "er",
-                e.seq(
-                    e.let("ncv", _jgfn_staged(e, graft(e, unwrap_cve_m(e, e.v("er"))))),
-                    e.if_only(
-                        is_runtime(e, e.v("ncv")),
-                        ret_m(e, err_cve(e, loc(e), "js function parameter names must be constant")),
-                    ),
-                    push(e, e.v("names"), _const_str(e, e.v("ncv"))),
-                ),
-            ),
-            count_let(e, "nn"),
-            count_loop(e, "nn", e.v("names")),
-            count_let(e, "nt"),
-            count_loop(e, "nt", acc(e, xx(e), e.v("ty"), "jfn_m", "params")),
-            e.if_only(
-                e.not_(e.eq(e.fld(e.v("nn"), "v"), e.fld(e.v("nt"), "v"))),
-                ret_m(e, err_cve(e, loc(e), "js func_fn needs one parameter name per parameter of its type")),
-            ),
-            e.let("bodycv", _jgfn_field(e, "body")),
-            e.let(
-                "refcv",
-                _jgfn_staged(
-                    e,
-                    e.call_m(
-                        e.call_m(graft(e, e.v("modcv")), "m", e.tup()),
-                        "func",
-                        e.rec(
-                            e.p("name", e.lower(e.v("name"))),
-                            e.p("params", e.lower(e.v("names"))),
-                            e.p("ty", e.lower(e.v("ty"))),
-                            e.p("body", graft(e, e.v("bodycv"))),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(tag_value(e, e.v("refcv"), mk(e, "jglobal", e.p("ty", e.v("ty"))))),
-        ),
-    )
-
+    for kind in TYPE_KINDS:
+        _definition_fn(e, x, kind)
     x.append(e.let("js_b", e.def_func(e.v("d"), "js")))
     x.append(
         e.func_impl(
@@ -4026,12 +5868,13 @@ def module(e):
                             "jmod",
                             e.p("n", num(e, 0)),
                             e.p("xx", e.opt_none(e.types_expr_context())),
-                            e.p("funcs", e.list_new(str_(e))),
-                            e.p("func_frames", e.list_new(int_t(e))),
-                            e.p("stmts", e.list_new(str_(e))),
-                            e.p("stmt_frames", e.list_new(int_t(e))),
+                            e.p("funcs", e.list_new(lt(e, "jline"))),
+                            e.p("stmts", e.list_new(lt(e, "jline"))),
                             e.p("exports", e.list_new(str_(e))),
-                            e.p("frames", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
+                            e.p(
+                                "frames",
+                                e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup()),
+                            ),
                             e.p("labels", e.list_new(lt(e, "jlabel"))),
                         ),
                     ),
@@ -4043,7 +5886,12 @@ def module(e):
                             e.eval_builtin("scope"),
                             e.rec(
                                 e.p("vx", e.v("vx")),
-                                e.p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
+                                e.p(
+                                    "entries",
+                                    e.map_new(
+                                        e.mb.types_constkey(), e.mb.eval_binding()
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -4079,11 +5927,20 @@ def module(e):
         "jt_null",
         "jt_undefined",
         "jt_void",
-        "jgfn_t",
+        "jt_any",
+        "jglobal",
+        "jt_fn",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
+    for kind in TYPE_KINDS:
+        defs.append(e.p(kind, e.fld(e.v(kind + "_b"), "func")))
+    defs.append(e.p("any_cast", e.fld(e.v("any_cast_b"), "func")))
+    for name in HOST_TYPE_FNS:
+        defs.append(e.p(name, e.v(name)))
     x.append(e.ret(e.rec(*defs)))
 
+    # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
+    # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
     exported = []
@@ -4095,33 +5952,29 @@ def module(e):
         ("null", "jt_null"),
         ("undefined", "jt_undefined"),
         ("void", "jt_void"),
-        ("throw", "jthrow"),
-        ("panic", "jpanic"),
+        ("any", "jt_any"),
     ]:
         exported.append(name)
-        y.append(e.let(name, e.mb.as_(e.call(e.fld(e.v("k"), obj + "_new"), e.tup()), ty(e))))
-    for kind in JGFN_KINDS:
-        exported.append(kind)
         y.append(
-            e.let(kind + "_o", e.call(e.fld(e.v("k"), "jgfn_t_new"), e.rec(e.p("kind", e.int_of(_jgfn_kind(kind))))))
+            e.let(name, e.mb.as_(e.call(e.fld(e.v("k"), obj + "_new"), e.tup()), ty(e)))
         )
+    # `throw`/`panic`: callable types, as their lowering wrappers (function values once lowered into a body).
+    for name, obj in [("throw", "jthrow"), ("panic", "jpanic")]:
+        exported.append(name)
+        y.append(
+            e.let(
+                name, tm.lower_wrap(e, e.call(e.fld(e.v("k"), obj + "_new"), e.tup()))
+            )
+        )
+    exported.extend(JGFN_KINDS)
+    for kind in TYPE_KINDS:
+        y.append(e.let(kind, e.fld(e.v("k"), kind)))
+    exported.append("any_cast")
+    y.append(e.let("any_cast", e.fld(e.v("k"), "any_cast")))
+    for name in HOST_TYPE_FNS:
+        exported.append(name)
+        y.append(e.let(name, e.fld(e.v("k"), name)))
     y.append(e.let("d", e.define()))
-    y.append(e.let("gfn_d", e.define()))
-    for kind in JGFN_KINDS:
-        target_mb.const_fn(
-            e,
-            y,
-            kind + "_b",
-            "js." + kind,
-            e.call_m(
-                e.lower(e.v(kind + "_o")),
-                "call",
-                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("argument", a(e, "argument"))),
-            ),
-            d="gfn_d",
-        )
-        y.append(e.let(kind, e.fld(e.v(kind + "_b"), "func")))
-    y.append(e.finish(e.v("gfn_d")))
     y.append(e.option_type_let())
     y.append(e.let("mod_o", e.def_object(e.v("d"), "js module")))
     y.append(e.object_impl(e.v("mod_o"), e.rec(e.p("m", e.fld(e.v("k"), "mod_t")))))
@@ -4135,7 +5988,13 @@ def module(e):
         )
     )
     y.append(
-        e.method_impl(e.v("mod_o"), "m", e.tup(), e.option_type_some(e.fld(e.v("k"), "mod_t")), e.stage(in_(e, "m")))
+        e.method_impl(
+            e.v("mod_o"),
+            "m",
+            e.tup(),
+            e.option_type_some(e.fld(e.v("k"), "mod_t")),
+            e.stage(in_(e, "m")),
+        )
     )
     y.append(
         e.method_impl(
@@ -4144,24 +6003,6 @@ def module(e):
             e.mb.types_expr(),
             e.option_type_none(),
             e.stage(e.call_m(in_(e, "m"), "run", e.v("arg"))),
-        )
-    )
-    y.append(
-        e.method_impl(
-            e.v("mod_o"),
-            "assign_index",
-            e.rec(e.p("target", str_(e)), e.p("key", str_(e)), e.p("value", str_(e))),
-            e.option_type_none(),
-            e.stage(e.call_m(in_(e, "m"), "assign_index", e.v("arg"))),
-        )
-    )
-    y.append(
-        e.method_impl(
-            e.v("mod_o"),
-            "func_text",
-            e.rec(e.p("name", str_(e)), e.p("params", e.list_type(str_(e))), e.p("lines", e.list_type(str_(e)))),
-            e.option_type_some(str_(e)),
-            e.stage(e.call_m(in_(e, "m"), "func_text", e.v("arg"))),
         )
     )
     y.append(
@@ -4182,6 +6023,7 @@ def module(e):
             e.stage(e.call_m(in_(e, "m"), "fresh", e.tup())),
         )
     )
+    _declaration_fns(e, y)
     y.append(e.let("js_b", e.def_func(e.v("d"), "js")))
     y.append(
         e.func_impl(
@@ -4189,7 +6031,13 @@ def module(e):
             e.tup(),
             e.option_type_some(e.fld(e.v("mod_o"), "type")),
             e.mb.opt_none_type(),
-            e.stage(mk_arg(e, "mod_o", e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), e.tup()))))),
+            e.stage(
+                mk_arg(
+                    e,
+                    "mod_o",
+                    e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), e.tup()))),
+                )
+            ),
         )
     )
     y.append(e.finish(e.v("d")))

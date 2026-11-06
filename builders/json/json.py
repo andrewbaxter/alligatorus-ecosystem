@@ -28,7 +28,7 @@ A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop(
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
 document, 5 bad escape), `number`, `string` and `key` with the token's bytes as a slice of `data` (valid until
-the next call), `bool` with 1 or 0, and the container events. There is no depth limit: the stack grows.
+the next call), `bool` with the target's boolean (the dynamic target's int), and the container events. There is no depth limit: the stack grows.
 
 The `write_*` functions each stage one piece of json over `write` ((ctx, b) -> (), a byte of output) and `w`,
 the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
@@ -36,7 +36,7 @@ the writer's state, a value (without code of its own) whose fields are `ctx`, pa
 value and never touched again by the caller):
 
     write_null          {write, w}
-    write_bool          {write, w, value}       value: 0 false, else true
+    write_bool          {write, w, value}       value: the target's boolean (0 false, else true)
     write_int           {write, w, int, value}  int: the target's int type
     write_number        {write, w, int, s}      s: the raw bytes of a number (a byte view: len() and at(i))
     write_string        {write, w, int, s}      s: utf-8 bytes, escaped as json needs
@@ -115,11 +115,20 @@ def _stmt(e, call):
 
 def take_fields(e, out, cv, names, prefix):
     """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`."""
-    out.append(e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))))
+    out.append(
+        e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record")))
+    )
     out.append(
         e.if_only(
             e.not_(e.fld(e.v(prefix + "_rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "json: the " + prefix.rstrip("_") + " argument must be a record")),
+            ret_m(
+                e,
+                err_cve(
+                    e,
+                    loc(e),
+                    "json: the " + prefix.rstrip("_") + " argument must be a record",
+                ),
+            ),
         )
     )
     out.append(
@@ -130,19 +139,29 @@ def take_fields(e, out, cv, names, prefix):
                 asp_iface(e, "record"),
                 "take_fields",
                 e.fld(e.v(prefix + "_rk"), "value"),
-                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))),
+                e.rec(
+                    e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))
+                ),
             ),
         )
     )
     for name in names:
-        out.append(e.let(prefix + name, unwrap_cve_m(e, e.call_m(e.v(prefix + "_fields"), "get", e.s(name)))))
+        out.append(
+            e.let(
+                prefix + name,
+                unwrap_cve_m(e, e.call_m(e.v(prefix + "_fields"), "get", e.s(name))),
+            )
+        )
 
 
 def take_argument(e, out, names):
     """Binds `op_<name>` to the code value of each named field of the argument record."""
     out.append(e.let("argv", a(e, "argument")))
     out.append(
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "json: the argument has no value")))
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "json: the argument has no value")),
+        )
     )
     take_fields(e, out, e.v("argv"), names, "op_")
 
@@ -157,7 +176,16 @@ def _const_func(e, top, name, ops, gen, extra=()):
         top,
         name + "_b",
         "json." + name,
-        body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(gen)))))),
+        body(
+            e,
+            *prelude,
+            ret_m(
+                e,
+                ok_cve(
+                    e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(gen)))
+                ),
+            )
+        ),
     )
 
 
@@ -183,7 +211,10 @@ def _isnt(e, byte):
 
 def _between(e, value, low, high, then):
     """`then` when low <= value <= high."""
-    return e.if_only(e.mb.operator_ge(value, e.n(low)), e.if_only(e.mb.operator_le(value, e.n(high)), then))
+    return e.if_only(
+        e.mb.operator_ge(value, e.n(low)),
+        e.if_only(e.mb.operator_le(value, e.n(high)), then),
+    )
 
 
 def _set(e, name, value):
@@ -205,7 +236,9 @@ def _break(e, label):
 
 def _ev(e, name, *args):
     """An event, made through the caller's constructor."""
-    return e.call(graft(e, e.v("ev_" + name)), args[0] if len(args) == 1 else e.tup(*args))
+    return e.call(
+        graft(e, e.v("ev_" + name)), args[0] if len(args) == 1 else e.tup(*args)
+    )
 
 
 def _yield(e, name, *args):
@@ -216,15 +249,26 @@ def _yield(e, name, *args):
 def _fail(e, code=None):
     """Reports an error (an unexpected byte or end of input unless `code` is given) and stops parsing."""
     if code is None:
-        report = e.if_else(e.mb.operator_lt(_c(e), e.n(0)), _set(e, "err", e.n(ERR_END)), _set(e, "err", e.n(ERR_BYTE)))
+        report = e.if_else(
+            e.mb.operator_lt(_c(e), e.n(0)),
+            _set(e, "err", e.n(ERR_END)),
+            _set(e, "err", e.n(ERR_BYTE)),
+        )
     else:
         report = _set(e, "err", e.n(code))
-    return e.seq(report, _set(e, "state", e.n(FAILED)), _yield(e, "error", _reg(e, "err")))
+    return e.seq(
+        report, _set(e, "state", e.n(FAILED)), _yield(e, "error", _reg(e, "err"))
+    )
 
 
 def _vec(e, name, method, *args):
     """A call of the vec method as a statement."""
-    return _stmt(e, e.call(e.fld(_reg(e, name), method), args[0] if len(args) == 1 else e.tup(*args)))
+    return _stmt(
+        e,
+        e.call(
+            e.fld(_reg(e, name), method), args[0] if len(args) == 1 else e.tup(*args)
+        ),
+    )
 
 
 def _push(e, b):
@@ -238,7 +282,9 @@ def _stack_len(e):
 
 def _stack_top(e):
     """The kind of the innermost container."""
-    return e.call(e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), e.n(1)))
+    return e.call(
+        e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), e.n(1))
+    )
 
 
 def _stack_pop(e):
@@ -299,7 +345,9 @@ def _number(e):
         ),
         e.if_only(
             _is(e, "."),
-            e.seq(_push(e, _c(e)), _next(e), _require_digit(e), _digits(e, "frac_digits")),
+            e.seq(
+                _push(e, _c(e)), _next(e), _require_digit(e), _digits(e, "frac_digits")
+            ),
         ),
         _set(e, "flag", e.n(0)),
         e.if_only(_is(e, "e"), _set(e, "flag", e.n(1))),
@@ -312,7 +360,9 @@ def _number(e):
                 _set(e, "flag", e.n(0)),
                 e.if_only(_is(e, "+"), _set(e, "flag", e.n(1))),
                 e.if_only(_is(e, "-"), _set(e, "flag", e.n(1))),
-                e.if_only(e.eq(_reg(e, "flag"), e.n(1)), e.seq(_push(e, _c(e)), _next(e))),
+                e.if_only(
+                    e.eq(_reg(e, "flag"), e.n(1)), e.seq(_push(e, _c(e)), _next(e))
+                ),
                 _require_digit(e),
                 _digits(e, "exp_digits"),
             ),
@@ -333,11 +383,35 @@ def _hex4(e, label, into):
             e.if_only(e.mb.operator_ge(_reg(e, "i"), e.n(4)), _break(e, label)),
             _next(e),
             _set(e, "h", e.n(-1)),
-            _between(e, _c(e), ord("0"), ord("9"), _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("0"))))),
-            _between(e, _c(e), ord("a"), ord("f"), _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("a") - 10)))),
-            _between(e, _c(e), ord("A"), ord("F"), _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("A") - 10)))),
+            _between(
+                e,
+                _c(e),
+                ord("0"),
+                ord("9"),
+                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("0")))),
+            ),
+            _between(
+                e,
+                _c(e),
+                ord("a"),
+                ord("f"),
+                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("a") - 10))),
+            ),
+            _between(
+                e,
+                _c(e),
+                ord("A"),
+                ord("F"),
+                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("A") - 10))),
+            ),
             e.if_only(e.mb.operator_lt(_reg(e, "h"), e.n(0)), _fail(e, ERR_ESCAPE)),
-            _set(e, into, e.mb.operator_add(e.mb.operator_mul(_reg(e, into), e.n(16)), _reg(e, "h"))),
+            _set(
+                e,
+                into,
+                e.mb.operator_add(
+                    e.mb.operator_mul(_reg(e, into), e.n(16)), _reg(e, "h")
+                ),
+            ),
             _set(e, "i", e.mb.operator_add(_reg(e, "i"), e.n(1))),
         ),
     )
@@ -349,19 +423,31 @@ def _utf8(e):
 
     def part(shift, mask, add):
         return _push(
-            e, e.mb.operator_add(e.n(add), e.mb.operator_mod(e.mb.operator_div(cp, e.n(1 << shift)), e.n(mask)))
+            e,
+            e.mb.operator_add(
+                e.n(add),
+                e.mb.operator_mod(e.mb.operator_div(cp, e.n(1 << shift)), e.n(mask)),
+            ),
         )
 
     return e.mb.if_of(
         [
             (e.mb.operator_lt(cp, e.n(0x80)), _push(e, cp)),
-            (e.mb.operator_lt(cp, e.n(0x800)), e.seq(part(6, 0x20, 0xC0), part(0, 0x40, 0x80))),
+            (
+                e.mb.operator_lt(cp, e.n(0x800)),
+                e.seq(part(6, 0x20, 0xC0), part(0, 0x40, 0x80)),
+            ),
             (
                 e.mb.operator_lt(cp, e.n(0x10000)),
                 e.seq(part(12, 0x10, 0xE0), part(6, 0x40, 0x80), part(0, 0x40, 0x80)),
             ),
         ],
-        e.seq(part(18, 0x08, 0xF0), part(12, 0x40, 0x80), part(6, 0x40, 0x80), part(0, 0x40, 0x80)),
+        e.seq(
+            part(18, 0x08, 0xF0),
+            part(12, 0x40, 0x80),
+            part(6, 0x40, 0x80),
+            part(0, 0x40, 0x80),
+        ),
     )
 
 
@@ -393,15 +479,22 @@ def _escape(e):
                 _next(e),
                 e.if_only(_isnt(e, "u"), _fail(e, ERR_ESCAPE)),
                 _hex4(e, "hex_lo", "lo"),
-                e.if_only(e.mb.operator_lt(_reg(e, "lo"), e.n(0xDC00)), _fail(e, ERR_ESCAPE)),
-                e.if_only(e.mb.operator_gt(_reg(e, "lo"), e.n(0xDFFF)), _fail(e, ERR_ESCAPE)),
+                e.if_only(
+                    e.mb.operator_lt(_reg(e, "lo"), e.n(0xDC00)), _fail(e, ERR_ESCAPE)
+                ),
+                e.if_only(
+                    e.mb.operator_gt(_reg(e, "lo"), e.n(0xDFFF)), _fail(e, ERR_ESCAPE)
+                ),
                 _set(
                     e,
                     "cp",
                     e.mb.operator_add(
                         e.n(0x10000),
                         e.mb.operator_add(
-                            e.mb.operator_mul(e.mb.operator_sub(_reg(e, "cp"), e.n(0xD800)), e.n(0x400)),
+                            e.mb.operator_mul(
+                                e.mb.operator_sub(_reg(e, "cp"), e.n(0xD800)),
+                                e.n(0x400),
+                            ),
                             e.mb.operator_sub(_reg(e, "lo"), e.n(0xDC00)),
                         ),
                     ),
@@ -441,7 +534,9 @@ def _string(e):
                 _set(e, "state", e.n(WANT_VALUE)),
                 _yield(e, "key", _data_slice(e)),
             ),
-            e.seq(_set(e, "state", e.n(AFTER_VALUE)), _yield(e, "string", _data_slice(e))),
+            e.seq(
+                _set(e, "state", e.n(AFTER_VALUE)), _yield(e, "string", _data_slice(e))
+            ),
         ),
     )
 
@@ -459,7 +554,9 @@ def _open(e, kind, state, begin):
 
 def _close(e, end):
     """Leaves the innermost container, whose closing bracket is the lookahead."""
-    return e.seq(_stack_pop(e), _next(e), _set(e, "state", e.n(AFTER_VALUE)), _yield(e, end))
+    return e.seq(
+        _stack_pop(e), _next(e), _set(e, "state", e.n(AFTER_VALUE)), _yield(e, end)
+    )
 
 
 def _value(e):
@@ -471,8 +568,14 @@ def _value(e):
             e.eq(_reg(e, "fresh"), e.n(1)),
             e.seq(
                 _set(e, "fresh", e.n(0)),
-                e.if_only(e.eq(_reg(e, "is_key"), e.n(1)), e.if_only(_is(e, "}"), _close(e, "object_end"))),
-                e.if_only(e.eq(_reg(e, "is_key"), e.n(0)), e.if_only(_is(e, "]"), _close(e, "array_end"))),
+                e.if_only(
+                    e.eq(_reg(e, "is_key"), e.n(1)),
+                    e.if_only(_is(e, "}"), _close(e, "object_end")),
+                ),
+                e.if_only(
+                    e.eq(_reg(e, "is_key"), e.n(0)),
+                    e.if_only(_is(e, "]"), _close(e, "array_end")),
+                ),
             ),
         ),
         e.if_only(e.eq(_reg(e, "is_key"), e.n(1)), e.if_only(_isnt(e, '"'), _fail(e))),
@@ -508,16 +611,24 @@ def _after_value(e):
                     _is(e, ","),
                     e.seq(
                         _next(e),
-                        _set(e, "state", e.mb.operator_mul(_stack_top(e), e.n(WANT_KEY))),
+                        _set(
+                            e, "state", e.mb.operator_mul(_stack_top(e), e.n(WANT_KEY))
+                        ),
                     ),
                 ),
                 (
                     _is(e, "}"),
-                    e.seq(e.if_only(e.mb.operator_ne(_stack_top(e), e.n(1)), _fail(e)), _close(e, "object_end")),
+                    e.seq(
+                        e.if_only(e.mb.operator_ne(_stack_top(e), e.n(1)), _fail(e)),
+                        _close(e, "object_end"),
+                    ),
                 ),
                 (
                     _is(e, "]"),
-                    e.seq(e.if_only(e.mb.operator_ne(_stack_top(e), e.n(0)), _fail(e)), _close(e, "array_end")),
+                    e.seq(
+                        e.if_only(e.mb.operator_ne(_stack_top(e), e.n(0)), _fail(e)),
+                        _close(e, "array_end"),
+                    ),
                 ),
             ],
             _fail(e),
@@ -529,14 +640,18 @@ def _next_body(e):
     return e.mb.labeled(
         "next",
         e.seq(
-            e.if_only(e.eq(_reg(e, "state"), e.n(FAILED)), _yield(e, "error", _reg(e, "err"))),
+            e.if_only(
+                e.eq(_reg(e, "state"), e.n(FAILED)), _yield(e, "error", _reg(e, "err"))
+            ),
             e.if_only(e.eq(_reg(e, "state"), e.n(DONE)), _yield(e, "end")),
             e.if_only(e.eq(_c(e), e.n(UNREAD)), _next(e)),
             _loop(
                 e,
                 "main",
                 _skip_ws(e),
-                e.if_else(e.eq(_reg(e, "state"), e.n(AFTER_VALUE)), _after_value(e), _value(e)),
+                e.if_else(
+                    e.eq(_reg(e, "state"), e.n(AFTER_VALUE)), _after_value(e), _value(e)
+                ),
             ),
         ),
     )
@@ -579,7 +694,9 @@ def _write_literal(e, text):
 def _write_bool(e):
     return e.seq(
         _sep(e),
-        e.if_else(e.eq(_op(e, "value"), e.n(0)), _w_text(e, "false"), _w_text(e, "true")),
+        e.if_else(
+            e.eq(_op(e, "value"), e.n(0)), _w_text(e, "false"), _w_text(e, "true")
+        ),
         _pending(e, 1),
     )
 
@@ -602,14 +719,23 @@ def _write_int(e):
         _loop(
             e,
             "scale",
-            e.if_only(e.mb.operator_gt(e.v("p"), e.mb.operator_div(e.v("v"), e.n(10))), _break(e, "scale")),
+            e.if_only(
+                e.mb.operator_gt(e.v("p"), e.mb.operator_div(e.v("v"), e.n(10))),
+                _break(e, "scale"),
+            ),
             e.mb.set(e.v("p"), e.mb.operator_mul(e.v("p"), e.n(10))),
         ),
         _loop(
             e,
             "digits",
             e.if_only(e.eq(e.v("p"), e.n(0)), _break(e, "digits")),
-            _wv(e, e.mb.operator_add(e.n(ord("0")), e.mb.operator_mod(e.mb.operator_div(e.v("v"), e.v("p")), e.n(10)))),
+            _wv(
+                e,
+                e.mb.operator_add(
+                    e.n(ord("0")),
+                    e.mb.operator_mod(e.mb.operator_div(e.v("v"), e.v("p")), e.n(10)),
+                ),
+            ),
             e.mb.set(e.v("p"), e.mb.operator_div(e.v("p"), e.n(10))),
         ),
         _pending(e, 1),

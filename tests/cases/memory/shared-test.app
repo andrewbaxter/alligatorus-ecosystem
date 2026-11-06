@@ -1,1 +1,0 @@
-memory/shared-test.atz

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/readonly-test-err-sealed.atz",
+  "mode": "build_fail"
+}

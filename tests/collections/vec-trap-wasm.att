@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/vec-trap-wasm.atz",
+  "mode": "run",
+  "stdout": "before\n",
+  "status": 134
+}

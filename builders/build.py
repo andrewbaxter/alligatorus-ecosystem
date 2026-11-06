@@ -1,10 +1,11 @@
 """Builds the code/<project>/*.atz modules (zstd-compressed compact SourceModule JSON).
 
-    python3 -m builders [--check] [FILE.atz ...]   (run from the ecosystem root)
+    python3 -m builders [--check | --dups] [FILE.atz ...]   (run from the ecosystem root)
 
 Writes each module whose JSON changed (unchanged files are left untouched). With `--check`, writes nothing and
-exits non-zero if any file's JSON differs from what the builders produce. FILE arguments restrict the run. A
-module whose builder package is not present (a project kept outside the repository) is skipped.
+exits non-zero if any file's JSON differs from what the builders produce, or if the builders hold duplicate
+functions (`dupcheck`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
+whose builder package is not present (a project kept outside the repository) is skipped.
 """
 
 import argparse
@@ -13,6 +14,7 @@ import pathlib
 import subprocess
 import sys
 
+from . import dupcheck
 from .eco_mb import EcoMb
 from .mb import module_json
 from .registry import modules
@@ -21,12 +23,17 @@ ZSTD_LEVEL = 19
 
 
 def _decompress(path):
-    return subprocess.run(["zstd", "-d", "-q", "-c", str(path)], check=True, capture_output=True).stdout.decode()
+    return subprocess.run(
+        ["zstd", "-d", "-q", "-c", str(path)], check=True, capture_output=True
+    ).stdout.decode()
 
 
 def _compress(text):
     return subprocess.run(
-        ["zstd", f"-{ZSTD_LEVEL}", "-q", "-c"], input=text.encode(), check=True, capture_output=True
+        ["zstd", f"-{ZSTD_LEVEL}", "-q", "-c"],
+        input=text.encode(),
+        check=True,
+        capture_output=True,
     ).stdout
 
 
@@ -48,8 +55,12 @@ def build_text(file):
 def main():
     parser = argparse.ArgumentParser(prog="builders")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--dups", action="store_true")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
+    if args.dups:
+        dupcheck.main()
+        return
     known = {file for _, file, _, _ in modules()}
     unknown = [f for f in args.files if f not in known]
     if unknown:
@@ -74,3 +85,5 @@ def main():
             print(f"wrote: {file}")
     if mismatched:
         sys.exit(1)
+    if args.check:
+        dupcheck.main()

@@ -1,15 +1,21 @@
 """Shorthand for wat code, all at one staging depth: a module-level name (a type, a dependency,
 an import, a hook, a data block) is reached from a staged body by lowering it once (`Kit.lo`). Library modules
-build their dependencies in a setup sequence lowered into the module (as wasm-alloc.atz does) and export them;
-app modules build at their top level. Addresses are plain i32 values; memory is read and written through typed
+bind their types and dependencies at their top level and export them (`library`); app modules build at their top
+level too. Addresses are plain i32 values; memory is read and written through typed
 pointers made from them (`ptr_of`)."""
 
 from ..eco_mb import p
-from ..target_mb import conv, fn_of, is_const_expr
+from ..target_mb import conv, is_const_expr
 from .wat import bind_types
+from ..target_mb import fn_const_type, lib_func_dep
 
 # The wasm types every module binds (bind_types, plus these pointer types).
-PTRS = [("t_pi32", "t_i32"), ("t_pf64", "t_f64"), ("t_pf32", "t_f32"), ("t_pu32", "t_u32")]
+PTRS = [
+    ("t_pi32", "t_i32"),
+    ("t_pf64", "t_f64"),
+    ("t_pf32", "t_f32"),
+    ("t_pu32", "t_u32"),
+]
 
 
 def as_seq(e, body_):
@@ -32,52 +38,49 @@ class Kit:
         bind_types(e, out)
         for name, under in PTRS:
             out.append(e.let(name, e.call(e.fld(e.v("wasm"), "ptr"), e.v(under))))
+        # the boolean: the 1-bit integer comparisons yield and `if` reads
+        out.append(e.let("t_bool", e.v("t_i1")))
+
+    def b(self, value):
+        """A boolean constant."""
+        e = self.e
+        return e.mb.as_(e.n(1 if value else 0), self.lo("t_bool"))
 
     def tuple_t(self, names):
         """A wasm tuple type over type binding names (`t_f64`, ...)."""
         e = self.e
-        return e.call(e.fld(e.v("wasm"), "tuple"), e.list_new(e.mb.eval_type(), *[e.v(n) for n in names]))
+        return e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v(n) for n in names]))
 
     def fn_t(self, params, ret):
         """A function type from type binding names (`t_i32`, ...)."""
-        e = self.e
-        return e.call(
-            e.fld(e.v("wasm"), "fn"),
-            e.rec(p("params", e.list_new(e.mb.eval_type(), *[e.v(n) for n in params])), p("ret", e.v(ret))),
-        )
+        return fn_const_type(self.e, "wasm", params, ret)
 
     def dep(self, out, name, params, param_types, ret, body_):
         """A dependency `name` (bound under that name in `out`): a function defined in the module that uses it."""
         e = self.e
+        lib_func_dep(
+            e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_)
+        )
+
+    def _data_dep(self, out, name, kind, field):
+        """A data dependency of the `kind` (`alloc_dep`, `cstr_dep`) bound under `name`, with its one `field`."""
+        e = self.e
         out.append(
             e.let(
                 name,
-                e.call(
-                    e.fld(e.v("wasm"), "func_dep"),
-                    e.rec(
-                        p("name", e.s(name)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-                        p("ty", self.fn_t(param_types, ret)),
-                        p("body", e.stage(as_seq(e, body_))),
-                    ),
-                ),
+                e.call(e.fld(e.v("wasm"), kind), e.rec(p("name", e.s(name)), field)),
             )
         )
 
     def block(self, out, name, size):
         """A zeroed block of `size` bytes, a dependency bound under `name` (its address is `addr(name)`)."""
-        e = self.e
-        out.append(
-            e.let(name, e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s(name)), p("size", e.int_of(size)))))
-        )
+        self._data_dep(out, name, "alloc_dep", p("size", self.e.n(size)))
 
     def text(self, out, name, text):
-        """A NUL-terminated UTF-8 constant, a dependency bound under `name`; `cstr(name)` is its pointer and
-        `len(text)` its byte length."""
-        e = self.e
-        out.append(
-            e.let(name, e.call(e.fld(e.v("wasm"), "cstr_dep"), e.rec(p("name", e.s(name)), p("text", e.s(text)))))
-        )
+        """A NUL-terminated UTF-8 constant, a dependency bound under `name`: its call yields `(ptr(u8), int)`;
+        `cstr(name)` is the pointer, `clen(name)` the byte length and `sconst(name)` the `str` over both.
+        """
+        self._data_dep(out, name, "cstr_dep", p("text", self.e.s(text)))
 
     # --- staged (target code) ---
 
@@ -92,12 +95,14 @@ class Kit:
     def dcall(self, f, *args):
         """A call of the module-level dependency `f` (a callable type: its function value is the unit cast to it)."""
         e = self.e
-        return e.call(fn_of(e, self.lo(f)), args[0] if len(args) == 1 else e.tup(*args))
+        return e.call(self.lo(f), args[0] if len(args) == 1 else e.tup(*args))
 
     def lib(self, lib, f, *args):
         """A call of the function `f` exported by the imported module `lib`."""
         e = self.e
-        return e.call(e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args))
+        return e.call(
+            e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args)
+        )
 
     def i32(self, v):
         e = self.e
@@ -116,7 +121,9 @@ class Kit:
         e = self.e
         if is_const_expr(addr):
             return e.mb.as_(addr, self.lo(ptr_type))
-        return conv(e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type))
+        return conv(
+            e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type)
+        )
 
     def addr(self, ptr):
         """A pointer's address (i32)."""
@@ -125,17 +132,22 @@ class Kit:
 
     def block_addr(self, name):
         """The address of the block or text dependency `name`."""
-        return self.addr(self.e.call(fn_of(self.e, self.lo(name)), self.e.tup()))
+        return self.addr(self.e.call(self.lo(name), self.e.tup()))
 
     def cstr(self, name):
         """The `ptr(u8)` of the text dependency `name`."""
         e = self.e
-        return e.call(fn_of(e, self.lo(name)), e.tup())
+        return e.mb.field(self.dcall(name), e.n(0))
 
-    def sconst(self, name, text):
-        """The text dependency `name` (holding `text`) as a `str` value (`str_of`, slice-wasm.atz's constructing
-        type bound at module level)."""
-        return self.str_of(self.ptr_of(self.addr(self.cstr(name)), "t_pu8"), self.i32(len(text.encode())))
+    def clen(self, name):
+        """The byte length of the text dependency `name`."""
+        e = self.e
+        return e.mb.field(self.dcall(name), e.n(1))
+
+    def sconst(self, name):
+        """The text dependency `name` as a `str` value (`str_of`, slice-wasm.atz's constructing type bound at module
+        level)."""
+        return self.e.mb.as_(self.dcall(name), self.lo("str_of"))
 
     def str_of(self, ptr, len_):
         """A `str` over `ptr` (a `ptr(u8)`) and `len_` (i32)."""
@@ -149,7 +161,22 @@ class Kit:
 
     def sempty(self):
         """The empty `str` (over the first text dependency bound as `t_empty`)."""
-        return self.str_of(self.ptr_of(self.addr(self.cstr("t_empty")), "t_pu8"), self.i32(0))
+        return self.sconst("t_empty")
+
+    def make(self, type_name, **fields):
+        """A record literal of the record type bound as `type_name`, its fields by keyword."""
+        e = self.e
+        return e.mb.as_(
+            e.rec(*[p(f, val) for f, val in fields.items()]), self.lo(type_name)
+        )
+
+    def some(self, opt, value):
+        """`some(value)` of the option whose constructors are bound as `<opt>_some`/`<opt>_none`."""
+        return self.e.call(self.lo(opt + "_some"), value)
+
+    def none(self, opt):
+        """`none` of the option bound as `<opt>_none`."""
+        return self.e.call(self.lo(opt + "_none"), self.e.tup())
 
     def sargs(self, s):
         """A `str` value as a hook's text argument: (ptr(u8), u32)."""
@@ -196,7 +223,9 @@ class Kit:
         return e.mb.labeled(
             label,
             e.foreach(
-                e.call(e.lower(e.fld(e.v("wasm"), "loop_fn")), e.rec()), "_", e.mb.labeled(label + "_c", e.seq(*body))
+                e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
+                "_",
+                e.mb.labeled(label + "_c", e.seq(*body)),
             ),
         )
 
@@ -214,10 +243,12 @@ class Kit:
             e.mb.labeled(
                 label,
                 e.foreach(
-                    e.call(e.lower(e.fld(e.v("wasm"), "loop_fn")), e.rec()),
+                    e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
                     "_",
                     e.seq(
-                        e.if_only(e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)),
+                        e.if_only(
+                            e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)
+                        ),
                         e.mb.labeled(label + "_c", e.seq(*body)),
                         e.mb.set(e.v(var), e.mb.operator_add(e.v(var), e.n(1))),
                     ),
@@ -307,7 +338,8 @@ class Kit:
 
     def ref(self, v, name):
         """The reference `v` (a load of an owned or borrowed binding, a field, an element) borrowed shared, as the
-        type binding `<name>_ref` (lifetimes.atz's borrow type): bind it to hold the borrow."""
+        type binding `<name>_ref` (lifetimes.atz's borrow type): bind it to hold the borrow.
+        """
         return self.e.mb.as_(v, self.lo(name + "_ref"))
 
     def mut(self, v, name):
@@ -315,42 +347,13 @@ class Kit:
         return self.e.mb.as_(v, self.lo(name + "_mut"))
 
 
-def stack(e, k, levels):
-    """Nested lowered levels for a library whose types build on each other (a record over a vec over a record...):
-    `levels` is a list of functions `f(x) -> names`, each appending its statements to a fresh list `x` (the kit's
-    types bound, the previous levels' names re-bound) and returning the names it defines for the levels after it.
-    Returns (the last level's statements, every name) for the module's own `top` to lower.
-    """
-    names = []
-    x = None
-    for i, f in enumerate(levels):
-        prev = x
-        x = []
-        k.bind(x)
-        if prev is not None:
-            prev.append(e.ret(e.rec(*[p(n, e.v(n)) for n in names])))
-            x.append(e.let("k%d" % i, e.lower(e.mb.seq(prev))))
-            for n in names:
-                x.append(e.let(n, e.fld(e.v("k%d" % i), n)))
-        names = names + list(f(x))
-    return x, names
-
-
-def fn_exports(e, k, names):
-    """The record of `k`'s dependencies `names` as function values (what a library module returns)."""
-    return e.rec(*[p(name, fn_of(e, e.fld(k, name))) for name in names])
-
-
 def library(e, x, type_exports, exports):
-    """A library module's top: `x` (its last level's statements) returns `type_exports` and the dependencies
-    `exports` by name, and the module lowers it and returns the types and the dependencies as function values."""
-    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports + exports])))
-    return [
-        e.let("k", e.lower(e.mb.seq(x))),
+    """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
+    function values."""
+    return x + [
         e.ret(
             e.rec(
-                *[p(n, e.fld(e.v("k"), n)) for n in type_exports],
-                *[p(n, fn_of(e, e.fld(e.v("k"), n))) for n in exports],
+                *[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]
             )
-        ),
+        )
     ]

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned-test-err-temp.atz",
+  "mode": "build_fail"
+}

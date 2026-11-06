@@ -1,0 +1,5 @@
+{
+  "module": "../../code/wasm/struct-decl-test-wasm.atz",
+  "mode": "run",
+  "stdout": ""
+}

@@ -2,7 +2,6 @@
 dependencies). Addresses are i32: `mem_alloc(n)` is `n` zeroed bytes from wasm-alloc.atz (an allocation that fails
 traps), `mem_free(a)`."""
 
-from ..target_mb import fn_of
 from ..wasm.kit import Kit, library
 
 FILE = "editor-mem.atz"
@@ -21,9 +20,12 @@ def module(e):
         return k.ptr_of(addr, "t_pv")
 
     def fill(addr, n):
-        return e.call(e.call(e.lower(e.fld(e.v("wasm"), "memory_fill_fn")), e.rec()), e.tup(pv(addr), e.n(0), n))
+        return e.call(
+            e.lower(e.call(e.fld(e.v("wasm"), "memory_fill_fn"), e.rec())),
+            e.tup(pv(addr), e.n(0), n),
+        )
 
-    trap = e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())
+    trap = e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
     k.dep(
         x,
         "mem_alloc",
@@ -37,5 +39,12 @@ def module(e):
             e.ret(e.v("a")),
         ),
     )
-    k.dep(x, "mem_free", ["a"], ["t_i32"], "t_void", e.call(e.lower(e.fld(e.v("heap"), "free")), pv(e.v("a"))))
+    k.dep(
+        x,
+        "mem_free",
+        ["a"],
+        ["t_i32"],
+        "t_void",
+        e.call(e.lower(e.fld(e.v("heap"), "free")), pv(e.v("a"))),
+    )
     return library(e, x, [], EXPORTS)

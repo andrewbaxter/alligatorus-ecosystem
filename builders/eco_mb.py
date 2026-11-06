@@ -11,7 +11,8 @@ def p(key, value):
 
 class EcoMb:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
-    `import_local` uses to place other modules; None for a builder outside the registry."""
+    `import_local` uses to place other modules; None for a builder outside the registry.
+    """
 
     def __init__(self, project=None):
         self.project = project
@@ -73,7 +74,9 @@ class EcoMb:
         return self.mb.call(self.mb.types_list(), element_type)
 
     def list_new(self, element_type, *elements):
-        return self.call_m(self.list_type(element_type), "new", self.mb.tuple_of(*elements))
+        return self.call_m(
+            self.list_type(element_type), "new", self.mb.tuple_of(*elements)
+        )
 
     def str_list(self, *elements):
         return self.list_new(self.mb.types_string(), *elements)
@@ -103,13 +106,21 @@ class EcoMb:
         return self.mb.set(base, self.mb.operator_add(base, self.mb.num(1.0)))
 
     def opt_some(self, element_type, value):
-        return self.call_m(self.mb.call(self.mb.types_option(), element_type), "some", value)
+        return self.call_m(
+            self.mb.call(self.mb.types_option(), element_type), "some", value
+        )
 
     def opt_none(self, element_type):
-        return self.call_m(self.mb.call(self.mb.types_option(), element_type), "none", self.mb.tuple_of())
+        return self.call_m(
+            self.mb.call(self.mb.types_option(), element_type),
+            "none",
+            self.mb.tuple_of(),
+        )
 
     def option_type_let(self):
-        return self.let("option_type", self.mb.call(self.mb.types_option(), self.mb.eval_type()))
+        return self.let(
+            "option_type", self.mb.call(self.mb.types_option(), self.mb.eval_type())
+        )
 
     def option_type_some(self, type_expr):
         return self.call_m(self.v("option_type"), "some", type_expr)
@@ -166,20 +177,32 @@ class EcoMb:
 
     def object_impl(self, object_builder, inner):
         return self.call_m(
-            object_builder, "impl", self.rec(p("inner", inner), p("description", self.opt_none(self.mb.types_string())))
+            object_builder,
+            "impl",
+            self.rec(
+                p("inner", inner),
+                p("description", self.opt_none(self.mb.types_string())),
+            ),
         )
 
     def interface_impl(self, interface_builder, is_aspect):
         return self.call_m(
             interface_builder,
             "impl",
-            self.rec(p("is_aspect", self.b(is_aspect)), p("description", self.opt_none(self.mb.types_string()))),
+            self.rec(
+                p("is_aspect", self.b(is_aspect)),
+                p("description", self.opt_none(self.mb.types_string())),
+            ),
         )
 
     def import_local(self, key, path):
         """Imports a local file: a registered module by its bare file name (its project's directory comes from the
-        registry, relative to this builder's project), or any other file by a path relative to this module's."""
-        return self.mb.field(self.mb.import_record([(self.mb.str(key), self.source_local(path))]), self.mb.str(key))
+        registry, relative to this builder's project), or any other file by a path relative to this module's.
+        """
+        return self.mb.field(
+            self.mb.import_record([(self.mb.str(key), self.source_local(path))]),
+            self.mb.str(key),
+        )
 
     def source_local(self, path):
         try:
@@ -187,12 +210,17 @@ class EcoMb:
         except KeyError:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
-            raise ValueError("import of the module " + path + " from a builder with no project")
+            raise ValueError(
+                "import of the module " + path + " from a builder with no project"
+            )
         rel = path if target == self.project else "../" + target + "/" + path
         return self.mb.source_local(self.mb.str(rel))
 
     def import_git(self, key, url, commit):
-        entry = (self.mb.str(key), self.mb.source_git(self.mb.str(url), self.mb.str(commit)))
+        entry = (
+            self.mb.str(key),
+            self.mb.source_git(self.mb.str(url), self.mb.str(commit)),
+        )
         return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
 
     def impl_interface(self, object_builder, iface_ref, *methods):
@@ -201,21 +229,36 @@ class EcoMb:
             staged.append((key, self.mb.stage(value)))
         record = self.mb.call(
             self.mb.field(
-                self.mb.call(self.mb.types_map(), self.mb.tuple_of(self.mb.types_constkey(), self.mb.types_expr())),
+                self.mb.call(
+                    self.mb.types_map(),
+                    self.mb.tuple_of(self.mb.types_constkey(), self.mb.types_expr()),
+                ),
                 self.mb.str("new"),
             ),
             self.mb.record_of(staged),
         )
-        return self.call_m(object_builder, "impl_interface", self.rec(p("iface_ref", iface_ref), p("record", record)))
+        return self.call_m(
+            object_builder,
+            "impl_interface",
+            self.rec(p("iface_ref", iface_ref), p("record", record)),
+        )
 
     def eresult_ok(self, result_type, value):
-        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "ok", value)
+        return self.call_m(
+            self.mb.call(self.mb.types_eresult(), result_type), "ok", value
+        )
 
     def eresult_err(self, result_type, loc, message):
-        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "err", self.mb.tuple_of(loc, message))
+        return self.call_m(
+            self.mb.call(self.mb.types_eresult(), result_type),
+            "err",
+            self.mb.tuple_of(loc, message),
+        )
 
     def eresult_errs(self, result_type, errors):
-        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "errs", errors)
+        return self.call_m(
+            self.mb.call(self.mb.types_eresult(), result_type), "errs", errors
+        )
 
     def types_double(self):
         return self.mb.builtin("types", "double")
@@ -249,7 +292,9 @@ class EcoMb:
         return self.mb.call(self.mb.types_map(), self.mb.tuple_of(key_type, value_type))
 
     def map_new(self, key_type, value_type, *entries):
-        return self.call_m(self.map_type(key_type, value_type), "new", self.rec(*entries))
+        return self.call_m(
+            self.map_type(key_type, value_type), "new", self.rec(*entries)
+        )
 
     def not_(self, a):
         return self.mb.operator_bit_not(a)

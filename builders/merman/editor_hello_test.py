@@ -1,4 +1,5 @@
-"""editor-hello-test.atz: the smallest editor on merman's editor protocol (tests/verify/verify-editor-hello.sh):
+"""editor-hello-test.atz: the smallest editor on merman's editor protocol, written on the raw protocol on purpose (the
+App of editor/app.py is not used): the protocol's conformance test (tests/merman/editor-hello-test.att).
 `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty document is edited to
 `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo and redo of that level
 swap the two texts; `stop` shows `stopped` and releases the handles."""
@@ -6,7 +7,7 @@ swap the two texts; `stop` shows `stopped` and releases the handles."""
 from .merman_editor import FILE as EDITOR_FILE
 from ..editor import editor_types
 from ..wasm.kit import Kit
-from ..target_mb import fn_of
+from ..apps import lowered
 
 EDITED = "edited"
 
@@ -29,14 +30,16 @@ def module(e):
         setup.append(e.let(name, k.fn_t(params, ret)))
     # `_start` takes the pane's element owned.
     setup.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
-    setup.append(e.let("root_h", e.call(e.fld(e.v("webidl"), "handle"), e.s("HTMLElement"))))
+    setup.append(
+        e.let("root_h", e.call(e.fld(e.v("webidl"), "handle"), e.s("HTMLElement")))
+    )
     setup.append(
         e.let(
             "start_t",
             e.call(
                 e.fld(e.v("wasm"), "fn"),
                 e.rec(
-                    e.p("params", e.list_new(e.mb.eval_type(), e.fld(e.v("root_h"), "type"))),
+                    e.p("params", e.tup(e.fld(e.v("root_h"), "type"))),
                     e.p("ret", e.v("t_void")),
                 ),
             ),
@@ -44,21 +47,26 @@ def module(e):
     )
     host = ["doc_open", "doc_edit", "fs_write", "log"]
     for name in host:
-        setup.append(e.let(name + "_t", e.call_m(e.fld(e.v("editor"), "fn_types"), "get", e.s(name))))
-    exported = ["m", "t_i32", "t_pu8", "root_h", "start_t"] + list(types) + [n + "_t" for n in host]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
+        setup.append(e.let(name + "_t", e.fld(e.fld(e.v("editor"), "fn_types"), name)))
 
     top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
     top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
     top.append(e.let("ui", e.import_local("ui", "editor-ui.atz")))
     top.append(e.let("types", e.import_local("types", editor_types.FILE)))
     top.append(e.let("str_of", e.fld(e.v("types"), "str_of")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    top.append(e.let("option", e.import_local("option", "option-wasm.atz")))
+    # the option of a hook's optional text argument
+    top.append(
+        e.let(
+            "opt_bytes_r",
+            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
+        )
+    )
+    for f, g in [("some", "some"), ("none", "none")]:
+        top.append(e.let("opt_bytes_" + f, e.fld(e.v("opt_bytes_r"), g)))
+    lowered(e, top, setup)
     for name in host:
         top.append(
             e.let(
@@ -102,7 +110,10 @@ def module(e):
     )
 
     def hook(kind, iface, member):
-        return e.call(e.fld(e.v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))))
+        return e.call(
+            e.fld(e.v("webidl"), kind),
+            e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
+        )
 
     for bind, kind, iface, member in [
         ("h_owner", "get", "Node", "ownerDocument"),
@@ -140,12 +151,25 @@ def module(e):
             k.call("h_owner", e.v("root")),
             "doc",
             None,
-            e.p("none", e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())),
+            e.p("none", e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())),
             e.p(
                 "some",
                 e.seq(
-                    e.let("para", k.call("h_create", e.v("doc"), k.lo("s_p"), e.n(1), e.n(0), e.n(0), e.n(0))),
-                    k.call("h_text", e.v("para"), e.n(1), k.lo("s_hello"), length("hello")),
+                    e.let(
+                        "para",
+                        k.call(
+                            "h_create",
+                            e.v("doc"),
+                            k.lo("s_p"),
+                            e.n(1),
+                            k.none("opt_bytes"),
+                        ),
+                    ),
+                    k.call(
+                        "h_text",
+                        e.v("para"),
+                        k.some("opt_bytes", e.tup(k.lo("s_hello"), length("hello"))),
+                    ),
                     k.call("h_append", e.v("root"), e.v("para")),
                     e.mb.set(cell(1), e.call(e.fld(e.v("para"), "forget"), e.tup())),
                 ),
@@ -167,11 +191,16 @@ def module(e):
             ),
         ),
         show(cell(2), cell(3)),
-        k.call("fs_write", e.n(7), k.lo("s_out"), length("out.txt"), doc_bytes(), cell(3)),
+        k.call(
+            "fs_write", e.n(7), k.lo("s_out"), length("out.txt"), doc_bytes(), cell(3)
+        ),
     )
     on_level = e.seq(
         e.mb.set(cell(2), edited),
-        e.mb.set(cell(3), e.if_else(e.eq(e.v("redo"), e.n(0)), k.i32(0), k.i32(len(EDITED.encode())))),
+        e.mb.set(
+            cell(3),
+            e.if_else(e.eq(e.v("redo"), e.n(0)), k.i32(0), k.i32(len(EDITED.encode()))),
+        ),
         show(cell(2), cell(3)),
     )
     stop = e.seq(
@@ -183,7 +212,12 @@ def module(e):
     exports = [
         ("_start", e.tup(e.s("r")), "start_t", start),
         ("stop", e.tup(), "void_t", stop),
-        ("alloc", e.tup(e.s("n")), "alloc_t", e.ret(k.addr(e.call(e.lower(e.fld(e.v("heap"), "malloc")), e.v("n"))))),
+        (
+            "alloc",
+            e.tup(e.s("n")),
+            "alloc_t",
+            e.ret(k.addr(e.call(e.lower(e.fld(e.v("heap"), "malloc")), e.v("n")))),
+        ),
         ("doc_ptr", e.tup(), "ret_i32_t", e.ret(cell(2))),
         ("doc_len", e.tup(), "ret_i32_t", e.ret(cell(3))),
         ("on_doc", e.tup(e.s("ptr"), e.s("len")), "doc_t", on_doc),
@@ -208,5 +242,7 @@ def module(e):
                 ),
             )
         )
-    top.append(e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

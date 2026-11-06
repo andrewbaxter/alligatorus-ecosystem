@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned-test-err-recv.atz",
+  "mode": "build_fail"
+}

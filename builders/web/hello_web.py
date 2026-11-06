@@ -1,7 +1,7 @@
 """hello-web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks. Its handles (window, document,
-the h1, the body matched out of its option) are owned and released when `_start` returns."""
+the h1, the body matched out of its option) are owned and released when `_start` returns.
+"""
 
-from ..target_mb import fn_of
 from ..wasm.wat import bind_types
 
 TAG = "h1"
@@ -12,8 +12,19 @@ def _len(e, s):
     return e.n(len(s.encode()))
 
 
+def _some(e, opt, value):
+    return e.call(e.lower(e.fld(e.v(opt), "some")), value)
+
+
+def _none(e, opt):
+    return e.call(e.lower(e.fld(e.v(opt), "none")), e.tup())
+
+
 def _hook(e, kind, iface, member):
-    return e.call(e.fld(e.v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))))
+    return e.call(
+        e.fld(e.v("webidl"), kind),
+        e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
+    )
 
 
 def module(e):
@@ -26,18 +37,22 @@ def module(e):
             "start_fn_t",
             e.call(
                 e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_void"))),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
             ),
         )
     )
-    setup.append(e.ret(e.rec(e.p("m", e.v("m")), e.p("start_fn_t", e.v("start_fn_t")), e.p("t_i32", e.v("t_i32")))))
 
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    top = setup
     top.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
     top.append(e.let("web", e.import_local("web", "web-wasm.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    top.append(e.let("m", e.fld(e.v("k"), "m")))
+    top.append(e.let("option", e.import_local("option", "option-wasm.atz")))
+    # the option of a hook's optional text argument
+    top.append(
+        e.let(
+            "opt_bytes",
+            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
+        )
+    )
     top.append(e.let("tag", e.call_m(e.v("m"), "cstr", e.s(TAG))))
     top.append(e.let("text", e.call_m(e.v("m"), "cstr", e.s(MESSAGE))))
     top.append(e.let("document", _hook(e, "get", "Window", "document")))
@@ -54,31 +69,63 @@ def module(e):
                     e.p("mod", e.v("m")),
                     e.p("name", e.s("_start")),
                     e.p("params", e.tup()),
-                    e.p("ty", e.fld(e.v("k"), "start_fn_t")),
+                    e.p("ty", e.v("start_fn_t")),
                     e.p(
                         "body",
                         e.stage(
                             e.seq(
-                                e.let("win", e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())),
-                                e.let("doc", e.call(e.lower(e.v("document")), e.v("win"))),
+                                e.let(
+                                    "win",
+                                    e.call(
+                                        e.lower(e.fld(e.v("webidl"), "global")), e.tup()
+                                    ),
+                                ),
+                                e.let(
+                                    "doc", e.call(e.lower(e.v("document")), e.v("win"))
+                                ),
                                 e.let(
                                     "h1",
                                     e.call(
                                         e.lower(e.v("create")),
-                                        e.tup(e.v("doc"), e.lower(e.v("tag")), _len(e, TAG), e.n(0), e.n(0), e.n(0)),
+                                        e.tup(
+                                            e.v("doc"),
+                                            e.lower(e.v("tag")),
+                                            _len(e, TAG),
+                                            _none(e, "opt_bytes"),
+                                        ),
                                     ),
                                 ),
                                 e.call(
                                     e.lower(e.v("set_text")),
-                                    e.tup(e.v("h1"), e.n(1), e.lower(e.v("text")), _len(e, MESSAGE)),
+                                    e.tup(
+                                        e.v("h1"),
+                                        _some(
+                                            e,
+                                            "opt_bytes",
+                                            e.tup(
+                                                e.lower(e.v("text")), _len(e, MESSAGE)
+                                            ),
+                                        ),
+                                    ),
                                 ),
                                 # `Document.body` is nullable: its option is matched (a document without one traps).
                                 e.match_of(
                                     e.call(e.lower(e.v("body")), e.v("doc")),
                                     "b",
                                     None,
-                                    e.p("some", e.call(e.lower(e.v("append")), e.tup(e.v("b"), e.v("h1")))),
-                                    e.p("none", e.call(fn_of(e, e.lower(e.fld(e.v("wasm"), "trap"))), e.tup())),
+                                    e.p(
+                                        "some",
+                                        e.call(
+                                            e.lower(e.v("append")),
+                                            e.tup(e.v("b"), e.v("h1")),
+                                        ),
+                                    ),
+                                    e.p(
+                                        "none",
+                                        e.call(
+                                            e.lower(e.fld(e.v("wasm"), "trap")), e.tup()
+                                        ),
+                                    ),
                                 ),
                             )
                         ),

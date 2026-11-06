@@ -1,0 +1,4 @@
+{
+  "module": "../../code/javascript/js-fail-arg.atz",
+  "mode": "build_fail"
+}

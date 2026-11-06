@@ -40,28 +40,35 @@ EXTERNS = [
 
 MATH_LIB = "m"
 
-NOT_MATH = ["memset", "memcpy", "puts", "getchar", "putchar", "exit", "printf", "malloc", "calloc", "realloc", "free"]
+NOT_MATH = [
+    "memset",
+    "memcpy",
+    "puts",
+    "getchar",
+    "putchar",
+    "exit",
+    "printf",
+    "malloc",
+    "calloc",
+    "realloc",
+    "free",
+]
 
 
 def module(e):
-    setup = []
-    setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, setup, llvm)
-    type_fields = []
-    for ex in EXTERNS:
-        setup.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-        type_fields.append(e.p(ex.name + "_fn_t", e.v(ex.name + "_fn_t")))
-    setup.append(e.ret(e.rec(*type_fields)))
-
     top = []
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
+    llvm = llvm_top(e)
+    bind_types(e, top, llvm)
+    for ex in EXTERNS:
+        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
     fields = []
     for ex in EXTERNS:
         libs = [] if ex.name in NOT_MATH else [MATH_LIB]
         fields.append(
-            e.p(ex.name, ex.declare(e, e.fld(e.v("llvm"), "extern_fn"), e.fld(e.v("k"), ex.name + "_fn_t"), *libs))
+            e.p(
+                ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)
+            )
         )
     top.append(e.ret(e.rec(*fields)))
     return top

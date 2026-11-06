@@ -19,7 +19,7 @@ state block on first use; nothing is passed around.
 """
 
 from ..eco_mb import p
-from ..target_mb import conv, fn_of, is_const_expr
+from ..target_mb import conv, is_const_expr
 
 FILE = "wasm-alloc.atz"
 
@@ -69,7 +69,7 @@ def _state_cells(e):
     return conv(
         e,
         e.lower(e.fld(e.v("wasm"), "ptr_cast")),
-        e.call(fn_of(e, e.lower(e.v("state"))), e.tup()),
+        e.call(e.lower(e.v("state")), e.tup()),
         _ty(e, "t_pi32"),
     )
 
@@ -89,17 +89,18 @@ def _bin(e, idx):
 
 
 def _hook(e, name):
-    """A wat intrinsic made where it is used: only its TYPE is lowered into the body."""
-    return e.call(e.lower(e.fld(e.v("wasm"), name)), e.rec())
+    """A wat intrinsic (`loop_fn {}`, `memory_*_fn {}`): its declaration, made at the module level, lowered into the
+    body as the function value."""
+    return e.lower(e.call(e.fld(e.v("wasm"), name), e.rec()))
 
 
 def _hook_t(e, name):
-    """A wat intrinsic that is a callable type (`trap`), lowered into the body."""
+    """A wat declaration that is a value (`trap`), lowered into the body."""
     return e.lower(e.fld(e.v("wasm"), name))
 
 
 def _dep(e, name, arg):
-    return e.call(fn_of(e, e.lower(e.v(name))), arg)
+    return e.call(e.lower(e.v(name)), arg)
 
 
 # Chunk fields (the chunk address is an i32).
@@ -131,7 +132,8 @@ def _binidx_body(e):
     """binidx(s): the bin for a chunk of size s (a multiple of 8, at least 16)."""
     out = [
         e.if_only(
-            e.mb.operator_lt(e.v("s"), e.n(SMALL_LIMIT)), e.mb.return_to("fn", e.mb.operator_ushr(e.v("s"), e.n(3)))
+            e.mb.operator_lt(e.v("s"), e.n(SMALL_LIMIT)),
+            e.mb.return_to("fn", e.mb.operator_ushr(e.v("s"), e.n(3))),
         )
     ]
     for i, k in enumerate(LARGE_BIN_BITS):
@@ -142,7 +144,10 @@ def _binidx_body(e):
             out.append(e.mb.return_to("fn", idx))
         else:
             out.append(
-                e.if_only(e.mb.operator_lt(e.mb.operator_ushr(e.v("s"), e.n(k + 1)), e.n(1)), e.mb.return_to("fn", idx))
+                e.if_only(
+                    e.mb.operator_lt(e.mb.operator_ushr(e.v("s"), e.n(k + 1)), e.n(1)),
+                    e.mb.return_to("fn", idx),
+                )
             )
     return e.mb.labeled("fn", e.seq(*out))
 
@@ -155,7 +160,9 @@ def _insert_body(e):
         e.let("first", _bin(e, e.v("idx"))),
         e.mb.set(_fd(e, c), e.v("first")),
         e.mb.set(_bk(e, c), _i32(e, e.n(0))),
-        e.if_only(e.not_(e.eq(e.v("first"), e.n(0))), e.mb.set(_bk(e, e.v("first")), c)),
+        e.if_only(
+            e.not_(e.eq(e.v("first"), e.n(0))), e.mb.set(_bk(e, e.v("first")), c)
+        ),
         e.mb.set(_bin(e, e.v("idx")), c),
     )
 
@@ -179,11 +186,17 @@ def _malloc_body(e):
     # The search block yields a fitting free chunk's address, or 0.
     scan = e.seq(
         e.if_only(e.eq(e.v("cur"), e.n(0)), e.mb.return_label("scan")),
-        e.if_only(e.mb.operator_ge(_size_of(e, e.v("cur")), e.v("req")), e.mb.return_to("search", e.v("cur"))),
+        e.if_only(
+            e.mb.operator_ge(_size_of(e, e.v("cur")), e.v("req")),
+            e.mb.return_to("search", e.v("cur")),
+        ),
         e.mb.set(e.v("cur"), _fd(e, e.v("cur"))),
     )
     bins = e.seq(
-        e.if_only(e.mb.operator_ge(e.v("idx"), e.n(BIN_COUNT)), e.mb.return_to("search", _i32(e, e.n(0)))),
+        e.if_only(
+            e.mb.operator_ge(e.v("idx"), e.n(BIN_COUNT)),
+            e.mb.return_to("search", _i32(e, e.n(0))),
+        ),
         e.let("cur", _bin(e, e.v("idx"))),
         e.mb.labeled("scan", e.foreach(_hook(e, "loop_fn"), "_", scan)),
         e.mb.set(e.v("idx"), e.mb.operator_add(e.v("idx"), e.n(1))),
@@ -208,17 +221,27 @@ def _malloc_body(e):
                 e.mb.set(
                     _head(e, found),
                     e.mb.operator_or(
-                        e.mb.operator_and(_head(e, found), e.n(PINUSE)), e.mb.operator_or(e.v("req"), e.n(CINUSE))
+                        e.mb.operator_and(_head(e, found), e.n(PINUSE)),
+                        e.mb.operator_or(e.v("req"), e.n(CINUSE)),
                     ),
                 ),
-                e.mb.set(_head(e, e.v("r")), e.mb.operator_or(e.v("rest"), e.n(PINUSE))),
-                e.mb.set(_prev_foot(e, e.mb.operator_add(e.v("r"), e.v("rest"))), e.v("rest")),
+                e.mb.set(
+                    _head(e, e.v("r")), e.mb.operator_or(e.v("rest"), e.n(PINUSE))
+                ),
+                e.mb.set(
+                    _prev_foot(e, e.mb.operator_add(e.v("r"), e.v("rest"))), e.v("rest")
+                ),
                 _dep(e, "insert", e.v("r")),
             ),
             e.seq(
-                e.mb.set(_head(e, found), e.mb.operator_or(_head(e, found), e.n(CINUSE))),
+                e.mb.set(
+                    _head(e, found), e.mb.operator_or(_head(e, found), e.n(CINUSE))
+                ),
                 e.let("nx", e.mb.operator_add(found, _size_of(e, found))),
-                e.mb.set(_head(e, e.v("nx")), e.mb.operator_or(_head(e, e.v("nx")), e.n(PINUSE))),
+                e.mb.set(
+                    _head(e, e.v("nx")),
+                    e.mb.operator_or(_head(e, e.v("nx")), e.n(PINUSE)),
+                ),
             ),
         ),
         e.mb.return_to("fn", _pv(e, e.mb.operator_add(found, e.n(OVERHEAD)))),
@@ -227,14 +250,20 @@ def _malloc_body(e):
         e.let(
             "pages",
             e.mb.operator_div(
-                e.mb.operator_add(e.mb.operator_sub(e.v("req"), _state(e, STATE_TOP_SIZE)), e.n(PAGE - 1)), e.n(PAGE)
+                e.mb.operator_add(
+                    e.mb.operator_sub(e.v("req"), _state(e, STATE_TOP_SIZE)),
+                    e.n(PAGE - 1),
+                ),
+                e.n(PAGE),
             ),
         ),
         e.let("grown", e.call(_hook(e, "memory_grow_fn"), e.v("pages"))),
         e.if_only(e.eq(e.v("grown"), e.n(-1)), e.mb.return_to("fn", _pv(e, e.n(0)))),
         e.mb.set(
             _state(e, STATE_TOP_SIZE),
-            e.mb.operator_add(_state(e, STATE_TOP_SIZE), e.mb.operator_mul(e.v("pages"), e.n(PAGE))),
+            e.mb.operator_add(
+                _state(e, STATE_TOP_SIZE), e.mb.operator_mul(e.v("pages"), e.n(PAGE))
+            ),
         ),
     )
     return e.mb.labeled(
@@ -242,10 +271,19 @@ def _malloc_body(e):
         e.seq(
             e.let("n1", e.if_else(e.eq(e.v("n"), e.n(0)), _i32(e, e.n(1)), e.v("n"))),
             e.let(
-                "req0", e.mb.operator_mul(e.mb.operator_div(e.mb.operator_add(e.v("n1"), e.n(4 + 7)), e.n(8)), e.n(8))
+                "req0",
+                e.mb.operator_mul(
+                    e.mb.operator_div(e.mb.operator_add(e.v("n1"), e.n(4 + 7)), e.n(8)),
+                    e.n(8),
+                ),
             ),
             e.let(
-                "req", e.if_else(e.mb.operator_lt(e.v("req0"), e.n(MIN_CHUNK)), _i32(e, e.n(MIN_CHUNK)), e.v("req0"))
+                "req",
+                e.if_else(
+                    e.mb.operator_lt(e.v("req0"), e.n(MIN_CHUNK)),
+                    _i32(e, e.n(MIN_CHUNK)),
+                    e.v("req0"),
+                ),
             ),
             e.let("found", search),
             e.if_only(e.not_(e.eq(e.v("found"), e.n(0))), use_found),
@@ -253,18 +291,29 @@ def _malloc_body(e):
             e.if_only(
                 e.eq(_state(e, STATE_TOP), e.n(0)),
                 e.mb.set(
-                    _state(e, STATE_TOP), e.mb.operator_mul(e.call(_hook(e, "memory_size_fn"), e.tup()), e.n(PAGE))
+                    _state(e, STATE_TOP),
+                    e.mb.operator_mul(
+                        e.call(_hook(e, "memory_size_fn"), e.tup()), e.n(PAGE)
+                    ),
                 ),
             ),
             e.if_only(e.mb.operator_gt(e.v("req"), _state(e, STATE_TOP_SIZE)), grow),
             e.let("c", _state(e, STATE_TOP)),
-            e.mb.set(_head(e, e.v("c")), e.mb.operator_or(e.v("req"), e.n(PINUSE | CINUSE))),
+            e.mb.set(
+                _head(e, e.v("c")), e.mb.operator_or(e.v("req"), e.n(PINUSE | CINUSE))
+            ),
             e.mb.set(_state(e, STATE_TOP), e.mb.operator_add(e.v("c"), e.v("req"))),
-            e.mb.set(_state(e, STATE_TOP_SIZE), e.mb.operator_sub(_state(e, STATE_TOP_SIZE), e.v("req"))),
+            e.mb.set(
+                _state(e, STATE_TOP_SIZE),
+                e.mb.operator_sub(_state(e, STATE_TOP_SIZE), e.v("req")),
+            ),
             # the top chunk's own head: free, previous in use (the carved chunk)
             e.if_only(
                 e.mb.operator_gt(_state(e, STATE_TOP_SIZE), e.n(0)),
-                e.mb.set(_head(e, _state(e, STATE_TOP)), e.mb.operator_or(_state(e, STATE_TOP_SIZE), e.n(PINUSE))),
+                e.mb.set(
+                    _head(e, _state(e, STATE_TOP)),
+                    e.mb.operator_or(_state(e, STATE_TOP_SIZE), e.n(PINUSE)),
+                ),
             ),
             e.mb.return_to("fn", _pv(e, e.mb.operator_add(e.v("c"), e.n(OVERHEAD)))),
         ),
@@ -279,11 +328,15 @@ def _free_body(e):
             e.if_only(e.eq(e.v("addr"), e.n(0)), e.mb.return_label("fn")),
             e.let("c", e.mb.operator_sub(e.v("addr"), e.n(OVERHEAD))),
             # A chunk not in use is being freed twice (or the pointer is no allocation): trap.
-            e.if_only(e.not_(_flag(e, e.v("c"), CINUSE)), e.call(fn_of(e, _hook_t(e, "trap")), e.tup())),
+            e.if_only(
+                e.not_(_flag(e, e.v("c"), CINUSE)), e.call(_hook_t(e, "trap"), e.tup())
+            ),
             e.let("s", _size_of(e, e.v("c"))),
             # The chunk is free from here on, in its own head too: when it is absorbed by a neighbour its head stays
             # behind, and a second free of it must still find it free (and trap).
-            e.mb.set(_head(e, e.v("c")), e.mb.operator_and(_head(e, e.v("c")), e.n(-3))),
+            e.mb.set(
+                _head(e, e.v("c")), e.mb.operator_and(_head(e, e.v("c")), e.n(-3))
+            ),
             # coalesce backward
             e.if_only(
                 e.not_(_flag(e, e.v("c"), PINUSE)),
@@ -300,8 +353,14 @@ def _free_body(e):
                 e.eq(e.v("nx"), _state(e, STATE_TOP)),
                 e.seq(
                     e.mb.set(_state(e, STATE_TOP), e.v("c")),
-                    e.mb.set(_state(e, STATE_TOP_SIZE), e.mb.operator_add(_state(e, STATE_TOP_SIZE), e.v("s"))),
-                    e.mb.set(_head(e, e.v("c")), e.mb.operator_or(_state(e, STATE_TOP_SIZE), e.n(PINUSE))),
+                    e.mb.set(
+                        _state(e, STATE_TOP_SIZE),
+                        e.mb.operator_add(_state(e, STATE_TOP_SIZE), e.v("s")),
+                    ),
+                    e.mb.set(
+                        _head(e, e.v("c")),
+                        e.mb.operator_or(_state(e, STATE_TOP_SIZE), e.n(PINUSE)),
+                    ),
                     e.mb.return_label("fn"),
                 ),
             ),
@@ -317,7 +376,9 @@ def _free_body(e):
             ),
             e.mb.set(_head(e, e.v("c")), e.mb.operator_or(e.v("s"), e.n(PINUSE))),
             e.mb.set(_prev_foot(e, e.v("nx")), e.v("s")),
-            e.mb.set(_head(e, e.v("nx")), e.mb.operator_and(_head(e, e.v("nx")), e.n(-2))),
+            e.mb.set(
+                _head(e, e.v("nx")), e.mb.operator_and(_head(e, e.v("nx")), e.n(-2))
+            ),
             _dep(e, "insert", e.v("c")),
         ),
     )
@@ -342,7 +403,7 @@ def module(e):
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
                     e.rec(
-                        p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])),
+                        p("params", e.tup(*[e.v(pn) for pn in params])),
                         p("ret", e.v(ret)),
                     ),
                 ),
@@ -352,7 +413,8 @@ def module(e):
         e.let(
             "state",
             e.call(
-                e.fld(e.v("wasm"), "alloc_dep"), e.rec(p("name", e.s("alloc_state")), p("size", e.int_of(STATE_SIZE)))
+                e.fld(e.v("wasm"), "alloc_dep"),
+                e.rec(p("name", e.s("alloc_state")), p("size", e.n(STATE_SIZE))),
             ),
         )
     )
@@ -371,7 +433,7 @@ def module(e):
                     e.fld(e.v("wasm"), "func_dep"),
                     e.rec(
                         p("name", e.s(dep_name)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p("params", e.tup(*[e.s(pn) for pn in params])),
                         p("ty", e.v(fn_t)),
                         p("body", e.stage(fbody)),
                     ),
@@ -380,7 +442,4 @@ def module(e):
         )
     x.append(e.ret(e.rec(p("malloc", e.v("malloc")), p("free", e.v("free")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(*[p(name, fn_of(e, e.fld(e.v("k"), name))) for name in ["malloc", "free"]])))
-    return top
+    return x

@@ -1,6 +1,6 @@
 """editor-ui-test.atz: an editor with one control of each kind of editor-ui.atz, each writing its value into the
 document (section `t`: 1 the button's count, 2 the slider, 3 the dropdown, 4 the checkbox, 5 the text field) as one
-undo level; the document's values are shown back in the controls (tests/verify/verify-editor-ui.sh). The app record owns
+undo level; the document's values are shown back in the controls (tests/editor/editor-ui-test.att). The app record owns
 the widgets (and so their listeners and elements) and the byte buffer the entries are written through.
 """
 
@@ -15,7 +15,7 @@ def module(e):
         "1",
         [],
         [
-            ("sec", "t_i32"),
+            ("sec", "state.sec_t"),
             ("buf", "bytes_t"),
             ("btn", "button_t"),
             ("rng", "inputw_t"),
@@ -59,7 +59,11 @@ def module(e):
     def entry(id_, some, none):
         """`some(text)` (a `str`) when the entry `id_` exists, else `none`."""
         return e.match_of(
-            S("st_get", app.st(), app.g("sec"), e.n(id_)), "text", None, p("some", some(v("text"))), p("none", none)
+            S("st_get", app.st(), app.g("sec"), e.n(id_)),
+            "text",
+            None,
+            p("some", some(v("text"))),
+            p("none", none),
         )
 
     def widget_el(name):
@@ -70,16 +74,34 @@ def module(e):
         e.let("sec", S("st_section", v("st"), app.s("s_t"))),
         e.let("buf", k.call("bytes_new", e.tup())),
         e.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
-        e.let("btn", app.ui("button", v("side"), app.s("s_bump"), app.cb("on_bump"))),
+        e.let(
+            "btn", app.ui("button", v("side"), app.s("s_bump"), app.handler("on_bump"))
+        ),
         e.let(
             "rng",
-            app.ui("range", v("side"), app.s("s_size"), k.f64(0), k.f64(10), k.f64(0.5), k.f64(2), app.cb("on_size")),
+            app.ui(
+                "range",
+                v("side"),
+                app.s("s_size"),
+                k.f64(0),
+                k.f64(10),
+                k.f64(0.5),
+                k.f64(2),
+                app.handler("on_size"),
+            ),
         ),
-        e.let("sel", app.ui("select", v("side"), app.s("s_kind"), app.cb("on_kind"))),
+        e.let(
+            "sel", app.ui("select", v("side"), app.s("s_kind"), app.handler("on_kind"))
+        ),
         app.ui("option", e.fld(v("sel"), "el"), app.s("s_a")),
         app.ui("option", e.fld(v("sel"), "el"), app.s("s_b")),
-        e.let("chk", app.ui("check", v("side"), app.s("s_on"), e.n(0), app.cb("on_on"))),
-        e.let("txt", app.ui("textbox", v("side"), app.s("s_name"), app.cb("on_name"))),
+        e.let(
+            "chk",
+            app.ui("check", v("side"), app.s("s_on"), k.b(False), app.handler("on_on")),
+        ),
+        e.let(
+            "txt", app.ui("textbox", v("side"), app.s("s_name"), app.handler("on_name"))
+        ),
     )
     fields = {
         "sec": v("sec"),
@@ -95,12 +117,11 @@ def module(e):
     )
     app.event("on_size", put(2, "num", app.ui("value", widget_el("rng"))))
     app.event("on_kind", put(3, "int", app.ui("selected", widget_el("sel"))))
-    app.event("on_on", put(4, "int", app.ui("checked", widget_el("chk"))))
+    app.event("on_on", put(4, "bool", app.ui("checked", widget_el("chk"))))
     app.event(
         "on_name",
         e.seq(
-            e.let("raw", k.call("bytes_new", e.tup())),
-            app.ui("textbox_get", widget_el("txt"), v("raw")),
+            e.let("raw", app.ui("textbox_get", widget_el("txt"))),
             put(5, "string", k.bytes_str(v("raw"))),
         ),
     )
@@ -119,14 +140,23 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        k.if_(k.eq(v("id"), e.n(2)), app.ui("set_value", widget_el("rng"), J("jr_num", v("text")))),
+                        k.if_(
+                            k.eq(v("id"), e.n(2)),
+                            app.ui(
+                                "set_value", widget_el("rng"), J("jr_num", v("text"))
+                            ),
+                        ),
                         k.if_(
                             k.eq(v("id"), e.n(3)),
-                            app.ui("set_selected", widget_el("sel"), J("jr_int", v("text"))),
+                            app.ui(
+                                "set_selected", widget_el("sel"), J("jr_int", v("text"))
+                            ),
                         ),
                         k.if_(
                             k.eq(v("id"), e.n(4)),
-                            app.ui("set_checked", widget_el("chk"), J("jr_int", v("text"))),
+                            app.ui(
+                                "set_checked", widget_el("chk"), J("jr_bool", v("text"))
+                            ),
                         ),
                     ),
                 ),

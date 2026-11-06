@@ -3,6 +3,7 @@ The app reads a read-only value and a sealed value (assigned, then sealed) and p
 read-only value, and a sealed value after sealing, which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
+from ..apps import llvm_setup, llvm_top
 
 ERR_RO = "err_ro"
 ERR_SEALED = "err_sealed"
@@ -14,31 +15,26 @@ def _lo(e, name):
 
 def module(e, mode):
     setup = []
-    setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    llvm_setup(e, setup)
     setup.append(e.let("readonly", e.import_local("readonly", "readonly.atz")))
-    setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
     setup.append(
         e.let(
             "main_fn_t",
             e.call(
-                e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.list_new(e.mb.eval_type())), e.p("ret", e.v("t_i32")))
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
             ),
         )
     )
     setup.append(e.let("ro_i32", e.call(e.fld(e.v("readonly"), "type"), e.v("t_i32"))))
-    setup.append(e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32"))))
-    exported = ["llvm", "ll", "c", "t_i32", "main_fn_t", "ro_i32", "sealed_i32"]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
+    setup.append(
+        e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32")))
+    )
 
     top = []
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
+    puts = llvm_top(e, top, setup)
     for name, text in [("s_ok", "ok"), ("s_bad", "bad")]:
         top.append(e.let(name, e.call_m(e.v("ll"), "cstr", e.s(text))))
-    puts = e.lower(e.fld(e.v("c"), "puts"))
 
     def i32(v):
         return e.mb.as_(e.n(v), _lo(e, "t_i32"))
@@ -55,7 +51,11 @@ def module(e, mode):
             # both read as i32 (a read-only field is plain `final`: reads are the inner value)
             e.if_else(
                 e.eq(
-                    e.mb.operator_add(e.mb.as_(e.v("r"), _lo(e, "t_i32")), e.mb.as_(e.v("s"), _lo(e, "t_i32"))), e.n(12)
+                    e.mb.operator_add(
+                        e.mb.as_(e.v("r"), _lo(e, "t_i32")),
+                        e.mb.as_(e.v("s"), _lo(e, "t_i32")),
+                    ),
+                    e.n(12),
                 ),
                 e.call(puts, _lo(e, "s_ok")),
                 e.call(puts, _lo(e, "s_bad")),

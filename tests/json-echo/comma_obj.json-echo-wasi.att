@@ -1,0 +1,7 @@
+{
+  "module": "../../code/json/json-echo-wasi.atz",
+  "mode": "run",
+  "stdin": "{\"a\":1,}",
+  "stdout": "{\"a\":1json error 1\n",
+  "status": 1
+}

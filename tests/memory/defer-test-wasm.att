@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/defer-test-wasm.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 109
+}

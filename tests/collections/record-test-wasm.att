@@ -1,0 +1,5 @@
+{
+  "module": "../../code/collections/record-test-wasm.atz",
+  "mode": "run",
+  "stdout": ""
+}

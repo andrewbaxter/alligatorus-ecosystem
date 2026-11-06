@@ -16,26 +16,21 @@ elements.
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    up,
+    TargetKind,
+    tuple_elements,
     a,
     acc,
     and_b,
-    asp_iface,
-    bim,
     body,
     cast_to_panic,
     cast_value,
     const_eval_in,
     const_fn,
     const_type_arg,
-    conv,
     cve_has,
-    cve_type,
-    cve_value,
     def_iface,
     def_obj,
     err_cve,
-    fn_of,
     graft,
     handle_methods,
     handle_type,
@@ -44,16 +39,13 @@ from ..target_mb import (
     int_t,
     is_equal,
     loc,
-    lookup,
     mk,
     no_cast_to,
     ok_cve,
     ret_m,
     retag_values,
     self_type,
-    str_,
     t,
-    to_str,
     ty,
     ty_desc,
     type_can_cast_from,
@@ -75,64 +67,10 @@ BASE = ["elem", "pelem", "i32", "pt", "idx", "range", "elem_size"]
 # Stage depths, as in vec.py: dependency bodies are staged in the const function's host body, two below the module;
 # the setup staged in the caller's context also sits two below the module.
 BODY_MOD = 2
-SETUP_MOD = 2
-
-
-class _Target:
-    """What differs between the wasm and llvm modules: the import, the trap, pointer arithmetic."""
-
-    def __init__(self, kind):
-        self.kind = kind
-
-    def imports(self, e, out):
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-
-    def trap(self, e, depth):
-        """A trap statement in target code: the target's trap, a callable type, called through its function value."""
-        return e.call(fn_of(e, up(e, e.fld(e.v("lib"), "trap"), depth)), e.tup())
-
-    def elem_ptr(self, e, base, idx, size, ptr_type):
-        """The address of element `idx` of the array at `base`, as `ptr_type`; `i32` is a host local."""
-        if self.kind == WASM:
-            addr = e.mb.operator_add(
-                conv(e, e.lower(e.v("ptr_to_int")), base, e.lower(e.v("i32"))),
-                e.mb.operator_mul(idx, size),
-            )
-            return conv(e, e.lower(e.v("int_to_ptr")), addr, ptr_type)
-        return e.mb.operator_add(conv(e, e.lower(e.v("ptr_cast")), base, ptr_type), idx)
-
-
-def _tuple_args(e, label, cv, count):
-    """Splits the tuple code-value `cv` into `args` ("0", "1", ...), requiring exactly `count` elements."""
-    msg = label + ": argument must be a tuple of " + str(count) + " values"
-    return [
-        e.let("tk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "tuple"))),
-        e.if_only(e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, err_cve(e, loc(e), msg))),
-        e.let("args", e.map_new(str_(e), e.mb.types_cve())),
-        e.let("an", e.rec(p("i", e.int_of(0)))),
-        e.foreach(
-            bim(
-                e,
-                asp_iface(e, "tuple"),
-                "take_elements",
-                e.fld(e.v("tk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
-            ),
-            "er",
-            e.seq(
-                e.call_m(e.v("args"), "put", e.tup(to_str(e, e.fld(e.v("an"), "i")), unwrap_cve_m(e, e.v("er")))),
-                e.incr(e.fld(e.v("an"), "i")),
-            ),
-        ),
-        e.if_only(e.not_(e.eq(e.fld(e.v("an"), "i"), e.int_of(count))), ret_m(e, err_cve(e, loc(e), msg))),
-    ]
 
 
 def _arg(e, i):
-    return e.call_m(e.v("args"), "get", e.s(str(i)))
+    return e.call_m(e.v("args"), "get", e.int_of(i))
 
 
 def _idx_body(e, tg):
@@ -166,10 +104,15 @@ def _deps(e, tg, out):
             e.let(
                 fn,
                 e.call(
-                    e.lower(e.fld(e.v("lib"), "func_dep")),
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.rec(
                         p("name", e.s("slice_" + fn)),
-                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p(
+                            "params",
+                            e.list_new(
+                                e.mb.types_string(), *[e.s(pn) for pn in params]
+                            ),
+                        ),
                         p("ty", e.lower(e.v(fn_t))),
                         p("body", e.stage(fbody)),
                     ),
@@ -183,19 +126,38 @@ def _setup(e):
     out = []
     for name in BASE:
         out.append(e.let(name, e.lower(e.v(name))))
-    out.append(e.ret(e.rec(p("type", e.lower(e.v("sl_t"))), p("idx", e.v("idx")), p("of", e.lower(e.v("of_t"))))))
+    out.append(
+        e.ret(
+            e.rec(
+                p("type", e.lower(e.v("sl_t"))),
+                p("idx", e.v("idx")),
+                p("of", e.lower(e.v("of_t"))),
+            )
+        )
+    )
     return e.mb.seq(out)
 
 
 def _objs(e, x, tg):
-    fields = [p(f, int_t(e) if f == "elem_size" else ty(e)) for f in BASE]
+    # `idx` and `range` are dependencies: their lowering wrappers.
+    fields = [
+        p(
+            f,
+            (
+                int_t(e)
+                if f == "elem_size"
+                else e.mb.eval_value() if f in ("idx", "range") else ty(e)
+            ),
+        )
+        for f in BASE
+    ]
 
     # The parts: places over the receiver cast to the tuple (a handle casts to its representation).
     places = {
         "data": lambda self_as: e.mb.field(self_as("pt"), e.n(0)),
         "len": lambda self_as: e.mb.field(self_as("pt"), e.n(1)),
     }
-    meth = handle_type(
+    handle_type(
         e,
         x,
         "sl",
@@ -222,13 +184,27 @@ def _objs(e, x, tg):
         e.mb.if_of([], e.opt_none(e.mb.types_aspect())),
         body(
             e,
-            e.ret(type_can_cast_from(e, xx(e), loc(e), acc(e, xx(e), in_(e, "sl"), "sl_m", "pt"), a(e, "source_type"))),
+            e.ret(
+                type_can_cast_from(
+                    e,
+                    xx(e),
+                    loc(e),
+                    acc(e, xx(e), in_(e, "sl"), "sl_m", "pt"),
+                    a(e, "source_type"),
+                )
+            ),
         ),
         body(
             e,
-            e.if_only(e.not_(cve_has(e, a(e, "cv"))), ret_m(e, err_cve(e, loc(e), "slice.of: the pair is missing"))),
+            e.if_only(
+                e.not_(cve_has(e, a(e, "cv"))),
+                ret_m(e, err_cve(e, loc(e), "slice.of: the pair is missing")),
+            ),
             e.let("pt", acc(e, xx(e), in_(e, "sl"), "sl_m", "pt")),
-            e.let("tv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("pt"), a(e, "cv")))),
+            e.let(
+                "tv",
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("pt"), a(e, "cv"))),
+            ),
             e.ret(ok_cve(e, retag_values(e, e.v("tv"), in_(e, "sl")))),
         ),
         no_cast_to(e),
@@ -239,7 +215,12 @@ def _objs(e, x, tg):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "slof_m"),
-                    is_equal(e, xx(e), in_(e, "sl"), acc(e, xx(e), a(e, "other"), "slof_m", "sl")),
+                    is_equal(
+                        e,
+                        xx(e),
+                        in_(e, "sl"),
+                        acc(e, xx(e), a(e, "other"), "slof_m", "sl"),
+                    ),
                 )
             ),
         ),
@@ -257,7 +238,10 @@ def _objs(e, x, tg):
     def method_body(kind):
         if kind == "at":
             return e.mb.field(
-                data(), e.call(fn_of(e, e.lower(e.v("idx"))), e.tup(graft(e, a(e, "argument")), length()))
+                data(),
+                e.call(
+                    e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())
+                ),
             )
         if kind == "sub":
             # sub((from, to)): the arguments run once each; the range check traps before the pointer moves.
@@ -266,12 +250,20 @@ def _objs(e, x, tg):
                 e.seq(
                     e.let("from", graft(e, _arg(e, 0))),
                     e.let("to", graft(e, _arg(e, 1))),
-                    e.let("n", e.call(fn_of(e, e.lower(e.v("range"))), e.tup(e.v("from"), e.v("to"), length()))),
+                    e.let(
+                        "n",
+                        e.call(
+                            e.lower(e.v("range")),
+                            e.tup(e.v("from"), e.v("to"), length()),
+                        ),
+                    ),
                     e.mb.return_to(
                         "sub",
                         e.mb.as_(
                             e.tup(
-                                tg.elem_ptr(e, data(), e.v("from"), e.lower(e.v("elem_size")), e.lower(e.v("pelem"))),
+                                tg.elem_ptr(
+                                    e, data(), e.v("from"), e.lower(e.v("pelem"))
+                                ),
                                 e.v("n"),
                             ),
                             e.lower(e.v("slof_t")),
@@ -284,22 +276,30 @@ def _objs(e, x, tg):
     handle_methods(
         e,
         x,
-        meth,
+        "sl",
         "sl_m",
         fields,
         METHODS,
         method_body,
-        prelude=[
+        prelude=lambda: [
             e.let("tv", retag_values(e, e.v("recv"), e.v("pt"))),
             e.let("slof_t", e.mb.as_(mk(e, "slof", p("sl", in_(e, "ht"))), ty(e))),
-            *[e.let(name, e.lower(e.fld(e.v("lib"), name))) for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]],
+            e.let("ptr_cast", e.lower(e.fld(e.v("lib"), "ptr_cast"))),
         ],
-        kind_prelude={"sub": _tuple_args(e, "slice.sub", a(e, "argument"), 2)},
+        method_prelude={
+            "sub": tuple_elements(
+                e,
+                "slice.sub: argument must be a tuple of 2 values",
+                a(e, "argument"),
+                "args",
+                2,
+            )
+        },
     )
 
 
 def module(e, kind):
-    tg = _Target(kind)
+    tg = TargetKind(kind)
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -313,7 +313,7 @@ def module(e, kind):
                 e.call(
                     e.fld(e.v("lib"), "fn"),
                     e.rec(
-                        p("params", e.list_new(e.mb.eval_type(), *[e.v("i32") for _ in range(count)])),
+                        p("params", e.tup(*[e.v("i32") for _ in range(count)])),
                         p("ret", e.v("i32")),
                     ),
                 ),
@@ -322,40 +322,67 @@ def module(e, kind):
     _objs(e, x, tg)
     parts = [
         e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), "slice.type: argument has no value"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), "slice.type: argument has no value")),
+        ),
         *const_type_arg(e, "slice.type", e.v("argv"), "elem"),
         *size_of(e, "slice.type", e.v("elem"), "elem_size"),
     ]
     _deps(e, tg, parts)
     parts.append(e.let("i32", e.lower(e.v("i32"))))
-    parts.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "ptr")), e.v("elem"))))
+    parts.append(
+        e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem")))
+    )
     parts.append(
         e.let(
             "pt",
-            e.call(e.lower(e.fld(e.v("lib"), "tuple")), e.list_new(e.mb.eval_type(), e.v("pelem"), e.v("i32"))),
+            e.call(
+                e.lower(e.fld(e.v("lib"), "h_tuple")),
+                e.list_new(e.mb.eval_type(), e.v("pelem"), e.v("i32")),
+            ),
         )
     )
     # The slice type and its constructor's function value, made here (constants) for the setup to lower.
     parts.append(
         e.let(
             "sl_t",
-            e.mb.as_(e.call(e.lower(e.fld(e.v("sl"), "new")), e.rec(*[p(f, e.v(f)) for f in BASE])), e.mb.eval_type()),
+            e.mb.as_(
+                e.call(
+                    e.lower(e.fld(e.v("sl"), "new")),
+                    e.rec(*[p(f, e.v(f)) for f in BASE]),
+                ),
+                e.mb.eval_type(),
+            ),
         )
     )
     parts.append(
         e.let(
             "of_t",
-            e.mb.as_(e.call(e.lower(e.fld(e.v("slof"), "new")), e.rec(p("sl", e.v("sl_t")))), e.mb.eval_type()),
+            e.mb.as_(
+                e.call(e.lower(e.fld(e.v("slof"), "new")), e.rec(p("sl", e.v("sl_t")))),
+                e.mb.eval_type(),
+            ),
         )
     )
     parts.append(
-        e.ret(e.eresult_ok(e.mb.types_cve(), unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e))))))
+        e.ret(
+            e.eresult_ok(
+                e.mb.types_cve(),
+                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))),
+            )
+        )
     )
-    const_fn(e, x, "slice_b", "slice.type", body(e, *parts))
+    const_fn(
+        e,
+        x,
+        "slice_b",
+        "slice.type",
+        body(e, *parts),
+        result=("rec", [("type", "type"), ("idx", "wrapper"), ("of", "type")]),
+        arg="type",
+    )
     x.append(e.finish(e.v("d")))
     x.append(e.ret(e.rec(p("type", e.fld(e.v("slice_b"), "func")))))
 
-    top = []
-    top.append(e.let("k", e.lower(e.mb.seq(x))))
-    top.append(e.ret(e.rec(p("type", e.fld(e.v("k"), "type")))))
-    return top
+    return x

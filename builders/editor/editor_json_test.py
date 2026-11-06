@@ -2,10 +2,12 @@
 escapes, a nested array and a text copied in) and its reader over the text written: the events in order, the numbers
 read back, a
 value skipped, a value copied out and one copied back in (the number text conversions need the browser's intrinsics
-and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1)."""
+and are checked by the editor verify scripts); it prints the index of the first failed check (exit status 1).
+"""
 
 from ..eco_mb import p
 from . import editor_json, wasi_test
+from .component import check_utf8
 from .editor_json import next_event
 
 # The document written: {"7":[1,-20,"a\"b\\c\n"],"k":{"x":null,"y":true}}
@@ -23,19 +25,15 @@ def module(e):
         def text(t):
             """A constant text as a `str`."""
             return k.str_of(
-                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"), k.i32(len(t.encode()))
+                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"),
+                k.i32(len(t.encode())),
             )
 
         def byte(s, q):
             return e.mb.as_(k.m(s, "at", q), k.lo("t_i32"))
 
         def same(buf, t):
-            """Whether the buffer holds exactly the UTF-8 of `t` (one check per byte, plus the length)."""
-            b = t.encode()
-            out = [k.check(k.eq(e.fld(buf, "len"), e.n(len(b))))]
-            for i, c in enumerate(b):
-                out.append(k.check(k.eq(byte(buf, e.n(i)), e.n(c))))
-            return out
+            return check_utf8(k, e, buf, t)
 
         def W(piece, *args):
             return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
@@ -46,7 +44,10 @@ def module(e):
                 next_event(k, e, v("p")),
                 "ev",
                 k.i32(0),
-                p(kind, k.ifelse(inner(v("ev")), k.i32(1), k.i32(0)) if inner else k.i32(1)),
+                p(
+                    kind,
+                    k.ifelse(inner(v("ev")), k.i32(1), k.i32(0)) if inner else k.i32(1),
+                ),
             )
 
         return [
@@ -75,11 +76,19 @@ def module(e):
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key", lambda s: k.eq(J("jr_int", s), e.n(7))), e.n(0))),
             k.check(k.ne(ev_is("array_begin"), e.n(0))),
-            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(1))), e.n(0))),
-            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(-20))), e.n(0))),
-            k.check(k.ne(ev_is("string", lambda s: k.eq(e.fld(s, "len"), e.n(6))), e.n(0))),
+            k.check(
+                k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(1))), e.n(0))
+            ),
+            k.check(
+                k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(-20))), e.n(0))
+            ),
+            k.check(
+                k.ne(ev_is("string", lambda s: k.eq(e.fld(s, "len"), e.n(6))), e.n(0))
+            ),
             k.check(k.ne(ev_is("array_end"), e.n(0))),
-            k.check(k.ne(ev_is("key", lambda s: k.eq(e.fld(s, "len"), e.n(1))), e.n(0))),
+            k.check(
+                k.ne(ev_is("key", lambda s: k.eq(e.fld(s, "len"), e.n(1))), e.n(0))
+            ),
             # the inner object copied out as text, then the document ends
             e.let("inner", k.call("bytes_new", e.tup())),
             J("jp_value", v("p"), v("inner")),
@@ -91,19 +100,26 @@ def module(e):
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
             J("jp_skip", v("p")),
-            k.check(k.ne(ev_is("key", lambda s: k.eq(byte(s, e.n(0)), e.n(ord("k")))), e.n(0))),
+            k.check(
+                k.ne(
+                    ev_is("key", lambda s: k.eq(byte(s, e.n(0)), e.n(ord("k")))), e.n(0)
+                )
+            ),
             # null or a value
             e.let("p", J("jp_new", text(INNER))),
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
-            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(0))),
+            k.check(k.not_(J("jp_value_or_null", v("p"), v("inner")))),
             k.check(k.eq(e.fld(v("inner"), "len"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
-            k.check(k.eq(J("jp_value_or_null", v("p"), v("inner")), e.n(1))),
+            k.check(J("jp_value_or_null", v("p"), v("inner"))),
             *same(v("inner"), "true"),
             # a text copied back in through a writer
             e.let("out", k.call("bytes_new", e.tup())),
-            e.seq(e.let("w", J("jw_new", v("out"))), J("jw_text", v("w"), k.bytes_str(v("buf")))),
+            e.seq(
+                e.let("w", J("jw_new", v("out"))),
+                J("jw_text", v("w"), k.bytes_str(v("buf"))),
+            ),
             *same(v("out"), WRITTEN),
         ]
 

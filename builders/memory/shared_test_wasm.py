@@ -1,42 +1,39 @@
-"""shared-test-wasm.atz: a WASI app sharing heap blocks through shared-wasm.atz; its exit status is the number of
-destroy calls, expected 3: one block shared four ways (one clone dropped early), one block owned once, one block
-moved."""
+"""shared-test-wasm.atz: a WASI app sharing records through shared-wasm.atz: a struct with one owned field (a heap
+block whose destroy counts into a cell); its exit status is the number of block destroys, expected 3: one record
+shared four ways (one clone dropped early), one owned once, one moved. `new` yields an owner and `clone` another,
+from a borrow."""
 
-from ..wasm.wat import bind_types
 from .. import target_mb as tm
-from ..target_mb import fn_of
+from . import destructor
+from ..apps import wasi_proc_exit, wasi_setup
 
 EXPECTED_DESTROYS = 3
 
 
 def module(e):
-    setup = []
-    setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    setup.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    bind_types(e, setup)
-    setup.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
+    top = []
+    wasi_setup(e, top)
     for name, params, ret in [
         ("start_fn_t", [], "t_void"),
         ("destroy_fn_t", ["t_pv"], "t_void"),
     ]:
-        setup.append(
+        top.append(
             e.let(
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
                     e.rec(
-                        e.p("params", e.list_new(e.mb.eval_type(), *[e.v(pn) for pn in params])),
+                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
                         e.p("ret", e.v(ret)),
                     ),
                 ),
             )
         )
-    setup.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-    setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
+    top.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
+    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     # The destroy function is a dependency (shared's release function, itself a dependency, calls it), counting into
     # a zeroed block.
-    setup.append(
+    top.append(
         e.let(
             "expected",
             e.call(
@@ -44,15 +41,18 @@ def module(e):
                 e.rec(
                     e.p("name", e.s("expected")),
                     e.p("elem", e.v("t_i32")),
-                    e.p("values", e.list_new(e.mb.types_int(), e.int_of(3))),
+                    e.p("values", e.tup(e.n(3))),
                 ),
             ),
         )
     )
-    setup.append(
+    top.append(
         e.let(
             "count",
-            e.call(e.fld(e.v("wasm"), "alloc_dep"), e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.int_of(4)))),
+            e.call(
+                e.fld(e.v("wasm"), "alloc_dep"),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4))),
+            ),
         )
     )
 
@@ -60,57 +60,54 @@ def module(e):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(tm.conv(e, lo("ptr_cast"), e.call(fn_of(e, lo("count")), e.tup()), lo("t_pi32")), e.n(0))
+        return e.mb.field(
+            tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
+            e.n(0),
+        )
 
-    setup.append(
+    top.append(
         e.let(
             "destroy",
             e.call(
                 e.fld(e.v("wasm"), "func_dep"),
                 e.rec(
                     e.p("name", e.s("destroy")),
-                    e.p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                    e.p("params", e.tup(e.s("p"))),
                     e.p("ty", e.v("destroy_fn_t")),
-                    e.p("body", e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))))),
+                    e.p(
+                        "body",
+                        e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                    ),
                 ),
             ),
         )
     )
-    exported = [
-        "count",
-        "destroy",
-        "expected",
-        "m",
-        "proc_exit_fn_t",
-        "start_fn_t",
-        "destroy_fn_t",
-        "t_i32",
-        "t_u32",
-        "t_pv",
-        "t_pi32",
-        "ptr_cast",
-    ]
-    setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-    top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
-    for n in exported:
-        top.append(e.let(n, e.fld(e.v("k"), n)))
     top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     top.append(e.let("shared", e.import_local("shared", "shared-wasm.atz")))
+    # The owned block type: a heap pointer whose destroy counts.
     top.append(
         e.let(
-            "proc_exit",
+            "blk_r",
             e.call(
-                e.fld(e.v("wasm"), "import_fn"),
+                e.fld(e.v("destructor"), "type"),
                 e.rec(
-                    e.p("module", e.fld(e.v("wasi"), "module")),
-                    e.p("name", e.s("proc_exit")),
-                    e.p("ty", e.v("proc_exit_fn_t")),
+                    e.p("under", e.v("t_pv")),
+                    e.p(
+                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
+                    ),
                 ),
             ),
+        )
+    )
+    top.append(e.let("blk_t", e.fld(e.v("blk_r"), "type")))
+    top.append(e.let("blk_own", e.fld(e.v("blk_r"), "own")))
+    wasi_proc_exit(e, top)
+    top.append(
+        e.let(
+            "sp_s",
+            e.call(e.fld(e.v("wasm"), "record"), e.rec(e.p("blk", e.v("blk_t")))),
         )
     )
     top.append(
@@ -118,37 +115,36 @@ def module(e):
             "sp",
             e.call(
                 e.fld(e.v("shared"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.v("destroy"))),
+                e.rec(e.p("struct", e.v("sp_s")), e.p("destroy", e.stage(e.seq()))),
             ),
         )
     )
-    for f in ["type", "own", "adopt", "clone"]:
+    for f in ["type", "new", "clone"]:
         top.append(e.let("sp_" + f, e.fld(e.v("sp"), f)))
 
     def malloc(n):
         return e.call(e.fld(lo("heap"), "malloc"), e.n(n))
 
-    def owned(v):
-        return e.mb.as_(v, lo("sp_own"))
-
-    def adopt(v):
-        return e.call(fn_of(e, lo("sp_adopt")), v)
+    def new():
+        return e.call(
+            lo("sp_new"), e.rec(e.p("blk", e.mb.as_(malloc(16), lo("blk_own"))))
+        )
 
     def clone(v):
-        return e.call(fn_of(e, lo("sp_clone")), v)
+        return e.call(lo("sp_clone"), v)
 
     body = e.seq(
         e.seq(
-            e.let("a", owned(adopt(malloc(16)))),
-            e.let("b", owned(clone(e.v("a")))),
-            e.let("c", owned(clone(e.v("b")))),
-            e.seq(e.let("d", owned(clone(e.v("c"))))),
-            e.let("e2", owned(adopt(malloc(16)))),
-            e.let("f", owned(adopt(malloc(16)))),
+            e.let("a", new()),
+            e.let("b", clone(e.v("a"))),
+            e.let("c", clone(e.v("b"))),
+            e.seq(e.let("d", clone(e.v("c")))),
+            e.let("e2", new()),
+            e.let("f", new()),
             e.let("g", e.call(e.fld(e.v("f"), "move"), e.tup())),
         ),
         e.if_else(
-            e.eq(cell(), e.mb.field(e.call(fn_of(e, lo("expected")), e.tup()), e.n(0))),
+            e.eq(cell(), e.mb.field(e.call(lo("expected"), e.tup()), e.n(0))),
             e.call(lo("proc_exit"), e.call(e.fld(cell(), "wrap"), lo("t_u32"))),
             e.call(lo("proc_exit"), e.mb.as_(e.n(100), lo("t_u32"))),
         ),
@@ -168,5 +164,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(
+        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
+    )
     return top

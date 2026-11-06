@@ -43,7 +43,6 @@ def module(e):
     setup = []
     setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
     bind_types(e, setup)
-    setup.append(e.let("t_pf64", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_f64"))))
     entries = []
     for name, params, ret in IMPORTS:
         param_types = []
@@ -55,22 +54,24 @@ def module(e):
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
                     e.rec(
-                        e.p("params", e.list_new(e.mb.eval_type(), *param_types)),
-                        e.p("ret", e.v("t_" + ret)),
+                        e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))
                     ),
                 ),
             )
         )
-    setup.append(e.ret(e.rec(e.p("fn_types", e.map_new(e.mb.types_string(), e.mb.eval_type(), *entries)))))
+    # the host functions' types, a record an importer's dependencies can be typed by
+    setup.append(e.let("fn_types", e.rec(*entries)))
 
-    top = []
-    top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    top = setup
     top.append(e.let("web", e.import_local("web", "web-wasm.atz")))
-    top.append(e.let("k", e.lower(e.mb.seq(setup))))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))
-    top.append(e.object_impl(e.v("editor_o"), e.rec(e.p("files", e.mb.builtin("types", "dir")))))
+    top.append(
+        e.object_impl(
+            e.v("editor_o"), e.rec(e.p("files", e.mb.builtin("types", "dir")))
+        )
+    )
     top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
     body = []
     body.append(
@@ -87,7 +88,14 @@ def module(e):
             ),
         )
     )
-    body.append(e.ret(e.call(e.lower(e.fld(e.v("editor_o"), "new")), e.rec(e.p("files", e.v("files"))))))
+    body.append(
+        e.ret(
+            e.call(
+                e.lower(e.fld(e.v("editor_o"), "new")),
+                e.rec(e.p("files", e.v("files"))),
+            )
+        )
+    )
     top.append(
         e.func_impl(
             e.v("build_b"),
@@ -106,7 +114,7 @@ def module(e):
         e.ret(
             e.rec(
                 e.p("module", e.s(MODULE)),
-                e.p("fn_types", e.fld(e.v("k"), "fn_types")),
+                e.p("fn_types", e.v("fn_types")),
                 e.p("editor_t", e.fld(e.v("editor_o"), "type")),
                 e.p("build", e.fld(e.v("build_b"), "func")),
             )
