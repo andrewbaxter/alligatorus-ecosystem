@@ -1,0 +1,326 @@
+"""The target acceptance matrix (docs/target-matrix.md) as data: its cases, each case's checks and functions, and
+the types each check runs over on a kit. The checks' code is in cases.py; nothing here imports a builder, so the
+registry can list the matrix's modules from it.
+
+A check runs once per op assignment of the set it runs over (`assignments`), with the ops:
+
+    t           the type under test
+    s, d        a conversion's source and destination types
+    b           the target's bool type
+    <fn name>   a function the case declares
+    <decl name> a type the case declares (Decl): a struct is its type, cast from a record literal; a union a
+                record of its `type` and one constructor per variant (`U.v(payload) as U.type`, a variant without
+                a payload taking `()`); an option a value with `some(v)` and `none(())`; an interface its type,
+                whose fields are its methods (`S.m(x)` calls `m` on `x`); an implementation a value with
+                `new(inner)`
+
+A case's functions and declared types are defined once per type `t` a check uses them with. A negative case's checks and functions
+may have a rejected form (`bad`): each assignment of each of its checks makes one module that must fail to build,
+with every rejected form of the case in place of its accepted one; a module of the accepted forms (the case's
+twin) must pass, so a rejection can't come from anything but the rejected form."""
+
+from collections import namedtuple
+
+# The type sets a check runs over.
+NUMERIC = "numeric"  # every numeric type
+SIGNED = "signed"  # int and float
+INTEGER = "integer"  # int and uint
+UINT = "uint"
+FIRST = "first"  # the first int type: for checks about something other than the type
+PAIRS_WRAP = "pairs_wrap"  # distinct integer types
+PAIRS_TO_FLOAT = "pairs_to_float"  # integer or float to a distinct float
+PAIRS_TRUNC = "pairs_trunc"  # float to integer
+PAIRS_MISMATCH = "pairs_mismatch"  # across categories, and two widths within each
+PAIRS_NARROW_INT = "pairs_narrow_int"  # an integer type to the next narrower one of its category
+PAIRS_NARROW_FLOAT = "pairs_narrow_float"  # a float to the next narrower one
+ONCE = "once"
+
+# `block`: statements ending in a yield, else one expression.
+Check = namedtuple("Check", ["name", "over", "ops", "block", "bad"], defaults=[False])
+# `params`: (name, "t" or "b"); `ret`: "t", "b" or None (no value); `calls`: the case's functions the body calls;
+# `block`: the body returns itself, else it is the return value (or a statement, with no return value).
+Fn = namedtuple("Fn", ["name", "params", "ret", "calls", "block", "bad"], defaults=[False])
+# `kind`: STRUCT (`members`: (field, ref)), UNION ((variant, ref or None: no payload)), OPTION ((("some", ref),)),
+# IFACE ((method, return ref): methods without arguments) or IMPL (an object of the inner type `inner`
+# implementing the interface declaration `iface`, `members` its methods (name, None) with bodies
+# `<case>_<impl>_<method>_body` staged over `t` and `inner`); a ref is "t", "b" or another declaration's name.
+Decl = namedtuple("Decl", ["name", "kind", "members", "iface", "inner"], defaults=[None, None])
+STRUCT = "struct"
+UNION = "union"
+OPTION = "option"
+IFACE = "iface"
+IMPL = "impl"
+Case = namedtuple("Case", ["id", "title", "checks", "fns", "negative", "decls"], defaults=[(), False, ()])
+
+
+def expr(name, over, ops=None, bad=False):
+    return Check(name, over, ops if ops is not None else (["b"] if over == ONCE else ["t"]), False, bad)
+
+
+def block(name, over, ops=None, bad=False):
+    return Check(name, over, ops if ops is not None else (["b"] if over == ONCE else ["t", "b"]), True, bad)
+
+
+_ONE = Fn("one", [("a", "t")], "t", [], False)
+_P = Decl("P", STRUCT, [("x", "t"), ("y", "t")])
+_Q = Decl("Q", STRUCT, [("p", "P"), ("z", "t")])
+_U = Decl("U", UNION, [("num", "t"), ("none", None)])
+_O = Decl("O", OPTION, [("some", "t")])
+# Self-referential and mutually recursive: declarations referring to each other.
+_NODE = Decl("Node", STRUCT, [("v", "t"), ("next", "ON")])
+_ON = Decl("ON", OPTION, [("some", "Node")])
+_A = Decl("A", STRUCT, [("v", "t"), ("b", "OB")])
+_OB = Decl("OB", OPTION, [("some", "B")])
+_B = Decl("B", STRUCT, [("v", "t"), ("a", "OA")])
+_OA = Decl("OA", OPTION, [("some", "A")])
+
+CASES = [
+    Case(
+        "n1", "const to each type", [expr("n1_eq", NUMERIC), expr("n1_ne", NUMERIC), block("n1_local", NUMERIC, ["t"])]
+    ),
+    Case(
+        "n2",
+        "+ - * and negate",
+        [expr("n2_add", NUMERIC), expr("n2_sub", NUMERIC), expr("n2_mul", NUMERIC), expr("n2_neg", SIGNED)],
+    ),
+    Case("n3", "exact division", [expr("n3_div", NUMERIC)]),
+    Case(
+        "n4",
+        "comparisons",
+        [
+            expr("n4_eq", NUMERIC),
+            expr("n4_ne", NUMERIC),
+            expr("n4_lt", NUMERIC),
+            expr("n4_le", NUMERIC),
+            expr("n4_gt", NUMERIC),
+            expr("n4_ge", NUMERIC),
+            expr("n4_not_lt", NUMERIC),
+            block("n4_cond", NUMERIC, ["t"]),
+        ],
+    ),
+    Case(
+        "n5",
+        "conversions",
+        [
+            expr("n5_wrap", PAIRS_WRAP, ["s", "d"]),
+            expr("n5_to_float", PAIRS_TO_FLOAT, ["s", "d"]),
+            expr("n5_trunc", PAIRS_TRUNC, ["s", "d"]),
+        ],
+    ),
+    Case("i1", "remainder", [expr("i1_mod", INTEGER)]),
+    Case("i2", "bitwise", [expr("i2_and", INTEGER), expr("i2_or", INTEGER), expr("i2_xor", INTEGER)]),
+    Case("i3", "shifts", [expr("i3_shl", INTEGER), expr("i3_shr", INTEGER)]),
+    Case(
+        "b1",
+        "bool consts and equality",
+        [expr("b1_true", ONCE), expr("b1_not_false", ONCE), expr("b1_eq", ONCE), expr("b1_ne", ONCE)],
+    ),
+    Case(
+        "b2",
+        "and, or, not, short-circuit",
+        [
+            expr("b2_and", ONCE),
+            expr("b2_or", ONCE),
+            expr("b2_not", ONCE),
+            block("b2_and_skips", NUMERIC),
+            block("b2_and_runs", NUMERIC),
+            block("b2_or_skips", NUMERIC),
+            block("b2_or_runs", NUMERIC),
+        ],
+    ),
+    Case("b3", "mutable locals", [block("b3_set", NUMERIC, ["t"])]),
+    Case("c1", "if/else", [block("c1_valued", NUMERIC, ["t"]), block("c1_stmt", NUMERIC, ["t"])]),
+    Case("c2", "loop left by a labeled return", [block("c2_loop", NUMERIC, ["t"])]),
+    Case("c3", "skipping an iteration", [block("c3_skip", NUMERIC, ["t"])]),
+    Case("c4", "nested loops, inner leaves outer", [block("c4_nested", NUMERIC, ["t"])]),
+    Case("c5", "labeled block left with a value", [block("c5_block", NUMERIC, ["t"])]),
+    Case(
+        "c6",
+        "early return from inside a loop",
+        [expr("c6_find", NUMERIC, ["t", "find"])],
+        [Fn("find", [("n", "t")], "t", [], True)],
+    ),
+    Case(
+        "f1",
+        "functions of 0, 1 and 3 parameters",
+        [
+            expr("f1_zero", NUMERIC, ["t", "zero"]),
+            expr("f1_one", NUMERIC, ["t", "one"]),
+            expr("f1_three", NUMERIC, ["t", "three"]),
+        ],
+        [Fn("zero", [], "t", [], False), _ONE, Fn("three", [("a", "t"), ("b2", "t"), ("c", "t")], "t", [], False)],
+    ),
+    Case(
+        "f2",
+        "a function with no return value",
+        [block("f2_call", NUMERIC, ["t", "noop"])],
+        [Fn("noop", [("a", "t")], None, [], True)],
+    ),
+    Case(
+        "f3", "recursion", [expr("f3_fact", NUMERIC, ["t", "fact"])], [Fn("fact", [("n", "t")], "t", ["fact"], False)]
+    ),
+    Case(
+        "f4",
+        "mutual recursion",
+        [expr("f4_even", NUMERIC, ["t", "even"]), expr("f4_odd", NUMERIC, ["t", "odd"])],
+        [Fn("even", [("n", "t")], "b", ["odd"], False), Fn("odd", [("n", "t")], "b", ["even"], False)],
+    ),
+    Case(
+        "f5",
+        "a function value chosen at run time",
+        [block("f5_pick", NUMERIC, ["t", "one", "same"])],
+        [_ONE, Fn("same", [("a", "t")], "t", [], False)],
+    ),
+    Case("d1", "a struct: construct, read fields", [block("d1_read", NUMERIC, ["t", "P"])], decls=[_P]),
+    Case("d2", "a nested struct", [block("d2_nested", NUMERIC, ["t", "P", "Q"])], decls=[_P, _Q]),
+    Case(
+        "d3",
+        "a struct passed to and returned from a function",
+        [expr("d3_swap", NUMERIC, ["t", "P", "swap"])],
+        [Fn("swap", [("p", "P")], "P", [], False)],
+        decls=[_P],
+    ),
+    Case("d4", "a struct field assigned", [block("d4_set", NUMERIC, ["t", "P"])], decls=[_P]),
+    Case("d5", "a tuple: construct, read components", [block("d5_tuple", NUMERIC, ["t"])]),
+    Case(
+        "d6",
+        "a union: variants with and without a payload, match",
+        [block("d6_payload", NUMERIC, ["t", "U"]), block("d6_empty", NUMERIC, ["t", "U"])],
+        decls=[_U],
+    ),
+    Case(
+        "d7",
+        "an option: some, none, match",
+        [block("d7_some", NUMERIC, ["t", "O"]), block("d7_none", NUMERIC, ["t", "O"])],
+        decls=[_O],
+    ),
+    Case(
+        "d8",
+        "a self-referential type: a list of three nodes, summed by walking it",
+        [block("d8_sum", NUMERIC, ["t", "Node", "ON"])],
+        decls=[_NODE, _ON],
+    ),
+    Case(
+        "d9",
+        "mutually recursive types, walked across",
+        [block("d9_walk", NUMERIC, ["t", "A", "OB", "B", "OA"])],
+        decls=[_A, _OB, _B, _OA],
+    ),
+    Case(
+        "o1",
+        "an interface with two implementations, called through the interface",
+        [expr("o1_twice", NUMERIC, ["t", "S", "A", "B"]), expr("o1_plus", NUMERIC, ["t", "S", "A", "B"])],
+        decls=[
+            Decl("S", IFACE, [("val", "t")]),
+            Decl("A", IMPL, [("val", None)], iface="S", inner="t"),
+            Decl("B", IMPL, [("val", None)], iface="S", inner="t"),
+        ],
+    ),
+    Case("x1", "non-integral const to an integer type", [expr("x1_frac", INTEGER, bad=True)], negative=True),
+    Case("x2", "negative const to an unsigned type", [expr("x2_neg", UINT, bad=True)], negative=True),
+    Case(
+        "x3",
+        "const of the wrong kind",
+        [expr("x3_bool", NUMERIC, bad=True), expr("x3_str", NUMERIC, bad=True), expr("x3_num_bool", ONCE, bad=True)],
+        negative=True,
+    ),
+    Case(
+        "x4",
+        "binary operator on mismatched types",
+        [expr("x4_add", PAIRS_MISMATCH, ["s", "d"], bad=True)],
+        negative=True,
+    ),
+    Case(
+        "x5", "argument of the wrong type", [expr("x5_arg", FIRST, ["t", "b", "one"], bad=True)], [_ONE], negative=True
+    ),
+    Case("x6", "wrong argument count", [expr("x6_count", FIRST, ["t", "one"], bad=True)], [_ONE], negative=True),
+    Case(
+        "x7",
+        "return value of the wrong type",
+        [expr("x7_ret", FIRST, ["t", "r"])],
+        [Fn("r", [], "t", [], False, bad=True)],
+        negative=True,
+    ),
+    Case(
+        "x8",
+        "struct literal with a missing, an unknown or a wrongly typed field",
+        [
+            expr("x8_missing", FIRST, ["t", "P"], bad=True),
+            expr("x8_unknown", FIRST, ["t", "P"], bad=True),
+            expr("x8_type", FIRST, ["t", "P"], bad=True),
+        ],
+        negative=True,
+        decls=[_P],
+    ),
+    Case("x9", "reading an unknown field", [expr("x9_field", FIRST, ["t", "P"], bad=True)], negative=True, decls=[_P]),
+    Case(
+        "x10",
+        "constructing an unknown union variant",
+        [block("x10_variant", FIRST, ["t", "U"], bad=True)],
+        negative=True,
+        decls=[_U],
+    ),
+    Case("x11", "non-exhaustive match", [block("x11_match", FIRST, ["t", "U"], bad=True)], negative=True, decls=[_U]),
+    Case("x12", "non-bool if condition", [block("x12_cond", FIRST, ["t"], bad=True)], negative=True),
+    Case("x13", "valued if without else", [block("x13_no_else", FIRST, ["t"], bad=True)], negative=True),
+    Case(
+        "x14",
+        "implicit narrowing of a run-time value",
+        [
+            block("x14_int", PAIRS_NARROW_INT, ["s", "d"], bad=True),
+            block("x14_float", PAIRS_NARROW_FLOAT, ["s", "d"], bad=True),
+        ],
+        negative=True,
+    ),
+]
+
+CASE_IDS = [c.id for c in CASES]
+
+
+def case(case_id):
+    for c in CASES:
+        if c.id == case_id:
+            return c
+    raise KeyError(case_id)
+
+
+def checks():
+    return [c for case_ in CASES for c in case_.checks]
+
+
+def assignments(types, over):
+    """The op assignments, lists of (op, type name), a check runs with on a kit whose TYPES are `types`."""
+    ints = types["int"] + types["uint"]
+    floats = types["float"]
+    if over == NUMERIC:
+        return [[("t", n)] for n in ints + floats]
+    if over == SIGNED:
+        return [[("t", n)] for n in types["int"] + floats]
+    if over == INTEGER:
+        return [[("t", n)] for n in ints]
+    if over == UINT:
+        return [[("t", n)] for n in types["uint"]]
+    if over == FIRST:
+        return [[("t", types["int"][0])]]
+    if over == PAIRS_WRAP:
+        return [[("s", s), ("d", d)] for s in ints for d in ints if s != d]
+    if over == PAIRS_TO_FLOAT:
+        return [[("s", s), ("d", d)] for s in ints + floats for d in floats if s != d]
+    if over == PAIRS_TRUNC:
+        return [[("s", s), ("d", d)] for s in floats for d in ints]
+    if over == PAIRS_MISMATCH:
+        firsts = [types[c][0] for c in ["int", "uint", "float"] if types[c]]
+        across = [(a, b) for i, a in enumerate(firsts) for b in firsts[i + 1 :]]
+        within = [(types[c][0], types[c][1]) for c in ["int", "uint", "float"] if len(types[c]) > 1]
+        return [[("s", s), ("d", d)] for s, d in across + within]
+    if over == PAIRS_NARROW_INT:
+        return [[("s", ns[i + 1]), ("d", ns[i])] for ns in [types["int"], types["uint"]] for i in range(len(ns) - 1)]
+    if over == PAIRS_NARROW_FLOAT:
+        return [[("s", floats[i + 1]), ("d", floats[i])] for i in range(len(floats) - 1)]
+    if over == ONCE:
+        return [[]]
+    raise AssertionError(over)
+
+
+def assignment_name(assignment):
+    return "-".join(n for _, n in assignment)

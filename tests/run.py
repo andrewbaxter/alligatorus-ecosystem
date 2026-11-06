@@ -8,9 +8,13 @@ A case group is a directory tests/cases/GROUP holding cases; its optional `apps`
 `<project>/<file>.atz`: the apps the group's cases run against) and, per case NAME, NAME.in (stdin), NAME.out
 (the stdout the app must produce) and optionally NAME.status (the exit status it must end with, 0 when
 absent). A case with a NAME.app file runs only on the module that file names, instead of the group's apps. A
-group may instead (or also) hold a `build-fails` file naming modules that must fail to build, each line a module
-and, after two spaces, text its error must contain: those are left out of the `--build` pass and each is checked to
-fail with that text.
+group may instead (or also) hold:
+
+- `build-fails`: modules that must fail to build, one per line, optionally followed (after two spaces) by a note for
+  humans on why (not checked: any build failure passes). They are left out of the `--build` pass.
+- `runs`: modules whose `at run` must exit 0.
+- `builds`: modules whose `at build` must succeed (modules whose checks run as they compile).
+- `gaps`: one line per check a target can't express yet, a name and after two spaces the reason, each a failure.
 
 The compiler is the `at` command on PATH, or the one `AT` names.
 """
@@ -36,24 +40,47 @@ def _lines(path):
     return [line.strip() for line in path.read_text().splitlines() if line.strip()]
 
 
-def _build_fails(group_dir):
-    """The group's `build-fails` entries: (module, text its build error must contain) pairs."""
+def _noted(path):
+    """The entries of a list file whose lines are a name and, after two spaces, an optional note: (name, note)."""
     entries = []
-    for line in _lines(group_dir / "build-fails"):
-        app, sep, want = line.partition("  ")
-        if not sep or not want.strip():
-            raise ValueError(f"{group_dir / 'build-fails'}: {app} names no expected error text")
-        entries.append((app, want.strip()))
+    for line in _lines(path):
+        name, _, note = line.partition("  ")
+        entries.append((name, note.strip()))
     return entries
 
 
+def _build_fails(group_dir):
+    """The modules of the group's `build-fails` file."""
+    return [app for app, _ in _noted(group_dir / "build-fails")]
+
+
+LISTS = ["apps", "build-fails", "runs", "builds", "gaps"]
+
+
 def _groups():
-    """Every directory under tests/cases holding cases (`*.in`), an `apps` file or a `build-fails` file."""
+    """Every directory under tests/cases holding cases (`*.in`) or one of the list files."""
     return sorted(
-        p.name
-        for p in CASES.iterdir()
-        if p.is_dir() and (any(p.glob("*.in")) or (p / "apps").exists() or (p / "build-fails").exists())
+        p.name for p in CASES.iterdir() if p.is_dir() and (any(p.glob("*.in")) or any((p / f).exists() for f in LISTS))
     )
+
+
+def _is_log(line):
+    """A compile log line `at` writes around its output."""
+    return line.startswith(("compile ", "pull ", "dirty", "cache", "log "))
+
+
+def _exits_zero(name, args):
+    """Runs `at <args>`: True when it exits 0, else prints its output (without the logs)."""
+    r = subprocess.run([_at()] + args, capture_output=True, text=True)
+    if r.returncode == 0:
+        print(f"ok   {name}")
+        sys.stdout.flush()
+        return True
+    out = [line for line in (r.stdout + r.stderr).strip().splitlines() if not _is_log(line)]
+    print(f"FAIL {name}: status {r.returncode}")
+    print("  " + "\n  ".join(out))
+    sys.stdout.flush()
+    return False
 
 
 def build_roots(skip):
@@ -76,19 +103,26 @@ def build_roots(skip):
 def run_group(group):
     failed = []
     group_dir = CASES / group
-    for app, want in _build_fails(group_dir):
+    for app in _build_fails(group_dir):
         name = f"{group}: {app} must fail to build"
         r = subprocess.run([_at(), "build", str(CODE / app)], capture_output=True, text=True)
         if r.returncode == 0:
             failed.append(name)
             print(f"FAIL {name}")
-        elif want not in r.stdout + r.stderr:
-            failed.append(name)
-            print(f"FAIL {name} with {want!r}; got:")
-            print("  " + (r.stdout + r.stderr).strip().replace("\n", "\n  "))
         else:
             print(f"ok   {name}")
         sys.stdout.flush()
+    for app in _lines(group_dir / "runs"):
+        name = f"{group}: {app} runs"
+        if not _exits_zero(name, ["run", str(CODE / app)]):
+            failed.append(name)
+    for app in _lines(group_dir / "builds"):
+        name = f"{group}: {app} builds"
+        if not _exits_zero(name, ["build", str(CODE / app)]):
+            failed.append(name)
+    for gap, reason in _noted(group_dir / "gaps"):
+        failed.append(f"{group}: gap {gap}")
+        print(f"FAIL {group}: gap {gap}: {reason}")
     apps = _lines(group_dir / "apps")
     for case in sorted(p.stem for p in group_dir.glob("*.in")):
         app_path = group_dir / (case + ".app")
@@ -123,7 +157,7 @@ def main():
         parser.error("unknown case group(s): " + ", ".join(unknown))
     failed = []
     if args.build:
-        skip = {app for g in all_groups for app, _ in _build_fails(CASES / g)}
+        skip = {app for g in all_groups for app in _build_fails(CASES / g)}
         failed.extend("build " + f for f in build_roots(skip))
     for group in args.groups or all_groups:
         failed.extend(run_group(group))

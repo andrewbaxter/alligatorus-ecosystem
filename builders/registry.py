@@ -2,9 +2,11 @@
 Every entry is (module file, builder module, extra builder args); `project_of` finds a file's project, so a module
 importing another names only the file."""
 
+from .matrix import table as matrix_table
 from .root_mode import APP, IR
 
 PROJECTS = {
+    "matrix": matrix_table.entries(),
     "wasm": [
         ("wasm-alloc.atz", "wasm_alloc", ()),
         ("wasm-alloc-test.atz", "wasm_alloc_test", ()),

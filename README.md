@@ -11,12 +11,32 @@ libraries, and apps built on them.
   verifies they are up to date.
 - `tests/` runs the apps: `python3 -m tests` runs every case group under `tests/cases` with `at run`
   (an `apps` file names the apps, each `NAME.in` is fed to them to produce `NAME.out` with the status
-  in `NAME.status`, and a `build-fails` file names modules that must fail to build);
+  in `NAME.status`, a `build-fails` file names modules that must fail to build, `runs` and `builds` modules
+  whose `at run` / `at build` must succeed, and `gaps` checks a target can't express yet, each a failure);
   `python3 -m tests --build` first builds every root. The compiler is `at` on PATH or the command
   `AT` names.
 
 CI builds the compiler from the alligatorus repository (from the branch named like the one under
 test when it exists, else master), checks the modules, builds every root and runs the tests.
+
+## matrix
+
+The target acceptance matrix (docs/target-matrix.md): a fixed set of cases every target must pass, so a target can
+be used without finding missing features one app at a time, and a new target has a definition of done.
+
+- `builders/matrix/spec.py` is the matrix as data: the cases, their checks, the types each check runs over
+  (categories of the kit's types: int, uint, float), the functions and types a case declares, and the negative
+  cases' rejected forms.
+- `matrix.atz` (`cases.py`) holds every check as a const function staged over the caller's ops (the type under
+  test, the bool type, the case's functions and declared types), belonging to no target.
+- A kit per target (`kit_dynamic.py`, `kit_wat.py` and `kit_llvm.py` over `kit_native.py`, `kit_js.py`,
+  `kit_glsl.py`) gives the program setup, the categorized types, the declarations each target authors its own way
+  and the failure report, with the cases it excludes (by design) or can't express yet (gaps), each with a reason.
+- `matrix-<target>-<case>.atz` (`roots.py`) runs one case on one target: it exits non-zero on the first failed
+  check, with the check's index as the status (dynamic: panics, failing the build; glsl: an app drawing the shader
+  in headless chromium, `$CHROMIUM`). A negative case also makes `matrix-<target>-<check>[-<types>].atz` per
+  rejected check and types, which must fail to build; the case's own module (the accepted forms) must pass.
+- `python3 -m builders.matrix [--check]` writes `tests/cases/matrix`'s lists from the kits.
 
 ## json
 
