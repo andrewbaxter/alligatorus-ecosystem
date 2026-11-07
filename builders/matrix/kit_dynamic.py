@@ -59,7 +59,8 @@ class Body:
     def fn(self, key):
         if self.where == TOP:
             return self.e.fld(self.e.v("defs"), "fn_" + key)
-        return self.e.fld(self._b("fb_" + key), "func")
+        func = self.e.fld(self.e.v("fb_" + key), "func")
+        return self.e.lower(func) if self.where == INNER else func
 
     def decl(self, key):
         d = self.decls[key]

@@ -180,7 +180,7 @@ CASES = [
         "c6",
         "early return from inside a loop",
         [expr("c6_find", NUMERIC, ["t", "find"])],
-        [Fn("find", [("n", "t")], "t", [], True)],
+        [Fn("find", [("n", "t")], "t", [], False)],
     ),
     Case(
         "f1",

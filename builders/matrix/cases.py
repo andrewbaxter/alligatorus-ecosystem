@@ -197,10 +197,11 @@ def _c5_block(e):
 
 
 def _c6_find(e):
-    """The first i with i * i >= n, returned from inside the loop."""
+    """The first i with i * i >= n, returned from inside the loop. An unlabeled `return` leaves its innermost block
+    (the loop body), so the body is a labeled block the `return` names: its value is the function's return value."""
     mb = e.mb
-    found = e.if_only(mb.operator_ge(mb.operator_mul(e.v("i"), e.v("i")), op(e, "n")), e.ret(e.v("i")))
-    return e.seq(e.let("i", k(e, 0)), mb.loop(e.seq(found, _incr(e, "i"))))
+    found = e.if_only(mb.operator_ge(mb.operator_mul(e.v("i"), e.v("i")), op(e, "n")), mb.return_to("f", e.v("i")))
+    return mb.labeled("f", e.seq(e.let("i", k(e, 0)), mb.loop(e.seq(found, _incr(e, "i")))))
 
 
 # --- F: functions ---
