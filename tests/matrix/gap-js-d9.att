@@ -5,6 +5,6 @@
     "sh",
     "gap.sh",
     "js-d9",
-    "no option type (see d7)"
+    "open: the self-referential case form is being redesigned (a js.object field could hold the js.tagged option of its own type)"
   ]
 }

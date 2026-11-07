@@ -142,10 +142,11 @@ wrong reason. A comparison stands in for a bool value.
 
 2026-11-07, ecosystem branch `target-matrix` after `c64c861` with the numeric operation rule (N7, the reduced X4,
 wat/llvm widening through `target_mb.num_op`), compiler `625d4a4c` on branch `target-matrix` (numeric binary
-operations keep their type, widen losslessly, constants adopt). ✓ passes; ✗ fails; for a negative case, "twin" is
+operations keep their type, widen losslessly, constants adopt), then the js data cases (D5, D6, D7, O1, X10,
+X11). ✓ passes; ✗ fails; for a negative case, "twin" is
 its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by
-the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (29
-of them); every other test passes (574 tests, 29 failed).
+the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (23
+of them); every other test passes (576 tests, 23 failed).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -177,12 +178,12 @@ of them); every other test passes (574 tests, 29 failed).
 | D2 a nested struct | ✓ | ✓ | ✓ | ✓ | gap |
 | D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | gap |
 | D4 a struct field assigned | ✓ | ✓ | ✓ | ✓ | gap |
-| D5 a tuple: construct, read components | ✓ | ✓ | ✓ | gap | ✓ |
-| D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | gap | gap |
-| D7 an option: some, none, match | ✓ | ✓ | ✓ | gap | gap |
+| D5 a tuple: construct, read components | ✓ | ✓ | ✓ | ✓ | ✓ |
+| D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | ✓ | gap |
+| D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | gap |
 | D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
 | D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
-| O1 an interface with two implementations, called through the interface | ✓ | gap | gap | gap | gap |
+| O1 an interface with two implementations, called through the interface | ✓ | gap | gap | ✓ | gap |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -192,15 +193,15 @@ of them); every other test passes (574 tests, 29 failed).
 | X7 return value of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | gap |
 | X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | gap |
-| X10 constructing an unknown union variant | ✓ | ✓ | ✓ | gap | gap |
-| X11 non-exhaustive match | ✓ | ✓ | ✓ | gap | gap |
+| X10 constructing an unknown union variant | ✓ | ✓ | ✓ | ✓ | gap |
+| X11 non-exhaustive match | ✓ | ✓ | ✓ | ✓ | gap |
 | X12 non-bool if condition | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X13 valued if without else | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X14 implicit narrowing of a run-time value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 48/50, wat 47/50, llvm 47/50, js 42/50, glsl 35/48
+pass/fail(+gaps): dynamic 48/50, wat 47/50, llvm 47/50, js 48/50, glsl 35/48
 
 X14 passes on dynamic since `c1c378c9`. Its ecosystem migration: runtime narrowing sites became
 `wrap`/`trunc`/`to_float` (`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`,
@@ -232,7 +233,18 @@ What the fill-in changed (2026-11-07):
 - js: a binding's read is a place (`set` assigns its `var`); `and`/`or` short-circuit; `to_number`/`to_bigint`
   replaced by `wrap`/`to_float`/`trunc`; `func_declare`/`func_impl` (a declared function is defined in a module on
   first use; a use before its body is an error); the `if`/`match` hook types its result by the declaration's named
-  type; per-check exclusions (`CHECK_EXCLUSIONS`), used for `ushr` on bigint.
+  type; per-check exclusions (`CHECK_EXCLUSIONS`), used for `ushr` on bigint. Then the data cases (2026-11-07,
+  closing D5, D6, D7, O1, X10, X11 on js): `js.tagged{k: T, ...}` is a tagged union, one representation, the
+  object `{tag, value}` (the tag the variant's name, a variant without a payload holding `undefined`, so its
+  constructor takes `()`), made by `js.variant{ty, name}` constructors, matched through `eval.aspect_union` (the
+  compiler's match checks variants and exhaustiveness); an option is the tagged union of `some` and `none` (the
+  kit's glue), not a union with `undefined`. The untagged `js.union` stays: WebIDL unions (`h_union`) are host
+  values told apart by their runtime tags. An interface is a `js.object` with methods; `js.method_ref{object,
+  name}` is `S.m`, called with the receiver first (`S.m((x))` is `x.m()`); `js.impl{name, object, inner,
+  methods}` implements it over an inner value, each method a staged body over `inner` compiled to a function
+  dependency, its value the object literal `{inner$: v, m() { return f(this.inner$); }}` (made by
+  `js.impl_new{ty}`), converting to the interface as is. D5 needed nothing: a tuple literal of js values is the
+  language's tuple, its components read directly.
 - glsl: labeled exits and loops per the design below (`glsl_flow.py`: `break`/`continue`/`return` when they map
   directly, else the block outlined into a synthetic function with `in`/`inout` parameters; the two-label path
   exists but no case exercises it); `return` goes through the exit path and is cast to the return type (rejects
