@@ -1,12 +1,13 @@
 """wat-2.0.atz: WebAssembly text target.
 
 Conversions: `as` only converts losslessly and never between pointer types or between pointers and integers; a
-pointer type casts from itself and from constant literals. The unsafe conversions are named constant functions
-taking `{value, to}`: `ptr_cast` (pointer to another pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr`
-(i32 to a pointer type). Internal symbols are minted per module from a hint; only exports and imports carry user
-names. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by
-name: two apps or libraries naming a dependency alike define two items. The module's SipHash key block is reached
-through `mod.siphash_key()`."""
+pointer type casts from itself and from constant literals. `i1` is the bool (what comparisons yield and `if`
+reads): it casts from itself and from a bool constant (`true as i1`) only, never from a number, and no integer type
+casts from it. The unsafe conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to
+another pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr` (i32 to a pointer type). Internal symbols are
+minted per module from a hint; only exports and imports carry user names. Dependencies (`func_dep`, `alloc_dep`,
+`data_dep`, `cstr_dep`) are identified by the instance, never by name: two apps or libraries naming a dependency
+alike define two items. The module's SipHash key block is reached through `mod.siphash_key()`."""
 
 from ..core import meta, srcmap, values
 from .. import target_mb as tm
@@ -9172,88 +9173,14 @@ def module(e):
             asp_id(e, "set"),
             asp_id(e, "field"),
         ),
-        body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), src_type(e)),
-                    or_b(
-                        e,
-                        is_const(e, xx(e), src_type(e)),
-                        # an integer type itself (not a wrapper reading as one) whose range fits
-                        and_b(
-                            e,
-                            has(e, xx(e), src_type(e), "wint"),
-                            and_b(
-                                e,
-                                is_equal(
-                                    e,
-                                    xx(e),
-                                    src_type(e),
-                                    acc(e, xx(e), src_type(e), "wtype", "ssa"),
-                                ),
-                                and_b(
-                                    e,
-                                    e.mb.operator_ge(
-                                        acc(e, xx(e), src_type(e), "wint", "min"),
-                                        in_(e, "min"),
-                                    ),
-                                    e.mb.operator_le(
-                                        acc(e, xx(e), src_type(e), "wint", "max"),
-                                        in_(e, "max"),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                )
-            ),
-        ),
+        body(e, e.ret(tm.int_can_cast_from(e, "wint", "wtype"))),
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
             e.if_only(
                 is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
             ),
-            e.if_only(
-                is_const(e, xx(e), e.v("st")),
-                e.seq(
-                    e.let(
-                        "d",
-                        e.call(
-                            e.eval_builtin("const_numeric_to_double"),
-                            e.rec(
-                                e.p("xx", xx(e)), e.p("value", cve_value(e, a(e, "cv")))
-                            ),
-                        ),
-                    ),
-                    e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
-                    e.if_only(
-                        e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
-                        ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
-                    ),
-                    e.if_only(
-                        or_b(
-                            e,
-                            e.mb.operator_lt(e.v("d"), in_(e, "min")),
-                            e.mb.operator_gt(e.v("d"), in_(e, "max")),
-                        ),
-                        ret_m(e, err_cve(e, loc(e), "integer literal out of range")),
-                    ),
-                    ret_m(
-                        e,
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                cve_code(e, a(e, "cv")),
-                                _wval_konst(e, outer(e), to_str(e, e.v("l"))),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+            *tm.int_cast_from_const(e, e.v("st"), _wval_konst),
             e.if_only(
                 e.eq(_wide(e, xx(e), e.v("st")), _wide(e, xx(e), outer(e))),
                 ret_m(e, retag_cv(e, a(e, "cv"), outer(e), _xmod(e))),
@@ -9266,11 +9193,7 @@ def module(e):
                         outer(e),
                         "extend",
                         e.v("st"),
-                        e.if_else(
-                            e.eq(cv_bits(e, e.v("st"), "wint"), num(e, 1)),
-                            dfalse(e),
-                            acc(e, xx(e), e.v("st"), "wint", "signed"),
-                        ),
+                        acc(e, xx(e), e.v("st"), "wint", "signed"),
                     ),
                     a(e, "cv"),
                     outer(e),

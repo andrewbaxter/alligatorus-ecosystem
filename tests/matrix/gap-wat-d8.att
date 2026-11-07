@@ -5,6 +5,6 @@
     "sh",
     "gap.sh",
     "wat-d8",
-    "record-wasm takes constant field types: a record type can't name itself before it exists"
+    "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for"
   ]
 }

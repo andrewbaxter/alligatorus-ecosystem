@@ -397,15 +397,19 @@ def _rehash_body(e, tg, lay, with_values):
     )
 
 
-def _i1(e, n, depth=BODY_HOST):
-    """The boolean constant `n` (0 or 1) in a dependency body."""
-    return e.mb.as_(e.n(n), up(e, e.v("i1"), depth))
+def _i1(e, b, depth=BODY_HOST):
+    """The boolean constant `b` in a dependency body."""
+    return e.mb.as_(e.b(b), up(e, e.v("i1"), depth))
 
 
 def _found(e, fx, depth=BODY_HOST):
     """Whether the index option `fx` (`find`'s result) is some."""
     return e.match_of(
-        fx, "_", None, e.p("some", _i1(e, 1, depth)), e.p("none", _i1(e, 0, depth))
+        fx,
+        "_",
+        None,
+        e.p("some", _i1(e, True, depth)),
+        e.p("none", _i1(e, False, depth)),
     )
 
 
@@ -476,7 +480,7 @@ def _remove_body(e, tg, lay, with_values):
             e.seq(
                 e.if_only(
                     e.eq(_i32_cell(e, h, lay.cap), e.n(0)),
-                    e.mb.return_to("r", _i1(e, 0)),
+                    e.mb.return_to("r", _i1(e, False)),
                 ),
                 _probe(
                     e,
@@ -501,11 +505,11 @@ def _remove_body(e, tg, lay, with_values):
                             _i32_cell(e, h, lay.tombs),
                             e.mb.operator_add(_i32_cell(e, h, lay.tombs), e.n(1)),
                         ),
-                        e.mb.return_to("r", _i1(e, 1)),
+                        e.mb.return_to("r", _i1(e, True)),
                     ),
-                    lambda idx: e.mb.return_to("r", _i1(e, 0)),
+                    lambda idx: e.mb.return_to("r", _i1(e, False)),
                 ),
-                e.mb.return_to("r", _i1(e, 0)),
+                e.mb.return_to("r", _i1(e, False)),
             ),
         )
 

@@ -119,7 +119,7 @@ def _index_body(e):
 
     def at(found, pos):
         return e.mb.as_(
-            e.tup(e.mb.as_(e.n(found), up(e, e.v("i1"), BODY_SETUP)), pos),
+            e.tup(e.mb.as_(e.b(found), up(e, e.v("i1"), BODY_SETUP)), pos),
             up(e, e.v("ix_t"), BODY_SETUP),
         )
 
@@ -147,7 +147,7 @@ def _index_body(e):
                         e.let("at", e.call(e.fld(_order(e), "at"), e.v("mid"))),
                         e.if_only(
                             e.eq(e.v("at"), e.v("id")),
-                            e.mb.return_to("fn", at(1, e.v("mid"))),
+                            e.mb.return_to("fn", at(True, e.v("mid"))),
                         ),
                         e.if_else(
                             e.mb.operator_lt(e.v("at"), e.v("id")),
@@ -157,7 +157,7 @@ def _index_body(e):
                     ),
                 ),
             ),
-            e.mb.return_to("fn", at(0, e.v("lo"))),
+            e.mb.return_to("fn", at(False, e.v("lo"))),
         ),
     )
 

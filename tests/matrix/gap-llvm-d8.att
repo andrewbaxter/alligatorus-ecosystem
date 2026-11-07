@@ -5,6 +5,6 @@
     "sh",
     "gap.sh",
     "llvm-d8",
-    "a struct holds its fields by value, and there is no forward-declared struct to point to"
+    "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for"
   ]
 }

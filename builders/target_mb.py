@@ -177,12 +177,12 @@ def short_circuit_body(e, which, bit_body):
         staged = e.if_else(
             graft(e, a(e, "base")),
             graft(e, a(e, "reference")),
-            e.mb.as_(e.n(0), one_bit),
+            e.mb.as_(e.b(False), one_bit),
         )
     else:
         staged = e.if_else(
             graft(e, a(e, "base")),
-            e.mb.as_(e.n(1), one_bit),
+            e.mb.as_(e.b(True), one_bit),
             graft(e, a(e, "reference")),
         )
     return e.if_else(
@@ -3846,6 +3846,130 @@ def int_ty(e, obj, name):
                 p("max", e.n(spec.max)),
             )
     raise ValueError("no int type " + name)
+
+
+def int_is_bool(e):
+    """Whether the integer type in a type body (`inner`) is the 1-bit one: the target's bool (what comparisons
+    yield and `if` reads), a kind of its own, not an integer for conversions."""
+    return e.eq(in_(e, "bits"), num(e, 1))
+
+
+def int_can_cast_from(e, int_iface, type_iface):
+    """The `can_cast_from` of a register target's integer type (`int_iface`: its integer aspect, `type_iface`: its
+    target type aspect): itself; a constant of its kind (a bool constant to the bool, a number constant to the
+    others); or another integer type itself (not a wrapper reading as one, nor the bool) whose range fits.
+    """
+    st = src_type(e)
+    return or_b(
+        e,
+        is_equal(e, xx(e), outer(e), st),
+        e.if_else(
+            int_is_bool(e),
+            has_b(e, xx(e), st, e.mb.eval_aspect_bool_const()),
+            or_b(
+                e,
+                is_const(e, xx(e), st),
+                and_b(
+                    e,
+                    has(e, xx(e), st, int_iface),
+                    and_b(
+                        e,
+                        e.not_(e.eq(acc(e, xx(e), st, int_iface, "bits"), num(e, 1))),
+                        and_b(
+                            e,
+                            is_equal(
+                                e, xx(e), st, acc(e, xx(e), st, type_iface, "ssa")
+                            ),
+                            and_b(
+                                e,
+                                e.mb.operator_ge(
+                                    acc(e, xx(e), st, int_iface, "min"), in_(e, "min")
+                                ),
+                                e.mb.operator_le(
+                                    acc(e, xx(e), st, int_iface, "max"), in_(e, "max")
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def int_cast_from_const(e, st, literal):
+    """The `cast_from` statements of a register target's integer type for a constant source of type `st` (the
+    kinds `int_can_cast_from` accepts): a bool constant to the bool, a number constant (integral, in range) to the
+    others, each the type's literal `literal(e, type, text)`."""
+    cv = a(e, "cv")
+    return [
+        e.if_only(
+            int_is_bool(e),
+            ret_m(
+                e,
+                ok_cve(
+                    e,
+                    cv_of(
+                        e,
+                        cve_code(e, cv),
+                        literal(
+                            e,
+                            outer(e),
+                            e.if_else(
+                                bim(
+                                    e,
+                                    e.mb.eval_aspect_bool_const(),
+                                    "get",
+                                    lookup_v(
+                                        e, xx(e), st, e.mb.eval_aspect_bool_const()
+                                    ),
+                                    cve_value(e, cv),
+                                ),
+                                e.dstr("1"),
+                                e.dstr("0"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        e.if_only(
+            is_const(e, xx(e), st),
+            e.seq(
+                e.let(
+                    "d",
+                    e.call(
+                        e.eval_builtin("const_numeric_to_double"),
+                        e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, cv))),
+                    ),
+                ),
+                e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                e.if_only(
+                    e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
+                    ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
+                ),
+                e.if_only(
+                    or_b(
+                        e,
+                        e.mb.operator_lt(e.v("d"), in_(e, "min")),
+                        e.mb.operator_gt(e.v("d"), in_(e, "max")),
+                    ),
+                    ret_m(e, err_cve(e, loc(e), "integer literal out of range")),
+                ),
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        cv_of(
+                            e,
+                            cve_code(e, cv),
+                            literal(e, outer(e), to_str(e, e.v("l"))),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ]
 
 
 def xmod_of(e, target_obj, ret_inner=None):
