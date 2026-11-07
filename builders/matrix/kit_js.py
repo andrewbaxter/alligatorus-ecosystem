@@ -1,6 +1,7 @@
 """The matrix kit of the js target: a case's checks run in the main script, an app `at run` runs with node, and a
 failed check exits with its index (1-based, in the order roots.py stages them) through `process.exit`; passing
-every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type."""
+every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type. The case's functions
+are function dependencies (`func_declare`, then `func_impl`), so their bodies can call each other and themselves."""
 
 TARGET = "js"
 
@@ -19,6 +20,10 @@ BITS = {"bigint": None}
 EXCLUSIVE = []
 
 EXCLUSIONS = {}
+
+CHECK_EXCLUSIONS = {
+    ("i3_ushr", "bigint"): "js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)",
+}
 
 GAPS = {
     "d8": "no option type (see d7)",
@@ -55,7 +60,9 @@ class Body:
         return self._lo("matrix")
 
     def fn(self, key):
-        return self._lo("fn_" + key)
+        # A function op is the function's value, converted from its declaration (`as` its function type): called
+        # through it, and two chosen at run time share that type.
+        return self.e.mb.as_(self._lo("fn_" + key), self._lo("fnt_" + key))
 
     def decl(self, key):
         return self._lo("decl_" + key)
@@ -115,20 +122,33 @@ def program(e, matrix_file, decls, fns, stmts):
                 e.rec(e.p("object", e.v("decl_" + decl.key)), e.p("fields", fields), e.p("methods", e.rec())),
             )
         )
+    # Every function is declared before any body is given, so bodies can call each other and themselves.
     for fn in fns:
         params = [ty(tb) for _, ty in fn.params]
         ret = _type(e, "void") if fn.ret is None else fn.ret(tb)
+        top.append(e.let("fnt_" + fn.key, _fn_t(e, params, ret)))
+        top.append(
+            e.let(
+                "fn_" + fn.key,
+                e.call(
+                    e.fld(e.v("js"), "func_declare"),
+                    e.rec(
+                        e.p("name", e.s(fn.key)),
+                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
+                        e.p("ty", e.v("fnt_" + fn.key)),
+                    ),
+                ),
+            )
+        )
+    for fn in fns:
         body = Body(e)
         top.append(
             e.let(
                 "fn_" + fn.key,
                 e.call(
-                    e.fld(e.v("js"), "func_fn"),
+                    e.fld(e.v("js"), "func_impl"),
                     e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s(fn.key)),
-                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", _fn_t(e, params, ret)),
+                        e.p("dep", e.v("fn_" + fn.key)),
                         e.p("body", e.stage(e.seq(e.ret(fn.call(body))) if fn.valued else fn.call(body))),
                     ),
                 ),

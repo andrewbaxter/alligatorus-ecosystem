@@ -1823,8 +1823,7 @@ def module_defs(e, x, defobj, desc):
 def module_defs_methods(e, x, mod, defobj):
     """On a target module holding `defs` (a list of `defobj`) and counting with `fresh_n`: `mint(hint)` yields a
     fresh module-unique symbol name `<ident>.<n>` (the hint only makes the output readable, so two definers with one
-    hint never collide); `def_ref(id)` yields the symbol defined for `id`, none when the module has none; and
-    `def_add({id, ref})` records one, yielding `ref`."""
+    hint never collide); and `def_ref`/`def_add` (`module_defs_lookup`)."""
     method(
         e,
         x,
@@ -1838,6 +1837,13 @@ def module_defs_methods(e, x, mod, defobj):
             to_str(e, e.call_m(outer(e), "fresh_n", e.tup())),
         ),
     )
+    module_defs_lookup(e, x, mod, defobj)
+
+
+def module_defs_lookup(e, x, mod, defobj):
+    """On a target module holding `defs` (a list of `defobj`): `def_ref(id)` yields the symbol defined for `id`,
+    none when the module has none; and `def_add({id, ref})` records one, yielding `ref`.
+    """
     method(
         e,
         x,

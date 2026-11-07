@@ -21,6 +21,8 @@ EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
+CHECK_EXCLUSIONS = {}
+
 GAPS = {
     "d8": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
     "d9": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",

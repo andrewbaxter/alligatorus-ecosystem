@@ -10,7 +10,9 @@ rejected form may make it fail.
 
 A kit is a module with TARGET, RUN ("run" or "build": what makes the module run its checks), TYPES ({"int",
 "uint", "float"}: type names), BITS (integer type name: its width, None when unbounded), EXCLUSIVE (resources the
-tests hold alone), EXCLUSIONS and GAPS ({case id: reason}) and `program(e, matrix_file, decls, fns, stmts)`: the
+tests hold alone), EXCLUSIONS and GAPS ({case id: reason}), CHECK_EXCLUSIONS ({(check name, assignment name):
+reason}: one check on one op assignment the target can't express by its nature, which the root then doesn't stage)
+and `program(e, matrix_file, decls, fns, stmts)`: the
 root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
 (the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
 declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.
@@ -102,7 +104,7 @@ def _runs(kit, case, only):
     """(check, assignment) pairs the root runs: every check on every assignment, or `only`."""
     if only is not None:
         return [only]
-    return [(check, a) for check in case.checks for a in spec.assignments(kit, check.over)]
+    return [(check, a) for check in case.checks for a in table.check_assignments(kit, check)]
 
 
 def _fn_insts(e, case, runs, bad):
@@ -160,7 +162,7 @@ def module(e, target, case_id, bad=None):
     if bad is not None:
         check_name, assignment_name = bad
         check = next(c for c in case.checks if c.name == check_name)
-        assignment = next(a for a in spec.assignments(kit, check.over) if spec.assignment_name(a) == assignment_name)
+        assignment = next(a for a in table.check_assignments(kit, check) if spec.assignment_name(a) == assignment_name)
         only = (check, assignment)
     runs = _runs(kit, case, only)
     return kit.program(

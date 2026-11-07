@@ -10,6 +10,24 @@ KITS = [kit_dynamic, kit_wat, kit_llvm, kit_js, kit_glsl]
 for _kit in KITS:
     assert not set(_kit.EXCLUSIONS) & set(_kit.GAPS), _kit.TARGET
     assert set(_kit.EXCLUSIONS) | set(_kit.GAPS) <= set(spec.CASE_IDS), _kit.TARGET
+    for _check_name, _assignment_name in _kit.CHECK_EXCLUSIONS:
+        _case = next(c for c in spec.CASES if any(ch.name == _check_name for ch in c.checks))
+        assert _case.id not in _kit.EXCLUSIONS and _case.id not in _kit.GAPS, (_kit.TARGET, _check_name)
+        _check = next(ch for ch in _case.checks if ch.name == _check_name)
+        assert _assignment_name in [spec.assignment_name(a) for a in spec.assignments(_kit, _check.over)], (
+            _kit.TARGET,
+            _check_name,
+            _assignment_name,
+        )
+
+
+def check_assignments(kit, check):
+    """The op assignments `check` runs over on `kit`: its set's, less the kit's check exclusions."""
+    return [
+        a
+        for a in spec.assignments(kit, check.over)
+        if (check.name, spec.assignment_name(a)) not in kit.CHECK_EXCLUSIONS
+    ]
 
 
 def root_file(target, case_id):
@@ -35,7 +53,7 @@ def bad_modules(kit, case):
     return [
         (bad_file(kit.TARGET, case.id, check.name, a), check.name, spec.assignment_name(a))
         for check in case.checks
-        for a in spec.assignments(kit, check.over)
+        for a in check_assignments(kit, check)
     ]
 
 
@@ -60,7 +78,7 @@ def _test(module, mode, **keys):
 def test_files():
     """tests/matrix's files: name -> text. A cell's root is a test that runs (exiting 0, printing nothing) or
     builds, each rejected module one that must fail to build, and each gap a check (gap.sh) failing with its
-    reason; `excluded` lists the exclusions, for the reader."""
+    reason; `excluded` lists the exclusions (cases, then checks on one assignment), for the reader."""
     out = {}
     for kit, case in cells():
         file = root_file(kit.TARGET, case.id)
@@ -76,6 +94,10 @@ def test_files():
             out["gap-" + name + ".att"] = _test("matrix.atz", "build", check=["sh", "gap.sh", name, reason])
     excluded = [
         f"{kit.TARGET}-{case_id}  {reason}" for kit in KITS for case_id, reason in sorted(kit.EXCLUSIONS.items())
+    ] + [
+        f"{kit.TARGET}-{check_name.replace('_', '-')}-{assignment_name}  {reason}"
+        for kit in KITS
+        for (check_name, assignment_name), reason in sorted(kit.CHECK_EXCLUSIONS.items())
     ]
     out["excluded"] = "".join(line + "\n" for line in excluded)
     return out

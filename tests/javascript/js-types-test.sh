@@ -17,8 +17,8 @@ number and 3
 bigint mul 18446744073709551616
 bigint div 3
 bigint mod -1
-to_bigint 21
-to_number 2.5
+trunc 21
+to_float 2.5
 bool true
 string lt true
 string add ab
