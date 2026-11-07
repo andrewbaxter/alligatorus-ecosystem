@@ -16,7 +16,10 @@ then doesn't stage) and `program(e, matrix_file, decls, fns, stmts)`: the
 root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
 (the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
 declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.
-A member, parameter or return type is given as `ty(body)`, the type in that body."""
+A member, parameter or return type is given as `ty(body)`, the type in that body. `decls` are in definition order:
+each names only earlier ones, except that any may name a struct, so a kit declares every struct by name (its type,
+fields not yet given) before defining any declaration, then gives each struct its fields in its place in the order
+(a self-referential or mutually recursive struct, through an option, needs this; spec.Decl)."""
 
 from collections import namedtuple
 
@@ -73,8 +76,8 @@ def _fn_inst(e, case, fn, t, bad):
 
 
 def _decl_insts(e, case, runs):
-    """Every declared type of the case once per type a check runs with, in declaration order (a declaration only
-    refers to earlier ones)."""
+    """Every declared type of the case once per type a check runs with, in declaration order (a declaration refers
+    to earlier ones and to structs, declared first)."""
     ts = []
     for _, a in runs:
         t = dict(a).get("t")

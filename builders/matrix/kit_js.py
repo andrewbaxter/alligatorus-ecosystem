@@ -2,9 +2,11 @@
 failed check exits with its index (1-based, in the order roots.py stages them) through `process.exit`; passing
 every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type. The case's functions
 are function dependencies (`func_declare`, then `func_impl`), so their bodies can call each other and themselves. A
-struct is a `js.object` (a record literal converts to it), a union a `js.tagged` with a `js.variant` constructor per
-variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods (its op value a
-`js.method_ref` per method), an implementation a `js.impl` (its op value the `js.impl_new` constructor)."""
+struct is a `js.object` (a record literal converts to it), declared first and given its fields by `js.members` (so
+an option of it, or a struct holding that option, can name it before), a union a `js.tagged` with a `js.variant`
+constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods
+(its op value a `js.method_ref` per method), an implementation a `js.impl` (its op value the `js.impl_new`
+constructor)."""
 
 TARGET = "js"
 
@@ -28,10 +30,7 @@ CHECK_EXCLUSIONS = {
     ("i3_ushr", "bigint"): "js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)",
 }
 
-GAPS = {
-    "d8": "open: the self-referential case form is being redesigned (a js.object field could hold the js.tagged option of its own type)",
-    "d9": "open: the self-referential case form is being redesigned (a js.object field could hold the js.tagged option of its own type)",
-}
+GAPS = {}
 
 
 def _type(e, name):
@@ -93,11 +92,11 @@ class TopBody:
 
 
 def _decl(e, out, decl, tb):
-    """Binds `decl_t_<key>` to the declaration's type and `decl_<key>` to its op value."""
+    """Binds `decl_t_<key>` to the declaration's type and `decl_<key>` to its op value (a struct's type is bound
+    already: declared first)."""
     key = decl.key
     if decl.kind == "struct":
-        # a js.object with the fields: a record literal converts to its object literal
-        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(key))))))
+        # the js.object (declared already) given the fields: a record literal converts to its object literal
         fields = e.rec(*[e.p(name, ty(tb)) for name, ty in decl.members])
         out.append(
             e.call(
@@ -183,6 +182,12 @@ def program(e, matrix_file, decls, fns, stmts):
         )
     )
     tb = TopBody(e)
+    # Every struct is declared (a js.object without members) before any declaration is made, so any can name it.
+    for decl in decls:
+        if decl.kind == "struct":
+            top.append(
+                e.let("decl_t_" + decl.key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(decl.key)))))
+            )
     for decl in decls:
         _decl(e, top, decl, tb)
     # Every function is declared before any body is given, so bodies can call each other and themselves.

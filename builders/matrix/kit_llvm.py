@@ -21,14 +21,14 @@ BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32,
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []
 
-EXCLUSIONS = {}
+EXCLUSIONS = {
+    "d8": kit_native.HEAP,
+    "d9": kit_native.HEAP,
+}
 
 CHECK_EXCLUSIONS = {}
 
-GAPS = {
-    "d8": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
-    "d9": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
-}
+GAPS = {}
 
 
 NATIVE = kit_native.Native(

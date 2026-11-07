@@ -33,6 +33,11 @@ Native = namedtuple(
 )
 
 
+# The cases a native kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
+# record holding it) would be infinite.
+HEAP = "recursive data types need heap allocation; the native targets express by-value data"
+
+
 def prim(name):
     """The prim a type name stands for: a numeric type, or the bool's i1."""
     return "i1" if name == "bool" else name

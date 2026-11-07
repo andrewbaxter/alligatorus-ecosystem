@@ -49,6 +49,9 @@ Fn = namedtuple("Fn", ["name", "params", "ret", "calls", "block", "bad"], defaul
 # IFACE ((method, return ref): methods without arguments) or IMPL (an object of the inner type `inner`
 # implementing the interface declaration `iface`, `members` its methods (name, None) with bodies
 # `<case>_<impl>_<method>_body` staged over `t` and `inner`); a ref is "t", "b" or another declaration's name.
+# A case's declarations are defined in order, each naming only earlier ones, except that any declaration may name a
+# struct: every struct is declared by name before any declaration is defined, and given its fields in its place in
+# the order (so an option of a struct, or of a struct naming the option in turn, can come first).
 Decl = namedtuple("Decl", ["name", "kind", "members", "iface", "inner"], defaults=[None, None])
 STRUCT = "struct"
 UNION = "union"
@@ -71,13 +74,13 @@ _P = Decl("P", STRUCT, [("x", "t"), ("y", "t")])
 _Q = Decl("Q", STRUCT, [("p", "P"), ("z", "t")])
 _U = Decl("U", UNION, [("num", "t"), ("none", None)])
 _O = Decl("O", OPTION, [("some", "t")])
-# Self-referential and mutually recursive: declarations referring to each other.
-_NODE = Decl("Node", STRUCT, [("v", "t"), ("next", "ON")])
+# Self-referential and mutually recursive: the options name the structs, declared before their fields are given.
 _ON = Decl("ON", OPTION, [("some", "Node")])
-_A = Decl("A", STRUCT, [("v", "t"), ("b", "OB")])
-_OB = Decl("OB", OPTION, [("some", "B")])
-_B = Decl("B", STRUCT, [("v", "t"), ("a", "OA")])
+_NODE = Decl("Node", STRUCT, [("v", "t"), ("next", "ON")])
 _OA = Decl("OA", OPTION, [("some", "A")])
+_OB = Decl("OB", OPTION, [("some", "B")])
+_A = Decl("A", STRUCT, [("v", "t"), ("b", "OB")])
+_B = Decl("B", STRUCT, [("v", "t"), ("a", "OA")])
 
 CASES = [
     Case(
@@ -254,13 +257,13 @@ CASES = [
         "d8",
         "a self-referential type: a list of three nodes, summed by walking it",
         [block("d8_sum", NUMERIC, ["t", "Node", "ON"])],
-        decls=[_NODE, _ON],
+        decls=[_ON, _NODE],
     ),
     Case(
         "d9",
         "mutually recursive types, walked across",
         [block("d9_walk", NUMERIC, ["t", "A", "OB", "B", "OA"])],
-        decls=[_A, _OB, _B, _OA],
+        decls=[_OA, _OB, _A, _B],
     ),
     Case(
         "o1",

@@ -22,6 +22,10 @@ Targets: **dynamic** (the builtin target, run as the module compiles), **wat** (
 - **Only the exit status is checked.** A positive module exits 0, printing nothing, when every check passes, else
   with the failed check's index; a rejected module must fail to build. The tests are `at test` files
   (`tests/matrix/*.att`) written from the kits, one per module.
+- **A target implements its base functionality.** Each target's implementation expresses what that target is
+  (js objects are references, wat and llvm data is by value); the matrix doesn't shoehorn one design into every
+  target. A case a target can't express without a different design (a self-referential type on a by-value target
+  needs heap allocation) is an exclusion with its reason, not a feature to add to it.
 - **No silent gaps.** A kit lists the cases it excludes (by design: GLSL forbids recursion) and the cases it can't
   express yet (gaps: a target lacking unions), each with a reason. Every gap is a failing test
   (`gap-<target>-<case>.att`, a check through `gap.sh` printing the reason); exclusions are listed in
@@ -50,6 +54,10 @@ Decided with the matrix; a target whose own form differs fails the cell until it
   operands (the result is a bool), bitwise operators integers only; a shift keeps its left operand's type.
 - **Structs**: a record literal cast to the struct type, `{x: 1 as t, y: 2 as t} as P`; fields read `p.x` and
   assigned `set p.x`.
+- **Declare-then-define types**: a struct type is declared by name before its fields are given, so a declaration
+  made before them can name it (an option of it, `ON = option(Node)` before `Node = {v: t, next: ON}`, or the
+  mutually recursive `A`/`B` through options). A case's declarations are made in order, each naming earlier ones
+  or any struct (`spec.Decl`, the kit contract in `roots.py`).
 - **Unions**: tagged, with a constructor per variant: `U.num(7) as U.type`, `U.none(()) as U.type` for a variant
   without a payload; read with `match` on the variant names, binding the payload.
 - **Options**: `O.some(v)`, `O.none(())`, read with `match` on `some`/`none`.
@@ -143,10 +151,11 @@ wrong reason. A comparison stands in for a bool value.
 2026-11-07, ecosystem branch `target-matrix` after `c64c861` with the numeric operation rule (N7, the reduced X4,
 wat/llvm widening through `target_mb.num_op`), compiler `625d4a4c` on branch `target-matrix` (numeric binary
 operations keep their type, widen losslessly, constants adopt), then the js data cases (D5, D6, D7, O1, X10,
-X11), then O1 on wat and llvm (`iface-tagged`). ✓ passes; ✗ fails; for a negative case, "twin" is
+X11), then O1 on wat and llvm (`iface-tagged`), then the recursive types (D8, D9: compiler `cde7500a`, declared
+records on dynamic; js; excluded on wat and llvm). ✓ passes; ✗ fails; for a negative case, "twin" is
 its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by
-the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (21
-of them); every other test passes (576 tests, 21 failed).
+the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (13
+of them); every other test passes (572 tests, 13 failed).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -181,8 +190,8 @@ of them); every other test passes (576 tests, 21 failed).
 | D5 a tuple: construct, read components | ✓ | ✓ | ✓ | ✓ | ✓ |
 | D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | ✓ | gap |
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | gap |
-| D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
-| D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
+| D8 a self-referential type: a list of three nodes, summed by walking it | ✓ | excl | excl | ✓ | gap |
+| D9 mutually recursive types, walked across | ✓ | excl | excl | ✓ | gap |
 | O1 an interface with two implementations, called through the interface | ✓ | ✓ | ✓ | ✓ | gap |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -201,7 +210,7 @@ of them); every other test passes (576 tests, 21 failed).
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 48/50, wat 48/50, llvm 48/50, js 48/50, glsl 35/48
+pass/fail(+gaps): dynamic 50/50, wat 48/48, llvm 48/48, js 50/50, glsl 35/48
 
 X14 passes on dynamic since `c1c378c9`. Its ecosystem migration: runtime narrowing sites became
 `wrap`/`trunc`/`to_float` (`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`,
@@ -256,6 +265,16 @@ What the fill-in changed (2026-11-07):
   dependency, its value the object literal `{inner$: v, m() { return f(this.inner$); }}` (made by
   `js.impl_new{ty}`), converting to the interface as is. D5 needed nothing: a tuple literal of js values is the
   language's tuple, its components read directly.
+- recursive types (D8, D9; 2026-11-07): a struct is declared by name before its fields are given (Standard forms),
+  the cases' declarations ordered so the options naming the structs come first. dynamic (compiler): `d.record(name)`
+  in a definition set declares a record type (`TypeSourceRecordDynamic`: nominal, typed by its identity aspect)
+  whose fields `impl{..}` gives later; its value is one JVM reference, the instance of the structural record's
+  class (`TypeCompositeDynamic`'s), made by casting a record literal to it, its fields read through the structural
+  record's field aspect; an option of it is the usual `Opt` reference, so `Node = {v: t, next: option(Node)}` and
+  the mutually recursive pair need no boxing. The kit makes every struct such a record (D1 to D4, X8, X9 included).
+  js: the kit declares every struct's `js.object` first and gives its fields (`js.members`) in order; js.py already
+  had the pair (objects are references; the `js.tagged` option names the declared object). wat and llvm exclude
+  D8/D9: their records are by value, a recursive one needs heap allocation (Principles).
 - glsl: labeled exits and loops per the design below (`glsl_flow.py`: `break`/`continue`/`return` when they map
   directly, else the block outlined into a synthetic function with `in`/`inout` parameters; the two-label path
   exists but no case exercises it); `return` goes through the exit path and is cast to the return type (rejects
@@ -287,5 +306,9 @@ Every block check (`yield` is a labeled return out of the check's block) depends
 
 - llvm: passing an `llvm.struct` (the memory/initializer struct) to a function raises `ClassCastException`
   (`Opt$None` to `Opt$Some`) in the compiler instead of an error.
+- dynamic: a declared record's type exports (`source_record_dynamic`, independently, so a cycle through its fields
+  resolves), but its values have no artifact or lift aspect yet: a module can't export a `Node` value, nor a
+  staged body capture one from an earlier stage. The structural record has both; the declared one would delegate
+  to it with its identity kept.
 - Strings are not in the matrix: a string const, a concatenation and an equality would be a case over the targets
   with a string type (js, dynamic, wat's text-wasm), a gap elsewhere; decide whether that belongs here.
