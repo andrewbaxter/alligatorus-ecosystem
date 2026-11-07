@@ -9,10 +9,10 @@ A rejected module stages its one check without reading its result: it must fail 
 rejected form may make it fail.
 
 A kit is a module with TARGET, RUN ("run" or "build": what makes the module run its checks), TYPES ({"int",
-"uint", "float"}: type names), BITS (integer type name: its width, None when unbounded), EXCLUSIVE (resources the
-tests hold alone), EXCLUSIONS and GAPS ({case id: reason}), CHECK_EXCLUSIONS ({(check name, assignment name):
-reason}: one check on one op assignment the target can't express by its nature, which the root then doesn't stage)
-and `program(e, matrix_file, decls, fns, stmts)`: the
+"uint", "float"}: type names), BITS (numeric type name: its width, an integer's None when unbounded), EXCLUSIVE
+(resources the tests hold alone), EXCLUSIONS and GAPS ({case id: reason}), CHECK_EXCLUSIONS ({(check name,
+assignment name): reason}: one check on one op assignment the target can't express by its nature, which the root
+then doesn't stage) and `program(e, matrix_file, decls, fns, stmts)`: the
 root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
 (the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
 declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.

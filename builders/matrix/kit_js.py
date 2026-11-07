@@ -14,7 +14,7 @@ TYPES = {
 }
 
 # A bigint has no bound.
-BITS = {"bigint": None}
+BITS = {"bigint": None, "number": 64}
 
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []

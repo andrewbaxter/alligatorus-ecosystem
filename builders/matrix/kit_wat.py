@@ -14,7 +14,7 @@ TYPES = {
     "float": ["f32", "f64"],
 }
 
-BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32, "u64": 64}
+BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32, "u64": 64, "f32": 32, "f64": 64}
 
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []

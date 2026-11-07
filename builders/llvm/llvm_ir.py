@@ -3,21 +3,22 @@
 Conversions: `as` only converts losslessly and never between pointer types or between pointers and integers; a
 pointer type casts from itself only. `i1` is the bool (what comparisons yield and `if` reads): it casts from itself
 and from a bool constant (`true as i1`) only, never from a number, and no integer type casts from it. The unsafe
-conversions are named constant functions taking `{value, to}`:
-`ptr_cast` (pointer to another pointer type, a retag; an in-memory global to a pointer type: its address),
-`fn_to_ptr` (a function reference under a pointer type),
+conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to another pointer type, a retag;
+an in-memory global to a pointer type: its address), `fn_to_ptr` (a function reference under a pointer type),
 `ptr_to_int` (`ptrtoint` to a 64-bit integer), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
-losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming
-one rule. A null of a given
-pointer type is `ref_fn({ref: "null", ty})`; a global's address is `ptr_cast({value: g, to: ptr(elem)})` in target
-code (its symbol is minted, so a reference is never spelled from the hint). Declarations (`extern_fn`, `func_fn`,
-`export_fn`, `ref_fn`, the module's `null` and `cstr`, the data factories' results) are host values: the lowering
-wrapper (`eval.lower_empty`) over the llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its
-name), an empty of that type once lowered into an llvm body. Internal symbols are minted per module from a hint;
-only externs and exported functions carry user names. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are
-identified by the instance, never by name: two libraries naming a dependency alike define two items. The module's
-SipHash key block is reached through `mod.siphash_key()`."""
+losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
+rule. Binary operators (not shifts) over two numeric types widen losslessly to the type holding the other
+(`target_mb.num_op`); signed with unsigned and an integer too wide for the float are errors; a number constant takes
+the other operand's type. A null of a given pointer type is `ref_fn({ref: "null", ty})`; a global's address is
+`ptr_cast({value: g, to: ptr(elem)})` in target code (its symbol is minted, so a reference is never spelled from the
+hint). Declarations (`extern_fn`, `func_fn`, `export_fn`, `ref_fn`, the module's `null` and `cstr`, the data
+factories' results) are host values: the lowering wrapper (`eval.lower_empty`) over the llvm type naming the symbol
+(`lt_global` with its `ref`, `lt_extern` with its name), an empty of that type once lowered into an llvm body.
+Internal symbols are minted per module from a hint; only externs and exported functions carry user names.
+Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by name: two
+libraries naming a dependency alike define two items. The module's SipHash key block is reached through
+`mod.siphash_key()`."""
 
 from collections import namedtuple
 
@@ -115,6 +116,7 @@ from ..target_mb import (
     no_cast_to,
     num,
     ok_cve,
+    num_op,
     op,
     op_id,
     op_iface,
@@ -148,6 +150,9 @@ from ..target_mb import (
     xx,
     xx_t,
 )
+
+# The aspects of the numeric types `num_op` widens across: integer, float, target type.
+NUM_IFACES = ("lint", "lfloat", "ltype")
 
 
 def _fn_def(e, out, name, arg_type, ret):
@@ -7321,42 +7326,74 @@ def module(e):
             e.p("max", in_(e, "max")),
         )
     )
-    op(e, x, "lt_int", "add", try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)))
-    op(e, x, "lt_int", "sub", try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)))
-    op(e, x, "lt_int", "mul", try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "add",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "sub",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "mul",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "lt_int",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "sdiv", "udiv"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "mod",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "srem", "urem"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "and",
+        NUM_IFACES,
         short_circuit_body(
             e, "and", try_er(e, binop_body(e, e.s("and"), _xmod(e)), cve_t(e))
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "or",
+        NUM_IFACES,
         short_circuit_body(
             e, "or", try_er(e, binop_body(e, e.s("or"), _xmod(e)), cve_t(e))
         ),
     )
-    op(e, x, "lt_int", "xor", try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)))
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "xor",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)),
+    )
     op(e, x, "lt_int", "shl", try_er(e, binop_body(e, e.s("shl"), _xmod(e)), cve_t(e)))
     op(
         e,
@@ -7372,40 +7409,58 @@ def module(e):
         "ushr",
         try_er(e, binop_body(e, e.s("lshr"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "lt_int", "eq", try_er(e, cmp_body(e, e.s("icmp eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "lt_int", "ne", try_er(e, cmp_body(e, e.s("icmp ne"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "eq",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("icmp eq"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "lt_int",
+        "ne",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("icmp ne"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "lt_int",
         "lt",
+        NUM_IFACES,
         try_er(
             e, cmp_body(e, _signed_op(e, "icmp slt", "icmp ult"), _xmod(e)), cve_t(e)
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "le",
+        NUM_IFACES,
         try_er(
             e, cmp_body(e, _signed_op(e, "icmp sle", "icmp ule"), _xmod(e)), cve_t(e)
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "gt",
+        NUM_IFACES,
         try_er(
             e, cmp_body(e, _signed_op(e, "icmp sgt", "icmp ugt"), _xmod(e)), cve_t(e)
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_int",
         "ge",
+        NUM_IFACES,
         try_er(
             e, cmp_body(e, _signed_op(e, "icmp sge", "icmp uge"), _xmod(e)), cve_t(e)
         ),
@@ -7672,81 +7727,92 @@ def module(e):
     x.append(
         e.impl_interface(e.v("lt_float"), t(e, "lfloat"), e.p("bits", in_(e, "bits")))
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "add",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("fadd"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "sub",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("fsub"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "mul",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("fmul"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("fdiv"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "mod",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("frem"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "eq",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp oeq"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "ne",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp une"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "lt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp olt"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "le",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp ole"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "gt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp ogt"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "lt_float",
         "ge",
+        NUM_IFACES,
         try_er(e, cmp_body(e, e.s("fcmp oge"), _xmod(e)), cve_t(e)),
     )
     x.append(

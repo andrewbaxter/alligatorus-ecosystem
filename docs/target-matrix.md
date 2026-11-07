@@ -40,6 +40,14 @@ Decided with the matrix; a target whose own form differs fails the cell until it
 - **Primitive consts**: `5 as T` for every numeric type, `true as B` for the bool type.
 - **Conversions**: `x.wrap(T)` (integer to integer), `x.to_float(T)` (integer or float to float), `x.trunc(T)`
   (float to integer). `as` converts only losslessly; implicit narrowing of a run-time value is rejected.
+- **Numeric operations** (binary, on run-time values, every target): an operation over two values of one type
+  has that type (`byte + byte` is a `byte`). A number constant takes the other operand's type (`x + 1` is `x`'s
+  type); a constant that doesn't fit it (`byte_x + 300`, `int_x + 1.5`) is a captured error; two constants fold.
+  Two run-time types widen losslessly to the one holding every value of the other: a narrower integer to a wider
+  one of the same signedness, `float` to `double`, an integer to a float holding it exactly (8 and 16 bits into
+  32-bit floats, up to 32 bits into 64-bit ones); the result has the wider type. Everything else is rejected:
+  signed with unsigned, an integer too wide for the float, a bool with a number. Comparisons take the same
+  operands (the result is a bool), bitwise operators integers only; a shift keeps its left operand's type.
 - **Structs**: a record literal cast to the struct type, `{x: 1 as t, y: 2 as t} as P`; fields read `p.x` and
   assigned `set p.x`.
 - **Unions**: tagged, with a constructor per variant: `U.num(7) as U.type`, `U.none(()) as U.type` for a variant
@@ -54,7 +62,9 @@ Decided with the matrix; a target whose own form differs fails the cell until it
 Types each check runs over: *numeric* (every int, uint and float type), *integer* (int and uint), *signed* (int and
 float), *int*, *uint*, *float*, *first* (the first int type, for checks about something other than the type),
 *bounded* (integer types of at most 32 bits, with `k` the first value outside the type's range: number literals are
-doubles, so a 64-bit range has no literal past it), pairs of types for conversions and mismatches, or *once*.
+doubles, so a 64-bit range has no literal past it), pairs of types for conversions, for widening (`s` into the `d`
+holding it) and for mismatches (neither holding the other: the first signed and unsigned types both ways round, and
+per float the first type of each integer category too wide for it), or *once*.
 
 | id | case | over |
 |---|---|---|
@@ -64,6 +74,7 @@ doubles, so a 64-bit range has no literal past it), pairs of types for conversio
 | N4 | `== != < <= > >=` (`<=`/`>=` on equal and unequal operands), negatives compared, a comparison as an `if` condition | numeric; signed |
 | N5 | `wrap`, `to_float`, `trunc` between every pair | pairs |
 | N6 | float fractions: `2.5` const, `1.5 + 1`, `5 / 2 = 2.5`, `2.5 < 3`, `2.5.trunc = 2` | float; pairs |
+| N7 | mixed types widen: `s + d` and `d - s` set into a `d` local, `s < d`; a constant takes the other operand's type: `x + 1`, `1 + x` set into `x`, `x < 3` | widening pairs; numeric |
 | I1 | `%` | integer |
 | I2 | `& \| ^`; `~` (`~6 = -7`) | integer; int |
 | I3 | `<< >>`; logical `>>` of a positive value | integer |
@@ -99,7 +110,7 @@ Negative (each rejected form must fail to build; the case's accepted forms must 
 | X1 | `1.5 as T` | `1 as T` | integer |
 | X2 | `-1 as T` | `1 as T` | uint |
 | X3 | `true as T`, `"1" as T`, `1 as B` | matching kinds | numeric; once |
-| X4 | `a + b`, `a == b`, `a < b` of two different types; a bool added to a number | same type | mismatched pairs; first |
+| X4 | `a + b`, `a == b`, `a < b` of two types neither holding the other; a bool added to a number; `x + 1.5` on an integer; `x + k` with `k` the first value outside `x`'s type | same type; `x + 1` | mismatched pairs; first; integer; bounded |
 | X5 | a bool argument where the parameter is numeric | numeric argument | first |
 | X6 | two arguments to a one-parameter function | one | first |
 | X7 | a function returning a bool where its type says numeric | numeric | first |
@@ -129,11 +140,12 @@ wrong reason. A comparison stands in for a bool value.
 
 ## Results
 
-2026-11-07, ecosystem branch `target-matrix` after `19949f5` (the fill-in streams merged, F5 dropped, the x14
-migration), compiler `c1c378c9` on branch `target-matrix` (x14: `as` converts a run-time number only without
-loss). ✓ passes; ✗ fails; for a negative case, "twin" is its accepted-forms module failing and "n/m accepted"
-counts rejected modules that built; gap and excl as listed by the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS;
-`tests/matrix/excluded`). Every gap test fails as designed (29 of them).
+2026-11-07, ecosystem branch `target-matrix` after `c64c861` with the numeric operation rule (N7, the reduced X4,
+wat/llvm widening through `target_mb.num_op`), compiler `625d4a4c` on branch `target-matrix` (numeric binary
+operations keep their type, widen losslessly, constants adopt). ✓ passes; ✗ fails; for a negative case, "twin" is
+its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by
+the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (29
+of them); every other test passes (574 tests, 29 failed).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -143,23 +155,24 @@ counts rejected modules that built; gap and excl as listed by the kit (its GAPS,
 | N4 comparisons | ✓ | ✓ | ✓ | ✓ | ✓ |
 | N5 conversions | ✓ | ✓ | ✓ | ✓ | ✓ |
 | N6 float fractions | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N7 mixed-type operations widen | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I1 remainder | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I2 bitwise | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I3 shifts | ✓ | ✓ | ✓ | ✓ | ✓ |
 | U1 unsigned values above the signed range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | B1 bool consts and equality | ✓ | ✓ | ✓ | ✓ | ✓ |
-| B2 and, or, not, short-circuit | ✗ | ✓ | ✓ | ✓ | ✓ |
-| B3 mutable locals | ✗ | ✓ | ✓ | ✓ | ✓ |
+| B2 and, or, not, short-circuit | ✓ | ✓ | ✓ | ✓ | ✓ |
+| B3 mutable locals | ✓ | ✓ | ✓ | ✓ | ✓ |
 | C1 if/else | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C2 loop left by a labeled return | ✗ | ✓ | ✓ | ✓ | ✓ |
-| C3 skipping an iteration | ✗ | ✓ | ✓ | ✓ | ✓ |
-| C4 nested loops, inner leaves outer | ✗ | ✓ | ✓ | ✓ | ✓ |
+| C2 loop left by a labeled return | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C3 skipping an iteration | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C4 nested loops, inner leaves outer | ✓ | ✓ | ✓ | ✓ | ✓ |
 | C5 labeled block left with a value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C6 early return from inside a loop | ✗ | ✓ | ✓ | ✓ | ✓ |
-| F1 functions of 0, 1 and 3 parameters, a bool parameter | ✗ | ✓ | ✓ | ✓ | ✓ |
+| C6 early return from inside a loop | ✓ | ✓ | ✓ | ✓ | ✓ |
+| F1 functions of 0, 1 and 3 parameters, a bool parameter | ✓ | ✓ | ✓ | ✓ | ✓ |
 | F2 a function with no return value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| F3 recursion | ✗ | ✓ | ✓ | ✓ | excl |
-| F4 mutual recursion | ✗ | ✓ | ✓ | ✓ | excl |
+| F3 recursion | ✓ | ✓ | ✓ | ✓ | excl |
+| F4 mutual recursion | ✓ | ✓ | ✓ | ✓ | excl |
 | D1 a struct: construct, read fields | ✓ | ✓ | ✓ | ✓ | gap |
 | D2 a nested struct | ✓ | ✓ | ✓ | ✓ | gap |
 | D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | gap |
@@ -169,13 +182,13 @@ counts rejected modules that built; gap and excl as listed by the kit (its GAPS,
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | gap | gap |
 | D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
 | D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
-| O1 an interface with two implementations, called through the interface | ✗ | gap | gap | gap | gap |
+| O1 an interface with two implementations, called through the interface | ✓ | gap | gap | gap | gap |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
-| X4 binary operator on mismatched types | ✗ 12/19 accepted | ✓ | ✓ | ✓ | ✓ |
-| X5 argument of the wrong type | ✗ twin | ✓ | ✓ | ✓ | ✓ |
-| X6 wrong argument count | ✗ twin | ✓ | ✓ | ✓ | ✓ |
+| X4 binary operator on mismatched types | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X5 argument of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X6 wrong argument count | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X7 return value of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | gap |
 | X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | gap |
@@ -187,27 +200,25 @@ counts rejected modules that built; gap and excl as listed by the kit (its GAPS,
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 34/49, wat 46/49, llvm 46/49, js 41/49, glsl 34/47
+pass/fail(+gaps): dynamic 48/50, wat 47/50, llvm 47/50, js 42/50, glsl 35/48
 
-Remaining failures, all on dynamic, all waiting on a decision (below):
-
-- X4 (12 of 19 rejected modules build): a mixed-type binary operation promotes (`byte + short`, `float + double`,
-  `byte < float`) instead of being rejected.
-- B2, B3, C2, C3, C4, C6, F1, F3, F4, O1, and the accepted-forms twins of X5 and X6: each fails on its first
-  `byte` check since x14 (`as` and every implicit conversion of a run-time number are lossless only). Dynamic
-  arithmetic promotes like Java: `byte + byte` is an `int`, so `x = x + (1 as byte)` assigns an `int` to a `byte`
-  local, which is now a narrowing and rejected. They pass again once same-type arithmetic keeps its type (it was
-  implemented with the strict rules and reverted with X4).
-
-X14 now passes on dynamic. Its ecosystem migration: runtime narrowing sites became `wrap`/`trunc`/`to_float`
-(`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`, `json-dynamic`, `spa-pod`, the
-wat/llvm/js/glsl integer-literal checks and const index reads, `const_int`), number literals in host integer
-arithmetic became typed `int` constants (`eco_mb.incr`, the glsl flow walker, wat/llvm/wasi counters and byte
-widths, json.atz's arithmetic as `ops.int` constants), and signed `str_utf8`/file bytes reach `list(ubyte)` users
-through `target_mb.ubytes` (each byte wrapped).
+X14 passes on dynamic since `c1c378c9`. Its ecosystem migration: runtime narrowing sites became
+`wrap`/`trunc`/`to_float` (`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`,
+`json-dynamic`, `spa-pod`, the wat/llvm/js/glsl integer-literal checks and const index reads, `const_int`), number
+literals in host integer arithmetic became typed `int` constants (`eco_mb.incr`, the glsl flow walker, wat/llvm/wasi
+counters and byte widths, json.atz's arithmetic as `ops.int` constants), and signed `str_utf8`/file bytes reach
+`list(ubyte)` users through `target_mb.ubytes` (each byte wrapped). The numeric operation rule (Standard forms)
+needed no further ecosystem migration: every non-matrix test passes with it.
 
 What the fill-in changed (2026-11-07):
 
+- numeric operations (the rule in Standard forms): dynamic (compiler `Numerics.binary`) keeps same-type results
+  (`byte + byte` is a `byte`, narrowed back from the int register; negate and bit-not keep the type too), adopts a
+  constant into the other operand's type for every operator, widens mixed run-time types losslessly and rejects
+  the rest; wat and llvm widen through `target_mb.num_op` (the narrower operand's operator hands the operation to
+  the wider type's); js and glsl have no pair that widens (a bigint has no bound, a 32-bit int doesn't fit a
+  32-bit float) and already rejected every mix. This closed B2, B3, C2, C3, C4, C6, F1, F3, F4, O1 and the X5/X6
+  twins on dynamic (they failed on `x = x + (1 as byte)` assigning an `int`), and X4 everywhere.
 - dynamic (compiler): bool `!=`, `and`, `or` (short-circuit, the right operand evaluated in a forked scope);
   `wrap`/`to_float`/`trunc` on every numeric type (float to `uint`/`ulong` truncation fixed on the way); a run-time
   `if` condition must convert to bool; a field read on a non-type object constant is a captured error (was a
@@ -251,14 +262,6 @@ Every block check (`yield` is a labeled return out of the check's block) depends
 
 ## Open (2026-11-07)
 
-- Strict dynamic numerics, the rest (X4, and the cells x14 broke above): whether a mixed-type binary operation is
-  rejected, and whether same-type arithmetic keeps its type (`byte + byte` is `byte`, not `int`). Constants today:
-  every number literal is a double constant (`TypeDoubleConst`), and `Numerics.binary` adopts a constant into the
-  other operand's kind only for `and`/`or`/`xor` and shift amounts, so `dyn_int + 1` is a run-time `double`; set
-  back into an `int` it is a narrowing, rejected since x14 (the ecosystem writes `1 as int` there). Literals
-  adopting the other operand's type would make that the default.
-- Native int widening: `i8` to `i16` (and the other lossless int widenings) is still implicit on wat and llvm; the
-  matrix doesn't test it either way.
 - llvm: passing an `llvm.struct` (the memory/initializer struct) to a function raises `ClassCastException`
   (`Opt$None` to `Opt$Some`) in the compiler instead of an error.
 - Strings are not in the matrix: a string const, a concatenation and an equality would be a case over the targets

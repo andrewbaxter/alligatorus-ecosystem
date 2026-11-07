@@ -34,7 +34,8 @@ BOUNDED = "bounded"  # every integer type of at most 32 bits, with `k` the first
 PAIRS_WRAP = "pairs_wrap"  # distinct integer types
 PAIRS_TO_FLOAT = "pairs_to_float"  # integer or float to a distinct float
 PAIRS_TRUNC = "pairs_trunc"  # float to integer
-PAIRS_MISMATCH = "pairs_mismatch"  # across categories, and two widths within each
+PAIRS_WIDEN = "pairs_widen"  # a type to one holding every value of it: an operation over the two widens
+PAIRS_MISMATCH = "pairs_mismatch"  # neither holds the other: signed with unsigned, an integer too wide for a float
 PAIRS_NARROW_INT = "pairs_narrow_int"  # an integer type to the next narrower one of its category
 PAIRS_NARROW_FLOAT = "pairs_narrow_float"  # a float to the next narrower one
 ONCE = "once"
@@ -134,6 +135,18 @@ CASES = [
             expr("n6_div", FLOAT),
             expr("n6_lt", FLOAT),
             expr("n6_trunc", PAIRS_TRUNC, ["s", "d"]),
+        ],
+    ),
+    Case(
+        "n7",
+        "mixed-type operations widen",
+        [
+            block("n7_add", PAIRS_WIDEN, ["s", "d"]),
+            block("n7_sub", PAIRS_WIDEN, ["s", "d"]),
+            expr("n7_lt", PAIRS_WIDEN, ["s", "d"]),
+            block("n7_const", NUMERIC, ["t"]),
+            block("n7_const_left", NUMERIC, ["t"]),
+            block("n7_const_lt", NUMERIC, ["t"]),
         ],
     ),
     Case("i1", "remainder", [expr("i1_mod", INTEGER)]),
@@ -275,6 +288,8 @@ CASES = [
             expr("x4_eq", PAIRS_MISMATCH, ["s", "d"], bad=True),
             expr("x4_lt", PAIRS_MISMATCH, ["s", "d"], bad=True),
             expr("x4_bool", FIRST, ["t"], bad=True),
+            expr("x4_frac", INTEGER, bad=True),
+            expr("x4_range", BOUNDED, ["t", "k"], bad=True),
         ],
         negative=True,
     ),
@@ -350,7 +365,7 @@ def checks():
 
 def assignments(kit, over):
     """The op assignments, lists of (op, type name or, for `k`, number), a check runs with on `kit` (its TYPES, and
-    BITS: the width of each integer type, None when unbounded)."""
+    BITS: the width of each numeric type, an integer's None when unbounded)."""
     types = kit.TYPES
     ints = types["int"] + types["uint"]
     floats = types["float"]
@@ -383,11 +398,20 @@ def assignments(kit, over):
         return [[("s", s), ("d", d)] for s in ints + floats for d in floats if s != d]
     if over == PAIRS_TRUNC:
         return [[("s", s), ("d", d)] for s in floats for d in ints]
+    if over == PAIRS_WIDEN:
+        return [[("s", s), ("d", d)] for s in ints + floats for d in ints + floats if s != d and _holds(kit, d, s)]
     if over == PAIRS_MISMATCH:
-        firsts = [types[c][0] for c in ["int", "uint", "float"] if types[c]]
-        across = [(a, b) for i, a in enumerate(firsts) for b in firsts[i + 1 :]]
-        within = [(types[c][0], types[c][1]) for c in ["int", "uint", "float"] if len(types[c]) > 1]
-        return [[("s", s), ("d", d)] for s, d in across + within]
+        # Signed with unsigned (also the unsigned one narrower, which an assignment would widen), and per float the
+        # first type of each integer category too wide for it.
+        sign_pairs = [(types["int"][:1], types["uint"][:1]), (types["uint"][:1], types["int"][1:2])]
+        signs = [(a[0], b[0]) for a, b in sign_pairs if a and b]
+        lossy = [
+            (next(n for n in types[c] if not _holds(kit, d, n)), d)
+            for d in floats
+            for c in ["int", "uint"]
+            if any(not _holds(kit, d, n) for n in types[c])
+        ]
+        return [[("s", s), ("d", d)] for s, d in signs + lossy]
     if over == PAIRS_NARROW_INT:
         return [[("s", ns[i + 1]), ("d", ns[i])] for ns in [types["int"], types["uint"]] for i in range(len(ns) - 1)]
     if over == PAIRS_NARROW_FLOAT:
@@ -395,6 +419,19 @@ def assignments(kit, over):
     if over == ONCE:
         return [[]]
     raise AssertionError(over)
+
+
+def _holds(kit, d, s):
+    """Whether the type `d` holds every value of the type `s` (an operation over the two widens to `d`): integers
+    of one category, `s` no wider; floats, `s` no wider; an integer into a float of at least twice its width (its
+    mantissa holds it: 16 bits into 32, 32 into 64)."""
+    types = kit.TYPES
+    floats = types["float"]
+    sb, db = kit.BITS[s], kit.BITS[d]
+    if d in floats:
+        return sb <= db if s in floats else sb is not None and 2 * sb <= db
+    same = any(s in types[c] and d in types[c] for c in ["int", "uint"])
+    return same and sb is not None and db is not None and sb <= db
 
 
 def assignment_name(assignment):

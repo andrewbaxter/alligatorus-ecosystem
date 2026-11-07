@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-wat-x4-lt-u32-f32.atz",
+  "mode": "build_fail"
+}

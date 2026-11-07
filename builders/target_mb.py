@@ -1700,6 +1700,139 @@ def op(e, x, obj, op_, body_expr):
     )
 
 
+def num_op(e, x, obj, op_, ifaces, body_expr):
+    """`op` for a binary operator (not a shift) of a register target's numeric type, `ifaces` its (integer, float,
+    target type) aspect names. With a constant or an operand of the same type the operation is `body_expr`. Over
+    an operand of another numeric type (the target's own integer or float type, not the 1-bit bool, not a wrapper
+    reading as one) it widens losslessly: two integers of the same signedness to the wider one, two floats to the
+    wider one, an integer to a float holding every value of it (its width at most half the float's); the operator
+    of the wider type then runs it. Signed with unsigned, and a pair neither side of which holds the other, is a
+    captured error."""
+    int_i, float_i, type_i = ifaces
+    o = e.v("__o")
+
+    def bits(t_, iface):
+        return acc(e, xx(e), t_, iface, "bits")
+
+    def numeric(t_):
+        return and_b(
+            e,
+            or_b(
+                e,
+                and_b(
+                    e,
+                    has(e, xx(e), t_, int_i),
+                    e.not_(e.eq(bits(t_, int_i), num(e, 1))),
+                ),
+                has(e, xx(e), t_, float_i),
+            ),
+            is_equal(e, xx(e), t_, acc(e, xx(e), t_, type_i, "ssa")),
+        )
+
+    def holds(t_, o_):
+        return e.if_else(
+            has(e, xx(e), t_, int_i),
+            and_b(
+                e,
+                has(e, xx(e), o_, int_i),
+                e.mb.operator_le(bits(o_, int_i), bits(t_, int_i)),
+            ),
+            e.if_else(
+                has(e, xx(e), o_, float_i),
+                e.mb.operator_le(bits(o_, float_i), bits(t_, float_i)),
+                e.mb.operator_le(
+                    e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)
+                ),
+            ),
+        )
+
+    def fail(msg):
+        return ret_m(
+            e,
+            err_cve(
+                e,
+                loc(e),
+                e.cat(
+                    e.s(op_ + ": "),
+                    ty_desc(e, outer(e)),
+                    e.s(" and "),
+                    ty_desc(e, o),
+                    e.s(msg),
+                ),
+            ),
+        )
+
+    stmts = [
+        e.let("__bt", cve_type(e, a(e, "base"))),
+        e.let(
+            "__o",
+            e.if_else(
+                is_equal(e, xx(e), outer(e), e.v("__bt")),
+                cve_type(e, a(e, "reference")),
+                e.v("__bt"),
+            ),
+        ),
+        e.if_only(
+            and_b(
+                e,
+                numeric(outer(e)),
+                and_b(e, numeric(o), e.not_(is_equal(e, xx(e), outer(e), o))),
+            ),
+            e.seq(
+                e.if_only(
+                    and_b(
+                        e,
+                        has(e, xx(e), outer(e), int_i),
+                        and_b(
+                            e,
+                            has(e, xx(e), o, int_i),
+                            e.not_(
+                                e.eq(
+                                    acc(e, xx(e), outer(e), int_i, "signed"),
+                                    acc(e, xx(e), o, int_i, "signed"),
+                                )
+                            ),
+                        ),
+                    ),
+                    fail(" mix signed and unsigned; convert one with wrap"),
+                ),
+                e.if_only(
+                    e.not_(holds(outer(e), o)),
+                    e.seq(
+                        e.if_only(
+                            e.not_(holds(o, outer(e))),
+                            fail(
+                                " have no lossless common type; convert one with wrap, to_float or trunc"
+                            ),
+                        ),
+                        e.if_only(
+                            e.not_(has_b(e, xx(e), o, op_iface(e, op_))),
+                            fail(": no " + op_ + " on the wider type"),
+                        ),
+                        ret_m(
+                            e,
+                            bim(
+                                e,
+                                op_iface(e, op_),
+                                op_,
+                                lookup_v(e, xx(e), o, op_iface(e, op_)),
+                                e.rec(
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("base", a(e, "base")),
+                                    e.p("reference", a(e, "reference")),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        ret_m(e, body_expr),
+    ]
+    x.append(e.impl_interface(e.v(obj), op_iface(e, op_), p(op_, body(e, *stmts))))
+
+
 def marker_type(e, x, obj, desc, marker, dispatch):
     self_type(
         e,

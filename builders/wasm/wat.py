@@ -1,10 +1,12 @@
 """wat-2.0.atz: WebAssembly text target.
 
 Conversions: `as` only converts losslessly and never between pointer types or between pointers and integers; a
-pointer type casts from itself and from constant literals. `i1` is the bool (what comparisons yield and `if`
-reads): it casts from itself and from a bool constant (`true as i1`) only, never from a number, and no integer type
-casts from it. The unsafe conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to
-another pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr` (i32 to a pointer type). Internal symbols are
+pointer type casts from itself and from constant literals. `i1` is the bool (what comparisons yield and `if` reads):
+it casts from itself and from a bool constant (`true as i1`) only, never from a number, and no integer type casts
+from it. The unsafe conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to another
+pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr` (i32 to a pointer type). Binary operators (not shifts)
+over two numeric types widen losslessly to the type holding the other (`target_mb.num_op`); signed with unsigned and
+an integer too wide for the float are errors; a number constant takes the other operand's type. Internal symbols are
 minted per module from a hint; only exports and imports carry user names. Dependencies (`func_dep`, `alloc_dep`,
 `data_dep`, `cstr_dep`) are identified by the instance, never by name: two apps or libraries naming a dependency
 alike define two items. The module's SipHash key block is reached through `mod.siphash_key()`.
@@ -102,6 +104,7 @@ from ..target_mb import (
     no_cast_to,
     num,
     ok_cve,
+    num_op,
     op,
     op_id,
     op_iface,
@@ -134,6 +137,9 @@ from ..target_mb import (
     xx,
     xx_t,
 )
+
+# The aspects of the numeric types `num_op` widens across: integer, float, target type.
+NUM_IFACES = ("wint", "wfloat", "wtype")
 
 TARGET = "wasm"
 # The shadow stack: the region of linear memory holding every function's frame (its bound composites, each a struct
@@ -9252,42 +9258,74 @@ def module(e):
             e.p("max", in_(e, "max")),
         )
     )
-    op(e, x, "wt_int", "add", try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "sub", try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "mul", try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "add",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "sub",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "mul",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "wt_int",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "div_s", "div_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "mod",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "rem_s", "rem_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "and",
+        NUM_IFACES,
         short_circuit_body(
             e, "and", try_er(e, binop_body(e, e.s("and"), _xmod(e)), cve_t(e))
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "or",
+        NUM_IFACES,
         short_circuit_body(
             e, "or", try_er(e, binop_body(e, e.s("or"), _xmod(e)), cve_t(e))
         ),
     )
-    op(e, x, "wt_int", "xor", try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)))
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "xor",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)),
+    )
     op(e, x, "wt_int", "shl", try_er(e, binop_body(e, e.s("shl"), _xmod(e)), cve_t(e)))
     op(
         e,
@@ -9303,34 +9341,52 @@ def module(e):
         "ushr",
         try_er(e, binop_body(e, e.s("shr_u"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "wt_int", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "eq",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "ne",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "wt_int",
         "lt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "lt_s", "lt_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "le",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "le_s", "le_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "gt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "gt_s", "gt_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "ge",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "ge_s", "ge_u"), _xmod(e)), cve_t(e)),
     )
     x.append(
@@ -9618,40 +9674,86 @@ def module(e):
     x.append(
         e.impl_interface(e.v("wt_float"), t(e, "wfloat"), e.p("bits", in_(e, "bits")))
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "add",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "sub",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "mul",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("div"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "wt_float", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "lt", try_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "le", try_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "gt", try_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "ge", try_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)))
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "eq",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "ne",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "lt",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "le",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "gt",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "ge",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)),
+    )
     x.append(
         e.impl_interface(
             e.v("wt_float"),
