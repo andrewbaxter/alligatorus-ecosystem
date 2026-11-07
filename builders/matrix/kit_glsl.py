@@ -1,8 +1,8 @@
 """The matrix kit of the glsl target: a case's checks run in a fragment shader's `main`, drawn on one pixel by a
 node app (webgl_runner.js) in headless chromium's WebGL2. The pixel starts green; a failed check makes it red with
 the check's index (1-based, in the order roots.py stages them) and returns, and the app exits with that index (0
-when green). glsl has no structs, unions, options or interfaces the kit can declare (gaps), and GLSL ES forbids
-recursion (exclusions)."""
+when green). A struct is a `glsl.struct` (declared in the shader on first use); GLSL ES has no unions, options,
+interfaces, function values or recursion, so the cases needing them are exclusions."""
 
 import pathlib
 
@@ -21,31 +21,24 @@ BITS = {"int": 32, "uint": 32, "float": 32}
 # The app spawns chromium, which the tests share one at a time.
 EXCLUSIVE = ["chromium"]
 
+_NO_UNION = "GLSL has no tagged unions"
+_NO_RECURSIVE = "GLSL has no recursive data types: no heap, no recursion"
+
 EXCLUSIONS = {
     "f3": "GLSL ES forbids recursion",
     "f4": "GLSL ES forbids recursion",
+    "d6": _NO_UNION,
+    "d7": "GLSL has no option type",
+    "d8": _NO_RECURSIVE,
+    "d9": _NO_RECURSIVE,
+    "o1": "GLSL has no interfaces or function values",
+    "x10": _NO_UNION,
+    "x11": _NO_UNION,
 }
 
 CHECK_EXCLUSIONS = {}
 
-_NO_STRUCT = "the glsl target has no user struct types"
-_NO_UNION = "the glsl target has no unions"
-
-GAPS = {
-    "d8": "the glsl target has no user struct types",
-    "d9": "the glsl target has no user struct types",
-    "d1": _NO_STRUCT,
-    "d2": _NO_STRUCT,
-    "d3": _NO_STRUCT,
-    "d4": _NO_STRUCT,
-    "d6": _NO_UNION,
-    "d7": "the glsl target has no option type",
-    "o1": "the glsl target has no interfaces",
-    "x8": _NO_STRUCT,
-    "x9": _NO_STRUCT,
-    "x10": _NO_UNION,
-    "x11": _NO_UNION,
-}
+GAPS = {}
 
 # The label of the shader's `main` body, which a failed check leaves.
 MAIN = "shader"
@@ -76,6 +69,12 @@ class Body:
     def fn(self, key):
         return self._lo("fn_" + key)
 
+    def decl(self, key):
+        return self._lo("decl_" + key)
+
+    def decl_type(self, key):
+        return self._lo("decl_t_" + key)
+
     def param(self, name):
         return self.e.v(name)
 
@@ -99,9 +98,11 @@ class SetupBody:
     def bool_t(self):
         return self.e.v("t_bool")
 
+    def decl_type(self, key):
+        return self.e.v("decl_t_" + key)
+
 
 def program(e, matrix_file, decls, fns, stmts):
-    assert not decls, "the glsl kit declares no types"
     setup = [
         e.let("glsl", e.import_local("glsl", "glsl-es-3.00.atz")),
         e.let("fs", e.call(e.fld(e.v("glsl"), "new"), e.tup())),
@@ -115,11 +116,24 @@ def program(e, matrix_file, decls, fns, stmts):
         )
 
     sb = SetupBody(e)
+    # A struct is a glsl struct type (a record literal converts to it); its op value is the type. The declarations
+    # are in definition order, so a nested struct's fields name the ones made before it.
+    for decl in decls:
+        assert decl.kind == "struct", decl.kind
+        fields = e.rec(*[e.p(name, ty(sb)) for name, ty in decl.members])
+        setup.append(
+            e.let(
+                "decl_t_" + decl.key,
+                e.call(e.fld(e.v("glsl"), "struct"), e.rec(e.p("name", e.s(decl.key)), e.p("fields", fields))),
+            )
+        )
+        setup.append(e.let("decl_" + decl.key, e.v("decl_t_" + decl.key)))
     setup.append(e.let("main_t", fn_t([], e.v("t_void"))))
     for fn in fns:
         ret = e.v("t_void") if fn.ret is None else fn.ret(sb)
         setup.append(e.let("fn_t_" + fn.key, fn_t([ty(sb) for _, ty in fn.params], ret)))
     exported = ["fs", "main_t"] + ["t_" + p_ for p_ in _PRIMS] + ["fn_t_" + fn.key for fn in fns]
+    exported += [n for decl in decls for n in ["decl_" + decl.key, "decl_t_" + decl.key]]
     setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
     top = [

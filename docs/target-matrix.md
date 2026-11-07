@@ -152,10 +152,11 @@ wrong reason. A comparison stands in for a bool value.
 wat/llvm widening through `target_mb.num_op`), compiler `625d4a4c` on branch `target-matrix` (numeric binary
 operations keep their type, widen losslessly, constants adopt), then the js data cases (D5, D6, D7, O1, X10,
 X11), then O1 on wat and llvm (`iface-tagged`), then the recursive types (D8, D9: compiler `cde7500a`, declared
-records on dynamic; js; excluded on wat and llvm). ✓ passes; ✗ fails; for a negative case, "twin" is
+records on dynamic; js; excluded on wat and llvm), then glsl structs (D1 to D4, X8, X9) and the remaining glsl gaps
+made exclusions. ✓ passes; ✗ fails; for a negative case, "twin" is
 its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by
-the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (13
-of them); every other test passes (572 tests, 13 failed).
+the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). There are no gaps left; every test
+passes (569 tests, 0 failed).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -183,16 +184,16 @@ of them); every other test passes (572 tests, 13 failed).
 | F2 a function with no return value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | F3 recursion | ✓ | ✓ | ✓ | ✓ | excl |
 | F4 mutual recursion | ✓ | ✓ | ✓ | ✓ | excl |
-| D1 a struct: construct, read fields | ✓ | ✓ | ✓ | ✓ | gap |
-| D2 a nested struct | ✓ | ✓ | ✓ | ✓ | gap |
-| D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | gap |
-| D4 a struct field assigned | ✓ | ✓ | ✓ | ✓ | gap |
+| D1 a struct: construct, read fields | ✓ | ✓ | ✓ | ✓ | ✓ |
+| D2 a nested struct | ✓ | ✓ | ✓ | ✓ | ✓ |
+| D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | ✓ |
+| D4 a struct field assigned | ✓ | ✓ | ✓ | ✓ | ✓ |
 | D5 a tuple: construct, read components | ✓ | ✓ | ✓ | ✓ | ✓ |
-| D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | ✓ | gap |
-| D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | gap |
-| D8 a self-referential type: a list of three nodes, summed by walking it | ✓ | excl | excl | ✓ | gap |
-| D9 mutually recursive types, walked across | ✓ | excl | excl | ✓ | gap |
-| O1 an interface with two implementations, called through the interface | ✓ | ✓ | ✓ | ✓ | gap |
+| D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | ✓ | excl |
+| D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | excl |
+| D8 a self-referential type: a list of three nodes, summed by walking it | ✓ | excl | excl | ✓ | excl |
+| D9 mutually recursive types, walked across | ✓ | excl | excl | ✓ | excl |
+| O1 an interface with two implementations, called through the interface | ✓ | ✓ | ✓ | ✓ | excl |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -200,17 +201,17 @@ of them); every other test passes (572 tests, 13 failed).
 | X5 argument of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X6 wrong argument count | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X7 return value of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
-| X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | gap |
-| X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | gap |
-| X10 constructing an unknown union variant | ✓ | ✓ | ✓ | ✓ | gap |
-| X11 non-exhaustive match | ✓ | ✓ | ✓ | ✓ | gap |
+| X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X10 constructing an unknown union variant | ✓ | ✓ | ✓ | ✓ | excl |
+| X11 non-exhaustive match | ✓ | ✓ | ✓ | ✓ | excl |
 | X12 non-bool if condition | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X13 valued if without else | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X14 implicit narrowing of a run-time value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 50/50, wat 48/48, llvm 48/48, js 50/50, glsl 35/48
+pass/fail(+gaps): dynamic 50/50, wat 48/48, llvm 48/48, js 50/50, glsl 41/41
 
 X14 passes on dynamic since `c1c378c9`. Its ecosystem migration: runtime narrowing sites became
 `wrap`/`trunc`/`to_float` (`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`,
@@ -279,7 +280,18 @@ What the fill-in changed (2026-11-07):
   directly, else the block outlined into a synthetic function with `in`/`inout` parameters; the two-label path
   exists but no case exercises it); `return` goes through the exit path and is cast to the return type (rejects
   X7); `ushr` as `int(uint(a) >> b)`; int/uint constants range-checked; `main`'s body is labeled so a failed check
-  leaves the shader.
+  leaves the shader. Then structs (2026-11-07, closing D1 to D4, X8, X9): `glsl.struct{name, fields}` is a nominal
+  struct type (its identity minted at the declaration, its fields in the order given); a module declares it on
+  first use, `struct <name> { .. };` at the top of the shader under a name minted from the hint, its field types
+  first (so a nested struct's declaration precedes it): every type's spelling now goes through the module
+  (`gmod.ir`). A record with exactly its fields converts to it, each field converted to its type, as the
+  constructor call `S(a, b)` (a missing or unknown field doesn't convert, a wrongly typed one is the field's
+  conversion error); `s.f` reads a field as a place (`set s.f` assigns `t.f = v;`, writing `t`), an unknown field
+  is a captured error; a struct value binds, passes and returns by value like a scalar, so the outlined blocks of
+  the labeled-exit lowering take struct locals as `in`/`inout` parameters unchanged. The kit makes every struct a
+  `glsl.struct`. The remaining glsl gaps became exclusions (the target implements its base functionality): D6,
+  X10, X11 (GLSL has no tagged unions), D7 (no option type), O1 (no interfaces or function values), D8, D9 (no
+  recursive data types: no heap, no recursion).
 
 ## Adding a target
 

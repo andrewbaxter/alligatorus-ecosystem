@@ -3,7 +3,8 @@
 Casts between scalar kinds are strict: `as` converts constants (and bound values to their base type) only. Lossy
 conversions are methods on scalar values: `wrap(T)` between `int` and `uint`, `trunc(T)` from `float` to an integer
 kind, `to_float(float)` from an integer kind. Vectors and matrices construct from components of their own kind (or
-constants) only.
+constants) only. `struct{name, fields}` is a user struct type, declared in the shader by the module that first
+spells it (`gmod.ir`); a record with exactly its fields converts to it.
 """
 
 from .. import target_mb as tm
@@ -283,8 +284,9 @@ def _is_glsl(e, xx_, cv):
     return hf_rec(e, "h_is_glsl", e.p("xx", xx_), e.p("cv", cv))
 
 
-def _ir_of(e, xx_, ty_):
-    return hf_rec(e, "h_ir", e.p("xx", xx_), e.p("ty", ty_))
+def _ir_of(e, mod, ty_):
+    """The glsl spelling of the type `ty_` in the module `mod` (gmod.ir: a struct is declared on first use)."""
+    return e.call_m(mod, "ir", ty_)
 
 
 def _desc_of(e, xx_, ty_):
@@ -760,7 +762,7 @@ def _def_arith(e, x):
                     e.p(
                         "expr",
                         e.cat(
-                            _ir_of(e, xx(e), a(e, "ty")),
+                            _ir_of(e, e.v("mod"), a(e, "ty")),
                             e.s("("),
                             e.join(e.v("exprs"), ", "),
                             e.s(")"),
@@ -787,7 +789,12 @@ def _bind_impl(e, x, obj):
         _code_of,
         lambda v: reinterpret(e, cve_value(e, v), "gval"),
         lambda br_t: _fresh(e, _xmod(e, br_t)),
-        lambda r, v, vo: decl_inst(e, _ir_of(e, xx(e), outer(e)), r, _gv_expr(e, v)),
+        lambda r, v, vo: decl_inst(
+            e,
+            _ir_of(e, _xmod(e, e.mb.types_bind_result()), outer(e)),
+            r,
+            _gv_expr(e, v),
+        ),
         lambda r: mk(e, "gbinding", e.p("ty", outer(e)), e.p("name", r)),
     )
 
@@ -989,7 +996,7 @@ def _conv_methods(e, x):
                                     e.p(
                                         "expr",
                                         e.cat(
-                                            _ir_of(e, xx(e), to),
+                                            _ir_of(e, _xmod(e), to),
                                             e.s("("),
                                             _gv_expr(e, e.v("v")),
                                             e.s(")"),
@@ -1719,6 +1726,225 @@ def _def_types(e, x):
     x.append(e.impl_interface(e.v("gt_sampler"), t(e, "gsampler")))
 
 
+def _struct_member(e, key, bind):
+    """Statements binding `bind` (a list of zero or one types) to the type of the struct's field `key`."""
+    return [
+        e.let(bind, e.list_new(ty(e))),
+        tm.zip_lists(
+            e,
+            in_(e, "keys"),
+            in_(e, "elems"),
+            "sk0",
+            "st0",
+            ty(e),
+            e.if_only(e.eq(e.v("sk0"), key), push(e, e.v(bind), e.v("st0"))),
+        ),
+    ]
+
+
+def _def_struct(e, x):
+    """`struct{name, fields}`: a user struct type, nominal (its identity minted at the declaration), its fields
+    in the order given. Its module declares it on first use (gmod.ir). A record with exactly its fields converts to
+    it, each field converted to its type, as the constructor call `S(a, b)`; `s.f` reads a field (a place, so `set`
+    assigns it); a struct value is bound, assigned, passed and returned like a scalar.
+    """
+    ids = [
+        lv(e, "gtype_id"),
+        lv(e, "gstruct_id"),
+        asp_id(e, "bind"),
+        asp_id(e, "set"),
+        asp_id(e, "field"),
+    ]
+    self_type(
+        e,
+        x,
+        "gt_struct",
+        in_(e, "name"),
+        e.aspect_dispatch(*ids),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, dtrue(e))),
+            e.let("rk", lookup(e, xx(e), src_type(e), asp_iface(e, "record"))),
+            e.if_only(e.not_(e.fld(e.v("rk"), "is_some")), ret_m(e, dfalse(e))),
+            count_let(e, "rn"),
+            e.foreach(
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
+                "en",
+                e.seq(
+                    e.incr(e.fld(e.v("rn"), "v")),
+                    *_struct_member(e, tm.key_str(e, e.fld(e.v("en"), "key")), "ft"),
+                    count_let(e, "fc"),
+                    count_loop(e, "fc", e.v("ft")),
+                    e.if_only(
+                        e.eq(e.fld(e.v("fc"), "v"), num(e, 0)), ret_m(e, dfalse(e))
+                    ),
+                ),
+            ),
+            count_let(e, "kn"),
+            count_loop(e, "kn", in_(e, "keys")),
+            e.ret(e.eq(e.fld(e.v("rn"), "v"), e.fld(e.v("kn"), "v"))),
+        ),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let("mod", _xmod(e)),
+            e.let(
+                "rf",
+                tm.composite_parts(e, a(e, "cv"), "record"),
+            ),
+            e.let("out", insts_new(e)),
+            _append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
+            e.let("exprs", e.list_new(str_(e))),
+            tm.zip_lists(
+                e,
+                in_(e, "keys"),
+                in_(e, "elems"),
+                "fk",
+                "fty",
+                ty(e),
+                e.let(
+                    "fv",
+                    _operand_m(
+                        e,
+                        e.v("fty"),
+                        unwrap_cve_m(e, e.call_m(e.v("rf"), "get", e.v("fk"))),
+                    ),
+                ),
+                _append_code(e, e.v("out"), cve_code(e, e.v("fv"))),
+                push(e, e.v("exprs"), _gv_expr(e, e.v("fv"))),
+            ),
+            e.ret(
+                ok_cve(
+                    e,
+                    hf_rec(
+                        e,
+                        "h_stmt",
+                        e.p("mod", e.v("mod")),
+                        e.p("out", e.v("out")),
+                        e.p("ty", outer(e)),
+                        e.p(
+                            "expr",
+                            e.cat(
+                                _ir_of(e, e.v("mod"), outer(e)),
+                                e.s("("),
+                                e.join(e.v("exprs"), ", "),
+                                e.s(")"),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        ),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "gstruct"),
+                    e.eq(acc(e, xx(e), a(e, "other"), "gstruct", "id"), in_(e, "id")),
+                )
+            ),
+        ),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            t(e, "gtype"),
+            e.p(
+                "ir",
+                e.mb.panic(e.s("glsl: a struct is spelled by its module (gmod.ir)")),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            t(e, "gstruct"),
+            e.p("id", in_(e, "id")),
+            e.p("name", in_(e, "name")),
+            e.p("keys", in_(e, "keys")),
+            e.p("elems", in_(e, "elems")),
+        )
+    )
+    _bind_impl(e, x, "gt_struct")
+    _set_impl(e, x, "gt_struct")
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            asp_iface(e, "field"),
+            e.p(
+                "field",
+                body(
+                    e,
+                    e.let("s", _operand_m(e, outer(e), a(e, "value"))),
+                    e.if_only(
+                        e.not_(
+                            has_b(
+                                e,
+                                xx(e),
+                                cve_type(e, a(e, "key")),
+                                e.mb.eval_aspect_string_const(),
+                            )
+                        ),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "glsl: a struct field name is a constant string",
+                            ),
+                        ),
+                    ),
+                    e.let("key", _const_str(e, a(e, "key"))),
+                    *_struct_member(e, e.v("key"), "ft"),
+                    e.foreach(
+                        e.v("ft"),
+                        "t0",
+                        ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    cve_code(e, e.v("s")),
+                                    _gval_new(
+                                        e,
+                                        e.v("t0"),
+                                        e.cat(
+                                            _gv_expr(e, e.v("s")), e.s("."), e.v("key")
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("glsl: "),
+                                in_(e, "name"),
+                                e.s(" has no field "),
+                                e.v("key"),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            e.p("type_opt", e.option_type_lowered_none()),
+            e.p("keys", e.list_new(e.mb.types_constkey())),
+        )
+    )
+
+
 def _def_refs(e, x):
     self_type(
         e,
@@ -2290,6 +2516,97 @@ def _def_module(e, x):
             e.ret(e.cat(tm.ident_of(e, e.v("arg")), e.s("_"), to_str(e, e.v("n")))),
         ),
     )
+    tm.module_defs_lookup(e, x, "gmod", "gdef")
+    # A type's glsl spelling. A struct is declared once per identity, on first use: its field types first (a
+    # nested struct's declaration precedes it), then `struct <name> { .. };` under a name minted from its hint.
+    cx = in_(e, "xx", "value")
+    method(
+        e,
+        x,
+        "gmod",
+        "ir",
+        ty(e),
+        str_(e),
+        body(
+            e,
+            e.if_only(
+                e.not_(has(e, cx, e.v("arg"), "gstruct")),
+                ret_m(e, hf_rec(e, "h_ir", e.p("xx", cx), e.p("ty", e.v("arg")))),
+            ),
+            e.ret(
+                tm.def_once(
+                    e,
+                    outer(e),
+                    acc(e, cx, e.v("arg"), "gstruct", "id"),
+                    e.seq(
+                        e.let("parts", e.list_new(str_(e))),
+                        tm.zip_lists(
+                            e,
+                            acc(e, cx, e.v("arg"), "gstruct", "keys"),
+                            acc(e, cx, e.v("arg"), "gstruct", "elems"),
+                            "fk",
+                            "fty",
+                            ty(e),
+                            e.if_only(
+                                e.not_(
+                                    or_b(
+                                        e,
+                                        or_b(
+                                            e,
+                                            has(e, cx, e.v("fty"), "gscalar"),
+                                            has(e, cx, e.v("fty"), "gvec"),
+                                        ),
+                                        or_b(
+                                            e,
+                                            has(e, cx, e.v("fty"), "gmat"),
+                                            has(e, cx, e.v("fty"), "gstruct"),
+                                        ),
+                                    )
+                                ),
+                                e.mb.panic(
+                                    e.cat(
+                                        e.s("glsl: a struct field cannot have type "),
+                                        ty_desc(e, e.v("fty")),
+                                    )
+                                ),
+                            ),
+                            push(
+                                e,
+                                e.v("parts"),
+                                e.cat(
+                                    e.s("  "),
+                                    e.call_m(outer(e), "ir", e.v("fty")),
+                                    e.s(" "),
+                                    e.v("fk"),
+                                    e.s(";"),
+                                ),
+                            ),
+                        ),
+                        e.let(
+                            "sname",
+                            e.call_m(
+                                outer(e),
+                                "mint",
+                                acc(e, cx, e.v("arg"), "gstruct", "name"),
+                            ),
+                        ),
+                        push(
+                            e,
+                            in_(e, "decls"),
+                            e.cat(
+                                e.s("struct "),
+                                e.v("sname"),
+                                e.s(" {\n"),
+                                e.join(e.v("parts"), "\n"),
+                                e.s("\n};"),
+                            ),
+                        ),
+                        e.ret(e.v("sname")),
+                    ),
+                )
+            ),
+        ),
+    )
     x.append(
         e.method_impl(
             e.v("gmod"),
@@ -2378,9 +2695,7 @@ def _def_module(e, x):
                     e.v("all"),
                     e.cat(
                         e.s("  "),
-                        _ir_of(
-                            e, in_(e, "xx", "value"), e.call_m(e.v("f"), "ty", e.tup())
-                        ),
+                        _ir_of(e, outer(e), e.call_m(e.v("f"), "ty", e.tup())),
                         e.s(" "),
                         e.call_m(e.v("f"), "name", e.tup()),
                         e.s(";"),
@@ -2446,15 +2761,13 @@ def _def_module(e, x):
                     push(
                         e,
                         e.v("pdecls"),
-                        decl_inst(
-                            e, _ir_of(e, in_(e, "xx", "value"), e.v("pty")), e.v("an")
-                        ),
+                        decl_inst(e, _ir_of(e, outer(e), e.v("pty")), e.v("an")),
                     ),
                     push(
                         e,
                         e.v("sig"),
                         e.cat(
-                            _ir_of(e, in_(e, "xx", "value"), e.v("pty")),
+                            _ir_of(e, outer(e), e.v("pty")),
                             e.s(" "),
                             e.v("an"),
                         ),
@@ -2601,7 +2914,7 @@ def _def_module(e, x):
                 e,
                 e.v("all"),
                 e.cat(
-                    _ir_of(e, in_(e, "xx", "value"), e.v("fret")),
+                    _ir_of(e, outer(e), e.v("fret")),
                     e.s(" "),
                     e.v("fname"),
                     e.s("("),
@@ -2753,7 +3066,8 @@ def _def_target(e, x):
                                         e.p(
                                             "some",
                                             e.opt_some(
-                                                str_(e), _ir_of(e, xx(e), e.v("at"))
+                                                str_(e),
+                                                _ir_of(e, in_(e, "mod"), e.v("at")),
                                             ),
                                         ),
                                         e.p("none", e.opt_none(str_(e))),
@@ -2968,7 +3282,7 @@ def _def_target(e, x):
                         e.v("all"),
                         decl_inst(
                             e,
-                            _ir_of(e, xx(e), e.fld(e.v("st"), "ty", "value")),
+                            _ir_of(e, e.v("mod"), e.fld(e.v("st"), "ty", "value")),
                             e.fld(e.v("st"), "res"),
                         ),
                     ),
@@ -3310,7 +3624,7 @@ def _definition_fns(e, x):
                             "text",
                             e.cat(
                                 e.s(prefix),
-                                _ir_of(e, e.v("cx"), a(e, "ty")),
+                                _ir_of(e, a(e, "mod"), a(e, "ty")),
                                 e.s(" "),
                                 a(e, "name"),
                                 e.s(";"),
@@ -4040,6 +4354,7 @@ def module(e):
     _def_arith(e, x)
     _def_types(e, x)
     _conv_methods(e, x)
+    _def_struct(e, x)
     _def_refs(e, x)
     _def_module(e, x)
     _def_target(e, x)
@@ -4056,6 +4371,41 @@ def module(e):
             e,
             e.ret(
                 mk(e, "gt_fn", e.p("params", a(e, "params")), e.p("ret", a(e, "ret")))
+            ),
+        ),
+    )
+    _fn_def(
+        e,
+        x,
+        "c_struct",
+        e.rec(e.p("name", str_(e)), e.p("fields", e.map_type(str_(e), ty(e)))),
+        ty(e),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_struct",
+        body(
+            e,
+            e.let("keys", e.list_new(str_(e))),
+            e.let("elems", e.list_new(ty(e))),
+            e.foreach(
+                a(e, "fields"),
+                "en",
+                e.seq(
+                    push(e, e.v("keys"), e.fld(e.v("en"), "key")),
+                    push(e, e.v("elems"), e.fld(e.v("en"), "value")),
+                ),
+            ),
+            e.ret(
+                mk(
+                    e,
+                    "gt_struct",
+                    e.p("id", tm.fresh_unique(e)),
+                    e.p("name", a(e, "name")),
+                    e.p("keys", e.v("keys")),
+                    e.p("elems", e.v("elems")),
+                )
             ),
         ),
     )
@@ -4080,6 +4430,7 @@ def module(e):
                             e.p("decls", e.list_new(str_(e))),
                             e.p("funcs", e.list_new(str_(e))),
                             e.p("labels", e.list_new(lt(e, "glabel"))),
+                            e.p("defs", e.list_new(lt(e, "gdef"))),
                         ),
                     ),
                     e.let("tgt", mk(e, "gtarget", e.p("mod", e.v("m")))),
@@ -4123,6 +4474,7 @@ def module(e):
     defs.append(e.p("mod_t", t(e, "gmod")))
     defs.append(e.p("fn", e.v("c_fn")))
     defs.append(e.p("desc", e.v("c_desc")))
+    defs.append(e.p("struct", e.v("c_struct")))
     defs.append(e.p("field_t", t(e, "gfield")))
     defs.append(e.p("field_new", e.fld(e.v("gfield"), "new")))
     for obj in [
@@ -4230,7 +4582,7 @@ def module(e):
     ydefs = []
     ydefs.append(e.p("new", e.fld(e.v("glsl_b"), "func")))
     ydefs.append(e.p("mod_t", e.fld(e.v("mod_o"), "type")))
-    for name in ["fn", "desc", "field_t", "field_new"]:
+    for name in ["fn", "desc", "struct", "field_t", "field_new"]:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
@@ -4240,7 +4592,16 @@ def module(e):
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
     exports = []
-    for name in ["new", "mod_t", "fn", "desc", "field_t", "field_new", "builtins"]:
+    for name in [
+        "new",
+        "mod_t",
+        "fn",
+        "desc",
+        "struct",
+        "field_t",
+        "field_new",
+        "builtins",
+    ]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
@@ -4265,6 +4626,15 @@ def _def_data(e, x):
     def_iface(e, x, "gmat", e.p("n", int_t(e)))
     def_iface(e, x, "gvoid")
     def_iface(e, x, "gsampler")
+    def_iface(
+        e,
+        x,
+        "gstruct",
+        e.p("id", tm.unique_t(e)),
+        e.p("name", str_(e)),
+        e.p("keys", e.list_type(str_(e))),
+        e.p("elems", e.list_type(ty(e))),
+    )
     def_iface(e, x, "gfn", e.p("params", e.list_type(ty(e))), e.p("ret", ty(e)))
     def_iface(e, x, "ggtype_m", e.p("name", str_(e)), e.p("base", ty(e)))
     def_iface(
@@ -4346,6 +4716,7 @@ def _def_data(e, x):
             e.p("artifact_exporter", tm.artifact_exporter_impl(e, "gval")),
         )
     )
+    tm.module_defs(e, x, "gdef", "glsl definition")
     def_obj(
         e,
         x,
@@ -4357,6 +4728,7 @@ def _def_data(e, x):
             e.p("decls", e.list_type(str_(e))),
             e.p("funcs", e.list_type(str_(e))),
             e.p("labels", e.list_type(t(e, "glabel"))),
+            e.p("defs", e.list_type(t(e, "gdef"))),
         ),
     )
     def_obj(e, x, "gtarget", "glsl target", e.rec(e.p("mod", _gmod_t(e))))
@@ -4388,6 +4760,19 @@ def _def_data(e, x):
     def_obj(e, x, "gt_mat", "glsl matrix type", e.rec(e.p("n", int_t(e))))
     def_obj(e, x, "gt_void", "glsl void type", e.tup())
     def_obj(e, x, "gt_sampler", "glsl sampler type", e.tup())
+    # A user struct: `id` its identity, `name` the hint its module mints the declaration's name from (gmod.ir).
+    def_obj(
+        e,
+        x,
+        "gt_struct",
+        "glsl struct type",
+        e.rec(
+            e.p("id", tm.unique_t(e)),
+            e.p("name", str_(e)),
+            e.p("keys", e.list_type(str_(e))),
+            e.p("elems", e.list_type(ty(e))),
+        ),
+    )
     def_obj(
         e,
         x,
@@ -4738,6 +5123,18 @@ def _def_helpers(e, x):
                     ),
                 ),
             ),
+            # A struct is one component of its own kind: no operator or constructor mixes it with numbers.
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "gstruct"),
+                ret_m(
+                    e,
+                    e.rec(
+                        e.p("kind", e.dstr("struct")),
+                        e.p("n", e.int_of(1)),
+                        e.p("mat", dfalse(e)),
+                    ),
+                ),
+            ),
             e.mb.panic(
                 e.cat(e.s("glsl: type has no components: "), ty_desc(e, a(e, "ty")))
             ),
@@ -4955,7 +5352,7 @@ def _def_helpers(e, x):
                 a(e, "out"),
                 decl_inst(
                     e,
-                    _ir_of(e, e.call_m(a(e, "mod"), "xx", e.tup()), a(e, "ty")),
+                    _ir_of(e, a(e, "mod"), a(e, "ty")),
                     e.v("r"),
                     a(e, "expr"),
                 ),
