@@ -1,5 +1,6 @@
 """The matrix kit of the llvm target: a case's checks run in a native app's `main`, and a failed check returns
-its index (1-based, in the order roots.py stages them) as the exit status; passing every check returns 0."""
+its index (1-based, in the order roots.py stages them) as the exit status; passing every check returns 0. A struct
+is an `llvm.record` (a named aggregate value, made by casting a record literal)."""
 
 from ..root_mode import APP, root_mode_finish
 from . import kit_native
@@ -22,29 +23,10 @@ EXCLUSIVE = []
 EXCLUSIONS = {}
 
 GAPS = {
-    "d8": "a struct holds its fields by value, and there is no forward-declared struct to point to",
-    "d9": "a struct holds its fields by value, and there is no forward-declared struct to point to",
+    "d8": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
+    "d9": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
     "o1": "llvm has no interfaces",
-    "d6": "llvm has no tagged union with payloads (enum-llvm has no payloads, option-llvm one variant's)",
-    "x10": "no tagged union (see d6)",
-    "x11": "no tagged union (see d6)",
 }
-
-
-def _struct(e, out, decl, body):
-    fields = [
-        e.call(e.fld(e.v("lib"), "field"), e.rec(e.p("name", e.s(name)), e.p("ty", ty(body))))
-        for name, ty in decl.members
-    ]
-    out.append(
-        e.let(
-            "decl_t_" + decl.key,
-            e.call(
-                e.fld(e.v("lib"), "struct"),
-                e.rec(e.p("name", e.s(decl.key)), e.p("fields", e.list_new(e.fld(e.v("lib"), "field_t"), *fields))),
-            ),
-        )
-    )
 
 
 NATIVE = kit_native.Native(
@@ -53,8 +35,8 @@ NATIVE = kit_native.Native(
     entry="main",
     entry_ret="i32",
     prims=TYPES["int"] + TYPES["uint"] + TYPES["float"] + ["i1", "void"],
+    union_file="union-llvm.atz",
     option_file="option-llvm.atz",
-    struct=_struct,
     fail=lambda e, body, index: e.ret(e.mb.as_(e.n(index), body.ty("i32"))),
     exit_ok=lambda e, body: [e.ret(e.mb.as_(e.n(0), body.ty("i32")))],
     imports=lambda e, top: None,

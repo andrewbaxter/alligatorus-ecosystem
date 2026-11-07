@@ -28,7 +28,8 @@ A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop(
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
 document, 5 bad escape), `number`, `string` and `key` with the token's bytes as a slice of `data` (valid until
-the next call), `bool` with the target's boolean (the dynamic target's int), and the container events. There is no depth limit: the stack grows.
+the next call), `bool` with the target's boolean, and the container events. There is no depth limit: the stack
+grows.
 
 The `write_*` functions each stage one piece of json over `write` ((ctx, b) -> (), a byte of output) and `w`,
 the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
@@ -36,7 +37,7 @@ the writer's state, a value (without code of its own) whose fields are `ctx`, pa
 value and never touched again by the caller):
 
     write_null          {write, w}
-    write_bool          {write, w, value}       value: the target's boolean (0 false, else true)
+    write_bool          {write, w, value}       value: the target's boolean
     write_int           {write, w, int, value}  int: the target's int type
     write_number        {write, w, int, s}      s: the raw bytes of a number (a byte view: len() and at(i))
     write_string        {write, w, int, s}      s: utf-8 bytes, escaped as json needs
@@ -584,8 +585,11 @@ def _value(e):
                 (_is(e, '"'), _string(e)),
                 (_is(e, "{"), _open(e, 1, WANT_KEY, "object_begin")),
                 (_is(e, "["), _open(e, 0, WANT_VALUE, "array_begin")),
-                (_is(e, "t"), _expect_literal(e, "true", _yield(e, "bool", e.n(1)))),
-                (_is(e, "f"), _expect_literal(e, "false", _yield(e, "bool", e.n(0)))),
+                (_is(e, "t"), _expect_literal(e, "true", _yield(e, "bool", e.b(True)))),
+                (
+                    _is(e, "f"),
+                    _expect_literal(e, "false", _yield(e, "bool", e.b(False))),
+                ),
                 (_is(e, "n"), _expect_literal(e, "null", _yield(e, "null"))),
                 (_is(e, "-"), _number(e)),
             ],
@@ -694,9 +698,7 @@ def _write_literal(e, text):
 def _write_bool(e):
     return e.seq(
         _sep(e),
-        e.if_else(
-            e.eq(_op(e, "value"), e.n(0)), _w_text(e, "false"), _w_text(e, "true")
-        ),
+        e.if_else(_op(e, "value"), _w_text(e, "true"), _w_text(e, "false")),
         _pending(e, 1),
     )
 

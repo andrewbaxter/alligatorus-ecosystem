@@ -44,7 +44,7 @@ class Kit:
     def b(self, value):
         """A boolean constant."""
         e = self.e
-        return e.mb.as_(e.n(1 if value else 0), self.lo("t_bool"))
+        return e.mb.as_(e.b(value), self.lo("t_bool"))
 
     def tuple_t(self, names):
         """A wasm tuple type over type binding names (`t_f64`, ...)."""
