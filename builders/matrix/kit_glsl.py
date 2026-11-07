@@ -48,6 +48,9 @@ GAPS = {
     "x11": _NO_UNION,
 }
 
+# The label of the shader's `main` body, which a failed check leaves.
+MAIN = "shader"
+
 _PRIMS = ["int", "uint", "float", "bool", "void", "vec4"]
 
 _RUNNER = (pathlib.Path(__file__).parent / "webgl_runner.js").read_text()
@@ -82,7 +85,7 @@ class Body:
         return e.mb.set(self._lo("color"), e.mb.as_(e.tup(e.n(r), e.n(g), e.n(0), e.n(1)), self.ty("vec4")))
 
     def fail(self, index, message):
-        return self.e.seq(self.color(index / 255, 0), self.e.mb.return_(None))
+        return self.e.seq(self.color(index / 255, 0), self.e.mb.return_label(MAIN))
 
 
 class SetupBody:
@@ -162,7 +165,7 @@ def program(e, matrix_file, decls, fns, stmts):
                 e.p("name", e.s("main")),
                 e.p("params", e.tup()),
                 e.p("ty", e.v("main_t")),
-                e.p("body", e.stage(e.seq(body.color(0, 1), *stmts(body)))),
+                e.p("body", e.stage(e.mb.labeled(MAIN, e.seq(body.color(0, 1), *stmts(body))))),
             ),
         )
     )
