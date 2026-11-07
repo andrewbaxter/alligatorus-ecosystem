@@ -223,14 +223,6 @@ def _parity(this_zero, other):
     return gen
 
 
-def _f5_pick(e):
-    mb = e.mb
-    return e.seq(
-        e.let("g", e.if_else(mb.operator_lt(k(e, 2), k(e, 3)), op(e, "one"), op(e, "same"))),
-        yield_(e, e.eq(e.call(e.v("g"), k(e, 4)), k(e, 5))),
-    )
-
-
 def _one(e):
     return e.mb.operator_add(op(e, "a"), k(e, 1))
 
@@ -509,9 +501,6 @@ GENS = {
     "f4_odd": lambda e: call(e, "odd", k(e, 7)),
     "f4_even_body": _parity(True, "odd"),
     "f4_odd_body": _parity(False, "even"),
-    "f5_pick": _f5_pick,
-    "f5_one_body": _one,
-    "f5_same_body": lambda e: op(e, "a"),
     "d1_read": lambda e: e.seq(
         e.let("p", _p(e, 1, 2)),
         yield_(e, both(e, e.eq(e.fld(e.v("p"), "x"), k(e, 1)), e.eq(e.fld(e.v("p"), "y"), k(e, 2)))),

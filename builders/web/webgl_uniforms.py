@@ -644,7 +644,7 @@ def module(e):
                     ),
                     e.let(
                         "idx",
-                        e.mb.as_(
+                        e.call_m(
                             e.call(
                                 e.eval_builtin("const_numeric_to_double"),
                                 e.rec(
@@ -652,6 +652,7 @@ def module(e):
                                     e.p("value", cve_value(e, a(e, "key"))),
                                 ),
                             ),
+                            "trunc",
                             int_t(e),
                         ),
                     ),

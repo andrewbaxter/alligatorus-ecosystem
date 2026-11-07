@@ -166,7 +166,7 @@ def _int(e, n):
 
 
 def _add(e, x, n):
-    return e.mb.operator_add(x, num(e, n))
+    return e.mb.operator_add(x, _int(e, n))
 
 
 def _info_t(e):
@@ -451,7 +451,7 @@ def def_flow(e, x, fn_def):
                         _lset(
                             e,
                             e.v("se"),
-                            e.mb.operator_sub(_c(e, "d"), num(e, 1)),
+                            e.mb.operator_sub(_c(e, "d"), _int(e, 1)),
                             _c(e, "i"),
                         ),
                         _cset(e, "cr", _add(e, _c(e, "i"), 1)),
@@ -460,7 +460,7 @@ def def_flow(e, x, fn_def):
                 e.if_only(
                     _kind_is(e, e.v("x0"), "close"),
                     e.seq(
-                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), num(e, 1))),
+                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), _int(e, 1))),
                         e.let("o", _get(e, e.v("so"), _c(e, "d"))),
                         _lset(e, e.v("close"), e.v("o"), _c(e, "i")),
                         _lset(e, e.v("open"), _c(e, "i"), e.v("o")),
@@ -778,7 +778,7 @@ def def_flow(e, x, fn_def):
                 e.seq(
                     e.if_only(
                         _kind_is(e, e.v("x0"), "close", "else"),
-                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), num(e, 1))),
+                        _cset(e, "d", e.mb.operator_sub(_c(e, "d"), _int(e, 1))),
                     ),
                     push(
                         e,

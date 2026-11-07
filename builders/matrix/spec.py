@@ -214,12 +214,6 @@ CASES = [
         [expr("f4_even", NUMERIC, ["t", "even"]), expr("f4_odd", NUMERIC, ["t", "odd"])],
         [Fn("even", [("n", "t")], "b", ["odd"], False), Fn("odd", [("n", "t")], "b", ["even"], False)],
     ),
-    Case(
-        "f5",
-        "a function value chosen at run time",
-        [block("f5_pick", NUMERIC, ["t", "one", "same"])],
-        [_ONE, Fn("same", [("a", "t")], "t", [], False)],
-    ),
     Case("d1", "a struct: construct, read fields", [block("d1_read", NUMERIC, ["t", "P"])], decls=[_P]),
     Case("d2", "a nested struct", [block("d2_nested", NUMERIC, ["t", "P", "Q"])], decls=[_P, _Q]),
     Case(

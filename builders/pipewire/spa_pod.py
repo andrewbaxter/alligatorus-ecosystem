@@ -69,8 +69,12 @@ def _self(e, method, arg):
 
 
 def _byte_of(e, v, shift):
-    return e.mb.operator_and(
-        v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)
+    return e.call_m(
+        e.mb.operator_and(
+            v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)
+        ),
+        "wrap",
+        e.mb.builtin("types", "ubyte"),
     )
 
 

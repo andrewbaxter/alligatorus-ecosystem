@@ -21,7 +21,8 @@ def _host(e):
     out.append(
         e.let(
             "bytes",
-            e.mb.as_(
+            tm.ubytes(
+                e,
                 e.call_m(
                     e.v("f"),
                     "read",
@@ -29,7 +30,6 @@ def _host(e):
                         e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))
                     ),
                 ),
-                e.list_type(e.mb.builtin("types", "ubyte")),
             ),
         )
     )

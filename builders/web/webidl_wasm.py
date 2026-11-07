@@ -1056,7 +1056,9 @@ def module(e):
                                             loc(e),
                                             e.stage(
                                                 e.lower(
-                                                    e.mb.as_(e.v("value"), int_t(e))
+                                                    e.call_m(
+                                                        e.v("value"), "trunc", int_t(e)
+                                                    )
                                                 )
                                             ),
                                         ),

@@ -60,9 +60,7 @@ class Body:
         return self._lo("matrix")
 
     def fn(self, key):
-        # A function op is the function's value, converted from its declaration (`as` its function type): called
-        # through it, and two chosen at run time share that type.
-        return self.e.mb.as_(self._lo("fn_" + key), self._lo("fnt_" + key))
+        return self._lo("fn_" + key)
 
     def decl(self, key):
         return self._lo("decl_" + key)
@@ -126,7 +124,6 @@ def program(e, matrix_file, decls, fns, stmts):
     for fn in fns:
         params = [ty(tb) for _, ty in fn.params]
         ret = _type(e, "void") if fn.ret is None else fn.ret(tb)
-        top.append(e.let("fnt_" + fn.key, _fn_t(e, params, ret)))
         top.append(
             e.let(
                 "fn_" + fn.key,
@@ -135,7 +132,7 @@ def program(e, matrix_file, decls, fns, stmts):
                     e.rec(
                         e.p("name", e.s(fn.key)),
                         e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", e.v("fnt_" + fn.key)),
+                        e.p("ty", _fn_t(e, params, ret)),
                     ),
                 ),
             )

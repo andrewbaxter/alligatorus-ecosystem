@@ -7,7 +7,8 @@ casts from it. The unsafe conversions are named constant functions taking `{valu
 another pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr` (i32 to a pointer type). Internal symbols are
 minted per module from a hint; only exports and imports carry user names. Dependencies (`func_dep`, `alloc_dep`,
 `data_dep`, `cstr_dep`) are identified by the instance, never by name: two apps or libraries naming a dependency
-alike define two items. The module's SipHash key block is reached through `mod.siphash_key()`."""
+alike define two items. The module's SipHash key block is reached through `mod.siphash_key()`.
+"""
 
 from ..core import meta, srcmap, values
 from .. import target_mb as tm
@@ -2916,11 +2917,11 @@ def _def_render_state(e, x):
                             e.call_m(
                                 e.v("q"),
                                 "set_pos",
-                                e.mb.operator_sub(_pend_pos(e, e.v("q")), num(e, 1)),
+                                e.mb.operator_sub(_pend_pos(e, e.v("q")), e.int_of(1)),
                             ),
                         ),
                     ),
-                    e.mb.set(in_(e, "h"), e.mb.operator_sub(in_(e, "h"), num(e, 1))),
+                    e.mb.set(in_(e, "h"), e.mb.operator_sub(in_(e, "h"), e.int_of(1))),
                 ),
             ),
         ),
@@ -3040,7 +3041,7 @@ def _def_render_state(e, x):
                             e.p(
                                 "pos",
                                 e.mb.operator_sub(
-                                    e.mb.operator_sub(in_(e, "h"), num(e, 1)),
+                                    e.mb.operator_sub(in_(e, "h"), e.int_of(1)),
                                     e.fld(e.v("pk"), "v"),
                                 ),
                             ),
@@ -3292,7 +3293,7 @@ def _def_render_state(e, x):
                         ),
                         e.mb.set(
                             e.fld(e.v("j"), "v"),
-                            e.mb.operator_sub(e.fld(e.v("j"), "v"), num(e, 1)),
+                            e.mb.operator_sub(e.fld(e.v("j"), "v"), e.int_of(1)),
                         ),
                     ),
                 ),
@@ -3501,7 +3502,7 @@ def _def_render_state(e, x):
             e.call_m(e.v("reg"), "set_closed", e.tup()),
             # The block's results (the flat values of its type) are on the stack after `end`.
             e.mb.set(in_(e, "h"), e.call_m(e.v("reg"), "results", e.tup())),
-            e.mb.set(in_(e, "depth"), e.mb.operator_sub(in_(e, "depth"), num(e, 1))),
+            e.mb.set(in_(e, "depth"), e.mb.operator_sub(in_(e, "depth"), e.int_of(1))),
         ),
     )
     _vmethod(
@@ -3602,7 +3603,7 @@ def _def_render_state(e, x):
                         e.seq(
                             e.let(
                                 "want",
-                                e.mb.operator_sub(e.fld(e.v("on"), "v"), num(e, 1)),
+                                e.mb.operator_sub(e.fld(e.v("on"), "v"), e.int_of(1)),
                             ),
                             e.let("j", e.rec(e.p("v", e.int_of(0)))),
                             e.foreach(
@@ -7887,8 +7888,10 @@ def module(e):
             e.if_only(
                 e.not_(
                     e.eq(
-                        e.mb.as_(
-                            e.mb.as_(e.v("d"), e.mb.types_long()), e.types_double()
+                        e.call_m(
+                            e.call_m(e.v("d"), "trunc", e.mb.types_long()),
+                            "to_float",
+                            e.types_double(),
                         ),
                         e.v("d"),
                     )
@@ -7915,7 +7918,9 @@ def module(e):
                     )
                 ),
             ),
-            e.let("lv", e.rec(e.p("v", e.mb.as_(e.v("d"), e.mb.types_long())))),
+            e.let(
+                "lv", e.rec(e.p("v", e.call_m(e.v("d"), "trunc", e.mb.types_long())))
+            ),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
                 e.list_new(
@@ -7936,11 +7941,12 @@ def module(e):
                         push(
                             e,
                             a(e, "bytes"),
-                            e.mb.as_(
+                            e.call_m(
                                 e.mb.operator_and(
                                     e.fld(e.v("lv"), "v"),
                                     e.mb.as_(num(e, 255), e.mb.types_long()),
                                 ),
+                                "wrap",
                                 int_t(e),
                             ),
                         ),
@@ -9117,7 +9123,7 @@ def module(e):
         e,
         x,
         "wt_int",
-        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), num(e, 7)), num(e, 8)),
+        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), e.int_of(7)), e.int_of(8)),
         _int_hash_body(e),
         "0",
         _wval_konst,
@@ -9126,7 +9132,7 @@ def module(e):
         e,
         x,
         "wt_float",
-        e.mb.operator_div(in_(e, "bits"), num(e, 8)),
+        e.mb.operator_div(in_(e, "bits"), e.int_of(8)),
         None,
         "0",
         _wval_konst,
@@ -9520,7 +9526,7 @@ def module(e):
                             to_str(
                                 e,
                                 e.mb.as_(
-                                    e.mb.as_(e.v("d"), e.types_float()),
+                                    e.call_m(e.v("d"), "to_float", e.types_float()),
                                     e.types_double(),
                                 ),
                             ),
@@ -9753,12 +9759,15 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                    e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                     e.if_only(
                         or_b(
                             e,
                             e.not_(
-                                e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))
+                                e.eq(
+                                    e.call_m(e.v("l"), "to_float", e.types_double()),
+                                    e.v("d"),
+                                )
                             ),
                             or_b(
                                 e,
@@ -9966,7 +9975,7 @@ def module(e):
                                     e.not_(
                                         e.eq(
                                             e.mb.as_(
-                                                e.mb.as_(e.v("ki"), int_t(e)),
+                                                e.call_m(e.v("ki"), "trunc", int_t(e)),
                                                 e.types_double(),
                                             ),
                                             e.v("ki"),
@@ -10013,8 +10022,9 @@ def module(e):
                                             _xmod(e),
                                             in_(e, "pointee"),
                                             e.v("r"),
-                                            e.mb.as_(
+                                            e.call_m(
                                                 e.mb.operator_mul(e.v("ki"), e.v("w")),
+                                                "trunc",
                                                 int_t(e),
                                             ),
                                         ),

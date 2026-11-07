@@ -284,7 +284,7 @@ def _stack_len(e):
 def _stack_top(e):
     """The kind of the innermost container."""
     return e.call(
-        e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), e.n(1))
+        e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _int(e, 1))
     )
 
 
@@ -389,31 +389,31 @@ def _hex4(e, label, into):
                 _c(e),
                 ord("0"),
                 ord("9"),
-                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("0")))),
+                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("0")))),
             ),
             _between(
                 e,
                 _c(e),
                 ord("a"),
                 ord("f"),
-                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("a") - 10))),
+                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("a") - 10))),
             ),
             _between(
                 e,
                 _c(e),
                 ord("A"),
                 ord("F"),
-                _set(e, "h", e.mb.operator_sub(_c(e), e.n(ord("A") - 10))),
+                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("A") - 10))),
             ),
             e.if_only(e.mb.operator_lt(_reg(e, "h"), e.n(0)), _fail(e, ERR_ESCAPE)),
             _set(
                 e,
                 into,
                 e.mb.operator_add(
-                    e.mb.operator_mul(_reg(e, into), e.n(16)), _reg(e, "h")
+                    e.mb.operator_mul(_reg(e, into), _int(e, 16)), _reg(e, "h")
                 ),
             ),
-            _set(e, "i", e.mb.operator_add(_reg(e, "i"), e.n(1))),
+            _set(e, "i", e.mb.operator_add(_reg(e, "i"), _int(e, 1))),
         ),
     )
 
@@ -426,8 +426,10 @@ def _utf8(e):
         return _push(
             e,
             e.mb.operator_add(
-                e.n(add),
-                e.mb.operator_mod(e.mb.operator_div(cp, e.n(1 << shift)), e.n(mask)),
+                _int(e, add),
+                e.mb.operator_mod(
+                    e.mb.operator_div(cp, _int(e, 1 << shift)), _int(e, mask)
+                ),
             ),
         )
 
@@ -490,13 +492,13 @@ def _escape(e):
                     e,
                     "cp",
                     e.mb.operator_add(
-                        e.n(0x10000),
+                        _int(e, 0x10000),
                         e.mb.operator_add(
                             e.mb.operator_mul(
-                                e.mb.operator_sub(_reg(e, "cp"), e.n(0xD800)),
-                                e.n(0x400),
+                                e.mb.operator_sub(_reg(e, "cp"), _int(e, 0xD800)),
+                                _int(e, 0x400),
                             ),
-                            e.mb.operator_sub(_reg(e, "lo"), e.n(0xDC00)),
+                            e.mb.operator_sub(_reg(e, "lo"), _int(e, 0xDC00)),
                         ),
                     ),
                 ),
@@ -564,7 +566,7 @@ def _value(e):
     """A value whose first byte is the lookahead (a key when the state wants one), or the end of a container just
     opened."""
     return e.seq(
-        _set(e, "is_key", e.mb.operator_div(_reg(e, "state"), e.n(WANT_KEY))),
+        _set(e, "is_key", e.mb.operator_div(_reg(e, "state"), _int(e, WANT_KEY))),
         e.if_only(
             e.eq(_reg(e, "fresh"), e.n(1)),
             e.seq(
@@ -616,7 +618,9 @@ def _after_value(e):
                     e.seq(
                         _next(e),
                         _set(
-                            e, "state", e.mb.operator_mul(_stack_top(e), e.n(WANT_KEY))
+                            e,
+                            "state",
+                            e.mb.operator_mul(_stack_top(e), _int(e, WANT_KEY)),
                         ),
                     ),
                 ),
@@ -715,17 +719,19 @@ def _write_int(e):
         e.let("v", _op(e, "value")),
         e.if_only(
             e.mb.operator_lt(e.v("v"), e.n(0)),
-            e.seq(_w(e, "-"), e.mb.set(e.v("v"), e.mb.operator_sub(e.n(0), e.v("v")))),
+            e.seq(
+                _w(e, "-"), e.mb.set(e.v("v"), e.mb.operator_sub(_int(e, 0), e.v("v")))
+            ),
         ),
         e.let("p", _int(e, 1)),
         _loop(
             e,
             "scale",
             e.if_only(
-                e.mb.operator_gt(e.v("p"), e.mb.operator_div(e.v("v"), e.n(10))),
+                e.mb.operator_gt(e.v("p"), e.mb.operator_div(e.v("v"), _int(e, 10))),
                 _break(e, "scale"),
             ),
-            e.mb.set(e.v("p"), e.mb.operator_mul(e.v("p"), e.n(10))),
+            e.mb.set(e.v("p"), e.mb.operator_mul(e.v("p"), _int(e, 10))),
         ),
         _loop(
             e,
@@ -734,11 +740,13 @@ def _write_int(e):
             _wv(
                 e,
                 e.mb.operator_add(
-                    e.n(ord("0")),
-                    e.mb.operator_mod(e.mb.operator_div(e.v("v"), e.v("p")), e.n(10)),
+                    _int(e, ord("0")),
+                    e.mb.operator_mod(
+                        e.mb.operator_div(e.v("v"), e.v("p")), _int(e, 10)
+                    ),
                 ),
             ),
-            e.mb.set(e.v("p"), e.mb.operator_div(e.v("p"), e.n(10))),
+            e.mb.set(e.v("p"), e.mb.operator_div(e.v("p"), _int(e, 10))),
         ),
         _pending(e, 1),
     )
@@ -747,8 +755,8 @@ def _write_int(e):
 def _hex_digit(e, value):
     return e.if_else(
         e.mb.operator_lt(value, e.n(10)),
-        e.mb.operator_add(value, e.n(ord("0"))),
-        e.mb.operator_add(value, e.n(ord("a") - 10)),
+        e.mb.operator_add(value, _int(e, ord("0"))),
+        e.mb.operator_add(value, _int(e, ord("a") - 10)),
     )
 
 
@@ -766,8 +774,8 @@ def _escaped_byte(e, b):
         simple.append((e.eq(b, e.n(ord(ch))), _w_text(e, out)))
     control = e.seq(
         _w_text(e, "\\u00"),
-        _wv(e, _hex_digit(e, e.mb.operator_div(b, e.n(16)))),
-        _wv(e, _hex_digit(e, e.mb.operator_mod(b, e.n(16)))),
+        _wv(e, _hex_digit(e, e.mb.operator_div(b, _int(e, 16)))),
+        _wv(e, _hex_digit(e, e.mb.operator_mod(b, _int(e, 16)))),
     )
     return e.mb.if_of(simple + [(e.mb.operator_lt(b, e.n(0x20)), control)], _wv(e, b))
 
@@ -783,7 +791,7 @@ def _each_byte(e, label, then):
             e.if_only(e.mb.operator_ge(e.v("i"), e.v("n")), _break(e, label)),
             e.let("b", e.call(e.fld(_op(e, "s"), "at"), e.v("i"))),
             then,
-            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
+            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), _int(e, 1))),
         ),
     )
 

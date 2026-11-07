@@ -1,4 +1,3 @@
 glsl-f3  GLSL ES forbids recursion
 glsl-f4  GLSL ES forbids recursion
-glsl-f5  GLSL ES has no function values
 js-i3-ushr-bigint  js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)

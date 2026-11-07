@@ -94,15 +94,22 @@ def _index_body(e):
                         e.mb.return_label("fold"),
                     ),
                     e.let("l", e.call_m(e.v("chain"), "get", _cv(e, "j"))),
-                    e.let("src", e.fld(e.v("l"), "source", "value")),
+                    e.let(
+                        "src",
+                        e.call_m(
+                            e.fld(e.v("l"), "source", "value"), "wrap", e.mb.types_int()
+                        ),
+                    ),
                     e.let(
                         "ex",
                         e.if_else(
                             e.fld(e.v("l"), "expr", "is_some"),
                             e.opt_some(
                                 e.mb.types_int(),
-                                e.mb.as_(
-                                    e.fld(e.v("l"), "expr", "value"), e.mb.types_int()
+                                e.call_m(
+                                    e.fld(e.v("l"), "expr", "value"),
+                                    "wrap",
+                                    e.mb.types_int(),
                                 ),
                             ),
                             e.opt_none(e.mb.types_int()),

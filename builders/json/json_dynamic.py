@@ -82,7 +82,7 @@ def _bytebuf(e, top):
             e.v("bytebuf"), e.rec(e.p("items", _bytes_t(e)), e.p("n", e.mb.types_int()))
         )
     )
-    byte = e.mb.as_(_arg(e), _ubyte(e))
+    byte = e.call_m(_arg(e), "wrap", _ubyte(e))
     _method(
         e,
         top,
@@ -361,7 +361,7 @@ def _writer(e, top):
             e.foreach(
                 e.call_m(_in(e, "ctx"), "slice", e.tup()),
                 "b",
-                e.push(e.v("signed"), e.mb.as_(e.v("b"), e.mb.types_byte())),
+                e.push(e.v("signed"), e.call_m(e.v("b"), "wrap", e.mb.types_byte())),
             ),
             e.ret(
                 e.match_of(

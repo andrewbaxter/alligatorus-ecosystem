@@ -103,7 +103,7 @@ class EcoMb:
         return self.mb.if_of([(condition, then)], None)
 
     def incr(self, base):
-        return self.mb.set(base, self.mb.operator_add(base, self.mb.num(1.0)))
+        return self.mb.set(base, self.mb.operator_add(base, self.int_of(1)))
 
     def opt_some(self, element_type, value):
         return self.call_m(

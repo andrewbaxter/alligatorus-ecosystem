@@ -81,7 +81,6 @@ doubles, so a 64-bit range has no literal past it), pairs of types for conversio
 | F2 | a function with no return value | numeric |
 | F3 | recursion | numeric |
 | F4 | mutual recursion | numeric |
-| F5 | a function value chosen at run time | numeric |
 | D1 | struct: construct, read fields | numeric |
 | D2 | nested struct | numeric |
 | D3 | struct passed to and returned from a function | numeric |
@@ -130,10 +129,11 @@ wrong reason. A comparison stands in for a bool value.
 
 ## Results
 
-2026-11-07, ecosystem `ce82738` (the fill-in: dynamic/compiler, native, js and glsl streams merged), compiler
-`ea3ea4a4` on branch `target-matrix`. ✓ passes; ✗ fails; for a negative case, "twin" is its accepted-forms module
-failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by the kit (its GAPS,
-EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (29 of them).
+2026-11-07, ecosystem branch `target-matrix` after `19949f5` (the fill-in streams merged, F5 dropped, the x14
+migration), compiler `c1c378c9` on branch `target-matrix` (x14: `as` converts a run-time number only without
+loss). ✓ passes; ✗ fails; for a negative case, "twin" is its accepted-forms module failing and "n/m accepted"
+counts rejected modules that built; gap and excl as listed by the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS;
+`tests/matrix/excluded`). Every gap test fails as designed (29 of them).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -148,19 +148,18 @@ EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails 
 | I3 shifts | ✓ | ✓ | ✓ | ✓ | ✓ |
 | U1 unsigned values above the signed range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | B1 bool consts and equality | ✓ | ✓ | ✓ | ✓ | ✓ |
-| B2 and, or, not, short-circuit | ✓ | ✓ | ✓ | ✓ | ✓ |
-| B3 mutable locals | ✓ | ✓ | ✓ | ✓ | ✓ |
+| B2 and, or, not, short-circuit | ✗ | ✓ | ✓ | ✓ | ✓ |
+| B3 mutable locals | ✗ | ✓ | ✓ | ✓ | ✓ |
 | C1 if/else | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C2 loop left by a labeled return | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C3 skipping an iteration | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C4 nested loops, inner leaves outer | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C2 loop left by a labeled return | ✗ | ✓ | ✓ | ✓ | ✓ |
+| C3 skipping an iteration | ✗ | ✓ | ✓ | ✓ | ✓ |
+| C4 nested loops, inner leaves outer | ✗ | ✓ | ✓ | ✓ | ✓ |
 | C5 labeled block left with a value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| C6 early return from inside a loop | ✓ | ✓ | ✓ | ✓ | ✓ |
-| F1 functions of 0, 1 and 3 parameters, a bool parameter | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C6 early return from inside a loop | ✗ | ✓ | ✓ | ✓ | ✓ |
+| F1 functions of 0, 1 and 3 parameters, a bool parameter | ✗ | ✓ | ✓ | ✓ | ✓ |
 | F2 a function with no return value | ✓ | ✓ | ✓ | ✓ | ✓ |
-| F3 recursion | ✓ | ✓ | ✓ | ✓ | excl |
-| F4 mutual recursion | ✓ | ✓ | ✓ | ✓ | excl |
-| F5 a function value chosen at run time | ✗ | ✓ | ✓ | ✓ | excl |
+| F3 recursion | ✗ | ✓ | ✓ | ✓ | excl |
+| F4 mutual recursion | ✗ | ✓ | ✓ | ✓ | excl |
 | D1 a struct: construct, read fields | ✓ | ✓ | ✓ | ✓ | gap |
 | D2 a nested struct | ✓ | ✓ | ✓ | ✓ | gap |
 | D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | gap |
@@ -170,13 +169,13 @@ EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails 
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | gap | gap |
 | D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
 | D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
-| O1 an interface with two implementations, called through the interface | ✓ | gap | gap | gap | gap |
+| O1 an interface with two implementations, called through the interface | ✗ | gap | gap | gap | gap |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X4 binary operator on mismatched types | ✗ 12/19 accepted | ✓ | ✓ | ✓ | ✓ |
-| X5 argument of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
-| X6 wrong argument count | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X5 argument of the wrong type | ✗ twin | ✓ | ✓ | ✓ | ✓ |
+| X6 wrong argument count | ✗ twin | ✓ | ✓ | ✓ | ✓ |
 | X7 return value of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | gap |
 | X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | gap |
@@ -184,26 +183,28 @@ EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails 
 | X11 non-exhaustive match | ✓ | ✓ | ✓ | gap | gap |
 | X12 non-bool if condition | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X13 valued if without else | ✓ | ✓ | ✓ | ✓ | ✓ |
-| X14 implicit narrowing of a run-time value | ✗ 7/7 accepted | ✓ | ✓ | ✓ | ✓ |
+| X14 implicit narrowing of a run-time value | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 45/50, wat 47/50, llvm 47/50, js 42/50, glsl 34/47
+pass/fail(+gaps): dynamic 34/49, wat 46/49, llvm 46/49, js 41/49, glsl 34/47
 
 Remaining failures, all on dynamic, all waiting on a decision (below):
 
-- X4 (12 of 19 rejected modules build), X14 (7 of 7): dynamic numerics are not strict. A mixed-type binary
-  operation promotes, and `as` narrows a run-time value. The strict rules (no implicit mixing, `as` lossless only,
-  same-type arithmetic keeping its type) were implemented and reverted: they break ecosystem code that mixes types
-  at run time (`double * int` under `vec-wasm`/`lifetimes`, `long < int` under `merman-editor`, `ni.i + 1`
-  promoting to double in `core/values.atz`, `l.expr.value as int` in `core/srcmap.atz`, 117 tests in all).
-- F5 (dynamic): the dynamic target has no run-time function type. Every definition-set function is its own
-  constant type, so a valued `if` over two functions can't be typed by signature. The check passes on the other
-  targets only because their kits hand every function op to the checks as a function reference value (wat
-  `fn_ref` + `call_indirect`, llvm `fnptr`/`fn_ref` with an indirect call, js `fn_x as <its fn type>`): the
-  compiler's `if` converts later arms to the first arm's raw value type before `targetIf`, so two different
-  function constants can't share a valued `if` (ConstEval, around line 1480). That makes every matrix call on
-  those targets indirect; marking function-valued ops in the kit contract would restore direct calls elsewhere.
+- X4 (12 of 19 rejected modules build): a mixed-type binary operation promotes (`byte + short`, `float + double`,
+  `byte < float`) instead of being rejected.
+- B2, B3, C2, C3, C4, C6, F1, F3, F4, O1, and the accepted-forms twins of X5 and X6: each fails on its first
+  `byte` check since x14 (`as` and every implicit conversion of a run-time number are lossless only). Dynamic
+  arithmetic promotes like Java: `byte + byte` is an `int`, so `x = x + (1 as byte)` assigns an `int` to a `byte`
+  local, which is now a narrowing and rejected. They pass again once same-type arithmetic keeps its type (it was
+  implemented with the strict rules and reverted with X4).
+
+X14 now passes on dynamic. Its ecosystem migration: runtime narrowing sites became `wrap`/`trunc`/`to_float`
+(`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`, `json-dynamic`, `spa-pod`, the
+wat/llvm/js/glsl integer-literal checks and const index reads, `const_int`), number literals in host integer
+arithmetic became typed `int` constants (`eco_mb.incr`, the glsl flow walker, wat/llvm/wasi counters and byte
+widths, json.atz's arithmetic as `ops.int` constants), and signed `str_utf8`/file bytes reach `list(ubyte)` users
+through `target_mb.ubytes` (each byte wrapped).
 
 What the fill-in changed (2026-11-07):
 
@@ -215,8 +216,8 @@ What the fill-in changed (2026-11-07):
 - wat, llvm: `i1` is the target's bool (accepts itself and bool constants only, numbers never convert to it, no
   integer type accepts it; lossless int widening kept); structs are `wasm.record` / `llvm.record` (`llvm.struct` is
   the memory/initializer struct: fields need an address); functions are declared before any body
-  (`func_declare` + `func_impl`); llvm gained `fnptr`/`fn_ref`; unions via `union-wasm`/`union-llvm` closed D6,
-  X10, X11. json-dynamic's `bool` event now carries a bool, not an int.
+  (`func_declare` + `func_impl`); unions via `union-wasm`/`union-llvm` closed D6, X10, X11. json-dynamic's `bool`
+  event now carries a bool, not an int.
 - js: a binding's read is a place (`set` assigns its `var`); `and`/`or` short-circuit; `to_number`/`to_bigint`
   replaced by `wrap`/`to_float`/`trunc`; `func_declare`/`func_impl` (a declared function is defined in a module on
   first use; a use before its body is an error); the `if`/`match` hook types its result by the declaration's named
@@ -250,13 +251,12 @@ Every block check (`yield` is a labeled return out of the check's block) depends
 
 ## Open (2026-11-07)
 
-- Strict dynamic numerics (X4, X14): decide whether the dynamic target forbids implicit mixing and narrowing. If
-  so, the ecosystem migrates first: mixed-type sites become explicit `wrap`/`to_float`/`trunc`, and number literals
-  adopt the other operand's type (today they are all double constants).
-- A dynamic run-time function type with a signature (F5), e.g. `types.function(arg, ret)` that a definition-set
-  function casts to when the signature matches; and whether a valued `if`/`match` over function constants infers it
-  or the arms cast explicitly (then cases.py adds the cast). The compiler's `if` converting later arms to the first
-  arm's raw type before `targetIf` is the same limitation on the other targets (their kits pass function refs).
+- Strict dynamic numerics, the rest (X4, and the cells x14 broke above): whether a mixed-type binary operation is
+  rejected, and whether same-type arithmetic keeps its type (`byte + byte` is `byte`, not `int`). Constants today:
+  every number literal is a double constant (`TypeDoubleConst`), and `Numerics.binary` adopts a constant into the
+  other operand's kind only for `and`/`or`/`xor` and shift amounts, so `dyn_int + 1` is a run-time `double`; set
+  back into an `int` it is a narrowing, rejected since x14 (the ecosystem writes `1 as int` there). Literals
+  adopting the other operand's type would make that the default.
 - Native int widening: `i8` to `i16` (and the other lossless int widenings) is still implicit on wat and llvm; the
   matrix doesn't test it either way.
 - llvm: passing an `llvm.struct` (the memory/initializer struct) to a function raises `ClassCastException`

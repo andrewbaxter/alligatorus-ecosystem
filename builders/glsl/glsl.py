@@ -1200,9 +1200,11 @@ def _def_types(e, x):
                         ),
                     ),
                 ),
-                e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                 e.if_only(
-                    e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
+                    e.not_(
+                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
+                    ),
                     ret_m(
                         e, err_cve(e, loc(e), "glsl: integer literal is not integral")
                     ),

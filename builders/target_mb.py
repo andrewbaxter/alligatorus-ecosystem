@@ -414,6 +414,24 @@ def push(e, list_, element):
     return e.push(list_, element)
 
 
+def ubytes(e, signed):
+    """The host bytes `signed` (a `list(byte)`, as `str_utf8` and a file's `read` give them) as a `list(ubyte)`,
+    each byte wrapped."""
+    ubyte = e.mb.builtin("types", "ubyte")
+    return e.mb.labeled(
+        "ubytes",
+        e.seq(
+            e.let("__ub", e.list_new(ubyte)),
+            e.foreach(
+                signed,
+                "__sb",
+                push(e, e.v("__ub"), e.call_m(e.v("__sb"), "wrap", ubyte)),
+            ),
+            e.mb.return_to("ubytes", e.v("__ub")),
+        ),
+    )
+
+
 def dfalse(e):
     return e.mb.as_(e.b(False), bool_t(e))
 
@@ -434,7 +452,7 @@ def is_const(e, xx_, typ):
 
 def const_int(e, cv, bind, fail_stmt):
     """Host statements binding `bind` to the host integer of the constant code value `cv`: an integer constant's
-    value, or a float constant's cast to int (a number literal is a float constant); another type leaves by
+    value, or a float constant's truncation to int (a number literal is a float constant); another type leaves by
     `fail_stmt`."""
     return [
         e.let(bind + "_ik", lookup(e, xx(e), cve_type(e, cv), e.mb.eval_aspect_int())),
@@ -456,14 +474,18 @@ def const_int(e, cv, bind, fail_stmt):
             bind,
             e.if_else(
                 e.fld(e.v(bind + "_ik"), "is_some"),
-                bim(
-                    e,
-                    e.mb.eval_aspect_int(),
-                    "get",
-                    e.fld(e.v(bind + "_ik"), "value"),
-                    cve_value(e, cv),
+                e.call_m(
+                    bim(
+                        e,
+                        e.mb.eval_aspect_int(),
+                        "get",
+                        e.fld(e.v(bind + "_ik"), "value"),
+                        cve_value(e, cv),
+                    ),
+                    "wrap",
+                    int_t(e),
                 ),
-                e.mb.as_(
+                e.call_m(
                     bim(
                         e,
                         e.mb.eval_aspect_float_const(),
@@ -471,6 +493,7 @@ def const_int(e, cv, bind, fail_stmt):
                         e.fld(e.v(bind + "_fk"), "value"),
                         cve_value(e, cv),
                     ),
+                    "trunc",
                     int_t(e),
                 ),
             ),
@@ -3949,9 +3972,11 @@ def int_cast_from_const(e, st, literal):
                         e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, cv))),
                     ),
                 ),
-                e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                 e.if_only(
-                    e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
+                    e.not_(
+                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
+                    ),
                     ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
                 ),
                 e.if_only(

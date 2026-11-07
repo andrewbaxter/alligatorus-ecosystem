@@ -2,7 +2,7 @@
 node app (webgl_runner.js) in headless chromium's WebGL2. The pixel starts green; a failed check makes it red with
 the check's index (1-based, in the order roots.py stages them) and returns, and the app exits with that index (0
 when green). glsl has no structs, unions, options or interfaces the kit can declare (gaps), and GLSL ES forbids
-recursion and function values (exclusions)."""
+recursion (exclusions)."""
 
 import pathlib
 
@@ -24,7 +24,6 @@ EXCLUSIVE = ["chromium"]
 EXCLUSIONS = {
     "f3": "GLSL ES forbids recursion",
     "f4": "GLSL ES forbids recursion",
-    "f5": "GLSL ES has no function values",
 }
 
 CHECK_EXCLUSIONS = {}

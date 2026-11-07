@@ -52,9 +52,7 @@ class Body:
         return self._lo("matrix")
 
     def fn(self, key):
-        # A function value is the function's reference (`fn_ref`): called through it, and one chosen at run time
-        # (F5) is a reference of the same function type.
-        return self.e.call(self._lo("fn_ref"), self._lo("fn_" + key))
+        return self._lo("fn_" + key)
 
     def decl(self, key):
         return self._lo("decl_" + key)
@@ -145,7 +143,6 @@ def program(native, e, matrix_file, decls, fns, stmts):
     setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
     top = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("lib", e.import_local("lib", lib))]
-    top.append(e.let("fn_ref", e.fld(e.v("lib"), "fn_ref")))
     native.imports(e, top)
     top.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:

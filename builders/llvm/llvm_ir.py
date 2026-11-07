@@ -9,8 +9,7 @@ conversions are named constant functions taking `{value, to}`:
 `ptr_to_int` (`ptrtoint` to a 64-bit integer), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming
-one rule. A function's reference is `fn_ref(f)`, a constant of `fnptr(F)` (F the function's type): a pointer
-called indirectly, typed by the signature (two functions of one signature give one type). A null of a given
+one rule. A null of a given
 pointer type is `ref_fn({ref: "null", ty})`; a global's address is `ptr_cast({value: g, to: ptr(elem)})` in target
 code (its symbol is minted, so a reference is never spelled from the hint). Declarations (`extern_fn`, `func_fn`,
 `export_fn`, `ref_fn`, the module's `null` and `cstr`, the data factories' results) are host values: the lowering
@@ -331,7 +330,7 @@ def _data_defs(e, x):
         "h_init_int",
         body(
             e,
-            e.let("d", e.mb.as_(a(e, "n"), e.types_double())),
+            e.let("d", e.call_m(a(e, "n"), "to_float", e.types_double())),
             e.if_only(
                 or_b(
                     e,
@@ -1339,7 +1338,7 @@ def _count_ref(e, name):
             name,
             e.mb.operator_add(
                 e.mb.as_(e.call_m(e.v("refs"), "get", name), e.mb.types_int()),
-                num(e, 1),
+                e.int_of(1),
             ),
         ),
     )
@@ -3214,113 +3213,6 @@ def _fn_call_impl(e, x, obj, params, ret, varargs, callee, boundary):
     )
 
 
-def _fnptr_type(e, x):
-    """`lt_fnptr{fn}`: a pointer to a function of type `fn` (`ptr`), compared by the function type's signature; it
-    binds and stores like a pointer and is called indirectly (`call <ret> %p(...)`). Made by `llvm.fn_ref`.
-    """
-    self_type(
-        e,
-        x,
-        "lt_fnptr",
-        e.cat(e.s("fnptr("), bim0(e, ty(e), "desc", in_(e, "fn")), e.s(")")),
-        e.aspect_dispatch(
-            lv(e, "ltype_id"),
-            asp_id(e, "initial_bind"),
-            lv(e, "lfnptr_id"),
-            lv(e, "size_id"),
-            lv(e, "align_id"),
-            lv(e, "eq_id"),
-            op_id(e, "eq"),
-            op_id(e, "ne"),
-            asp_id(e, "bind"),
-            asp_id(e, "set"),
-            asp_id(e, "function"),
-        ),
-        body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
-        body(e, e.ret(ok_cve(e, a(e, "cv")))),
-        no_cast_to(e),
-        cast_to_panic(e),
-        body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "lfnptr"),
-                    is_equal(
-                        e,
-                        xx(e),
-                        in_(e, "fn"),
-                        acc(e, xx(e), a(e, "other"), "lfnptr", "fn"),
-                    ),
-                )
-            ),
-        ),
-    )
-    x.append(
-        e.impl_interface(
-            e.v("lt_fnptr"), t(e, "ltype"), e.p("ir", e.s("ptr")), e.p("ssa", outer(e))
-        )
-    )
-    x.append(e.impl_interface(e.v("lt_fnptr"), t(e, "lfnptr"), e.p("fn", in_(e, "fn"))))
-    op(
-        e,
-        x,
-        "lt_fnptr",
-        "eq",
-        try_er(e, cmp_body(e, e.s("icmp eq"), _xmod(e)), cve_t(e)),
-    )
-    op(
-        e,
-        x,
-        "lt_fnptr",
-        "ne",
-        try_er(e, cmp_body(e, e.s("icmp ne"), _xmod(e)), cve_t(e)),
-    )
-    bind_impl(
-        e,
-        x,
-        "lt_fnptr",
-        lambda rt: _xmod_in(e, rt),
-        lambda r: mk(
-            e,
-            "lbinding",
-            e.p("ty", _lv_ty(e, _lval_of(e, r))),
-            e.p("ptr", _lv_mem(e, _lval_of(e, r))),
-        ),
-    )
-    set_impl(e, x, "lt_fnptr", _xmod(e))
-    fn_ = asp(e, xx(e), in_(e, "fn"), "lfn")
-    # the callee: the pointer as an operand, called as a value of the function type (`callsig` reads its signature)
-    _fn_call_impl(
-        e,
-        x,
-        "lt_fnptr",
-        im0(e, "lfn", "params", fn_),
-        im0(e, "lfn", "ret", fn_),
-        im0(e, "lfn", "varargs", fn_),
-        [
-            e.let(
-                "fcv",
-                unwrap_cve_m(
-                    e,
-                    try_er(
-                        e,
-                        _operand(
-                            e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")
-                        ),
-                        cve_t(e),
-                    ),
-                ),
-            ),
-            append_code(e, e.v("out"), cve_code(e, e.v("fcv"))),
-            e.let(
-                "fnv", _lval_new(e, in_(e, "fn"), _lv_ref(e, _lval_of(e, e.v("fcv"))))
-            ),
-        ],
-        False,
-    )
-
-
 def _kptr(e, pointee):
     """In a body under the module-level `k`: the pointer type to `pointee`."""
     return e.call(e.fld(e.lower_v("k"), "h_ptr"), pointee)
@@ -3456,7 +3348,6 @@ def module(e):
     )
     def_iface(e, x, "lfloat", e.p("bits", int_t(e)))
     def_iface(e, x, "lptr", e.p("pointee", ty(e)))
-    def_iface(e, x, "lfnptr", e.p("fn", ty(e)))
     def_iface(e, x, "larr", e.p("elem", ty(e)), e.p("count", int_t(e)))
     def_iface(e, x, "lvoid")
     def_iface(e, x, "lslot", e.p("base", ty(e)), e.p("ptr", str_(e)))
@@ -3849,7 +3740,6 @@ def module(e):
     )
     def_obj(e, x, "lt_float", "llvm float type", e.rec(e.p("bits", int_t(e))))
     def_obj(e, x, "lt_ptr", "llvm pointer type", e.rec(e.p("pointee", ty(e))))
-    def_obj(e, x, "lt_fnptr", "llvm function pointer type", e.rec(e.p("fn", ty(e))))
     def_obj(
         e,
         x,
@@ -5250,8 +5140,6 @@ def module(e):
     )
     _fn_def(e, x, "c_ptr", ty(e), ty(e))
     fn_impl(e, x, "c_ptr", body(e, e.ret(mk(e, "lt_ptr", e.p("pointee", e.v("arg"))))))
-    _fn_def(e, x, "c_fnptr", ty(e), ty(e))
-    fn_impl(e, x, "c_fnptr", body(e, e.ret(mk(e, "lt_fnptr", e.p("fn", e.v("arg"))))))
     _fn_def(e, x, "c_array", e.rec(e.p("elem", ty(e)), e.p("count", int_t(e))), ty(e))
     fn_impl(
         e,
@@ -6883,7 +6771,7 @@ def module(e):
                             e.p(
                                 "count",
                                 e.mb.operator_add(
-                                    e.fld(e.v("bytes"), "len"), num(e, 1)
+                                    e.fld(e.v("bytes"), "len"), e.int_of(1)
                                 ),
                             ),
                         ),
@@ -7314,7 +7202,7 @@ def module(e):
         e,
         x,
         "lt_int",
-        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), num(e, 7)), num(e, 8)),
+        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), e.int_of(7)), e.int_of(8)),
         _int_hash_body(e),
         "0",
         _lval_new,
@@ -7323,13 +7211,12 @@ def module(e):
         e,
         x,
         "lt_float",
-        e.mb.operator_div(in_(e, "bits"), num(e, 8)),
+        e.mb.operator_div(in_(e, "bits"), e.int_of(8)),
         None,
         "0.0",
         _lval_new,
     )
     value_aspects(e, x, "lt_ptr", num(e, 8), _ptr_hash_body(e), "null", _lval_new)
-    value_aspects(e, x, "lt_fnptr", num(e, 8), None, None, _lval_new)
     self_type(
         e,
         x,
@@ -7716,7 +7603,7 @@ def module(e):
                             to_str(
                                 e,
                                 e.mb.as_(
-                                    e.mb.as_(e.v("d"), e.types_float()),
+                                    e.call_m(e.v("d"), "to_float", e.types_float()),
                                     e.types_double(),
                                 ),
                             ),
@@ -8850,7 +8737,6 @@ def module(e):
         ],
         False,
     )
-    _fnptr_type(e, x)
     self_type(
         e,
         x,
@@ -9982,7 +9868,6 @@ def module(e):
     _initial_bind_impl(e, x, "lt_int")
     _initial_bind_impl(e, x, "lt_float")
     _initial_bind_impl(e, x, "lt_ptr")
-    _initial_bind_impl(e, x, "lt_fnptr")
     _initial_bind_impl(e, x, "lt_arr")
     _initial_bind_impl(e, x, "lt_struct")
     _initial_bind_impl(e, x, "lt_fn")
@@ -10047,96 +9932,6 @@ def module(e):
 
     target_mb.named_conv(e, x, "ptr_cast_b", "llvm.ptr_cast", ptr_src, lptr, ptr_cast)
     target_mb.named_conv(e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lfn, lptr, fn_ref)
-
-    # `fn_ref(f)`: the reference to the function `f` as a constant of `fnptr(F)`, F its function type: a declared
-    # function's symbol, or a function dependency's (defined in the current module on first use, as a call does).
-    def dep_field(name):
-        return acc(e, xx(e), e.v("rt"), "lfdep_m", name)
-
-    tm.const_fn(
-        e,
-        x,
-        "fn_ref_b",
-        "llvm.fn_ref",
-        body(
-            e,
-            e.let("argv", a(e, "argument")),
-            e.if_only(
-                e.not_(cve_has(e, e.v("argv"))),
-                ret_m(e, err_cve(e, loc(e), "llvm.fn_ref: argument has no value")),
-            ),
-            e.let("rt", cve_type(e, e.v("argv"))),
-            e.if_only(
-                lfn(e.v("rt")),
-                ret_m(
-                    e,
-                    fn_ref(
-                        e.v("argv"), mk(e, "lt_fnptr", e.p("fn", base_of(e.v("rt"))))
-                    ),
-                ),
-            ),
-            e.if_only(
-                e.not_(has(e, xx(e), e.v("rt"), "lfdep_m")),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s("llvm.fn_ref: not a function or function dependency: "),
-                            ty_desc(e, e.v("rt")),
-                        ),
-                    ),
-                ),
-            ),
-            e.if_only(
-                e.not_(e.fld(dep_field("body"), "is_some")),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s("llvm: function dependency "),
-                            dep_field("name"),
-                            e.s(" is declared but not implemented"),
-                        ),
-                    ),
-                ),
-            ),
-            e.let(
-                "fref",
-                unwrap_m(
-                    e,
-                    target_mb.def_func_once(
-                        e,
-                        _xmod(e),
-                        dep_field("id"),
-                        dep_field("name"),
-                        dep_field("params"),
-                        dep_field("ty"),
-                        dep_field("body"),
-                        "@",
-                    ),
-                    e.mb.types_cve(),
-                ),
-            ),
-            e.ret(
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        cve_code(e, e.v("argv")),
-                        _lval_new(
-                            e,
-                            mk(e, "lt_fnptr", e.p("fn", dep_field("ty"))),
-                            e.v("fref"),
-                        ),
-                    ),
-                )
-            ),
-        ),
-    )
 
     # `num_cast`: the C conversion between numeric types, named once at the site instead of per rule: integers wrap
     # (truncate, or extend by the source's signedness), floats truncate toward zero into integers, integers and
@@ -10282,7 +10077,6 @@ def module(e):
     )
     for name, spec in [
         ("ptr", "type"),
-        ("fnptr", "type"),
         ("tuple", ("tuple", "type", tm.ty(e))),
         ("record", ("map", "type")),
         ("record_declare", "str"),
@@ -10330,7 +10124,6 @@ def module(e):
     passthrough = [
         "field_t",
         "ptr",
-        "fnptr",
         "array",
         "field",
         "struct",
@@ -10378,7 +10171,7 @@ def module(e):
             )
         )
         defs.append(e.p("h_" + name, e.v("c_" + name)))
-    for name in CONV_NAMES + ["fn_ref"]:
+    for name in CONV_NAMES:
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
     for obj in [
         "lt_int",
@@ -10711,7 +10504,7 @@ def module(e):
         passthrough
         + ["h_" + n for n in passthrough[1:]]
         + CONV_NAMES
-        + ["fn_ref", "type_id", "int_id"]
+        + ["type_id", "int_id"]
     ):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
@@ -10732,7 +10525,7 @@ def module(e):
         passthrough
         + ["h_" + n for n in passthrough[1:]]
         + CONV_NAMES
-        + ["fn_ref", "type_id", "int_id"]
+        + ["type_id", "int_id"]
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

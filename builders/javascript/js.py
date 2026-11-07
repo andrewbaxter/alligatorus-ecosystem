@@ -641,8 +641,8 @@ def _jw(e, piece, *args):
 
 
 def _utf8(e, text):
-    """A string's bytes, as the json writer takes keys and strings."""
-    return e.call(e.mb.eval_str_utf8(), text)
+    """A string's bytes, as the json writer takes keys and strings (unsigned)."""
+    return tm.ubytes(e, e.call(e.mb.eval_str_utf8(), text))
 
 
 def _line(e, text, frame):
@@ -903,7 +903,7 @@ def _const_double(e, cv):
 def _num_literal(e, bigint):
     """A constant number cast to `number` (its value as a literal) or `bigint` (an integral value, `5n`)."""
     lit = e.if_else(
-        e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d")),
+        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d")),
         to_str(e, e.v("l")),
         to_str(e, e.v("d")),
     )
@@ -911,7 +911,9 @@ def _num_literal(e, bigint):
     if bigint:
         checks.append(
             e.if_only(
-                e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
+                e.not_(
+                    e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
+                ),
                 ret_m(
                     e,
                     err_cve(
@@ -925,7 +927,7 @@ def _num_literal(e, bigint):
         lit = _cat(e, to_str(e, e.v("l")), "n")
     return e.seq(
         e.let("d", _const_double(e, a(e, "cv"))),
-        e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+        e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
         *checks,
         ret_m(e, ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), _jval(e, outer(e), lit)))),
     )
