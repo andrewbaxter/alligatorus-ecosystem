@@ -130,87 +130,102 @@ wrong reason. A comparison stands in for a bool value.
 
 ## Results
 
-2026-10-29, ecosystem `96886e3` + this matrix, compiler `f7822ae3`. ✓ passes; ✗ fails; for a negative case, "twin"
-is its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed
-by the kit (its GAPS and EXCLUSIONS; `tests/matrix/excluded`). The checks added on 2026-11-06 (N2 grouping, N3
-integer truncation, N4 unequal and negative comparisons, N6, I2 `~`, I3 logical shift, U1, B3 bool local, C1 chain,
-F1 bool parameter, X4 `==`/`<`/bool, X15, X16) have not been run yet.
+2026-11-07, ecosystem `ce82738` (the fill-in: dynamic/compiler, native, js and glsl streams merged), compiler
+`ea3ea4a4` on branch `target-matrix`. ✓ passes; ✗ fails; for a negative case, "twin" is its accepted-forms module
+failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by the kit (its GAPS,
+EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (29 of them).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
-| N1 const to each type | ✓ | ✓ | ✓ | ✓ | ✗ |
-| N2 + - * and negate | ✓ | ✓ | ✓ | ✓ | ✓ |
-| N3 exact division | ✓ | ✓ | ✓ | ✓ | ✓ |
-| N4 comparisons | ✓ | ✓ | ✓ | ✗ | ✗ |
-| N5 conversions | ✗ | ✓ | ✓ | ✗ | ✓ |
+| N1 const to each type | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N2 + - * and negate, grouped | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N3 exact division; integer division truncates | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N4 comparisons | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N5 conversions | ✓ | ✓ | ✓ | ✓ | ✓ |
+| N6 float fractions | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I1 remainder | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I2 bitwise | ✓ | ✓ | ✓ | ✓ | ✓ |
 | I3 shifts | ✓ | ✓ | ✓ | ✓ | ✓ |
-| B1 bool consts and equality | ✗ | ✗ | ✗ | ✓ | ✓ |
-| B2 and, or, not, short-circuit | ✗ | ✗ | ✗ | ✗ | ✗ |
-| B3 mutable locals | ✓ | ✓ | ✓ | ✗ | ✗ |
-| C1 if/else | ✓ | ✓ | ✓ | ✗ | ✗ |
-| C2 loop left by a labeled return | ✓ | ✓ | ✓ | ✗ | ✗ |
-| C3 skipping an iteration | ✓ | ✓ | ✓ | ✗ | ✗ |
-| C4 nested loops, inner leaves outer | ✓ | ✓ | ✓ | ✗ | ✗ |
-| C5 labeled block left with a value | ✓ | ✓ | ✓ | ✓ | ✗ |
-| C6 early return from inside a loop | ✗ | ✗ | ✗ | ✗ | ✗ |
-| F1 functions of 0, 1 and 3 parameters | ✓ | ✓ | ✓ | ✓ | ✓ |
-| F2 a function with no return value | ✓ | ✓ | ✓ | ✓ | ✗ |
-| F3 recursion | ✗ | ✗ | ✗ | ✗ | excl |
-| F4 mutual recursion | ✗ | ✗ | ✗ | ✗ | excl |
-| F5 a function value chosen at run time | ✗ | ✗ | ✗ | ✗ | excl |
-| D1 a struct: construct, read fields | ✓ | ✗ | ✓ | ✓ | gap |
-| D2 a nested struct | ✓ | ✗ | ✓ | ✓ | gap |
-| D3 a struct passed to and returned from a function | ✓ | ✗ | ✗ | ✓ | gap |
-| D4 a struct field assigned | ✓ | ✗ | ✓ | ✓ | gap |
-| D5 a tuple: construct, read components | ✓ | ✗ | ✗ | gap | ✗ |
-| D6 a union: variants with and without a payload, match | ✓ | gap | gap | gap | gap |
+| U1 unsigned values above the signed range | ✓ | ✓ | ✓ | ✓ | ✓ |
+| B1 bool consts and equality | ✓ | ✓ | ✓ | ✓ | ✓ |
+| B2 and, or, not, short-circuit | ✓ | ✓ | ✓ | ✓ | ✓ |
+| B3 mutable locals | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C1 if/else | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C2 loop left by a labeled return | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C3 skipping an iteration | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C4 nested loops, inner leaves outer | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C5 labeled block left with a value | ✓ | ✓ | ✓ | ✓ | ✓ |
+| C6 early return from inside a loop | ✓ | ✓ | ✓ | ✓ | ✓ |
+| F1 functions of 0, 1 and 3 parameters, a bool parameter | ✓ | ✓ | ✓ | ✓ | ✓ |
+| F2 a function with no return value | ✓ | ✓ | ✓ | ✓ | ✓ |
+| F3 recursion | ✓ | ✓ | ✓ | ✓ | excl |
+| F4 mutual recursion | ✓ | ✓ | ✓ | ✓ | excl |
+| F5 a function value chosen at run time | ✗ | ✓ | ✓ | ✓ | excl |
+| D1 a struct: construct, read fields | ✓ | ✓ | ✓ | ✓ | gap |
+| D2 a nested struct | ✓ | ✓ | ✓ | ✓ | gap |
+| D3 a struct passed to and returned from a function | ✓ | ✓ | ✓ | ✓ | gap |
+| D4 a struct field assigned | ✓ | ✓ | ✓ | ✓ | gap |
+| D5 a tuple: construct, read components | ✓ | ✓ | ✓ | gap | ✓ |
+| D6 a union: variants with and without a payload, match | ✓ | ✓ | ✓ | gap | gap |
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | gap | gap |
 | D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
 | D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
 | O1 an interface with two implementations, called through the interface | ✓ | gap | gap | gap | gap |
-| X1 non-integral const to an integer type |  ✗ 8/8 accepted | ✓ | ✓ | ✓ | ✓ |
-| X2 negative const to an unsigned type |  ✗ 4/4 accepted | ✓ | ✓ | ✓ | ✓ |
-| X3 const of the wrong kind | ✓ | ✗ twin ✗ 1/21 accepted | ✗ twin ✗ 1/21 accepted | ✓ | ✓ |
-| X4 binary operator on mismatched types |  ✗ 4/6 accepted | ✓ | ✓ | ✓ | ✓ |
-| X5 argument of the wrong type | ✓ |  ✗ 1/1 accepted |  ✗ 1/1 accepted | ✓ | ✓ |
+| X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X4 binary operator on mismatched types | ✗ 12/19 accepted | ✓ | ✓ | ✓ | ✓ |
+| X5 argument of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X6 wrong argument count | ✓ | ✓ | ✓ | ✓ | ✓ |
-| X7 return value of the wrong type | ✓ |  ✗ 1/1 accepted |  ✗ 1/1 accepted | ✓ |  ✗ 1/1 accepted |
-| X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✗ twin | ✗ twin | ✓ | gap |
-| X9 reading an unknown field | ✓ | ✗ twin | ✗ twin | ✓ | gap |
-| X10 constructing an unknown union variant | ✓ | gap | gap | gap | gap |
-| X11 non-exhaustive match | ✓ | gap | gap | gap | gap |
-| X12 non-bool if condition |  ✗ 1/1 accepted | ✓ | ✓ | ✗ twin | ✗ twin |
-| X13 valued if without else | ✓ | ✓ | ✓ | ✓ | ✗ twin |
-| X14 implicit narrowing of a run-time value | ✗ twin ✗ 7/7 accepted | ✓ | ✓ | ✓ | ✓ |
+| X7 return value of the wrong type | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X8 struct literal with a missing, an unknown or a wrongly typed field | ✓ | ✓ | ✓ | ✓ | gap |
+| X9 reading an unknown field | ✓ | ✓ | ✓ | ✓ | gap |
+| X10 constructing an unknown union variant | ✓ | ✓ | ✓ | gap | gap |
+| X11 non-exhaustive match | ✓ | ✓ | ✓ | gap | gap |
+| X12 non-bool if condition | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X13 valued if without else | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X14 implicit narrowing of a run-time value | ✗ 7/7 accepted | ✓ | ✓ | ✓ | ✓ |
+| X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
+| X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 32/46, wat 24/46, llvm 27/46, js 25/46, glsl 15/43
+pass/fail(+gaps): dynamic 45/50, wat 47/50, llvm 47/50, js 42/50, glsl 34/47
 
-Notable causes (first error of the failing module):
+Remaining failures, all on dynamic, all waiting on a decision (below):
 
-- B1, B2, X3 twin (wat, llvm): `true as i1` is rejected ("source bool cannot convert to dest u1"). dynamic: `bool`
-  has no `!=` (B1) or `and` (B2).
-- B2 short-circuit, B3, C1–C4, X12 twin (js): assigning a local is rejected ("this value is not a variable, field or
-  element"); N4's `if` check hits the same.
-- N5: dynamic has no `wrap`/`to_float`/`trunc`; js has `to_number`/`to_bigint` instead (js: since 2026-11-07 the
-  standard `b.wrap(bigint)`, `x.to_float(number)`, `n.trunc(bigint)`).
-- C6 (every target): a `return` inside a `loop` leaves the block's end reachable ("return sites yield a value but
-  the end of the block is reachable without one"), also in a plain dynamic function.
-- F3, F4: wat, llvm and js can't name a function in its own (or an earlier function's) body ("No bound value
-  fn_fact_i8"); dynamic crashes (`IllegalStateException: source_func_result::field`).
-- F5: no target unifies two functions in a valued `if` (wat/llvm "if branches must yield values", dynamic
-  "definition_set_function cannot convert", js `ClassCastException`).
-- D1–D4, X8/X9 twins (wat): record-wasm's owned record doesn't cast from a record literal; a record field of record
-  type is rejected ("cty must be a type known at compile time").
-- D3 (llvm): `ClassCastException` (Opt$None to Opt$Some) passing a struct to a function; X8/X9 twins: "struct value
-  is not addressable" reading a field of a struct literal.
-- D5 (wat, llvm, glsl): a tuple literal of target values can't be bound ("Value with a JVM representation is being
-  bound under a non-JVM target").
-- X1, X2, X4, X12, X14 (dynamic): `1.5`/`-1` const casts, mixed-type `+`, a numeric `if` condition and `as`
-  narrowing are all accepted.
-- X5, X7 (wat, llvm; X7 glsl): a bool (i1) is accepted as a numeric argument or return value.
-- glsl: loops are unsupported (C2–C4, C6); every block check fails (no labeled exits, below).
+- X4 (12 of 19 rejected modules build), X14 (7 of 7): dynamic numerics are not strict. A mixed-type binary
+  operation promotes, and `as` narrows a run-time value. The strict rules (no implicit mixing, `as` lossless only,
+  same-type arithmetic keeping its type) were implemented and reverted: they break ecosystem code that mixes types
+  at run time (`double * int` under `vec-wasm`/`lifetimes`, `long < int` under `merman-editor`, `ni.i + 1`
+  promoting to double in `core/values.atz`, `l.expr.value as int` in `core/srcmap.atz`, 117 tests in all).
+- F5 (dynamic): the dynamic target has no run-time function type. Every definition-set function is its own
+  constant type, so a valued `if` over two functions can't be typed by signature. The check passes on the other
+  targets only because their kits hand every function op to the checks as a function reference value (wat
+  `fn_ref` + `call_indirect`, llvm `fnptr`/`fn_ref` with an indirect call, js `fn_x as <its fn type>`): the
+  compiler's `if` converts later arms to the first arm's raw value type before `targetIf`, so two different
+  function constants can't share a valued `if` (ConstEval, around line 1480). That makes every matrix call on
+  those targets indirect; marking function-valued ops in the kit contract would restore direct calls elsewhere.
+
+What the fill-in changed (2026-11-07):
+
+- dynamic (compiler): bool `!=`, `and`, `or` (short-circuit, the right operand evaluated in a forked scope);
+  `wrap`/`to_float`/`trunc` on every numeric type (float to `uint`/`ulong` truncation fixed on the way); a run-time
+  `if` condition must convert to bool; a field read on a non-type object constant is a captured error (was a
+  `ClassCastException`). C6 was not a compiler bug: an unlabeled `return` leaves the loop body, so the case now
+  labels the function body and returns to it.
+- wat, llvm: `i1` is the target's bool (accepts itself and bool constants only, numbers never convert to it, no
+  integer type accepts it; lossless int widening kept); structs are `wasm.record` / `llvm.record` (`llvm.struct` is
+  the memory/initializer struct: fields need an address); functions are declared before any body
+  (`func_declare` + `func_impl`); llvm gained `fnptr`/`fn_ref`; unions via `union-wasm`/`union-llvm` closed D6,
+  X10, X11. json-dynamic's `bool` event now carries a bool, not an int.
+- js: a binding's read is a place (`set` assigns its `var`); `and`/`or` short-circuit; `to_number`/`to_bigint`
+  replaced by `wrap`/`to_float`/`trunc`; `func_declare`/`func_impl` (a declared function is defined in a module on
+  first use; a use before its body is an error); the `if`/`match` hook types its result by the declaration's named
+  type; per-check exclusions (`CHECK_EXCLUSIONS`), used for `ushr` on bigint.
+- glsl: labeled exits and loops per the design below (`glsl_flow.py`: `break`/`continue`/`return` when they map
+  directly, else the block outlined into a synthetic function with `in`/`inout` parameters; the two-label path
+  exists but no case exercises it); `return` goes through the exit path and is cast to the return type (rejects
+  X7); `ushr` as `int(uint(a) >> b)`; int/uint constants range-checked; `main`'s body is labeled so a failed check
+  leaves the shader.
 
 ## Adding a target
 
@@ -233,11 +248,18 @@ GLSL has no labels, only `break`, `continue` and `return`. Lowering, chosen for 
 
 Every block check (`yield` is a labeled return out of the check's block) depends on this on glsl.
 
-## Open at the merge (2026-11-06)
+## Open (2026-11-07)
 
-- master since gained `union-wasm.atz` / `union-llvm.atz` (tagged unions with payloads, read with `match`): the
-  wat and llvm kits can declare D6/X10/X11 with it, closing those gaps.
-- wat structs: the kit declares them with record-wasm's owned record, which doesn't cast from a record literal
-  (D1–D4 fail); master's `wat-record-test` and `struct-test-wasm` show the current record forms to author against.
+- Strict dynamic numerics (X4, X14): decide whether the dynamic target forbids implicit mixing and narrowing. If
+  so, the ecosystem migrates first: mixed-type sites become explicit `wrap`/`to_float`/`trunc`, and number literals
+  adopt the other operand's type (today they are all double constants).
+- A dynamic run-time function type with a signature (F5), e.g. `types.function(arg, ret)` that a definition-set
+  function casts to when the signature matches; and whether a valued `if`/`match` over function constants infers it
+  or the arms cast explicitly (then cases.py adds the cast). The compiler's `if` converting later arms to the first
+  arm's raw type before `targetIf` is the same limitation on the other targets (their kits pass function refs).
+- Native int widening: `i8` to `i16` (and the other lossless int widenings) is still implicit on wat and llvm; the
+  matrix doesn't test it either way.
+- llvm: passing an `llvm.struct` (the memory/initializer struct) to a function raises `ClassCastException`
+  (`Opt$None` to `Opt$Some`) in the compiler instead of an error.
 - Strings are not in the matrix: a string const, a concatenation and an equality would be a case over the targets
   with a string type (js, dynamic, wat's text-wasm), a gap elsewhere; decide whether that belongs here.
