@@ -21,6 +21,8 @@ EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
+CHECK_EXCLUSIONS = {}
+
 GAPS = {
     "d8": "a struct holds its fields by value, and there is no forward-declared struct to point to",
     "d9": "a struct holds its fields by value, and there is no forward-declared struct to point to",

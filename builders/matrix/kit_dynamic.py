@@ -19,6 +19,8 @@ EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
+CHECK_EXCLUSIONS = {}
+
 GAPS = {
     "d8": "a struct is a record of its field types, made from them: it can't contain itself",
     "d9": "a struct is a record of its field types, made from them: it can't contain itself",

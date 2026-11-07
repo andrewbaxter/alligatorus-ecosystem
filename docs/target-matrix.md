@@ -25,7 +25,10 @@ Targets: **dynamic** (the builtin target, run as the module compiles), **wat** (
 - **No silent gaps.** A kit lists the cases it excludes (by design: GLSL forbids recursion) and the cases it can't
   express yet (gaps: a target lacking unions), each with a reason. Every gap is a failing test
   (`gap-<target>-<case>.att`, a check through `gap.sh` printing the reason); exclusions are listed in
-  `tests/matrix/excluded`.
+  `tests/matrix/excluded`. When only one check on one op assignment is impossible by the target's nature (js
+  can't shift a bigint right logically: `>>>` is number-only), the kit excludes that check alone
+  (`CHECK_EXCLUSIONS`, with the reason): the root doesn't stage it, the case's other checks still run, and it is
+  listed in `excluded` as `<target>-<check>-<assignment>`.
 - **Negative cases have a twin.** Since only the exit status is checked, a negative case's module of accepted forms
   must pass, and each rejected form is its own module (one per check and type), so a rejection can't come from
   anything else, and one type rejecting can't hide another accepting.
@@ -122,7 +125,7 @@ wrong reason. A comparison stands in for a bool value.
 - `at test tests/matrix` runs them (or one file: `at test tests/matrix/matrix-wat-n2.att`). glsl needs `$CHROMIUM`
   (or `chromium` on PATH) and node; js needs node.
 - A failing module's status is the index of its first failed check, in the order `roots.py` stages them (a case's
-  checks in order, each over its types in the kit's category order); dynamic panics with the check's name and
+  checks in order, each over its types in the kit's category order, less its check exclusions); dynamic panics with the check's name and
   types.
 
 ## Results
@@ -190,7 +193,8 @@ Notable causes (first error of the failing module):
   has no `!=` (B1) or `and` (B2).
 - B2 short-circuit, B3, C1–C4, X12 twin (js): assigning a local is rejected ("this value is not a variable, field or
   element"); N4's `if` check hits the same.
-- N5: dynamic has no `wrap`/`to_float`/`trunc`; js has `to_number`/`to_bigint` instead.
+- N5: dynamic has no `wrap`/`to_float`/`trunc`; js has `to_number`/`to_bigint` instead (js: since 2026-11-07 the
+  standard `b.wrap(bigint)`, `x.to_float(number)`, `n.trunc(bigint)`).
 - C6 (every target): a `return` inside a `loop` leaves the block's end reachable ("return sites yield a value but
   the end of the block is reachable without one"), also in a plain dynamic function.
 - F3, F4: wat, llvm and js can't name a function in its own (or an earlier function's) body ("No bound value
@@ -210,8 +214,8 @@ Notable causes (first error of the failing module):
 
 ## Adding a target
 
-Write `builders/matrix/kit_<target>.py` (see `roots.py` for the contract: TARGET, RUN, TYPES, EXCLUSIONS, GAPS,
-`program`) and add it to `table.KITS`. Every case is then generated for it unless excluded or listed as a gap.
+Write `builders/matrix/kit_<target>.py` (see `roots.py` for the contract: TARGET, RUN, TYPES, EXCLUSIONS,
+CHECK_EXCLUSIONS, GAPS, `program`) and add it to `table.KITS`. Every case is then generated for it unless excluded or listed as a gap.
 
 ## glsl labeled exits
 

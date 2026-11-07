@@ -21,6 +21,8 @@ EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
+CHECK_EXCLUSIONS = {}
+
 GAPS = {
     "d8": "record-wasm takes constant field types: a record type can't name itself before it exists",
     "d9": "record-wasm takes constant field types: a record type can't name itself before it exists",

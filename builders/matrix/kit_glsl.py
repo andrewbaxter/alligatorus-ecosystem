@@ -27,6 +27,8 @@ EXCLUSIONS = {
     "f5": "GLSL ES has no function values",
 }
 
+CHECK_EXCLUSIONS = {}
+
 _NO_STRUCT = "the glsl target has no user struct types"
 _NO_UNION = "the glsl target has no unions"
 
