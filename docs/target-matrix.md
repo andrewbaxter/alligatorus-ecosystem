@@ -143,10 +143,10 @@ wrong reason. A comparison stands in for a bool value.
 2026-11-07, ecosystem branch `target-matrix` after `c64c861` with the numeric operation rule (N7, the reduced X4,
 wat/llvm widening through `target_mb.num_op`), compiler `625d4a4c` on branch `target-matrix` (numeric binary
 operations keep their type, widen losslessly, constants adopt), then the js data cases (D5, D6, D7, O1, X10,
-X11). ✓ passes; ✗ fails; for a negative case, "twin" is
+X11), then O1 on wat and llvm (`iface-tagged`). ✓ passes; ✗ fails; for a negative case, "twin" is
 its accepted-forms module failing and "n/m accepted" counts rejected modules that built; gap and excl as listed by
-the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (23
-of them); every other test passes (576 tests, 23 failed).
+the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). Every gap test fails as designed (21
+of them); every other test passes (576 tests, 21 failed).
 
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
@@ -183,7 +183,7 @@ of them); every other test passes (576 tests, 23 failed).
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | gap |
 | D8 a self-referential type: a list of three nodes, summed by walking it | gap | gap | gap | gap | gap |
 | D9 mutually recursive types, walked across | gap | gap | gap | gap | gap |
-| O1 an interface with two implementations, called through the interface | ✓ | gap | gap | ✓ | gap |
+| O1 an interface with two implementations, called through the interface | ✓ | ✓ | ✓ | ✓ | gap |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X3 const of the wrong kind | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -201,7 +201,7 @@ of them); every other test passes (576 tests, 23 failed).
 | X15 const outside the type's range | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X16 a value of the wrong type assigned to a local | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-pass/fail(+gaps): dynamic 48/50, wat 47/50, llvm 47/50, js 48/50, glsl 35/48
+pass/fail(+gaps): dynamic 48/50, wat 48/50, llvm 48/50, js 48/50, glsl 35/48
 
 X14 passes on dynamic since `c1c378c9`. Its ecosystem migration: runtime narrowing sites became
 `wrap`/`trunc`/`to_float` (`srcmap`, `enumeration`, `destructor`, `webgl-uniforms`, `webidl`, `webidl-wasm`,
@@ -229,7 +229,18 @@ What the fill-in changed (2026-11-07):
   integer type accepts it; lossless int widening kept); structs are `wasm.record` / `llvm.record` (`llvm.struct` is
   the memory/initializer struct: fields need an address); functions are declared before any body
   (`func_declare` + `func_impl`); unions via `union-wasm`/`union-llvm` closed D6, X10, X11. json-dynamic's `bool`
-  event now carries a bool, not an int.
+  event now carries a bool, not an int. Then O1 (2026-11-07): `iface-tagged-wasm`/`iface-tagged-llvm` (one builder,
+  `collections/iface_tagged.py`, like union's) declare an interface over its closed set of implementations at once,
+  `iface.declare{methods: {m: ret}, impls: {A: {self, methods: {m: f}}}}`; its value is by value, the target's
+  tuple `(i32 tag, s_A, s_B, ...)` (the held implementation's value in its component, zeros elsewhere) viewed as the
+  interface type, which a value of an implementation's type converts to (`a as S`, or as an argument); `S.m` is a
+  method reference (`S.m((x))`, the receiver converted to the interface) calling the method's dispatch function, a
+  dependency comparing the tag with each implementation's index and returning that implementation's function on its
+  component. The kit (`kit_native`) makes each implementation a named record (`record_declare`, so `A` and `B` over
+  the same inner type stay distinct) holding `inner`, with function dependencies for `A.new` and each method (over
+  the record), then the interface over them at the module's top. iface-wasm (the pointer + vtable interface over
+  owned objects in linear memory, called on the value, `x.m(..)`) stays as it is for its users (closure-wasm): it is
+  a different, open-world type, not a second form of this one.
 - js: a binding's read is a place (`set` assigns its `var`); `and`/`or` short-circuit; `to_number`/`to_bigint`
   replaced by `wrap`/`to_float`/`trunc`; `func_declare`/`func_impl` (a declared function is defined in a module on
   first use; a use before its body is an error); the `if`/`match` hook types its result by the declaration's named

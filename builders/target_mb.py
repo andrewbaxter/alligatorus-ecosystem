@@ -2726,6 +2726,23 @@ def codes(e, *codes):
     return unwrap_m(e, code_seq(e, *codes), e.mb.types_cve())
 
 
+def zero_of(e, store_type):
+    """The code value of the zero of `store_type` (values.atz's `zero_i`; the module binds `values`)."""
+    return unwrap_cve_m(
+        e,
+        bim(
+            e,
+            e.lower(e.fld(e.v("values"), "zero_i")),
+            "zero",
+            e.fld(
+                lookup(e, xx(e), store_type, e.lower(e.fld(e.v("values"), "zero_i"))),
+                "value",
+            ),
+            e.rec(p("xx", xx(e)), p("loc", loc(e))),
+        ),
+    )
+
+
 def retag_values(e, cv, typ):
     """The runtime value of `cv` (a variable reference: it is spliced twice) viewed as `typ` (values.atz's `retag`,
     implemented by the target's value objects), with the code of `cv`."""

@@ -1,6 +1,7 @@
 """The matrix kit of the wat target: a case's checks run in a wasi app's `_start`, and a failed check exits with
 its index (1-based, in the order roots.py stages them) through `proc_exit`; passing every check exits 0. A struct
-is a `wasm.record` (named multi-value, made by casting a record literal)."""
+is a `wasm.record` (named multi-value, made by casting a record literal); an interface an
+`iface-tagged-wasm` interface (kit_native)."""
 
 from . import kit_native
 
@@ -26,7 +27,6 @@ CHECK_EXCLUSIONS = {}
 GAPS = {
     "d8": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
     "d9": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
-    "o1": "iface-wasm calls methods on the value (`x.m(...)`) with owned self types, not through the interface (`S.m(x)`)",
 }
 
 
@@ -55,6 +55,7 @@ NATIVE = kit_native.Native(
     prims=TYPES["int"] + TYPES["uint"] + TYPES["float"] + ["i1", "void"],
     union_file="union-wasm.atz",
     option_file="option-wasm.atz",
+    iface_file="iface-tagged-wasm.atz",
     fail=lambda e, body, index: e.call(body._lo("proc_exit"), e.mb.as_(e.n(index), body.ty("u32"))),
     exit_ok=lambda e, body: [],
     imports=_imports,

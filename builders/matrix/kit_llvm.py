@@ -1,6 +1,7 @@
 """The matrix kit of the llvm target: a case's checks run in a native app's `main`, and a failed check returns
 its index (1-based, in the order roots.py stages them) as the exit status; passing every check returns 0. A struct
-is an `llvm.record` (a named aggregate value, made by casting a record literal)."""
+is an `llvm.record` (a named aggregate value, made by casting a record literal); an interface an
+`iface-tagged-llvm` interface (kit_native)."""
 
 from ..root_mode import APP, root_mode_finish
 from . import kit_native
@@ -27,7 +28,6 @@ CHECK_EXCLUSIONS = {}
 GAPS = {
     "d8": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
     "d9": "a record holds its fields by value, so a record holding an option of itself would be infinite: a self-reference needs a pointer or an owned handle, which the case's value form (`ON.some(node)`) has no place for",
-    "o1": "llvm has no interfaces",
 }
 
 
@@ -39,6 +39,7 @@ NATIVE = kit_native.Native(
     prims=TYPES["int"] + TYPES["uint"] + TYPES["float"] + ["i1", "void"],
     union_file="union-llvm.atz",
     option_file="option-llvm.atz",
+    iface_file="iface-tagged-llvm.atz",
     fail=lambda e, body, index: e.ret(e.mb.as_(e.n(index), body.ty("i32"))),
     exit_ok=lambda e, body: [e.ret(e.mb.as_(e.n(0), body.ty("i32")))],
     imports=lambda e, top: None,
