@@ -1,12 +1,16 @@
 """wat-2.0.atz: WebAssembly text target.
 
 Conversions: `as` only converts losslessly and never between pointer types or between pointers and integers; a
-pointer type casts from itself and from constant literals. The unsafe conversions are named constant functions
-taking `{value, to}`: `ptr_cast` (pointer to another pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr`
-(i32 to a pointer type). Internal symbols are minted per module from a hint; only exports and imports carry user
-names. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by
-name: two apps or libraries naming a dependency alike define two items. The module's SipHash key block is reached
-through `mod.siphash_key()`."""
+pointer type casts from itself and from constant literals. `i1` is the bool (what comparisons yield and `if` reads):
+it casts from itself and from a bool constant (`true as i1`) only, never from a number, and no integer type casts
+from it. The unsafe conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to another
+pointer type), `ptr_to_int` (pointer to i32) and `int_to_ptr` (i32 to a pointer type). Binary operators (not shifts)
+over two numeric types widen losslessly to the type holding the other (`target_mb.num_op`); signed with unsigned and
+an integer too wide for the float are errors; a number constant takes the other operand's type. Internal symbols are
+minted per module from a hint; only exports and imports carry user names. Dependencies (`func_dep`, `alloc_dep`,
+`data_dep`, `cstr_dep`) are identified by the instance, never by name: two apps or libraries naming a dependency
+alike define two items. The module's SipHash key block is reached through `mod.siphash_key()`.
+"""
 
 from ..core import meta, srcmap, values
 from .. import target_mb as tm
@@ -100,6 +104,7 @@ from ..target_mb import (
     no_cast_to,
     num,
     ok_cve,
+    num_op,
     op,
     op_id,
     op_iface,
@@ -132,6 +137,9 @@ from ..target_mb import (
     xx,
     xx_t,
 )
+
+# The aspects of the numeric types `num_op` widens across: integer, float, target type.
+NUM_IFACES = ("wint", "wfloat", "wtype")
 
 TARGET = "wasm"
 # The shadow stack: the region of linear memory holding every function's frame (its bound composites, each a struct
@@ -2915,11 +2923,11 @@ def _def_render_state(e, x):
                             e.call_m(
                                 e.v("q"),
                                 "set_pos",
-                                e.mb.operator_sub(_pend_pos(e, e.v("q")), num(e, 1)),
+                                e.mb.operator_sub(_pend_pos(e, e.v("q")), e.int_of(1)),
                             ),
                         ),
                     ),
-                    e.mb.set(in_(e, "h"), e.mb.operator_sub(in_(e, "h"), num(e, 1))),
+                    e.mb.set(in_(e, "h"), e.mb.operator_sub(in_(e, "h"), e.int_of(1))),
                 ),
             ),
         ),
@@ -3039,7 +3047,7 @@ def _def_render_state(e, x):
                             e.p(
                                 "pos",
                                 e.mb.operator_sub(
-                                    e.mb.operator_sub(in_(e, "h"), num(e, 1)),
+                                    e.mb.operator_sub(in_(e, "h"), e.int_of(1)),
                                     e.fld(e.v("pk"), "v"),
                                 ),
                             ),
@@ -3291,7 +3299,7 @@ def _def_render_state(e, x):
                         ),
                         e.mb.set(
                             e.fld(e.v("j"), "v"),
-                            e.mb.operator_sub(e.fld(e.v("j"), "v"), num(e, 1)),
+                            e.mb.operator_sub(e.fld(e.v("j"), "v"), e.int_of(1)),
                         ),
                     ),
                 ),
@@ -3500,7 +3508,7 @@ def _def_render_state(e, x):
             e.call_m(e.v("reg"), "set_closed", e.tup()),
             # The block's results (the flat values of its type) are on the stack after `end`.
             e.mb.set(in_(e, "h"), e.call_m(e.v("reg"), "results", e.tup())),
-            e.mb.set(in_(e, "depth"), e.mb.operator_sub(in_(e, "depth"), num(e, 1))),
+            e.mb.set(in_(e, "depth"), e.mb.operator_sub(in_(e, "depth"), e.int_of(1))),
         ),
     )
     _vmethod(
@@ -3601,7 +3609,7 @@ def _def_render_state(e, x):
                         e.seq(
                             e.let(
                                 "want",
-                                e.mb.operator_sub(e.fld(e.v("on"), "v"), num(e, 1)),
+                                e.mb.operator_sub(e.fld(e.v("on"), "v"), e.int_of(1)),
                             ),
                             e.let("j", e.rec(e.p("v", e.int_of(0)))),
                             e.foreach(
@@ -7886,8 +7894,10 @@ def module(e):
             e.if_only(
                 e.not_(
                     e.eq(
-                        e.mb.as_(
-                            e.mb.as_(e.v("d"), e.mb.types_long()), e.types_double()
+                        e.call_m(
+                            e.call_m(e.v("d"), "trunc", e.mb.types_long()),
+                            "to_float",
+                            e.types_double(),
                         ),
                         e.v("d"),
                     )
@@ -7914,7 +7924,9 @@ def module(e):
                     )
                 ),
             ),
-            e.let("lv", e.rec(e.p("v", e.mb.as_(e.v("d"), e.mb.types_long())))),
+            e.let(
+                "lv", e.rec(e.p("v", e.call_m(e.v("d"), "trunc", e.mb.types_long())))
+            ),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
                 e.list_new(
@@ -7935,11 +7947,12 @@ def module(e):
                         push(
                             e,
                             a(e, "bytes"),
-                            e.mb.as_(
+                            e.call_m(
                                 e.mb.operator_and(
                                     e.fld(e.v("lv"), "v"),
                                     e.mb.as_(num(e, 255), e.mb.types_long()),
                                 ),
+                                "wrap",
                                 int_t(e),
                             ),
                         ),
@@ -9116,7 +9129,7 @@ def module(e):
         e,
         x,
         "wt_int",
-        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), num(e, 7)), num(e, 8)),
+        e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), e.int_of(7)), e.int_of(8)),
         _int_hash_body(e),
         "0",
         _wval_konst,
@@ -9125,7 +9138,7 @@ def module(e):
         e,
         x,
         "wt_float",
-        e.mb.operator_div(in_(e, "bits"), num(e, 8)),
+        e.mb.operator_div(in_(e, "bits"), e.int_of(8)),
         None,
         "0",
         _wval_konst,
@@ -9172,88 +9185,14 @@ def module(e):
             asp_id(e, "set"),
             asp_id(e, "field"),
         ),
-        body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), src_type(e)),
-                    or_b(
-                        e,
-                        is_const(e, xx(e), src_type(e)),
-                        # an integer type itself (not a wrapper reading as one) whose range fits
-                        and_b(
-                            e,
-                            has(e, xx(e), src_type(e), "wint"),
-                            and_b(
-                                e,
-                                is_equal(
-                                    e,
-                                    xx(e),
-                                    src_type(e),
-                                    acc(e, xx(e), src_type(e), "wtype", "ssa"),
-                                ),
-                                and_b(
-                                    e,
-                                    e.mb.operator_ge(
-                                        acc(e, xx(e), src_type(e), "wint", "min"),
-                                        in_(e, "min"),
-                                    ),
-                                    e.mb.operator_le(
-                                        acc(e, xx(e), src_type(e), "wint", "max"),
-                                        in_(e, "max"),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                )
-            ),
-        ),
+        body(e, e.ret(tm.int_can_cast_from(e, "wint", "wtype"))),
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
             e.if_only(
                 is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
             ),
-            e.if_only(
-                is_const(e, xx(e), e.v("st")),
-                e.seq(
-                    e.let(
-                        "d",
-                        e.call(
-                            e.eval_builtin("const_numeric_to_double"),
-                            e.rec(
-                                e.p("xx", xx(e)), e.p("value", cve_value(e, a(e, "cv")))
-                            ),
-                        ),
-                    ),
-                    e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
-                    e.if_only(
-                        e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
-                        ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
-                    ),
-                    e.if_only(
-                        or_b(
-                            e,
-                            e.mb.operator_lt(e.v("d"), in_(e, "min")),
-                            e.mb.operator_gt(e.v("d"), in_(e, "max")),
-                        ),
-                        ret_m(e, err_cve(e, loc(e), "integer literal out of range")),
-                    ),
-                    ret_m(
-                        e,
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                cve_code(e, a(e, "cv")),
-                                _wval_konst(e, outer(e), to_str(e, e.v("l"))),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+            *tm.int_cast_from_const(e, e.v("st"), _wval_konst),
             e.if_only(
                 e.eq(_wide(e, xx(e), e.v("st")), _wide(e, xx(e), outer(e))),
                 ret_m(e, retag_cv(e, a(e, "cv"), outer(e), _xmod(e))),
@@ -9266,11 +9205,7 @@ def module(e):
                         outer(e),
                         "extend",
                         e.v("st"),
-                        e.if_else(
-                            e.eq(cv_bits(e, e.v("st"), "wint"), num(e, 1)),
-                            dfalse(e),
-                            acc(e, xx(e), e.v("st"), "wint", "signed"),
-                        ),
+                        acc(e, xx(e), e.v("st"), "wint", "signed"),
                     ),
                     a(e, "cv"),
                     outer(e),
@@ -9323,42 +9258,74 @@ def module(e):
             e.p("max", in_(e, "max")),
         )
     )
-    op(e, x, "wt_int", "add", try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "sub", try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "mul", try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "add",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "sub",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "mul",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "wt_int",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "div_s", "div_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "mod",
+        NUM_IFACES,
         try_er(e, binop_body(e, _signed_op(e, "rem_s", "rem_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "and",
+        NUM_IFACES,
         short_circuit_body(
             e, "and", try_er(e, binop_body(e, e.s("and"), _xmod(e)), cve_t(e))
         ),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "or",
+        NUM_IFACES,
         short_circuit_body(
             e, "or", try_er(e, binop_body(e, e.s("or"), _xmod(e)), cve_t(e))
         ),
     )
-    op(e, x, "wt_int", "xor", try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)))
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "xor",
+        NUM_IFACES,
+        try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)),
+    )
     op(e, x, "wt_int", "shl", try_er(e, binop_body(e, e.s("shl"), _xmod(e)), cve_t(e)))
     op(
         e,
@@ -9374,34 +9341,52 @@ def module(e):
         "ushr",
         try_er(e, binop_body(e, e.s("shr_u"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "wt_int", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_int", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
-    op(
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "eq",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_int",
+        "ne",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
         e,
         x,
         "wt_int",
         "lt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "lt_s", "lt_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "le",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "le_s", "le_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "gt",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "gt_s", "gt_u"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_int",
         "ge",
+        NUM_IFACES,
         try_er(e, cmp_body(e, _signed_op(e, "ge_s", "ge_u"), _xmod(e)), cve_t(e)),
     )
     x.append(
@@ -9597,7 +9582,7 @@ def module(e):
                             to_str(
                                 e,
                                 e.mb.as_(
-                                    e.mb.as_(e.v("d"), e.types_float()),
+                                    e.call_m(e.v("d"), "to_float", e.types_float()),
                                     e.types_double(),
                                 ),
                             ),
@@ -9689,40 +9674,86 @@ def module(e):
     x.append(
         e.impl_interface(e.v("wt_float"), t(e, "wfloat"), e.p("bits", in_(e, "bits")))
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "add",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "sub",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "mul",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
     )
-    op(
+    num_op(
         e,
         x,
         "wt_float",
         "div",
+        NUM_IFACES,
         try_er(e, binop_body(e, e.s("div"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "wt_float", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "lt", try_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "le", try_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "gt", try_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_float", "ge", try_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)))
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "eq",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "ne",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "lt",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "le",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "gt",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)),
+    )
+    num_op(
+        e,
+        x,
+        "wt_float",
+        "ge",
+        NUM_IFACES,
+        try_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)),
+    )
     x.append(
         e.impl_interface(
             e.v("wt_float"),
@@ -9830,12 +9861,15 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                    e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                     e.if_only(
                         or_b(
                             e,
                             e.not_(
-                                e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))
+                                e.eq(
+                                    e.call_m(e.v("l"), "to_float", e.types_double()),
+                                    e.v("d"),
+                                )
                             ),
                             or_b(
                                 e,
@@ -10043,7 +10077,7 @@ def module(e):
                                     e.not_(
                                         e.eq(
                                             e.mb.as_(
-                                                e.mb.as_(e.v("ki"), int_t(e)),
+                                                e.call_m(e.v("ki"), "trunc", int_t(e)),
                                                 e.types_double(),
                                             ),
                                             e.v("ki"),
@@ -10090,8 +10124,9 @@ def module(e):
                                             _xmod(e),
                                             in_(e, "pointee"),
                                             e.v("r"),
-                                            e.mb.as_(
+                                            e.call_m(
                                                 e.mb.operator_mul(e.v("ki"), e.v("w")),
+                                                "trunc",
                                                 int_t(e),
                                             ),
                                         ),

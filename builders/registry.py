@@ -181,6 +181,8 @@ PROJECTS = {
         ("option-test.atz", "option_test", ("llvm",)),
         ("union-wasm.atz", "union", ("wasm",)),
         ("union-llvm.atz", "union", ("llvm",)),
+        ("iface-tagged-wasm.atz", "iface_tagged", ("wasm",)),
+        ("iface-tagged-llvm.atz", "iface_tagged", ("llvm",)),
         ("union-test-wasm.atz", "union_test", ("wasm",)),
         ("union-test.atz", "union_test", ("llvm",)),
         ("enum-wasm.atz", "enumeration", ("wasm",)),

@@ -12,17 +12,27 @@ TYPES = {
     "float": ["float", "double"],
 }
 
-BITS = {"byte": 8, "short": 16, "int": 32, "long": 64, "ubyte": 8, "ushort": 16, "uint": 32, "ulong": 64}
+BITS = {
+    "byte": 8,
+    "short": 16,
+    "int": 32,
+    "long": 64,
+    "ubyte": 8,
+    "ushort": 16,
+    "uint": 32,
+    "ulong": 64,
+    "float": 32,
+    "double": 64,
+}
 
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
-GAPS = {
-    "d8": "a struct is a record of its field types, made from them: it can't contain itself",
-    "d9": "a struct is a record of its field types, made from them: it can't contain itself",
-}
+CHECK_EXCLUSIONS = {}
+
+GAPS = {}
 
 
 # Where code is: the module's top (the checks; the definitions are the fields of `defs`), the block defining the
@@ -34,8 +44,9 @@ INNER = "inner"
 
 class Body:
     """What code sees at `where`: `decls` are the DeclInsts by key, `params` a function's parameters (or a method's
-    `inner`) as expressions. A struct or option type is made where it is used (types.option can't leave the block);
-    a union, interface or implementation is its builder's, defined once in the block."""
+    `inner`) as expressions. An option type is made where it is used (types.option can't leave the block); a struct
+    (a declared record: `d.record(name)`, its fields given by `impl`, so it can be named before), union, interface
+    or implementation is its builder's, defined once in the block."""
 
     def __init__(self, e, where, decls, params=None):
         self.e = e
@@ -59,18 +70,19 @@ class Body:
     def fn(self, key):
         if self.where == TOP:
             return self.e.fld(self.e.v("defs"), "fn_" + key)
-        return self.e.fld(self._b("fb_" + key), "func")
+        func = self.e.fld(self.e.v("fb_" + key), "func")
+        return self.e.lower(func) if self.where == INNER else func
 
     def decl(self, key):
         d = self.decls[key]
         e = self.e
-        if d.kind == "struct":
-            return e.rec(*[e.p(name, ty(self)) for name, ty in d.members])
         if d.kind == "option":
             ((_, ty),) = d.members
             return e.call(e.mb.types_option(), ty(self))
         if self.where == TOP:
             return e.fld(e.v("defs"), "decl_" + key)
+        if d.kind == "struct":
+            return self._b("rt_" + key)
         if d.kind == "union":
             variants = [e.p(name, self._b("uv_" + key + "_" + name)) for name, _ in d.members]
             return e.rec(e.p("type", e.fld(self._b("ub_" + key), "type")), *variants)
@@ -96,9 +108,11 @@ class Body:
 
 
 def _decl(e, out, decl, body, decls):
-    """The block's statements defining `decl`'s builders (a struct or option needs none)."""
+    """The block's statements defining `decl`'s builders (an option needs none; a struct is declared already)."""
     key = decl.key
-    if decl.kind == "union":
+    if decl.kind == "struct":
+        out.append(e.call_m(e.v("rb_" + key), "impl", e.rec(*[e.p(name, ty(body)) for name, ty in decl.members])))
+    elif decl.kind == "union":
         out.append(e.let("ub_" + key, e.call(e.fld(e.v("d"), "union"), e.tup())))
         for name, ty in decl.members:
             payload = e.tup() if ty is None else ty(body)
@@ -136,6 +150,11 @@ def program(e, matrix_file, decls, fns, stmts):
     if decls or fns:
         blk = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("d", e.define())]
         block = Body(e, BLOCK, by_key)
+        # Every struct is declared first, so any declaration can name it.
+        for decl in decls:
+            if decl.kind == "struct":
+                blk.append(e.let("rb_" + decl.key, e.call_m(e.v("d"), "record", e.s(decl.key))))
+                blk.append(e.let("rt_" + decl.key, e.fld(e.v("rb_" + decl.key), "type")))
         for decl in decls:
             _decl(e, blk, decl, block, by_key)
         for fn in fns:
@@ -153,7 +172,7 @@ def program(e, matrix_file, decls, fns, stmts):
             blk.append(e.func_impl(e.v("fb_" + fn.key), arg, ret, e.mb.opt_none_type(), e.stage(code)))
         blk.append(e.finish(e.v("d")))
         exported = [e.p("fn_" + fn.key, e.fld(e.v("fb_" + fn.key), "func")) for fn in fns]
-        exported += [e.p("decl_" + d.key, block.decl(d.key)) for d in decls if d.kind not in ("struct", "option")]
+        exported += [e.p("decl_" + d.key, block.decl(d.key)) for d in decls if d.kind != "option"]
         blk.append(e.ret(e.rec(*exported)))
         top.append(e.let("defs", e.lower(e.seq(*blk))))
     top.extend(stmts(Body(e, TOP, by_key)))

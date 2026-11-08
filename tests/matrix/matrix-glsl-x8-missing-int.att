@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-glsl-x8-missing-int.atz",
+  "mode": "build_fail"
+}

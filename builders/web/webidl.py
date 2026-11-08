@@ -2502,8 +2502,9 @@ def module(e):
                         "index",
                         e.opt_some(
                             int_t(e),
-                            e.mb.as_(
+                            e.call_m(
                                 hf(e, "h_number", _utf8(e, e.fld(e.v("st"), "b"))),
+                                "trunc",
                                 int_t(e),
                             ),
                         ),

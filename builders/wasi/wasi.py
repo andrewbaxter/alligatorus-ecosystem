@@ -357,7 +357,7 @@ def module(e):
     on_close = e.seq(
         flush(),
         e.if_only(_st_is(e, "depth", 0), e.mb.panic(e.s("witx: unbalanced ')'"))),
-        _set_st(e, "depth", e.mb.operator_sub(e.fld(e.v("st"), "depth"), num(e, 1))),
+        _set_st(e, "depth", e.mb.operator_sub(e.fld(e.v("st"), "depth"), e.int_of(1))),
     )
     is_space = or_b(
         e,
@@ -720,7 +720,7 @@ def module(e):
                     _kid(
                         e,
                         e.v("ex"),
-                        e.mb.operator_sub(e.fld(e.v("nk"), "v"), num(e, 1)),
+                        e.mb.operator_sub(e.fld(e.v("nk"), "v"), e.int_of(1)),
                     ),
                     1,
                 ),

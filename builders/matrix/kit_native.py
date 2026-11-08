@@ -1,18 +1,41 @@
 """What the wat and llvm matrix kits share: both build an app module whose entry function runs the checks, with
 the types, function types and declared types made in a setup block one stage below the module (as their app
-builders do) and the functions defined at the module's top. `Native` holds what differs."""
+builders do) and the functions declared, then implemented, at the module's top. A struct is the target's record
+(`lib.record`), a union a union.atz union, an option an option.atz option. An implementation is a named record
+(`lib.record_declare`) holding its `inner` value, with a constructor function (`A.new(v)`) and a function per
+method over the record; an interface an iface-tagged-<target>.atz interface over its implementations (`S.m((x))`
+its method reference), declared at the top once the implementations' functions exist (so the setup block's function
+types can't name an interface). `Native` holds what differs."""
 
 from collections import namedtuple
 
 # `lib`: the target module's file; `mod`: its module value's binding; `entry`: the entry function's name, `entry_ret`
-# its return prim; `prims`: every prim the kit binds; `option_file`, `struct`: the option module and how a struct
-# type is made (setup statements binding `decl_t_<key>`); `fail(e, body, index)`: the failure report; `exit_ok(e,
-# body)`: the entry's last statements; `imports(e, top)`: module-level imports and host functions; `finish(e)`: the
-# module's last expression.
+# its return prim; `prims`: every prim the kit binds; `option_file`, `union_file`, `iface_file`: the option, union and
+# interface modules;
+# `fail(e, body, index)`: the failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`:
+# module-level imports and host functions; `finish(e)`: the module's last expression.
 Native = namedtuple(
     "Native",
-    ["lib", "mod", "entry", "entry_ret", "prims", "option_file", "struct", "fail", "exit_ok", "imports", "finish"],
+    [
+        "lib",
+        "mod",
+        "entry",
+        "entry_ret",
+        "prims",
+        "option_file",
+        "union_file",
+        "iface_file",
+        "fail",
+        "exit_ok",
+        "imports",
+        "finish",
+    ],
 )
+
+
+# The cases a native kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
+# record holding it) would be infinite.
+HEAP = "recursive data types need heap allocation; the native targets express by-value data"
 
 
 def prim(name):
@@ -71,17 +94,145 @@ class SetupBody:
         return self.e.v("decl_t_" + key)
 
 
-def _decl(e, native, out, decl, body):
+def _decl(e, native, out, decl, decls, body):
     key = decl.key
     if decl.kind == "struct":
-        native.struct(e, out, decl, body)
+        # the target's record (a named aggregate value, made by casting a record literal: `{x: .., y: ..} as P`)
+        fields = e.rec(*[e.p(name, ty(body)) for name, ty in decl.members])
+        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("lib"), "record"), fields)))
         out.append(e.let("decl_" + key, e.v("decl_t_" + key)))
     elif decl.kind == "option":
         ((_, ty),) = decl.members
         out.append(e.let("decl_" + key, e.call(e.fld(e.v("option"), "type"), ty(body))))
         out.append(e.let("decl_t_" + key, e.fld(e.v("decl_" + key), "type")))
-    else:
+    elif decl.kind == "union":
+        # union.atz: declared over the variant names, then given the payloads (the target's unit for a variant
+        # without one); the declaration's op value names each constructor (`U.num(7)`) and the `type`.
+        names = [name for name, _ in decl.members]
+        out.append(e.let("union_d_" + key, e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(n) for n in names]))))
+        payloads = e.rec(*[e.p(n, e.fld(e.v("lib"), "unit") if ty is None else ty(body)) for n, ty in decl.members])
+        out.append(
+            e.let(
+                "union_" + key,
+                e.call(
+                    e.fld(e.v("union"), "impl"),
+                    e.rec(e.p("union", e.fld(e.v("union_d_" + key), "raw")), e.p("payloads", payloads)),
+                ),
+            )
+        )
+        out.append(e.let("decl_t_" + key, e.fld(e.v("union_" + key), "type")))
+        ctors = [e.p(n, e.call_m(e.fld(e.v("union_" + key), "make"), "get", e.s(n))) for n in names]
+        out.append(e.let("decl_" + key, e.rec(e.p("type", e.v("decl_t_" + key)), *ctors)))
+    elif decl.kind == "impl":
+        # a named record (two implementations over the same inner type stay distinct types) holding `inner`, and
+        # the types of its constructor and of its methods' functions (over the record)
+        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("lib"), "record_declare"), e.s(key))))
+        out.append(
+            e.call(
+                e.fld(e.v("lib"), "record_impl"),
+                e.rec(e.p("rec", e.v("decl_t_" + key)), e.p("fields", e.rec(e.p("inner", decl.inner(body))))),
+            )
+        )
+        out.append(e.let("fn_t_new_" + key, _fn_t(e, [decl.inner(body)], e.v("decl_t_" + key))))
+        for name, ret in _impl_methods(decl, decls):
+            out.append(e.let("fn_t_" + key + "_" + name, _fn_t(e, [e.v("decl_t_" + key)], ret(body))))
+    elif decl.kind != "iface":
         raise AssertionError(decl.kind)
+
+
+def _fn_t(e, params, ret):
+    return e.call(e.fld(e.v("lib"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
+
+
+def _impl_methods(impl, decls):
+    """(method, ret) of the implementation `impl`: its interface's methods."""
+    (iface,) = [d for d in decls if d.key == impl.iface]
+    names = [name for name, _ in impl.members]
+    assert names == [name for name, _ in iface.members], (impl.key, iface.key)
+    return iface.members
+
+
+def _setup_exports(decl, decls):
+    """The setup block's bindings of the declaration `decl` the module's top reads."""
+    if decl.kind == "iface":
+        return []
+    if decl.kind == "impl":
+        return ["decl_t_" + decl.key, "fn_t_new_" + decl.key] + [
+            "fn_t_" + decl.key + "_" + name for name, _ in _impl_methods(decl, decls)
+        ]
+    return ["decl_" + decl.key, "decl_t_" + decl.key]
+
+
+def _func(e, kind, *fields):
+    return e.call(e.fld(e.v("lib"), "func_" + kind), e.rec(*fields))
+
+
+def _impls_top(e, top, decls, body):
+    """The implementations' functions (declared and implemented), then each interface over them: `decl_t_<S>` the
+    interface type, `decl_<S>` its method references by name, `decl_<A>` an implementation's constructor."""
+    for impl in [d for d in decls if d.kind == "impl"]:
+        key = impl.key
+        new = "fn_new_" + key
+        top.append(
+            e.let(
+                new,
+                _func(
+                    e,
+                    "declare",
+                    e.p("name", e.s(key + "_new")),
+                    e.p("params", e.tup(e.s("inner"))),
+                    e.p("ty", e.v("fn_t_new_" + key)),
+                ),
+            )
+        )
+        record = e.mb.as_(e.rec(e.p("inner", e.v("inner"))), e.lower(e.v("decl_t_" + key)))
+        top.append(e.let(new, _func(e, "impl", e.p("dep", e.v(new)), e.p("body", e.stage(e.seq(e.ret(record)))))))
+        for name, call in impl.members:
+            fkey = "fn_" + key + "_" + name
+            top.append(
+                e.let(
+                    fkey,
+                    _func(
+                        e,
+                        "declare",
+                        e.p("name", e.s(key + "_" + name)),
+                        e.p("params", e.tup(e.s("self"))),
+                        e.p("ty", e.v("fn_t_" + key + "_" + name)),
+                    ),
+                )
+            )
+            code = e.seq(e.let("inner", e.fld(e.v("self"), "inner")), e.ret(call(body)))
+            top.append(e.let(fkey, _func(e, "impl", e.p("dep", e.v(fkey)), e.p("body", e.stage(code)))))
+        top.append(e.let("decl_" + key, e.rec(e.p("new", e.v(new)))))
+    for iface in [d for d in decls if d.kind == "iface"]:
+        key = iface.key
+        impls = [d for d in decls if d.kind == "impl" and d.iface == key]
+        impl_recs = [
+            e.p(
+                d.key,
+                e.rec(
+                    e.p("self", e.v("decl_t_" + d.key)),
+                    e.p("methods", e.rec(*[e.p(name, e.v("fn_" + d.key + "_" + name)) for name, _ in d.members])),
+                ),
+            )
+            for d in impls
+        ]
+        sb = SetupBody(e)
+        methods = e.rec(*[e.p(name, ret(sb)) for name, ret in iface.members])
+        top.append(
+            e.let(
+                "iface_" + key,
+                e.call(
+                    e.fld(e.v("iface"), "declare"),
+                    e.rec(e.p("methods", methods), e.p("impls", e.rec(*impl_recs))),
+                ),
+            )
+        )
+        top.append(e.let("decl_t_" + key, e.fld(e.v("iface_" + key), "type")))
+        refs = [
+            e.p(name, e.call_m(e.fld(e.v("iface_" + key), "methods"), "get", e.s(name))) for name, _ in iface.members
+        ]
+        top.append(e.let("decl_" + key, e.rec(*refs)))
 
 
 def program(native, e, matrix_file, decls, fns, stmts):
@@ -89,45 +240,56 @@ def program(native, e, matrix_file, decls, fns, stmts):
     setup = [e.let("lib", e.import_local("lib", lib))]
     if any(d.kind == "option" for d in decls):
         setup.append(e.let("option", e.import_local("option", native.option_file)))
+    if any(d.kind == "union" for d in decls):
+        setup.append(e.let("union", e.import_local("union", native.union_file)))
     setup.append(e.let(native.mod, e.call(e.fld(e.v("lib"), "new"), e.tup())))
     for p_ in native.prims:
         setup.append(e.let("t_" + p_, e.fld(e.v("lib"), p_)))
     sb = SetupBody(e)
     for decl in decls:
-        _decl(e, native, setup, decl, sb)
+        _decl(e, native, setup, decl, decls, sb)
 
-    def fn_t(params, ret):
-        return e.call(e.fld(e.v("lib"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
-
-    setup.append(e.let("entry_fn_t", fn_t([], e.v("t_" + native.entry_ret))))
+    setup.append(e.let("entry_fn_t", _fn_t(e, [], e.v("t_" + native.entry_ret))))
     for fn in fns:
         ret = e.v("t_void") if fn.ret is None else fn.ret(sb)
-        setup.append(e.let("fn_t_" + fn.key, fn_t([ty(sb) for _, ty in fn.params], ret)))
+        setup.append(e.let("fn_t_" + fn.key, _fn_t(e, [ty(sb) for _, ty in fn.params], ret)))
     exported = [native.mod, "entry_fn_t"] + ["t_" + p_ for p_ in native.prims]
     exported += ["fn_t_" + fn.key for fn in fns]
-    exported += [n + decl.key for decl in decls for n in ["decl_", "decl_t_"]]
+    exported += [n for decl in decls for n in _setup_exports(decl, decls)]
     setup.append(e.ret(e.rec(*[e.p(n, e.v(n)) for n in exported])))
 
     top = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("lib", e.import_local("lib", lib))]
     native.imports(e, top)
+    if any(d.kind == "iface" for d in decls):
+        top.append(e.let("iface", e.import_local("iface", native.iface_file)))
     top.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         top.append(e.let(n, e.fld(e.v("k"), n)))
+    # Every function is declared before any body, so a body may call any of them (itself included).
+    for fn in fns:
+        top.append(
+            e.let(
+                "fn_" + fn.key,
+                e.call(
+                    e.fld(e.v("lib"), "func_declare"),
+                    e.rec(
+                        e.p("name", e.s(fn.key)),
+                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
+                        e.p("ty", e.v("fn_t_" + fn.key)),
+                    ),
+                ),
+            )
+        )
     body = Body(e, native)
+    _impls_top(e, top, decls, body)
     for fn in fns:
         code = e.seq(e.ret(fn.call(body))) if fn.valued else fn.call(body)
         top.append(
             e.let(
                 "fn_" + fn.key,
                 e.call(
-                    e.fld(e.v("lib"), "func_fn"),
-                    e.rec(
-                        e.p("mod", e.v(native.mod)),
-                        e.p("name", e.s(fn.key)),
-                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", e.v("fn_t_" + fn.key)),
-                        e.p("body", e.stage(code)),
-                    ),
+                    e.fld(e.v("lib"), "func_impl"),
+                    e.rec(e.p("dep", e.v("fn_" + fn.key)), e.p("body", e.stage(code))),
                 ),
             )
         )

@@ -3,14 +3,14 @@
 Casts between scalar kinds are strict: `as` converts constants (and bound values to their base type) only. Lossy
 conversions are methods on scalar values: `wrap(T)` between `int` and `uint`, `trunc(T)` from `float` to an integer
 kind, `to_float(float)` from an integer kind. Vectors and matrices construct from components of their own kind (or
-constants) only.
+constants) only. `struct{name, fields}` is a user struct type, declared in the shader by the module that first
+spells it (`gmod.ir`); a record with exactly its fields converts to it.
 """
 
 from .. import target_mb as tm
 from ..core import values
 from ..target_mb import (
     er_str_t,
-    indent_of,
     bind_fresh_impl,
     lty,
     a,
@@ -98,6 +98,19 @@ from ..target_mb import (
     xx,
     xx_t,
     must_throw,
+)
+
+from .glsl_flow import (
+    ctl_inst,
+    decl_inst,
+    def_flow,
+    exit_inst,
+    inst,
+    inst_writes,
+    insts_lt,
+    insts_new,
+    insts_t,
+    land_inst,
 )
 
 TARGET = "glsl"
@@ -228,18 +241,6 @@ def _desc_t(e):
     return e.rec(e.p("kind", str_(e)), e.p("n", int_t(e)), e.p("mat", bool_t(e)))
 
 
-def _insts_t(e):
-    return e.list_type(t(e, "ginst"))
-
-
-def _insts_new(e):
-    return e.list_new(lt(e, "ginst"))
-
-
-def _inst(e, text):
-    return mk(e, "ginst", e.p("text", text))
-
-
 def _gval_new(e, ty_, expr):
     return mk(e, "gval", e.p("ty", ty_), e.p("expr", expr), e.p("temp", e.b(False)))
 
@@ -283,8 +284,9 @@ def _is_glsl(e, xx_, cv):
     return hf_rec(e, "h_is_glsl", e.p("xx", xx_), e.p("cv", cv))
 
 
-def _ir_of(e, xx_, ty_):
-    return hf_rec(e, "h_ir", e.p("xx", xx_), e.p("ty", ty_))
+def _ir_of(e, mod, ty_):
+    """The glsl spelling of the type `ty_` in the module `mod` (gmod.ir: a struct is declared on first use)."""
+    return e.call_m(mod, "ir", ty_)
 
 
 def _desc_of(e, xx_, ty_):
@@ -350,7 +352,7 @@ def _def_arith(e, x):
         "h_arith",
         body(
             e,
-            e.let("out", _insts_new(e)),
+            e.let("out", insts_new(e)),
             e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             e.let("ad", _desc_of(e, xx(e), a(e, "self"))),
@@ -473,13 +475,116 @@ def _def_arith(e, x):
             ),
         ),
     )
+    # `and`/`or` of bools: the right operand's code runs only when the left one doesn't decide.
+    fn_impl(
+        e,
+        x,
+        "h_logic",
+        body(
+            e,
+            e.let("out", insts_new(e)),
+            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
+            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
+            e.if_only(
+                e.not_(is_target_code(e, cve_code(e, e.v("bv")))),
+                ret_m(
+                    e,
+                    hf_rec(
+                        e,
+                        "h_stmt",
+                        e.p("mod", a(e, "mod")),
+                        e.p("out", e.v("out")),
+                        e.p("ty", a(e, "self")),
+                        e.p(
+                            "expr",
+                            e.cat(
+                                _gv_expr(e, e.v("av")),
+                                e.s(" "),
+                                a(e, "op"),
+                                e.s(" "),
+                                _gv_expr(e, e.v("bv")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("r", _fresh(e, a(e, "mod"))),
+            push(
+                e,
+                e.v("out"),
+                decl_inst(e, e.dstr("bool"), e.v("r"), _gv_expr(e, e.v("av"))),
+            ),
+            push(
+                e,
+                e.v("out"),
+                ctl_inst(
+                    e,
+                    "if",
+                    e.cat(
+                        e.s("if ("),
+                        e.if_else(e.eq(a(e, "op"), e.s("&&")), e.dstr(""), e.dstr("!")),
+                        e.v("r"),
+                        e.s(") {"),
+                    ),
+                ),
+            ),
+            _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
+            push(
+                e,
+                e.v("out"),
+                inst_writes(
+                    e,
+                    e.cat(e.v("r"), e.s(" = "), _gv_expr(e, e.v("bv")), e.s(";")),
+                    e.list_new(str_(e), e.v("r")),
+                ),
+            ),
+            push(e, e.v("out"), ctl_inst(e, "close", "}")),
+            e.ret(
+                cv_of(e, _code_of(e, e.v("out")), _gval_temp(e, a(e, "self"), e.v("r")))
+            ),
+        ),
+    )
+    # The logical shift of an int: through uint, whose `>>` shifts zeros in.
+    fn_impl(
+        e,
+        x,
+        "h_ushr",
+        body(
+            e,
+            e.let("out", insts_new(e)),
+            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
+            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
+            _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
+            e.ret(
+                hf_rec(
+                    e,
+                    "h_stmt",
+                    e.p("mod", a(e, "mod")),
+                    e.p("out", e.v("out")),
+                    e.p("ty", a(e, "self")),
+                    e.p(
+                        "expr",
+                        e.cat(
+                            e.s("int(uint("),
+                            _gv_expr(e, e.v("av")),
+                            e.s(") >> "),
+                            _gv_expr(e, e.v("bv")),
+                            e.s(")"),
+                        ),
+                    ),
+                )
+            ),
+        ),
+    )
     fn_impl(
         e,
         x,
         "h_cmp",
         body(
             e,
-            e.let("out", _insts_new(e)),
+            e.let("out", insts_new(e)),
             e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
@@ -511,7 +616,7 @@ def _def_arith(e, x):
         "h_unop",
         body(
             e,
-            e.let("out", _insts_new(e)),
+            e.let("out", insts_new(e)),
             e.let("av", _operand(e, xx(e), loc(e), a(e, "ty"), a(e, "a"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             e.ret(
@@ -535,7 +640,7 @@ def _def_arith(e, x):
             e.let("mod", a(e, "mod")),
             e.let("td", _desc_of(e, xx(e), a(e, "ty"))),
             e.let("elems", _elements(e, a(e, "argument"))),
-            e.let("out", _insts_new(e)),
+            e.let("out", insts_new(e)),
             e.let("exprs", e.list_new(str_(e))),
             e.let(
                 "st",
@@ -657,7 +762,7 @@ def _def_arith(e, x):
                     e.p(
                         "expr",
                         e.cat(
-                            _ir_of(e, xx(e), a(e, "ty")),
+                            _ir_of(e, e.v("mod"), a(e, "ty")),
                             e.s("("),
                             e.join(e.v("exprs"), ", "),
                             e.s(")"),
@@ -679,21 +784,16 @@ def _bind_impl(e, x, obj):
             try_er(e, _operand(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e)),
             br_t,
         ),
-        _insts_new,
+        insts_new,
         _append_code,
         _code_of,
         lambda v: reinterpret(e, cve_value(e, v), "gval"),
         lambda br_t: _fresh(e, _xmod(e, br_t)),
-        lambda r, v, vo: _inst(
+        lambda r, v, vo: decl_inst(
             e,
-            e.cat(
-                _ir_of(e, xx(e), outer(e)),
-                e.s(" "),
-                r,
-                e.s(" = "),
-                _gv_expr(e, v),
-                e.s(";"),
-            ),
+            _ir_of(e, _xmod(e, e.mb.types_bind_result()), outer(e)),
+            r,
+            _gv_expr(e, v),
         ),
         lambda r: mk(e, "gbinding", e.p("ty", outer(e)), e.p("name", r)),
     )
@@ -711,6 +811,15 @@ def _binop(e, host_fn, op_):
     )
 
 
+def _assign(e, target, value):
+    """`target = value;`, assigning the variables `target` names (its identifiers but members)."""
+    return inst_writes(
+        e,
+        e.cat(_gv_expr(e, target), e.s(" = "), _gv_expr(e, value), e.s(";")),
+        hf(e, "h_flow_ids", _gv_expr(e, target)),
+    )
+
+
 def _set_impl(e, x, obj):
     x.append(
         e.impl_interface(
@@ -722,22 +831,10 @@ def _set_impl(e, x, obj):
                     e,
                     e.let("t", _operand_m(e, outer(e), a(e, "target"))),
                     e.let("v", _operand_m(e, outer(e), a(e, "value"))),
-                    e.let("out", _insts_new(e)),
+                    e.let("out", insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("t"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    push(
-                        e,
-                        e.v("out"),
-                        _inst(
-                            e,
-                            e.cat(
-                                _gv_expr(e, e.v("t")),
-                                e.s(" = "),
-                                _gv_expr(e, e.v("v")),
-                                e.s(";"),
-                            ),
-                        ),
-                    ),
+                    push(e, e.v("out"), _assign(e, e.v("t"), e.v("v"))),
                     e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
                 ),
             ),
@@ -885,7 +982,7 @@ def _conv_methods(e, x):
                         e.if_only(
                             e.eq(e.v("sk"), e.v("tk")), ret_m(e, ok_cve(e, e.v("v")))
                         ),
-                        e.let("out", _insts_new(e)),
+                        e.let("out", insts_new(e)),
                         _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
                         e.ret(
                             ok_cve(
@@ -899,7 +996,7 @@ def _conv_methods(e, x):
                                     e.p(
                                         "expr",
                                         e.cat(
-                                            _ir_of(e, xx(e), to),
+                                            _ir_of(e, _xmod(e), to),
                                             e.s("("),
                                             _gv_expr(e, e.v("v")),
                                             e.s(")"),
@@ -991,6 +1088,7 @@ def _def_types(e, x):
         ids.append(op_id(e, op_[0]))
     for op_ in eq_ops:
         ids.append(op_id(e, op_[0]))
+    ids.append(op_id(e, "ushr"))
     ids.append(op_id(e, "neg"))
     ids.append(op_id(e, "bit_not"))
     ids.append(asp_id(e, "bind"))
@@ -1109,9 +1207,11 @@ def _def_types(e, x):
                         ),
                     ),
                 ),
-                e.let("l", e.mb.as_(e.v("d"), e.mb.types_long())),
+                e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                 e.if_only(
-                    e.not_(e.eq(e.mb.as_(e.v("l"), e.types_double()), e.v("d"))),
+                    e.not_(
+                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
+                    ),
                     ret_m(
                         e, err_cve(e, loc(e), "glsl: integer literal is not integral")
                     ),
@@ -1123,6 +1223,36 @@ def _def_types(e, x):
                         e.mb.operator_lt(e.v("d"), num(e, 0)),
                     ),
                     ret_m(e, err_cve(e, loc(e), "glsl: uint literal is negative")),
+                ),
+                e.if_only(
+                    or_b(
+                        e,
+                        and_b(
+                            e,
+                            e.eq(in_(e, "kind"), e.s("uint")),
+                            e.mb.operator_gt(e.v("d"), num(e, 2**32 - 1)),
+                        ),
+                        and_b(
+                            e,
+                            e.eq(in_(e, "kind"), e.s("int")),
+                            or_b(
+                                e,
+                                e.mb.operator_lt(e.v("d"), num(e, -(2**31))),
+                                e.mb.operator_gt(e.v("d"), num(e, 2**31 - 1)),
+                            ),
+                        ),
+                    ),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("glsl: literal is out of the range of "),
+                                in_(e, "kind"),
+                            ),
+                        ),
+                    ),
                 ),
                 ret_m(
                     e,
@@ -1186,7 +1316,7 @@ def _def_types(e, x):
         on_bool = err_cve(e, loc(e), "glsl: " + text + " on bool")
         for bop in bool_ops:
             if bop[0] == op_[0]:
-                on_bool = _binop(e, "h_arith", bop[1])
+                on_bool = _binop(e, "h_logic", bop[1])
         op(
             e,
             x,
@@ -1202,6 +1332,36 @@ def _def_types(e, x):
                 ),
             ),
         )
+    op(
+        e,
+        x,
+        "gt_scalar",
+        "ushr",
+        e.if_else(
+            or_b(
+                e, e.eq(in_(e, "kind"), e.s("bool")), e.eq(in_(e, "kind"), e.s("float"))
+            ),
+            err_cve(e, loc(e), "glsl: logical shift of a non-integer"),
+            e.if_else(
+                e.eq(in_(e, "kind"), e.s("uint")),
+                _binop(e, "h_arith", ">>"),
+                try_er(
+                    e,
+                    hf_rec(
+                        e,
+                        "h_ushr",
+                        e.p("xx", xx(e)),
+                        e.p("loc", loc(e)),
+                        e.p("mod", _xmod(e)),
+                        e.p("self", outer(e)),
+                        e.p("a", a(e, "base")),
+                        e.p("b", a(e, "reference")),
+                    ),
+                    cve_t(e),
+                ),
+            ),
+        ),
+    )
     for op_ in cmp_ops:
         op(
             e,
@@ -1566,6 +1726,225 @@ def _def_types(e, x):
     x.append(e.impl_interface(e.v("gt_sampler"), t(e, "gsampler")))
 
 
+def _struct_member(e, key, bind):
+    """Statements binding `bind` (a list of zero or one types) to the type of the struct's field `key`."""
+    return [
+        e.let(bind, e.list_new(ty(e))),
+        tm.zip_lists(
+            e,
+            in_(e, "keys"),
+            in_(e, "elems"),
+            "sk0",
+            "st0",
+            ty(e),
+            e.if_only(e.eq(e.v("sk0"), key), push(e, e.v(bind), e.v("st0"))),
+        ),
+    ]
+
+
+def _def_struct(e, x):
+    """`struct{name, fields}`: a user struct type, nominal (its identity minted at the declaration), its fields
+    in the order given. Its module declares it on first use (gmod.ir). A record with exactly its fields converts to
+    it, each field converted to its type, as the constructor call `S(a, b)`; `s.f` reads a field (a place, so `set`
+    assigns it); a struct value is bound, assigned, passed and returned like a scalar.
+    """
+    ids = [
+        lv(e, "gtype_id"),
+        lv(e, "gstruct_id"),
+        asp_id(e, "bind"),
+        asp_id(e, "set"),
+        asp_id(e, "field"),
+    ]
+    self_type(
+        e,
+        x,
+        "gt_struct",
+        in_(e, "name"),
+        e.aspect_dispatch(*ids),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, dtrue(e))),
+            e.let("rk", lookup(e, xx(e), src_type(e), asp_iface(e, "record"))),
+            e.if_only(e.not_(e.fld(e.v("rk"), "is_some")), ret_m(e, dfalse(e))),
+            count_let(e, "rn"),
+            e.foreach(
+                bim0(
+                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
+                ),
+                "en",
+                e.seq(
+                    e.incr(e.fld(e.v("rn"), "v")),
+                    *_struct_member(e, tm.key_str(e, e.fld(e.v("en"), "key")), "ft"),
+                    count_let(e, "fc"),
+                    count_loop(e, "fc", e.v("ft")),
+                    e.if_only(
+                        e.eq(e.fld(e.v("fc"), "v"), num(e, 0)), ret_m(e, dfalse(e))
+                    ),
+                ),
+            ),
+            count_let(e, "kn"),
+            count_loop(e, "kn", in_(e, "keys")),
+            e.ret(e.eq(e.fld(e.v("rn"), "v"), e.fld(e.v("kn"), "v"))),
+        ),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let("mod", _xmod(e)),
+            e.let(
+                "rf",
+                tm.composite_parts(e, a(e, "cv"), "record"),
+            ),
+            e.let("out", insts_new(e)),
+            _append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
+            e.let("exprs", e.list_new(str_(e))),
+            tm.zip_lists(
+                e,
+                in_(e, "keys"),
+                in_(e, "elems"),
+                "fk",
+                "fty",
+                ty(e),
+                e.let(
+                    "fv",
+                    _operand_m(
+                        e,
+                        e.v("fty"),
+                        unwrap_cve_m(e, e.call_m(e.v("rf"), "get", e.v("fk"))),
+                    ),
+                ),
+                _append_code(e, e.v("out"), cve_code(e, e.v("fv"))),
+                push(e, e.v("exprs"), _gv_expr(e, e.v("fv"))),
+            ),
+            e.ret(
+                ok_cve(
+                    e,
+                    hf_rec(
+                        e,
+                        "h_stmt",
+                        e.p("mod", e.v("mod")),
+                        e.p("out", e.v("out")),
+                        e.p("ty", outer(e)),
+                        e.p(
+                            "expr",
+                            e.cat(
+                                _ir_of(e, e.v("mod"), outer(e)),
+                                e.s("("),
+                                e.join(e.v("exprs"), ", "),
+                                e.s(")"),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        ),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "gstruct"),
+                    e.eq(acc(e, xx(e), a(e, "other"), "gstruct", "id"), in_(e, "id")),
+                )
+            ),
+        ),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            t(e, "gtype"),
+            e.p(
+                "ir",
+                e.mb.panic(e.s("glsl: a struct is spelled by its module (gmod.ir)")),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            t(e, "gstruct"),
+            e.p("id", in_(e, "id")),
+            e.p("name", in_(e, "name")),
+            e.p("keys", in_(e, "keys")),
+            e.p("elems", in_(e, "elems")),
+        )
+    )
+    _bind_impl(e, x, "gt_struct")
+    _set_impl(e, x, "gt_struct")
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            asp_iface(e, "field"),
+            e.p(
+                "field",
+                body(
+                    e,
+                    e.let("s", _operand_m(e, outer(e), a(e, "value"))),
+                    e.if_only(
+                        e.not_(
+                            has_b(
+                                e,
+                                xx(e),
+                                cve_type(e, a(e, "key")),
+                                e.mb.eval_aspect_string_const(),
+                            )
+                        ),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                "glsl: a struct field name is a constant string",
+                            ),
+                        ),
+                    ),
+                    e.let("key", _const_str(e, a(e, "key"))),
+                    *_struct_member(e, e.v("key"), "ft"),
+                    e.foreach(
+                        e.v("ft"),
+                        "t0",
+                        ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    cve_code(e, e.v("s")),
+                                    _gval_new(
+                                        e,
+                                        e.v("t0"),
+                                        e.cat(
+                                            _gv_expr(e, e.v("s")), e.s("."), e.v("key")
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("glsl: "),
+                                in_(e, "name"),
+                                e.s(" has no field "),
+                                e.v("key"),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            e.p("type_opt", e.option_type_lowered_none()),
+            e.p("keys", e.list_new(e.mb.types_constkey())),
+        )
+    )
+
+
 def _def_refs(e, x):
     self_type(
         e,
@@ -1663,7 +2042,7 @@ def _def_refs(e, x):
                 "call",
                 body(
                     e,
-                    e.let("out", _insts_new(e)),
+                    e.let("out", insts_new(e)),
                     e.let("f", _operand_m(e, outer(e), a(e, "function"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("f"))),
                     e.let("elems", _elements_m(e, a(e, "argument"))),
@@ -1736,7 +2115,7 @@ def _def_refs(e, x):
                     e.if_only(
                         has(e, xx(e), in_(e, "ret"), "gvoid"),
                         e.seq(
-                            push(e, e.v("out"), _inst(e, e.cat(e.v("call"), e.s(";")))),
+                            push(e, e.v("out"), inst(e, e.cat(e.v("call"), e.s(";")))),
                             ret_m(e, ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
                         ),
                     ),
@@ -2137,6 +2516,97 @@ def _def_module(e, x):
             e.ret(e.cat(tm.ident_of(e, e.v("arg")), e.s("_"), to_str(e, e.v("n")))),
         ),
     )
+    tm.module_defs_lookup(e, x, "gmod", "gdef")
+    # A type's glsl spelling. A struct is declared once per identity, on first use: its field types first (a
+    # nested struct's declaration precedes it), then `struct <name> { .. };` under a name minted from its hint.
+    cx = in_(e, "xx", "value")
+    method(
+        e,
+        x,
+        "gmod",
+        "ir",
+        ty(e),
+        str_(e),
+        body(
+            e,
+            e.if_only(
+                e.not_(has(e, cx, e.v("arg"), "gstruct")),
+                ret_m(e, hf_rec(e, "h_ir", e.p("xx", cx), e.p("ty", e.v("arg")))),
+            ),
+            e.ret(
+                tm.def_once(
+                    e,
+                    outer(e),
+                    acc(e, cx, e.v("arg"), "gstruct", "id"),
+                    e.seq(
+                        e.let("parts", e.list_new(str_(e))),
+                        tm.zip_lists(
+                            e,
+                            acc(e, cx, e.v("arg"), "gstruct", "keys"),
+                            acc(e, cx, e.v("arg"), "gstruct", "elems"),
+                            "fk",
+                            "fty",
+                            ty(e),
+                            e.if_only(
+                                e.not_(
+                                    or_b(
+                                        e,
+                                        or_b(
+                                            e,
+                                            has(e, cx, e.v("fty"), "gscalar"),
+                                            has(e, cx, e.v("fty"), "gvec"),
+                                        ),
+                                        or_b(
+                                            e,
+                                            has(e, cx, e.v("fty"), "gmat"),
+                                            has(e, cx, e.v("fty"), "gstruct"),
+                                        ),
+                                    )
+                                ),
+                                e.mb.panic(
+                                    e.cat(
+                                        e.s("glsl: a struct field cannot have type "),
+                                        ty_desc(e, e.v("fty")),
+                                    )
+                                ),
+                            ),
+                            push(
+                                e,
+                                e.v("parts"),
+                                e.cat(
+                                    e.s("  "),
+                                    e.call_m(outer(e), "ir", e.v("fty")),
+                                    e.s(" "),
+                                    e.v("fk"),
+                                    e.s(";"),
+                                ),
+                            ),
+                        ),
+                        e.let(
+                            "sname",
+                            e.call_m(
+                                outer(e),
+                                "mint",
+                                acc(e, cx, e.v("arg"), "gstruct", "name"),
+                            ),
+                        ),
+                        push(
+                            e,
+                            in_(e, "decls"),
+                            e.cat(
+                                e.s("struct "),
+                                e.v("sname"),
+                                e.s(" {\n"),
+                                e.join(e.v("parts"), "\n"),
+                                e.s("\n};"),
+                            ),
+                        ),
+                        e.ret(e.v("sname")),
+                    ),
+                )
+            ),
+        ),
+    )
     x.append(
         e.method_impl(
             e.v("gmod"),
@@ -2144,6 +2614,44 @@ def _def_module(e, x):
             str_(e),
             e.option_type_none(),
             e.stage(push(e, in_(e, "decls"), e.v("arg"))),
+        ),
+    )
+    x.append(
+        e.method_impl(
+            e.v("gmod"),
+            "func_text",
+            str_(e),
+            e.option_type_none(),
+            e.stage(push(e, in_(e, "funcs"), e.v("arg"))),
+        ),
+    )
+    # The name of a block's jump key, minted on the first exit or landing naming it: the block's result variable.
+    method(
+        e,
+        x,
+        "gmod",
+        "label_of",
+        e.types_jump_key(),
+        str_(e),
+        body(
+            e,
+            e.foreach(
+                in_(e, "labels"),
+                "l",
+                e.if_only(
+                    e.eq(e.call_m(e.v("l"), "key", e.tup()), e.v("arg")),
+                    ret_m(e, e.call_m(e.v("l"), "name", e.tup())),
+                ),
+            ),
+            e.let("n", in_(e, "n")),
+            e.incr(in_(e, "n")),
+            e.let("name", e.cat(e.s("l"), to_str(e, e.v("n")))),
+            push(
+                e,
+                in_(e, "labels"),
+                mk(e, "glabel", e.p("key", e.v("arg")), e.p("name", e.v("name"))),
+            ),
+            e.ret(e.v("name")),
         ),
     )
     method(
@@ -2187,9 +2695,7 @@ def _def_module(e, x):
                     e.v("all"),
                     e.cat(
                         e.s("  "),
-                        _ir_of(
-                            e, in_(e, "xx", "value"), e.call_m(e.v("f"), "ty", e.tup())
-                        ),
+                        _ir_of(e, outer(e), e.call_m(e.v("f"), "ty", e.tup())),
                         e.s(" "),
                         e.call_m(e.v("f"), "name", e.tup()),
                         e.s(";"),
@@ -2246,6 +2752,7 @@ def _def_module(e, x):
             e.let("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
             e.let("pi", e.rec(e.p("i", e.int_of(0)))),
             e.let("sig", e.list_new(str_(e))),
+            e.let("pdecls", insts_new(e)),
             e.foreach(
                 e.v("ptypes"),
                 "pty",
@@ -2253,9 +2760,14 @@ def _def_module(e, x):
                     e.let("an", e.cat(e.s("a"), to_str(e, e.fld(e.v("pi"), "i")))),
                     push(
                         e,
+                        e.v("pdecls"),
+                        decl_inst(e, _ir_of(e, outer(e), e.v("pty")), e.v("an")),
+                    ),
+                    push(
+                        e,
                         e.v("sig"),
                         e.cat(
-                            _ir_of(e, in_(e, "xx", "value"), e.v("pty")),
+                            _ir_of(e, outer(e), e.v("pty")),
                             e.s(" "),
                             e.v("an"),
                         ),
@@ -2312,7 +2824,6 @@ def _def_module(e, x):
                 ),
             ),
             e.let("ended", cve_ended(e, e.v("r"))),
-            e.let("out", _insts_new(e)),
             e.if_only(
                 and_b(
                     e,
@@ -2327,37 +2838,83 @@ def _def_module(e, x):
                 ),
             ),
             e.let("need_cast", and_b(e, e.not_(e.v("ended")), e.not_(e.v("is_void")))),
-            e.let(
-                "v",
-                unwrap_m(
+            e.if_only(
+                and_b(e, e.v("need_cast"), e.not_(cve_has(e, e.v("r")))),
+                ret_m(
                     e,
-                    e.if_else(
-                        e.v("need_cast"),
-                        try_er(
-                            e,
-                            _operand(e, e.v("ctx"), e.v("loc"), e.v("fret"), e.v("r")),
-                            cve_t(e),
-                        ),
-                        ok_cve(e, e.v("r")),
+                    e.eresult_err(
+                        str_(e), e.v("loc"), e.s("function body yields no value")
                     ),
-                    str_(e),
                 ),
             ),
-            _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+            # The return of the body's value: the function's end, which the exits of blocks landing there run too.
+            e.let("tail", insts_new(e)),
             e.if_only(
                 e.v("need_cast"),
-                push(
-                    e,
-                    e.v("out"),
-                    _inst(e, e.cat(e.s("return "), _gv_expr(e, e.v("v")), e.s(";"))),
+                e.seq(
+                    e.let(
+                        "v",
+                        unwrap_m(
+                            e,
+                            try_er(
+                                e,
+                                _operand(
+                                    e,
+                                    e.v("ctx"),
+                                    e.v("loc"),
+                                    e.v("fret"),
+                                    cv_of(
+                                        e,
+                                        code_none(e, e.v("loc")),
+                                        cve_value(e, e.v("r")),
+                                    ),
+                                ),
+                                cve_t(e),
+                            ),
+                            str_(e),
+                        ),
+                    ),
+                    _append_code(e, e.v("tail"), cve_code(e, e.v("v"))),
+                    push(
+                        e,
+                        e.v("tail"),
+                        inst(e, e.cat(e.s("return "), _gv_expr(e, e.v("v")), e.s(";"))),
+                    ),
                 ),
             ),
+            e.let("body", hf(e, "h_insts", cve_code(e, e.v("r")))),
+            e.let(
+                "laid",
+                hf_rec(
+                    e,
+                    "h_resolve",
+                    e.p("mod", outer(e)),
+                    e.p("insts", e.v("body")),
+                    e.p("params", e.v("pdecls")),
+                    e.p(
+                        "end",
+                        e.if_else(
+                            e.v("is_void"),
+                            e.opt_some(
+                                insts_lt(e),
+                                e.list_new(lt(e, "ginst"), inst(e, e.dstr("return;"))),
+                            ),
+                            e.if_else(
+                                e.v("ended"),
+                                e.opt_none(insts_lt(e)),
+                                e.opt_some(insts_lt(e), e.v("tail")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.foreach(e.v("tail"), "i0", push(e, e.v("laid"), e.v("i0"))),
             e.let("all", e.list_new(str_(e))),
             push(
                 e,
                 e.v("all"),
                 e.cat(
-                    _ir_of(e, in_(e, "xx", "value"), e.v("fret")),
+                    _ir_of(e, outer(e), e.v("fret")),
                     e.s(" "),
                     e.v("fname"),
                     e.s("("),
@@ -2366,13 +2923,9 @@ def _def_module(e, x):
                 ),
             ),
             e.foreach(
-                e.v("out"),
-                "i0",
-                push(
-                    e,
-                    e.v("all"),
-                    e.cat(e.s("  "), e.call_m(e.v("i0"), "text", e.tup())),
-                ),
+                hf(e, "h_flow_render", e.v("laid")),
+                "l0",
+                push(e, e.v("all"), e.v("l0")),
             ),
             push(e, e.v("all"), e.s("}")),
             push(e, in_(e, "funcs"), e.join(e.v("all"), "\n")),
@@ -2417,7 +2970,7 @@ def _if_branch_stmts(e, cv_var):
                 push(
                     e,
                     e.v("bo"),
-                    _inst(
+                    inst_writes(
                         e,
                         e.cat(
                             e.fld(e.v("st"), "res"),
@@ -2425,6 +2978,7 @@ def _if_branch_stmts(e, cv_var):
                             _gv_expr(e, e.v("bv")),
                             e.s(";"),
                         ),
+                        e.list_new(str_(e), e.fld(e.v("st"), "res")),
                     ),
                 ),
             ],
@@ -2434,16 +2988,8 @@ def _if_branch_stmts(e, cv_var):
     )
 
 
-def _push_indented(e, insts, pre, extra):
-    return e.foreach(
-        insts,
-        "i0",
-        push(
-            e,
-            e.v("out"),
-            _inst(e, e.cat(pre, e.s(extra), e.call_m(e.v("i0"), "text", e.tup()))),
-        ),
-    )
+def _push_all(e, insts):
+    return e.foreach(insts, "i0", push(e, e.v("out"), e.v("i0")))
 
 
 def _def_target(e, x):
@@ -2467,7 +3013,7 @@ def _def_target(e, x):
                 "seq",
                 body(
                     e,
-                    e.let("out", _insts_new(e)),
+                    e.let("out", insts_new(e)),
                     e.let("st", e.rec(e.p("any", e.int_of(0)))),
                     e.foreach(
                         a(e, "entries"),
@@ -2498,18 +3044,102 @@ def _def_target(e, x):
                     code_t(e), loc(e), e.s("glsl target: jumps are not supported")
                 ),
             ),
-            e.p("land", e.eresult_ok(cve_t(e), cv_no(e, code_none(e, loc(e))))),
+            # A valued block's result is its variable, named by its label (declared by h_resolve).
+            e.p(
+                "land",
+                body(
+                    e,
+                    e.let("lbl", e.call_m(in_(e, "mod"), "label_of", a(e, "dest"))),
+                    e.let(
+                        "code",
+                        _code_of(
+                            e,
+                            e.list_new(
+                                lt(e, "ginst"),
+                                land_inst(
+                                    e,
+                                    e.v("lbl"),
+                                    e.match_of(
+                                        a(e, "argument"),
+                                        "at",
+                                        None,
+                                        e.p(
+                                            "some",
+                                            e.opt_some(
+                                                str_(e),
+                                                _ir_of(e, in_(e, "mod"), e.v("at")),
+                                            ),
+                                        ),
+                                        e.p("none", e.opt_none(str_(e))),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(
+                        e.match_of(
+                            a(e, "argument"),
+                            "at",
+                            None,
+                            e.p(
+                                "some",
+                                ok_cve(
+                                    e,
+                                    cv_of(
+                                        e,
+                                        e.v("code"),
+                                        _gval_temp(e, e.v("at"), e.v("lbl")),
+                                    ),
+                                ),
+                            ),
+                            e.p("none", ok_cve(e, cv_no(e, e.v("code")))),
+                        )
+                    ),
+                ),
+            ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            structural_exits(e)[2],
+            # A glsl value is carried to the block's landing (its result variable); a constant is the result itself.
+            e.p(
+                "exit_value",
+                body(
+                    e,
+                    e.ret(
+                        e.eresult_ok(
+                            e.mb.types_exit_value(),
+                            e.call(
+                                e.mb.eval_exit_value(),
+                                e.rec(
+                                    e.p("carries", _is_glsl(e, xx(e), a(e, "cv"))),
+                                    e.p("cv", a(e, "cv")),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
             structural_exits(e)[3],
             structural_exits(e)[4],
             e.p(
                 "exit",
-                e.eresult_err(
-                    code_t(e),
-                    loc(e),
-                    e.s("glsl target: labeled exits are not supported"),
+                body(
+                    e,
+                    e.let("out", insts_new(e)),
+                    _append_code(e, e.v("out"), a(e, "value", "code")),
+                    push(
+                        e,
+                        e.v("out"),
+                        exit_inst(
+                            e,
+                            e.call_m(in_(e, "mod"), "label_of", a(e, "dest")),
+                            e.if_else(
+                                e.fld(a(e, "argument"), "is_some"),
+                                e.opt_some(str_(e), _gv_expr(e, a(e, "value"))),
+                                e.opt_none(str_(e)),
+                            ),
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
                 ),
             ),
             e.p(
@@ -2524,33 +3154,31 @@ def _def_target(e, x):
                 e.mb.panic(e.s("glsl target: cleanup blocks are not supported")),
             ),
             e.p("drop", target_drop_body(e)),
+            # A returned glsl value is its held type's value (a global is the value it holds); the exit stores it.
             e.p(
                 "return",
                 body(
                     e,
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), a(e, "cv", "code")),
-                    push(
-                        e,
-                        e.v("out"),
-                        _inst(
-                            e,
-                            e.if_else(
-                                _is_glsl(e, xx(e), a(e, "cv")),
-                                e.cat(
-                                    e.s("return "), _gv_expr(e, a(e, "cv")), e.s(";")
-                                ),
-                                e.dstr("return;"),
-                            ),
-                        ),
+                    e.if_only(
+                        e.not_(_is_glsl(e, xx(e), a(e, "cv"))),
+                        ret_m(e, ok_cve(e, a(e, "cv"))),
                     ),
+                    e.let("rt", cve_type(e, a(e, "cv"))),
                     e.ret(
-                        ok_cve(
+                        try_er(
                             e,
-                            e.call(
-                                e.eval_builtin("codevalue_control_ended"),
-                                _code_of(e, e.v("out")),
+                            _operand(
+                                e,
+                                xx(e),
+                                loc(e),
+                                e.if_else(
+                                    has(e, xx(e), e.v("rt"), "ggtype_m"),
+                                    acc(e, xx(e), e.v("rt"), "ggtype_m", "base"),
+                                    e.v("rt"),
+                                ),
+                                a(e, "cv"),
                             ),
+                            cve_t(e),
                         )
                     ),
                 ),
@@ -2564,7 +3192,7 @@ def _def_target(e, x):
                 body(
                     e,
                     e.let("mod", _xmod(e)),
-                    e.let("out", _insts_new(e)),
+                    e.let("out", insts_new(e)),
                     tm.arms_state(e, e.p("res", _fresh(e, e.v("mod")))),
                     count_let(e, "nc"),
                     count_loop(e, "nc", a(e, "conditions")),
@@ -2580,30 +3208,22 @@ def _def_target(e, x):
                                     e, e.v("boolt"), e.fld(e.v("br"), "condition")
                                 ),
                             ),
-                            e.let(
-                                "pre",
-                                indent_of(e, a(e, "conditions"), e.fld(e.v("ci"), "v")),
-                            ),
-                            e.let("cl", _insts_new(e)),
-                            _append_code(e, e.v("cl"), cve_code(e, e.v("c"))),
-                            _push_indented(e, e.v("cl"), e.v("pre"), ""),
+                            _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
                             push(
                                 e,
                                 e.v("out"),
-                                _inst(
+                                ctl_inst(
                                     e,
+                                    "if",
                                     e.cat(
-                                        e.v("pre"),
-                                        e.s("if ("),
-                                        _gv_expr(e, e.v("c")),
-                                        e.s(") {"),
+                                        e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")
                                     ),
                                 ),
                             ),
-                            e.let("bo", _insts_new(e)),
+                            e.let("bo", insts_new(e)),
                             e.let("b", e.fld(e.v("br"), "body")),
                             _if_branch_stmts(e, "b"),
-                            _push_indented(e, e.v("bo"), e.v("pre"), "  "),
+                            _push_all(e, e.v("bo")),
                             e.incr(e.fld(e.v("ci"), "v")),
                             e.if_else(
                                 or_b(
@@ -2613,45 +3233,19 @@ def _def_target(e, x):
                                     ),
                                     e.fld(a(e, "else"), "is_some"),
                                 ),
-                                push(
-                                    e,
-                                    e.v("out"),
-                                    _inst(e, e.cat(e.v("pre"), e.s("} else {"))),
-                                ),
-                                push(
-                                    e, e.v("out"), _inst(e, e.cat(e.v("pre"), e.s("}")))
-                                ),
+                                push(e, e.v("out"), ctl_inst(e, "else", "} else {")),
+                                push(e, e.v("out"), ctl_inst(e, "close", "}")),
                             ),
                         ),
                     ),
                     e.if_only(
                         e.fld(a(e, "else"), "is_some"),
                         e.seq(
-                            e.let(
-                                "pre",
-                                indent_of(e, a(e, "conditions"), e.fld(e.v("nc"), "v")),
-                            ),
-                            e.let("bo", _insts_new(e)),
+                            e.let("bo", insts_new(e)),
                             e.let("b", e.fld(a(e, "else"), "value")),
                             _if_branch_stmts(e, "b"),
-                            _push_indented(e, e.v("bo"), e.v("pre"), ""),
-                            push(
-                                e,
-                                e.v("out"),
-                                _inst(
-                                    e,
-                                    e.cat(
-                                        indent_of(
-                                            e,
-                                            a(e, "conditions"),
-                                            e.mb.operator_sub(
-                                                e.fld(e.v("nc"), "v"), num(e, 1)
-                                            ),
-                                        ),
-                                        e.s("}"),
-                                    ),
-                                ),
-                            ),
+                            _push_all(e, e.v("bo")),
+                            push(e, e.v("out"), ctl_inst(e, "close", "}")),
                         ),
                     ),
                     e.if_only(
@@ -2671,21 +3265,7 @@ def _def_target(e, x):
                         e.if_only(
                             e.mb.operator_ge(e.fld(e.v("depth"), "v"), num(e, 0)),
                             e.seq(
-                                push(
-                                    e,
-                                    e.v("out"),
-                                    _inst(
-                                        e,
-                                        e.cat(
-                                            indent_of(
-                                                e,
-                                                a(e, "conditions"),
-                                                e.fld(e.v("depth"), "v"),
-                                            ),
-                                            e.s("}"),
-                                        ),
-                                    ),
-                                ),
+                                push(e, e.v("out"), ctl_inst(e, "close", "}")),
                                 e.mb.set(
                                     e.fld(e.v("depth"), "v"),
                                     e.mb.operator_sub(
@@ -2696,18 +3276,14 @@ def _def_target(e, x):
                         ),
                     ),
                     *tm.arms_finish(e, _code_of(e, e.v("out")), "if"),
-                    e.let("all", _insts_new(e)),
+                    e.let("all", insts_new(e)),
                     push(
                         e,
                         e.v("all"),
-                        _inst(
+                        decl_inst(
                             e,
-                            e.cat(
-                                _ir_of(e, xx(e), e.fld(e.v("st"), "ty", "value")),
-                                e.s(" "),
-                                e.fld(e.v("st"), "res"),
-                                e.s(";"),
-                            ),
+                            _ir_of(e, e.v("mod"), e.fld(e.v("st"), "ty", "value")),
+                            e.fld(e.v("st"), "res"),
                         ),
                     ),
                     e.foreach(e.v("out"), "i0", push(e, e.v("all"), e.v("i0"))),
@@ -2727,7 +3303,25 @@ def _def_target(e, x):
                     ),
                 ),
             ),
-            e.p("loop", err_cve(e, loc(e), "glsl target: loops are not supported")),
+            e.p(
+                "loop",
+                body(
+                    e,
+                    e.let("out", insts_new(e)),
+                    push(e, e.v("out"), ctl_inst(e, "loop", "while (true) {")),
+                    _append_code(e, e.v("out"), cve_code(e, a(e, "body"))),
+                    push(e, e.v("out"), ctl_inst(e, "close", "}")),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            e.call(
+                                e.eval_builtin("codevalue_control_ended"),
+                                _code_of(e, e.v("out")),
+                            ),
+                        )
+                    ),
+                ),
+            ),
             e.p(
                 "try_catch_finally",
                 err_cve(e, loc(e), "glsl target: try is not supported"),
@@ -3030,7 +3624,7 @@ def _definition_fns(e, x):
                             "text",
                             e.cat(
                                 e.s(prefix),
-                                _ir_of(e, e.v("cx"), a(e, "ty")),
+                                _ir_of(e, a(e, "mod"), a(e, "ty")),
                                 e.s(" "),
                                 a(e, "name"),
                                 e.s(";"),
@@ -3650,7 +4244,7 @@ def _def_builtins(e, x):
                     e.let(
                         "parts", hf(e, "h_split", e.fld(e.v("chosen"), "v", "value"))
                     ),
-                    e.let("out", _insts_new(e)),
+                    e.let("out", insts_new(e)),
                     e.let("exprs", e.list_new(str_(e))),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
                     e.let("rty", e.rec(e.p("v", e.option_type_lowered_none()))),
@@ -3760,6 +4354,7 @@ def module(e):
     _def_arith(e, x)
     _def_types(e, x)
     _conv_methods(e, x)
+    _def_struct(e, x)
     _def_refs(e, x)
     _def_module(e, x)
     _def_target(e, x)
@@ -3776,6 +4371,41 @@ def module(e):
             e,
             e.ret(
                 mk(e, "gt_fn", e.p("params", a(e, "params")), e.p("ret", a(e, "ret")))
+            ),
+        ),
+    )
+    _fn_def(
+        e,
+        x,
+        "c_struct",
+        e.rec(e.p("name", str_(e)), e.p("fields", e.map_type(str_(e), ty(e)))),
+        ty(e),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_struct",
+        body(
+            e,
+            e.let("keys", e.list_new(str_(e))),
+            e.let("elems", e.list_new(ty(e))),
+            e.foreach(
+                a(e, "fields"),
+                "en",
+                e.seq(
+                    push(e, e.v("keys"), e.fld(e.v("en"), "key")),
+                    push(e, e.v("elems"), e.fld(e.v("en"), "value")),
+                ),
+            ),
+            e.ret(
+                mk(
+                    e,
+                    "gt_struct",
+                    e.p("id", tm.fresh_unique(e)),
+                    e.p("name", a(e, "name")),
+                    e.p("keys", e.v("keys")),
+                    e.p("elems", e.v("elems")),
+                )
             ),
         ),
     )
@@ -3799,6 +4429,8 @@ def module(e):
                             e.p("xx", e.opt_none(e.types_expr_context())),
                             e.p("decls", e.list_new(str_(e))),
                             e.p("funcs", e.list_new(str_(e))),
+                            e.p("labels", e.list_new(lt(e, "glabel"))),
+                            e.p("defs", e.list_new(lt(e, "gdef"))),
                         ),
                     ),
                     e.let("tgt", mk(e, "gtarget", e.p("mod", e.v("m")))),
@@ -3842,6 +4474,7 @@ def module(e):
     defs.append(e.p("mod_t", t(e, "gmod")))
     defs.append(e.p("fn", e.v("c_fn")))
     defs.append(e.p("desc", e.v("c_desc")))
+    defs.append(e.p("struct", e.v("c_struct")))
     defs.append(e.p("field_t", t(e, "gfield")))
     defs.append(e.p("field_new", e.fld(e.v("gfield"), "new")))
     for obj in [
@@ -3949,7 +4582,7 @@ def module(e):
     ydefs = []
     ydefs.append(e.p("new", e.fld(e.v("glsl_b"), "func")))
     ydefs.append(e.p("mod_t", e.fld(e.v("mod_o"), "type")))
-    for name in ["fn", "desc", "field_t", "field_new"]:
+    for name in ["fn", "desc", "struct", "field_t", "field_new"]:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
@@ -3959,7 +4592,16 @@ def module(e):
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
     exports = []
-    for name in ["new", "mod_t", "fn", "desc", "field_t", "field_new", "builtins"]:
+    for name in [
+        "new",
+        "mod_t",
+        "fn",
+        "desc",
+        "struct",
+        "field_t",
+        "field_new",
+        "builtins",
+    ]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
@@ -3984,6 +4626,15 @@ def _def_data(e, x):
     def_iface(e, x, "gmat", e.p("n", int_t(e)))
     def_iface(e, x, "gvoid")
     def_iface(e, x, "gsampler")
+    def_iface(
+        e,
+        x,
+        "gstruct",
+        e.p("id", tm.unique_t(e)),
+        e.p("name", str_(e)),
+        e.p("keys", e.list_type(str_(e))),
+        e.p("elems", e.list_type(ty(e))),
+    )
     def_iface(e, x, "gfn", e.p("params", e.list_type(ty(e))), e.p("ret", ty(e)))
     def_iface(e, x, "ggtype_m", e.p("name", str_(e)), e.p("base", ty(e)))
     def_iface(
@@ -3994,13 +4645,43 @@ def _def_data(e, x):
         e.p("name", str_(e)),
     )
     def_iface(e, x, "gbuiltin_m", e.p("name", str_(e)))
-    for vo in ["ginst", "gmod"]:
+    for vo in ["ginst", "glabel", "gmod"]:
         def_iface(e, x, vo + "_m")
-    def_obj(e, x, "ginst", "glsl statement", e.rec(e.p("text", str_(e))))
-    accessor(e, x, "ginst", "text", str_(e))
-    def_obj(e, x, "gcode", "glsl code", e.rec(e.p("insts", _insts_t(e))))
+    opt_str = e.call(e.mb.types_option(), str_(e))
+    # A body statement (glsl_flow.py: what `label` and `value` are per `kind`).
+    def_obj(
+        e,
+        x,
+        "ginst",
+        "glsl statement",
+        e.rec(
+            e.p("kind", str_(e)),
+            e.p("text", str_(e)),
+            e.p("label", opt_str),
+            e.p("value", opt_str),
+            e.p("writes", e.list_type(str_(e))),
+        ),
+    )
+    for field, typ in [
+        ("kind", str_(e)),
+        ("text", str_(e)),
+        ("label", opt_str),
+        ("value", opt_str),
+        ("writes", e.list_type(str_(e))),
+    ]:
+        accessor(e, x, "ginst", field, typ)
+    def_obj(
+        e,
+        x,
+        "glabel",
+        "glsl block label",
+        e.rec(e.p("key", e.types_jump_key()), e.p("name", str_(e))),
+    )
+    accessor(e, x, "glabel", "key", e.types_jump_key())
+    accessor(e, x, "glabel", "name", str_(e))
+    def_obj(e, x, "gcode", "glsl code", e.rec(e.p("insts", insts_t(e))))
     x.append(e.impl_interface(e.v("gcode"), e.mb.builtin("eval", "code_dyn")))
-    method(e, x, "gcode", "insts", e.tup(), _insts_t(e), in_(e, "insts"))
+    method(e, x, "gcode", "insts", e.tup(), insts_t(e), in_(e, "insts"))
     def_obj(
         e,
         x,
@@ -4035,6 +4716,7 @@ def _def_data(e, x):
             e.p("artifact_exporter", tm.artifact_exporter_impl(e, "gval")),
         )
     )
+    tm.module_defs(e, x, "gdef", "glsl definition")
     def_obj(
         e,
         x,
@@ -4045,6 +4727,8 @@ def _def_data(e, x):
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
             e.p("decls", e.list_type(str_(e))),
             e.p("funcs", e.list_type(str_(e))),
+            e.p("labels", e.list_type(t(e, "glabel"))),
+            e.p("defs", e.list_type(t(e, "gdef"))),
         ),
     )
     def_obj(e, x, "gtarget", "glsl target", e.rec(e.p("mod", _gmod_t(e))))
@@ -4076,6 +4760,19 @@ def _def_data(e, x):
     def_obj(e, x, "gt_mat", "glsl matrix type", e.rec(e.p("n", int_t(e))))
     def_obj(e, x, "gt_void", "glsl void type", e.tup())
     def_obj(e, x, "gt_sampler", "glsl sampler type", e.tup())
+    # A user struct: `id` its identity, `name` the hint its module mints the declaration's name from (gmod.ir).
+    def_obj(
+        e,
+        x,
+        "gt_struct",
+        "glsl struct type",
+        e.rec(
+            e.p("id", tm.unique_t(e)),
+            e.p("name", str_(e)),
+            e.p("keys", e.list_type(str_(e))),
+            e.p("elems", e.list_type(ty(e))),
+        ),
+    )
     def_obj(
         e,
         x,
@@ -4102,19 +4799,19 @@ def _def_data(e, x):
         ),
     )
     def_obj(e, x, "gbuiltin_t", "glsl builtin function", e.rec(e.p("name", str_(e))))
-    for vo in ["ginst", "gmod", "gfield"]:
+    for vo in ["ginst", "glabel", "gmod", "gfield"]:
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
         x.append(e.impl_interface(e.v(vo), t(e, vo + "_m")))
 
 
 def _def_helpers(e, x):
     _fn_def(e, x, "h_utf8", e.list_type(e.mb.types_byte()), str_(e))
-    _fn_def(e, x, "h_insts", code_t(e), _insts_t(e))
-    _fn_def(e, x, "h_code", _insts_t(e), code_t(e))
+    _fn_def(e, x, "h_insts", code_t(e), insts_t(e))
+    _fn_def(e, x, "h_code", insts_t(e), code_t(e))
     x.append(e.let("h_append_b", e.def_func(e.v("d"), "glsl.h_append")))
     x.append(e.let("h_append", e.fld(e.v("h_append_b"), "func")))
     e.fn_sigs["h_append"] = [
-        e.rec(e.p("out", _insts_t(e)), e.p("code", code_t(e))),
+        e.rec(e.p("out", insts_t(e)), e.p("code", code_t(e))),
         e.option_type_none(),
         e.option_type_none(),
     ]
@@ -4149,7 +4846,7 @@ def _def_helpers(e, x):
         "h_stmt",
         e.rec(
             e.p("mod", _gmod_t(e)),
-            e.p("out", _insts_t(e)),
+            e.p("out", insts_t(e)),
             e.p("ty", ty(e)),
             e.p("expr", str_(e)),
         ),
@@ -4171,6 +4868,37 @@ def _def_helpers(e, x):
         cve_t(e),
     )
     fn_throws(e, "h_arith", errs_t(e))
+    _fn_def(
+        e,
+        x,
+        "h_ushr",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("mod", _gmod_t(e)),
+            e.p("self", ty(e)),
+            e.p("a", cve_t(e)),
+            e.p("b", cve_t(e)),
+        ),
+        cve_t(e),
+    )
+    fn_throws(e, "h_ushr", errs_t(e))
+    _fn_def(
+        e,
+        x,
+        "h_logic",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("mod", _gmod_t(e)),
+            e.p("op", str_(e)),
+            e.p("self", ty(e)),
+            e.p("a", cve_t(e)),
+            e.p("b", cve_t(e)),
+        ),
+        cve_t(e),
+    )
+    fn_throws(e, "h_logic", errs_t(e))
     _fn_def(
         e,
         x,
@@ -4274,7 +5002,7 @@ def _def_helpers(e, x):
                     e.v("arg"),
                     "c",
                     None,
-                    e.p("none", _insts_new(e)),
+                    e.p("none", insts_new(e)),
                     e.p(
                         "target",
                         e.match_of(
@@ -4390,6 +5118,18 @@ def _def_helpers(e, x):
                     e,
                     e.rec(
                         e.p("kind", e.dstr("sampler")),
+                        e.p("n", e.int_of(1)),
+                        e.p("mat", dfalse(e)),
+                    ),
+                ),
+            ),
+            # A struct is one component of its own kind: no operator or constructor mixes it with numbers.
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "gstruct"),
+                ret_m(
+                    e,
+                    e.rec(
+                        e.p("kind", e.dstr("struct")),
                         e.p("n", e.int_of(1)),
                         e.p("mat", dfalse(e)),
                     ),
@@ -4610,16 +5350,11 @@ def _def_helpers(e, x):
             push(
                 e,
                 a(e, "out"),
-                _inst(
+                decl_inst(
                     e,
-                    e.cat(
-                        _ir_of(e, e.call_m(a(e, "mod"), "xx", e.tup()), a(e, "ty")),
-                        e.s(" "),
-                        e.v("r"),
-                        e.s(" = "),
-                        a(e, "expr"),
-                        e.s(";"),
-                    ),
+                    _ir_of(e, a(e, "mod"), a(e, "ty")),
+                    e.v("r"),
+                    a(e, "expr"),
                 ),
             ),
             e.ret(
@@ -4663,6 +5398,7 @@ def _def_helpers(e, x):
             ),
         ),
     )
+    def_flow(e, x, _fn_def)
     fn_impl(
         e,
         x,

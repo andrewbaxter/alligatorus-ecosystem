@@ -152,21 +152,24 @@ def module(e):
         ),
         _log(
             e,
-            "to_bigint",
+            "trunc",
             _str(
                 e,
                 "bigint",
-                mb.operator_mul(e.call(e.fld(e.v("n7"), "to_bigint"), e.tup()), e.n(3)),
+                mb.operator_mul(
+                    e.call(e.fld(e.v("n7"), "trunc"), _js(e, "bigint")), e.n(3)
+                ),
             ),
         ),
         _log(
             e,
-            "to_number",
+            "to_float",
             _str(
                 e,
                 "number",
                 mb.operator_div(
-                    e.call(e.fld(_n(e, "bigint", 5), "to_number"), e.tup()), e.n(2)
+                    e.call(e.fld(_n(e, "bigint", 5), "to_float"), _js(e, "number")),
+                    e.n(2),
                 ),
             ),
         ),

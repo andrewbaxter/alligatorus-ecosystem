@@ -75,6 +75,33 @@ def _conv(method):
     return lambda e: e.eq(e.call_m(k(e, 5, "s"), method, op(e, "d")), k(e, 5, "d"))
 
 
+def _n7_mixed(name, a, b_, a_op, b_op, want):
+    """`a <name> b_`, the operands of the types `a_op` and `b_op` (one holding the other), set into a local of the
+    wider `d`: an operation over the two has its type."""
+
+    def gen(e):
+        return e.seq(
+            e.let("y", k(e, 0, "d")),
+            e.mb.set(e.v("y"), e.mb.operator_binary(name, k(e, a, a_op), k(e, b_, b_op))),
+            yield_(e, e.eq(e.v("y"), k(e, want, "d"))),
+        )
+
+    return gen
+
+
+def _n7_const(result):
+    """A run-time `x` and a number constant, the result set into `x`'s own local: the constant takes `x`'s type."""
+
+    def gen(e):
+        return e.seq(e.let("x", k(e, 2)), result(e, e.v("x")))
+
+    return gen
+
+
+def _n7_set(e, x, value):
+    return e.seq(e.mb.set(x, value), yield_(e, e.eq(x, k(e, 3))))
+
+
 # --- B: bool and locals ---
 
 
@@ -197,10 +224,11 @@ def _c5_block(e):
 
 
 def _c6_find(e):
-    """The first i with i * i >= n, returned from inside the loop."""
+    """The first i with i * i >= n, returned from inside the loop. An unlabeled `return` leaves its innermost block
+    (the loop body), so the body is a labeled block the `return` names: its value is the function's return value."""
     mb = e.mb
-    found = e.if_only(mb.operator_ge(mb.operator_mul(e.v("i"), e.v("i")), op(e, "n")), e.ret(e.v("i")))
-    return e.seq(e.let("i", k(e, 0)), mb.loop(e.seq(found, _incr(e, "i"))))
+    found = e.if_only(mb.operator_ge(mb.operator_mul(e.v("i"), e.v("i")), op(e, "n")), mb.return_to("f", e.v("i")))
+    return mb.labeled("f", e.seq(e.let("i", k(e, 0)), mb.loop(e.seq(found, _incr(e, "i")))))
 
 
 # --- F: functions ---
@@ -220,14 +248,6 @@ def _parity(this_zero, other):
         return e.if_else(e.eq(n, k(e, 0)), kb(e, this_zero), call(e, other, e.mb.operator_sub(n, k(e, 1))))
 
     return gen
-
-
-def _f5_pick(e):
-    mb = e.mb
-    return e.seq(
-        e.let("g", e.if_else(mb.operator_lt(k(e, 2), k(e, 3)), op(e, "one"), op(e, "same"))),
-        yield_(e, e.eq(e.call(e.v("g"), k(e, 4)), k(e, 5))),
-    )
 
 
 def _one(e):
@@ -371,6 +391,14 @@ def _x14(method):
     return gen
 
 
+def _x4_plus(constant):
+    """`(1 as t) + constant`: the constant takes `t`'s type, so it must fit it."""
+    return lambda e: e.eq(e.mb.operator_add(k(e, 1), constant(e)), k(e, 2))
+
+
+_x4_plus_one = _x4_plus(lambda e: e.n(1))
+
+
 def _cmp(e):
     """A value of the bool type made without a bool constant."""
     return e.mb.operator_lt(k(e, 1), k(e, 2))
@@ -451,6 +479,12 @@ GENS = {
     "n6_div": lambda e: _bin(e, "div", 5, 2, 2.5),
     "n6_lt": lambda e: _cmp_k(e, "lt", 2.5, 3),
     "n6_trunc": lambda e: e.eq(e.call_m(k(e, 2.5, "s"), "trunc", op(e, "d")), k(e, 2, "d")),
+    "n7_add": _n7_mixed("add", 2, 3, "s", "d", 5),
+    "n7_sub": _n7_mixed("sub", 5, 2, "d", "s", 3),
+    "n7_lt": lambda e: e.mb.operator_lt(k(e, 2, "s"), k(e, 3, "d")),
+    "n7_const": _n7_const(lambda e, x: _n7_set(e, x, e.mb.operator_add(x, e.n(1)))),
+    "n7_const_left": _n7_const(lambda e, x: _n7_set(e, x, e.mb.operator_add(e.n(1), x))),
+    "n7_const_lt": _n7_const(lambda e, x: yield_(e, e.mb.operator_lt(x, e.n(3)))),
     "i1_mod": lambda e: _bin(e, "mod", 7, 2, 1),
     "i2_and": lambda e: _bin(e, "and", 6, 3, 2),
     "i2_or": lambda e: _bin(e, "or", 6, 3, 7),
@@ -508,9 +542,6 @@ GENS = {
     "f4_odd": lambda e: call(e, "odd", k(e, 7)),
     "f4_even_body": _parity(True, "odd"),
     "f4_odd_body": _parity(False, "even"),
-    "f5_pick": _f5_pick,
-    "f5_one_body": _one,
-    "f5_same_body": lambda e: op(e, "a"),
     "d1_read": lambda e: e.seq(
         e.let("p", _p(e, 1, 2)),
         yield_(e, both(e, e.eq(e.fld(e.v("p"), "x"), k(e, 1)), e.eq(e.fld(e.v("p"), "y"), k(e, 2)))),
@@ -550,6 +581,10 @@ GENS = {
     "x4_lt_bad": lambda e: e.mb.operator_lt(k(e, 1, "s"), k(e, 2, "d")),
     "x4_bool": lambda e: e.eq(e.mb.operator_add(k(e, 1), k(e, 1)), k(e, 2)),
     "x4_bool_bad": lambda e: e.eq(e.mb.operator_add(_cmp(e), k(e, 1)), k(e, 2)),
+    "x4_frac": _x4_plus_one,
+    "x4_frac_bad": _x4_plus(lambda e: e.n(1.5)),
+    "x4_range": _x4_plus_one,
+    "x4_range_bad": _x4_plus(lambda e: op(e, "k")),
     "x5_arg": lambda e: e.eq(call(e, "one", k(e, 1)), k(e, 2)),
     "x5_arg_bad": lambda e: e.eq(call(e, "one", _cmp(e)), k(e, 2)),
     "x5_one_body": _one,

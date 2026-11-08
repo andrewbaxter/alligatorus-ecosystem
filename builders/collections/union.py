@@ -97,6 +97,7 @@ from ..target_mb import (
     unwrap_cve_m,
     unwrap_m,
     xx,
+    zero_of,
     xx_t,
 )
 
@@ -178,23 +179,6 @@ def _as_pair(e, cv):
 def _component(e, pair_cv, index_expr):
     """The component `index_expr` (a host int: a component index plus one, after the tag) of the tuple `pair_cv`."""
     return _staged(e, e.mb.field(graft(e, pair_cv), e.lower(index_expr)))
-
-
-def _zero_of(e, store_type):
-    """The code value of the zero of `store_type` (values.atz's `zero_i`)."""
-    return unwrap_cve_m(
-        e,
-        bim(
-            e,
-            e.lower(e.fld(e.v("values"), "zero_i")),
-            "zero",
-            e.fld(
-                lookup(e, xx(e), store_type, e.lower(e.fld(e.v("values"), "zero_i"))),
-                "value",
-            ),
-            e.rec(p("xx", xx(e)), p("loc", loc(e))),
-        ),
-    )
 
 
 def _objs(e, x):
@@ -313,7 +297,7 @@ def _objs(e, x):
                                                 ),
                                             ),
                                         ),
-                                        _zero_of(
+                                        zero_of(
                                             e,
                                             e.call_m(
                                                 _u(e, "estores"),

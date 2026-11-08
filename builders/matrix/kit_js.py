@@ -1,6 +1,12 @@
 """The matrix kit of the js target: a case's checks run in the main script, an app `at run` runs with node, and a
 failed check exits with its index (1-based, in the order roots.py stages them) through `process.exit`; passing
-every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type."""
+every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type. The case's functions
+are function dependencies (`func_declare`, then `func_impl`), so their bodies can call each other and themselves. A
+struct is a `js.object` (a record literal converts to it), declared first and given its fields by `js.members` (so
+an option of it, or a struct holding that option, can name it before), a union a `js.tagged` with a `js.variant`
+constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods
+(its op value a `js.method_ref` per method), an implementation a `js.impl` (its op value the `js.impl_new`
+constructor)."""
 
 TARGET = "js"
 
@@ -13,23 +19,18 @@ TYPES = {
 }
 
 # A bigint has no bound.
-BITS = {"bigint": None}
+BITS = {"bigint": None, "number": 64}
 
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []
 
 EXCLUSIONS = {}
 
-GAPS = {
-    "d8": "no option type (see d7)",
-    "d9": "no option type (see d7)",
-    "o1": "js has object methods but no interfaces",
-    "d5": "js has no tuple type (a tuple literal converts to a homogeneous array)",
-    "d6": "js unions are untagged unions of member types, without variant constructors",
-    "d7": "js has no option type (a union with undefined stands in)",
-    "x10": "no tagged union (see d6)",
-    "x11": "no tagged union (see d6)",
+CHECK_EXCLUSIONS = {
+    ("i3_ushr", "bigint"): "js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)",
 }
+
+GAPS = {}
 
 
 def _type(e, name):
@@ -61,7 +62,7 @@ class Body:
         return self._lo("decl_" + key)
 
     def decl_type(self, key):
-        return self._lo("decl_" + key)
+        return self._lo("decl_t_" + key)
 
     def param(self, name):
         return self.e.v(name)
@@ -87,7 +88,83 @@ class TopBody:
         return _type(self.e, "bool")
 
     def decl_type(self, key):
-        return self.e.v("decl_" + key)
+        return self.e.v("decl_t_" + key)
+
+
+def _decl(e, out, decl, tb):
+    """Binds `decl_t_<key>` to the declaration's type and `decl_<key>` to its op value (a struct's type is bound
+    already: declared first)."""
+    key = decl.key
+    if decl.kind == "struct":
+        # the js.object (declared already) given the fields: a record literal converts to its object literal
+        fields = e.rec(*[e.p(name, ty(tb)) for name, ty in decl.members])
+        out.append(
+            e.call(
+                e.fld(e.v("js"), "members"),
+                e.rec(e.p("object", e.v("decl_t_" + key)), e.p("fields", fields), e.p("methods", e.rec())),
+            )
+        )
+        out.append(e.let("decl_" + key, e.v("decl_t_" + key)))
+    elif decl.kind in ("union", "option"):
+        # a js.tagged union (an option is the one of `some` and `none`), a variant without a payload taking
+        # `undefined` (so its constructor takes `()`); the op value is the type and a constructor per variant
+        members = list(decl.members) + ([("none", None)] if decl.kind == "option" else [])
+        variants = [(name, _type(e, "undefined") if ty is None else ty(tb)) for name, ty in members]
+        out.append(
+            e.let("decl_t_" + key, e.call(e.fld(e.v("js"), "tagged"), e.rec(*[e.p(n, t_) for n, t_ in variants])))
+        )
+        ctors = [
+            e.p(n, e.call(e.fld(e.v("js"), "variant"), e.rec(e.p("ty", e.v("decl_t_" + key)), e.p("name", e.s(n)))))
+            for n, _ in variants
+        ]
+        out.append(e.let("decl_" + key, e.rec(e.p("type", e.v("decl_t_" + key)), *ctors)))
+    elif decl.kind == "iface":
+        # a js.object with the methods (of no arguments); the op value holds a method reference per method
+        # (`S.val((x))` is `x.val()`)
+        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(key))))))
+        methods = e.rec(*[e.p(name, _fn_t(e, [], ty(tb))) for name, ty in decl.members])
+        out.append(
+            e.call(
+                e.fld(e.v("js"), "members"),
+                e.rec(e.p("object", e.v("decl_t_" + key)), e.p("fields", e.rec()), e.p("methods", methods)),
+            )
+        )
+        refs = [
+            e.p(
+                name,
+                e.call(
+                    e.fld(e.v("js"), "method_ref"), e.rec(e.p("object", e.v("decl_t_" + key)), e.p("name", e.s(name)))
+                ),
+            )
+            for name, _ in decl.members
+        ]
+        out.append(e.let("decl_" + key, e.rec(*refs)))
+    elif decl.kind == "impl":
+        # a js.impl of the interface, each method's body the case's method body (over `inner`); the op value holds
+        # the constructor
+        inner = decl.inner(tb)
+        impls = [
+            e.p(name, e.rec(e.p("params", e.tup()), e.p("body", e.stage(e.seq(e.ret(call(Body(e))))))))
+            for name, call in decl.members
+        ]
+        out.append(
+            e.let(
+                "decl_t_" + key,
+                e.call(
+                    e.fld(e.v("js"), "impl"),
+                    e.rec(
+                        e.p("name", e.s(key)),
+                        e.p("object", e.v("decl_t_" + decl.iface)),
+                        e.p("inner", inner),
+                        e.p("methods", e.rec(*impls)),
+                    ),
+                ),
+            )
+        )
+        new = e.call(e.fld(e.v("js"), "impl_new"), e.rec(e.p("ty", e.v("decl_t_" + key))))
+        out.append(e.let("decl_" + key, e.rec(e.p("new", new))))
+    else:
+        raise AssertionError(decl.kind)
 
 
 def program(e, matrix_file, decls, fns, stmts):
@@ -105,30 +182,40 @@ def program(e, matrix_file, decls, fns, stmts):
         )
     )
     tb = TopBody(e)
+    # Every struct is declared (a js.object without members) before any declaration is made, so any can name it.
     for decl in decls:
-        assert decl.kind == "struct", decl.kind
-        top.append(e.let("decl_" + decl.key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(decl.key))))))
-        fields = e.rec(*[e.p(name, ty(tb)) for name, ty in decl.members])
-        top.append(
-            e.call(
-                e.fld(e.v("js"), "members"),
-                e.rec(e.p("object", e.v("decl_" + decl.key)), e.p("fields", fields), e.p("methods", e.rec())),
+        if decl.kind == "struct":
+            top.append(
+                e.let("decl_t_" + decl.key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(decl.key)))))
             )
-        )
+    for decl in decls:
+        _decl(e, top, decl, tb)
+    # Every function is declared before any body is given, so bodies can call each other and themselves.
     for fn in fns:
         params = [ty(tb) for _, ty in fn.params]
         ret = _type(e, "void") if fn.ret is None else fn.ret(tb)
+        top.append(
+            e.let(
+                "fn_" + fn.key,
+                e.call(
+                    e.fld(e.v("js"), "func_declare"),
+                    e.rec(
+                        e.p("name", e.s(fn.key)),
+                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
+                        e.p("ty", _fn_t(e, params, ret)),
+                    ),
+                ),
+            )
+        )
+    for fn in fns:
         body = Body(e)
         top.append(
             e.let(
                 "fn_" + fn.key,
                 e.call(
-                    e.fld(e.v("js"), "func_fn"),
+                    e.fld(e.v("js"), "func_impl"),
                     e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s(fn.key)),
-                        e.p("params", e.tup(*[e.s(name) for name, _ in fn.params])),
-                        e.p("ty", _fn_t(e, params, ret)),
+                        e.p("dep", e.v("fn_" + fn.key)),
                         e.p("body", e.stage(e.seq(e.ret(fn.call(body))) if fn.valued else fn.call(body))),
                     ),
                 ),

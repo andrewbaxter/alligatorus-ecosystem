@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix-glsl-x4-frac-uint.atz",
+  "mode": "build_fail"
+}

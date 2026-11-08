@@ -177,12 +177,12 @@ def short_circuit_body(e, which, bit_body):
         staged = e.if_else(
             graft(e, a(e, "base")),
             graft(e, a(e, "reference")),
-            e.mb.as_(e.n(0), one_bit),
+            e.mb.as_(e.b(False), one_bit),
         )
     else:
         staged = e.if_else(
             graft(e, a(e, "base")),
-            e.mb.as_(e.n(1), one_bit),
+            e.mb.as_(e.b(True), one_bit),
             graft(e, a(e, "reference")),
         )
     return e.if_else(
@@ -414,6 +414,24 @@ def push(e, list_, element):
     return e.push(list_, element)
 
 
+def ubytes(e, signed):
+    """The host bytes `signed` (a `list(byte)`, as `str_utf8` and a file's `read` give them) as a `list(ubyte)`,
+    each byte wrapped."""
+    ubyte = e.mb.builtin("types", "ubyte")
+    return e.mb.labeled(
+        "ubytes",
+        e.seq(
+            e.let("__ub", e.list_new(ubyte)),
+            e.foreach(
+                signed,
+                "__sb",
+                push(e, e.v("__ub"), e.call_m(e.v("__sb"), "wrap", ubyte)),
+            ),
+            e.mb.return_to("ubytes", e.v("__ub")),
+        ),
+    )
+
+
 def dfalse(e):
     return e.mb.as_(e.b(False), bool_t(e))
 
@@ -434,7 +452,7 @@ def is_const(e, xx_, typ):
 
 def const_int(e, cv, bind, fail_stmt):
     """Host statements binding `bind` to the host integer of the constant code value `cv`: an integer constant's
-    value, or a float constant's cast to int (a number literal is a float constant); another type leaves by
+    value, or a float constant's truncation to int (a number literal is a float constant); another type leaves by
     `fail_stmt`."""
     return [
         e.let(bind + "_ik", lookup(e, xx(e), cve_type(e, cv), e.mb.eval_aspect_int())),
@@ -456,14 +474,18 @@ def const_int(e, cv, bind, fail_stmt):
             bind,
             e.if_else(
                 e.fld(e.v(bind + "_ik"), "is_some"),
-                bim(
-                    e,
-                    e.mb.eval_aspect_int(),
-                    "get",
-                    e.fld(e.v(bind + "_ik"), "value"),
-                    cve_value(e, cv),
+                e.call_m(
+                    bim(
+                        e,
+                        e.mb.eval_aspect_int(),
+                        "get",
+                        e.fld(e.v(bind + "_ik"), "value"),
+                        cve_value(e, cv),
+                    ),
+                    "wrap",
+                    int_t(e),
                 ),
-                e.mb.as_(
+                e.call_m(
                     bim(
                         e,
                         e.mb.eval_aspect_float_const(),
@@ -471,6 +493,7 @@ def const_int(e, cv, bind, fail_stmt):
                         e.fld(e.v(bind + "_fk"), "value"),
                         cve_value(e, cv),
                     ),
+                    "trunc",
                     int_t(e),
                 ),
             ),
@@ -1677,6 +1700,139 @@ def op(e, x, obj, op_, body_expr):
     )
 
 
+def num_op(e, x, obj, op_, ifaces, body_expr):
+    """`op` for a binary operator (not a shift) of a register target's numeric type, `ifaces` its (integer, float,
+    target type) aspect names. With a constant or an operand of the same type the operation is `body_expr`. Over
+    an operand of another numeric type (the target's own integer or float type, not the 1-bit bool, not a wrapper
+    reading as one) it widens losslessly: two integers of the same signedness to the wider one, two floats to the
+    wider one, an integer to a float holding every value of it (its width at most half the float's); the operator
+    of the wider type then runs it. Signed with unsigned, and a pair neither side of which holds the other, is a
+    captured error."""
+    int_i, float_i, type_i = ifaces
+    o = e.v("__o")
+
+    def bits(t_, iface):
+        return acc(e, xx(e), t_, iface, "bits")
+
+    def numeric(t_):
+        return and_b(
+            e,
+            or_b(
+                e,
+                and_b(
+                    e,
+                    has(e, xx(e), t_, int_i),
+                    e.not_(e.eq(bits(t_, int_i), num(e, 1))),
+                ),
+                has(e, xx(e), t_, float_i),
+            ),
+            is_equal(e, xx(e), t_, acc(e, xx(e), t_, type_i, "ssa")),
+        )
+
+    def holds(t_, o_):
+        return e.if_else(
+            has(e, xx(e), t_, int_i),
+            and_b(
+                e,
+                has(e, xx(e), o_, int_i),
+                e.mb.operator_le(bits(o_, int_i), bits(t_, int_i)),
+            ),
+            e.if_else(
+                has(e, xx(e), o_, float_i),
+                e.mb.operator_le(bits(o_, float_i), bits(t_, float_i)),
+                e.mb.operator_le(
+                    e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)
+                ),
+            ),
+        )
+
+    def fail(msg):
+        return ret_m(
+            e,
+            err_cve(
+                e,
+                loc(e),
+                e.cat(
+                    e.s(op_ + ": "),
+                    ty_desc(e, outer(e)),
+                    e.s(" and "),
+                    ty_desc(e, o),
+                    e.s(msg),
+                ),
+            ),
+        )
+
+    stmts = [
+        e.let("__bt", cve_type(e, a(e, "base"))),
+        e.let(
+            "__o",
+            e.if_else(
+                is_equal(e, xx(e), outer(e), e.v("__bt")),
+                cve_type(e, a(e, "reference")),
+                e.v("__bt"),
+            ),
+        ),
+        e.if_only(
+            and_b(
+                e,
+                numeric(outer(e)),
+                and_b(e, numeric(o), e.not_(is_equal(e, xx(e), outer(e), o))),
+            ),
+            e.seq(
+                e.if_only(
+                    and_b(
+                        e,
+                        has(e, xx(e), outer(e), int_i),
+                        and_b(
+                            e,
+                            has(e, xx(e), o, int_i),
+                            e.not_(
+                                e.eq(
+                                    acc(e, xx(e), outer(e), int_i, "signed"),
+                                    acc(e, xx(e), o, int_i, "signed"),
+                                )
+                            ),
+                        ),
+                    ),
+                    fail(" mix signed and unsigned; convert one with wrap"),
+                ),
+                e.if_only(
+                    e.not_(holds(outer(e), o)),
+                    e.seq(
+                        e.if_only(
+                            e.not_(holds(o, outer(e))),
+                            fail(
+                                " have no lossless common type; convert one with wrap, to_float or trunc"
+                            ),
+                        ),
+                        e.if_only(
+                            e.not_(has_b(e, xx(e), o, op_iface(e, op_))),
+                            fail(": no " + op_ + " on the wider type"),
+                        ),
+                        ret_m(
+                            e,
+                            bim(
+                                e,
+                                op_iface(e, op_),
+                                op_,
+                                lookup_v(e, xx(e), o, op_iface(e, op_)),
+                                e.rec(
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("base", a(e, "base")),
+                                    e.p("reference", a(e, "reference")),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        ret_m(e, body_expr),
+    ]
+    x.append(e.impl_interface(e.v(obj), op_iface(e, op_), p(op_, body(e, *stmts))))
+
+
 def marker_type(e, x, obj, desc, marker, dispatch):
     self_type(
         e,
@@ -1823,8 +1979,7 @@ def module_defs(e, x, defobj, desc):
 def module_defs_methods(e, x, mod, defobj):
     """On a target module holding `defs` (a list of `defobj`) and counting with `fresh_n`: `mint(hint)` yields a
     fresh module-unique symbol name `<ident>.<n>` (the hint only makes the output readable, so two definers with one
-    hint never collide); `def_ref(id)` yields the symbol defined for `id`, none when the module has none; and
-    `def_add({id, ref})` records one, yielding `ref`."""
+    hint never collide); and `def_ref`/`def_add` (`module_defs_lookup`)."""
     method(
         e,
         x,
@@ -1838,6 +1993,13 @@ def module_defs_methods(e, x, mod, defobj):
             to_str(e, e.call_m(outer(e), "fresh_n", e.tup())),
         ),
     )
+    module_defs_lookup(e, x, mod, defobj)
+
+
+def module_defs_lookup(e, x, mod, defobj):
+    """On a target module holding `defs` (a list of `defobj`): `def_ref(id)` yields the symbol defined for `id`,
+    none when the module has none; and `def_add({id, ref})` records one, yielding `ref`.
+    """
     method(
         e,
         x,
@@ -2562,6 +2724,23 @@ def staged_in(e, expr):
 
 def codes(e, *codes):
     return unwrap_m(e, code_seq(e, *codes), e.mb.types_cve())
+
+
+def zero_of(e, store_type):
+    """The code value of the zero of `store_type` (values.atz's `zero_i`; the module binds `values`)."""
+    return unwrap_cve_m(
+        e,
+        bim(
+            e,
+            e.lower(e.fld(e.v("values"), "zero_i")),
+            "zero",
+            e.fld(
+                lookup(e, xx(e), store_type, e.lower(e.fld(e.v("values"), "zero_i"))),
+                "value",
+            ),
+            e.rec(p("xx", xx(e)), p("loc", loc(e))),
+        ),
+    )
 
 
 def retag_values(e, cv, typ):
@@ -3846,6 +4025,132 @@ def int_ty(e, obj, name):
                 p("max", e.n(spec.max)),
             )
     raise ValueError("no int type " + name)
+
+
+def int_is_bool(e):
+    """Whether the integer type in a type body (`inner`) is the 1-bit one: the target's bool (what comparisons
+    yield and `if` reads), a kind of its own, not an integer for conversions."""
+    return e.eq(in_(e, "bits"), num(e, 1))
+
+
+def int_can_cast_from(e, int_iface, type_iface):
+    """The `can_cast_from` of a register target's integer type (`int_iface`: its integer aspect, `type_iface`: its
+    target type aspect): itself; a constant of its kind (a bool constant to the bool, a number constant to the
+    others); or another integer type itself (not a wrapper reading as one, nor the bool) whose range fits.
+    """
+    st = src_type(e)
+    return or_b(
+        e,
+        is_equal(e, xx(e), outer(e), st),
+        e.if_else(
+            int_is_bool(e),
+            has_b(e, xx(e), st, e.mb.eval_aspect_bool_const()),
+            or_b(
+                e,
+                is_const(e, xx(e), st),
+                and_b(
+                    e,
+                    has(e, xx(e), st, int_iface),
+                    and_b(
+                        e,
+                        e.not_(e.eq(acc(e, xx(e), st, int_iface, "bits"), num(e, 1))),
+                        and_b(
+                            e,
+                            is_equal(
+                                e, xx(e), st, acc(e, xx(e), st, type_iface, "ssa")
+                            ),
+                            and_b(
+                                e,
+                                e.mb.operator_ge(
+                                    acc(e, xx(e), st, int_iface, "min"), in_(e, "min")
+                                ),
+                                e.mb.operator_le(
+                                    acc(e, xx(e), st, int_iface, "max"), in_(e, "max")
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def int_cast_from_const(e, st, literal):
+    """The `cast_from` statements of a register target's integer type for a constant source of type `st` (the
+    kinds `int_can_cast_from` accepts): a bool constant to the bool, a number constant (integral, in range) to the
+    others, each the type's literal `literal(e, type, text)`."""
+    cv = a(e, "cv")
+    return [
+        e.if_only(
+            int_is_bool(e),
+            ret_m(
+                e,
+                ok_cve(
+                    e,
+                    cv_of(
+                        e,
+                        cve_code(e, cv),
+                        literal(
+                            e,
+                            outer(e),
+                            e.if_else(
+                                bim(
+                                    e,
+                                    e.mb.eval_aspect_bool_const(),
+                                    "get",
+                                    lookup_v(
+                                        e, xx(e), st, e.mb.eval_aspect_bool_const()
+                                    ),
+                                    cve_value(e, cv),
+                                ),
+                                e.dstr("1"),
+                                e.dstr("0"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        e.if_only(
+            is_const(e, xx(e), st),
+            e.seq(
+                e.let(
+                    "d",
+                    e.call(
+                        e.eval_builtin("const_numeric_to_double"),
+                        e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, cv))),
+                    ),
+                ),
+                e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
+                e.if_only(
+                    e.not_(
+                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
+                    ),
+                    ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
+                ),
+                e.if_only(
+                    or_b(
+                        e,
+                        e.mb.operator_lt(e.v("d"), in_(e, "min")),
+                        e.mb.operator_gt(e.v("d"), in_(e, "max")),
+                    ),
+                    ret_m(e, err_cve(e, loc(e), "integer literal out of range")),
+                ),
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        cv_of(
+                            e,
+                            cve_code(e, cv),
+                            literal(e, outer(e), to_str(e, e.v("l"))),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ]
 
 
 def xmod_of(e, target_obj, ret_inner=None):

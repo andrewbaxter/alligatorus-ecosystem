@@ -349,7 +349,7 @@ def _objs(e, x):
                     e.rec(p("xx", xx(e)), p("value", cve_value(e, a(e, "cv")))),
                 ),
             ),
-            e.let("ii", e.mb.as_(e.v("index"), int_t(e))),
+            e.let("ii", e.call_m(e.v("index"), "trunc", int_t(e))),
             count_let(e, "n"),
             count_loop(e, "n", in_(e, "names")),
             e.if_only(

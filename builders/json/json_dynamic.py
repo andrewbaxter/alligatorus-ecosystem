@@ -1,7 +1,7 @@
 """json-dynamic.atz: json.atz over the dynamic target, the one `builtins.define` builds for, so json is parsed
 and written on the host at compile time.
 
-- `event`: the union of parse events and its constructors: `end`, `error` (an int code), `null`, `bool` (an int),
+- `event`: the union of parse events and its constructors: `end`, `error` (an int code), `null`, `bool` (a bool),
   `number`, `string`, `key` (a `list(ubyte)`), `object_begin`, `object_end`, `array_begin`, `array_end`.
 - `reader`: an object reading a `list(ubyte)`: `reader.new({bytes, pos})`.
 - `parser`: `parser.new(r)` is a parser over the reader `r`; `p.next()` consumes one value or structural token
@@ -25,11 +25,11 @@ FILE = "json-dynamic.atz"
 
 EVENTS = json.EVENTS
 LIST_EVENTS = ["number", "string", "key"]
-INT_EVENTS = ["error", "bool"]
+INT_EVENTS = ["error"]
 
 WRITER_PIECES = {
     "null": None,
-    "bool": "int",
+    "bool": "bool",
     "int": "int",
     "number": "bytes",
     "string": "bytes",
@@ -82,7 +82,7 @@ def _bytebuf(e, top):
             e.v("bytebuf"), e.rec(e.p("items", _bytes_t(e)), e.p("n", e.mb.types_int()))
         )
     )
-    byte = e.mb.as_(_arg(e), _ubyte(e))
+    byte = e.call_m(_arg(e), "wrap", _ubyte(e))
     _method(
         e,
         top,
@@ -211,6 +211,8 @@ def _events(e, top):
             type_ref = _bytes_t(e)
         elif kind in INT_EVENTS:
             type_ref = e.mb.types_int()
+        elif kind == "bool":
+            type_ref = e.mb.types_bool()
         else:
             type_ref = e.tup()
         top.append(
@@ -308,10 +310,18 @@ def _writer(e, top):
     for kind, arg in WRITER_PIECES.items():
         if arg is None:
             _method(e, top, "writer", kind, e.tup(), None, piece(kind, []))
+        elif arg == "bool":
+            _method(
+                e,
+                top,
+                "writer",
+                kind,
+                e.mb.types_bool(),
+                None,
+                piece(kind, [e.p("value", _arg(e))]),
+            )
         elif arg == "int":
-            extra = [e.p("value", _arg(e))]
-            if kind == "int":
-                extra.append(e.p("int", e.mb.types_int()))
+            extra = [e.p("value", _arg(e)), e.p("int", e.mb.types_int())]
             _method(e, top, "writer", kind, e.mb.types_int(), None, piece(kind, extra))
         else:
             # The bytes as a buffer value, bound first: json.atz splices `s` wherever it touches them.
@@ -351,7 +361,7 @@ def _writer(e, top):
             e.foreach(
                 e.call_m(_in(e, "ctx"), "slice", e.tup()),
                 "b",
-                e.push(e.v("signed"), e.mb.as_(e.v("b"), e.mb.types_byte())),
+                e.push(e.v("signed"), e.call_m(e.v("b"), "wrap", e.mb.types_byte())),
             ),
             e.ret(
                 e.match_of(

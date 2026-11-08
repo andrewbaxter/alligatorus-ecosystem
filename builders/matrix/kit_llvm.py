@@ -1,5 +1,7 @@
 """The matrix kit of the llvm target: a case's checks run in a native app's `main`, and a failed check returns
-its index (1-based, in the order roots.py stages them) as the exit status; passing every check returns 0."""
+its index (1-based, in the order roots.py stages them) as the exit status; passing every check returns 0. A struct
+is an `llvm.record` (a named aggregate value, made by casting a record literal); an interface an
+`iface-tagged-llvm` interface (kit_native)."""
 
 from ..root_mode import APP, root_mode_finish
 from . import kit_native
@@ -14,37 +16,19 @@ TYPES = {
     "float": ["f32", "f64"],
 }
 
-BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32, "u64": 64}
+BITS = {"i8": 8, "i16": 16, "i32": 32, "i64": 64, "u8": 8, "u16": 16, "u32": 32, "u64": 64, "f32": 32, "f64": 64}
 
 # Resources the test's processes hold alone (`at test`).
 EXCLUSIVE = []
 
-EXCLUSIONS = {}
-
-GAPS = {
-    "d8": "a struct holds its fields by value, and there is no forward-declared struct to point to",
-    "d9": "a struct holds its fields by value, and there is no forward-declared struct to point to",
-    "o1": "llvm has no interfaces",
-    "d6": "llvm has no tagged union with payloads (enum-llvm has no payloads, option-llvm one variant's)",
-    "x10": "no tagged union (see d6)",
-    "x11": "no tagged union (see d6)",
+EXCLUSIONS = {
+    "d8": kit_native.HEAP,
+    "d9": kit_native.HEAP,
 }
 
+CHECK_EXCLUSIONS = {}
 
-def _struct(e, out, decl, body):
-    fields = [
-        e.call(e.fld(e.v("lib"), "field"), e.rec(e.p("name", e.s(name)), e.p("ty", ty(body))))
-        for name, ty in decl.members
-    ]
-    out.append(
-        e.let(
-            "decl_t_" + decl.key,
-            e.call(
-                e.fld(e.v("lib"), "struct"),
-                e.rec(e.p("name", e.s(decl.key)), e.p("fields", e.list_new(e.fld(e.v("lib"), "field_t"), *fields))),
-            ),
-        )
-    )
+GAPS = {}
 
 
 NATIVE = kit_native.Native(
@@ -53,8 +37,9 @@ NATIVE = kit_native.Native(
     entry="main",
     entry_ret="i32",
     prims=TYPES["int"] + TYPES["uint"] + TYPES["float"] + ["i1", "void"],
+    union_file="union-llvm.atz",
     option_file="option-llvm.atz",
-    struct=_struct,
+    iface_file="iface-tagged-llvm.atz",
     fail=lambda e, body, index: e.ret(e.mb.as_(e.n(index), body.ty("i32"))),
     exit_ok=lambda e, body: [e.ret(e.mb.as_(e.n(0), body.ty("i32")))],
     imports=lambda e, top: None,

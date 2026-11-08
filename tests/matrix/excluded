@@ -1,3 +1,14 @@
+wat-d8  recursive data types need heap allocation; the native targets express by-value data
+wat-d9  recursive data types need heap allocation; the native targets express by-value data
+llvm-d8  recursive data types need heap allocation; the native targets express by-value data
+llvm-d9  recursive data types need heap allocation; the native targets express by-value data
+glsl-d6  GLSL has no tagged unions
+glsl-d7  GLSL has no option type
+glsl-d8  GLSL has no recursive data types: no heap, no recursion
+glsl-d9  GLSL has no recursive data types: no heap, no recursion
 glsl-f3  GLSL ES forbids recursion
 glsl-f4  GLSL ES forbids recursion
-glsl-f5  GLSL ES has no function values
+glsl-o1  GLSL has no interfaces or function values
+glsl-x10  GLSL has no tagged unions
+glsl-x11  GLSL has no tagged unions
+js-i3-ushr-bigint  js has no unsigned right shift of a bigint (`>>>` is number-only: a bigint is unbounded)

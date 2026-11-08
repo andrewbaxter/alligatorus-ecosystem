@@ -2217,7 +2217,7 @@ def _leveled_fn(e, x):
             ),
         )
     )
-    parts.append(e.let("ll", e.mb.as_(e.v("ld"), int_t(e))))
+    parts.append(e.let("ll", e.call_m(e.v("ld"), "trunc", int_t(e))))
     parts.append(e.let("olev_new", e.lower(e.fld(e.v("olev"), "new"))))
     parts.append(
         e.let(

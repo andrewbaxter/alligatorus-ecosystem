@@ -735,9 +735,9 @@ def _arg_conversions(e, args_list, items):
                                                 e,
                                                 e.call(
                                                     e.fld(
-                                                        graft(e, e.v("av")), "to_number"
+                                                        graft(e, e.v("av")), "to_float"
                                                     ),
-                                                    e.tup(),
+                                                    _T(e, "number"),
                                                 ),
                                             ),
                                         ),
@@ -836,9 +836,9 @@ def _result(e, rk, r):
                                 e.call(
                                     e.fld(
                                         _any_cast(e, graft(e, r), _T(e, "number")),
-                                        "to_bigint",
+                                        "trunc",
                                     ),
-                                    e.tup(),
+                                    _T(e, "bigint"),
                                 )
                             ),
                             conv(_any_cast(e, graft(e, r), _T(e, "number"))),
@@ -1221,7 +1221,7 @@ def _tramp_gen(e, x):
                 ),
                 e.if_else(
                     e.lower(kind_is(e, ck, "i64", "u64")),
-                    _as_any(e, e.call(e.fld(v, "to_bigint"), e.tup())),
+                    _as_any(e, e.call(e.fld(v, "trunc"), _T(e, "bigint"))),
                     _as_any(e, v),
                 ),
             ),
@@ -1377,9 +1377,9 @@ def _tramp_gen(e, x):
                                             _any_cast(
                                                 e, graft(e, e.v("r_v")), _T(e, "bigint")
                                             ),
-                                            "to_number",
+                                            "to_float",
                                         ),
-                                        e.tup(),
+                                        _T(e, "number"),
                                     ),
                                 ),
                                 staged_in(

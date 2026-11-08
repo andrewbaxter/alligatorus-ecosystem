@@ -66,7 +66,7 @@ def module(e):
             "i",
             None,
             e.p("some", e.eq(e.v("i"), e.n(index))),
-            e.p("none", i1(0)),
+            e.p("none", i1(False)),
         )
 
     def absent(m, id_):
@@ -74,12 +74,12 @@ def module(e):
             method(m, "index_of", e.n(id_)),
             "i",
             None,
-            e.p("some", i1(0)),
-            e.p("none", i1(1)),
+            e.p("some", i1(False)),
+            e.p("none", i1(True)),
         )
 
-    def i1(n):
-        return e.mb.as_(e.n(n), lo("t_i1"))
+    def i1(b):
+        return e.mb.as_(e.b(b), lo("t_i1"))
 
     wasi_finish(
         e,
