@@ -30,9 +30,7 @@ def code_t(e):
 
 
 def const_eval_in(e, xx_, loc_, staged):
-    return e.call(
-        e.mb.eval_const_eval(), e.rec(p("xx", xx_), p("loc", loc_), p("staged", staged))
-    )
+    return e.call(e.mb.eval_const_eval(), e.rec(p("xx", xx_), p("loc", loc_), p("staged", staged)))
 
 
 def host_cve(e, staged):
@@ -48,7 +46,159 @@ def graft(e, cv):
 
 
 def key_str(e, key):
-    return e.call(e.eval_builtin("constkey_to_str"), key)
+    """The canonical text of the constkey `key`, for messages and descriptions."""
+    return e.call(e.eval_builtin("constkey_canonical"), key)
+
+
+def keys_joined(e, keys, sep):
+    """The canonical texts of the constkeys `keys` joined by `sep`, for messages and descriptions."""
+    return e.mb.labeled(
+        "__kj",
+        e.seq(
+            e.let("__kjt", e.list_new(str_(e))),
+            e.foreach(keys, "__kjk", push(e, e.v("__kjt"), key_str(e, e.v("__kjk")))),
+            e.mb.return_to("__kj", e.join(e.v("__kjt"), sep)),
+        ),
+    )
+
+
+def key_eq(e, key, name):
+    """Whether the constkey `key` is the string key `name` (constkey equality)."""
+    return e.eq(key, e.mb.as_(e.s(name), e.mb.types_constkey()))
+
+
+def key_name(e, key, fail, msg):
+    """The string the constkey `key` is (a declaration's key names something outside: a host member, a variant
+    tag); any other kind of key leaves by `fail(msg)`."""
+    return e.match_of(
+        e.call(e.eval_builtin("constkey_str"), key),
+        "__kn",
+        None,
+        p("some", e.v("__kn")),
+        p("none", fail(msg)),
+    )
+
+
+def member_index(e, keys, key):
+    """Host expression: the position of the constkey `key` among the keys `keys`, or -1."""
+    return e.mb.labeled(
+        "__mx",
+        e.seq(
+            count_let(e, "__mxn"),
+            e.foreach(
+                keys,
+                "__mxk",
+                e.seq(
+                    e.if_only(e.eq(e.v("__mxk"), key), e.mb.return_to("__mx", e.fld(e.v("__mxn"), "v"))),
+                    e.incr(e.fld(e.v("__mxn"), "v")),
+                ),
+            ),
+            e.mb.return_to("__mx", e.int_of(-1)),
+        ),
+    )
+
+
+def member_type(e, keys, elems, key):
+    """Host expression: an option of the type of the member `key` (a constkey) of the parallel lists `keys` and
+    `elems` (the members' types, in the same order)."""
+    return e.mb.labeled(
+        "__mt",
+        e.seq(
+            zip_lists(
+                e,
+                keys,
+                elems,
+                "__mtk",
+                "__mtt",
+                ty(e),
+                e.if_only(e.eq(e.v("__mtk"), key), e.mb.return_to("__mt", e.opt_some(ty(e), e.v("__mtt")))),
+            ),
+            e.mb.return_to("__mt", e.opt_none(ty(e))),
+        ),
+    )
+
+
+def member_types(e, keys, elems):
+    """Host expression: the types of the parallel lists `keys` and `elems` by key (a record aspect's
+    `field_types`)."""
+    return e.mb.labeled(
+        "__mts",
+        e.seq(
+            e.let("__mtsm", e.map_new(e.mb.types_constkey(), ty(e))),
+            zip_lists(
+                e,
+                keys,
+                elems,
+                "__mtsk",
+                "__mtst",
+                ty(e),
+                e.call_m(e.v("__mtsm"), "put", e.tup(e.v("__mtsk"), e.v("__mtst"))),
+            ),
+            e.mb.return_to("__mts", e.v("__mtsm")),
+        ),
+    )
+
+
+def member_find_t(e, elem_t):
+    """The result type of `member_find` over members of `elem_t`: the position `at` and the member `m`."""
+    return e.rec(p("at", int_t(e)), p("m", elem_t))
+
+
+def member_find(e, members, elem_t, key_of, key):
+    """Host expression: an option of `{at, m}`, the position and the member of `members` (a list of `elem_t`) whose
+    key `key_of(member)` (a constkey) is `key`."""
+    out_t = member_find_t(e, elem_t)
+    return e.mb.labeled(
+        "__mf",
+        e.seq(
+            count_let(e, "__mfn"),
+            e.foreach(
+                members,
+                "__mfm",
+                e.seq(
+                    e.if_only(
+                        e.eq(key_of(e.v("__mfm")), key),
+                        e.mb.return_to(
+                            "__mf",
+                            e.opt_some(out_t, e.rec(p("at", e.fld(e.v("__mfn"), "v")), p("m", e.v("__mfm")))),
+                        ),
+                    ),
+                    e.incr(e.fld(e.v("__mfn"), "v")),
+                ),
+            ),
+            e.mb.return_to("__mf", e.opt_none(out_t)),
+        ),
+    )
+
+
+def keys_equal(e, la, lb):
+    """Host expression: whether the constkey lists `la` and `lb` are equal (same keys in the same order)."""
+    return e.mb.labeled(
+        "__ke",
+        e.seq(
+            count_let(e, "__kea"),
+            count_loop(e, "__kea", la),
+            count_let(e, "__keb"),
+            count_loop(e, "__keb", lb),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("__kea"), "v"), e.fld(e.v("__keb"), "v"))),
+                e.mb.return_to("__ke", dfalse(e)),
+            ),
+            zip_lists(
+                e,
+                la,
+                lb,
+                "__kex",
+                "__key",
+                e.mb.types_constkey(),
+                e.if_only(
+                    e.not_(e.eq(e.v("__kex"), e.v("__key"))),
+                    e.mb.return_to("__ke", dfalse(e)),
+                ),
+            ),
+            e.mb.return_to("__ke", dtrue(e)),
+        ),
+    )
 
 
 def ty_desc(e, ty_):
@@ -354,9 +504,7 @@ def try_er(e, call, result_type):
 
 
 def unwrap_cve_t(e, res):
-    return e.match_of(
-        res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r")))
-    )
+    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
 
 
 def throw_err(e, loc_, msg):
@@ -381,9 +529,7 @@ def compile_errs(e, errs):
 
 def must_v(e, res):
     """The `ok` of the eresult `res` where no error channel exists; its errors leave by `compile_errs`."""
-    return e.match_of(
-        res, "__r", None, p("ok", e.v("__r")), p("errs", compile_errs(e, e.v("__r")))
-    )
+    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", compile_errs(e, e.v("__r"))))
 
 
 def xx(e):
@@ -502,9 +648,7 @@ def const_int(e, cv, bind, fail_stmt):
 
 
 def is_equal(e, xx_, self_, other):
-    return bim(
-        e, e.mb.eval_type(), "is_equal", self_, e.rec(p("xx", xx_), p("other", other))
-    )
+    return bim(e, e.mb.eval_type(), "is_equal", self_, e.rec(p("xx", xx_), p("other", other)))
 
 
 def type_aspect(e, xx_, self_, key):
@@ -539,20 +683,19 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `cv` as
     `spec` describes it: `"type"` (a type value), `"str"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"voc"` (a
     constant host object of any type, as the `eval.value` it is), `"code"` (any code value, taken as it is: an
-    argument the function grafts into a body), `"wrapper"` (a lowering wrapper, `eval.lower_empty`: a declaration, a
+    argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering wrapper, `eval.lower_empty`: a declaration, a
     dependency or a constructor as host code holds it; `wrap_type` names its type), `("obj", host type expression)`
     (a host object lifted as a constant), `("tuple", element spec, host element type expression)` (a constant
     tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map", spec)` (a map from names to values of
-    `spec`, bound as the host map: a record argument's fields by name, or a constant map's entries). A constant is
+    `spec`, bound as the host map: a record argument's fields by name, or a constant map's entries; the names are
+    string keys), `("keyed", spec)` (the same keyed by the constkeys themselves: any kind of key). A constant is
     recognised by the aspect the spec
     asks for (a register's type, the dynamic form, has none of them); a missing value, or one of another shape, is
     the const function's error (`fail(message)`, a statement leaving with it; the error result by default).
     """
     shown = shown or bind
     fail = fail or fail_ret(e)
-    out = [
-        e.if_only(e.not_(cve_has(e, cv)), fail(label + ": " + shown + " has no value"))
-    ]
+    out = [e.if_only(e.not_(cve_has(e, cv)), fail(label + ": " + shown + " has no value"))]
     if spec == "type":
         return out + const_type_arg(e, label, cv, bind, fail)
     if spec == "expr":
@@ -594,9 +737,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
         return out + [
             e.if_only(
                 e.match_of(
-                    e.call(
-                        e.mb.reinterpret(), e.tup(loc(e), cve_value(e, cv), voc_t(e))
-                    ),
+                    e.call(e.mb.reinterpret(), e.tup(loc(e), cve_value(e, cv), voc_t(e))),
                     "__o",
                     None,
                     p("ok", e.mb.as_(e.b(False), bool_t(e))),
@@ -608,23 +749,33 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
         ]
     if spec == "code":
         return out + [e.let(bind, cv)]
+    if spec == "key":
+        return out + [
+            e.let(
+                bind + "_ko",
+                e.call(e.eval_builtin("constkey_extract"), e.rec(p("xx", xx(e)), p("value", cve_value(e, cv)))),
+            ),
+            e.if_only(
+                e.not_(e.fld(e.v(bind + "_ko"), "is_some")),
+                fail(
+                    e.cat(
+                        e.s(label + ": " + shown + " must be a constant key, not a "),
+                        ty_desc(e, cve_type(e, cv)),
+                    )
+                ),
+            ),
+            e.let(bind, e.fld(e.v(bind + "_ko"), "value")),
+        ]
     if spec == "wrapper":
         return out + [
             e.if_only(
                 e.not_(is_wrapper(e, xx(e), cve_value(e, cv))),
-                fail(
-                    label
-                    + ": "
-                    + shown
-                    + " must be a declaration, dependency or constructor (a lowering wrapper)"
-                ),
+                fail(label + ": " + shown + " must be a declaration, dependency or constructor (a lowering wrapper)"),
             ),
             e.let(bind, cve_value(e, cv)),
         ]
     if spec == "int":
-        return out + const_int(
-            e, cv, bind, fail(label + ": " + shown + " must be a constant integer")
-        )
+        return out + const_int(e, cv, bind, fail(label + ": " + shown + " must be a constant integer"))
     if spec == "bool":
         return out + [
             e.let(
@@ -709,9 +860,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                 e.v(bind + "_es"),
                 bind + "_el",
                 e.seq(
-                    *const_arg(
-                        e, label, e.v(bind + "_el"), elem_spec, bind + "_x", fail=fail
-                    ),
+                    *const_arg(e, label, e.v(bind + "_el"), elem_spec, bind + "_x", fail=fail),
                     e.push(e.v(bind), e.v(bind + "_x")),
                 ),
             ),
@@ -732,9 +881,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                     rk,
                     "take_fields",
                     e.fld(e.v(bind + "_rk"), "value"),
-                    e.rec(
-                        p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))
-                    ),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
                 ),
             ),
         ]
@@ -748,18 +895,18 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                 f,
                 fail,
             )
-        return out + [
-            e.let(bind, e.rec(*[p(f, e.v(bind + "_" + f)) for f, _ in fields]))
-        ]
-    if spec[0] == "map":
+        return out + [e.let(bind, e.rec(*[p(f, e.v(bind + "_" + f)) for f, _ in fields]))]
+    if spec[0] in ("map", "keyed"):
         # a map from names to values of the spec: a record's fields by name, or a constant map (a constant object
-        # holding the host map, as a lowered host map is)
+        # holding the host map, as a lowered host map is); "keyed" keys a part by its key (any constkey), "map" by
+        # its key's string (a name outside: a host member)
         vspec = spec[1]
+        keyed_ = spec[0] == "keyed"
         vt = spec_type(e, vspec)
         rk = asp_iface(e, "record")
         return out + [
             e.let(bind + "_rk", lookup(e, xx(e), cve_type(e, cv), rk)),
-            e.let(bind, e.map_new(str_(e), vt)),
+            e.let(bind, e.map_new(e.mb.types_constkey() if keyed_ else str_(e), vt)),
             e.if_else(
                 e.fld(e.v(bind + "_rk"), "is_some"),
                 e.seq(
@@ -794,12 +941,17 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                                 e.v(bind),
                                 "put",
                                 e.tup(
-                                    key_str(e, e.fld(e.v(bind + "_en"), "key")),
                                     (
-                                        wrapper_data(e, e.v(bind + "_x"))
-                                        if vspec == "wrapper"
-                                        else e.v(bind + "_x")
+                                        e.fld(e.v(bind + "_en"), "key")
+                                        if keyed_
+                                        else key_name(
+                                            e,
+                                            e.fld(e.v(bind + "_en"), "key"),
+                                            fail,
+                                            label + ": the keys of " + shown + " must be strings",
+                                        )
                                     ),
+                                    (wrapper_data(e, e.v(bind + "_x")) if vspec == "wrapper" else e.v(bind + "_x")),
                                 ),
                             ),
                         ),
@@ -819,7 +971,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                         reinterpret_opt(
                             e,
                             e.fld(e.fld(e.v(bind + "_o"), "value"), "data"),
-                            e.map_type(str_(e), vt),
+                            e.map_type(e.mb.types_constkey() if keyed_ else str_(e), vt),
                             bind + "_od",
                         ),
                     ),
@@ -875,9 +1027,7 @@ def const_factory(e, out, bind, name, host_fn, spec, result=None, check=None):
             e.ret(
                 ok_cve(
                     e,
-                    unwrap_cve_m(
-                        e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__r"))))
-                    ),
+                    unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__r"))))),
                 )
             ),
         ),
@@ -900,7 +1050,7 @@ def record_impl_const_fn(e, out, target):
                 e,
                 target + ".record_impl",
                 a(e, "argument"),
-                ("rec", [("rec", "type"), ("fields", ("map", "type"))]),
+                ("rec", [("rec", "type"), ("fields", ("keyed", "type"))]),
                 "__a",
             ),
             e.call(e.lower(e.v("c_record_impl")), e.v("__a")),
@@ -913,9 +1063,7 @@ def macro_call(e, fn_mod, arg):
     """Host expression: the constant result (a code value) of the const function `fn_mod` (a module-level expression
     of the host's module) called on `arg` (a staged expression over lowered host constants), evaluated in the host's
     context (the const function's caller); errors leave the method."""
-    return unwrap_cve_m(
-        e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(up(e, fn_mod, 2), arg)))
-    )
+    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(up(e, fn_mod, 2), arg))))
 
 
 def macro_type(e, label, fn_mod, arg, bind):
@@ -963,9 +1111,7 @@ def record_fields(e, label, cv, bind):
 
 def field(e, fields, name):
     """The field `name` (a Python string, or a string expression) of the record fields `fields`."""
-    return unwrap_cve_m(
-        e, e.call_m(fields, "get", e.s(name) if isinstance(name, str) else name)
-    )
+    return unwrap_cve_m(e, e.call_m(fields, "get", e.s(name) if isinstance(name, str) else name))
 
 
 def const_result(e, *fields):
@@ -974,18 +1120,9 @@ def const_result(e, *fields):
     """
 
     def rec(fields_):
-        return e.rec(
-            *[
-                p(name, rec(value) if isinstance(value, list) else e.lower(value))
-                for name, value in fields_
-            ]
-        )
+        return e.rec(*[p(name, rec(value) if isinstance(value, list) else e.lower(value)) for name, value in fields_])
 
-    return e.ret(
-        ok_cve(
-            e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(rec(fields))))
-        )
-    )
+    return e.ret(ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(rec(fields))))))
 
 
 def spec_type(e, spec):
@@ -1006,6 +1143,8 @@ def spec_type(e, spec):
         return e.mb.types_lower_empty()
     if spec == "code":
         return cve_t(e)
+    if spec == "key":
+        return e.mb.types_constkey()
     if spec[0] == "obj":
         return spec[1]
     if spec[0] == "tuple":
@@ -1014,6 +1153,8 @@ def spec_type(e, spec):
         return e.rec(*[p(f, spec_type(e, fspec)) for f, fspec in spec[1]])
     if spec[0] == "map":
         return e.map_type(str_(e), spec_type(e, spec[1]))
+    if spec[0] == "keyed":
+        return e.map_type(e.mb.types_constkey(), spec_type(e, spec[1]))
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
@@ -1032,9 +1173,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
     """
     if result is not None:
         if arg is None:
-            raise ValueError(
-                "const_fn: " + name + " has a result spec but no argument spec"
-            )
+            raise ValueError("const_fn: " + name + " has a result spec but no argument spec")
         twin = (bind[:-2] if bind.endswith("_b") else bind) + "_fn"
         fn_def(
             e,
@@ -1078,9 +1217,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                                     ),
                                     p(
                                         "target",
-                                        e.call(
-                                            e.eval_builtin("target_dynamic"), e.tup()
-                                        ),
+                                        e.call(e.eval_builtin("target_dynamic"), e.tup()),
                                     ),
                                     p("vx", e.v("__vx")),
                                     p("exception_type", e.mb.opt_none_type()),
@@ -1096,9 +1233,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                 # structurally by `compile_errs`.
                 e.let(
                     "__acv",
-                    must_v(
-                        e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__v"))))
-                    ),
+                    must_v(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__v"))))),
                 ),
                 e.let(
                     "__cv",
@@ -1133,9 +1268,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                 e.mb.labeled(
                     "c",
                     e.seq(
-                        *const_arg(
-                            e, name, a(e, "argument"), arg, "__c", fail=not_const
-                        ),
+                        *const_arg(e, name, a(e, "argument"), arg, "__c", fail=not_const),
                         e.mb.return_to("c", e.mb.as_(e.b(True), bool_t(e))),
                     ),
                 ),
@@ -1146,9 +1279,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                     e,
                     ok_cve(
                         e,
-                        unwrap_cve_m(
-                            e, const_eval_in(e, xx(e), loc(e), e.stage(runtime))
-                        ),
+                        unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(runtime))),
                     ),
                 ),
             ),
@@ -1256,9 +1387,7 @@ def binding_drop_body(e):
             p("code", code_none(e, loc(e))),
         ),
     )
-    return e.call(
-        e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", used))
-    )
+    return e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", used)))
 
 
 def type_can_cast_from(e, xx_, loc_, self_, src):
@@ -1338,9 +1467,7 @@ def def_obj(e, out, name, desc, inner_type, d="d"):
 
 
 def method(e, out, obj, name, arg_type, ret, body_):
-    out.append(
-        e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.stage(body_))
-    )
+    out.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_some(ret), e.stage(body_)))
 
 
 def ret_m(e, value):
@@ -1375,26 +1502,16 @@ def returns_to(expr, label):
     if kind == "call":
         return returns_to(v["func"], label) or returns_to(v["arg"], label)
     if kind == "pipe":
-        return (
-            returns_to(v["self"], label)
-            or returns_to(v["func"], label)
-            or returns_to(v["arg"], label)
-        )
+        return returns_to(v["self"], label) or returns_to(v["func"], label) or returns_to(v["arg"], label)
     if kind == "field":
         return returns_to(v["base"], label) or returns_to(v["key"], label)
     if kind == "foreach":
-        return (
-            returns_to(v["base"], label)
-            or returns_to(v["element_key"], label)
-            or returns_to(v["body"], label)
-        )
+        return returns_to(v["base"], label) or returns_to(v["element_key"], label) or returns_to(v["body"], label)
     if kind in ("graft", "lower", "stage", "loop"):
         return returns_to(v, label)
     if kind == "if":
         for branch in v["conditions"]:
-            if returns_to(branch["condition"], label) or returns_to(
-                branch["body"], label
-            ):
+            if returns_to(branch["condition"], label) or returns_to(branch["body"], label):
                 return True
         return _returns_to_opt(v["fallback"], label)
     if kind == "labeled":
@@ -1405,9 +1522,7 @@ def returns_to(expr, label):
         if returns_to(v["base"], label) or returns_to(v["element_key"], label):
             return True
         for branch in v["cases"]:
-            if returns_to(branch["condition"], label) or returns_to(
-                branch["body"], label
-            ):
+            if returns_to(branch["condition"], label) or returns_to(branch["body"], label):
                 return True
         return _returns_to_opt(v["fallback"], label)
     if kind == "operator_binary":
@@ -1461,9 +1576,7 @@ def unwrap_cve_m(e, res):
 
 def unwrap_or(e, res, fail):
     """The `ok` of the eresult(cve) `res`; its errors leave by `fail.errs(errors)` (`fail_ret`: the error result)."""
-    return e.match_of(
-        res, "__r", None, p("ok", e.v("__r")), p("errs", fail.errs(e.v("__r")))
-    )
+    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", fail.errs(e.v("__r"))))
 
 
 def and_b(e, a_, b_):
@@ -1476,9 +1589,7 @@ def or_b(e, a_, b_):
 
 def is_target_code(e, code_tp):
     return e.eq(
-        e.match_of(
-            code_tp, "__c", None, p("none", e.int_of(0)), p("target", e.int_of(1))
-        ),
+        e.match_of(code_tp, "__c", None, p("none", e.int_of(0)), p("target", e.int_of(1))),
         e.int_of(1),
     )
 
@@ -1492,9 +1603,7 @@ def fn_def(e, out, target, name, arg_type, ret):
 
 def fn_impl(e, out, name, body_expr):
     sig = e.fn_sigs.pop(name)
-    out.append(
-        e.func_impl(e.v(name + "_b"), sig[0], sig[1], sig[2], e.stage(body_expr))
-    )
+    out.append(e.func_impl(e.v(name + "_b"), sig[0], sig[1], sig[2], e.stage(body_expr)))
 
 
 def fn_throws(e, name, exception_type):
@@ -1511,9 +1620,7 @@ def p_(e, key):
 
 def artifact_exporter_impl(e, obj):
     xx_ = e.v("arg")
-    dyn_const = e.fld(
-        lookup(e, xx_, lt(e, obj), asp_iface(e, "dynamic_const")), "value"
-    )
+    dyn_const = e.fld(lookup(e, xx_, lt(e, obj), asp_iface(e, "dynamic_const")), "value")
     const_form = bim(e, asp_iface(e, "dynamic_const"), "const_form", dyn_const, xx_)
     aspect = e.fld(lookup(e, xx_, const_form, asp_iface(e, "artifact")), "value")
     return e.opt_some(
@@ -1537,9 +1644,7 @@ def view_result(e, cv, typ):
                     e,
                     unwrap_m(
                         e,
-                        code_seq(
-                            e, cve_code(e, a(e, "function")), cve_code(e, e.v("__o"))
-                        ),
+                        code_seq(e, cve_code(e, a(e, "function")), cve_code(e, e.v("__o"))),
                         e.mb.types_cve(),
                     ),
                     cve_value(e, e.v("__o")),
@@ -1558,9 +1663,7 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts):
     iface = obj + "_m"
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, "callable", e.rec(*fields))
-    x.append(
-        e.impl_interface(e.v(obj), t(e, iface), *[p(f, in_(e, f)) for f, _ in fields])
-    )
+    x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(f, in_(e, f)) for f, _ in fields]))
     self_type(
         e,
         x,
@@ -1571,15 +1674,9 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts):
         cast_from_panic(e),
         no_cast_to(e),
         cast_to_panic(e),
-        body(
-            e, e.ret(and_b(e, has(e, xx(e), a(e, "other"), iface), same(a(e, "other"))))
-        ),
+        body(e, e.ret(and_b(e, has(e, xx(e), a(e, "other"), iface), same(a(e, "other"))))),
     )
-    x.append(
-        e.impl_interface(
-            e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding))
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding))))
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -1615,11 +1712,7 @@ def self_type(
     `dispatch`)."""
     def_iface(e, x, obj + "_ident")
     ident_t = e.lower(e.fld(e.v("values"), "ident_i"))
-    x.append(
-        e.impl_interface(
-            e.v(obj), asp_iface(e, "type"), p("type", body(e, e.ret(outer(e))))
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), asp_iface(e, "type"), p("type", body(e, e.ret(outer(e))))))
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -1649,9 +1742,7 @@ def self_type(
                 e.mb.if_of(
                     [
                         (
-                            e.eq(
-                                a(e, "key"), e.lower(e.fld(e.v("values"), "ident_id"))
-                            ),
+                            e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "ident_id"))),
                             e.opt_some(e.mb.types_aspect(), outer(e)),
                         )
                     ],
@@ -1695,9 +1786,7 @@ def cv_bits(e, st, marker):
 
 
 def op(e, x, obj, op_, body_expr):
-    x.append(
-        e.impl_interface(e.v(obj), op_iface(e, op_), p(op_, body(e, e.ret(body_expr))))
-    )
+    x.append(e.impl_interface(e.v(obj), op_iface(e, op_), p(op_, body(e, e.ret(body_expr)))))
 
 
 def num_op(e, x, obj, op_, ifaces, body_expr):
@@ -1740,9 +1829,7 @@ def num_op(e, x, obj, op_, ifaces, body_expr):
             e.if_else(
                 has(e, xx(e), o_, float_i),
                 e.mb.operator_le(bits(o_, float_i), bits(t_, float_i)),
-                e.mb.operator_le(
-                    e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)
-                ),
+                e.mb.operator_le(e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)),
             ),
         )
 
@@ -1801,9 +1888,7 @@ def num_op(e, x, obj, op_, ifaces, body_expr):
                     e.seq(
                         e.if_only(
                             e.not_(holds(o, outer(e))),
-                            fail(
-                                " have no lossless common type; convert one with wrap, to_float or trunc"
-                            ),
+                            fail(" have no lossless common type; convert one with wrap, to_float or trunc"),
                         ),
                         e.if_only(
                             e.not_(has_b(e, xx(e), o, op_iface(e, op_))),
@@ -1854,9 +1939,7 @@ def voc_t(e):
 
 def as_object(e, value):
     """`value` as a plain host object (a const value's data)."""
-    return e.call(
-        e.mb.must_reinterpret(), e.tup(value, e.mb.builtin("types", "object"))
-    )
+    return e.call(e.mb.must_reinterpret(), e.tup(value, e.mb.builtin("types", "object")))
 
 
 def recv_of(e):
@@ -2096,6 +2179,60 @@ def def_func_once(e, mod, id_, name, params, ty_, body_, prefix):
     )
 
 
+def ptr_at_method(e, x, obj, iface, label):
+    """The pointer type `obj`'s one member, `at`: `p.at(i)` is the place of the `i`th element after `p` (`i` a
+    constant or a runtime integer; the pointer interface `iface`'s `at_place`). A pointer has no fields: a pointee's
+    field is reached through its element, `p.at(0).f`. The result borrows from the receiver as the receiver does."""
+    meth = obj + "_at_meth"
+    method_type(e, x, meth, label + " pointer at", fields=(p("ptr", ty(e)),), tracked=True)
+    x.append(
+        e.impl_interface(
+            e.v(meth),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    e.ret(
+                        bim(
+                            e,
+                            lt(e, iface),
+                            "at_place",
+                            lookup_v(e, xx(e), in_(e, "ptr"), lt(e, iface)),
+                            e.rec(
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("value", cv_of(e, cve_code(e, a(e, "function")), cve_value(e, recv_of(e)))),
+                                p("key", a(e, "argument")),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v(meth),
+            e.fld(e.v("values"), "mkind_i"),
+            p(
+                "method_kinds",
+                e.rec(
+                    p("self", e.call(e.lower(e.fld(e.v("values"), "ms_inherit")), e.rec())),
+                    p("result", e.call(e.lower(e.fld(e.v("values"), "mr_borrow")), e.rec())),
+                ),
+            ),
+        )
+    )
+    method_fields(e, x, obj, [("at", meth, [p("ptr", outer(e))])])
+
+
+def ptr_at(e, ptr, index):
+    """The place of the `index`th element after the pointer `ptr` (`ptr.at(index)`: a pointer's one member)."""
+    return e.call(e.fld(ptr, "at"), index)
+
+
 def named_conv(e, x, bind, name, src_ok, to_ok, make):
     """A named conversion as a const function `{value, to}`: `make(cv, to)` (an eresult(cve)) when the value's type
     satisfies `src_ok` and the constant type `to` satisfies `to_ok`, else an error naming both. The unsafe
@@ -2113,9 +2250,7 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                 e.not_(cve_has(e, e.v("argv"))),
                 ret_m(e, err_cve(e, loc(e), name + ": argument has no value")),
             ),
-            e.let(
-                "rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))
-            ),
+            e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
             e.if_only(
                 e.not_(e.fld(e.v("rk"), "is_some")),
                 ret_m(e, err_cve(e, loc(e), name + ": argument must be {value, to}")),
@@ -2134,9 +2269,7 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                     ),
                 ),
             ),
-            e.let(
-                "valuecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("value")))
-            ),
+            e.let("valuecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("value")))),
             e.if_only(
                 e.not_(cve_has(e, e.v("valuecv"))),
                 ret_m(e, err_cve(e, loc(e), name + ": value has no value")),
@@ -2199,19 +2332,13 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
     fields = [("id", unique_t(e))] + list(fields)
     def_iface(e, x, obj + "_m", *[p(f, ft) for f, ft in fields])
     def_obj(e, x, obj, desc, e.rec(*[p(f, ft) for f, ft in fields]))
-    x.append(
-        e.impl_interface(
-            e.v(obj), t(e, obj + "_m"), *[p(f, in_(e, f)) for f, _ in fields]
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), t(e, obj + "_m"), *[p(f, in_(e, f)) for f, _ in fields]))
     self_type(
         e,
         x,
         obj,
         e.cat(e.s(desc + " "), in_(e, "name")),
-        e.aspect_dispatch(
-            asp_id(e, "function"), asp_id(e, "bind"), lv(e, obj + "_m_id")
-        ),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind"), lv(e, obj + "_m_id")),
         no_cast_from(e),
         cast_from_panic(e),
         no_cast_to(e),
@@ -2238,11 +2365,7 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
             p("exception_type", e.option_type_lowered_none()),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding_obj))
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding_obj))))
 
 
 def dep_declare_impl(e, x, obj, target):
@@ -2301,9 +2424,7 @@ def dep_declare_impl(e, x, obj, target):
         e.mb.eval_value(),
     )
     fn_throws(e, "c_func_impl", errs_t(e))
-    not_dep = (
-        target + ": c_func_impl: dep must be a function dependency (c_func_declare)"
-    )
+    not_dep = target + ": c_func_impl: dep must be a function dependency (c_func_declare)"
     dep_steps = [
         e.let(
             name,
@@ -2436,19 +2557,6 @@ def structural_exits(e):
                 ),
             ),
         ),
-        p(
-            "tuple",
-            body(
-                e,
-                e.ret(
-                    cv_of(
-                        e,
-                        a(e, "code"),
-                        e.call(e.eval_builtin("tuple_value"), a(e, "elements")),
-                    )
-                ),
-            ),
-        ),
     ]
 
 
@@ -2534,10 +2642,9 @@ def method_fields(e, x, obj, methods, when=None):
     `fields`) whose data is the receiver and whose call runs the operation; `when(name)`, when given, is a condition
     (over the type's fields) for the method to exist.
     """
-    names = [m[0] for m in methods]
 
     def cond(m):
-        same = e.eq(e.v("key"), e.s(m))
+        same = key_eq(e, a(e, "key"), m)
         return same if when is None else and_b(e, same, when(m))
 
     def bound(m):
@@ -2560,55 +2667,17 @@ def method_fields(e, x, obj, methods, when=None):
                 "field",
                 body(
                     e,
-                    e.let(
-                        "sk",
-                        lookup(
-                            e,
-                            xx(e),
-                            cve_type(e, a(e, "key")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                    ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("sk"), "is_some")),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e, loc(e), "the field name must be a constant string"
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "key",
-                        bim(
-                            e,
-                            e.mb.eval_aspect_string_const(),
-                            "get",
-                            e.fld(e.v("sk"), "value"),
-                            cve_value(e, a(e, "key")),
-                        ),
-                    ),
                     *[
                         e.if_only(
                             cond(m[0]),
                             ret_m(
                                 e,
-                                ok_cve(
-                                    e, cv_of(e, cve_code(e, a(e, "value")), bound(m))
-                                ),
+                                ok_cve(e, cv_of(e, cve_code(e, a(e, "value")), bound(m))),
                             ),
                         )
                         for m in methods
                     ],
-                    e.ret(err_cve(e, loc(e), e.cat(e.s("no field "), e.v("key")))),
-                ),
-            ),
-            p("type_opt", e.option_type_lowered_none()),
-            p(
-                "keys",
-                e.list_new(
-                    e.mb.types_constkey(),
-                    *[e.mb.as_(e.s(k), e.mb.types_constkey()) for k in names],
+                    e.ret(err_cve(e, loc(e), e.cat(e.s("no field "), key_str(e, a(e, "key"))))),
                 ),
             ),
         )
@@ -2903,9 +2972,7 @@ def handle_binds(e, x, obj, under, binding_obj, desc):
                 "bind",
                 body(
                     e,
-                    e.let(
-                        "ub", lookup(e, xx(e), in_(e, under), e.mb.eval_aspect_bind())
-                    ),
+                    e.let("ub", lookup(e, xx(e), in_(e, under), e.mb.eval_aspect_bind())),
                     e.if_only(
                         e.not_(e.fld(e.v("ub"), "is_some")),
                         ret_m(
@@ -2961,9 +3028,7 @@ def handle_binds(e, x, obj, under, binding_obj, desc):
                     e,
                     e.let(
                         "ui",
-                        lookup(
-                            e, xx(e), in_(e, under), e.mb.eval_aspect_initial_bind()
-                        ),
+                        lookup(e, xx(e), in_(e, under), e.mb.eval_aspect_initial_bind()),
                     ),
                     e.if_only(
                         e.not_(e.fld(e.v("ui"), "is_some")),
@@ -2972,9 +3037,7 @@ def handle_binds(e, x, obj, under, binding_obj, desc):
                             e.eresult_err(
                                 bt,
                                 loc(e),
-                                e.s(
-                                    desc + ": the representation cannot be a parameter"
-                                ),
+                                e.s(desc + ": the representation cannot be a parameter"),
                             ),
                         ),
                     ),
@@ -3041,9 +3104,7 @@ def handle_type(
     """
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, desc, e.rec(*fields))
-    x.append(
-        e.impl_interface(e.v(obj), t(e, iface), *[p(k, in_(e, k)) for k, _ in fields])
-    )
+    x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(k, in_(e, k)) for k, _ in fields]))
     self_type(
         e,
         x,
@@ -3067,10 +3128,7 @@ def handle_type(
                     e.eq(a(e, "key"), lv(e, iface + "_id")),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
-                *[
-                    (e.eq(a(e, "key"), key), e.opt_some(e.mb.types_aspect(), value))
-                    for key, value in extra_dispatch
-                ],
+                *[(e.eq(a(e, "key"), key), e.opt_some(e.mb.types_aspect(), value)) for key, value in extra_dispatch],
             ],
             type_aspect(e, xx(e), in_(e, under), a(e, "key")),
         ),
@@ -3190,9 +3248,7 @@ def handle_type(
         if type_field == under:
             return as_under
         if ptr_cast is None:
-            raise ValueError(
-                obj + ": places over " + type_field + " need the handle type's ptr_cast"
-            )
+            raise ValueError(obj + ": places over " + type_field + " need the handle type's ptr_cast")
         return conv(e, e.lower(e.v("ptr_cast")), as_under, e.lower(in_(e, type_field)))
 
     if field is not None:
@@ -3200,9 +3256,7 @@ def handle_type(
             e.impl_interface(
                 e.v(obj),
                 asp_iface(e, "field"),
-                p("field", field[0]),
-                p("type_opt", e.option_type_lowered_none()),
-                p("keys", field[1]),
+                p("field", field),
             )
         )
     fixed_field = e.impl_interface(
@@ -3212,46 +3266,17 @@ def handle_type(
             "field",
             body(
                 e,
-                e.if_only(
-                    e.not_(
-                        has_b(
-                            e,
-                            xx(e),
-                            cve_type(e, a(e, "key")),
-                            e.mb.eval_aspect_string_const(),
-                        )
-                    ),
-                    ret_m(
-                        e,
-                        err_cve(e, loc(e), desc + ": field must be a constant string"),
-                    ),
-                ),
-                e.let(
-                    "key",
-                    bim(
-                        e,
-                        e.mb.eval_aspect_string_const(),
-                        "get",
-                        lookup_v(
-                            e,
-                            xx(e),
-                            cve_type(e, a(e, "key")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                        cve_value(e, a(e, "key")),
-                    ),
-                ),
                 *([] if ptr_cast is None else [e.let("ptr_cast", ptr_cast)]),
                 *[
                     e.if_only(
-                        e.eq(e.v("key"), e.s(name)),
+                        key_eq(e, a(e, "key"), name),
                         ret_m(e, ok_cve(e, staged_in(e, place(self_as)))),
                     )
                     for name, place in places.items()
                 ],
                 *[
                     e.if_only(
-                        e.eq(e.v("key"), e.s(m)),
+                        key_eq(e, a(e, "key"), m),
                         ret_m(
                             e,
                             ok_cve(
@@ -3281,20 +3306,7 @@ def handle_type(
                     )
                     for m in methods
                 ],
-                e.ret(
-                    err_cve(e, loc(e), e.cat(e.s(desc + " has no field "), e.v("key")))
-                ),
-            ),
-        ),
-        p("type_opt", e.option_type_lowered_none()),
-        p(
-            "keys",
-            e.list_new(
-                e.mb.types_constkey(),
-                *[
-                    e.mb.as_(e.s(k), e.mb.types_constkey())
-                    for k in list(places) + methods
-                ],
+                e.ret(err_cve(e, loc(e), e.cat(e.s(desc + " has no field "), key_str(e, a(e, "key"))))),
             ),
         ),
     )
@@ -3397,9 +3409,7 @@ def call_args(e, params, varargs):
         ),
         e.let("elems", e.list_new(e.mb.types_cve())),
         e.let("argv", a(e, "argument")),
-        e.let(
-            "single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs))
-        ),
+        e.let("single", and_b(e, e.eq(e.fld(e.v("pn"), "v"), num(e, 1)), e.not_(varargs))),
         e.if_only(e.v("single"), push(e, e.v("elems"), e.v("argv"))),
         e.if_only(
             e.not_(e.v("single")),
@@ -3408,32 +3418,8 @@ def call_args(e, params, varargs):
                     e.not_(cve_has(e, e.v("argv"))),
                     ret_m(e, err_cve(e, loc(e), "call argument has no value")),
                 ),
-                e.let(
-                    "tk",
-                    lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple")),
-                ),
-                e.if_only(
-                    e.not_(e.fld(e.v("tk"), "is_some")),
-                    ret_m(e, err_cve(e, loc(e), "call arguments must be a tuple")),
-                ),
-                e.foreach(
-                    bim(
-                        e,
-                        asp_iface(e, "tuple"),
-                        "take_elements",
-                        e.fld(e.v("tk"), "value"),
-                        e.rec(
-                            p("xx", xx(e)),
-                            p("loc", loc(e)),
-                            p("value", cve_value(e, e.v("argv"))),
-                        ),
-                    ),
-                    "er",
-                    e.seq(
-                        e.let("ec0", unwrap_cve_m(e, e.v("er"))),
-                        push(e, e.v("elems"), e.v("ec0")),
-                    ),
-                ),
+                *tuple_elements_any(e, "call arguments must be a tuple", e.v("argv"), "targs"),
+                e.foreach(e.v("targs"), "ec0", push(e, e.v("elems"), e.v("ec0"))),
             ),
         ),
         e.let("st", e.rec(p("i", e.int_of(0)))),
@@ -3491,9 +3477,7 @@ def fn_call_impl(
                                 boundary_arg(e, e.v("ec")) if boundary else e.v("ec"),
                             ),
                             e.if_only(
-                                e.mb.operator_lt(
-                                    e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")
-                                ),
+                                e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                 e.seq(
                                     e.let(
                                         "v",
@@ -3508,9 +3492,7 @@ def fn_call_impl(
                                                     e.call_m(
                                                         e.v("pmap"),
                                                         "get",
-                                                        to_str(
-                                                            e, e.fld(e.v("st"), "i")
-                                                        ),
+                                                        to_str(e, e.fld(e.v("st"), "i")),
                                                     ),
                                                     e.v("ec1"),
                                                 ),
@@ -3523,17 +3505,13 @@ def fn_call_impl(
                                 ),
                             ),
                             e.if_only(
-                                e.mb.operator_ge(
-                                    e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")
-                                ),
+                                e.mb.operator_ge(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                 e.seq(
                                     e.if_only(
                                         e.not_(varargs),
                                         ret_m(
                                             e,
-                                            err_cve(
-                                                e, loc(e), "too many call arguments"
-                                            ),
+                                            err_cve(e, loc(e), "too many call arguments"),
                                         ),
                                     ),
                                     e.let(
@@ -3542,9 +3520,7 @@ def fn_call_impl(
                                             e,
                                             try_er(
                                                 e,
-                                                ssa(
-                                                    e, xx(e), loc(e), xmod(), e.v("ec1")
-                                                ),
+                                                ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
                                                 cve_t(e),
                                             ),
                                         ),
@@ -3690,9 +3666,7 @@ def arms_no_else(e):
     """Statement: without an else arm the arms fall through, so a valued arm leaves some arms without a value."""
     return e.seq(
         e.mb.set(e.fld(e.v("st"), "ended"), dfalse(e)),
-        e.if_only(
-            e.fld(e.v("st"), "has"), e.mb.set(e.fld(e.v("st"), "novalue"), dtrue(e))
-        ),
+        e.if_only(e.fld(e.v("st"), "has"), e.mb.set(e.fld(e.v("st"), "novalue"), dtrue(e))),
     )
 
 
@@ -3703,44 +3677,104 @@ def arms_finish(e, code, what):
     return [
         e.if_only(
             e.fld(e.v("st"), "ended"),
-            ret_m(
-                e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code))
-            ),
+            ret_m(e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code))),
         ),
         e.if_only(e.not_(e.fld(e.v("st"), "has")), ret_m(e, ok_cve(e, cv_no(e, code)))),
         e.if_only(
             e.fld(e.v("st"), "novalue"),
             ret_m(
                 e,
-                err_cve(
-                    e, loc(e), what + ": some branches yield a value and some do not"
-                ),
+                err_cve(e, loc(e), what + ": some branches yield a value and some do not"),
             ),
         ),
     ]
 
 
 def tuple_elements_any(e, label, cv, bind, fail=None):
-    """Host statements binding `bind` to the list of the element code-values of the tuple `cv`, else leaving the
-    const function with the error `label` (`fail(message)`; the error result by default).
+    """Host statements binding `bind` to the list of the element code-values of the tuple `cv` (its record's parts
+    keyed 0..n-1), else leaving the const function with the error `label` (`fail(message)`; the error result by
+    default).
     """
     fail = fail or fail_ret(e)
     return [
-        e.let(bind + "_tk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "tuple"))),
-        e.if_only(e.not_(e.fld(e.v(bind + "_tk"), "is_some")), fail(label)),
+        e.let(bind + "_tp", tuple_parts(e, xx(e), loc(e), cv)),
+        e.if_only(e.not_(e.fld(e.v(bind + "_tp"), "is_some")), fail(label)),
         e.let(bind, e.list_new(e.mb.types_cve())),
         e.foreach(
-            bim(
-                e,
-                asp_iface(e, "tuple"),
-                "take_elements",
-                e.fld(e.v(bind + "_tk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
-            ),
+            e.fld(e.v(bind + "_tp"), "value"),
             bind + "_er",
             e.push(e.v(bind), unwrap_or(e, e.v(bind + "_er"), fail)),
         ),
     ]
+
+
+def tuple_parts(e, xx_, loc_, cv):
+    """Host expression: an option of the list of the parts of the code value `cv` keyed 0..n-1 (eresults of code
+    values, in key order); none when `cv` has no record aspect or lacks one of those keys."""
+    out_t = e.list_type(er_cve_t(e))
+    return e.mb.labeled(
+        "__tp",
+        e.seq(
+            e.let("__tprk", lookup(e, xx_, cve_type(e, cv), asp_iface(e, "record"))),
+            e.if_only(e.not_(e.fld(e.v("__tprk"), "is_some")), e.mb.return_to("__tp", e.opt_none(out_t))),
+            e.let(
+                "__tpfs",
+                bim(
+                    e,
+                    asp_iface(e, "record"),
+                    "take_fields",
+                    e.fld(e.v("__tprk"), "value"),
+                    e.rec(p("xx", xx_), p("loc", loc_), p("value", cve_value(e, cv))),
+                ),
+            ),
+            e.let("__tpl", e.list_new(er_cve_t(e))),
+            count_let(e, "__tpi"),
+            e.foreach(
+                e.v("__tpfs"),
+                "_",
+                e.seq(
+                    e.let("__tpk", index_key(e, e.fld(e.v("__tpi"), "v"))),
+                    e.if_only(
+                        e.not_(e.call_m(e.v("__tpfs"), "has", e.v("__tpk"))),
+                        e.mb.return_to("__tp", e.opt_none(out_t)),
+                    ),
+                    e.push(e.v("__tpl"), e.call_m(e.v("__tpfs"), "get", e.v("__tpk"))),
+                    e.incr(e.fld(e.v("__tpi"), "v")),
+                ),
+            ),
+            e.mb.return_to("__tp", e.opt_some(out_t, e.v("__tpl"))),
+        ),
+    )
+
+
+def tuple_types(e, xx_, ty_):
+    """Host expression: an option of the list of the part types of the type `ty_` keyed 0..n-1 (in key order); none
+    when `ty_` has no record aspect or lacks one of those keys."""
+    out_t = e.list_type(ty(e))
+    return e.mb.labeled(
+        "__tt",
+        e.seq(
+            e.let("__ttrk", lookup(e, xx_, ty_, asp_iface(e, "record"))),
+            e.if_only(e.not_(e.fld(e.v("__ttrk"), "is_some")), e.mb.return_to("__tt", e.opt_none(out_t))),
+            e.let("__ttft", bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("__ttrk"), "value"))),
+            e.let("__ttl", e.list_new(ty(e))),
+            count_let(e, "__tti"),
+            e.foreach(
+                e.v("__ttft"),
+                "_",
+                e.seq(
+                    e.let("__ttk", index_key(e, e.fld(e.v("__tti"), "v"))),
+                    e.if_only(
+                        e.not_(e.call_m(e.v("__ttft"), "has", e.v("__ttk"))),
+                        e.mb.return_to("__tt", e.opt_none(out_t)),
+                    ),
+                    e.push(e.v("__ttl"), e.call_m(e.v("__ttft"), "get", e.v("__ttk"))),
+                    e.incr(e.fld(e.v("__tti"), "v")),
+                ),
+            ),
+            e.mb.return_to("__tt", e.opt_some(out_t, e.v("__ttl"))),
+        ),
+    )
 
 
 def tuple_elements(e, label, cv, bind, count):
@@ -3783,10 +3817,7 @@ def handle_methods(
                     body(
                         e,
                         e.let("recv", recv_of(e)),
-                        *[
-                            e.let(f, acc(e, xx(e), in_(e, "ht"), iface, f))
-                            for f, _ in fields
-                        ],
+                        *[e.let(f, acc(e, xx(e), in_(e, "ht"), iface, f)) for f, _ in fields],
                         *(() if prelude is None else prelude()),
                         *(method_prelude or {}).get(name, ()),
                         *call_result(e, result),
@@ -3845,9 +3876,7 @@ def zip_lists(e, la, lb, va, vb, elem_t, *body_):
             lb,
             "zb",
             e.seq(
-                e.call_m(
-                    e.v("zm"), "put", e.tup(to_str(e, e.fld(e.v("zi"), "v")), e.v("zb"))
-                ),
+                e.call_m(e.v("zm"), "put", e.tup(to_str(e, e.fld(e.v("zi"), "v")), e.v("zb"))),
                 e.incr(e.fld(e.v("zi"), "v")),
             ),
         ),
@@ -3861,23 +3890,6 @@ def zip_lists(e, la, lb, va, vb, elem_t, *body_):
                 e.incr(e.fld(e.v("zj"), "v")),
             ),
         ),
-    )
-
-
-def sorted_names(e, names):
-    """The part names `names` (a list of strings) in canonical key order."""
-    return e.seq(
-        e.let("cks", e.list_new(e.mb.types_constkey())),
-        e.foreach(
-            names, "nm", push(e, e.v("cks"), e.mb.as_(e.v("nm"), e.mb.types_constkey()))
-        ),
-        e.let("sorted", e.list_new(str_(e))),
-        e.foreach(
-            e.call(e.eval_builtin("constkeys_canonical"), e.v("cks")),
-            "ck",
-            push(e, e.v("sorted"), key_str(e, e.v("ck"))),
-        ),
-        e.ret(e.v("sorted")),
     )
 
 
@@ -3906,43 +3918,11 @@ def reversed_codes(e, codes):
 
 
 def index_key(e, i):
-    return e.call(e.eval_builtin("constkey_uint"), i)
-
-
-def key_of(e, rec, name, idx):
-    """The key of the part named `name` (a string) at `idx`: the name of a record, the index of a tuple."""
-    return e.if_else(rec, e.mb.as_(name, e.mb.types_constkey()), index_key(e, idx))
+    return e.call(e.eval_builtin("constkey_int"), i)
 
 
 def parts_new(e):
     return e.map_new(e.mb.types_constkey(), er_cve_t(e))
-
-
-def keyed(e, map_, bind):
-    """Statements binding `bind` to the string-keyed map `map_` re-keyed by the composite's keys (`inner.rec`)."""
-    return [
-        count_let(e, bind + "_i"),
-        e.foreach(
-            map_,
-            bind + "_en",
-            e.seq(
-                e.call_m(
-                    e.v(bind),
-                    "put",
-                    e.tup(
-                        key_of(
-                            e,
-                            in_(e, "rec"),
-                            e.fld(e.v(bind + "_en"), "key"),
-                            e.fld(e.v(bind + "_i"), "v"),
-                        ),
-                        e.fld(e.v(bind + "_en"), "value"),
-                    ),
-                ),
-                e.incr(e.fld(e.v(bind + "_i"), "v")),
-            ),
-        ),
-    ]
 
 
 def append_code(e, out, code_tp):
@@ -3951,9 +3931,7 @@ def append_code(e, out, code_tp):
 
 def must_throw(e, res):
     """The `ok` of the eresult `res`; its errors are thrown (a host function declaring the errors)."""
-    return e.match_of(
-        res, "__r", None, e.p("ok", e.v("__r")), e.p("errs", e.mb.throw_(e.v("__r")))
-    )
+    return e.match_of(res, "__r", None, e.p("ok", e.v("__r")), e.p("errs", e.mb.throw_(e.v("__r"))))
 
 
 def retag_cv(e, cv, ty_, mod):
@@ -4056,17 +4034,11 @@ def int_can_cast_from(e, int_iface, type_iface):
                         e.not_(e.eq(acc(e, xx(e), st, int_iface, "bits"), num(e, 1))),
                         and_b(
                             e,
-                            is_equal(
-                                e, xx(e), st, acc(e, xx(e), st, type_iface, "ssa")
-                            ),
+                            is_equal(e, xx(e), st, acc(e, xx(e), st, type_iface, "ssa")),
                             and_b(
                                 e,
-                                e.mb.operator_ge(
-                                    acc(e, xx(e), st, int_iface, "min"), in_(e, "min")
-                                ),
-                                e.mb.operator_le(
-                                    acc(e, xx(e), st, int_iface, "max"), in_(e, "max")
-                                ),
+                                e.mb.operator_ge(acc(e, xx(e), st, int_iface, "min"), in_(e, "min")),
+                                e.mb.operator_le(acc(e, xx(e), st, int_iface, "max"), in_(e, "max")),
                             ),
                         ),
                     ),
@@ -4099,9 +4071,7 @@ def int_cast_from_const(e, st, literal):
                                     e,
                                     e.mb.eval_aspect_bool_const(),
                                     "get",
-                                    lookup_v(
-                                        e, xx(e), st, e.mb.eval_aspect_bool_const()
-                                    ),
+                                    lookup_v(e, xx(e), st, e.mb.eval_aspect_bool_const()),
                                     cve_value(e, cv),
                                 ),
                                 e.dstr("1"),
@@ -4124,9 +4094,7 @@ def int_cast_from_const(e, st, literal):
                 ),
                 e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                 e.if_only(
-                    e.not_(
-                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
-                    ),
+                    e.not_(e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))),
                     ret_m(e, err_cve(e, loc(e), "integer literal is not integral")),
                 ),
                 e.if_only(
@@ -4172,9 +4140,7 @@ def xmod_of(e, target_obj, ret_inner=None):
     )
 
 
-def composite_type(
-    e, tuple_obj, name_obj, elems, keys, held, rec, named=None, impl=None
-):
+def composite_type(e, tuple_obj, name_obj, elems, keys, held, named=None, impl=None):
     """A register target's composite type object `tuple_obj`; `named` (an option of `name_obj`, the declared record
     name type) and `impl` (whether the fields are given) default to an anonymous, complete one.
     """
@@ -4184,7 +4150,6 @@ def composite_type(
         p("elems", elems),
         p("keys", keys),
         p("held", held),
-        p("rec", rec),
         p("named", named if named is not None else e.opt_none(lt(e, name_obj))),
         p("impl", impl if impl is not None else e.b(True)),
     )
@@ -4204,7 +4169,8 @@ def header_cell(e, h, index, slot_type, depth, cast_depth=None):
     (`pi32` for an i32 cell, `ppv` for a pointer slot); the pointer types are host locals `depth` stages up, as is
     `ptr_cast` (or `cast_depth` up when it is bound elsewhere)."""
     cast_depth = depth if cast_depth is None else cast_depth
-    return e.mb.field(
+    return ptr_at(
+        e,
         conv(
             e,
             up(e, e.v("ptr_cast"), cast_depth),
@@ -4250,14 +4216,14 @@ def lib_func_dep(e, out, lib, name, params, ty_, body_):
 
 
 def composite_parts(e, cv, kind):
-    """The parts of the code value `cv`, known to be a `kind` ("tuple": the list of its element code values;
-    "record": the map of field name to code value)."""
-    method = {"tuple": "take_elements", "record": "take_fields"}[kind]
+    """The parts of the code value `cv`, known to be a `kind` ("record": the map of field key, a constkey, to code
+    value; a tuple's are keyed 0..n-1)."""
+    assert kind == "record", kind
     return bim(
         e,
-        asp_iface(e, kind),
-        method,
-        lookup_v(e, xx(e), cve_type(e, cv), asp_iface(e, kind)),
+        asp_iface(e, "record"),
+        "take_fields",
+        lookup_v(e, xx(e), cve_type(e, cv), asp_iface(e, "record")),
         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
     )
 
@@ -4269,9 +4235,7 @@ def loaded_as(e, base_ty, cv, make):
         "c",
         e.seq(
             e.let("__pty", base_ty),
-            e.let(
-                "__pv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("__pty"), cv))
-            ),
+            e.let("__pv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("__pty"), cv))),
             e.mb.return_to("c", make(e.v("__pv"))),
         ),
     )
@@ -4385,9 +4349,7 @@ def drop_reversed(e, xx_, loc_, cvs):
                     e.fld(e.v("di"), "v"),
                     e.mb.operator_sub(e.fld(e.v("di"), "v"), e.int_of(1)),
                 ),
-                e.let(
-                    "dq", e.call_m(e.v("dqm"), "get", to_str(e, e.fld(e.v("di"), "v")))
-                ),
+                e.let("dq", e.call_m(e.v("dqm"), "get", to_str(e, e.fld(e.v("di"), "v")))),
                 e.if_only(
                     e.fld(
                         lookup(
@@ -4454,10 +4416,10 @@ def any_elem_drops(e_):
 
 
 def composite_exits(e):
-    """`eval.target`'s `record` and `tuple`: a literal with a target value among its parts is the target's composite
-    (the other parts held in its type); one with none stays the host record or tuple."""
+    """`eval.target`'s `record`: a literal with a target value among its parts is the target's composite (the other
+    parts held in its type); one with none stays the host record."""
 
-    def compose(parts, rec, host):
+    def compose(parts, host):
         return [
             e.let(
                 "r",
@@ -4469,7 +4431,6 @@ def composite_exits(e):
                     e.p("mod", in_(e, "mod")),
                     e.p("code", a(e, "code")),
                     e.p("parts", parts),
-                    e.p("rec", rec),
                 ),
             ),
             e.if_only(e.fld(e.v("r"), "is_some"), ret_m(e, e.fld(e.v("r"), "value"))),
@@ -4483,33 +4444,7 @@ def composite_exits(e):
                 e,
                 *compose(
                     a(e, "fields"),
-                    e.b(True),
                     e.call(e.eval_builtin("record_value"), a(e, "fields")),
-                ),
-            ),
-        ),
-        e.p(
-            "tuple",
-            body(
-                e,
-                e.let("parts", parts_new(e)),
-                count_let(e, "ei"),
-                e.foreach(
-                    a(e, "elements"),
-                    "er",
-                    e.seq(
-                        e.call_m(
-                            e.v("parts"),
-                            "put",
-                            e.tup(index_key(e, e.fld(e.v("ei"), "v")), e.v("er")),
-                        ),
-                        e.incr(e.fld(e.v("ei"), "v")),
-                    ),
-                ),
-                *compose(
-                    e.v("parts"),
-                    e.b(False),
-                    e.call(e.eval_builtin("tuple_value"), a(e, "elements")),
                 ),
             ),
         ),
@@ -4597,16 +4532,8 @@ def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
     """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, when given: `konst(e, type,
     text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object: eq stages
     the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
-    x.append(
-        e.impl_interface(
-            e.v(obj), e.fld(e.v("values"), "size_i"), e.p("size", size_expr)
-        )
-    )
-    x.append(
-        e.impl_interface(
-            e.v(obj), e.fld(e.v("values"), "align_i"), e.p("align", size_expr)
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "size_i"), e.p("size", size_expr)))
+    x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "align_i"), e.p("align", size_expr)))
     if zero_text is not None:
         x.append(
             e.impl_interface(
@@ -4641,11 +4568,7 @@ def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
         )
     )
     if hash_stage is not None:
-        x.append(
-            e.impl_interface(
-                e.v(obj), e.fld(e.v("values"), "hash_i"), e.p("hash", hash_stage)
-            )
-        )
+        x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "hash_i"), e.p("hash", hash_stage)))
 
 
 def sip_i64(e, v):
@@ -4658,9 +4581,7 @@ def sip_k(e, hi, lo):
 
 
 def sip_rotl(e, x, n):
-    return e.mb.operator_or(
-        e.mb.operator_shl(x, e.n(n)), e.mb.operator_ushr(x, e.n(64 - n))
-    )
+    return e.mb.operator_or(e.mb.operator_shl(x, e.n(n)), e.mb.operator_ushr(x, e.n(64 - n)))
 
 
 def sip_round(e):
@@ -4731,7 +4652,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
     type."""
 
     def key(i):
-        return e.mb.field(graft(e, e.v("keypc")), e.n(i))
+        return ptr_at(e, graft(e, e.v("keypc")), e.n(i))
 
     return try_er(
         e,
@@ -4773,9 +4694,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
                             e,
                             a(e, "xx"),
                             a(e, "loc"),
-                            e.stage(
-                                e.tup(to_i64(graft(e, a(e, "cv"))), key(0), key(1))
-                            ),
+                            e.stage(e.tup(to_i64(graft(e, a(e, "cv"))), key(0), key(1))),
                         ),
                     ),
                 ),
@@ -4790,9 +4709,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
                         e.p("name", e.s("siphash13_u64")),
                         e.p(
                             "params",
-                            e.list_new(
-                                e.mb.types_string(), e.s("m"), e.s("k0"), e.s("k1")
-                            ),
+                            e.list_new(e.mb.types_string(), e.s("m"), e.s("k0"), e.s("k1")),
                         ),
                         e.p("ty", e.v("siphash_t")),
                         e.p(
@@ -4828,17 +4745,13 @@ class TargetKind:
         if self.kind == WASM:
             out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
             if heap:
-                out.append(
-                    e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz"))
-                )
+                out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
         else:
             out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
             if heap:
                 out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
         for name in libs:
-            out.append(
-                e.let(name, e.import_local(name, name + "-" + self.kind + ".atz"))
-            )
+            out.append(e.let(name, e.import_local(name, name + "-" + self.kind + ".atz")))
 
     def null(self, e, depth, var="null_v"):
         """The null pointer in target code: wasm's zero as `pv`, llvm's reference bound as `var` (`depth` up)."""
@@ -5060,12 +4973,69 @@ def value_type(e, value):
     return bim0(e, e.mb.eval_value(), "type", value)
 
 
+def composite_shape_defs(e, x, target, held_t):
+    """Declares the composite helpers `composite_shape_impls` implements (`target` the declaring module, `held_t` the
+    type of a composite type's held constants): the part types by key, shape equality, and the source types and parts
+    of a cast from any record."""
+    keys_t = e.list_type(e.mb.types_constkey())
+    types_t = e.map_type(e.mb.types_constkey(), ty(e))
+    parts_t = e.map_type(e.mb.types_constkey(), er_cve_t(e))
+    fn_def(
+        e,
+        x,
+        target,
+        "h_part_types",
+        e.rec(
+            e.p("keys", keys_t),
+            e.p("elems", e.list_type(ty(e))),
+            e.p("held", held_t),
+        ),
+        types_t,
+    )
+    fn_def(
+        e,
+        x,
+        target,
+        "h_same_shape",
+        e.rec(e.p("xx", xx_t(e)), e.p("a", ty(e)), e.p("b", ty(e))),
+        bool_t(e),
+    )
+    fn_def(
+        e,
+        x,
+        target,
+        "h_src_types",
+        e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))),
+        e.call(e.mb.types_option(), types_t),
+    )
+    fn_def(
+        e,
+        x,
+        target,
+        "h_can_cast_parts",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("ty", ty(e)),
+            e.p("src", types_t),
+        ),
+        bool_t(e),
+    )
+    fn_def(
+        e,
+        x,
+        target,
+        "h_src_parts",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
+        parts_t,
+    )
+
+
 def composite_shape_impls(e, x, tuple_name, target):
     """The composite helpers shared by the targets' composite types (`tuple_name` the type's name, `target` the
-    error prefix): the sorted names, the part types and parts by name, shape equality, the source types and parts
-    of a cast from any record/tuple, and whether such a cast can convert; yields `part_types_of`, the host-call
+    error prefix): the part types and parts by key, shape equality, the source types and parts
+    of a cast from any record, and whether such a cast can convert; yields `part_types_of`, the host-call
     giving a composite type's part types."""
-    fn_impl(e, x, "h_sorted_names", sorted_names(e, e.v("arg")))
     fn_impl(
         e,
         x,
@@ -5073,7 +5043,7 @@ def composite_shape_impls(e, x, tuple_name, target):
         body(
             e,
             *indexed(e, a(e, "elems"), ty(e), "em"),
-            e.let("out", e.map_new(str_(e), ty(e))),
+            e.let("out", e.map_new(e.mb.types_constkey(), ty(e))),
             count_let(e, "si"),
             e.foreach(
                 a(e, "keys"),
@@ -5094,9 +5064,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                             "put",
                             e.tup(
                                 e.v("k"),
-                                e.call_m(
-                                    e.v("em"), "get", to_str(e, e.fld(e.v("si"), "v"))
-                                ),
+                                e.call_m(e.v("em"), "get", to_str(e, e.fld(e.v("si"), "v"))),
                             ),
                         ),
                         e.incr(e.fld(e.v("si"), "v")),
@@ -5125,9 +5093,7 @@ def composite_shape_impls(e, x, tuple_name, target):
         "h_same_shape",
         body(
             e,
-            e.if_only(
-                e.not_(has(e, a(e, "xx"), a(e, "b"), tuple_name)), ret_m(e, dfalse(e))
-            ),
+            e.if_only(e.not_(has(e, a(e, "xx"), a(e, "b"), tuple_name)), ret_m(e, dfalse(e))),
             e.let("na", acc(e, a(e, "xx"), a(e, "a"), tuple_name, "named")),
             e.let("nb", acc(e, a(e, "xx"), a(e, "b"), tuple_name, "named")),
             e.if_only(
@@ -5136,24 +5102,13 @@ def composite_shape_impls(e, x, tuple_name, target):
                     e,
                     and_b(
                         e,
-                        and_b(
-                            e, e.fld(e.v("na"), "is_some"), e.fld(e.v("nb"), "is_some")
-                        ),
+                        and_b(e, e.fld(e.v("na"), "is_some"), e.fld(e.v("nb"), "is_some")),
                         e.eq(
                             e.call_m(e.fld(e.v("na"), "value"), "id", e.tup()),
                             e.call_m(e.fld(e.v("nb"), "value"), "id", e.tup()),
                         ),
                     ),
                 ),
-            ),
-            e.if_only(
-                e.not_(
-                    bool_same(
-                        acc(e, a(e, "xx"), a(e, "a"), tuple_name, "rec"),
-                        acc(e, a(e, "xx"), a(e, "b"), tuple_name, "rec"),
-                    )
-                ),
-                ret_m(e, dfalse(e)),
             ),
             e.let("ka", acc(e, a(e, "xx"), a(e, "a"), tuple_name, "keys")),
             e.let("kb", acc(e, a(e, "xx"), a(e, "b"), tuple_name, "keys")),
@@ -5175,7 +5130,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                 e.v("kb"),
                 "xa",
                 "xb",
-                str_(e),
+                e.mb.types_constkey(),
                 e.if_only(e.not_(e.eq(e.v("xa"), e.v("xb"))), ret_m(e, dfalse(e))),
                 e.if_only(
                     e.not_(
@@ -5201,14 +5156,14 @@ def composite_shape_impls(e, x, tuple_name, target):
             e.ret(e.not_(dfalse(e))),
         ),
     )
-    types_t = e.map_type(str_(e), ty(e))
+    types_t = e.map_type(e.mb.types_constkey(), ty(e))
     fn_impl(
         e,
         x,
         "h_src_types",
         body(
             e,
-            e.let("out", e.map_new(str_(e), ty(e))),
+            e.let("out", e.map_new(e.mb.types_constkey(), ty(e))),
             e.let("rk", lookup(e, a(e, "xx"), a(e, "ty"), asp_iface(e, "record"))),
             e.if_only(
                 e.fld(e.v("rk"), "is_some"),
@@ -5225,7 +5180,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                             e.v("out"),
                             "put",
                             e.tup(
-                                key_str(e, e.fld(e.v("en"), "key")),
+                                e.fld(e.v("en"), "key"),
                                 e.fld(e.v("en"), "value"),
                             ),
                         ),
@@ -5233,26 +5188,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                     ret_m(e, e.opt_some(types_t, e.v("out"))),
                 ),
             ),
-            e.let("tk", lookup(e, a(e, "xx"), a(e, "ty"), asp_iface(e, "tuple"))),
-            e.if_only(
-                e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, e.opt_none(types_t))
-            ),
-            count_let(e, "ti"),
-            e.foreach(
-                bim0(
-                    e, asp_iface(e, "tuple"), "element_types", e.fld(e.v("tk"), "value")
-                ),
-                "et",
-                e.seq(
-                    e.call_m(
-                        e.v("out"),
-                        "put",
-                        e.tup(to_str(e, e.fld(e.v("ti"), "v")), e.v("et")),
-                    ),
-                    e.incr(e.fld(e.v("ti"), "v")),
-                ),
-            ),
-            e.ret(e.opt_some(types_t, e.v("out"))),
+            e.ret(e.opt_none(types_t)),
         ),
     )
     fn_impl(
@@ -5301,7 +5237,7 @@ def composite_shape_impls(e, x, tuple_name, target):
         "h_src_parts",
         body(
             e,
-            e.let("out", e.map_new(str_(e), er_cve_t(e))),
+            e.let("out", e.map_new(e.mb.types_constkey(), er_cve_t(e))),
             e.let("st", cve_type(e, a(e, "cv"))),
             e.let("rk", lookup(e, a(e, "xx"), e.v("st"), asp_iface(e, "record"))),
             e.if_only(
@@ -5324,7 +5260,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                             e.v("out"),
                             "put",
                             e.tup(
-                                key_str(e, e.fld(e.v("en"), "key")),
+                                e.fld(e.v("en"), "key"),
                                 e.fld(e.v("en"), "value"),
                             ),
                         ),
@@ -5332,35 +5268,7 @@ def composite_shape_impls(e, x, tuple_name, target):
                     ret_m(e, e.v("out")),
                 ),
             ),
-            e.let("tk", lookup(e, a(e, "xx"), e.v("st"), asp_iface(e, "tuple"))),
-            e.if_only(
-                e.not_(e.fld(e.v("tk"), "is_some")),
-                e.mb.panic(e.s(target + ": not a record or tuple")),
-            ),
-            count_let(e, "ti"),
-            e.foreach(
-                bim(
-                    e,
-                    asp_iface(e, "tuple"),
-                    "take_elements",
-                    e.fld(e.v("tk"), "value"),
-                    e.rec(
-                        e.p("xx", a(e, "xx")),
-                        e.p("loc", a(e, "loc")),
-                        e.p("value", cve_value(e, a(e, "cv"))),
-                    ),
-                ),
-                "er",
-                e.seq(
-                    e.call_m(
-                        e.v("out"),
-                        "put",
-                        e.tup(to_str(e, e.fld(e.v("ti"), "v")), e.v("er")),
-                    ),
-                    e.incr(e.fld(e.v("ti"), "v")),
-                ),
-            ),
-            e.ret(e.v("out")),
+            e.mb.panic(e.s(target + ": not a record")),
         ),
     )
     return part_types_of

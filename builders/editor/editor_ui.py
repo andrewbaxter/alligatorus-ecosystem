@@ -271,9 +271,7 @@ def shared_types(e, k, x):
             )
         )
         for f in HANDLE_FIELDS:
-            x.append(
-                e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f))
-            )
+            x.append(e.let(pre + "_" + f, e.fld(e.v("h_" + pre), "type" if f == "t" else f)))
     hook_options(e, x)
     for name, arg in [("ev_cb", "event_t"), ("frame_cb", "t_f64")]:
         x.append(
@@ -286,11 +284,7 @@ def shared_types(e, k, x):
             )
         )
         for f in ["t", "raw", "ref", "mut"]:
-            x.append(
-                e.let(
-                    name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)
-                )
-            )
+            x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
 
 
 def module(e):
@@ -323,9 +317,7 @@ def module(e):
     )
     # the module's one global: a static block holding an option of the owned frame state (none until `frame_set`,
     # none again after `frame_clear`: assigning it drops the state)
-    x.append(
-        e.let("fstate_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("fstate_t")))
-    )
+    x.append(e.let("fstate_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("fstate_t"))))
     for f, g in [("t", "type"), ("mut", "mut"), ("some", "some"), ("none", "none")]:
         x.append(e.let("fstate_opt_" + f, e.fld(e.v("fstate_opt_r"), g)))
     x.append(
@@ -428,9 +420,7 @@ def module(e):
             )
         )
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
-            x.append(
-                e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f))
-            )
+            x.append(e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f)))
 
     def s(value):
         return k.sargs(value)
@@ -480,9 +470,7 @@ def module(e):
             )
         ),
     )
-    dep(
-        "init", ["root"], ["el_ref"], "t_void", k.dcall("style", v("root"), ts("t_css"))
-    )
+    dep("init", ["root"], ["el_ref"], "t_void", k.dcall("style", v("root"), ts("t_css")))
     dep(
         "el",
         ["parent", "tag", "cls"],
@@ -597,9 +585,7 @@ def module(e):
 
     def with_fstate(*body):
         """A statement running `body` with the frame state borrowed mutably as `fs` when there is one."""
-        return e.match_of(
-            fplace(), "fs", None, p("some", e.seq(*body)), p("none", e.seq())
-        )
+        return e.match_of(fplace(), "fs", None, p("some", e.seq(*body)), p("none", e.seq()))
 
     def win():
         return e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup())
@@ -641,9 +627,7 @@ def module(e):
                         "some",
                         e.seq(
                             e.let("win", win()),
-                            k.call(
-                                "h_caf", v("win"), k.m(v("__p"), "wrap", k.lo("t_u32"))
-                            ),
+                            k.call("h_caf", v("win"), k.m(v("__p"), "wrap", k.lo("t_u32"))),
                         ),
                     ),
                     p("none", e.seq()),
@@ -730,13 +714,9 @@ def module(e):
             # the wrapper, which owns the handler, while listening
             e.let(
                 "wrap",
-                e.call(
-                    k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))
-                ),
+                e.call(k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))),
             ),
-            e.let(
-                "fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))
-            ),
+            e.let("fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))),
             k.call(
                 "h_listen",
                 v("target"),
@@ -756,9 +736,7 @@ def module(e):
                     e.rec(
                         p(
                             "target",
-                            e.mb.as_(
-                                k.m(v("tdup"), "move", e.tup()), k.lo("target_own")
-                            ),
+                            e.mb.as_(k.m(v("tdup"), "move", e.tup()), k.lo("target_own")),
                         ),
                         p("ev", k.m(v("evb"), "move", e.tup())),
                         p("fn", k.m(v("fn"), "move", e.tup())),
@@ -878,15 +856,11 @@ def module(e):
             *row(v("parent"), v("label")),
             e.let(
                 "in",
-                k.dcall(
-                    "input_range", v("row"), v("min"), v("max"), v("step"), v("value")
-                ),
+                k.dcall("input_range", v("row"), v("min"), v("max"), v("step"), v("value")),
             ),
             e.let(
                 "l",
-                k.dcall(
-                    "listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())
-                ),
+                k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -908,9 +882,7 @@ def module(e):
             e.let("sel", k.dcall("select_el", v("parent"), v("label"))),
             e.let(
                 "l",
-                k.dcall(
-                    "listen", v("sel"), ts("t_change"), k.m(v("cb"), "move", e.tup())
-                ),
+                k.dcall("listen", v("sel"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -943,9 +915,7 @@ def module(e):
             e.let("in", k.dcall("input_check", v("row"), v("checked"))),
             e.let(
                 "l",
-                k.dcall(
-                    "listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())
-                ),
+                k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -968,9 +938,7 @@ def module(e):
             e.let("in", k.dcall("input_text", v("row"))),
             e.let(
                 "l",
-                k.dcall(
-                    "listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())
-                ),
+                k.dcall("listen", v("in"), ts("t_change"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -993,9 +961,7 @@ def module(e):
             *input_("t_color"),
             e.let(
                 "l",
-                k.dcall(
-                    "listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())
-                ),
+                k.dcall("listen", v("in"), ts("t_input_ev"), k.m(v("cb"), "move", e.tup())),
             ),
             e.ret(
                 k.call(
@@ -1110,9 +1076,7 @@ def module(e):
     )
 
     def hexdigit(n):
-        return e.mb.as_(
-            k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8")
-        )
+        return e.mb.as_(k.at(k.add(k.addr(k.cstr("t_hexdigits")), n), 0, "t_pu8"), k.lo("t_u8"))
 
     # A byte as two lowercase hex digits appended to a byte buffer.
     dep(
@@ -1145,9 +1109,7 @@ def module(e):
                                 k.fmax(
                                     k.floor(
                                         k.add(
-                                            k.mul(
-                                                e.mb.field(v("rgb"), e.n(i)), e.n(255)
-                                            ),
+                                            k.mul(e.mb.field(v("rgb"), e.n(i)), e.n(255)),
                                             e.n(0.5),
                                         )
                                     ),

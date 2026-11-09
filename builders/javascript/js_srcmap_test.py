@@ -31,9 +31,7 @@ def module(e):
                     e,
                     xx(e),
                     loc(e),
-                    e.stage(
-                        e.seq(e.call(e.v("f"), e.s("a")), e.call(e.v("f"), e.s("b")))
-                    ),
+                    e.stage(e.seq(e.call(e.v("f"), e.s("a")), e.call(e.v("f"), e.s("b")))),
                 )
             ),
         ),

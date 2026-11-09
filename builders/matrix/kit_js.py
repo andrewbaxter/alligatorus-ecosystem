@@ -2,11 +2,13 @@
 failed check exits with its index (1-based, in the order roots.py stages them) through `process.exit`; passing
 every check exits 0. js has `bigint` (an integer) and `number` (a float) and no unsigned type. The case's functions
 are function dependencies (`func_declare`, then `func_impl`), so their bodies can call each other and themselves. A
-struct is a `js.object` (a record literal converts to it), declared first and given its fields by `js.members` (so
+struct is a `js.record` (a record literal converts to it), declared first and given its fields by `js.record_impl` (so
 an option of it, or a struct holding that option, can name it before), a union a `js.tagged` with a `js.variant`
 constructor per variant, an option the `js.tagged` of `some` and `none`, an interface a `js.object` with methods
 (its op value a `js.method_ref` per method), an implementation a `js.impl` (its op value the `js.impl_new`
 constructor)."""
+
+from . import keys
 
 TARGET = "js"
 
@@ -96,12 +98,12 @@ def _decl(e, out, decl, tb):
     already: declared first)."""
     key = decl.key
     if decl.kind == "struct":
-        # the js.object (declared already) given the fields: a record literal converts to its object literal
-        fields = e.rec(*[e.p(name, ty(tb)) for name, ty in decl.members])
+        # the js.record (declared already) given the fields: a record literal converts to it
+        fields = keys.rec_of(e, [(name, ty(tb)) for name, ty in decl.members])
         out.append(
             e.call(
-                e.fld(e.v("js"), "members"),
-                e.rec(e.p("object", e.v("decl_t_" + key)), e.p("fields", fields), e.p("methods", e.rec())),
+                e.fld(e.v("js"), "record_impl"),
+                e.rec(e.p("rec", e.v("decl_t_" + key)), e.p("fields", fields)),
             )
         )
         out.append(e.let("decl_" + key, e.v("decl_t_" + key)))
@@ -110,14 +112,18 @@ def _decl(e, out, decl, tb):
         # `undefined` (so its constructor takes `()`); the op value is the type and a constructor per variant
         members = list(decl.members) + ([("none", None)] if decl.kind == "option" else [])
         variants = [(name, _type(e, "undefined") if ty is None else ty(tb)) for name, ty in members]
-        out.append(
-            e.let("decl_t_" + key, e.call(e.fld(e.v("js"), "tagged"), e.rec(*[e.p(n, t_) for n, t_ in variants])))
-        )
+        out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("js"), "tagged"), keys.rec_of(e, variants))))
         ctors = [
-            e.p(n, e.call(e.fld(e.v("js"), "variant"), e.rec(e.p("ty", e.v("decl_t_" + key)), e.p("name", e.s(n)))))
+            (
+                n,
+                e.call(
+                    e.fld(e.v("js"), "variant"),
+                    e.rec(e.p("ty", e.v("decl_t_" + key)), e.p("key", keys.key_expr(e, n))),
+                ),
+            )
             for n, _ in variants
         ]
-        out.append(e.let("decl_" + key, e.rec(e.p("type", e.v("decl_t_" + key)), *ctors)))
+        out.append(e.let("decl_" + key, keys.rec_of(e, [("type", e.v("decl_t_" + key)), *ctors])))
     elif decl.kind == "iface":
         # a js.object with the methods (of no arguments); the op value holds a method reference per method
         # (`S.val((x))` is `x.val()`)
@@ -182,11 +188,14 @@ def program(e, matrix_file, decls, fns, stmts):
         )
     )
     tb = TopBody(e)
-    # Every struct is declared (a js.object without members) before any declaration is made, so any can name it.
+    # Every struct is declared (a js.record without fields) before any declaration is made, so any can name it.
     for decl in decls:
         if decl.kind == "struct":
             top.append(
-                e.let("decl_t_" + decl.key, e.call(e.fld(e.v("js"), "object"), e.rec(e.p("name", e.s(decl.key)))))
+                e.let(
+                    "decl_t_" + decl.key,
+                    e.call(e.fld(e.v("js"), "record_declare"), e.rec(e.p("name", e.s(decl.key)))),
+                )
             )
     for decl in decls:
         _decl(e, top, decl, tb)

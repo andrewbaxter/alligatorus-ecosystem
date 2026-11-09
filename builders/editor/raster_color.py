@@ -88,12 +88,8 @@ def module(e):
         x.append(e.let("rgb_t", e.fld(e.v("types"), "rgb_t")))
         x.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
         component.vec(e, x, "rgbs", "rgb_t")
-        x.append(
-            e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_i32", "ink_t", "t_f64"]))
-        )
-        x.append(
-            e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"]))
-        )
+        x.append(e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_i32", "ink_t", "t_f64"])))
+        x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"])))
         x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_i32"])))
         return [
             "f64s_raw",
@@ -137,9 +133,7 @@ def module(e):
             )
         )
         for f in ["t", "own", "raw", "ref", "mut"]:
-            x.append(
-                e.let("color_" + f, e.fld(e.v("color_r"), "type" if f == "t" else f))
-            )
+            x.append(e.let("color_" + f, e.fld(e.v("color_r"), "type" if f == "t" else f)))
         return ["color_t", "color_own", "color_raw", "color_ref"]
 
     def _methods(x):
@@ -168,9 +162,7 @@ def module(e):
 
         def px(i):
             """The paper value `i` from the pixel's index (f32), as f64."""
-            return k.m(
-                k.m(v("data"), "at", k.add(v("i"), e.n(i))), "to_float", k.lo("t_f64")
-            )
+            return k.m(k.m(v("data"), "at", k.add(v("i"), e.n(i))), "to_float", k.lo("t_f64"))
 
         def set_px(i, val):
             return k.set(
@@ -187,9 +179,7 @@ def module(e):
             "t_f64",
             e.seq(
                 k.if_(k.le(v("c"), e.n(0.04045)), k.ret(k.div(v("c"), e.n(12.92)))),
-                e.ret(
-                    M("m_pow", k.div(k.add(v("c"), e.n(0.055)), e.n(1.055)), k.f64(2.4))
-                ),
+                e.ret(M("m_pow", k.div(k.add(v("c"), e.n(0.055)), e.n(1.055)), k.f64(2.4))),
             ),
         )
         k.dep(
@@ -226,9 +216,7 @@ def module(e):
         # the first use makes it.
         x.append(e.let("record", e.import_local("record", component.RECORD_FILE)))
         x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
-        x.append(
-            e.let("lut_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("bytes_t")))
-        )
+        x.append(e.let("lut_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("bytes_t"))))
         for fname, g in [("t", "type"), ("some", "some")]:
             x.append(e.let("lut_opt_" + fname, e.fld(e.v("lut_opt_r"), g)))
         x.append(
@@ -257,9 +245,7 @@ def module(e):
             return e.fld(k.ptr_of(k.block_addr("rc_lut"), "lut_raw"), "lut")
 
         def lut_f64(table, i):
-            return k.m(
-                e.mb.as_(k.m(table, "at", i), k.lo("t_u8")), "to_float", k.lo("t_f64")
-            )
+            return k.m(e.mb.as_(k.m(table, "at", i), k.lo("t_u8")), "to_float", k.lo("t_f64"))
 
         k.dep(
             x,
@@ -284,9 +270,7 @@ def module(e):
                             k.m(
                                 v("b"),
                                 "push",
-                                k.dcall(
-                                    "rc_srgb_exact", k.div(k.to_f64(v("i")), e.n(LUT_N))
-                                ),
+                                k.dcall("rc_srgb_exact", k.div(k.to_f64(v("i")), e.n(LUT_N))),
                             ),
                         ),
                         k.set(
@@ -365,10 +349,7 @@ def module(e):
                 ["t_pv", args_t],
                 ret,
                 e.seq(
-                    *[
-                        e.let(n, e.mb.field(v("args"), e.n(i)))
-                        for i, n in enumerate(names)
-                    ],
+                    *[e.let(n, e.mb.field(v("args"), e.n(i))) for i, n in enumerate(names)],
                     *body_,
                 ),
             )
@@ -419,9 +400,7 @@ def module(e):
             *[
                 set_px(
                     c,
-                    k.add(
-                        px(c), k.mul(k.div(inkf(v("ink"), c), v("have")), v("amount"))
-                    ),
+                    k.add(px(c), k.mul(k.div(inkf(v("ink"), c), v("have")), v("amount"))),
                 )
                 for c in range(3)
             ],
@@ -475,14 +454,7 @@ def module(e):
             ["dst", "src", "frac"],
             ["ink_t", "ink_t", "t_f64"],
             "ink_t",
-            e.ret(
-                ink(
-                    *[
-                        M("m_lerp", inkf(v("dst"), c), inkf(v("src"), c), v("frac"))
-                        for c in range(4)
-                    ]
-                )
-            ),
+            e.ret(ink(*[M("m_lerp", inkf(v("dst"), c), inkf(v("src"), c), v("frac")) for c in range(4)])),
         )
         k.dep(
             x,
@@ -496,11 +468,7 @@ def module(e):
                 k.if_(
                     k.eq(v("n"), e.n(1)),
                     e.let("only", k.m(v("stops"), "at", e.n(0))),
-                    k.ret(
-                        rgb(
-                            *[k.dcall("rc_linear", fld(v("only"), c)) for c in range(3)]
-                        )
-                    ),
+                    k.ret(rgb(*[k.dcall("rc_linear", fld(v("only"), c)) for c in range(3)])),
                 ),
                 e.let(
                     "pos",

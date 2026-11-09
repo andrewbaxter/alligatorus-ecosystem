@@ -32,9 +32,7 @@ def module(e, mode):
     top = []
     llvm_setup(e, top)
     puts = e.lower(e.fld(e.v("c"), "puts"))
-    top.append(
-        e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8")))
-    )
+    top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
     top.append(
         e.let(
             "main_fn_t",
@@ -239,9 +237,7 @@ def module(e, mode):
             e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))),
             e.let(
                 "r1",
-                e.mb.as_(
-                    e.v("a"), _lo(e, "str_mut" if mode == ERR_BORROW else "str_ref")
-                ),
+                e.mb.as_(e.v("a"), _lo(e, "str_mut" if mode == ERR_BORROW else "str_ref")),
             ),
             second,
             e.call(puts, e.v("r1")),
@@ -265,9 +261,7 @@ def module(e, mode):
     elif mode == ERR_LOAN:
         # A function returning a borrow of its own owned binding (dangling once the binding drops) must not compile:
         # a dependency (its result type, a borrow type, is made here without a lowering boundary) called from `bad`.
-        body = e.seq(
-            e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))), e.ret(e.v("a"))
-        )
+        body = e.seq(e.let("a", e.mb.as_(_str(e, "s_a"), _lo(e, "own_str"))), e.ret(e.v("a")))
         top.append(
             e.let(
                 "leak",
@@ -280,9 +274,7 @@ def module(e, mode):
                             "ty",
                             e.call(
                                 e.fld(e.v("llvm"), "fn"),
-                                e.rec(
-                                    e.p("params", e.tup()), e.p("ret", e.v("str_ref"))
-                                ),
+                                e.rec(e.p("params", e.tup()), e.p("ret", e.v("str_ref"))),
                             ),
                         ),
                         e.p("body", e.stage(body)),

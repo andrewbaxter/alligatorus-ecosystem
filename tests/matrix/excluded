@@ -8,6 +8,7 @@ glsl-d8  GLSL has no recursive data types: no heap, no recursion
 glsl-d9  GLSL has no recursive data types: no heap, no recursion
 glsl-f3  GLSL ES forbids recursion
 glsl-f4  GLSL ES forbids recursion
+glsl-k6  GLSL has no tagged unions
 glsl-o1  GLSL has no interfaces or function values
 glsl-x10  GLSL has no tagged unions
 glsl-x11  GLSL has no tagged unions

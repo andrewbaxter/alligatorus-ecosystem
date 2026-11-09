@@ -29,63 +29,21 @@ ownership back (`v as own`); `owned_m` is the owned types' interface (`under`, `
 of one.
 """
 
-from ..core import values
-from . import lifetimes
-from .borrows import (
-    no_origin,
-    origin_of,
-    bind_wrapping,
-    slot_retagged,
-    bk,
-    delegate_field,
-    is_lb,
-    is_lb_over,
-    raw_method,
-    binding_t,
-    setter_t,
-    must,
-    rec_xl,
-    retag,
-    retag_m,
-    retag_v,
-    cat_m,
-    setter_set,
-    binding_use,
-    consumed,
-    drop_value,
-    const_str,
-    dispatch,
-    tr,
-    lb,
-    lb_acc,
-    key_text,
-    use_m,
-    wrap_m,
-    root_drop_m,
-    empty_path,
-    lunion_dispatch,
-    merge_gen,
-    same_set,
-    bind_exports,
-)
-from ..eco_mb import p
 from .. import target_mb as tm
+from ..core import values
+from ..eco_mb import p
 from ..target_mb import (
-    lower_wrap,
-    staged_in,
     a,
     acc,
     and_b,
     asp_id,
-    bind_empty,
-    def_empty_binding,
     asp_iface,
     bim,
     bim0,
+    bind_empty,
     body,
     bool_t,
     can_cast_from_self,
-    no_cast_from,
     cast_from_panic,
     cast_from_self,
     cast_to_panic,
@@ -103,6 +61,7 @@ from ..target_mb import (
     cve_t,
     cve_type,
     cve_value,
+    def_empty_binding,
     def_iface,
     def_obj,
     err_cve,
@@ -120,8 +79,10 @@ from ..target_mb import (
     is_equal,
     loc,
     lookup,
+    lower_wrap,
     lv,
     mk,
+    no_cast_from,
     no_cast_to,
     ok_cve,
     or_b,
@@ -129,6 +90,7 @@ from ..target_mb import (
     reinterpret,
     ret_m,
     self_type,
+    staged_in,
     t,
     throw_err,
     to_str,
@@ -142,6 +104,41 @@ from ..target_mb import (
     unwrap_m,
     voc_t,
     xx,
+)
+from . import lifetimes
+from .borrows import (
+    bind_exports,
+    bind_wrapping,
+    binding_t,
+    binding_use,
+    bk,
+    cat_m,
+    consumed,
+    delegate_field,
+    dispatch,
+    drop_value,
+    empty_path,
+    is_lb_over,
+    lb,
+    lb_acc,
+    lunion_dispatch,
+    merge_gen,
+    must,
+    no_origin,
+    origin_of,
+    raw_method,
+    rec_xl,
+    retag,
+    retag_m,
+    retag_v,
+    root_drop_m,
+    same_set,
+    setter_set,
+    setter_t,
+    slot_retagged,
+    tr,
+    use_m,
+    wrap_m,
 )
 
 FILE = "destructor.atz"
@@ -491,9 +488,7 @@ def _assign_checks(e, owned, under):
         ),
         e.let(
             "tmp",
-            binding_use(
-                e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e))
-            ),
+            binding_use(e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e))),
         ),
     ]
 
@@ -524,10 +519,6 @@ def _under_of(e, owned):
     return acc(e, xx(e), owned, "owned_m", "under")
 
 
-def _under_x(e, xx_, owned):
-    return acc(e, xx_, owned, "owned_m", "under")
-
-
 def _ref_under(e):
     return _under_of(e, in_(e, "owned"))
 
@@ -540,9 +531,7 @@ def _lat_dest(e, dest):
         or_b(
             e,
             is_equal(e, xx(e), _ref_under(e), acc(e, xx(e), dest, "lat_m", "under")),
-            type_can_convert(
-                e, xx(e), loc(e), _ref_under(e), acc(e, xx(e), dest, "lat_m", "under")
-            ),
+            type_can_convert(e, xx(e), loc(e), _ref_under(e), acc(e, xx(e), dest, "lat_m", "under")),
         ),
     )
 
@@ -580,9 +569,7 @@ def _obinding_new(e, inner, owned, ret_inner):
 
 
 def _lvl_some(e, set_, level, gen):
-    return e.opt_some(
-        lv(e, "lvl_rec_t"), e.rec(p("set", set_), p("level", level), p("gen", gen))
-    )
+    return e.opt_some(lv(e, "lvl_rec_t"), e.rec(p("set", set_), p("level", level), p("gen", gen)))
 
 
 def _lvl_none(e):
@@ -629,12 +616,8 @@ def _level_new(e, owned, ret_inner):
                                     e.s("destructor: "),
                                     ty_desc(e, owned),
                                     e.s(" holds a level "),
-                                    to_str(
-                                        e, e.fld(e.fld(e.v("__fl"), "value"), "level")
-                                    ),
-                                    e.s(
-                                        " reference: bind it as a leveled type above that level (destructor.leveled)"
-                                    ),
+                                    to_str(e, e.fld(e.fld(e.v("__fl"), "value"), "level")),
+                                    e.s(" reference: bind it as a leveled type above that level (destructor.leveled)"),
                                 ),
                             ),
                         ),
@@ -662,11 +645,7 @@ def _lvl_event(e, lvl):
     """Statement: the binding's level set, when it has one, sees an event in the binding's generation."""
     return e.if_only(
         e.fld(lvl, "is_some"),
-        e.seq(
-            e.let(
-                "__lev", e.call_m(_lvl_v(e, lvl, "set"), "event", _lvl_v(e, lvl, "gen"))
-            )
-        ),
+        e.seq(e.let("__lev", e.call_m(_lvl_v(e, lvl, "set"), "event", _lvl_v(e, lvl, "gen")))),
     )
 
 
@@ -736,9 +715,7 @@ def _lvl_merge(e, lvl, others, id_, bind_as):
                         e.eresult_err(
                             bind_as,
                             loc(e),
-                            e.s(
-                                "lifetime level assigned in some branches but not others"
-                            ),
+                            e.s("lifetime level assigned in some branches but not others"),
                         ),
                     ),
                 ),
@@ -757,9 +734,7 @@ def _lvl_merge(e, lvl, others, id_, bind_as):
                                 e.eresult_err(
                                     bind_as,
                                     loc(e),
-                                    e.s(
-                                        "lifetime level assigned differently across branches"
-                                    ),
+                                    e.s("lifetime level assigned differently across branches"),
                                 ),
                             ),
                         ),
@@ -852,9 +827,7 @@ def _obinding_impl(e, x):
                     _lvl_release(e, in_(e, "lvl"), in_(e, "id"), code_t(e)),
                     e.let(
                         "cv",
-                        binding_use(
-                            e, in_(e, "inner"), consumed(e), code_none(e, loc(e))
-                        ),
+                        binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))),
                     ),
                     e.let("c1", _destroy_m(e, in_(e, "owned"), e.v("cv"), code_t(e))),
                     e.let(
@@ -865,11 +838,7 @@ def _obinding_impl(e, x):
                             code_t(e),
                         ),
                     ),
-                    e.ret(
-                        e.eresult_ok(
-                            code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e))
-                        )
-                    ),
+                    e.ret(e.eresult_ok(code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e)))),
                 ),
             ),
             p(
@@ -879,9 +848,7 @@ def _obinding_impl(e, x):
                     bim0(e, binding_t(e), "fork", in_(e, "inner")),
                     in_(e, "owned"),
                     in_(e, "moved"),
-                    e.call_m(
-                        tr(e), "fork_gen", e.rec(p("src", gen()), p("id", in_(e, "id")))
-                    ),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", gen()), p("id", in_(e, "id")))),
                     in_(e, "id"),
                     _lvl_fork(e, in_(e, "lvl"), in_(e, "id")),
                 ),
@@ -908,23 +875,15 @@ def _obinding_impl(e, x):
                                     e.eresult_err(
                                         binding_t(e),
                                         loc(e),
-                                        e.s(
-                                            "owned value moved in some branches but not others"
-                                        ),
+                                        e.s("owned value moved in some branches but not others"),
                                     ),
                                 ),
                             ),
-                            e.push(
-                                e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())
-                            ),
+                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
                         ),
                     ),
-                    *merge_gen(
-                        e, tr(e), gen(), in_(e, "id"), a(e, "others"), "obinding"
-                    ),
-                    *_lvl_merge(
-                        e, in_(e, "lvl"), a(e, "others"), in_(e, "id"), binding_t(e)
-                    ),
+                    *merge_gen(e, tr(e), gen(), in_(e, "id"), a(e, "others"), "obinding"),
+                    *_lvl_merge(e, in_(e, "lvl"), a(e, "others"), in_(e, "id"), binding_t(e)),
                     e.let(
                         "m",
                         unwrap_m(
@@ -991,9 +950,7 @@ def _owned(e, x):
             p("destroy", in_(e, "destroy")),
         )
     )
-    x.append(
-        e.impl_interface(e.v("owned"), t(e, "owner_m"), p("under", in_(e, "under")))
-    )
+    x.append(e.impl_interface(e.v("owned"), t(e, "owner_m"), p("under", in_(e, "under"))))
     self_type(
         e,
         x,
@@ -1037,9 +994,7 @@ def _owned(e, x):
                     e.cat(
                         e.s("owned value used as "),
                         ty_desc(e, a(e, "dest_type")),
-                        e.s(
-                            ": borrow it through a binding or move() it into an owned parameter"
-                        ),
+                        e.s(": borrow it through a binding or move() it into an owned parameter"),
                     ),
                 )
             ),
@@ -1082,60 +1037,8 @@ def _owned(e, x):
                             e.cat(
                                 e.s("owned temporary ("),
                                 ty_desc(e, in_(e, "under")),
-                                e.s(
-                                    ") used directly: bind it or pass it where an owned value is taken"
-                                ),
+                                e.s(") used directly: bind it or pass it where an owned value is taken"),
                             ),
-                        )
-                    ),
-                ),
-            ),
-            p(
-                "type_opt",
-                body(
-                    e,
-                    e.let(
-                        "uf", lookup(e, xx(e), in_(e, "under"), asp_iface(e, "field"))
-                    ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("uf"), "is_some")),
-                        ret_m(e, e.option_type_lowered_none()),
-                    ),
-                    e.ret(
-                        bim(
-                            e,
-                            asp_iface(e, "field"),
-                            "type_opt",
-                            e.fld(e.v("uf"), "value"),
-                            e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
-                        )
-                    ),
-                ),
-            ),
-            p(
-                "keys",
-                body(
-                    e,
-                    e.let(
-                        "uf",
-                        lookup(
-                            e,
-                            e.v("arg"),
-                            _under_x(e, e.v("arg"), outer(e)),
-                            asp_iface(e, "field"),
-                        ),
-                    ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("uf"), "is_some")),
-                        ret_m(e, e.list_new(e.mb.types_constkey())),
-                    ),
-                    e.ret(
-                        bim(
-                            e,
-                            asp_iface(e, "field"),
-                            "keys",
-                            e.fld(e.v("uf"), "value"),
-                            e.v("arg"),
                         )
                     ),
                 ),
@@ -1196,11 +1099,7 @@ def _owned(e, x):
                     e.let("c1", _destroy_m(e, outer(e), a(e, "cv"), code_t(e))),
                     e.let("v", retag_m(e, a(e, "cv"), in_(e, "under"), code_t(e))),
                     e.let("c2", unwrap_m(e, drop_value(e, e.v("v")), code_t(e))),
-                    e.ret(
-                        e.eresult_ok(
-                            code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e))
-                        )
-                    ),
+                    e.ret(e.eresult_ok(code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e)))),
                 ),
             ),
         )
@@ -1226,9 +1125,7 @@ def _olev(e, x):
         e,
         x,
         "olev",
-        e.cat(
-            e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "inner"))
-        ),
+        e.cat(e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "inner"))),
         dispatch(
             e,
             [asp_id(e, "bind"), asp_id(e, "initial_bind"), lv(e, "leveled_m_id")],
@@ -1259,9 +1156,7 @@ def _olev(e, x):
                     e.cat(
                         e.s("leveled owned value used as "),
                         ty_desc(e, a(e, "dest_type")),
-                        e.s(
-                            ": borrow it through a binding or move() it into an owned parameter"
-                        ),
+                        e.s(": borrow it through a binding or move() it into an owned parameter"),
                     ),
                 )
             ),
@@ -1325,9 +1220,7 @@ def _oref(e, x):
                         ty_desc(e, outer(e)),
                         e.s(") of its own "),
                         ty_desc(e, in_(e, "owned")),
-                        e.s(
-                            ": return an owned value (move() it out) or a borrow of a parameter"
-                        ),
+                        e.s(": return an owned value (move() it out) or a borrow of a parameter"),
                     ),
                 ),
             ),
@@ -1432,9 +1325,7 @@ def _oref(e, x):
         e.if_else(
             in_(e, "moved"),
             e.mb.as_(e.b(False), bool_t(e)),
-            or_b(
-                e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))
-            ),
+            or_b(e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))),
         ),
         body(
             e,
@@ -1497,14 +1388,8 @@ def _oref(e, x):
                         e.if_only(
                             or_b(
                                 e,
-                                e.not_(
-                                    e.eq(_lvl_v(e, in_(e, "lvl"), "level"), e.v("ll"))
-                                ),
-                                e.not_(
-                                    same_set(
-                                        e, _lvl_v(e, in_(e, "lvl"), "set"), e.v("ls")
-                                    )
-                                ),
+                                e.not_(e.eq(_lvl_v(e, in_(e, "lvl"), "level"), e.v("ll"))),
+                                e.not_(same_set(e, _lvl_v(e, in_(e, "lvl"), "set"), e.v("ls"))),
                             ),
                             ret_m(
                                 e,
@@ -1555,14 +1440,10 @@ def _oref(e, x):
                         e.if_else(
                             is_equal(e, xx(e), _ref_under(e), e.v("lu")),
                             e.v("rv"),
-                            unwrap_cve_m(
-                                e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv"))
-                            ),
+                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv"))),
                         ),
                     ),
-                    ret_m(
-                        e, ok_cve(e, retag_m(e, e.v("uc"), a(e, "dest_type"), cve_t(e)))
-                    ),
+                    ret_m(e, ok_cve(e, retag_m(e, e.v("uc"), a(e, "dest_type"), cve_t(e)))),
                 ),
             ),
             e.ret(cast_to_panic(e)),
@@ -1590,7 +1471,6 @@ def _oref(e, x):
         x,
         "oref",
         lambda: _ref_under(e),
-        lambda xx_: _under_x(e, xx_, in_(e, "owned")),
         "owned value has no fields",
         wrap=lambda r: wrap_m(
             e,
@@ -1598,7 +1478,7 @@ def _oref(e, x):
             bk(e, True),
             origin_of(e, in_(e, "id"), in_(e, "gen")),
             empty_path(e),
-            key_text(e, a(e, "key")),
+            a(e, "key"),
             e.opt_none(int_t(e)),
             cve_t(e),
         ),
@@ -1608,16 +1488,7 @@ def _oref(e, x):
                 ret_m(e, err_cve(e, loc(e), "use of a moved owned value")),
             ),
             e.if_only(
-                and_b(
-                    e,
-                    has_b(
-                        e,
-                        xx(e),
-                        cve_type(e, a(e, "key")),
-                        e.mb.eval_aspect_string_const(),
-                    ),
-                    e.eq(const_str(e, a(e, "key")), e.s("raw")),
-                ),
+                tm.key_eq(e, a(e, "key"), "raw"),
                 ret_m(
                     e,
                     ok_cve(
@@ -1635,16 +1506,7 @@ def _oref(e, x):
             ),
             *[
                 e.if_only(
-                    and_b(
-                        e,
-                        has_b(
-                            e,
-                            xx(e),
-                            cve_type(e, a(e, "key")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                        e.eq(const_str(e, a(e, "key")), e.s(key)),
-                    ),
+                    tm.key_eq(e, a(e, "key"), key),
                     ret_m(
                         e,
                         ok_cve(
@@ -1686,9 +1548,7 @@ def _oref(e, x):
                     *_assign_checks(e, in_(e, "owned"), _ref_under(e)),
                     e.let(
                         "__rd",
-                        root_drop_m(
-                            e, in_(e, "gen"), in_(e, "id"), "reassigned", cve_t(e)
-                        ),
+                        root_drop_m(e, in_(e, "gen"), in_(e, "id"), "reassigned", cve_t(e)),
                     ),
                     e.let(
                         "c2",
@@ -1721,15 +1581,11 @@ def _oref(e, x):
                             )
                         ),
                     ),
-                    e.let(
-                        "c12", cat_m(e, e.fld(e.v("br"), "code"), e.v("c2"), cve_t(e))
-                    ),
+                    e.let("c12", cat_m(e, e.fld(e.v("br"), "code"), e.v("c2"), cve_t(e))),
                     e.ret(
                         ok_cve(
                             e,
-                            cv_no(
-                                e, cat_m(e, e.v("c12"), cve_code(e, e.v("r")), cve_t(e))
-                            ),
+                            cv_no(e, cat_m(e, e.v("c12"), cve_code(e, e.v("r")), cve_t(e))),
                         )
                     ),
                 ),
@@ -1745,9 +1601,7 @@ def _oref(e, x):
                 e.eresult_err(
                     br_t,
                     loc(e),
-                    e.s(
-                        "a reference to an owned value cannot be bound; borrow it (as ref/mut) or move() it"
-                    ),
+                    e.s("a reference to an owned value cannot be bound; borrow it (as ref/mut) or move() it"),
                 ),
             ),
         )
@@ -1799,9 +1653,7 @@ def _move_like(e, x, obj, desc, result, no, drop):
                     e.let("owned", acc(e, xx(e), e.v("r"), "oref_m", "owned")),
                     e.let("gen", acc(e, xx(e), e.v("r"), "oref_m", "gen")),
                     e.let("id", acc(e, xx(e), e.v("r"), "oref_m", "id")),
-                    e.let(
-                        "__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", cve_t(e))
-                    ),
+                    e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", cve_t(e))),
                     e.let("lvl", acc(e, xx(e), e.v("r"), "oref_m", "lvl")),
                     _lvl_release(e, e.v("lvl"), e.v("id"), cve_t(e)),
                     e.let(
@@ -1849,9 +1701,7 @@ def _oadopt(e, x):
     to this one's transfers the ownership (a handle downcast): no raw value appears. A binding's reference or a
     container's borrow is not adopted: the value already has an owner (`move()` it, or `forget()` it where
     ownership really leaves the tracked bindings)."""
-    x.append(
-        e.impl_interface(e.v("oadopt"), t(e, "oadopt_m"), p("owned", in_(e, "owned")))
-    )
+    x.append(e.impl_interface(e.v("oadopt"), t(e, "oadopt_m"), p("owned", in_(e, "owned"))))
     self_type(
         e,
         x,
@@ -1873,11 +1723,7 @@ def _oadopt(e, x):
                     ),
                 ),
             ),
-            e.ret(
-                type_can_cast_from(
-                    e, xx(e), loc(e), _under_of(e, in_(e, "owned")), a(e, "source_type")
-                )
-            ),
+            e.ret(type_can_cast_from(e, xx(e), loc(e), _under_of(e, in_(e, "owned")), a(e, "source_type"))),
         ),
         body(
             e,
@@ -1898,9 +1744,7 @@ def _oadopt(e, x):
                 "v",
                 unwrap_cve_m(
                     e,
-                    cast_value(
-                        e, xx(e), loc(e), _under_of(e, in_(e, "owned")), e.v("src")
-                    ),
+                    cast_value(e, xx(e), loc(e), _under_of(e, in_(e, "owned")), e.v("src")),
                 ),
             ),
             e.ret(ok_cve(e, retag_m(e, e.v("v"), in_(e, "owned"), cve_t(e)))),
@@ -1940,9 +1784,7 @@ def refuse_borrow_part(e, label, what, typ, fail):
                 what,
                 e.s(" is "),
                 ty_desc(e, typ),
-                e.s(
-                    ", a borrow type; a stored reference carries a lifetime level (lifetimes.set's at)"
-                ),
+                e.s(", a borrow type; a stored reference carries a lifetime level (lifetimes.set's at)"),
             )
         ),
     )
@@ -1962,9 +1804,7 @@ def floor_join(e, acc, typ, ret_inner):
         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("acc", acc), p("type", typ)),
     )
     if ret_inner is None:
-        return e.match_of(
-            res, "__fj", None, p("ok", e.v("__fj")), p("errs", e.mb.throw_(e.v("__fj")))
-        )
+        return e.match_of(res, "__fj", None, p("ok", e.v("__fj")), p("errs", e.mb.throw_(e.v("__fj"))))
     return unwrap_m(e, res, ret_inner)
 
 
@@ -1975,11 +1815,7 @@ def levels_dispatch(e):
 
 def levels_impl(e, x, obj):
     """Statement: the aggregate type `obj` implements destructor's `levels_m` with its `floor` field."""
-    x.append(
-        e.impl_interface(
-            e.v(obj), e.fld(e.v("destructor"), "levels_m"), p("floor", in_(e, "floor"))
-        )
-    )
+    x.append(e.impl_interface(e.v(obj), e.fld(e.v("destructor"), "levels_m"), p("floor", in_(e, "floor"))))
 
 
 def _owning(e, x):
@@ -2026,9 +1862,7 @@ def _owning(e, x):
                             e,
                             xx(e),
                             tm.wrap_type(e, in_(e, "inner")),
-                            tm.wrap_type(
-                                e, acc(e, xx(e), a(e, "other"), "oc_m", "inner")
-                            ),
+                            tm.wrap_type(e, acc(e, xx(e), a(e, "other"), "oc_m", "inner")),
                         ),
                         is_equal(
                             e,
@@ -2041,11 +1875,7 @@ def _owning(e, x):
             ),
         ),
     )
-    x.append(
-        e.impl_interface(
-            e.v("oc"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "debinding"))
-        )
-    )
+    x.append(e.impl_interface(e.v("oc"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "debinding"))))
     x.append(
         e.impl_interface(
             e.v("oc"),
@@ -2073,9 +1903,7 @@ def _owning(e, x):
                     ),
                     e.let(
                         "o",
-                        unwrap_cve_m(
-                            e, cast_value(e, xx(e), loc(e), in_(e, "own"), e.v("r"))
-                        ),
+                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "own"), e.v("r"))),
                     ),
                     e.ret(
                         ok_cve(
@@ -2118,9 +1946,7 @@ def _leveled_fn(e, x):
             e.not_(e.fld(e.v("rk"), "is_some")),
             ret_m(
                 e,
-                err_cve(
-                    e, loc(e), "destructor.leveled: argument must be {type, set, level}"
-                ),
+                err_cve(e, loc(e), "destructor.leveled: argument must be {type, set, level}"),
             ),
         ),
         e.let(
@@ -2139,11 +1965,7 @@ def _leveled_fn(e, x):
         ),
     ]
     for name in ["type", "set", "level"]:
-        parts.append(
-            e.let(
-                name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))
-            )
-        )
+        parts.append(e.let(name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))))
         parts.append(
             e.if_only(
                 e.not_(cve_has(e, e.v(name + "cv"))),
@@ -2202,9 +2024,7 @@ def _leveled_fn(e, x):
             e.not_(is_const(e, xx(e), cve_type(e, e.v("levelcv")))),
             ret_m(
                 e,
-                err_cve(
-                    e, loc(e), "destructor.leveled: level must be a constant integer"
-                ),
+                err_cve(e, loc(e), "destructor.leveled: level must be a constant integer"),
             ),
         )
     )
@@ -2242,14 +2062,8 @@ def _leveled_fn(e, x):
                 e.fld(e.v("fl"), "is_some"),
                 or_b(
                     e,
-                    e.not_(
-                        same_set(e, e.fld(e.fld(e.v("fl"), "value"), "set"), e.v("ls"))
-                    ),
-                    e.not_(
-                        e.mb.operator_gt(
-                            e.v("ll"), e.fld(e.fld(e.v("fl"), "value"), "level")
-                        )
-                    ),
+                    e.not_(same_set(e, e.fld(e.fld(e.v("fl"), "value"), "set"), e.v("ls"))),
+                    e.not_(e.mb.operator_gt(e.v("ll"), e.fld(e.fld(e.v("fl"), "value"), "level"))),
                 ),
             ),
             ret_m(
@@ -2265,9 +2079,7 @@ def _leveled_fn(e, x):
                         e.s(" is not above the level "),
                         to_str(e, e.fld(e.fld(e.v("fl"), "value"), "level")),
                         e.s(" of set "),
-                        e.call_m(
-                            e.fld(e.fld(e.v("fl"), "value"), "set"), "name", e.tup()
-                        ),
+                        e.call_m(e.fld(e.fld(e.v("fl"), "value"), "set"), "name", e.tup()),
                         e.s(" of a reference the values hold"),
                     ),
                 ),
@@ -2315,9 +2127,7 @@ def _derive_fns(e, x):
         x,
         TARGET,
         "c_under_of",
-        e.rec(
-            p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("type", ty(e))
-        ),
+        e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("type", ty(e))),
         ty(e),
     )
     fn_impl(
@@ -2415,9 +2225,7 @@ def _derive_fns(e, x):
                     p("type", e.v("__ot")),
                     p(
                         "own",
-                        e.mb.as_(
-                            mk(e, "oadopt", p("owned", e.v("__ot"))), e.mb.eval_type()
-                        ),
+                        e.mb.as_(mk(e, "oadopt", p("owned", e.v("__ot"))), e.mb.eval_type()),
                     ),
                     p(
                         "ref",
@@ -2452,12 +2260,8 @@ def _ctor_fns(e, x):
     `under` value), adopting what it yields, so a collection's `new` yields an owned value.
     """
     for name, with_new in [("c_type", False), ("c_owning", True)]:
-        arg = [p("under", ty(e)), p("destroy", e.mb.types_expr())] + (
-            [p("new", e.mb.eval_value())] if with_new else []
-        )
-        ret = [p(f, ty(e)) for f in ["type", "own", "ref", "mut"]] + (
-            [p("new", e.mb.eval_value())] if with_new else []
-        )
+        arg = [p("under", ty(e)), p("destroy", e.mb.types_expr())] + ([p("new", e.mb.eval_value())] if with_new else [])
+        ret = [p(f, ty(e)) for f in ["type", "own", "ref", "mut"]] + ([p("new", e.mb.eval_value())] if with_new else [])
         fn_def(e, x, TARGET, name, e.rec(*arg), e.rec(*ret))
         fn_impl(
             e,
@@ -2479,9 +2283,7 @@ def _ctor_fns(e, x):
                 ),
                 e.let(
                     "__own",
-                    e.mb.as_(
-                        mk(e, "oadopt", p("owned", e.v("__ot"))), e.mb.eval_type()
-                    ),
+                    e.mb.as_(mk(e, "oadopt", p("owned", e.v("__ot"))), e.mb.eval_type()),
                 ),
                 e.ret(
                     e.rec(
@@ -2617,18 +2419,14 @@ def module(e):
         x,
         "obinding",
         "owned binding",
-        e.rec(
-            p("inner", binding_t(e)), p("owned", ty(e)), p("moved", bool_t(e)), *gen_id
-        ),
+        e.rec(p("inner", binding_t(e)), p("owned", ty(e)), p("moved", bool_t(e)), *gen_id),
     )
     def_obj(
         e,
         x,
         "osetter",
         "owned binding setter",
-        e.rec(
-            p("setter", setter_t(e)), p("owned", ty(e)), p("moved", bool_t(e)), *gen_id
-        ),
+        e.rec(p("setter", setter_t(e)), p("owned", ty(e)), p("moved", bool_t(e)), *gen_id),
     )
     def_obj(
         e,
@@ -2644,9 +2442,7 @@ def module(e):
         ),
     )
     def_obj(e, x, "omove", "owned move", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
-    def_obj(
-        e, x, "oforget", "owned forget", e.rec(p("ref", ty(e)), p("self", cve_t(e)))
-    )
+    def_obj(e, x, "oforget", "owned forget", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
     def_obj(e, x, "odrop", "owned drop", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
     for f, ft in [
         ("inner", binding_t(e)),
@@ -2654,11 +2450,7 @@ def module(e):
         ("gen", int_t(e)),
         ("lvl", e.v("lvl_t")),
     ]:
-        x.append(
-            e.method_impl(
-                e.v("obinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
-            )
-        )
+        x.append(e.method_impl(e.v("obinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     _host_fns(e, x)
     _floor_join_fn(e, x)
     def_iface(e, x, "oadopt_m", p("owned", ty(e)))

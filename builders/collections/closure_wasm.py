@@ -28,8 +28,9 @@ callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-was
 (`ptr(void)`). The hook checks the reference's function type against the callback's signature.
 """
 
-from ..eco_mb import p
 from .. import target_mb as tm
+
+from ..eco_mb import p
 from ..target_mb import (
     func_dep,
     argument_fields,
@@ -79,9 +80,7 @@ def _cctor(e, x):
             e.mb.as_(
                 e.tup(
                     e.mb.as_(e.v("__p"), e.lower(in_(e, "pv"))),
-                    e.mb.as_(
-                        e.call(e.lower(in_(e, "vt")), e.tup()), e.lower(in_(e, "pi32"))
-                    ),
+                    e.mb.as_(e.call(e.lower(in_(e, "vt")), e.tup()), e.lower(in_(e, "pi32"))),
                 ),
                 e.lower(in_(e, "pt")),
             ),
@@ -112,9 +111,7 @@ def _cctor(e, x):
             e,
             staged_in(
                 e,
-                e.mb.labeled(
-                    "m", e.seq(e.let("__p", e.n(0)), e.mb.return_to("m", pair()))
-                ),
+                e.mb.labeled("m", e.seq(e.let("__p", e.n(0)), e.mb.return_to("m", pair()))),
             ),
         )
     ]
@@ -178,9 +175,7 @@ def _callable_parts(e, label):
         ),
         e.let(
             "methods",
-            bim0(
-                e, e.v("it_m"), "methods", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))
-            ),
+            bim0(e, e.v("it_m"), "methods", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
         ),
         e.let("n", e.rec(p("v", e.int_of(0)))),
         e.foreach(e.v("methods"), "_", e.incr(e.fld(e.v("n"), "v"))),
@@ -188,14 +183,12 @@ def _callable_parts(e, label):
             e.not_(e.eq(e.fld(e.v("n"), "v"), e.int_of(1))),
             ret_m(
                 e,
-                err_cve(
-                    e, loc(e), label + ": callable must have exactly one method, call"
-                ),
+                err_cve(e, loc(e), label + ": callable must have exactly one method, call"),
             ),
         ),
         e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))),
         e.if_only(
-            e.not_(e.eq(e.call_m(e.v("m"), "name", e.tup()), e.s("call"))),
+            e.not_(tm.key_eq(e, e.call_m(e.v("m"), "key", e.tup()), "call")),
             ret_m(e, err_cve(e, loc(e), label + ": callable's method must be call")),
         ),
         e.let("margt", e.call_m(e.v("m"), "arg", e.tup())),
@@ -212,10 +205,7 @@ def _ctor_out(e, kind, call_dep, destroy_dep):
     """Host expression: the owning constructor type (destructor.owning_of over the callable's adopting type) of the
     constructor of `kind` over the vtable of the two dependency types (the call first, the destroy last) and the
     host's record and callable types."""
-    keys = [
-        e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", d)))
-        for d in [call_dep, destroy_dep]
-    ]
+    keys = [e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", d))) for d in [call_dep, destroy_dep]]
     vt = e.call(
         e.lower(e.fld(e.v("lib"), "fnref_dep_keys")),
         e.rec(
@@ -285,12 +275,8 @@ def _callable(e, x):
     """`closure.callable`: `iface.declare` of the one method `call`."""
     parts = []
     parts += argument_fields(e, "closure.callable", "fields")
-    parts += const_type_arg(
-        e, "closure.callable", field(e, e.v("fields"), "arg"), "argt"
-    )
-    parts += const_type_arg(
-        e, "closure.callable", field(e, e.v("fields"), "ret"), "rett"
-    )
+    parts += const_type_arg(e, "closure.callable", field(e, e.v("fields"), "arg"), "argt")
+    parts += const_type_arg(e, "closure.callable", field(e, e.v("fields"), "ret"), "rett")
     parts.append(
         e.ret(
             const_eval_in(
@@ -338,32 +324,22 @@ def _new(e, x):
     parts = []
     parts += argument_fields(e, "closure.new", "fields")
     parts += _callable_parts(e, "closure.new")
-    parts += _layout_parts(
-        e, "closure.new", graft(e, field(e, e.v("fields"), "capture"))
-    )
+    parts += _layout_parts(e, "closure.new", graft(e, field(e, e.v("fields"), "capture")))
     parts.append(
         e.let(
             "call_t",
             e.if_else(
                 e.v("noarg"),
                 fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt")], e.v("mret")),
-                fn_type_of(
-                    e, e.lower(e.v("lib")), [e.v("rtt"), e.v("margt")], e.v("mret")
-                ),
+                fn_type_of(e, e.lower(e.v("lib")), [e.v("rtt"), e.v("margt")], e.v("mret")),
             ),
         )
     )
-    parts.append(
-        e.let("destroy", _destroy_dep(e, "closure_destroy", e.v("destroy_body")))
-    )
+    parts.append(e.let("destroy", _destroy_dep(e, "closure_destroy", e.v("destroy_body"))))
     parts.append(e.let("bodycv", field(e, e.v("fields"), "body")))
     parts.append(
         e.if_only(
-            e.not_(
-                tm.type_can_cast_from(
-                    e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, e.v("bodycv"))
-                )
-            ),
+            e.not_(tm.type_can_cast_from(e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, e.v("bodycv")))),
             ret_m(e, err_cve(e, loc(e), "closure.new: body must be a staged body")),
         )
     )
@@ -385,17 +361,13 @@ def _new(e, x):
                     p("ty", e.v("call_t")),
                     p(
                         "body",
-                        e.call(
-                            e.eval_builtin("expr_cell"), cve_value(e, e.v("bodycv"))
-                        ),
+                        e.call(e.eval_builtin("expr_cell"), cve_value(e, e.v("bodycv"))),
                     ),
                 ),
             ),
         )
     )
-    parts.append(
-        tm.const_result(e, ("make", _ctor_out(e, "make", e.v("__cd"), e.v("destroy"))))
-    )
+    parts.append(tm.const_result(e, ("make", _ctor_out(e, "make", e.v("__cd"), e.v("destroy")))))
     const_fn(
         e,
         x,
@@ -405,7 +377,7 @@ def _new(e, x):
         result=("rec", [("make", "wrapper")]),
         arg=(
             "rec",
-            [("callable", "type"), ("capture", ("map", "type")), ("body", "expr")],
+            [("callable", "type"), ("capture", ("keyed", "type")), ("body", "expr")],
         ),
     )
 
@@ -416,9 +388,7 @@ def _of(e, x):
     parts = []
     parts += argument_fields(e, "closure.of", "fields")
     parts += _callable_parts(e, "closure.of")
-    parts += tm.const_arg(
-        e, "closure.of", field(e, e.v("fields"), "fn"), "wrapper", "fnt"
-    )
+    parts += tm.const_arg(e, "closure.of", field(e, e.v("fields"), "fn"), "wrapper", "fnt")
     parts.append(
         e.let(
             "fkey",
@@ -440,9 +410,7 @@ def _of(e, x):
             e.if_else(
                 e.v("noarg"),
                 fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")),
-                fn_type_of(
-                    e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")
-                ),
+                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")),
             ),
         )
     )
@@ -486,9 +454,7 @@ def _of(e, x):
             ),
         )
     )
-    parts.append(
-        tm.const_result(e, ("make", _ctor_out(e, "of", e.v("fnt"), e.v("__dd"))))
-    )
+    parts.append(tm.const_result(e, ("make", _ctor_out(e, "of", e.v("fnt"), e.v("__dd")))))
     const_fn(
         e,
         x,
@@ -543,9 +509,7 @@ def _callback_of(e, x):
     parts.append(
         e.let(
             "rawcv",
-            e.if_else(
-                e.v("is_owned"), retag_values(e, e.v("argv"), e.v("raw")), e.v("argv")
-            ),
+            e.if_else(e.v("is_owned"), retag_values(e, e.v("argv"), e.v("raw")), e.v("argv")),
         )
     )
     parts.append(
@@ -583,15 +547,11 @@ def _callback_of(e, x):
             e.if_else(
                 is_equal(e, xx(e), e.v("margt"), e.lower(e.v("void"))),
                 fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")),
-                fn_type_of(
-                    e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")
-                ),
+                fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("margt")], e.v("mret")),
             ),
         )
     )
-    parts.append(
-        e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), "h_fnref")), e.v("call_t")))
-    )
+    parts.append(e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), "h_fnref")), e.v("call_t"))))
     parts.append(
         e.let(
             "pair_t",
@@ -621,8 +581,10 @@ def _callback_of(e, x):
                                         conv(
                                             e,
                                             up(e, e.v("int_to_fnref"), BODY_MOD),
-                                            e.mb.field(
-                                                e.mb.field(e.v("__s"), e.n(1)), e.n(0)
+                                            tm.ptr_at(
+                                                e,
+                                                e.mb.field(e.v("__s"), e.n(1)),
+                                                e.n(0),
                                             ),
                                             e.lower(e.v("fr_t")),
                                         ),
@@ -646,9 +608,7 @@ def module(e):
     x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
     x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
     x.append(e.let("handle_m", e.fld(e.v("record"), "handle_m")))
-    x.append(
-        e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pi32"))))
-    )
+    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pi32")))))
     x.append(e.let("int_to_fnref", e.fld(e.v("lib"), "int_to_fnref")))
     _cctor(e, x)
     _callable(e, x)

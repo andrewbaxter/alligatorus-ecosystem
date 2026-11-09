@@ -9,8 +9,8 @@ from ..target_mb import (
     asp_id,
     asp_iface,
     bim,
-    bool_t,
     body,
+    bool_t,
     can_cast_from_self,
     cast_from_self,
     cast_to_panic,
@@ -19,25 +19,21 @@ from ..target_mb import (
     count_let,
     count_loop,
     cv_no,
+    cv_of,
     cve_code,
     cve_has,
     cve_t,
-    cve_type,
-    cve_value,
     err_cve,
     errs_t,
     fn_impl,
     fn_throws,
     graft,
     has,
-    has_b,
     hf_rec,
     in_,
     int_t,
-    is_const,
     loc,
     loc_t,
-    lookup,
     lookup_v,
     lt,
     lv,
@@ -60,7 +56,6 @@ from ..target_mb import (
     unwrap_m,
     xx,
     xx_t,
-    cv_of,
 )
 
 TARGET = "uniforms"
@@ -74,16 +69,6 @@ def _staged(e, expr):
 
 def _fn_def(e, out, name, arg_type, ret):
     return tm.fn_def(e, out, TARGET, name, arg_type, ret)
-
-
-def _const_str(e, cv):
-    return bim(
-        e,
-        e.mb.eval_aspect_string_const(),
-        "get",
-        lookup_v(e, xx(e), cve_type(e, cv), e.mb.eval_aspect_string_const()),
-        cve_value(e, cv),
-    )
 
 
 def _int_cve(e, value):
@@ -139,23 +124,16 @@ def _place(e, self_cv, kind, byte_offset):
                 ),
             ),
         ),
+        # the field's cell: element `byte_offset / 4` after the block's pointer
+        e.let("__ix", _int_cve(e, e.mb.operator_div(byte_offset, e.int_of(4)))),
         e.ret(
             unwrap_cve_m(
                 e,
-                bim(
+                const_eval_in(
                     e,
-                    asp_iface(e, "field"),
-                    "field",
-                    lookup_v(e, xx(e), e.v("__pt"), asp_iface(e, "field")),
-                    e.rec(
-                        e.p("xx", xx(e)),
-                        e.p("loc", loc(e)),
-                        e.p("value", e.v("__pv")),
-                        e.p(
-                            "key",
-                            _int_cve(e, e.mb.operator_div(byte_offset, e.int_of(4))),
-                        ),
-                    ),
+                    xx(e),
+                    loc(e),
+                    e.stage(tm.ptr_at(e, graft(e, e.v("__pv")), graft(e, e.v("__ix")))),
                 ),
             )
         ),
@@ -190,7 +168,7 @@ def module(e):
         "ufield",
         "std140 field",
         e.rec(
-            e.p("name", str_(e)),
+            e.p("key", e.mb.types_constkey()),
             e.p("ty", ty(e)),
             e.p("offset", int_t(e)),
             e.p("kind", str_(e)),
@@ -198,15 +176,13 @@ def module(e):
             e.p("mat", bool_t(e)),
         ),
     )
-    for f in ["name", "kind"]:
-        tm.accessor(e, x, "ufield", f, str_(e))
+    tm.accessor(e, x, "ufield", "key", e.mb.types_constkey())
+    tm.accessor(e, x, "ufield", "kind", str_(e))
     for f in ["offset", "n"]:
         tm.accessor(e, x, "ufield", f, int_t(e))
     tm.accessor(e, x, "ufield", "ty", ty(e))
     tm.accessor(e, x, "ufield", "mat", bool_t(e))
-    tm.marker_type(
-        e, x, "ufield", "ufield", "ufield_m", e.aspect_dispatch(lv(e, "ufield_m_id"))
-    )
+    tm.marker_type(e, x, "ufield", "ufield", "ufield_m", e.aspect_dispatch(lv(e, "ufield_m_id")))
     x.append(e.impl_interface(e.v("ufield"), t(e, "ufield_m")))
     tm.def_obj(
         e,
@@ -234,7 +210,7 @@ def module(e):
         ),
     )
 
-    pair_t = e.mb.tuple_of(str_(e), ty(e))
+    pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
     _fn_def(
         e,
         x,
@@ -260,9 +236,7 @@ def module(e):
             e.ret(
                 e.mb.operator_mul(
                     e.mb.operator_div(
-                        e.mb.operator_add(
-                            a(e, "v"), e.mb.operator_sub(a(e, "a"), e.int_of(1))
-                        ),
+                        e.mb.operator_add(a(e, "v"), e.mb.operator_sub(a(e, "a"), e.int_of(1))),
                         a(e, "a"),
                     ),
                     a(e, "a"),
@@ -281,27 +255,13 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 throw_err(e, loc(e), "argument has no value"),
             ),
-            e.let(
-                "tk", lookup(e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "tuple"))
-            ),
+            e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_only(
                 e.not_(e.fld(e.v("tk"), "is_some")),
-                throw_err(
-                    e, loc(e), "uniforms: fields must be a tuple of (name, type) tuples"
-                ),
+                throw_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
             e.foreach(
-                bim(
-                    e,
-                    asp_iface(e, "tuple"),
-                    "take_elements",
-                    e.fld(e.v("tk"), "value"),
-                    e.rec(
-                        e.p("xx", xx(e)),
-                        e.p("loc", loc(e)),
-                        e.p("value", cve_value(e, a(e, "cv"))),
-                    ),
-                ),
+                e.fld(e.v("tk"), "value"),
                 "er",
                 push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
             ),
@@ -338,9 +298,7 @@ def module(e):
                                 e.mb.operator_ge(e.v("n"), num(e, 3)),
                             ),
                             e.int_of(16),
-                            e.if_else(
-                                e.eq(e.v("n"), num(e, 2)), e.int_of(8), e.int_of(4)
-                            ),
+                            e.if_else(e.eq(e.v("n"), num(e, 2)), e.int_of(8), e.int_of(4)),
                         ),
                     ),
                     e.let(
@@ -370,7 +328,7 @@ def module(e):
                         mk(
                             e,
                             "ufield",
-                            e.p("name", e.mb.field(e.v("pr"), e.n(0))),
+                            e.p("key", e.mb.field(e.v("pr"), e.n(0))),
                             e.p("ty", e.v("fty")),
                             e.p("offset", e.v("offset")),
                             e.p("kind", e.fld(e.v("d"), "kind")),
@@ -413,16 +371,12 @@ def module(e):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "ublock_m"),
-                    e.eq(
-                        in_(e, "name"), acc(e, xx(e), a(e, "other"), "ublock_m", "name")
-                    ),
+                    e.eq(in_(e, "name"), acc(e, xx(e), a(e, "other"), "ublock_m", "name")),
                 )
             ),
         ),
     )
-    x.append(
-        e.impl_interface(e.v("ut_block"), t(e, "ublock_m"), e.p("name", in_(e, "name")))
-    )
+    x.append(e.impl_interface(e.v("ut_block"), t(e, "ublock_m"), e.p("name", in_(e, "name"))))
     x.append(
         e.impl_interface(
             e.v("ut_block"),
@@ -432,24 +386,7 @@ def module(e):
                 body(
                     e,
                     e.if_only(
-                        e.not_(
-                            has_b(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            )
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e, loc(e), "uniforms: field must be a constant string"
-                            ),
-                        ),
-                    ),
-                    e.let("key", _const_str(e, a(e, "key"))),
-                    e.if_only(
-                        e.eq(e.v("key"), e.s("ptr")),
+                        tm.key_eq(e, a(e, "key"), "ptr"),
                         ret_m(
                             e,
                             ok_cve(
@@ -457,89 +394,84 @@ def module(e):
                                 cv_of(
                                     e,
                                     cve_code(e, a(e, "value")),
-                                    e.call(
-                                        e.eval_builtin("value_empty"), in_(e, "alloc")
-                                    ),
+                                    e.call(e.eval_builtin("value_empty"), in_(e, "alloc")),
                                 ),
                             ),
                         ),
                     ),
                     e.if_only(
-                        e.eq(e.v("key"), e.s("size")),
+                        tm.key_eq(e, a(e, "key"), "size"),
                         ret_m(e, ok_cve(e, _int_cve(e, in_(e, "size")))),
                     ),
-                    e.foreach(
-                        in_(e, "fields"),
-                        "f",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("f"), "name", e.tup()), e.v("key")),
-                            e.seq(
-                                e.if_only(
-                                    and_b(
-                                        e,
-                                        e.eq(
-                                            e.call_m(e.v("f"), "n", e.tup()), num(e, 1)
-                                        ),
-                                        e.not_(e.call_m(e.v("f"), "mat", e.tup())),
-                                    ),
-                                    ret_m(
-                                        e,
-                                        ok_cve(
-                                            e,
-                                            _place(
-                                                e,
-                                                a(e, "value"),
-                                                e.call_m(e.v("f"), "kind", e.tup()),
-                                                e.call_m(e.v("f"), "offset", e.tup()),
-                                            ),
-                                        ),
-                                    ),
+                    e.let(
+                        "ff",
+                        tm.member_find(
+                            e, in_(e, "fields"), lt(e, "ufield"), lambda m: e.call_m(m, "key", e.tup()), a(e, "key")
+                        ),
+                    ),
+                    e.if_only(
+                        e.fld(e.v("ff"), "is_some"),
+                        e.seq(
+                            e.let("f", e.fld(e.v("ff"), "value", "m")),
+                            e.if_only(
+                                and_b(
+                                    e,
+                                    e.eq(e.call_m(e.v("f"), "n", e.tup()), num(e, 1)),
+                                    e.not_(e.call_m(e.v("f"), "mat", e.tup())),
                                 ),
                                 ret_m(
                                     e,
                                     ok_cve(
                                         e,
-                                        cv_of(
+                                        _place(
                                             e,
-                                            cve_code(e, a(e, "value")),
-                                            e.call(
-                                                e.eval_builtin("value_empty"),
-                                                e.mb.as_(
-                                                    mk(
-                                                        e,
-                                                        "ut_vec",
-                                                        e.p("alloc", in_(e, "alloc")),
-                                                        e.p(
+                                            a(e, "value"),
+                                            e.call_m(e.v("f"), "kind", e.tup()),
+                                            e.call_m(e.v("f"), "offset", e.tup()),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            ret_m(
+                                e,
+                                ok_cve(
+                                    e,
+                                    cv_of(
+                                        e,
+                                        cve_code(e, a(e, "value")),
+                                        e.call(
+                                            e.eval_builtin("value_empty"),
+                                            e.mb.as_(
+                                                mk(
+                                                    e,
+                                                    "ut_vec",
+                                                    e.p("alloc", in_(e, "alloc")),
+                                                    e.p(
+                                                        "offset",
+                                                        e.call_m(
+                                                            e.v("f"),
                                                             "offset",
-                                                            e.call_m(
-                                                                e.v("f"),
-                                                                "offset",
-                                                                e.tup(),
-                                                            ),
-                                                        ),
-                                                        e.p(
-                                                            "kind",
-                                                            e.call_m(
-                                                                e.v("f"),
-                                                                "kind",
-                                                                e.tup(),
-                                                            ),
-                                                        ),
-                                                        e.p(
-                                                            "n",
-                                                            e.call_m(
-                                                                e.v("f"), "n", e.tup()
-                                                            ),
-                                                        ),
-                                                        e.p(
-                                                            "mat",
-                                                            e.call_m(
-                                                                e.v("f"), "mat", e.tup()
-                                                            ),
+                                                            e.tup(),
                                                         ),
                                                     ),
-                                                    ty(e),
+                                                    e.p(
+                                                        "kind",
+                                                        e.call_m(
+                                                            e.v("f"),
+                                                            "kind",
+                                                            e.tup(),
+                                                        ),
+                                                    ),
+                                                    e.p(
+                                                        "n",
+                                                        e.call_m(e.v("f"), "n", e.tup()),
+                                                    ),
+                                                    e.p(
+                                                        "mat",
+                                                        e.call_m(e.v("f"), "mat", e.tup()),
+                                                    ),
                                                 ),
+                                                ty(e),
                                             ),
                                         ),
                                     ),
@@ -555,14 +487,12 @@ def module(e):
                                 e.s("uniforms: block "),
                                 in_(e, "name"),
                                 e.s(" has no field "),
-                                e.v("key"),
+                                tm.key_str(e, a(e, "key")),
                             ),
                         )
                     ),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
 
@@ -610,19 +540,13 @@ def module(e):
         e.mb.operator_add(
             in_(e, "offset"),
             e.mb.operator_add(
-                e.mb.operator_mul(
-                    e.mb.operator_div(e.v("idx"), in_(e, "n")), e.int_of(16)
-                ),
-                e.mb.operator_mul(
-                    e.mb.operator_mod(e.v("idx"), in_(e, "n")), e.int_of(4)
-                ),
+                e.mb.operator_mul(e.mb.operator_div(e.v("idx"), in_(e, "n")), e.int_of(16)),
+                e.mb.operator_mul(e.mb.operator_mod(e.v("idx"), in_(e, "n")), e.int_of(4)),
             ),
         ),
         e.mb.operator_add(in_(e, "offset"), e.mb.operator_mul(e.v("idx"), e.int_of(4))),
     )
-    count = e.if_else(
-        in_(e, "mat"), e.mb.operator_mul(in_(e, "n"), in_(e, "n")), in_(e, "n")
-    )
+    count = e.if_else(in_(e, "mat"), e.mb.operator_mul(in_(e, "n"), in_(e, "n")), in_(e, "n"))
     x.append(
         e.impl_interface(
             e.v("ut_vec"),
@@ -631,51 +555,38 @@ def module(e):
                 "field",
                 body(
                     e,
-                    e.if_only(
-                        e.not_(is_const(e, xx(e), cve_type(e, a(e, "key")))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "uniforms: component index must be a constant integer",
-                            ),
-                        ),
-                    ),
                     e.let(
                         "idx",
-                        e.call_m(
-                            e.call(
-                                e.eval_builtin("const_numeric_to_double"),
-                                e.rec(
-                                    e.p("xx", xx(e)),
-                                    e.p("value", cve_value(e, a(e, "key"))),
+                        e.mb.labeled(
+                            "__ci",
+                            e.seq(
+                                e.let("ci", e.rec(e.p("v", e.int_of(0)))),
+                                e.mb.loop(
+                                    e.seq(
+                                        e.if_only(
+                                            e.mb.operator_ge(e.fld(e.v("ci"), "v"), count),
+                                            ret_m(
+                                                e,
+                                                err_cve(
+                                                    e,
+                                                    loc(e),
+                                                    e.cat(e.s("uniforms: no component "), tm.key_str(e, a(e, "key"))),
+                                                ),
+                                            ),
+                                        ),
+                                        e.if_only(
+                                            e.eq(tm.index_key(e, e.fld(e.v("ci"), "v")), a(e, "key")),
+                                            e.mb.return_to("__ci", e.fld(e.v("ci"), "v")),
+                                        ),
+                                        e.incr(e.fld(e.v("ci"), "v")),
+                                    )
                                 ),
                             ),
-                            "trunc",
-                            int_t(e),
                         ),
                     ),
-                    e.if_only(
-                        or_b(
-                            e,
-                            e.mb.operator_lt(e.v("idx"), num(e, 0)),
-                            e.mb.operator_ge(e.v("idx"), count),
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e, loc(e), "uniforms: component index out of range"
-                            ),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(e, _place(e, a(e, "value"), in_(e, "kind"), elem_offset))
-                    ),
+                    e.ret(ok_cve(e, _place(e, a(e, "value"), in_(e, "kind"), elem_offset))),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
     x.append(
@@ -742,9 +653,7 @@ def module(e):
                                         e,
                                         e.mb.eval_aspect_set(),
                                         "set",
-                                        lookup_v(
-                                            e, xx(e), e.v("et"), e.mb.eval_aspect_set()
-                                        ),
+                                        lookup_v(e, xx(e), e.v("et"), e.mb.eval_aspect_set()),
                                         e.rec(
                                             e.p("xx", xx(e)),
                                             e.p("loc", loc(e)),
@@ -758,9 +667,7 @@ def module(e):
                         ),
                     ),
                     e.let("codes", e.list_new(code_t(e))),
-                    e.foreach(
-                        e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))
-                    ),
+                    e.foreach(e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))),
                     e.ret(
                         ok_cve(
                             e,
@@ -795,7 +702,7 @@ def module(e):
     # (`wasm.alloc_fn`) and yields the lowering wrapper over `ut_block` (naming the allocation's type), `glsl_fn`
     # declares the uniform block in the shader (`glsl.uniform_block_fn`, std140).
     top.append(e.let("d", e.define()))
-    pair_t = e.mb.tuple_of(str_(e), ty(e))
+    pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
     _fn_def(
         e,
         top,

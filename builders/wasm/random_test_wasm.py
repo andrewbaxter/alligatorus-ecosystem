@@ -28,9 +28,7 @@ def module(e):
     ]
     for _ in range(STEPS):
         body.append(e.mb.set(v("state"), k.lib("random", "r_next", v("state"))))
-        body.append(
-            line(k.lib("text", "int_text", k.mut(v("out"), "bytes"), v("state")))
-        )
+        body.append(line(k.lib("text", "int_text", k.mut(v("out"), "bytes"), v("state"))))
         body.append(e.let("u", k.lib("random", "r_unit", v("state"))))
         body.append(
             k.if_(
@@ -38,9 +36,7 @@ def module(e):
                 e.mb.set(v("good"), k.i32(0)),
             )
         )
-    body.append(
-        line(k.ifelse(k.ne(v("good"), e.n(0)), k.sconst("ok_s"), k.sconst("bad_s")))
-    )
+    body.append(line(k.ifelse(k.ne(v("good"), e.n(0)), k.sconst("ok_s"), k.sconst("bad_s"))))
     return app_start(
         e,
         k,

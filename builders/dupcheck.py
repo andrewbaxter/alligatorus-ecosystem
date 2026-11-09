@@ -36,11 +36,7 @@ def _tokens(node):
             walk(child)
 
     body = node.body
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(getattr(body[0], "value", None), ast.Constant)
-    ):
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant):
         body = body[1:]
     for stmt in body:
         walk(stmt)
@@ -106,9 +102,7 @@ def main():
     for a, b, ratio in sorted(found, key=lambda t: -t[2]):
         print(f"duplicate ({ratio:.2f}): {a} ~ {b}")
     if found:
-        print(
-            f"{len(found)} duplicate function pair(s) in the builders", file=sys.stderr
-        )
+        print(f"{len(found)} duplicate function pair(s) in the builders", file=sys.stderr)
         sys.exit(1)
 
 

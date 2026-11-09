@@ -42,7 +42,7 @@ def module(e):
         return tm.conv(e, lo("ptr_to_int"), v, lo("t_i32"))
 
     def cell(p, i):
-        return e.mb.field(tm.conv(e, lo("ptr_cast"), p, lo("t_pi32")), e.n(i))
+        return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), p, lo("t_pi32")), e.n(i))
 
     check = fails_check(e)
 
@@ -58,11 +58,7 @@ def module(e):
             check(e.eq(e.mb.operator_mod(i32(e.v("a")), e.n(8)), e.n(0))),
             check(e.mb.operator_gt(i32(e.v("b")), i32(e.v("a")))),
             check(e.mb.operator_gt(i32(e.v("c")), i32(e.v("b")))),
-            check(
-                e.mb.operator_ge(
-                    e.mb.operator_sub(i32(e.v("b")), i32(e.v("a"))), e.n(32)
-                )
-            ),
+            check(e.mb.operator_ge(e.mb.operator_sub(i32(e.v("b")), i32(e.v("a"))), e.n(32))),
             e.mb.set(cell(e.v("a"), 0), e.n(42)),
             e.mb.set(cell(e.v("a"), 5), e.n(7)),
             e.mb.set(cell(e.v("b"), 24), e.n(9)),

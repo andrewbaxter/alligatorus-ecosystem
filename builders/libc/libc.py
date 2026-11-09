@@ -65,10 +65,6 @@ def module(e):
     fields = []
     for ex in EXTERNS:
         libs = [] if ex.name in NOT_MATH else [MATH_LIB]
-        fields.append(
-            e.p(
-                ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)
-            )
-        )
+        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
     top.append(e.ret(e.rec(*fields)))
     return top

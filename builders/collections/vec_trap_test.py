@@ -3,6 +3,7 @@ status). The wasm app first writes `before` to stdout (fd_write is unbuffered, s
 prints nothing, since buffered stdout is lost in the trap."""
 
 from .. import target_mb as tm
+
 from ..root_mode import APP, root_mode_finish
 from ..apps import llvm_setup, llvm_top, wasi_setup, wasi_top
 
@@ -118,11 +119,11 @@ def _wasm(e):
         e.let("s", e.call(lo("bytes_new"), e.tup())),
         *[method("s", "push", e.n(b)) for b in MESSAGE],
         e.mb.set(
-            e.mb.field(lo("iov"), e.n(0)),
+            tm.ptr_at(e, lo("iov"), e.n(0)),
             tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32")),
         ),
         e.mb.set(
-            e.mb.field(lo("iov"), e.n(1)),
+            tm.ptr_at(e, lo("iov"), e.n(1)),
             e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32")),
         ),
         e.call(
@@ -153,9 +154,7 @@ def _wasm(e):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top
 
 

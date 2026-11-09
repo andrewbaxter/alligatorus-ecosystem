@@ -61,9 +61,7 @@ def module(e):
                 tp, xp, yp, _ = RAW[i - 1]
                 speed = math.hypot(x - xp, y - yp) * 1000 / (t - tp)
             if i == 0:
-                speed = (
-                    math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
-                )
+                speed = math.hypot(RAW[1][1] - x, RAW[1][2] - y) * 1000 / (RAW[1][0] - t)
             out += [
                 e.let("cs", k.call("f64s_new", e.tup())),
                 *[k.m(v("cs"), "push", k.f64(val)) for val in [pr, speed]],
@@ -115,9 +113,7 @@ def module(e):
             ),
             k.check(k.lt(v("worst"), e.n(0.3))),
             e.let("mid", k.div(e.mb.as_(count(v("smp")), k.lo("t_i32")), e.n(2))),
-            k.check(
-                near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)
-            ),
+            k.check(near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)),
             k.check(
                 near(
                     sample_channel_at(k, e, v("smp"), v("mid"), e.n(1)),
@@ -125,11 +121,7 @@ def module(e):
                     3.0,
                 )
             ),
-            k.check(
-                near(
-                    track_channel_at(k, e, v("track"), e.n(50), e.n(0)), e.n(0.5), 1e-9
-                )
-            ),
+            k.check(near(track_channel_at(k, e, v("track"), e.n(50), e.n(0)), e.n(0.5), 1e-9)),
         ]
         return out
 

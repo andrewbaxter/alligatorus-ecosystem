@@ -76,13 +76,9 @@ def module(e):
                             e.seq(
                                 e.let(
                                     "win",
-                                    e.call(
-                                        e.lower(e.fld(e.v("webidl"), "global")), e.tup()
-                                    ),
+                                    e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup()),
                                 ),
-                                e.let(
-                                    "doc", e.call(e.lower(e.v("document")), e.v("win"))
-                                ),
+                                e.let("doc", e.call(e.lower(e.v("document")), e.v("win"))),
                                 e.let(
                                     "h1",
                                     e.call(
@@ -102,9 +98,7 @@ def module(e):
                                         _some(
                                             e,
                                             "opt_bytes",
-                                            e.tup(
-                                                e.lower(e.v("text")), _len(e, MESSAGE)
-                                            ),
+                                            e.tup(e.lower(e.v("text")), _len(e, MESSAGE)),
                                         ),
                                     ),
                                 ),
@@ -122,9 +116,7 @@ def module(e):
                                     ),
                                     e.p(
                                         "none",
-                                        e.call(
-                                            e.lower(e.fld(e.v("wasm"), "trap")), e.tup()
-                                        ),
+                                        e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup()),
                                     ),
                                 ),
                             )

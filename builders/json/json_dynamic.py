@@ -67,21 +67,13 @@ def _func(e, out, name, arg_type, ret, body):
     """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
     ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
     out.append(e.let(name + "_b", e.def_func(e.v("d"), "json_dynamic." + name)))
-    out.append(
-        e.func_impl(
-            e.v(name + "_b"), arg_type, ret_type, e.option_type_none(), e.stage(body)
-        )
-    )
+    out.append(e.func_impl(e.v(name + "_b"), arg_type, ret_type, e.option_type_none(), e.stage(body)))
     out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
 
 
 def _bytebuf(e, top):
     top.append(e.let("bytebuf", e.def_object(e.v("d"), "json byte buffer")))
-    top.append(
-        e.object_impl(
-            e.v("bytebuf"), e.rec(e.p("items", _bytes_t(e)), e.p("n", e.mb.types_int()))
-        )
-    )
+    top.append(e.object_impl(e.v("bytebuf"), e.rec(e.p("items", _bytes_t(e)), e.p("n", e.mb.types_int()))))
     byte = e.call_m(_arg(e), "wrap", _ubyte(e))
     _method(
         e,
@@ -99,9 +91,7 @@ def _bytebuf(e, top):
             e.mb.set(_in(e, "n"), e.mb.operator_add(_in(e, "n"), e.int_of(1))),
         ),
     )
-    _method(
-        e, top, "bytebuf", "clear", e.tup(), None, e.mb.set(_in(e, "n"), e.int_of(0))
-    )
+    _method(e, top, "bytebuf", "clear", e.tup(), None, e.mb.set(_in(e, "n"), e.int_of(0)))
     _method(
         e,
         top,
@@ -111,9 +101,7 @@ def _bytebuf(e, top):
         None,
         e.mb.set(_in(e, "n"), e.mb.operator_sub(_in(e, "n"), e.int_of(1))),
     )
-    _method(
-        e, top, "bytebuf", "len", e.tup(), e.mb.types_int(), e.seq(e.ret(_in(e, "n")))
-    )
+    _method(e, top, "bytebuf", "len", e.tup(), e.mb.types_int(), e.seq(e.ret(_in(e, "n"))))
     _method(
         e,
         top,
@@ -121,9 +109,7 @@ def _bytebuf(e, top):
         "at",
         e.mb.types_int(),
         e.mb.types_int(),
-        e.seq(
-            e.ret(e.mb.as_(e.call_m(_in(e, "items"), "get", _arg(e)), e.mb.types_int()))
-        ),
+        e.seq(e.ret(e.mb.as_(e.call_m(_in(e, "items"), "get", _arg(e)), e.mb.types_int()))),
     )
     _method(
         e,
@@ -152,9 +138,7 @@ def _bytebuf(e, top):
 
 
 def _bytebuf_new(e, items, n):
-    return e.call(
-        e.lower(e.fld(e.v("bytebuf"), "new")), e.rec(e.p("items", items), e.p("n", n))
-    )
+    return e.call(e.lower(e.fld(e.v("bytebuf"), "new")), e.rec(e.p("items", items), e.p("n", n)))
 
 
 def _reader(e, top):
@@ -185,9 +169,7 @@ def _reader(e, top):
                             e.mb.types_int(),
                         ),
                     ),
-                    e.mb.set(
-                        _in(e, "pos"), e.mb.operator_add(_in(e, "pos"), e.int_of(1))
-                    ),
+                    e.mb.set(_in(e, "pos"), e.mb.operator_add(_in(e, "pos"), e.int_of(1))),
                 ),
             ),
             e.ret(e.v("r")),
@@ -251,12 +233,7 @@ def _parser(e, top):
                         e.p("read", e.lower(e.v("read"))),
                         e.p(
                             "event",
-                            e.rec(
-                                *[
-                                    e.p(kind, e.lower(e.v("ev_" + kind)))
-                                    for kind in EVENTS
-                                ]
-                            ),
+                            e.rec(*[e.p(kind, e.lower(e.v("ev_" + kind))) for kind in EVENTS]),
                         ),
                         e.p("p", e.v("inner")),
                     ),

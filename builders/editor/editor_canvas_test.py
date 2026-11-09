@@ -78,10 +78,7 @@ def module(e):
             k.m(v("w"), "array_begin", e.tup()),
             k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "x")),
             k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "y")),
-            *[
-                k.lib("json", "jw_num", v("w"), e.fld(v("view"), n))
-                for n in RECT_FIELDS
-            ],
+            *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
             k.m(v("w"), "array_end", e.tup()),
         ),
         k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
@@ -90,8 +87,7 @@ def module(e):
         "tool",
         "canvas.cv_child_t",
         "canvas.cv_child_own",
-        [("down", "ptr", "pointer_t", logged)]
-        + [(m, "ptr", "pointer_t", e.seq()) for m in ["move", "up", "dblclick"]],
+        [("down", "ptr", "pointer_t", logged)] + [(m, "ptr", "pointer_t", e.seq()) for m in ["move", "up", "dblclick"]],
     )
     start = e.seq(
         # a canvas made and dropped CHURN times (in a scratch element) leaves no handle behind: the difference is
@@ -113,9 +109,7 @@ def module(e):
                             v("scratch"),
                             app.handler("on_fit"),
                             app.child("tool"),
-                            editor_canvas.default_opts(
-                                e, k, e.lower(app._type("canvas.cv_opts_t"))
-                            ),
+                            editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
                         ),
                     )
                 ),
@@ -145,9 +139,7 @@ def module(e):
                 v("main"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(
-                    e, k, e.lower(app._type("canvas.cv_opts_t"))
-                ),
+                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
             ),
         ),
         e.let("tex", C0("cv_tex_new")),
@@ -197,12 +189,7 @@ def module(e):
                 e.call(
                     e.lower(e.fld(e.v("canvas"), "rect_opt_some")),
                     e.mb.as_(
-                        e.rec(
-                            *[
-                                p(f, k.f64(-10 if f in ("x0", "y0") else 10))
-                                for f in RECT_FIELDS
-                            ]
-                        ),
+                        e.rec(*[p(f, k.f64(-10 if f in ("x0", "y0") else 10)) for f in RECT_FIELDS]),
                         e.lower(e.fld(e.v("canvas"), "rect_t")),
                     ),
                 ),
@@ -215,11 +202,7 @@ def module(e):
                     e.rec(
                         p("kind", constant(e, k, "pkind", "up")),
                         *[p(f, k.f64(0)) for f, t in POINTER_FIELDS if t == "t_f64"],
-                        *[
-                            p(f, k.call("opt_f64_none", e.tup()))
-                            for f, t in POINTER_FIELDS
-                            if t == "opt_f64_t"
-                        ],
+                        *[p(f, k.call("opt_f64_none", e.tup())) for f, t in POINTER_FIELDS if t == "opt_f64_t"],
                         p("button", k.i32(0)),
                         *[p(f, k.b(False)) for f in ["shift", "ctrl", "alt"]],
                     ),

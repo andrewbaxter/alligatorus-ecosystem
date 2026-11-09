@@ -1,15 +1,23 @@
 """synth-midi-sine.atz / synth-midi-sine-ir.atz: PipeWire MIDI-driven sine synth (llvm app)."""
 
+from .. import target_mb as tm
+
 import math
 
 from ..pipewire import pipewire
 from ..root_mode import root_mode_finish
-from .. import target_mb as tm
 from ..target_mb import int_as
 
 TWO_PI = 2.0 * math.pi
 AMP = 0.2
 RATE = 48000.0
+
+
+def _pf(e, ptr, *names):
+    """Field `names[0]` of the C struct `ptr` points at, then on through each further pointer field."""
+    for name in names:
+        ptr = e.fld(tm.ptr_at(e, ptr, e.n(0)), name)
+    return ptr
 
 
 def _lo(e, name):
@@ -66,9 +74,7 @@ def _cstr(e, cx, bind, content):
 
 def _init(e, form, *args):
     """The llvm data initializer form `form` (`llvm.init_<form>`) of the payload `args` (none: the unit forms)."""
-    return e.call(
-        e.fld(_refs_top(e)("llvm"), "init_" + form), args[0] if args else e.tup()
-    )
+    return e.call(e.fld(_refs_top(e)("llvm"), "init_" + form), args[0] if args else e.tup())
 
 
 def _global(e, cx, bind, name, type_, init):
@@ -142,9 +148,7 @@ def _events(e, cx, bind, name, process):
         "command",
         "trigger_done",
     ]:
-        fields.append(
-            _init(e, "ptr", e.v(process)) if f == "process" else _init(e, "null")
-        )
+        fields.append(_init(e, "ptr", e.v(process)) if f == "process" else _init(e, "null"))
     _def_value(
         e,
         cx,
@@ -175,12 +179,8 @@ def module(e, mode):
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    setup.append(
-        e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll")))
-    )
-    setup.append(
-        e.let("t_pv", e.call_m(e.v("llvm"), "ptr", e.fld(e.v("llvm"), "void")))
-    )
+    setup.append(e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll"))))
+    setup.append(e.let("t_pv", e.call_m(e.v("llvm"), "ptr", e.fld(e.v("llvm"), "void"))))
     setup.append(e.let("t_events", _pw_t(e, _refs_top(e), "pw_stream_events")))
     # The control pointer type: a sequence's end (its `next`) is compared against the control cursor as one.
     setup.append(
@@ -190,11 +190,7 @@ def module(e, mode):
         )
     )
     for stream in ["audio", "midi"]:
-        payload = (
-            e.fld(e.v("llvm"), "f32")
-            if stream == "audio"
-            else _pw_t(e, _refs_top(e), "spa_pod_sequence")
-        )
+        payload = e.fld(e.v("llvm"), "f32") if stream == "audio" else _pw_t(e, _refs_top(e), "spa_pod_sequence")
         setup.append(
             e.let(
                 "t_buf_" + stream,
@@ -233,9 +229,7 @@ def module(e, mode):
                     ),
                 ),
             )
-    _def_type(
-        e, cx, "t_range_u32", e.call_m(e.v("llvm"), "range", e.fld(e.v("llvm"), "u32"))
-    )
+    _def_type(e, cx, "t_range_u32", e.call_m(e.v("llvm"), "range", e.fld(e.v("llvm"), "u32")))
     _def_value(e, cx, "nullp", e.call_m(_refs_top(e)("ll"), "null", e.tup()))
     _def_value(e, cx, "ptr_cast", e.fld(_refs_top(e)("llvm"), "ptr_cast"))
     _def_value(e, cx, "t_pctrl", _refs_top(e)("t_pctrl"))
@@ -321,18 +315,16 @@ def module(e, mode):
             e.if_only(
                 e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_audio")),
                 e.seq(
-                    e.let("datas", e.fld(e.v("buf"), "buffer", "datas")),
-                    e.let("out", e.fld(e.v("datas"), "data")),
+                    e.let("datas", _pf(e, e.v("buf"), "buffer", "datas")),
+                    e.let("out", _pf(e, e.v("datas"), "data")),
                     e.if_only(
                         e.mb.operator_ne(e.v("out"), _lo(e, "null_ppayload_audio")),
                         e.seq(
                             e.let(
                                 "maxframes",
-                                e.mb.operator_div(
-                                    e.fld(e.v("datas"), "maxsize"), e.n(4)
-                                ),
+                                e.mb.operator_div(_pf(e, e.v("datas"), "maxsize"), e.n(4)),
                             ),
-                            e.let("req", e.fld(e.v("buf"), "requested")),
+                            e.let("req", _pf(e, e.v("buf"), "requested")),
                             e.let(
                                 "n0",
                                 e.if_else(
@@ -372,7 +364,7 @@ def module(e, mode):
                                     ),
                                     _set(
                                         e,
-                                        e.mb.field(e.v("out"), e.v("i")),
+                                        tm.ptr_at(e, e.v("out"), e.v("i")),
                                         e.call(
                                             e.fld(e.v("sv"), "to_float"),
                                             e.lower(_ty(e, _refs_top(e), "t_f32")),
@@ -381,37 +373,29 @@ def module(e, mode):
                                     _set(
                                         e,
                                         _lo(e, "g_phase"),
-                                        e.mb.operator_add(
-                                            _lo(e, "g_phase"), _lo(e, "g_inc")
-                                        ),
+                                        e.mb.operator_add(_lo(e, "g_phase"), _lo(e, "g_inc")),
                                     ),
                                     e.if_only(
-                                        e.mb.operator_gt(
-                                            _lo(e, "g_phase"), e.n(TWO_PI)
-                                        ),
+                                        e.mb.operator_gt(_lo(e, "g_phase"), e.n(TWO_PI)),
                                         _set(
                                             e,
                                             _lo(e, "g_phase"),
-                                            e.mb.operator_sub(
-                                                _lo(e, "g_phase"), e.n(TWO_PI)
-                                            ),
+                                            e.mb.operator_sub(_lo(e, "g_phase"), e.n(TWO_PI)),
                                         ),
                                     ),
                                 ),
                             ),
-                            e.let("chunk", e.fld(e.v("datas"), "chunk")),
-                            _set(e, e.fld(e.v("chunk"), "offset"), e.n(0)),
+                            e.let("chunk", _pf(e, e.v("datas"), "chunk")),
+                            _set(e, _pf(e, e.v("chunk"), "offset"), e.n(0)),
                             _set(
                                 e,
-                                e.fld(e.v("chunk"), "size"),
+                                _pf(e, e.v("chunk"), "size"),
                                 e.mb.operator_mul(e.v("n"), e.n(4)),
                             ),
-                            _set(e, e.fld(e.v("chunk"), "stride"), e.n(4)),
+                            _set(e, _pf(e, e.v("chunk"), "stride"), e.n(4)),
                         ),
                     ),
-                    _call_fn_tup(
-                        e, "queue_audio", _lo(e, "g_audio_stream"), e.v("buf")
-                    ),
+                    _call_fn_tup(e, "queue_audio", _lo(e, "g_audio_stream"), e.v("buf")),
                 ),
             ),
         ),
@@ -420,38 +404,32 @@ def module(e, mode):
     midi_event = e.if_else(
         e.eq(e.v("ctype"), _lo(e, "control_midi")),
         e.seq(
-            e.let("d", e.fld(e.v("c"), "body")),
+            e.let("d", _pf(e, e.v("c"), "body")),
             _set(
                 e,
                 e.v("st"),
-                e.mb.operator_and(
-                    _conv(e, "t_u32", e.mb.field(e.v("d"), e.n(0))), e.n(240)
-                ),
+                e.mb.operator_and(_conv(e, "t_u32", tm.ptr_at(e, e.v("d"), e.n(0))), e.n(240)),
             ),
-            _set(e, e.v("note"), _conv(e, "t_u32", e.mb.field(e.v("d"), e.n(1)))),
-            _set(e, e.v("vel"), _conv(e, "t_u32", e.mb.field(e.v("d"), e.n(2)))),
+            _set(e, e.v("note"), _conv(e, "t_u32", tm.ptr_at(e, e.v("d"), e.n(1)))),
+            _set(e, e.v("vel"), _conv(e, "t_u32", tm.ptr_at(e, e.v("d"), e.n(2)))),
             _set(e, e.v("have"), e.n(1)),
         ),
         e.if_only(
             e.eq(e.v("ctype"), _lo(e, "control_ump")),
             e.seq(
-                e.let("w", e.mb.field(e.fld(e.v("c"), "words"), e.n(0))),
+                e.let("w", tm.ptr_at(e, _pf(e, e.v("c"), "words"), e.n(0))),
                 e.if_only(
                     e.eq(e.mb.operator_shr(e.v("w"), e.n(28)), e.n(2)),
                     e.seq(
                         _set(
                             e,
                             e.v("st"),
-                            e.mb.operator_and(
-                                e.mb.operator_shr(e.v("w"), e.n(16)), e.n(240)
-                            ),
+                            e.mb.operator_and(e.mb.operator_shr(e.v("w"), e.n(16)), e.n(240)),
                         ),
                         _set(
                             e,
                             e.v("note"),
-                            e.mb.operator_and(
-                                e.mb.operator_shr(e.v("w"), e.n(8)), e.n(127)
-                            ),
+                            e.mb.operator_and(e.mb.operator_shr(e.v("w"), e.n(8)), e.n(127)),
                         ),
                         _set(e, e.v("vel"), e.mb.operator_and(e.v("w"), e.n(127))),
                         _set(e, e.v("have"), e.n(1)),
@@ -463,9 +441,7 @@ def module(e, mode):
     note_event = e.if_only(
         e.mb.operator_ne(e.v("have"), e.n(0)),
         e.if_else(
-            e.mb.operator_and(
-                e.eq(e.v("st"), e.n(144)), e.mb.operator_ne(e.v("vel"), e.n(0))
-            ),
+            e.mb.operator_and(e.eq(e.v("st"), e.n(144)), e.mb.operator_ne(e.v("vel"), e.n(0))),
             e.seq(
                 _set(
                     e,
@@ -475,9 +451,7 @@ def module(e, mode):
                             e,
                             "exp2",
                             e.mb.operator_div(
-                                e.mb.operator_sub(
-                                    _conv(e, "t_f64", e.v("note")), e.n(69)
-                                ),
+                                e.mb.operator_sub(_conv(e, "t_f64", e.v("note")), e.n(69)),
                                 e.n(12),
                             ),
                         ),
@@ -490,9 +464,7 @@ def module(e, mode):
             e.if_only(
                 e.mb.operator_or(
                     e.eq(e.v("st"), e.n(128)),
-                    e.mb.operator_and(
-                        e.eq(e.v("st"), e.n(144)), e.eq(e.v("vel"), e.n(0))
-                    ),
+                    e.mb.operator_and(e.eq(e.v("st"), e.n(144)), e.eq(e.v("vel"), e.n(0))),
                 ),
                 e.if_only(
                     e.eq(e.v("note"), _lo(e, "g_note")),
@@ -513,12 +485,12 @@ def module(e, mode):
             e.if_only(
                 e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_midi")),
                 e.seq(
-                    e.let("seqp", e.fld(e.v("buf"), "buffer", "datas", "data")),
+                    e.let("seqp", _pf(e, e.v("buf"), "buffer", "datas", "data")),
                     e.if_only(
                         e.mb.operator_ne(e.v("seqp"), _lo(e, "null_ppayload_midi")),
                         e.if_only(
                             e.eq(
-                                e.fld(e.v("seqp"), "pod", "type"),
+                                e.fld(_pf(e, e.v("seqp"), "pod"), "type"),
                                 _lo(e, "pod_type_sequence"),
                             ),
                             e.seq(
@@ -527,11 +499,11 @@ def module(e, mode):
                                     tm.conv(
                                         e,
                                         _lo(e, "ptr_cast"),
-                                        e.fld(e.v("seqp"), "next"),
+                                        _pf(e, e.v("seqp"), "next"),
                                         _lo(e, "t_pctrl"),
                                     ),
                                 ),
-                                e.let("c", e.fld(e.v("seqp"), "controls")),
+                                e.let("c", _pf(e, e.v("seqp"), "controls")),
                                 e.mb.labeled(
                                     "scan",
                                     e.foreach(
@@ -549,10 +521,10 @@ def module(e, mode):
                                             e.let("note", _conv(e, "t_u32", e.n(0))),
                                             e.let("vel", _conv(e, "t_u32", e.n(0))),
                                             e.let("have", _conv(e, "t_u32", e.n(0))),
-                                            e.let("ctype", e.fld(e.v("c"), "type")),
+                                            e.let("ctype", _pf(e, e.v("c"), "type")),
                                             midi_event,
                                             note_event,
-                                            _set(e, e.v("c"), e.fld(e.v("c"), "next")),
+                                            _set(e, e.v("c"), _pf(e, e.v("c"), "next")),
                                         ),
                                     ),
                                 ),

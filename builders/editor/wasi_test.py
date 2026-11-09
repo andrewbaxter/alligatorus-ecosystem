@@ -17,9 +17,7 @@ def module(e, imports, checks):
     top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     top.append(e.let("proc_exit_t", e.fld(e.v("wasi"), "proc_exit_t")))
     top.append(e.let("fd_write_t", e.fld(e.v("wasi"), "fd_write_t")))
-    top.append(
-        e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void")))
-    )
+    top.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
     top.append(e.let("start_t", k.fn_t([], "t_void")))
     for name, file in imports:
         top.append(e.let(name, e.import_local(name, file)))
@@ -137,7 +135,5 @@ def module(e, imports, checks):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

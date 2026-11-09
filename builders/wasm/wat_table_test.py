@@ -4,6 +4,8 @@ reference stored in memory as an i32 and read back (`fnref_to_int`, `int_to_fnre
 `fnref_dep` segment of references read and called; its exit status is the number of failed checks.
 """
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from ..apps import fails_check, func, wasi_setup, wasi_top
 
@@ -29,15 +31,9 @@ def module(e):
         )
     )
     setup.append(e.let("split_fn_t", fn_t(["t_i32"], e.v("pair_t"))))
-    setup.append(
-        e.let("bin_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("bin_fn_t")))
-    )
-    setup.append(
-        e.let("split_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("split_fn_t")))
-    )
-    setup.append(
-        e.let("exit_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("proc_exit_fn_t")))
-    )
+    setup.append(e.let("bin_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("bin_fn_t"))))
+    setup.append(e.let("split_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("split_fn_t"))))
+    setup.append(e.let("exit_ref_t", e.call(e.fld(e.v("wasm"), "fnref"), e.v("proc_exit_fn_t"))))
     # the dependencies: add and mul (binary), split (a pair of the halves)
     for name, body_ in [
         ("add", e.seq(e.ret(e.mb.operator_add(e.v("a"), e.v("b"))))),
@@ -175,23 +171,23 @@ def module(e):
             check(e.not_(e.eq(e.v("r_add"), e.v("r_mul")))),
             e.let("slot", conv("ptr_cast", e.call(lo("cell"), e.tup()), lo("t_pi32"))),
             e.mb.set(
-                e.mb.field(e.v("slot"), e.n(0)),
+                tm.ptr_at(e, e.v("slot"), e.n(0)),
                 conv("fnref_to_int", e.v("r_mul"), lo("t_i32")),
             ),
             e.let(
                 "back",
-                conv("int_to_fnref", e.mb.field(e.v("slot"), e.n(0)), lo("bin_ref_t")),
+                conv("int_to_fnref", tm.ptr_at(e, e.v("slot"), e.n(0)), lo("bin_ref_t")),
             ),
             check(e.eq(e.call(e.v("back"), e.tup(e.n(6), e.n(7))), e.n(42))),
             e.let("vtp", e.call(lo("vt"), e.tup())),
             e.let(
                 "second",
-                conv("int_to_fnref", e.mb.field(e.v("vtp"), e.n(1)), lo("bin_ref_t")),
+                conv("int_to_fnref", tm.ptr_at(e, e.v("vtp"), e.n(1)), lo("bin_ref_t")),
             ),
             check(e.eq(e.call(e.v("second"), e.tup(e.n(10), e.n(4))), e.n(40))),
             check(
                 e.eq(
-                    e.mb.field(e.v("vtp"), e.n(0)),
+                    tm.ptr_at(e, e.v("vtp"), e.n(0)),
                     conv("fnref_to_int", e.v("r_add"), lo("t_i32")),
                 )
             ),
@@ -200,7 +196,5 @@ def module(e):
         e.call(e.v("r_exit"), e.call(e.fld(e.v("fails"), "wrap"), lo("t_u32"))),
     )
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

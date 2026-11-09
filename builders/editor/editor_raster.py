@@ -266,11 +266,7 @@ def module(e):
     for name, elem in [("tex_opt", "tex_t")]:
         x.append(e.let(name + "_r", e.call(e.fld(e.v("option"), "type"), e.v(elem))))
         for f in ["t", "some", "none"]:
-            x.append(
-                e.let(
-                    name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)
-                )
-            )
+            x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     # The painting's state (`painting_t`): idle, waiting for the debounce, or active: the image and the job of the
     # painting under way (`paint_t`, owned), `done` once every dab is painted (the PNG is written, the picture shown).
     record(e, x, "paint", [("img", "img_t"), ("job", "job_t"), ("done", "t_bool")])
@@ -301,11 +297,7 @@ def module(e):
     )
     x.append(e.let("painting_t", e.fld(e.v("painting"), "type")))
     for n in PHASES:
-        x.append(
-            e.let(
-                "painting_" + n, e.call_m(e.fld(e.v("painting"), "make"), "get", e.s(n))
-            )
-        )
+        x.append(e.let("painting_" + n, e.call_m(e.fld(e.v("painting"), "make"), "get", e.s(n))))
     component.shared_record(
         e,
         x,
@@ -526,14 +518,8 @@ def module(e):
         e.seq(
             k.set(rs("dpi"), f(DEFAULTS["dpi"])),
             k.set(rs("model"), constant(e, k, "cmodel", DEFAULTS["model"])),
-            *[
-                k.set(stop(e.n(i)), ink_rgb(*[f(c) for c in rgb]))
-                for i, rgb in enumerate(DEFAULTS["c"])
-            ],
-            *[
-                k.set(bfield(name), brush_value(name, DEFAULTS["b"][name]))
-                for name in BRUSH_FIELDS
-            ],
+            *[k.set(stop(e.n(i)), ink_rgb(*[f(c) for c in rgb])) for i, rgb in enumerate(DEFAULTS["c"])],
+            *[k.set(bfield(name), brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS],
             e.let("path", k.mut(rs("path"), "bytes")),
             k.m(v("path"), "clear", e.tup()),
             k.m(v("path"), "extend", ts("d_out")),
@@ -555,10 +541,7 @@ def module(e):
             U("set_value", dpi_widget(), rs("dpi")),
             U("set_selected", model_widget(), model_index(rs("model"))),
             *[U("color_set", ink_widget(i), rgb_of_stop(i)) for i in range(3)],
-            *[
-                U("set_value", brush_widget(i), brush_num(field))
-                for i, (field, *_) in enumerate(BRUSH_CONTROLS)
-            ],
+            *[U("set_value", brush_widget(i), brush_num(field)) for i, (field, *_) in enumerate(BRUSH_CONTROLS)],
             U("textbox_set", out_widget(), k.bytes_str(rs("path"))),
         ),
     )
@@ -596,10 +579,7 @@ def module(e):
             *[
                 e.seq(
                     k.m(v("w"), "array_begin", e.tup()),
-                    *[
-                        J("jw_num", v("w"), e.mb.field(stop(e.n(i)), e.n(c)))
-                        for c in range(3)
-                    ],
+                    *[J("jw_num", v("w"), e.mb.field(stop(e.n(i)), e.n(c))) for c in range(3)],
                     k.m(v("w"), "array_end", e.tup()),
                 )
                 for i in range(3)
@@ -655,9 +635,7 @@ def module(e):
 
     def change_cb():
         """An owned closure of the one change handler, owning a share of the state."""
-        return component.closure(
-            e, k, "change_make", e.rec(p("rs", component.share(e, k, "rs", v("rs"))))
-        )
+        return component.closure(e, k, "change_make", e.rec(p("rs", component.share(e, k, "rs", v("rs")))))
 
     def control(widgets, els, name, make):
         """Statements making the control `name` (`make`, an owned widget, one of a uniform set), pushed into the
@@ -701,12 +679,7 @@ def module(e):
                 "brush",
                 B(
                     "brush_make",
-                    e.rec(
-                        *[
-                            p(name, brush_value(name, DEFAULTS["b"][name]))
-                            for name in BRUSH_FIELDS
-                        ]
-                    ),
+                    e.rec(*[p(name, brush_value(name, DEFAULTS["b"][name])) for name in BRUSH_FIELDS]),
                 ),
             ),
             e.let("status", U("el", v("parent"), ts("t_div"), ts("c_status"))),
@@ -870,9 +843,7 @@ def module(e):
     )
 
     def waiting():
-        return e.seq(
-            set_phase("waiting"), k.set(rs("changed_at"), U("now")), status("s_waiting")
-        )
+        return e.seq(set_phase("waiting"), k.set(rs("changed_at"), U("now")), status("s_waiting"))
 
     k.dep(
         x,
@@ -941,9 +912,7 @@ def module(e):
                                                     e,
                                                     v("p"),
                                                     "number",
-                                                    setv(
-                                                        "c%d" % c, J("jr_num", v("ev"))
-                                                    ),
+                                                    setv("c%d" % c, J("jr_num", v("ev"))),
                                                 )
                                                 for c in range(3)
                                             ],
@@ -1055,15 +1024,11 @@ def module(e):
                             for stmt in [
                                 setv(
                                     "x0",
-                                    k.fmin(
-                                        v("x0"), segs_col(CTRL_COLUMNS[2 * q], v("s"))
-                                    ),
+                                    k.fmin(v("x0"), segs_col(CTRL_COLUMNS[2 * q], v("s"))),
                                 ),
                                 setv(
                                     "x1",
-                                    k.fmax(
-                                        v("x1"), segs_col(CTRL_COLUMNS[2 * q], v("s"))
-                                    ),
+                                    k.fmax(v("x1"), segs_col(CTRL_COLUMNS[2 * q], v("s"))),
                                 ),
                                 setv(
                                     "y0",
@@ -1167,10 +1132,7 @@ def module(e):
         "tex_t",
         e.seq(
             k.m(v("buf"), "clear", e.tup()),
-            *[
-                k.m(v("buf"), "push", e.mb.as_(e.n(255), k.lo("t_u8")))
-                for _ in range(4)
-            ],
+            *[k.m(v("buf"), "push", e.mb.as_(e.n(255), k.lo("t_u8"))) for _ in range(4)],
             e.let("tex", C("cv_tex_new", v("cv"))),
             C("cv_tex_set", v("cv"), v("tex"), e.n(1), e.n(1), e.fld(v("buf"), "data")),
             e.ret(k.m(v("tex"), "move", e.tup())),
@@ -1217,9 +1179,7 @@ def module(e):
                                 ),
                                 k.set(
                                     rs("paper"),
-                                    k.call(
-                                        "tex_opt_some", k.m(v("white"), "move", e.tup())
-                                    ),
+                                    k.call("tex_opt_some", k.m(v("white"), "move", e.tup())),
                                 ),
                             ),
                         ),
@@ -1247,15 +1207,11 @@ def module(e):
                         T("rt_clean", v("img"), v("i")),
                         e.let(
                             "rw",
-                            k.add(
-                                k.sub(e.fld(v("r"), "x1"), e.fld(v("r"), "x0")), e.n(1)
-                            ),
+                            k.add(k.sub(e.fld(v("r"), "x1"), e.fld(v("r"), "x0")), e.n(1)),
                         ),
                         e.let(
                             "rh",
-                            k.add(
-                                k.sub(e.fld(v("r"), "y1"), e.fld(v("r"), "y0")), e.n(1)
-                            ),
+                            k.add(k.sub(e.fld(v("r"), "y1"), e.fld(v("r"), "y0")), e.n(1)),
                         ),
                         k.ifelse(
                             k.and_(k.eq(v("rw"), v("tw")), k.eq(v("rh"), v("th"))),
@@ -1351,11 +1307,7 @@ def module(e):
             ),
             # the uploads share the frame's budget; what is left stays dirty for the next frame
             k.if_(
-                k.not_(
-                    k.dcall(
-                        "rs_upload", v("rs"), v("cv"), k.add(v("now"), e.n(SLICE_MS))
-                    )
-                ),
+                k.not_(k.dcall("rs_upload", v("rs"), v("cv"), k.add(v("now"), e.n(SLICE_MS)))),
                 U("invalidate"),
             ),
             e.let("png", k.mut(rs("png"), "bytes")),
@@ -1456,20 +1408,12 @@ def module(e):
                             k.if_(
                                 k.or_(
                                     k.or_(
-                                        k.lt(
-                                            e.fld(v("r"), "x1"), e.fld(v("view"), "x0")
-                                        ),
-                                        k.gt(
-                                            e.fld(v("r"), "x0"), e.fld(v("view"), "x1")
-                                        ),
+                                        k.lt(e.fld(v("r"), "x1"), e.fld(v("view"), "x0")),
+                                        k.gt(e.fld(v("r"), "x0"), e.fld(v("view"), "x1")),
                                     ),
                                     k.or_(
-                                        k.lt(
-                                            e.fld(v("r"), "y1"), e.fld(v("view"), "y0")
-                                        ),
-                                        k.gt(
-                                            e.fld(v("r"), "y0"), e.fld(v("view"), "y1")
-                                        ),
+                                        k.lt(e.fld(v("r"), "y1"), e.fld(v("view"), "y0")),
+                                        k.gt(e.fld(v("r"), "y0"), e.fld(v("view"), "y1")),
                                     ),
                                 ),
                                 k.cont("tiles"),
@@ -1480,10 +1424,7 @@ def module(e):
                                     "cv_image",
                                     v("cv"),
                                     k.m(v("texs"), "at", v("i")),
-                                    *[
-                                        e.fld(v("r"), f)
-                                        for f in editor_types.RECT_FIELDS
-                                    ],
+                                    *[e.fld(v("r"), f) for f in editor_types.RECT_FIELDS],
                                     v("alpha"),
                                 ),
                                 e.match_of(
@@ -1496,10 +1437,7 @@ def module(e):
                                             "cv_image",
                                             v("cv"),
                                             v("paper"),
-                                            *[
-                                                e.fld(v("r"), f)
-                                                for f in editor_types.RECT_FIELDS
-                                            ],
+                                            *[e.fld(v("r"), f) for f in editor_types.RECT_FIELDS],
                                             v("alpha"),
                                         ),
                                     ),

@@ -53,9 +53,7 @@ def module(e):
                 name,
                 e.call(
                     e.fld(e.v("wasm"), "fn"),
-                    e.rec(
-                        e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))
-                    ),
+                    e.rec(e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))),
                 ),
             )
         )
@@ -67,11 +65,7 @@ def module(e):
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))
-    top.append(
-        e.object_impl(
-            e.v("editor_o"), e.rec(e.p("files", e.mb.builtin("types", "dir")))
-        )
-    )
+    top.append(e.object_impl(e.v("editor_o"), e.rec(e.p("files", e.mb.builtin("types", "dir")))))
     top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
     body = []
     body.append(

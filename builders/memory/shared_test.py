@@ -2,6 +2,8 @@
 per block whose count reached zero (through a constant-string dependency), and exits with that count, expected 3: a
 block shared four ways (one clone dropped early), a block owned once, a block moved."""
 
+from .. import target_mb as tm
+
 from ..root_mode import APP, root_mode_finish
 from ..apps import func, llvm_setup
 
@@ -17,9 +19,7 @@ def module(e):
     top = []
     llvm_setup(e, top)
     puts = e.lower(e.fld(e.v("c"), "puts"))
-    top.append(
-        e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void")))
-    )
+    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
     for name, params, ret in [
         ("main_fn_t", [], e.fld(e.v("llvm"), "i32")),
         ("destroy_fn_t", ["t_pv"], e.fld(e.v("llvm"), "void")),
@@ -58,7 +58,7 @@ def module(e):
     )
 
     def cell():
-        return e.mb.field(e.call(_lo(e, "count"), e.tup()), e.n(0))
+        return tm.ptr_at(e, e.call(_lo(e, "count"), e.tup()), e.n(0))
 
     top.append(
         e.let(
@@ -75,9 +75,7 @@ def module(e):
                             e.seq(
                                 e.call(
                                     e.lower(e.fld(e.v("c"), "puts")),
-                                    e.mb.field(
-                                        e.call(_lo(e, "s_destroy"), e.tup()), e.n(0)
-                                    ),
+                                    e.mb.field(e.call(_lo(e, "s_destroy"), e.tup()), e.n(0)),
                                 ),
                                 e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
                             )

@@ -91,9 +91,7 @@ def module(e):
         ["x"],
         ["t_f64"],
         "t_void",
-        e.seq(
-            fresh(), e.let("ft", f64_text(v("x"))), line(v("ft")), parsed_line(v("ft"))
-        ),
+        e.seq(fresh(), e.let("ft", f64_text(v("x"))), line(v("ft")), parsed_line(v("ft"))),
     )
     k.dep(
         extra,
@@ -123,9 +121,7 @@ def module(e):
         ),
     )
     body = [k.dcall("show_fields", k.f64(4.35))]
-    body += [k.dcall("show", k.f64(x)) for x in FLOATS] + [
-        k.dcall("show_parse", k.sconst(name)) for name, _ in FPARSES
-    ]
+    body += [k.dcall("show", k.f64(x)) for x in FLOATS] + [k.dcall("show_parse", k.sconst(name)) for name, _ in FPARSES]
     return app_start(
         e,
         k,

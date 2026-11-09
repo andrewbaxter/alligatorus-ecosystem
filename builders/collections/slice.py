@@ -13,6 +13,8 @@ On a slice value:
 elements.
 """
 
+from .. import target_mb as tm
+
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
@@ -109,9 +111,7 @@ def _deps(e, tg, out):
                         p("name", e.s("slice_" + fn)),
                         p(
                             "params",
-                            e.list_new(
-                                e.mb.types_string(), *[e.s(pn) for pn in params]
-                            ),
+                            e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params]),
                         ),
                         p("ty", e.lower(e.v(fn_t))),
                         p("body", e.stage(fbody)),
@@ -143,11 +143,7 @@ def _objs(e, x, tg):
     fields = [
         p(
             f,
-            (
-                int_t(e)
-                if f == "elem_size"
-                else e.mb.eval_value() if f in ("idx", "range") else ty(e)
-            ),
+            (int_t(e) if f == "elem_size" else e.mb.eval_value() if f in ("idx", "range") else ty(e)),
         )
         for f in BASE
     ]
@@ -237,11 +233,10 @@ def _objs(e, x, tg):
 
     def method_body(kind):
         if kind == "at":
-            return e.mb.field(
+            return tm.ptr_at(
+                e,
                 data(),
-                e.call(
-                    e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())
-                ),
+                e.call(e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())),
             )
         if kind == "sub":
             # sub((from, to)): the arguments run once each; the range check traps before the pointer moves.
@@ -261,9 +256,7 @@ def _objs(e, x, tg):
                         "sub",
                         e.mb.as_(
                             e.tup(
-                                tg.elem_ptr(
-                                    e, data(), e.v("from"), e.lower(e.v("pelem"))
-                                ),
+                                tg.elem_ptr(e, data(), e.v("from"), e.lower(e.v("pelem"))),
                                 e.v("n"),
                             ),
                             e.lower(e.v("slof_t")),
@@ -331,9 +324,7 @@ def module(e, kind):
     ]
     _deps(e, tg, parts)
     parts.append(e.let("i32", e.lower(e.v("i32"))))
-    parts.append(
-        e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem")))
-    )
+    parts.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
     parts.append(
         e.let(
             "pt",

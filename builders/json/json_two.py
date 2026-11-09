@@ -7,8 +7,9 @@ the vecs, one document per line. The module holds one `next` for the reader and 
 sink, shared by both parsers and both writers.
 """
 
-from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
+
+from ..root_mode import APP, root_mode_finish
 from ..target_mb import fn_const_type, int_as
 from ..wasm.wat import bind_types
 
@@ -82,9 +83,7 @@ def _body(e, docs, write_byte, t_i32):
         w = f"w{i}"
 
         def piece(name, *args):
-            return e.p(
-                name, method(w, name, *args) if args else method(w, name, e.tup())
-            )
+            return e.p(name, method(w, name, *args) if args else method(w, name, e.tup()))
 
         return e.match_of(
             method(f"p{i}", "next", e.tup()),
@@ -121,9 +120,7 @@ def _body(e, docs, write_byte, t_i32):
                             e.mb.operator_ge(e.v("j"), e.v("n")),
                             e.mb.return_label("out"),
                         ),
-                        write_byte(
-                            e.mb.as_(method(f"v{i}p", "at", e.v("j")), _lo(e, t_i32))
-                        ),
+                        write_byte(e.mb.as_(method(f"v{i}p", "at", e.v("j")), _lo(e, t_i32))),
                         e.mb.set(e.v("j"), e.mb.operator_add(e.v("j"), e.n(1))),
                     )
                 ),
@@ -150,9 +147,7 @@ def _body(e, docs, write_byte, t_i32):
             e.mb.loop(
                 e.seq(
                     e.if_only(
-                        e.mb.operator_ge(
-                            e.mb.operator_add(e.v("done0"), e.v("done1")), e.n(2)
-                        ),
+                        e.mb.operator_ge(e.mb.operator_add(e.v("done0"), e.v("done1")), e.n(2)),
                         e.mb.return_label("both"),
                     ),
                     step(0),
@@ -252,27 +247,23 @@ def _wasm(e):
     _json_lets(e, top, "json-wasm.atz", "vec-wasm.atz", "t_u8")
 
     def block(name, ptr_type):
-        return tm.conv(
-            e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type)
-        )
+        return tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, name), e.tup()), _lo(e, ptr_type))
 
     def write_byte(b):
         """One byte to stdout through fd_write (unbuffered: this app prints little)."""
         return e.seq(
-            e.mb.set(e.mb.field(block("ch", "t_pu8"), e.n(0)), _byte(e, b)),
+            e.mb.set(tm.ptr_at(e, block("ch", "t_pu8"), e.n(0)), _byte(e, b)),
             e.mb.set(
-                e.mb.field(block("iov", "t_pu32"), e.n(0)),
+                tm.ptr_at(e, block("iov", "t_pu32"), e.n(0)),
                 tm.conv(e, _lo(e, "ptr_to_int"), block("ch", "t_pv"), _lo(e, "t_u32")),
             ),
             e.mb.set(
-                e.mb.field(block("iov", "t_pu32"), e.n(1)),
+                tm.ptr_at(e, block("iov", "t_pu32"), e.n(1)),
                 e.mb.as_(e.n(1), _lo(e, "t_u32")),
             ),
             e.call(
                 _lo(e, "fd_write"),
-                e.tup(
-                    e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32")
-                ),
+                e.tup(e.n(1), block("iov", "t_pv"), e.n(1), block("nwritten", "t_pu32")),
             ),
         )
 
@@ -293,9 +284,7 @@ def _wasm(e):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top
 
 

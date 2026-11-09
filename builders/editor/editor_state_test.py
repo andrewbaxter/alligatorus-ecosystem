@@ -47,9 +47,7 @@ def module(e):
             return e.match_of(opt, "o", None, p("some", k.i32(1)), p("none", k.i32(0)))
 
         def put(sec, id_, t):
-            return e.seq(
-                e.let("__t", buf(t)), S("st_put", v("st"), v(sec), e.n(id_), v("__t"))
-            )
+            return e.seq(e.let("__t", buf(t)), S("st_put", v("st"), v(sec), e.n(id_), v("__t")))
 
         return [
             e.let("st", S("st_new")),
@@ -106,6 +104,4 @@ def module(e):
             *doc_is('{"a":{},"bb":{}}'),
         ]
 
-    return wasi_test.module(
-        e, [("json", editor_json.FILE), ("state", editor_state.FILE)], checks
-    )
+    return wasi_test.module(e, [("json", editor_json.FILE), ("state", editor_state.FILE)], checks)

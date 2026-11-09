@@ -1,6 +1,8 @@
 """The matrix kit of the dynamic target (the builtin target `lower` blocks run on): a case's checks run in a
 block evaluated when the module compiles, and a failed check panics, failing the build."""
 
+from . import keys
+
 TARGET = "dynamic"
 
 # `at build` runs the checks (they run as the module compiles).
@@ -84,8 +86,8 @@ class Body:
         if d.kind == "struct":
             return self._b("rt_" + key)
         if d.kind == "union":
-            variants = [e.p(name, self._b("uv_" + key + "_" + name)) for name, _ in d.members]
-            return e.rec(e.p("type", e.fld(self._b("ub_" + key), "type")), *variants)
+            variants = [(name, self._b("uv_" + key + "_" + str(i))) for i, (name, _) in enumerate(d.members)]
+            return keys.rec_of(e, [("type", e.fld(self._b("ub_" + key), "type")), *variants], self.where == INNER)
         if d.kind == "iface":
             return e.fld(self._b("ib_" + key), "type")
         if d.kind == "impl":
@@ -111,15 +113,18 @@ def _decl(e, out, decl, body, decls):
     """The block's statements defining `decl`'s builders (an option needs none; a struct is declared already)."""
     key = decl.key
     if decl.kind == "struct":
-        out.append(e.call_m(e.v("rb_" + key), "impl", e.rec(*[e.p(name, ty(body)) for name, ty in decl.members])))
+        out.append(e.call_m(e.v("rb_" + key), "impl", keys.rec_of(e, [(name, ty(body)) for name, ty in decl.members])))
     elif decl.kind == "union":
         out.append(e.let("ub_" + key, e.call(e.fld(e.v("d"), "union"), e.tup())))
-        for name, ty in decl.members:
+        for i, (name, ty) in enumerate(decl.members):
             payload = e.tup() if ty is None else ty(body)
             out.append(
                 e.let(
-                    "uv_" + key + "_" + name,
-                    e.call(e.fld(e.v("ub_" + key), "variant"), e.rec(e.p("tag", e.s(name)), e.p("type_ref", payload))),
+                    "uv_" + key + "_" + str(i),
+                    e.call(
+                        e.fld(e.v("ub_" + key), "variant"),
+                        e.rec(e.p("tag", keys.key_expr(e, name)), e.p("type_ref", payload)),
+                    ),
                 )
             )
     elif decl.kind == "iface":

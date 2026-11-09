@@ -79,9 +79,7 @@ def module(e, mode):
         counted_loop(
             "sum",
             COUNT,
-            e.mb.set(
-                e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))
-            ),
+            e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))),
         ),
         check(e.eq(e.v("sum"), e.n(COUNT * (COUNT - 1) // 2))),
         e.let("s", method("v", "slice", e.tup())),

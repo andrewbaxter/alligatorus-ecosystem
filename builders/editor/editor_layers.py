@@ -164,9 +164,7 @@ def module(e):
     def over(kind, *body_):
         """Statements of an operation over the component `llc`: `ll` bound to a borrow (`kind`: ref or mut) of its
         state, then `body_`."""
-        return e.seq(
-            e.let("ll", getattr(k, kind)(e.fld(v("llc"), "state"), "ll")), *body_
-        )
+        return e.seq(e.let("ll", getattr(k, kind)(e.fld(v("llc"), "state"), "ll")), *body_)
 
     def row_at(i, kind="ref"):
         """Statements binding `r` to a borrow (`kind`: ref or mut) of row `i`."""
@@ -402,9 +400,7 @@ def module(e):
                 p("none", e.seq()),
             ),
             e.let("row", U("el", ll("list"), ts("t_div"), ts("c_layer"))),
-            e.let(
-                "l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))
-            ),
+            e.let("l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))),
             e.let("check", U("input_check", v("row"), k.b(True))),
             e.let(
                 "l_check",
@@ -424,10 +420,7 @@ def module(e):
                 k.call(
                     "row_make",
                     e.rec(
-                        *[
-                            p(name, k.m(v(name), "move", e.tup()))
-                            for name in ["row", "check", "range", "props"]
-                        ],
+                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["row", "check", "range", "props"]],
                         p("visible", k.b(True)),
                         p("opacity", f(1)),
                         p("id", v("id")),
@@ -440,10 +433,7 @@ def module(e):
                 k.call(
                     "rowl_make",
                     e.rec(
-                        *[
-                            p(name, k.m(v(name), "move", e.tup()))
-                            for name in ["l_sel", "l_check", "l_range"]
-                        ],
+                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["l_sel", "l_check", "l_range"]],
                         p("id", v("id")),
                     ),
                 ),
@@ -469,9 +459,7 @@ def module(e):
             found(
                 v("id"),
                 "i",
-                e.seq(
-                    *row_at(v("i")), U("remove", rf("row")), U("remove", rf("props"))
-                ),
+                e.seq(*row_at(v("i")), U("remove", rf("row")), U("remove", rf("props"))),
                 e.seq(e.let("gone", k.m(ll("rows"), "remove", v("i")))),
             ),
             # the row's listeners, by the id
@@ -485,9 +473,7 @@ def module(e):
                         e.fld(k.m(e.fld(v("llc"), "rowls"), "at", v("j")), "id"),
                         v("id"),
                     ),
-                    e.seq(
-                        e.let("gone", k.m(e.fld(v("llc"), "rowls"), "remove", v("j")))
-                    ),
+                    e.seq(e.let("gone", k.m(e.fld(v("llc"), "rowls"), "remove", v("j")))),
                     k.brk("rowls"),
                 ),
             ),
@@ -498,9 +484,7 @@ def module(e):
                     k.gt(e.fld(ll("rows"), "len"), e.n(0)),
                     k.set(
                         ll("selected"),
-                        k.call(
-                            "opt_i32_some", e.fld(k.m(ll("rows"), "at", e.n(0)), "id")
-                        ),
+                        k.call("opt_i32_some", e.fld(k.m(ll("rows"), "at", e.n(0)), "id")),
                     ),
                     k.set(ll("selected"), k.call("opt_i32_none")),
                 ),
@@ -520,9 +504,7 @@ def module(e):
                 v("id"),
                 "i",
                 k.if_(
-                    k.or_(
-                        k.lt(v("to"), e.n(0)), k.ge(v("to"), e.fld(ll("rows"), "len"))
-                    ),
+                    k.or_(k.lt(v("to"), e.n(0)), k.ge(v("to"), e.fld(ll("rows"), "len"))),
                     trap(e),
                 ),
                 e.let("moved", k.m(ll("rows"), "remove", v("i"))),
@@ -631,9 +613,7 @@ def module(e):
                                                             e,
                                                             v("p"),
                                                             "bool",
-                                                            k.set(
-                                                                rf("visible"), v("ev")
-                                                            ),
+                                                            k.set(rf("visible"), v("ev")),
                                                         )
                                                     ],
                                                 ),

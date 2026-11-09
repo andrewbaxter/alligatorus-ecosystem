@@ -21,9 +21,10 @@ draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' exte
 `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
 """
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from .component import white, constant, enum, imports, record, use, vec, with_entry
-from .. import target_mb as tm
 from .editor_json import expect, next_event, read_array, read_object
 from . import (
     component,
@@ -66,9 +67,7 @@ CANVAS_TYPES = [
 
 TEXTS = {"k_s": "s"}
 
-TYPE_EXPORTS = ["rc_t", "rc_ref", "stroke_ref", "points_ref", "pchan_t"] + [
-    "pchan_" + PCHAN[c] for c in CHANNELS
-]
+TYPE_EXPORTS = ["rc_t", "rc_ref", "stroke_ref", "points_ref", "pchan_t"] + ["pchan_" + PCHAN[c] for c in CHANNELS]
 EXPORTS = [
     "rec_new",
     "rec_pointer",
@@ -108,9 +107,7 @@ def module(e):
     enum(e, x, "pchan", [PCHAN[c] for c in CHANNELS])
     record(e, x, "point", [(c, "opt_f64_t") for c in CHANNELS])
     vec(e, x, "points", "point_t")
-    record(
-        e, x, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_t")]
-    )
+    record(e, x, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_t")])
     vec(e, x, "strokes", "stroke_t", lib="idmap")
     record(
         e,
@@ -348,10 +345,7 @@ def module(e):
                         e.seq(
                             e.let("sr", new_stroke(v("id"))),
                             e.let("p", J("jp_new", v("text"))),
-                            *[
-                                e.let("f_" + c, k.call("opt_f64_none", e.tup()))
-                                for c in CHANNELS
-                            ],
+                            *[e.let("f_" + c, k.call("opt_f64_none", e.tup())) for c in CHANNELS],
                             *read_object(
                                 k,
                                 e,
@@ -387,9 +381,7 @@ def module(e):
                                                         "null",
                                                         e.mb.set(
                                                             v("f_" + c),
-                                                            k.call(
-                                                                "opt_f64_none", e.tup()
-                                                            ),
+                                                            k.call("opt_f64_none", e.tup()),
                                                         ),
                                                     ),
                                                 )
@@ -401,12 +393,7 @@ def module(e):
                                                 "push",
                                                 k.call(
                                                     "point_make",
-                                                    e.rec(
-                                                        *[
-                                                            p(c, v("f_" + c))
-                                                            for c in CHANNELS
-                                                        ]
-                                                    ),
+                                                    e.rec(*[p(c, v("f_" + c)) for c in CHANNELS]),
                                                 ),
                                             ),
                                         ),
@@ -445,9 +432,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(
-        x, "rec_count", ["rc"], ["rc_ref"], "t_i32", e.ret(e.fld(r("strokes"), "len"))
-    )
+    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_i32", e.ret(e.fld(r("strokes"), "len")))
     k.dep(
         x,
         "rec_id",
@@ -539,9 +524,7 @@ def module(e):
                     v("any"),
                     k.call(
                         "rect_opt_some",
-                        k.make(
-                            "rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")
-                        ),
+                        k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
                     ),
                     k.call("rect_opt_none", e.tup()),
                 )
@@ -590,9 +573,7 @@ def module(e):
                 0,
                 k.dcall("rec_count", v("rc")),
                 "strokes",
-                with_stroke(
-                    v("i"), k.dcall("rec_draw_stroke", v("s"), v("cv"), v("alpha"))
-                ),
+                with_stroke(v("i"), k.dcall("rec_draw_stroke", v("s"), v("cv"), v("alpha"))),
             ),
             k.dcall("rec_draw_stroke", k.ref(r("live"), "stroke"), v("cv"), v("alpha")),
         ),

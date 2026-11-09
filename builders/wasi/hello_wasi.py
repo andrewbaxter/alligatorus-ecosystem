@@ -26,9 +26,7 @@ def module(e, mode):
             ),
         )
     )
-    setup.append(
-        e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void")))
-    )
+    setup.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
 
     top = setup
     top.append(
@@ -115,9 +113,7 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        top.append(
-            e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-        )
+        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     elif mode == WAT:
         top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("m"), "render"), "wat")))
     else:

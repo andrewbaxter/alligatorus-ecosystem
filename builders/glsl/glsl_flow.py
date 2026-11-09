@@ -18,6 +18,8 @@ also exits blocks outside it, the function returns which label it left by (0: it
 values first, and the caller branches on it, each branch an exit of its own laid out the same way.
 """
 
+from .. import target_mb as tm
+
 from ..target_mb import (
     a,
     and_b,
@@ -37,7 +39,6 @@ from ..target_mb import (
     t,
     to_str,
 )
-from .. import target_mb as tm
 
 TARGET = "glsl"
 
@@ -96,9 +97,7 @@ def inst_writes(e, text, writes):
 def decl_inst(e, ir, name, init=None):
     """The declaration of the variable `name` of the type `ir` (its glsl spelling), initialized to `init`."""
     text = (
-        e.cat(ir, e.s(" "), name, e.s(";"))
-        if init is None
-        else e.cat(ir, e.s(" "), name, e.s(" = "), init, e.s(";"))
+        e.cat(ir, e.s(" "), name, e.s(";")) if init is None else e.cat(ir, e.s(" "), name, e.s(" = "), init, e.s(";"))
     )
     return _ginst(e, "decl", text, _some(e, name), _some(e, ir), _str_list(e))
 
@@ -183,9 +182,7 @@ def _info(e, insts):
 
 
 def _walk(e, insts, info, from_):
-    return hf_rec(
-        e, "h_flow_walk", e.p("insts", insts), e.p("info", info), e.p("from", from_)
-    )
+    return hf_rec(e, "h_flow_walk", e.p("insts", insts), e.p("info", info), e.p("from", from_))
 
 
 def _has(e, lst, s):
@@ -193,9 +190,7 @@ def _has(e, lst, s):
 
 
 def _exit_kind(e, insts, info, at):
-    return hf_rec(
-        e, "h_flow_exit_kind", e.p("insts", insts), e.p("info", info), e.p("at", at)
-    )
+    return hf_rec(e, "h_flow_exit_kind", e.p("insts", insts), e.p("info", info), e.p("at", at))
 
 
 def _lower(e, insts, end):
@@ -226,9 +221,7 @@ def _alpha(e, n):
 
 
 def _digit(e, n):
-    return and_b(
-        e, e.mb.operator_ge(n, num(e, ord("0"))), e.mb.operator_le(n, num(e, ord("9")))
-    )
+    return and_b(e, e.mb.operator_ge(n, num(e, ord("0"))), e.mb.operator_le(n, num(e, ord("9"))))
 
 
 def def_flow(e, x, fn_def):
@@ -335,9 +328,7 @@ def def_flow(e, x, fn_def):
                         e.if_else(
                             or_b(e, e.v("al"), e.v("dg")),
                             push(e, e.fld(e.v("st"), "cur"), e.v("b")),
-                            e.seq(
-                                finish, e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 0))
-                            ),
+                            e.seq(finish, e.mb.set(e.fld(e.v("st"), "mode"), _int(e, 0))),
                         ),
                     ),
                     # a number: continues over letters, digits and `.` (`1.5e3`, `2u`)
@@ -365,9 +356,7 @@ def def_flow(e, x, fn_def):
                                     e.fld(e.v("st"), "cur"),
                                     e.list_new(e.mb.types_byte(), e.v("b")),
                                 ),
-                                e.mb.set(
-                                    e.fld(e.v("st"), "member"), e.fld(e.v("st"), "dot")
-                                ),
+                                e.mb.set(e.fld(e.v("st"), "member"), e.fld(e.v("st"), "dot")),
                                 e.mb.set(e.fld(e.v("st"), "dot"), tm.dfalse(e)),
                             ),
                             e.if_else(
@@ -424,10 +413,7 @@ def def_flow(e, x, fn_def):
         "h_flow_info",
         body(
             e,
-            *[
-                e.let(name, e.list_new(int_t(e)))
-                for name in ["close", "open", "lp", "rg", "so", "se", "sl", "sr"]
-            ],
+            *[e.let(name, e.list_new(int_t(e))) for name in ["close", "open", "lp", "rg", "so", "se", "sl", "sr"]],
             e.foreach(
                 e.v("arg"),
                 "_",
@@ -485,9 +471,7 @@ def def_flow(e, x, fn_def):
                         e.if_only(e.eq(_c(e, "d"), _c(e, "sn")), e.incr(_c(e, "sn"))),
                         e.incr(_c(e, "d")),
                         _cset(e, "cr", _add(e, _c(e, "i"), 1)),
-                        e.if_only(
-                            _kind_is(e, e.v("x0"), "loop"), _cset(e, "cl", _c(e, "i"))
-                        ),
+                        e.if_only(_kind_is(e, e.v("x0"), "loop"), _cset(e, "cl", _c(e, "i"))),
                     ),
                 ),
             ),
@@ -612,13 +596,9 @@ def def_flow(e, x, fn_def):
             ),
             e.let(
                 "p",
-                hf_rec(
-                    e, "h_flow_land_at", e.p("insts", insts), e.p("label", e.v("k"))
-                ),
+                hf_rec(e, "h_flow_land_at", e.p("insts", insts), e.p("label", e.v("k"))),
             ),
-            e.if_only(
-                e.mb.operator_lt(e.v("p"), num(e, 0)), ret_m(e, e.dstr("foreign"))
-            ),
+            e.if_only(e.mb.operator_lt(e.v("p"), num(e, 0)), ret_m(e, e.dstr("foreign"))),
             e.let("lp", _get(e, e.fld(info, "loop"), a(e, "at"))),
             e.if_only(
                 e.mb.operator_ge(e.v("lp"), num(e, 0)),
@@ -627,9 +607,7 @@ def def_flow(e, x, fn_def):
                     e.if_only(
                         _has(
                             e,
-                            e.fld(
-                                _walk(e, insts, info, _add(e, e.v("lc"), 1)), "lands"
-                            ),
+                            e.fld(_walk(e, insts, info, _add(e, e.v("lc"), 1)), "lands"),
                             e.v("k"),
                         ),
                         ret_m(e, e.dstr("break")),
@@ -707,17 +685,11 @@ def def_flow(e, x, fn_def):
                                 None,
                                 e.p(
                                     "some",
-                                    e.foreach(
-                                        e.v("en"), "y0", push(e, e.v("out"), e.v("y0"))
-                                    ),
+                                    e.foreach(e.v("en"), "y0", push(e, e.v("out"), e.v("y0"))),
                                 ),
                                 e.p(
                                     "none",
-                                    e.mb.panic(
-                                        e.s(
-                                            "glsl: a block's end is reached without the block's value"
-                                        )
-                                    ),
+                                    e.mb.panic(e.s("glsl: a block's end is reached without the block's value")),
                                 ),
                             ),
                         ),
@@ -783,13 +755,9 @@ def def_flow(e, x, fn_def):
                     push(
                         e,
                         e.v("out"),
-                        e.cat(
-                            hf(e, "h_flow_indent", _c(e, "d")), _m(e, e.v("x0"), "text")
-                        ),
+                        e.cat(hf(e, "h_flow_indent", _c(e, "d")), _m(e, e.v("x0"), "text")),
                     ),
-                    e.if_only(
-                        _kind_is(e, e.v("x0"), "if", "loop", "else"), e.incr(_c(e, "d"))
-                    ),
+                    e.if_only(_kind_is(e, e.v("x0"), "if", "loop", "else"), e.incr(_c(e, "d"))),
                 ),
             ),
             e.ret(e.v("out")),
@@ -872,9 +840,7 @@ def def_flow(e, x, fn_def):
                                     e,
                                     e.eq(_lbl(e, e.v("x0")), _lbl(e, e.v("y0"))),
                                     e.eq(
-                                        _exit_kind(
-                                            e, e.v("arg"), e.v("info"), _c(e, "i")
-                                        ),
+                                        _exit_kind(e, e.v("arg"), e.v("info"), _c(e, "i")),
                                         e.s("outline"),
                                     ),
                                 ),
@@ -945,9 +911,7 @@ def _def_outline(e, x):
                 e.v("bd"),
                 inst_writes(
                     e,
-                    e.cat(
-                        name, e.s(" = "), e.fld(_m(e, x0, "value"), "value"), e.s(";")
-                    ),
+                    e.cat(name, e.s(" = "), e.fld(_m(e, x0, "value"), "value"), e.s(";")),
                     e.list_new(str_(e), name),
                 ),
             ),
@@ -1109,9 +1073,7 @@ def _def_outline(e, x):
                                         push(
                                             e,
                                             e.v("bd"),
-                                            ret_text(
-                                                to_str(e, _add(e, _c(e, "fi"), 1))
-                                            ),
+                                            ret_text(to_str(e, _add(e, _c(e, "fi"), 1))),
                                         ),
                                     ),
                                 ),
@@ -1172,9 +1134,7 @@ def _def_outline(e, x):
                 "x0",
                 "j",
                 e.if_only(
-                    and_b(
-                        e, e.not_(in_range(_c(e, "j"))), _kind_is(e, e.v("x0"), "decl")
-                    ),
+                    and_b(e, e.not_(in_range(_c(e, "j"))), _kind_is(e, e.v("x0"), "decl")),
                     push(e, e.v("cands"), e.v("x0")),
                 ),
             ),

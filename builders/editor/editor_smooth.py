@@ -136,11 +136,7 @@ EXPORTS = [
 ]
 
 
-SPLINE_TYPES = [
-    pre + "_" + f
-    for pre in ["spline", "segs"]
-    for f in ["t", "own", "raw", "ref", "mut"]
-]
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "own", "raw", "ref", "mut"]]
 FIT_TYPES = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
 
 
@@ -174,8 +170,7 @@ def module(e):
         e,
         x,
         "rec",
-        ["rc_ref", "stroke_ref", "points_ref", "pchan_t"]
-        + ["pchan_" + s for s in SELECTORS[1:]],
+        ["rc_ref", "stroke_ref", "points_ref", "pchan_t"] + ["pchan_" + s for s in SELECTORS[1:]],
     )
     enum(e, x, "ssel", SELECTORS)
     vec(e, x, "ssels", "ssel_t")
@@ -470,9 +465,7 @@ def module(e):
 
     def closure(name):
         """An owned closure owning a share of the layer's state."""
-        return component.closure(
-            e, k, name, e.rec(p("sm", component.share(e, k, "sm", v("sm"))))
-        )
+        return component.closure(e, k, name, e.rec(p("sm", component.share(e, k, "sm", v("sm")))))
 
     k.dep(
         x,
@@ -543,10 +536,7 @@ def module(e):
                 k.call(
                     "smc_make",
                     e.rec(
-                        *[
-                            p(c, k.m(v(c), "move", e.tup()))
-                            for c in ["amount_l", "own_l", "shared_b"]
-                        ],
+                        *[p(c, k.m(v(c), "move", e.tup())) for c in ["amount_l", "own_l", "shared_b"]],
                         p("state", k.m(v("sm"), "move", e.tup())),
                     ),
                 )
@@ -626,10 +616,7 @@ def module(e):
                         "tsample_make",
                         e.rec(
                             # the sample's time and position, 0 where the device gave none
-                            *[
-                                p(c, or0(at(v("points"), c, v("j"))))
-                                for c in ["t", "x", "y"]
-                            ],
+                            *[p(c, or0(at(v("points"), c, v("j")))) for c in ["t", "x", "y"]],
                             p("c", k.m(v("cs"), "move", e.tup())),
                         ),
                     ),
@@ -745,7 +732,7 @@ def module(e):
                         k.dcall(
                             "sm_track",
                             v("sm"),
-                            k.ref(e.mb.field(v("spl"), e.n(0)), "stroke"),
+                            k.ref(k.elem(v("spl"), 0), "stroke"),
                         ),
                     ),
                     p("none", trap(e)),
@@ -786,9 +773,7 @@ def module(e):
         ["sm", "i"],
         ["sm_ref", "t_i32"],
         "t_i32",
-        with_fit(
-            k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))
-        ),
+        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))),
     )
     k.dep(
         x,
@@ -829,9 +814,7 @@ def module(e):
             e.let("i", k.i32(0)),
             k.loop(
                 "entries",
-                k.if_(
-                    k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")
-                ),
+                k.if_(k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")),
                 e.let("id", S("st_id_at", sm("st"), sm("sec"), v("i"))),
                 k.if_(
                     k.not_(R("rec_has", v("rec"), v("id"))),

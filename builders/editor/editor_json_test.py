@@ -76,19 +76,11 @@ def module(e):
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key", lambda s: k.eq(J("jr_int", s), e.n(7))), e.n(0))),
             k.check(k.ne(ev_is("array_begin"), e.n(0))),
-            k.check(
-                k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(1))), e.n(0))
-            ),
-            k.check(
-                k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(-20))), e.n(0))
-            ),
-            k.check(
-                k.ne(ev_is("string", lambda s: k.eq(e.fld(s, "len"), e.n(6))), e.n(0))
-            ),
+            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(1))), e.n(0))),
+            k.check(k.ne(ev_is("number", lambda s: k.eq(J("jr_int", s), e.n(-20))), e.n(0))),
+            k.check(k.ne(ev_is("string", lambda s: k.eq(e.fld(s, "len"), e.n(6))), e.n(0))),
             k.check(k.ne(ev_is("array_end"), e.n(0))),
-            k.check(
-                k.ne(ev_is("key", lambda s: k.eq(e.fld(s, "len"), e.n(1))), e.n(0))
-            ),
+            k.check(k.ne(ev_is("key", lambda s: k.eq(e.fld(s, "len"), e.n(1))), e.n(0))),
             # the inner object copied out as text, then the document ends
             e.let("inner", k.call("bytes_new", e.tup())),
             J("jp_value", v("p"), v("inner")),
@@ -100,11 +92,7 @@ def module(e):
             k.check(k.ne(ev_is("object_begin"), e.n(0))),
             k.check(k.ne(ev_is("key"), e.n(0))),
             J("jp_skip", v("p")),
-            k.check(
-                k.ne(
-                    ev_is("key", lambda s: k.eq(byte(s, e.n(0)), e.n(ord("k")))), e.n(0)
-                )
-            ),
+            k.check(k.ne(ev_is("key", lambda s: k.eq(byte(s, e.n(0)), e.n(ord("k")))), e.n(0))),
             # null or a value
             e.let("p", J("jp_new", text(INNER))),
             k.check(k.ne(ev_is("object_begin"), e.n(0))),

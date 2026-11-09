@@ -23,8 +23,9 @@ Method arguments and results are scalars (an i32 handle, a pointer, a number); t
 building on interface values (closure-wasm.atz).
 """
 
-from ..eco_mb import p
 from .. import target_mb as tm
+
+from ..eco_mb import p
 from ..core import values
 from ..memory import destructor
 from ..target_mb import (
@@ -63,7 +64,6 @@ from ..target_mb import (
     in_,
     int_t,
     is_equal,
-    key_str,
     loc,
     lookup,
     lookup_v,
@@ -113,9 +113,9 @@ def _it(e, x):
                     e,
                     "it_meth",
                     p("ht", outer(e)),
-                    p("self", e.call_m(e.v("m0"), "self", e.tup())),
-                    p("index", e.fld(e.v("mi"), "v")),
-                    p("method", e.v("m0")),
+                    p("self", e.call_m(e.fld(e.v("mf"), "value", "m"), "self", e.tup())),
+                    p("index", e.fld(e.v("mf"), "value", "at")),
+                    p("method", e.fld(e.v("mf"), "value", "m")),
                     p(
                         "recv",
                         cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value"))),
@@ -126,51 +126,12 @@ def _it(e, x):
 
     field_body = body(
         e,
-        e.if_only(
-            e.not_(
-                has_b(
-                    e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()
-                )
-            ),
-            ret_m(e, err_cve(e, loc(e), "interface: field must be a constant string")),
-        ),
         e.let(
-            "key",
-            bim(
-                e,
-                e.mb.eval_aspect_string_const(),
-                "get",
-                lookup_v(
-                    e, xx(e), cve_type(e, a(e, "key")), e.mb.eval_aspect_string_const()
-                ),
-                cve_value(e, a(e, "key")),
-            ),
+            "mf",
+            tm.member_find(e, in_(e, "methods"), lt(e, "imeth"), lambda m: e.call_m(m, "key", e.tup()), a(e, "key")),
         ),
-        e.let("mi", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            in_(e, "methods"),
-            "m0",
-            e.seq(
-                e.if_only(
-                    e.eq(e.call_m(e.v("m0"), "name", e.tup()), e.v("key")),
-                    ret_m(e, ok_cve(e, method_value())),
-                ),
-                e.incr(e.fld(e.v("mi"), "v")),
-            ),
-        ),
-        e.ret(err_cve(e, loc(e), e.cat(e.s("interface has no method "), e.v("key")))),
-    )
-    keys = e.seq(
-        e.let("ks", e.list_new(e.mb.types_constkey())),
-        e.foreach(
-            in_(e, "methods"),
-            "m0",
-            e.push(
-                e.v("ks"),
-                e.mb.as_(e.call_m(e.v("m0"), "name", e.tup()), e.mb.types_constkey()),
-            ),
-        ),
-        e.ret(e.v("ks")),
+        e.if_only(e.fld(e.v("mf"), "is_some"), ret_m(e, ok_cve(e, method_value()))),
+        e.ret(err_cve(e, loc(e), e.cat(e.s("interface has no method "), tm.key_str(e, a(e, "key"))))),
     )
     # The bound method type: the declared method (`method`, at `index` in the vtable, declared with `self`) bound to
     # a receiver; a call runs through the vtable (below), so one type serves every declared method.
@@ -185,7 +146,7 @@ def _it(e, x):
             p("index", int_t(e)),
             p("method", t(e, "imeth")),
         ],
-        desc_expr=e.cat(e.s("interface."), e.call_m(in_(e, "method"), "name", e.tup())),
+        desc_expr=e.cat(e.s("interface."), tm.key_str(e, e.call_m(in_(e, "method"), "key", e.tup()))),
         tracked=True,
     )
     handle_type(
@@ -202,23 +163,15 @@ def _it(e, x):
         desc_expr=e.s("interface"),
         identity="id",
         identity_eq=lambda e_, xx_, mine, theirs: e_.eq(mine, theirs),
-        field=(field_body, keys),
+        field=field_body,
         extra_dispatch=[
             (e.lower(e.v("size_id")), outer(e)),
             (e.lower(e.v("align_id")), outer(e)),
         ],
     )
     # An interface value's size (values.atz): the pair's two i32s, so records and vecs can hold one.
-    x.append(
-        e.impl_interface(
-            e.v("it"), e.fld(e.v("values"), "size_i"), p("size", e.int_of(8))
-        )
-    )
-    x.append(
-        e.impl_interface(
-            e.v("it"), e.fld(e.v("values"), "align_i"), p("align", e.int_of(4))
-        )
-    )
+    x.append(e.impl_interface(e.v("it"), e.fld(e.v("values"), "size_i"), p("size", e.int_of(8))))
+    x.append(e.impl_interface(e.v("it"), e.fld(e.v("values"), "align_i"), p("align", e.int_of(4))))
     # How a bound method borrows its receiver: as the method was declared; its result is a value.
     x.append(
         e.impl_interface(
@@ -253,16 +206,12 @@ def _it(e, x):
                     e.let("mret", e.call_m(e.v("m"), "ret", e.tup())),
                     e.let("pv", acc(e, xx(e), e.v("ht"), "it_m", "pv")),
                     e.let("pt", acc(e, xx(e), e.v("ht"), "it_m", "pt")),
-                    e.let(
-                        "noarg", is_equal(e, xx(e), e.v("marg"), e.lower(e.v("void")))
-                    ),
+                    e.let("noarg", is_equal(e, xx(e), e.v("marg"), e.lower(e.v("void")))),
                     e.let(
                         "fnt",
                         e.if_else(
                             e.v("noarg"),
-                            fn_type_of(
-                                e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")
-                            ),
+                            fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.v("mret")),
                             fn_type_of(
                                 e,
                                 e.lower(e.v("lib")),
@@ -271,9 +220,7 @@ def _it(e, x):
                             ),
                         ),
                     ),
-                    e.let(
-                        "frt", e.call(e.lower(e.fld(e.v("lib"), "h_fnref")), e.v("fnt"))
-                    ),
+                    e.let("frt", e.call(e.lower(e.fld(e.v("lib"), "h_fnref")), e.v("fnt"))),
                     e.let("kidx", in_(e, "index")),
                     *call_result(
                         e,
@@ -284,9 +231,7 @@ def _it(e, x):
                                 e.seq(
                                     e.let(
                                         "__s",
-                                        e.mb.as_(
-                                            graft(e, e.v("recv")), e.lower(e.v("pt"))
-                                        ),
+                                        e.mb.as_(graft(e, e.v("recv")), e.lower(e.v("pt"))),
                                     ),
                                     e.let("__o", e.mb.field(e.v("__s"), e.n(0))),
                                     e.let("__v", e.mb.field(e.v("__s"), e.n(1))),
@@ -299,8 +244,10 @@ def _it(e, x):
                                                 e.fld(e.v("lib"), "int_to_fnref"),
                                                 BODY_MOD,
                                             ),
-                                            e.mb.field(
-                                                e.v("__v"), e.lower(e.v("kidx"))
+                                            tm.ptr_at(
+                                                e,
+                                                e.v("__v"),
+                                                e.lower(e.v("kidx")),
                                             ),
                                             e.lower(e.v("frt")),
                                         ),
@@ -342,15 +289,11 @@ def _declare(e, x):
             e.v("mfields"),
             "ment",
             e.seq(
-                e.let("mname", key_str(e, e.fld(e.v("ment"), "key"))),
+                e.let("mname", e.fld(e.v("ment"), "key")),
                 e.let("sigcv", unwrap_cve_m(e, e.fld(e.v("ment"), "value"))),
                 *record_fields(e, "iface.declare", e.v("sigcv"), "sig"),
-                *const_type_arg(
-                    e, "iface.declare", field(e, e.v("sig"), "arg"), "margt"
-                ),
-                *const_type_arg(
-                    e, "iface.declare", field(e, e.v("sig"), "ret"), "mrett"
-                ),
+                *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "arg"), "margt"),
+                *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "ret"), "mrett"),
                 e.let("selfcv", field(e, e.v("sig"), "self")),
                 e.if_only(
                     e.not_(
@@ -407,19 +350,15 @@ def _declare(e, x):
                     mk(
                         e,
                         "imeth",
-                        p("name", e.v("mname")),
+                        p("key", e.v("mname")),
                         p("arg", e.v("margt")),
                         p("ret", e.v("mrett")),
                         p(
                             "self",
                             e.if_else(
                                 e.eq(e.v("mself"), e.s("mut")),
-                                e.call(
-                                    e.lower(e.fld(e.v("values"), "ms_mut")), e.rec()
-                                ),
-                                e.call(
-                                    e.lower(e.fld(e.v("values"), "ms_shared")), e.rec()
-                                ),
+                                e.call(e.lower(e.fld(e.v("values"), "ms_mut")), e.rec()),
+                                e.call(e.lower(e.fld(e.v("values"), "ms_shared")), e.rec()),
                             ),
                         ),
                     ),
@@ -473,8 +412,10 @@ def _declare(e, x):
                                             e.fld(e.v("lib"), "int_to_fnref"),
                                             BODY_MOD,
                                         ),
-                                        e.mb.field(
-                                            e.v("__v"), up(e, e.v("nidx"), BODY_HOST)
+                                        tm.ptr_at(
+                                            e,
+                                            e.v("__v"),
+                                            up(e, e.v("nidx"), BODY_HOST),
                                         ),
                                         up(e, e.v("dref_t"), BODY_HOST),
                                     ),
@@ -593,9 +534,7 @@ def _impl(e, x):
             ),
         )
     )
-    parts.append(
-        e.let("own", e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("ifacet")))
-    )
+    parts.append(e.let("own", e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("ifacet"))))
     parts.append(
         e.if_only(
             e.not_(has(e, xx(e), e.v("raw"), "it_m")),
@@ -656,9 +595,7 @@ def _impl(e, x):
                     p("params", e.list_new(e.mb.types_string(), e.s("self"))),
                     p(
                         "ty",
-                        fn_type_of(
-                            e, e.lower(e.v("lib")), [e.v("under")], e.lower(e.v("void"))
-                        ),
+                        fn_type_of(e, e.lower(e.v("lib")), [e.v("under")], e.lower(e.v("void"))),
                     ),
                     p("body", e.v("dbody")),
                 ),
@@ -691,9 +628,7 @@ def _impl(e, x):
         )
 
     def key_fn(key):
-        return e.call(
-            e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", key))
-        )
+        return e.call(e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", key)))
 
     def check_fn(key, expected, what):
         return e.if_only(
@@ -720,7 +655,7 @@ def _impl(e, x):
             acc(e, xx(e), e.v("raw"), "it_m", "methods"),
             "m0",
             e.seq(
-                e.let("mname", e.call_m(e.v("m0"), "name", e.tup())),
+                e.let("mname", e.call_m(e.v("m0"), "key", e.tup())),
                 e.let("margt", e.call_m(e.v("m0"), "arg", e.tup())),
                 e.let(
                     "expected",
@@ -749,9 +684,7 @@ def _impl(e, x):
                     "method",
                 ),
                 e.let("key", fn_key(e.v("fw"))),
-                check_fn(
-                    e.v("key"), e.v("expected"), e.cat(e.s("method "), e.v("mname"))
-                ),
+                check_fn(e.v("key"), e.v("expected"), e.cat(e.s("method "), tm.key_str(e, e.v("mname")))),
                 e.push(e.v("keys"), e.v("key")),
             ),
         )
@@ -823,13 +756,7 @@ def _impl(e, x):
             ),
         )
     )
-    parts.append(
-        e.ret(
-            const_eval_in(
-                e, xx(e), loc(e), e.stage(e.rec(p("upcast", e.lower(e.v("upcast")))))
-            )
-        )
-    )
+    parts.append(e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.rec(p("upcast", e.lower(e.v("upcast"))))))))
     const_fn(
         e,
         x,
@@ -861,23 +788,21 @@ def module(e):
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
-    x.append(
-        e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pi32"))))
-    )
+    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pi32")))))
     def_obj(
         e,
         x,
         "imeth",
         "interface method",
         e.rec(
-            p("name", e.mb.types_string()),
+            p("key", e.mb.types_constkey()),
             p("arg", ty(e)),
             p("ret", ty(e)),
             p("self", _mself_t(e)),
         ),
     )
     for f, ft in [
-        ("name", e.mb.types_string()),
+        ("key", e.mb.types_constkey()),
         ("arg", ty(e)),
         ("ret", ty(e)),
         ("self", _mself_t(e)),

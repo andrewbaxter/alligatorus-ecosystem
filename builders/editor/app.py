@@ -145,9 +145,7 @@ class App:
                     e.rec(
                         p(
                             "fields",
-                            e.rec(
-                                *[p(name, field_type(ty)) for name, ty in record_fields]
-                            ),
+                            e.rec(*[p(name, field_type(ty)) for name, ty in record_fields]),
                         )
                     ),
                 ),
@@ -236,9 +234,7 @@ class App:
             known = k.or_(known, k.eq(tag, e.n(t)))
         out = component.constant(e, k, "fs_req", self.reqs[-1][0])
         for name, t in reversed(self.reqs[:-1]):
-            out = k.ifelse(
-                k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out
-            )
+            out = k.ifelse(k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out)
         return [k.if_(k.not_(known), component.trap(e)), e.let("req", out)]
 
     def implement(self, name, iface, own, methods):
@@ -345,9 +341,7 @@ class App:
         `stop`."""
         e = self.e
         self.has_frame = True
-        self.closure(
-            "frame", "frame_cb_t", "time", e.seq(self.ui("frame_begin"), body_), False
-        )
+        self.closure("frame", "frame_cb_t", "time", e.seq(self.ui("frame_begin"), body_), False)
 
     def finish(self, start, fields, sync, fs, stop):
         """Defines the protocol's exports around the editor's code and returns the module's top level: `start`
@@ -387,9 +381,7 @@ class App:
                         ),
                     ),
                 ),
-                k.set(
-                    self.cell(), k.call("app_opt_some", k.m(v("a"), "move", e.tup()))
-                ),
+                k.set(self.cell(), k.call("app_opt_some", k.m(v("a"), "move", e.tup()))),
                 k.call("doc_open", *self.ts("app_doc_name"), *self.ts("app_doc_key")),
                 # the frame handler, owned by editor-ui's frame state until `stop`
                 self.ui("frame_set", k.m(v("frame_v"), "move", e.tup())),
@@ -407,16 +399,12 @@ class App:
                 k.set(self.cell(), k.call("app_opt_none")),
             ),
         )
-        self.export(
-            "alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n")))
-        )
+        self.export("alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n"))))
         self.export(
             "doc_ptr",
             [],
             "fn_ret_i32_t",
-            self.with_app(
-                k.ret(k.addr(e.fld(k.lib("state", "st_doc", self.st()), "data")))
-            ),
+            self.with_app(k.ret(k.addr(e.fld(k.lib("state", "st_doc", self.st()), "data")))),
         )
         self.export(
             "doc_len",
@@ -469,9 +457,7 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.fin.append(
-            e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render")))
-        )
+        self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render"))))
         return self.fin
 
     # --- staged ---
@@ -486,9 +472,7 @@ class App:
             return component.constant(e, k, "fs_status", variant)
 
         return [
-            k.if_(
-                k.or_(k.lt(status_i, e.n(0)), k.gt(status_i, e.n(1))), component.trap(e)
-            ),
+            k.if_(k.or_(k.lt(status_i, e.n(0)), k.gt(status_i, e.n(1))), component.trap(e)),
             e.let("status", k.ifelse(k.eq(status_i, e.n(0)), c("ok"), c("failed"))),
         ]
 

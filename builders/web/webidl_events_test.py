@@ -245,9 +245,7 @@ def module(e):
             "h_height",
             canvas_raw,
             e.call(
-                e.fld(
-                    e.mb.operator_add(_call(e, "h_tilt_x", e.v("pe")), e.n(100)), "wrap"
-                ),
+                e.fld(e.mb.operator_add(_call(e, "h_tilt_x", e.v("pe")), e.n(100)), "wrap"),
                 e.lower(e.v("t_u32")),
             ),
         ),
@@ -256,9 +254,7 @@ def module(e):
             e,
             "h_tab_index",
             body_raw,
-            e.call(
-                e.fld(_call(e, "h_seq_len", e.v("seq")), "wrap"), e.lower(e.v("t_i32"))
-            ),
+            e.call(e.fld(_call(e, "h_seq_len", e.v("seq")), "wrap"), e.lower(e.v("t_i32"))),
         ),
     )
     attr = _str(e, "data-key")
@@ -289,9 +285,7 @@ def module(e):
                             p("callable", e.v("ev_cb_t")),
                             p(
                                 "capture",
-                                e.rec(
-                                    *[p(c, e.fld(e.v(c + "_h"), "type")) for c in caps]
-                                ),
+                                e.rec(*[p(c, e.fld(e.v(c + "_h"), "type")) for c in caps]),
                             ),
                             p("body", e.stage(body_)),
                         ),
@@ -330,9 +324,7 @@ def module(e):
 
     def body_dup():
         """A duplicate of the body handle, owned (`handle_dup` yields any handle; adopted as the body's type)."""
-        return e.mb.as_(
-            _call(e, "h_dup", e.v("body")), e.lower(e.fld(e.v("body_h"), "own"))
-        )
+        return e.mb.as_(_call(e, "h_dup", e.v("body")), e.lower(e.fld(e.v("body_h"), "own")))
 
     start_body = e.stage(
         e.seq(
@@ -376,9 +368,7 @@ def module(e):
                                     p(
                                         "canvas",
                                         e.mb.as_(
-                                            e.call(
-                                                e.fld(e.v("canvas"), "move"), e.tup()
-                                            ),
+                                            e.call(e.fld(e.v("canvas"), "move"), e.tup()),
                                             e.lower(e.fld(e.v("canvas_h"), "own")),
                                         ),
                                     ),
@@ -388,9 +378,7 @@ def module(e):
                         ),
                         e.let(
                             "on_key",
-                            e.call(
-                                e.lower(e.v("key_make")), e.rec(p("body", body_dup()))
-                            ),
+                            e.call(e.lower(e.v("key_make")), e.rec(p("body", body_dup()))),
                         ),
                         listen(e.v("body"), "pointerdown", "on_down"),
                         listen(e.v("body"), "keydown", "on_key"),

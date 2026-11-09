@@ -3,6 +3,7 @@ number of failed checks on an i32 vec (push 100, sum, slice checks as in vec-tes
 a vec of (i32, i32) pairs (push, read by component, assign through `at`)."""
 
 from .. import target_mb as tm
+
 from .. import apps
 from ..apps import fails_check, wasi_finish, wasi_setup, wasi_top
 
@@ -121,9 +122,7 @@ def module(e):
                     COUNT,
                     e.mb.set(
                         e.v("sum2"),
-                        e.mb.operator_add(
-                            e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))
-                        ),
+                        e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))),
                     ),
                 ),
                 check(e.eq(e.v("sum2"), e.n(COUNT * (COUNT - 1) // 2))),
@@ -192,11 +191,11 @@ def module(e):
                 e.let("s", e.call(lo("bytes_new"), e.tup())),
                 *[method("s", "push", e.n(b)) for b in MESSAGE],
                 e.mb.set(
-                    e.mb.field(lo("iov"), e.n(0)),
+                    tm.ptr_at(e, lo("iov"), e.n(0)),
                     tm.conv(e, lo("ptr_to_int"), e.fld(e.v("s"), "data"), lo("t_u32")),
                 ),
                 e.mb.set(
-                    e.mb.field(lo("iov"), e.n(1)),
+                    tm.ptr_at(e, lo("iov"), e.n(1)),
                     e.call(e.fld(e.fld(e.v("s"), "len"), "wrap"), lo("t_u32")),
                 ),
                 e.call(

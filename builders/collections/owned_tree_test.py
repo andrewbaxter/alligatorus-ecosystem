@@ -6,6 +6,7 @@ after: it adopts the next node as an owned node, so dropping the
 root destroys the whole chain (counted into a cell). The exit status is the number of failed checks.
 """
 
+from .. import target_mb as tm
 from ..apps import WASM, AppTest
 from ..memory import destructor
 from ..target_mb import conv
@@ -58,9 +59,7 @@ def module(e):
     for f in ["own", "new"]:
         app.top.append(e.let("node_" + f, e.fld(e.v("nt"), f)))
     lo = app.lo
-    counter = e.mb.field(
-        conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0)
-    )
+    counter = tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
     null = e.mb.as_(e.n(0), lo("t_pv"))
 
     def as_raw(pv):
@@ -99,9 +98,7 @@ def module(e):
         return e.call(lo("node_new"), e.rec(e.p("v", e.n(v)), e.p("next", next_)))
 
     def forgotten(name):
-        return conv(
-            e, lo("ptr_cast"), e.call(e.fld(e.v(name), "forget"), e.tup()), lo("t_pv")
-        )
+        return conv(e, lo("ptr_cast"), e.call(e.fld(e.v(name), "forget"), e.tup()), lo("t_pv"))
 
     return app.finish(
         [

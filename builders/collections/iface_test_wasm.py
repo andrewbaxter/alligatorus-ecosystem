@@ -4,6 +4,8 @@ through owned interface values whose drops run the right destroys, and by a plai
 value owns nothing, its drop destroys nothing); its exit status has a bit per failed check.
 """
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
@@ -56,9 +58,7 @@ def module(e):
 
     # The dependencies' bodies lower the top's values.
     def cell(ptr):
-        return e.mb.field(
-            conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
 
     def block(name):
         return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
@@ -122,23 +122,26 @@ def module(e):
                 e.rec(
                     p(
                         "methods",
-                        e.rec(
-                            p(
-                                "inc",
-                                e.rec(
-                                    p("arg", e.v("t_i32")),
-                                    p("ret", e.v("t_void")),
-                                    p("self", e.s("mut")),
+                        # `get` is keyed by the integer 0: a method's key is any constkey
+                        e.mb.record(
+                            [
+                                (
+                                    e.s("inc"),
+                                    e.rec(
+                                        p("arg", e.v("t_i32")),
+                                        p("ret", e.v("t_void")),
+                                        p("self", e.s("mut")),
+                                    ),
                                 ),
-                            ),
-                            p(
-                                "get",
-                                e.rec(
-                                    p("arg", e.v("t_void")),
-                                    p("ret", e.v("t_i32")),
-                                    p("self", e.s("shared")),
+                                (
+                                    e.n(0),
+                                    e.rec(
+                                        p("arg", e.v("t_void")),
+                                        p("ret", e.v("t_i32")),
+                                        p("self", e.s("shared")),
+                                    ),
                                 ),
-                            ),
+                            ]
                         ),
                     )
                 ),
@@ -165,7 +168,7 @@ def module(e):
                             p("self", e.v(selft)),
                             p(
                                 "methods",
-                                e.rec(p("inc", e.v(inc)), p("get", e.v("a_get"))),
+                                e.mb.record([(e.s("inc"), e.v(inc)), (e.n(0), e.v("a_get"))]),
                             ),
                         ),
                     ),
@@ -185,12 +188,12 @@ def module(e):
     check = fails_check(e)
 
     def bcell(name):
-        return e.mb.field(
-            conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
-    def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+    def method(v, key, *args):
+        """The method `key` (a name, or a key expression) of `v` called over `args`."""
+        member = e.fld(e.v(v), key) if isinstance(key, str) else e.mb.field(e.v(v), key)
+        return e.call(member, args[0] if len(args) == 1 else e.tup(*args))
 
     wasi_finish(
         e,
@@ -203,23 +206,19 @@ def module(e):
             e.seq(
                 e.let(
                     "a",
-                    e.mb.as_(
-                        e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv")), lo("a_own")
-                    ),
+                    e.mb.as_(e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv")), lo("a_own")),
                 ),
                 e.let(
                     "b",
-                    e.mb.as_(
-                        e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")), lo("b_own")
-                    ),
+                    e.mb.as_(e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")), lo("b_own")),
                 ),
                 e.let("x", e.call(lo("a_up"), method("a", "forget"))),
                 e.let("y", e.call(lo("b_up"), method("b", "forget"))),
                 method("x", "inc", e.n(5)),
                 method("y", "inc", e.n(5)),
                 method("y", "inc", e.n(3)),
-                check(e.eq(method("x", "get", e.tup()), e.n(5))),
-                check(e.eq(method("y", "get", e.tup()), e.n(15))),
+                check(e.eq(method("x", e.n(0), e.tup()), e.n(5))),
+                check(e.eq(method("y", e.n(0), e.tup()), e.n(15))),
                 # nothing destroyed while x and y live
                 check(e.eq(bcell("counter_cell"), e.n(0))),
             ),
@@ -227,12 +226,10 @@ def module(e):
             e.seq(
                 e.let(
                     "z",
-                    e.call(
-                        lo("c_up"), e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv"))
-                    ),
+                    e.call(lo("c_up"), e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv"))),
                 ),
                 method("z", "inc", e.n(2)),
-                check(e.eq(method("z", "get", e.tup()), e.n(7))),
+                check(e.eq(method("z", e.n(0), e.tup()), e.n(7))),
             ),
             check(e.eq(bcell("counter_cell"), e.n(11))),
         ],

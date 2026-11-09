@@ -109,6 +109,9 @@ per float the first type of each integer category too wide for it), or *once*.
 | D7 | option: `some`, `none`, `match` | numeric |
 | D8 | self-referential type: a three-node list walked | numeric |
 | D9 | mutually recursive types walked across | numeric |
+| K1 | bindings named by each kind of key: an int, a bool, a unique, a tuple, a record, a string | numeric |
+| K2 | a struct whose fields are keyed by each kind of key: constructed from a record literal, read, a field assigned | numeric |
+| K3 | a tuple and a record keyed `1` then `0` cast to the struct keyed `0`, `1` (a tuple is the record of its indices) | numeric |
 | O1 | interface with two implementations, called through the interface | numeric |
 
 Negative (each rejected form must fail to build; the case's accepted forms must pass):
@@ -158,6 +161,11 @@ its accepted-forms module failing and "n/m accepted" counts rejected modules tha
 the kit (its GAPS, EXCLUSIONS and CHECK_EXCLUSIONS; `tests/matrix/excluded`). There are no gaps left; every test
 passes (569 tests, 0 failed).
 
+2026-11-08: const keys (K1 to K3: a key is a string, an integer by value, a bool, a unique, or a tuple/record of
+keys; a tuple is the record keyed 0..n-1; targets name fields themselves, by position in canonical key order; js
+structs are `js.record_declare`/`js.record_impl`, local records, `js.object` stays the host-object declaration):
+the full suite passes (741 tests, 0 failed).
+
 | case | dynamic | wat | llvm | js | glsl |
 |---|---|---|---|---|---|
 | N1 const to each type | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -193,6 +201,9 @@ passes (569 tests, 0 failed).
 | D7 an option: some, none, match | ✓ | ✓ | ✓ | ✓ | excl |
 | D8 a self-referential type: a list of three nodes, summed by walking it | ✓ | excl | excl | ✓ | excl |
 | D9 mutually recursive types, walked across | ✓ | excl | excl | ✓ | excl |
+| K1 bindings named by each kind of key | ✓ | ✓ | ✓ | ✓ | ✓ |
+| K2 a struct keyed by each kind of key: construct, read, assign | ✓ | ✓ | ✓ | ✓ | ✓ |
+| K3 a tuple is the record of its indices | ✓ | ✓ | ✓ | ✓ | ✓ |
 | O1 an interface with two implementations, called through the interface | ✓ | ✓ | ✓ | ✓ | excl |
 | X1 non-integral const to an integer type | ✓ | ✓ | ✓ | ✓ | ✓ |
 | X2 negative const to an unsigned type | ✓ | ✓ | ✓ | ✓ | ✓ |

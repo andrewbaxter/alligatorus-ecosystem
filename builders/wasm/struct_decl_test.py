@@ -35,8 +35,9 @@ def _types(e, app, implement):
 
 
 def _checks(e, lo, check, err):
-    def fld(base, name):
-        return e.mb.field(base, e.s(name))
+    def fld(ptr, name):
+        """Field `name` of the record the pointer `ptr` points at (its element 0)."""
+        return e.mb.field(tm.ptr_at(e, ptr, e.n(0)), e.s(name))
 
     def block(name, to):
         return tm.conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo(to))

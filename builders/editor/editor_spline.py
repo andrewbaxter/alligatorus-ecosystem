@@ -125,11 +125,7 @@ UI_TYPES = [
     "button_t",
     "button_own",
 ]
-SPLINE_TYPES = [
-    pre + "_" + f
-    for pre in ["spline", "segs", "samples"]
-    for f in ["t", "own", "raw", "ref", "mut"]
-] + [
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "own", "raw", "ref", "mut"]] + [
     "pt_t",
     "near_t",
 ]
@@ -228,9 +224,7 @@ def module(e):
             ),
         )
     )
-    x.append(
-        e.let("drag_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("dragging_t")))
-    )
+    x.append(e.let("drag_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("dragging_t"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:
         x.append(e.let("drag_opt_" + f, e.fld(e.v("drag_opt_r"), g)))
     for pre, iface in HANDLES:
@@ -310,10 +304,7 @@ def module(e):
     def lib(name):
         return lambda fn, *args: k.lib(name, fn, *args)
 
-    J, S, U, C, SM, SP, T, M = (
-        lib(n)
-        for n in ["json", "state", "ui", "canvas", "smooth", "spline", "types", "math"]
-    )
+    J, S, U, C, SM, SP, T, M = (lib(n) for n in ["json", "state", "ui", "canvas", "smooth", "spline", "types", "math"])
 
     def ts(name):
         return k.sconst(name)
@@ -396,11 +387,7 @@ def module(e):
     def bezier():
         """The Bézier geometry constant (vector-spline's enumeration, lowered from the import where used)."""
         return e.call(
-            e.lower(
-                e.call_m(
-                    e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s("bezier")
-                )
-            ),
+            e.lower(e.call_m(e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s("bezier"))),
             e.tup(),
         )
 
@@ -487,9 +474,7 @@ def module(e):
                     v("any"),
                     k.call(
                         "rect_opt_some",
-                        k.make(
-                            "rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")
-                        ),
+                        k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
                     ),
                     k.call("rect_opt_none", e.tup()),
                 )
@@ -541,9 +526,7 @@ def module(e):
                                                 v("p"),
                                                 "string",
                                                 k.set(
-                                                    node_value(
-                                                        v("sp"), v("i"), what, c
-                                                    ),
+                                                    node_value(v("sp"), v("i"), what, c),
                                                     SP("sp_geom_of_name", v("ev")),
                                                 ),
                                             )
@@ -554,9 +537,7 @@ def module(e):
                                                 v("p"),
                                                 "number",
                                                 k.set(
-                                                    node_value(
-                                                        v("sp"), v("i"), what, c
-                                                    ),
+                                                    node_value(v("sp"), v("i"), what, c),
                                                     J("jr_num", v("ev")),
                                                 ),
                                             )
@@ -694,9 +675,7 @@ def module(e):
         )
 
     def sel_set(stroke, node):
-        return k.set(
-            ed("sel"), k.call("sel_opt_some", k.make("sel_t", stroke=stroke, node=node))
-        )
+        return k.set(ed("sel"), k.call("sel_opt_some", k.make("sel_t", stroke=stroke, node=node)))
 
     def sel_clear():
         return k.set(ed("sel"), k.call("sel_opt_none"))
@@ -830,9 +809,7 @@ def module(e):
                                 SP(
                                     "sp_copy",
                                     e.fld(v("ea"), "sp"),
-                                    e.fld(
-                                        k.ref(e.mb.field(v("fpl"), e.n(0)), "fit"), "sp"
-                                    ),
+                                    e.fld(k.ref(k.elem(v("fpl"), 0), "fit"), "sp"),
                                 ),
                             ),
                             p("none", trap(e)),
@@ -879,9 +856,7 @@ def module(e):
             e.let("i", k.i32(0)),
             k.loop(
                 "entries",
-                k.if_(
-                    k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")
-                ),
+                k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
                 e.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
                 e.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
                 e.let("p", J("jp_new", v("text"))),
@@ -991,11 +966,7 @@ def module(e):
         ("reset_make", "ed_on_reset", False),
     ]:
         cap = e.fld(e.v("self"), "ed")
-        call = (
-            k.dcall(handler, cap, e.fld(e.v("self"), "sm"))
-            if with_sm
-            else k.dcall(handler, cap)
-        )
+        call = k.dcall(handler, cap, e.fld(e.v("self"), "sm")) if with_sm else k.dcall(handler, cap)
         captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else [])
         x.append(
             e.let(
@@ -1106,10 +1077,7 @@ def module(e):
                 k.call(
                     "edc_make",
                     e.rec(
-                        *[
-                            p(c, k.m(v(c), "move", e.tup()))
-                            for c in ["geom_l", "interp_l", "reset"]
-                        ],
+                        *[p(c, k.m(v(c), "move", e.tup())) for c in ["geom_l", "interp_l", "reset"]],
                         p("state", k.m(v("ed"), "move", e.tup())),
                     ),
                 )
@@ -1157,9 +1125,7 @@ def module(e):
     def bezier_before(sp, node):
         """Whether `node` has a segment before it, a Bézier one (`and_` short-circuits: the index is read only when
         there is one)."""
-        return k.and_(
-            k.gt(node, e.n(0)), k.eq(nat(sp, "geom", k.sub(node, e.n(1))), bezier())
-        )
+        return k.and_(k.gt(node, e.n(0)), k.eq(nat(sp, "geom", k.sub(node, e.n(1))), bezier()))
 
     def bezier_after(sp, node):
         return k.and_(
@@ -1276,9 +1242,7 @@ def module(e):
                         e.seq(),
                         setv(
                             "again",
-                            k.and_(
-                                k.eq(v("bs"), v("stroke")), k.eq(v("bn"), v("node"))
-                            ),
+                            k.and_(k.eq(v("bs"), v("stroke")), k.eq(v("bn"), v("node"))),
                         ),
                     ),
                     sel_set(v("bs"), v("bn")),
@@ -1346,12 +1310,8 @@ def module(e):
                                         p(
                                             "node",
                                             e.seq(
-                                                k.set(
-                                                    nat(v("sp"), "x", v("n")), v("wx")
-                                                ),
-                                                k.set(
-                                                    nat(v("sp"), "y", v("n")), v("wy")
-                                                ),
+                                                k.set(nat(v("sp"), "x", v("n")), v("wx")),
+                                                k.set(nat(v("sp"), "y", v("n")), v("wy")),
                                             ),
                                         ),
                                         p(
@@ -1584,9 +1544,7 @@ def module(e):
                     ),
                 ),
             ),
-            k.if_(
-                k.not_(k.and_(v("found"), k.lt(v("best"), v("tol")))), k.ret(k.b(False))
-            ),
+            k.if_(k.not_(k.and_(v("found"), k.lt(v("best"), v("tol")))), k.ret(k.b(False))),
             with_sp(
                 v("bid"),
                 "mut",
@@ -1721,9 +1679,7 @@ def module(e):
                     # the sample scratch, written per stroke (the layer is taken mutably for it)
                     e.let("smp", k.mut(ed("smp"), "samples")),
                     e.let("selected", k.b(False)),
-                    with_sel(
-                        e.seq(), e.mb.set(v("selected"), k.eq(v("id"), v("stroke")))
-                    ),
+                    with_sel(e.seq(), e.mb.set(v("selected"), k.eq(v("id"), v("stroke")))),
                     C(
                         "cv_style",
                         v("cv"),
@@ -1768,9 +1724,7 @@ def module(e):
                             at(v("smp"), "x", v("g")),
                             at(v("smp"), "y", v("g")),
                             sample_channel_at(k, e, v("smp"), v("g"), cd("slot")),
-                            sample_channel_at(
-                                k, e, v("smp"), v("g"), k.add(cd("slot"), e.n(1))
-                            ),
+                            sample_channel_at(k, e, v("smp"), v("g"), k.add(cd("slot"), e.n(1))),
                         ),
                     ),
                     # the selected node's channels: the active one strong with its handle, the others faint
@@ -1790,9 +1744,7 @@ def module(e):
                                 white(
                                     e,
                                     k,
-                                    k.mul(
-                                        v("alpha"), k.ifelse(v("strong"), f(1), f(0.2))
-                                    ),
+                                    k.mul(v("alpha"), k.ifelse(v("strong"), f(1), f(0.2))),
                                 ),
                                 k.ifelse(v("strong"), f(2), f(1)),
                                 constant(e, k, "cblend", "normal"),

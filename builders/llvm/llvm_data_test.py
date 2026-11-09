@@ -4,6 +4,8 @@ byte, integer, float and pointer lists, a struct mixing an integer and a pointer
 a constant's declaration is a pointer to its data, a global's the data in memory. The exit status is the number of
 failed checks."""
 
+from .. import target_mb as tm
+
 from ..root_mode import APP, root_mode_finish
 from ..apps import fails_check, llvm_setup
 
@@ -49,9 +51,7 @@ def module(e):
     top.append(
         e.let(
             "arr3_t",
-            e.call(
-                llvm("array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(3)))
-            ),
+            e.call(llvm("array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(3)))),
         )
     )
     top.append(
@@ -66,11 +66,11 @@ def module(e):
                         e.tup(
                             e.call(
                                 llvm("field"),
-                                e.rec(e.p("name", e.s("x")), e.p("ty", e.v("t_i32"))),
+                                e.rec(e.p("key", e.s("x")), e.p("ty", e.v("t_i32"))),
                             ),
                             e.call(
                                 llvm("field"),
-                                e.rec(e.p("name", e.s("p")), e.p("ty", e.v("p_i32"))),
+                                e.rec(e.p("key", e.s("p")), e.p("ty", e.v("p_i32"))),
                             ),
                         ),
                     ),
@@ -87,9 +87,7 @@ def module(e):
     top.append(
         e.let(
             "null_i32",
-            e.call(
-                llvm("ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("p_i32")))
-            ),
+            e.call(llvm("ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("p_i32")))),
         )
     )
     data("global_def", "g_i", e.v("t_i32"), init("int", e.n(7)))
@@ -136,7 +134,8 @@ def module(e):
 
     def at(value, to, i):
         """Element `i` of the data `value` points to, as `to` (a pointer type binding)."""
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             e.call(lo("ptr_cast"), e.rec(e.p("value", value), e.p("to", lo(to)))),
             e.n(i),
         )
@@ -156,9 +155,9 @@ def module(e):
         check(e.eq(at(lo("c_ub"), "p_u8", 0), e.n(200))),
         check(e.eq(at(lo("g_ints"), "p_i32", 2), e.n(5))),
         check(e.eq(at(lo("c_fl"), "p_f64", 1), e.n(2.5))),
-        check(e.eq(e.mb.field(at(lo("c_ptrs"), "p_p_i32", 0), e.n(0)), e.n(8))),
+        check(e.eq(tm.ptr_at(e, at(lo("c_ptrs"), "p_p_i32", 0), e.n(0)), e.n(8))),
         check(e.eq(at(lo("c_pt"), "p_i32", 0), e.n(9))),
-        check(e.eq(e.mb.field(at(lo("c_pt"), "p_p_i32", 1), e.n(0)), e.n(8))),
+        check(e.eq(tm.ptr_at(e, at(lo("c_pt"), "p_p_i32", 1), e.n(0)), e.n(8))),
         check(e.eq(at(lo("c_z"), "p_i32", 2), e.n(0))),
         check(e.eq(at(lo("c_n"), "p_p_i32", 0), lo("null_i32"))),
         e.ret(e.v("fails")),

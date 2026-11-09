@@ -70,9 +70,7 @@ def _self(e, method, arg):
 
 def _byte_of(e, v, shift):
     return e.call_m(
-        e.mb.operator_and(
-            v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)
-        ),
+        e.mb.operator_and(v if shift == 0 else e.mb.operator_ushr(v, e.n(shift)), e.n(255)),
         "wrap",
         e.mb.builtin("types", "ubyte"),
     )
@@ -144,9 +142,7 @@ def module(e):
         "append",
         pod_t,
         e.option_type_none(),
-        e.foreach(
-            e.call_m(e.v("arg"), "bytes", e.tup()), "b", e.push(_pod_bytes(e), e.v("b"))
-        ),
+        e.foreach(e.call_m(e.v("arg"), "bytes", e.tup()), "b", e.push(_pod_bytes(e), e.v("b"))),
     )
     _pod_method(
         e,
@@ -177,9 +173,7 @@ def module(e):
                     e.rec(
                         e.p(
                             "ty",
-                            _spa(
-                                e, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT
-                            ),
+                            _spa(e, SPA_TYPE_ID if scalar == "pod_id" else SPA_TYPE_INT),
                         ),
                         e.p("body", e.v("b")),
                     ),

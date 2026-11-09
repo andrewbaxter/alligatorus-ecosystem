@@ -141,9 +141,7 @@ def module(e):
                 ),
                 k.lib("brush", "br_stroke", v("job"), k.m(v("dabs"), "move", e.tup())),
                 k.lib("brush", "br_start", v("job")),
-                k.check(
-                    k.eq(k.lib("brush", "br_step", v("job"), v("img"), e.n(3)), e.n(3))
-                ),
+                k.check(k.eq(k.lib("brush", "br_step", v("job"), v("img"), e.n(3)), e.n(3))),
                 k.loop(
                     "paint",
                     k.if_(
@@ -168,9 +166,7 @@ def module(e):
                                 "tiles",
                                 "rt_data",
                                 v("img"),
-                                k.lib(
-                                    "tiles", "rt_tile_at", v("img"), e.n(px_), e.n(py_)
-                                ),
+                                k.lib("tiles", "rt_tile_at", v("img"), e.n(px_), e.n(py_)),
                             ),
                             k.lib("tiles", "rt_local", v("img"), e.n(px_), e.n(py_)),
                         ),
@@ -194,11 +190,7 @@ def module(e):
                         *[
                             e.p(
                                 name,
-                                (
-                                    k.i32(BRUSH_VALUES[name])
-                                    if name in BRUSH_INTS
-                                    else k.f64(BRUSH_VALUES[name])
-                                ),
+                                (k.i32(BRUSH_VALUES[name]) if name in BRUSH_INTS else k.f64(BRUSH_VALUES[name])),
                             )
                             for name in BRUSH_FIELDS
                         ]
@@ -215,9 +207,7 @@ def module(e):
             e.let("color", k.lib("color", "rc_model", cm("km"))),
             e.let(
                 "img",
-                k.lib(
-                    "tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)
-                ),
+                k.lib("tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)),
             ),
             *paint("km", "horiz", blue),
             *paint("km", "vert", yellow),
@@ -296,15 +286,9 @@ def module(e):
                 *paint("km", "horiz", blue),
                 e.let(
                     "drect",
-                    k.lib(
-                        "tiles", "rt_tile_rgba", v("img"), e.n(0), v("color"), v("tbuf")
-                    ),
+                    k.lib("tiles", "rt_tile_rgba", v("img"), e.n(0), v("color"), v("tbuf")),
                 ),
-                k.check(
-                    k.gt(
-                        k.sub(e.fld(v("drect"), "x1"), e.fld(v("drect"), "x0")), e.n(20)
-                    )
-                ),
+                k.check(k.gt(k.sub(e.fld(v("drect"), "x1"), e.fld(v("drect"), "x0")), e.n(20))),
                 k.check(
                     k.lt(
                         k.sub(e.fld(v("drect"), "y1"), e.fld(v("drect"), "y0")),
@@ -318,35 +302,23 @@ def module(e):
             ),
             # the PNG of it, row by row
             e.let("png", k.call("bytes_new", e.tup())),
-            e.let(
-                "pw", k.lib("png", "png_begin", v("png"), e.n(W), e.n(H), k.f64(300))
-            ),
+            e.let("pw", k.lib("png", "png_begin", v("png"), e.n(W), e.n(H), k.f64(300))),
             e.let("rowbuf", k.call("bytes_new", e.tup())),
             k.for_(
                 "y",
                 0,
                 e.n(H),
                 "rows",
-                k.lib(
-                    "tiles", "rt_rgb8_row", v("img"), v("color"), v("y"), v("rowbuf")
-                ),
+                k.lib("tiles", "rt_rgb8_row", v("img"), v("color"), v("y"), v("rowbuf")),
                 k.check(k.eq(e.fld(v("rowbuf"), "len"), e.n(W * 3))),
                 k.lib("png", "png_row", v("pw"), v("png"), k.bytes_str(v("rowbuf"))),
             ),
             k.lib("png", "png_end", k.m(v("pw"), "move", e.tup()), v("png")),
             k.check(k.eq(e.fld(v("png"), "len"), e.n(PNG_LEN))),
+            *[k.check(k.eq(png_byte(e.n(i)), e.n(b))) for i, b in enumerate([137, 80, 78, 71])],
+            *[k.check(k.eq(png_byte(e.n(8 + 8 + 13 + i)), e.n(b))) for i, b in enumerate(struct.pack(">I", IHDR_CRC))],
             *[
-                k.check(k.eq(png_byte(e.n(i)), e.n(b)))
-                for i, b in enumerate([137, 80, 78, 71])
-            ],
-            *[
-                k.check(k.eq(png_byte(e.n(8 + 8 + 13 + i)), e.n(b)))
-                for i, b in enumerate(struct.pack(">I", IHDR_CRC))
-            ],
-            *[
-                k.check(
-                    k.eq(png_byte(k.sub(e.fld(v("png"), "len"), e.n(4 - i))), e.n(b))
-                )
+                k.check(k.eq(png_byte(k.sub(e.fld(v("png"), "len"), e.n(4 - i))), e.n(b)))
                 for i, b in enumerate([0xAE, 0x42, 0x60, 0x82])
             ],
         ]
@@ -354,9 +326,7 @@ def module(e):
         out += [
             e.mb.set(
                 v("img"),
-                k.lib(
-                    "tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)
-                ),
+                k.lib("tiles", "rt_new", e.n(W), e.n(H), k.f64(0), k.f64(0), k.f64(MMPP)),
             ),
             e.mb.set(v("color"), k.lib("color", "rc_model", cm("rgb"))),
             *paint("rgb", "horiz", blue),

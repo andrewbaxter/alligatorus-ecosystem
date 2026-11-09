@@ -62,6 +62,4 @@ def module(e):
             ],
         ]
 
-    return wasi_test.module(
-        e, [("math", math_wasm.FILE), ("mem", editor_mem.FILE)], checks
-    )
+    return wasi_test.module(e, [("math", math_wasm.FILE), ("mem", editor_mem.FILE)], checks)

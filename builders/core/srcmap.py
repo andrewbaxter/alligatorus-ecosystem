@@ -96,9 +96,7 @@ def _index_body(e):
                     e.let("l", e.call_m(e.v("chain"), "get", _cv(e, "j"))),
                     e.let(
                         "src",
-                        e.call_m(
-                            e.fld(e.v("l"), "source", "value"), "wrap", e.mb.types_int()
-                        ),
+                        e.call_m(e.fld(e.v("l"), "source", "value"), "wrap", e.mb.types_int()),
                     ),
                     e.let(
                         "ex",
@@ -254,7 +252,5 @@ def module(e):
         )
     )
     top.append(e.finish(e.v("d")))
-    top.append(
-        e.ret(e.rec(p("table_t", _table_t(e)), p("new", e.fld(e.v("new_b"), "func"))))
-    )
+    top.append(e.ret(e.rec(p("table_t", _table_t(e)), p("new", e.fld(e.v("new_b"), "func")))))
     return top

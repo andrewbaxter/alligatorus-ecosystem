@@ -17,18 +17,14 @@ def _js(e, name):
 
 
 def _fn(e, params, ret):
-    return e.call(
-        e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret))
-    )
+    return e.call(e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
 
 
 def _log(e, label, n):
     """Logs `label n` (`n` a number)."""
     return e.call(
         e.lower(e.v("log")),
-        e.mb.operator_add(
-            e.mb.as_(e.s(label + " "), _js(e, "string")), e.call(e.lower(e.v("str")), n)
-        ),
+        e.mb.operator_add(e.mb.as_(e.s(label + " "), _js(e, "string")), e.call(e.lower(e.v("str")), n)),
     )
 
 
@@ -65,9 +61,7 @@ def module(e):
                 var,
                 e.call(
                     e.fld(e.v("js"), "var_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")), e.p("name", e.s(var)), e.p("ty", number)
-                    ),
+                    e.rec(e.p("mod", e.v("m")), e.p("name", e.s(var)), e.p("ty", number)),
                 ),
             )
         )
@@ -90,12 +84,8 @@ def module(e):
                                 e.mb.loop(
                                     e.seq(
                                         e.if_only(
-                                            e.mb.operator_eq(
-                                                e.lower(e.v("cnt")), e.v("limit")
-                                            ),
-                                            e.mb.return_to(
-                                                "drain", e.lower(e.v("cnt"))
-                                            ),
+                                            e.mb.operator_eq(e.lower(e.v("cnt")), e.v("limit")),
+                                            e.mb.return_to("drain", e.lower(e.v("cnt"))),
                                         ),
                                         _incr(e, "cnt"),
                                     )
@@ -148,9 +138,7 @@ def module(e):
                             e.seq(
                                 e.if_only(
                                     _is(e, "cnt", 4),
-                                    e.mb.return_to(
-                                        "pick", e.mb.as_(e.s("four"), string_s)
-                                    ),
+                                    e.mb.return_to("pick", e.mb.as_(e.s("four"), string_s)),
                                 ),
                                 e.mb.return_to("pick", e.mb.as_(e.s("five"), string_s)),
                             ),
@@ -158,9 +146,7 @@ def module(e):
                     ),
                     e.call(
                         e.lower(e.v("log")),
-                        e.mb.operator_add(
-                            e.mb.as_(e.s("pick "), string_s), e.v("pick")
-                        ),
+                        e.mb.operator_add(e.mb.as_(e.s("pick "), string_s), e.v("pick")),
                     ),
                     e.mb.set(e.lower(e.v("o")), e.n(0)),
                     e.mb.labeled(

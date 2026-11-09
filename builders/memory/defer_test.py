@@ -3,8 +3,9 @@ four `tick(k)` calls (`cell = cell * 4 + k`): a direct tick(1) in an inner block
 end, a deferred tick(3) run by a labeled return out of its block (the tick(2) after the return never runs), and the
 outer block's deferred tick(1) last: 109."""
 
-from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
+
+from ..root_mode import APP, root_mode_finish
 from ..target_mb import up
 from ..wasm.wat import bind_types
 from ..apps import lowered, wasi_proc_exit
@@ -81,7 +82,8 @@ def module(e, kind):
     mod = e.v("ll" if kind == LLVM else "m")
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(
                 e,
                 _lo(e, "ptr_cast"),
@@ -106,9 +108,7 @@ def module(e, kind):
                         e.stage(
                             e.mb.set(
                                 cell(),
-                                e.mb.operator_add(
-                                    e.mb.operator_mul(cell(), e.n(4)), e.v("k")
-                                ),
+                                e.mb.operator_add(e.mb.operator_mul(cell(), e.n(4)), e.v("k")),
                             )
                         ),
                     ),
@@ -125,11 +125,7 @@ def module(e, kind):
             name,
             e.call(
                 e.fld(_lo(e, "defer"), "of"),
-                e.stage(
-                    e.call(
-                        up(e, e.v("tick"), 2), e.mb.as_(e.n(k), up(e, e.v("t_i32"), 2))
-                    )
-                ),
+                e.stage(e.call(up(e, e.v("tick"), 2), e.mb.as_(e.n(k), up(e, e.v("t_i32"), 2)))),
             ),
         )
 

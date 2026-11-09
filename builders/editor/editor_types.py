@@ -48,11 +48,7 @@ EXPORTS = [
     "cblend_t",
     "cblend_normal",
     "cblend_difference",
-] + [
-    pre + "_" + f
-    for pre in ["bytes", "ints", "f64s", "f32s"]
-    for f in ["t", "own", "raw", "new", "ref", "mut"]
-]
+] + [pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new", "ref", "mut"]]
 FN_EXPORTS = ["ints_lower", "ints_add", "str_eq"]
 # A pointer event's record: the stylus channels are the recorder's columns (editor-record.atz).
 # The stylus fields (and the contact size): what the device may not give, options decided where the DOM is read.
@@ -98,12 +94,8 @@ def module(e):
     # a pointer event's kind
     component.enum(e, x, "pkind", ["down", "move", "up", "cancel"])
     # a colour (linear or sRGB by use: three or four f64 in 0..1) and the canvas's blend modes
-    x.append(
-        e.let("rgb_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 3)))
-    )
-    x.append(
-        e.let("rgba_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4)))
-    )
+    x.append(e.let("rgb_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 3))))
+    x.append(e.let("rgba_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
     component.enum(e, x, "cblend", ["normal", "difference"])
     # an optional index or count
     x.append(e.let("opt_i32_r", e.call(e.fld(e.v("option"), "type"), e.v("t_i32"))))
@@ -133,9 +125,7 @@ def module(e):
     ]:
         x.append(e.let(pre + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
-            x.append(
-                e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f))
-            )
+            x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
     v = e.v
     k.dep(
         x,

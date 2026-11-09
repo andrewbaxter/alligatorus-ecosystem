@@ -328,9 +328,7 @@ def _some_type(e, x):
                                 e,
                                 xx(e),
                                 loc(e),
-                                e.stage(
-                                    e.call(e.lower(in_(e, "some")), graft(e, e.v("pv")))
-                                ),
+                                e.stage(e.call(e.lower(in_(e, "some")), graft(e, e.v("pv")))),
                             ),
                         ),
                     ),
@@ -432,14 +430,10 @@ def _raw_type(e, x):
             p("ancestors", e.list_type(str_(e))),
         ),
     )
-    x.append(
-        e.impl_interface(e.v("wi_raw"), t(e, "wi_raw_m"), p("name", in_(e, "name")))
-    )
+    x.append(e.impl_interface(e.v("wi_raw"), t(e, "wi_raw_m"), p("name", in_(e, "name"))))
 
     def name_text(name):
-        return e.match_of(
-            name, "__n", None, p("some", e.v("__n")), p("none", e.dstr("(any)"))
-        )
+        return e.match_of(name, "__n", None, p("some", e.v("__n")), p("none", e.dstr("(any)")))
 
     def same_name(x_, y_):
         return e.match_of(
@@ -524,9 +518,7 @@ def _raw_type(e, x):
                     or_b(
                         e,
                         is_equal(e, xx(e), in_(e, "under"), a(e, "source_type")),
-                        type_can_cast_from(
-                            e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")
-                        ),
+                        type_can_cast_from(e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")),
                     ),
                 )
             ),
@@ -540,9 +532,7 @@ def _raw_type(e, x):
             ),
             e.let(
                 "uv",
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv"))
-                ),
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv"))),
             ),
             e.if_only(
                 e.not_(
@@ -551,9 +541,7 @@ def _raw_type(e, x):
                         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("uv"))),
                     )
                 ),
-                ret_m(
-                    e, err_cve(e, loc(e), desc + ": only runtime values can become one")
-                ),
+                ret_m(e, err_cve(e, loc(e), desc + ": only runtime values can become one")),
             ),
             e.ret(ok_cve(e, retag_values(e, e.v("uv"), outer(e)))),
         ),
@@ -580,9 +568,7 @@ def _raw_type(e, x):
             e.foreach(
                 in_(e, "ancestors"),
                 "an",
-                e.if_only(
-                    e.eq(e.v("an"), e.v("of")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))
-                ),
+                e.if_only(e.eq(e.v("an"), e.v("of")), ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
             ),
             e.ret(dfalse(e)),
         ),
@@ -593,9 +579,7 @@ def _raw_type(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "wi_raw_m"),
-                    same_name(
-                        in_(e, "name"), acc(e, xx(e), a(e, "other"), "wi_raw_m", "name")
-                    ),
+                    same_name(in_(e, "name"), acc(e, xx(e), a(e, "other"), "wi_raw_m", "name")),
                 )
             ),
         ),
@@ -699,11 +683,7 @@ def module(e):
         cast_to_panic(e),
         body(e, e.ret(has(e, xx(e), a(e, "other"), "wret_m"))),
     )
-    x.append(
-        e.impl_interface(
-            e.v("wret"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))
-        )
-    )
+    x.append(e.impl_interface(e.v("wret"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
     x.append(e.impl_interface(e.v("wret"), t(e, "wret_m")))
     x.append(
         e.impl_interface(
@@ -774,11 +754,7 @@ def module(e):
         cast_to_panic(e),
         body(e, e.ret(has(e, xx(e), a(e, "other"), "wopt_m"))),
     )
-    x.append(
-        e.impl_interface(
-            e.v("wopt"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))
-        )
-    )
+    x.append(e.impl_interface(e.v("wopt"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
     x.append(e.impl_interface(e.v("wopt"), t(e, "wopt_m")))
     x.append(
         e.impl_interface(
@@ -822,9 +798,7 @@ def module(e):
                                                     e.tup(
                                                         e.mb.field(e.v("__r"), e.n(0)),
                                                         e.mb.as_(
-                                                            e.mb.field(
-                                                                e.v("__r"), e.n(1)
-                                                            ),
+                                                            e.mb.field(e.v("__r"), e.n(1)),
                                                             e.lower(in_(e, "pown")),
                                                         ),
                                                     ),
@@ -853,9 +827,7 @@ def module(e):
         cast_to_panic(e),
         body(
             e,
-            e.if_only(
-                e.not_(has(e, xx(e), a(e, "other"), "wop_m")), ret_m(e, dfalse(e))
-            ),
+            e.if_only(e.not_(has(e, xx(e), a(e, "other"), "wop_m")), ret_m(e, dfalse(e))),
             e.ret(
                 kind_eq(
                     e,
@@ -892,15 +864,11 @@ def module(e):
             e,
             e.let(
                 "c",
-                unwrap_cve_t(
-                    e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv"))))
-                ),
+                unwrap_cve_t(e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv"))))),
             ),
             e.let(
                 "sk",
-                lookup(
-                    e, xx(e), cve_type(e, e.v("c")), e.mb.eval_aspect_string_const()
-                ),
+                lookup(e, xx(e), cve_type(e, e.v("c")), e.mb.eval_aspect_string_const()),
             ),
             e.if_only(
                 e.not_(e.fld(e.v("sk"), "is_some")),
@@ -930,15 +898,11 @@ def module(e):
                     e.let("argv", a(e, "argument")),
                     e.if_only(
                         e.not_(cve_has(e, e.v("argv"))),
-                        ret_m(
-                            e, err_cve(e, loc(e), "webidl: hook argument has no value")
-                        ),
+                        ret_m(e, err_cve(e, loc(e), "webidl: hook argument has no value")),
                     ),
                     e.let(
                         "rk",
-                        lookup(
-                            e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record")
-                        ),
+                        lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record")),
                     ),
                     e.if_only(
                         e.not_(e.fld(e.v("rk"), "is_some")),
@@ -980,9 +944,7 @@ def module(e):
                                         "cv",
                                         unwrap_cve_m(
                                             e,
-                                            e.call_m(
-                                                e.v("fields"), "get", e.s("iface")
-                                            ),
+                                            e.call_m(e.v("fields"), "get", e.s("iface")),
                                         ),
                                     ),
                                 ),
@@ -1054,13 +1016,7 @@ def module(e):
                                             e,
                                             xx(e),
                                             loc(e),
-                                            e.stage(
-                                                e.lower(
-                                                    e.call_m(
-                                                        e.v("value"), "trunc", int_t(e)
-                                                    )
-                                                )
-                                            ),
+                                            e.stage(e.lower(e.call_m(e.v("value"), "trunc", int_t(e)))),
                                         ),
                                     ),
                                 ),
@@ -1109,9 +1065,7 @@ def module(e):
                             e.v("params"),
                             _raw_of(
                                 e,
-                                e.opt_some(
-                                    str_(e), e.call_m(e.v("sig"), "iface", e.tup())
-                                ),
+                                e.opt_some(str_(e), e.call_m(e.v("sig"), "iface", e.tup())),
                             ),
                         ),
                     ),
@@ -1139,9 +1093,7 @@ def module(e):
                                                 e,
                                                 loc(e),
                                                 e.cat(
-                                                    e.s(
-                                                        "webidl: buffer callback arguments are not supported: "
-                                                    ),
+                                                    e.s("webidl: buffer callback arguments are not supported: "),
                                                     e.v("iface"),
                                                 ),
                                             ),
@@ -1161,9 +1113,7 @@ def module(e):
                                             e.fld(
                                                 _handle_types(
                                                     e,
-                                                    e.call_m(
-                                                        e.v("cp"), "iface", e.tup()
-                                                    ),
+                                                    e.call_m(e.v("cp"), "iface", e.tup()),
                                                 ),
                                                 "type",
                                             ),
@@ -1194,9 +1144,7 @@ def module(e):
                                     ),
                                 ),
                             ),
-                            e.let(
-                                "cret", _kind_type(e, e.v("crk"), WRET_TYPES, "result")
-                            ),
+                            e.let("cret", _kind_type(e, e.v("crk"), WRET_TYPES, "result")),
                             count_let(e, "ncp"),
                             count_loop(e, "ncp", e.v("cparams")),
                             e.let("fparams", e.list_new(ty(e), e.lower_v("t_pv"))),
@@ -1275,9 +1223,7 @@ def module(e):
                                                 kind_is(e, e.v("ak"), "handle"),
                                                 _raw_of(
                                                     e,
-                                                    e.call_m(
-                                                        e.v("ap"), "iface", e.tup()
-                                                    ),
+                                                    e.call_m(e.v("ap"), "iface", e.tup()),
                                                 ),
                                                 _kind_type(
                                                     e,
@@ -1346,29 +1292,21 @@ def module(e):
                                 "rhts",
                                 e.if_else(
                                     e.v("rhandle"),
-                                    _handle_types(
-                                        e, e.call_m(e.v("sig"), "ret_iface", e.tup())
-                                    ),
+                                    _handle_types(e, e.call_m(e.v("sig"), "ret_iface", e.tup())),
                                     e.rec(
                                         p(
                                             "type",
-                                            _kind_type(
-                                                e, e.v("rkind"), WRET_TYPES, "result"
-                                            ),
+                                            _kind_type(e, e.v("rkind"), WRET_TYPES, "result"),
                                         ),
                                         p(
                                             "own",
-                                            _kind_type(
-                                                e, e.v("rkind"), WRET_TYPES, "result"
-                                            ),
+                                            _kind_type(e, e.v("rkind"), WRET_TYPES, "result"),
                                         ),
                                         *[
                                             p(
                                                 kname,
                                                 e.call(
-                                                    e.lower(
-                                                        e.fld(e.v("destructor"), kname)
-                                                    ),
+                                                    e.lower(e.fld(e.v("destructor"), kname)),
                                                     e.rec(
                                                         p("xx", xx(e)),
                                                         p("loc", loc(e)),
@@ -1538,9 +1476,7 @@ def module(e):
                 kind + "_o",
                 e.call(
                     e.fld(e.v("k"), "wop_t_new"),
-                    e.rec(
-                        p("kind", e.call(e.fld(e.v("webidl"), "mk_" + kind), e.tup()))
-                    ),
+                    e.rec(p("kind", e.call(e.fld(e.v("webidl"), "mk_" + kind), e.tup()))),
                 ),
             )
         )
@@ -1562,9 +1498,7 @@ def module(e):
                         cv_of(
                             e,
                             code_none(e, loc(e)),
-                            e.call(
-                                e.eval_builtin("value_empty"), e.lower(e.v(kind + "_o"))
-                            ),
+                            e.call(e.eval_builtin("value_empty"), e.lower(e.v(kind + "_o"))),
                         ),
                     ),
                     p("argument", a(e, "argument")),

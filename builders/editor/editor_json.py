@@ -57,9 +57,7 @@ def expect(k, e, parser, kind, *then):
     `then` follow, seeing the event's payload as `ev`."""
     from ..eco_mb import p as _p
 
-    return e.match_of(
-        next_event(k, e, parser), "ev", component.trap(e), _p(kind, e.seq(*then))
-    )
+    return e.match_of(next_event(k, e, parser), "ev", component.trap(e), _p(kind, e.seq(*then)))
 
 
 def read_object(k, e, J, parser, cases):
@@ -195,11 +193,7 @@ def module(e):
         ["bytes_mut"],
         "jw_t",
         # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
-        e.ret(
-            e.mb.as_(
-                e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t")
-            )
-        ),
+        e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
     )
     # The number's shortest text (text-wasm.atz, in a buffer of the call's own), then the writer's `number`.
     k.dep(
@@ -410,11 +404,7 @@ def module(e):
         ["p", "out"],
         ["jp_mut", "bytes_mut"],
         "t_void",
-        e.seq(
-            k.m(v("out"), "clear", e.tup()),
-            e.let("w", k.dcall("jw_new", v("out"))),
-            *replay("value")
-        ),
+        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
     )
     # The value's first event decides: `null` is absent; anything else is written after its first piece.
     k.dep(

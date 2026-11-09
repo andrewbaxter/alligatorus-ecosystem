@@ -10,8 +10,9 @@ same with an unbound element reference: the first element of a tuple whose secon
 (llvm) calls a method on an owned temporary (a fresh vec), which would never be destroyed.
 """
 
-from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
+
+from ..root_mode import APP, root_mode_finish
 from ..wasm.wat import bind_types
 from ..apps import wasi_proc_exit
 
@@ -90,7 +91,8 @@ def module(e, kind, mode=APP):
     )
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(
                 e,
                 _lo(e, "ptr_cast"),
@@ -130,9 +132,7 @@ def module(e, kind, mode=APP):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p(
-                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
-                    ),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))),
                 ),
             ),
         )
@@ -148,9 +148,7 @@ def module(e, kind, mode=APP):
             "renew_fn_t",
             e.call(
                 e.fld(lib, "fn"),
-                e.rec(
-                    e.p("params", e.tup(e.v("blk_type"))), e.p("ret", e.v("blk_type"))
-                ),
+                e.rec(e.p("params", e.tup(e.v("blk_type"))), e.p("ret", e.v("blk_type"))),
             ),
         )
     )
@@ -322,7 +320,5 @@ def module(e, kind, mode=APP):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

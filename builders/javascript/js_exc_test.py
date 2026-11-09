@@ -57,9 +57,7 @@ def module(e):
         ("str", "String", _fn(e, [number], string)),
         ("parse", "JSON.parse", _fn(e, [string], e.v("parsed_t"), e.v("syntax_t"))),
     ]:
-        top.append(
-            e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_)))
-        )
+        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
     # The owned number logs itself when destroyed: the destroy body calls the declared host functions.
     top.append(
         e.let(
@@ -126,9 +124,7 @@ def module(e):
         _try(
             e,
             e.seq(
-                _log(
-                    e, e.mb.operator_add(_s(e, "ok "), _num(e, e.call(check, e.n(1))))
-                ),
+                _log(e, e.mb.operator_add(_s(e, "ok "), _num(e, e.call(check, e.n(1))))),
                 _log(e, _num(e, e.call(check, e.n(5)))),
             ),
             "err",
@@ -189,9 +185,7 @@ def module(e):
                 e.map_new(
                     e.mb.types_string(),
                     e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p(
-                        "main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))
-                    ),
+                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
                 ),
             )
         )

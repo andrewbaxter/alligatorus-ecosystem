@@ -53,9 +53,7 @@ def shared_record(e, x, name, fields):
     x.append(
         e.let(
             name + "_s",
-            e.call(
-                e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v(t)) for f, t in fields])
-            ),
+            e.call(e.fld(e.v("wasm"), "record"), e.rec(*[p(f, e.v(t)) for f, t in fields])),
         )
     )
     x.append(
@@ -68,9 +66,7 @@ def shared_record(e, x, name, fields):
         )
     )
     for f in ["t", "own", "ref", "mut", "raw", "new", "clone"]:
-        x.append(
-            e.let(name + "_" + f, e.fld(e.v(name + "_sh"), "type" if f == "t" else f))
-        )
+        x.append(e.let(name + "_" + f, e.fld(e.v(name + "_sh"), "type" if f == "t" else f)))
 
 
 def shared_new(e, k, name, fields):
@@ -89,9 +85,7 @@ def _lib_type(e, x, name, lib, arg):
     `_new`, `_ref`, `_mut`."""
     x.append(e.let(name + "_r", e.call(e.fld(e.v(lib), "type"), arg)))
     for f in VEC_PARTS:
-        x.append(
-            e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f))
-        )
+        x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
 
 
 def vec(e, x, name, elem, lib="vec"):
@@ -108,17 +102,11 @@ def enum(e, x, name, variants):
     """An enumeration `name` (enum-wasm.atz under `enum`) of `variants`: binds `<name>_t`, a constructor
     `<name>_<variant>` per variant (`constant` calls one) and `<name>_of_index` (the variant at an index, an
     option)."""
-    x.append(
-        e.let(
-            name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(v) for v in variants]))
-        )
-    )
+    x.append(e.let(name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(v) for v in variants]))))
     x.append(e.let(name + "_t", e.fld(e.v(name), "type")))
     x.append(e.let(name + "_of_index", e.fld(e.v(name), "of_index")))
     for v in variants:
-        x.append(
-            e.let(name + "_" + v, e.call_m(e.fld(e.v(name), "make"), "get", e.s(v)))
-        )
+        x.append(e.let(name + "_" + v, e.call_m(e.fld(e.v(name), "make"), "get", e.s(v))))
 
 
 def white(e, k, alpha):
@@ -147,10 +135,7 @@ def with_entry(e, k, map_, key, bind, kind, elem, *body):
         None,
         p(
             "some",
-            e.seq(
-                e.let(bind, getattr(k, kind)(e.mb.field(e.v("__pl"), e.n(0)), elem)),
-                *body
-            ),
+            e.seq(e.let(bind, getattr(k, kind)(k.elem(e.v("__pl"), 0), elem)), *body),
         ),
         p("none", trap(e)),
     )

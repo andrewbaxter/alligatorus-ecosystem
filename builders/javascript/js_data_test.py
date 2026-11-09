@@ -93,9 +93,7 @@ def module(e):
             _def(e, "ctor", e.p("params", e.tup()), e.p("ret", e.v("map_t"))),
         ),
     ]:
-        top.append(
-            e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_)))
-        )
+        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
     top.append(
         e.let(
             "total",
@@ -119,9 +117,7 @@ def module(e):
             ("p", _log(e, label, _num(e, e.fld(e.v("n"), "x")))),
             (
                 "none",
-                e.call(
-                    e.lower(e.v("log")), mb.as_(e.s(label + " none"), e.lower(string))
-                ),
+                e.call(e.lower(e.v("log")), mb.as_(e.s(label + " none"), e.lower(string))),
             ),
         )
 
@@ -147,9 +143,9 @@ def module(e):
         mb.set(total, e.n(0)),
         e.foreach(e.v("a"), "el", mb.set(total, mb.operator_add(total, e.v("el")))),
         _log(e, "sum", _num(e, total)),
-        _log(e, "elem", _num(e, mb.field(e.v("a"), e.mb.as_(e.n(1), e.lower(number))))),
-        mb.set(mb.field(e.v("a"), mb.as_(e.n(0), e.lower(number))), e.n(9)),
-        _log(e, "set", _num(e, mb.field(e.v("a"), mb.as_(e.n(0), e.lower(number))))),
+        _log(e, "elem", _num(e, e.call(e.fld(e.v("a"), "at"), e.mb.as_(e.n(1), e.lower(number))))),
+        mb.set(e.call(e.fld(e.v("a"), "at"), mb.as_(e.n(0), e.lower(number))), e.n(9)),
+        _log(e, "set", _num(e, e.call(e.fld(e.v("a"), "at"), mb.as_(e.n(0), e.lower(number))))),
         e.let(
             "p",
             mb.as_(

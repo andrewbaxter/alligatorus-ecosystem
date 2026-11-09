@@ -5,6 +5,7 @@ that reference, and lets them drop in order. ERR_DROP moves `a` out while `r` is
 (an owner of level 0 dropped while a value of level 1 is alive). ERR_LEVEL declares the record at level 0, not above
 its field's level, which must fail to compile."""
 
+from .. import target_mb as tm
 from ..apps import wasi_proc_exit, wasi_setup
 
 APP = "app"
@@ -79,7 +80,7 @@ def module(e, mode):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(e.call(lo("cells"), e.tup()), e.n(0))
+        return tm.ptr_at(e, e.call(lo("cells"), e.tup()), e.n(0))
 
     release_body = e.seq(
         e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
@@ -106,9 +107,7 @@ def module(e, mode):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p(
-                        "destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))
-                    ),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
                 ),
             ),
         )
@@ -183,7 +182,5 @@ def module(e, mode):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

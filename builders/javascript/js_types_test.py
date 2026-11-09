@@ -35,9 +35,7 @@ def _log(e, label, text):
 
 
 def _fn(e, params, ret):
-    return e.call(
-        e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret))
-    )
+    return e.call(e.fld(e.v("js"), "fn"), e.rec(e.p("params", e.tup(*params)), e.p("ret", ret)))
 
 
 def module(e):
@@ -85,9 +83,7 @@ def module(e):
                     e.p("params", e.tup(e.s("a"), e.s("lo"), e.s("hi"))),
                     e.p(
                         "ty",
-                        _fn(
-                            e, [jt("number"), jt("number"), jt("number")], jt("number")
-                        ),
+                        _fn(e, [jt("number"), jt("number"), jt("number")], jt("number")),
                     ),
                     e.p(
                         "body",
@@ -122,9 +118,7 @@ def module(e):
             "number mod",
             _str(e, "number", mb.operator_mod(mb.operator_neg(e.v("n7")), e.n(2))),
         ),
-        _log(
-            e, "number big", _str(e, "number", add(_n(e, "number", 2147483647), e.n(1)))
-        ),
+        _log(e, "number big", _str(e, "number", add(_n(e, "number", 2147483647), e.n(1)))),
         _log(
             e,
             "number ushr",
@@ -137,9 +131,7 @@ def module(e):
         ),
         _log(e, "number and", _str(e, "number", mb.operator_and(e.v("n7"), e.n(3)))),
         e.let("b32", _n(e, "bigint", 4294967296)),
-        _log(
-            e, "bigint mul", _str(e, "bigint", mb.operator_mul(e.v("b32"), e.v("b32")))
-        ),
+        _log(e, "bigint mul", _str(e, "bigint", mb.operator_mul(e.v("b32"), e.v("b32")))),
         _log(
             e,
             "bigint div",
@@ -156,9 +148,7 @@ def module(e):
             _str(
                 e,
                 "bigint",
-                mb.operator_mul(
-                    e.call(e.fld(e.v("n7"), "trunc"), _js(e, "bigint")), e.n(3)
-                ),
+                mb.operator_mul(e.call(e.fld(e.v("n7"), "trunc"), _js(e, "bigint")), e.n(3)),
             ),
         ),
         _log(
@@ -198,9 +188,7 @@ def module(e):
         ),
         e.let(
             "lo",
-            mb.if_of(
-                [(mb.operator_lt(e.v("n7"), e.n(3)), e.v("n7"))], _n(e, "number", 3)
-            ),
+            mb.if_of([(mb.operator_lt(e.v("n7"), e.n(3)), e.v("n7"))], _n(e, "number", 3)),
         ),
         _log(e, "if", _str(e, "number", e.v("lo"))),
     )

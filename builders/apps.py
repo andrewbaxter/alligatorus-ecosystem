@@ -108,9 +108,7 @@ def wasi_proc_exit(e, top):
 
 def fails_check(e):
     """A check adding one to `fails` when its condition fails."""
-    return lambda cond: e.if_only(
-        e.not_(cond), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.n(1)))
-    )
+    return lambda cond: e.if_only(e.not_(cond), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.n(1))))
 
 
 def wasi_finish(e, top, lo, checks):
@@ -126,9 +124,7 @@ def wasi_finish(e, top, lo, checks):
 def wasi_entry(e, top, body):
     """The `_start` export running `body`, then the build."""
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
 
 
 def llvm_setup(e, setup):
@@ -154,9 +150,7 @@ def llvm_puts(e, top):
 
 def llvm_check(e, puts, lo):
     """A check printing `pass` or `fail`."""
-    return lambda cond: e.if_else(
-        cond, e.call(puts, lo("s_pass")), e.call(puts, lo("s_fail"))
-    )
+    return lambda cond: e.if_else(cond, e.call(puts, lo("s_pass")), e.call(puts, lo("s_fail")))
 
 
 def llvm_finish(e, top, checks):
@@ -215,16 +209,12 @@ class AppTest:
         sized = e.p("size", e.n(size)) if self.kind == WASM else e.p("ty", e.v(ty_name))
         self.let(
             name,
-            e.call(
-                e.fld(self.lib_v(), "alloc_dep"), e.rec(e.p("name", e.s(name)), sized)
-            ),
+            e.call(e.fld(self.lib_v(), "alloc_dep"), e.rec(e.p("name", e.s(name)), sized)),
         )
 
     def sibling(self, name):
         """The library `name` of the app's kind (`<name>-<kind>.atz`), imported in `top`."""
-        self.top.append(
-            self.e.let(name, self.e.import_local(name, name + "-" + self.kind + ".atz"))
-        )
+        self.top.append(self.e.let(name, self.e.import_local(name, name + "-" + self.kind + ".atz")))
 
     def lower(self):
         """Lowers the setup into `top`; the check."""
@@ -268,11 +258,7 @@ class AppTest:
     def err_entry(self, body):
         """The WASI entry running `body`, a build error, then exiting 0; the module's statements."""
         e = self.e
-        return self.entry(
-            e.seq(
-                body, e.call(self.lo("proc_exit"), e.mb.as_(e.n(0), self.lo("t_u32")))
-            )
-        )
+        return self.entry(e.seq(body, e.call(self.lo("proc_exit"), e.mb.as_(e.n(0), self.lo("t_u32")))))
 
     def loop(self):
         """The target's infinite loop value, lowered."""

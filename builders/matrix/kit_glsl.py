@@ -6,6 +6,8 @@ interfaces, function values or recursion, so the cases needing them are exclusio
 
 import pathlib
 
+from . import keys
+
 TARGET = "glsl"
 
 RUN = "run"
@@ -34,6 +36,7 @@ EXCLUSIONS = {
     "o1": "GLSL has no interfaces or function values",
     "x10": _NO_UNION,
     "x11": _NO_UNION,
+    "k6": _NO_UNION,
 }
 
 CHECK_EXCLUSIONS = {}
@@ -120,7 +123,7 @@ def program(e, matrix_file, decls, fns, stmts):
     # are in definition order, so a nested struct's fields name the ones made before it.
     for decl in decls:
         assert decl.kind == "struct", decl.kind
-        fields = e.rec(*[e.p(name, ty(sb)) for name, ty in decl.members])
+        fields = keys.rec_of(e, [(name, ty(sb)) for name, ty in decl.members])
         setup.append(
             e.let(
                 "decl_t_" + decl.key,

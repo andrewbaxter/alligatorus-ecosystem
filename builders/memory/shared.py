@@ -19,11 +19,12 @@ the plain pointer, `as own` on either takes it as an owner.
 The functions are dependencies (`func_dep`): a module gets them when its code first uses them.
 """
 
+from .. import target_mb as tm
+
 from . import destructor
 from ..core import values
 from ..collections import record_wasm
 from ..eco_mb import p
-from .. import target_mb as tm
 from ..target_mb import (
     argument_fields,
     field,
@@ -85,9 +86,7 @@ def _imports(e, kind, out):
 
 def _count_cell(e, ptr, depth):
     """The count cell of the block `ptr` points at (the pointer types are host locals, `depth` stages up)."""
-    return e.mb.field(
-        conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pi32"), depth)), e.n(0)
-    )
+    return tm.ptr_at(e, conv(e, up(e, e.v("ptr_cast"), depth), ptr, up(e, e.v("pi32"), depth)), e.n(0))
 
 
 def _release_body(e):
@@ -144,7 +143,8 @@ def _wasm_block(e, data_ptr, depth):
 def _wasm_count_cell(e, data_ptr, depth):
     """The count cell of the block whose record `data_ptr` points at (the host locals `pi32` and the rest of
     `_wasm_block`'s are `depth` stages up)."""
-    return e.mb.field(
+    return tm.ptr_at(
+        e,
         conv(
             e,
             up(e, e.v("ptr_cast"), depth),
@@ -180,7 +180,8 @@ def _wasm_ctor(e, x):
     """
 
     def count_cell(blk):
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             conv(e, up(e, e.v("ptr_cast"), BODY_MOD), blk, e.lower(in_(e, "pi32"))),
             e.n(0),
         )
@@ -189,9 +190,7 @@ def _wasm_ctor(e, x):
         e,
         up(e, e.v("ptr_cast"), BODY_MOD),
         e.mb.operator_add(
-            conv(
-                e, up(e, e.v("ptr_cast"), BODY_MOD), e.v("__b"), e.lower(in_(e, "pu8"))
-            ),
+            conv(e, up(e, e.v("ptr_cast"), BODY_MOD), e.v("__b"), e.lower(in_(e, "pu8"))),
             e.lower(in_(e, "off")),
         ),
         e.lower(in_(e, "rt")),
@@ -280,9 +279,7 @@ def _wasm_module(e):
     parts.append(e.let("off", tm.round_up(e, e.int_of(4), e.v("al"))))
     parts.append(e.let("bsize", e.mb.operator_add(e.v("off"), e.v("size"))))
     parts.append(e.let("drop", e.v("lay_drop")))
-    parts.append(
-        e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("rtt")))))
-    )
+    parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("rtt"))))))
     parts.append(e.let("release_t", _fn_type(e, [e.v("rtt")], e.lower(e.v("void")))))
     for fn, params, body_ in [
         ("destroy_dep", ["self"], e.v("destroy")),
@@ -297,9 +294,7 @@ def _wasm_module(e):
                         p("name", e.cat(e.v("name"), e.s("_" + fn))),
                         p(
                             "params",
-                            e.list_new(
-                                e.mb.types_string(), *[e.s(pn) for pn in params]
-                            ),
+                            e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params]),
                         ),
                         p("ty", e.v("release_t")),
                         p("body", body_),
@@ -351,9 +346,7 @@ def _wasm_module(e):
                     p("ty", _fn_type(e, [e.v("ref")], e.v("rtt"))),
                     p(
                         "body",
-                        e.stage(
-                            _clone_body(e, lambda q: _wasm_count_cell(e, q, BODY_HOST))
-                        ),
+                        e.stage(_clone_body(e, lambda q: _wasm_count_cell(e, q, BODY_HOST))),
                     ),
                 ),
             ),
@@ -419,9 +412,7 @@ def _llvm_module(e):
         e.let("rk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("rk"), "is_some")),
-            ret_m(
-                e, err_cve(e, loc(e), "shared.type: argument must be {under, destroy}")
-            ),
+            ret_m(e, err_cve(e, loc(e), "shared.type: argument must be {under, destroy}")),
         ),
         e.let(
             "fields",
@@ -439,11 +430,7 @@ def _llvm_module(e):
         ),
     ]
     for name in ["under", "destroy"]:
-        parts.append(
-            e.let(
-                name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))
-            )
-        )
+        parts.append(e.let(name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))))
         parts.append(
             e.if_only(
                 e.not_(cve_has(e, e.v(name + "cv"))),
@@ -454,9 +441,7 @@ def _llvm_module(e):
     # The destroy function is called from the release dependency, so it must be a constant callable (a dependency
     # or an extern): a lowering wrapper.
     parts.extend(const_arg(e, "shared.type", e.v("destroycv"), "wrapper", "destroy"))
-    parts.append(
-        e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under")))))
-    )
+    parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under"))))))
     for tname in ["pv", "pi32", "ptr_cast"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
     parts.append(e.let("release_t", _fn_type(e, [e.v("under")], e.lower(e.v("void")))))

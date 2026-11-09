@@ -49,6 +49,8 @@ cannot drop, move or reassign while they live). An owned binding takes a level w
 `L<i>` (once), or at bind when its type is leveled.
 """
 
+from .. import target_mb as tm
+
 from ..core import values
 from . import borrows
 from .borrows import (
@@ -65,7 +67,6 @@ from .borrows import (
     setter_t,
 )
 from ..eco_mb import p
-from .. import target_mb as tm
 from ..target_mb import (
     unique_t,
     fresh_unique,
@@ -164,7 +165,7 @@ def _path_desc(e, path):
             "__c",
             e.mb.set(
                 e.fld(e.v("__d"), "s"),
-                e.cat(e.fld(e.v("__d"), "s"), e.s("."), e.v("__c")),
+                e.cat(e.fld(e.v("__d"), "s"), e.s("."), tm.key_str(e, e.v("__c"))),
             ),
         ),
     ]
@@ -349,9 +350,7 @@ def _lset_borrows(e, x):
                     ),
                     and_b(
                         e,
-                        hf_rec(
-                            e, "h_related", p("a", path_of(e.v("bid"))), p("b", path)
-                        ),
+                        hf_rec(e, "h_related", p("a", path_of(e.v("bid"))), p("b", path)),
                         or_b(
                             e,
                             borrows.is_mut(e, kind),
@@ -384,9 +383,7 @@ def _lset_borrows(e, x):
             e.let("__ik", to_str(e, id_)),
             e.if_only(
                 e.not_(e.call_m(in_(e, "bgens"), "has", e.v("__ik"))),
-                e.call_m(
-                    in_(e, "bgens"), "put", e.tup(e.v("__ik"), e.list_new(int_t(e)))
-                ),
+                e.call_m(in_(e, "bgens"), "put", e.tup(e.v("__ik"), e.list_new(int_t(e)))),
             ),
             e.push(e.call_m(in_(e, "bgens"), "get", e.v("__ik")), gen),
         )
@@ -408,9 +405,7 @@ def _lset_borrows(e, x):
             e.let("__gk", to_str(e, gen)),
             e.if_only(
                 e.not_(e.call_m(in_(e, "broots"), "has", e.v("__gk"))),
-                e.call_m(
-                    in_(e, "broots"), "put", e.tup(e.v("__gk"), e.list_new(int_t(e)))
-                ),
+                e.call_m(in_(e, "broots"), "put", e.tup(e.v("__gk"), e.list_new(int_t(e)))),
             ),
             e.push(e.call_m(in_(e, "broots"), "get", e.v("__gk")), root),
             e.call_m(in_(e, "borrows"), "put", e.tup(_bkey(e, gen, root), ids)),
@@ -436,17 +431,11 @@ def _lset_borrows(e, x):
             e.seq(
                 e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                conflict_check(
-                    a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e))
-                ),
-                *register(
-                    a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id")
-                ),
+                conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e))),
+                *register(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id")),
                 count_let(e, "n"),
                 count_loop(e, "n", e.v("nids")),
-                e.mb.return_to(
-                    "m", e.eresult_ok(e.mb.types_int_box(), e.fld(e.v("n"), "v"))
-                ),
+                e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.fld(e.v("n"), "v"))),
             ),
         ),
     )
@@ -626,11 +615,7 @@ def _lset(e, x):
         ("count", int_t(e)),
         ("live", e.map_type(str_(e), _live_t(e))),
     ]:
-        x.append(
-            e.method_impl(
-                e.v("lset"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
-            )
-        )
+        x.append(e.method_impl(e.v("lset"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     method(
         e,
         x,
@@ -771,9 +756,7 @@ def _lset(e, x):
                 e.seq(
                     e.let(
                         "cids",
-                        e.call_m(
-                            in_(e, "borrows"), "get", _bkey(e, e.v("arg"), e.v("r1"))
-                        ),
+                        e.call_m(in_(e, "borrows"), "get", _bkey(e, e.v("arg"), e.v("r1"))),
                     ),
                     e.call_m(
                         in_(e, "borrows"),
@@ -793,9 +776,7 @@ def _lset(e, x):
                                     e.tup(e.v("__ik"), e.list_new(int_t(e))),
                                 ),
                             ),
-                            e.push(
-                                e.call_m(in_(e, "bgens"), "get", e.v("__ik")), e.v("g")
-                            ),
+                            e.push(e.call_m(in_(e, "bgens"), "get", e.v("__ik")), e.v("g")),
                         ),
                     ),
                 ),
@@ -872,9 +853,7 @@ def _lset(e, x):
                                 _lkey(e, e.v("g0"), a(e, "id")),
                             )
                         ),
-                        e.mb.set(
-                            e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g0"))
-                        ),
+                        e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g0"))),
                     ),
                 ),
             ),
@@ -886,9 +865,7 @@ def _lset(e, x):
                     e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g1"))),
                 ),
             ),
-            e.let(
-                "g", e.call_m(outer(e), "copy_gen", e.fld(e.v("pick"), "g", "value"))
-            ),
+            e.let("g", e.call_m(outer(e), "copy_gen", e.fld(e.v("pick"), "g", "value"))),
             e.mb.set(in_(e, "open_merge"), e.opt_some(int_t(e), e.v("g"))),
             e.mb.set(in_(e, "open_merge_ids"), e.list_new(int_t(e), a(e, "id"))),
             e.mb.set(in_(e, "open_fork_src"), e.opt_none(int_t(e))),
@@ -924,9 +901,7 @@ def _lset(e, x):
             ),
             e.let(
                 "n",
-                e.mb.operator_add(
-                    e.fld(e.call_m(in_(e, "live"), "get", e.v("k")), "n"), e.int_of(1)
-                ),
+                e.mb.operator_add(e.fld(e.call_m(in_(e, "live"), "get", e.v("k")), "n"), e.int_of(1)),
             ),
             e.call_m(
                 in_(e, "live"),
@@ -982,12 +957,8 @@ def _lset(e, x):
                                     e.eq(e.fld(e.v("v"), "gen"), a(e, "gen")),
                                     and_b(
                                         e,
-                                        e.mb.operator_gt(
-                                            e.fld(e.v("v"), "level"), a(e, "level")
-                                        ),
-                                        e.mb.operator_gt(
-                                            e.fld(e.v("v"), "n"), e.int_of(0)
-                                        ),
+                                        e.mb.operator_gt(e.fld(e.v("v"), "level"), a(e, "level")),
+                                        e.mb.operator_gt(e.fld(e.v("v"), "n"), e.int_of(0)),
                                     ),
                                 ),
                             ),
@@ -1112,9 +1083,7 @@ def _lown(e, x):
                 or_b(
                     e,
                     is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    type_can_cast_from(
-                        e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")
-                    ),
+                    type_can_cast_from(e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")),
                 )
             ),
         ),
@@ -1126,9 +1095,7 @@ def _lown(e, x):
             ),
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                ret_m(
-                    e, err_cve(e, loc(e), "lifetime owner: cast source has no value")
-                ),
+                ret_m(e, err_cve(e, loc(e), "lifetime owner: cast source has no value")),
             ),
             e.let(
                 "v",
@@ -1168,9 +1135,7 @@ def _lown(e, x):
                     and_b(
                         e,
                         same_set(e, in_(e, "set"), _own_set(e, a(e, "other"))),
-                        is_equal(
-                            e, xx(e), in_(e, "under"), _own_under(e, a(e, "other"))
-                        ),
+                        is_equal(e, xx(e), in_(e, "under"), _own_under(e, a(e, "other"))),
                     ),
                 )
             ),
@@ -1327,15 +1292,11 @@ def _lbinding_impl(e, x):
                                     e.eresult_err(
                                         binding_t(e),
                                         loc(e),
-                                        e.s(
-                                            "lifetime level assigned differently across branches"
-                                        ),
+                                        e.s("lifetime level assigned differently across branches"),
                                     ),
                                 ),
                             ),
-                            e.push(
-                                e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())
-                            ),
+                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
                         ),
                     ),
                     *merge_gen(
@@ -1557,7 +1518,6 @@ def _luref(e, x):
         x,
         "luref",
         under,
-        lambda xx_: acc(e, xx_, in_(e, "lown"), "lown_m", "under"),
         "lifetime reference: the value has no fields",
     )
     x.append(
@@ -1569,9 +1529,7 @@ def _luref(e, x):
                 e.eresult_err(
                     e.mb.types_bind_result(),
                     loc(e),
-                    e.s(
-                        "a lifetime reference cannot be bound as is; convert it to a level type first"
-                    ),
+                    e.s("a lifetime reference cannot be bound as is; convert it to a level type first"),
                 ),
             ),
         )
@@ -1604,9 +1562,7 @@ def _lat(e, x):
         e,
         x,
         "lat",
-        e.cat(
-            e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "under"))
-        ),
+        e.cat(e.s("L"), to_str(e, in_(e, "level")), e.s(" "), ty_desc(e, in_(e, "under"))),
         dispatch(
             e,
             [
@@ -1680,7 +1636,6 @@ def _lat(e, x):
         x,
         "lat",
         under,
-        lambda xx_: in_(e, "under"),
         "lifetime reference: the value has no fields",
     )
     # bound or a parameter: live at this level until the binding drops
@@ -1796,9 +1751,7 @@ def _lat(e, x):
                         "o",
                         e.push(
                             e.v("inners"),
-                            e.call_m(
-                                reinterpret(e, e.v("o"), "latb"), "inner", e.tup()
-                            ),
+                            e.call_m(reinterpret(e, e.v("o"), "latb"), "inner", e.tup()),
                         ),
                     ),
                     *merge_gen(
@@ -1897,9 +1850,7 @@ def module(e):
     )
     gen_id = [p("gen", int_t(e)), p("id", int_t(e)), p("set", t(e, "lset"))]
     def_iface(e, x, "lown_m", p("set", t(e, "lset")), p("under", ty(e)))
-    def_iface(
-        e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e))
-    )
+    def_iface(e, x, "lat_m", p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)))
     def_iface(
         e,
         x,
@@ -1980,17 +1931,9 @@ def module(e):
         ("level", borrows.opt_int_t(e)),
         ("gen", int_t(e)),
     ]:
-        x.append(
-            e.method_impl(
-                e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
-            )
-        )
+        x.append(e.method_impl(e.v("lbinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
-        x.append(
-            e.method_impl(
-                e.v("latb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
-            )
-        )
+        x.append(e.method_impl(e.v("latb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     _borrow_fns(e, x)
     _lset(e, x)
     _lset_borrows(e, x)
@@ -2023,9 +1966,7 @@ def module(e):
             ),
         ),
     )
-    fn_def(
-        e, x, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e)
-    )
+    fn_def(e, x, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e))
     fn_impl(e, x, "c_own", body(e, e.ret(e.call_m(a(e, "set"), "own", a(e, "under")))))
     # The set and type factories as const functions (constants in, constants out); the host functions (`h_set`...)
     # are for host code.
@@ -2122,9 +2063,7 @@ def module(e):
     x2.append(
         e.let(
             "tracker",
-            e.call(
-                e.v("h_set"), e.rec(p("name", e.s("borrows")), p("count", e.int_of(1)))
-            ),
+            e.call(e.v("h_set"), e.rec(p("name", e.s("borrows")), p("count", e.int_of(1)))),
         )
     )
     x2.append(e.let("d", e.define()))

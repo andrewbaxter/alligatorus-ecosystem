@@ -226,9 +226,7 @@ def module(e):
                             "brush",
                             k.call(
                                 "brush_make",
-                                e.rec(
-                                    *[p(f, e.fld(v("brush"), f)) for f in BRUSH_FIELDS]
-                                ),
+                                e.rec(*[p(f, e.fld(v("brush"), f)) for f in BRUSH_FIELDS]),
                             ),
                         ),
                         p("stops", k.m(v("stops_copy"), "move", e.tup())),
@@ -308,9 +306,7 @@ def module(e):
                 k.ifelse(
                     k.lt(b("bristles"), e.n(1)),
                     k.i32(1),
-                    k.ifelse(
-                        k.gt(b("bristles"), e.n(1024)), k.i32(1024), b("bristles")
-                    ),
+                    k.ifelse(k.gt(b("bristles"), e.n(1024)), k.i32(1024), b("bristles")),
                 ),
             ),
             k.for_(
@@ -429,9 +425,7 @@ def module(e):
                 e.let("br", k.mut(k.m(v("brs"), "at", v("q")), "bristle")),
                 # the longer bristles touch first; more touch as the brush is pressed
                 k.if_(
-                    k.lt(
-                        e.fld(v("br"), "len"), k.sub(e.n(1), k.mul(v("pr"), e.n(TOUCH)))
-                    ),
+                    k.lt(e.fld(v("br"), "len"), k.sub(e.n(1), k.mul(v("pr"), e.n(TOUCH)))),
                     k.cont("bristles"),
                 ),
                 # flattened along the stroke, pushed by the tilt (the shorter bristles more)
@@ -478,15 +472,11 @@ def module(e):
                 ),
                 e.let(
                     "x0",
-                    k.trunc(
-                        k.fmax(k.floor(k.sub(v("bx"), k.add(v("rb"), e.n(1)))), e.n(0))
-                    ),
+                    k.trunc(k.fmax(k.floor(k.sub(v("bx"), k.add(v("rb"), e.n(1)))), e.n(0))),
                 ),
                 e.let(
                     "y0",
-                    k.trunc(
-                        k.fmax(k.floor(k.sub(v("by"), k.add(v("rb"), e.n(1)))), e.n(0))
-                    ),
+                    k.trunc(k.fmax(k.floor(k.sub(v("by"), k.add(v("rb"), e.n(1)))), e.n(0))),
                 ),
                 e.let(
                     "x1",
@@ -535,9 +525,7 @@ def module(e):
                         k.add(k.div(v("x1"), e.n(TILE)), e.n(1)),
                         "tcols",
                         e.let("tx0", k.mul(v("tx"), e.n(TILE))),
-                        e.let(
-                            "rx0", k.ifelse(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))
-                        ),
+                        e.let("rx0", k.ifelse(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))),
                         e.let(
                             "rx1",
                             k.ifelse(
@@ -546,9 +534,7 @@ def module(e):
                                 k.add(v("tx0"), e.n(TILE - 1)),
                             ),
                         ),
-                        e.let(
-                            "ti", k.add(k.mul(v("ty"), e.fld(v("img"), "tx")), v("tx"))
-                        ),
+                        e.let("ti", k.add(k.mul(v("ty"), e.fld(v("img"), "tx")), v("tx"))),
                         e.let("tw", T("rt_tile_w", v("img"), v("ti"))),
                         e.let("data", T("rt_data", v("img"), v("ti"))),
                         k.for_(
@@ -565,12 +551,8 @@ def module(e):
                                     "dist",
                                     M(
                                         "m_hypot",
-                                        k.sub(
-                                            k.add(k.to_f64(v("px")), e.n(0.5)), v("bx")
-                                        ),
-                                        k.sub(
-                                            k.add(k.to_f64(v("py")), e.n(0.5)), v("by")
-                                        ),
+                                        k.sub(k.add(k.to_f64(v("px")), e.n(0.5)), v("bx")),
+                                        k.sub(k.add(k.to_f64(v("py")), e.n(0.5)), v("by")),
                                     ),
                                 ),
                                 e.let(
@@ -634,12 +616,7 @@ def module(e):
                                     ),
                                     setv(
                                         "res",
-                                        ink(
-                                            *[
-                                                k.mul(inkf(v("res"), c), v("keepf"))
-                                                for c in range(4)
-                                            ]
-                                        ),
+                                        ink(*[k.mul(inkf(v("res"), c), v("keepf")) for c in range(4)]),
                                     ),
                                 ),
                             ),

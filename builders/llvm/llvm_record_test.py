@@ -81,9 +81,7 @@ def module(e):
     # diff(q) = q.1 - q.0.
     impl(
         "mk",
-        e.mb.as_(
-            e.rec(e.p("y", e.mb.operator_add(n, e.n(2))), e.p("x", n)), lo("pt_t")
-        ),
+        e.mb.as_(e.rec(e.p("y", e.mb.operator_add(n, e.n(2))), e.p("x", n)), lo("pt_t")),
     )
     impl("sum", e.mb.operator_add(fld(e.v("p"), "x"), fld(e.v("p"), "y")))
     impl(

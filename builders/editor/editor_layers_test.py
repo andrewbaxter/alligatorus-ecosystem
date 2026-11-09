@@ -76,15 +76,9 @@ def module(e):
                 app.handler("on_layer"),
             ),
         ),
-        *[
-            k.lib("layers", "ll_add", v("ll"), e.n(id_), app.s(name))
-            for id_, name in LAYERS
-        ],
+        *[k.lib("layers", "ll_add", v("ll"), e.n(id_), app.s(name)) for id_, name in LAYERS],
     )
-    fields = {
-        name: k.m(v(name), "move", e.tup())
-        for name in ["b_move", "b_remove", "b_churn", "ll"]
-    }
+    fields = {name: k.m(v(name), "move", e.tup()) for name in ["b_move", "b_remove", "b_churn", "ll"]}
     app.event("on_layer", app.commit())
     app.event("on_move", LL("ll_move", e.n(3), e.n(0)))
     app.event("on_remove", e.seq(LL("ll_remove", e.n(2)), app.commit()))

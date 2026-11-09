@@ -110,9 +110,7 @@ def module(e):
         """The enumeration constant `variant` of `name`, exported by the library `lib_`."""
         return e.call(e.lower(e.fld(e.v(lib_), name + "_" + variant)), e.tup())
 
-    CV0, LL0, REC0, SM0, ED0, RS0 = (
-        lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"]
-    )
+    CV0, LL0, REC0, SM0, ED0, RS0 = (lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"])
 
     def g(name):
         return app.g(name)
@@ -220,26 +218,20 @@ def module(e):
                 v("app_el"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(
-                    e, k, e.lower(app._type("canvas.cv_opts_t"))
-                ),
+                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
             ),
         ),
         e.let("side", app.ui("el", v("app_el"), app.s("s_div"), app.s("s_side"))),
         e.let(
             "ll",
-            LL0(
-                "ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer")
-            ),
+            LL0("ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer")),
         ),
         *[LL0("ll_add", v("ll"), e.n(id_), app.s(n)) for id_, n in LAYERS],
         e.let("rec", REC0("rec_new", v("st"), app.s("k_strokes"))),
         e.let("props_strokes", LL0("ll_props", v("ll"), e.n(LAYER_STROKES))),
         e.let(
             "b_clear",
-            app.ui(
-                "button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear")
-            ),
+            app.ui("button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear")),
         ),
         *[
             e.let(name, LL0("ll_props", v("ll"), e.n(layer)))
@@ -352,12 +344,8 @@ def module(e):
         e.seq(
             CV("cv_begin"),
             k.if_(visible(LAYER_BRUSH), RS("rs_draw", cvs(), opacity(LAYER_BRUSH))),
-            k.if_(
-                visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))
-            ),
-            k.if_(
-                visible(LAYER_SMOOTHING), SM("sm_draw", cvs(), opacity(LAYER_SMOOTHING))
-            ),
+            k.if_(visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))),
+            k.if_(visible(LAYER_SMOOTHING), SM("sm_draw", cvs(), opacity(LAYER_SMOOTHING))),
             k.if_(visible(LAYER_SPLINES), ED("ed_draw", cvs(), opacity(LAYER_SPLINES))),
             k.if_(
                 RS("rs_frame", eds(), cvs()),
@@ -374,8 +362,6 @@ def module(e):
             ),
         )
     )
-    written = e.match_of(
-        v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False))
-    )
+    written = e.match_of(v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False)))
     fs = e.match_of(v("req"), "_", None, p("png", RS("rs_written", written)))
     return app.finish(start, fields, refresh, fs, e.seq())

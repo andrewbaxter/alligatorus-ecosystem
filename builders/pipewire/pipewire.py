@@ -92,9 +92,7 @@ _STRUCTS = [
     ),
 ]
 
-_TailStruct = namedtuple(
-    "_TailStruct", ["name", "fields", "views", "next", "after", "len", "align"]
-)
+_TailStruct = namedtuple("_TailStruct", ["name", "fields", "views", "next", "after", "len", "align"])
 
 _TAIL_STRUCTS = [
     _TailStruct(
@@ -134,7 +132,7 @@ _PW_BUFFER_FIELDS = [
 
 
 def _field(e, llvm, name, ty):
-    return e.call(llvm("field"), e.rec(e.p("name", e.s(name)), e.p("ty", ty)))
+    return e.call(llvm("field"), e.rec(e.p("key", e.s(name)), e.p("ty", ty)))
 
 
 def _field_list(e, llvm, fields):
@@ -150,7 +148,7 @@ def _struct_of(e, llvm, name, fields):
 
 def _h_field(e, llvm, name, ty):
     """A field in host code (the host function: its type may be made at the host's runtime)."""
-    return e.call(llvm("h_field"), e.rec(e.p("name", e.s(name)), e.p("ty", ty)))
+    return e.call(llvm("h_field"), e.rec(e.p("key", e.s(name)), e.p("ty", ty)))
 
 
 def _h_struct_of(e, llvm, name, fields):
@@ -170,9 +168,7 @@ _POD_AUDIO_F32_MONO_48K = _PodObject(
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
         _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(
-            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)
-        ),
+        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 48000)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 1)),
@@ -188,9 +184,7 @@ _POD_AUDIO_F32_STEREO_44K1 = _PodObject(
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
         _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_AUDIO)),
-        _PodProp(
-            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)
-        ),
+        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_RAW)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_FORMAT, ("id", spa_pod.SPA_AUDIO_FORMAT_F32)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_RATE, ("int", 44100)),
         _PodProp(spa_pod.SPA_FORMAT_AUDIO_CHANNELS, ("int", 2)),
@@ -205,12 +199,8 @@ _POD_MIDI_CONTROL = _PodObject(
     spa_pod.SPA_TYPE_OBJECT_FORMAT,
     spa_pod.SPA_PARAM_ENUM_FORMAT,
     [
-        _PodProp(
-            spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)
-        ),
-        _PodProp(
-            spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)
-        ),
+        _PodProp(spa_pod.SPA_FORMAT_MEDIA_TYPE, ("id", spa_pod.SPA_MEDIA_TYPE_APPLICATION)),
+        _PodProp(spa_pod.SPA_FORMAT_MEDIA_SUBTYPE, ("id", spa_pod.SPA_MEDIA_SUBTYPE_CONTROL)),
     ],
 )
 
@@ -229,9 +219,7 @@ def _pod_value(e, props, value):
         values = []
         for v in data:
             values.append(_spa_ref(e, v))
-        return e.call_m(
-            e.v(props), "pod_id_array", e.list_new(e.mb.types_int(), *values)
-        )
+        return e.call_m(e.v(props), "pod_id_array", e.list_new(e.mb.types_int(), *values))
     raise AssertionError(kind)
 
 
@@ -263,9 +251,7 @@ _Global = namedtuple("_Global", ["name", "global_name", "init"])
 
 _POD_GLOBALS = [
     _Global("pod_audio_f32_mono_48k", "pw.pod.audio_f32_mono_48k", "audio"),
-    _Global(
-        "pod_audio_f32_stereo_44k1", "pw.pod.audio_f32_stereo_44k1", "audio_stereo_44k1"
-    ),
+    _Global("pod_audio_f32_stereo_44k1", "pw.pod.audio_f32_stereo_44k1", "audio_stereo_44k1"),
     _Global("pod_midi_control", "pw.pod.midi_control", "midi"),
 ]
 
@@ -332,9 +318,7 @@ def module(e):
     exprs.append(
         e.let(
             "params_arr_t",
-            e.call(
-                llvm("array"), e.rec(e.p("elem", e.v("t_pv")), e.p("count", e.n(1)))
-            ),
+            e.call(llvm("array"), e.rec(e.p("elem", e.v("t_pv")), e.p("count", e.n(1)))),
         )
     )
     exprs.append(e.let("t_p_params_arr", e.call(llvm("ptr"), e.v("params_arr_t"))))
@@ -411,15 +395,9 @@ def module(e):
         _h_field(e, llvm_lowered, "n_metas", e.lower_v("t_u32")),
         _h_field(e, llvm_lowered, "n_datas", e.lower_v("t_u32")),
         _h_field(e, llvm_lowered, "metas", e.lower_v("t_pv")),
-        _h_field(
-            e, llvm_lowered, "datas", e.call(llvm_lowered("h_ptr"), e.v("spa_data"))
-        ),
+        _h_field(e, llvm_lowered, "datas", e.call(llvm_lowered("h_ptr"), e.v("spa_data"))),
     ]
-    pw_buffer = [
-        _h_field(
-            e, llvm_lowered, "buffer", e.call(llvm_lowered("h_ptr"), e.v("spa_buffer"))
-        )
-    ]
+    pw_buffer = [_h_field(e, llvm_lowered, "buffer", e.call(llvm_lowered("h_ptr"), e.v("spa_buffer")))]
     for f in _PW_BUFFER_FIELDS:
         pw_buffer.append(_h_field(e, llvm_lowered, f.name, e.lower_v("t_" + f.ty)))
     exprs.append(
@@ -535,9 +513,7 @@ def module(e):
         body.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
         body.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
     for k in _KONSTS:
-        body.append(
-            e.let(k.name, e.mb.as_(e.n(k.value), e.mb.builtin("types", "uint")))
-        )
+        body.append(e.let(k.name, e.mb.as_(e.n(k.value), e.mb.builtin("types", "uint"))))
     for g in _POD_GLOBALS:
         body.append(
             e.let(

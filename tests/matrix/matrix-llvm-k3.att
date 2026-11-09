@@ -1,0 +1,5 @@
+{
+  "module": "../../code/matrix/matrix-llvm-k3.atz",
+  "mode": "run",
+  "stdout": ""
+}

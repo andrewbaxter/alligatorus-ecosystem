@@ -41,14 +41,10 @@ def _types(e, app):
     app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
     app.let(
         "t_t",
-        e.call(
-            e.fld(lib, "record"), e.rec(e.p("t", e.v("pair_t")), e.p("w", e.v("t_i32")))
-        ),
+        e.call(e.fld(lib, "record"), e.rec(e.p("t", e.v("pair_t")), e.p("w", e.v("t_i32")))),
     )
     for name in ["s_t", "n_t", "t_t", "f64", "u8"]:
-        app.ptr(
-            "t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name
-        )
+        app.ptr("t_p" + name.replace("_t", ""), name if name.endswith("_t") else "t_" + name)
 
 
 def _checks(e, lo, check):
@@ -56,7 +52,7 @@ def _checks(e, lo, check):
         return e.mb.field(base, e.s(name))
 
     def at(base, i):
-        return e.mb.field(base, e.n(i))
+        return tm.ptr_at(e, base, e.n(i))
 
     def block(name, to):
         return tm.conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo(to))
@@ -70,43 +66,43 @@ def _checks(e, lo, check):
         e.let("p", block("sblk", "t_ps")),
         e.let("q", block("cell", "t_pi32")),
         # scalar fields through the pointer: each a place with its own load/store
-        e.mb.set(fld(e.v("p"), "b"), e.n(7)),
-        e.mb.set(fld(e.v("p"), "c"), e.n(2.5)),
-        e.mb.set(fld(e.v("p"), "a"), e.eq(one, e.n(1))),
-        e.mb.set(fld(e.v("p"), "d"), e.v("q")),
-        check(e.eq(fld(e.v("p"), "b"), e.n(7))),
-        check(e.eq(fld(e.v("p"), "c"), e.n(2.5))),
-        check(fld(e.v("p"), "a")),
-        check(e.eq(fld(e.v("p"), "d"), e.v("q"))),
+        e.mb.set(fld(at(e.v("p"), 0), "b"), e.n(7)),
+        e.mb.set(fld(at(e.v("p"), 0), "c"), e.n(2.5)),
+        e.mb.set(fld(at(e.v("p"), 0), "a"), e.eq(one, e.n(1))),
+        e.mb.set(fld(at(e.v("p"), 0), "d"), e.v("q")),
+        check(e.eq(fld(at(e.v("p"), 0), "b"), e.n(7))),
+        check(e.eq(fld(at(e.v("p"), 0), "c"), e.n(2.5))),
+        check(fld(at(e.v("p"), 0), "a")),
+        check(e.eq(fld(at(e.v("p"), 0), "d"), e.v("q"))),
         # C offsets in canonical key order: a at 0 (one byte), b at 4, c at 8
         check(e.eq(at(view("sblk", "t_pu8"), 0), e.n(1))),
         check(e.eq(at(view("sblk", "t_pi32"), 1), e.n(7))),
         check(e.eq(at(view("sblk", "t_pf64"), 1), e.n(2.5))),
         # writing through the raw view reads back through the field
         e.mb.set(at(view("sblk", "t_pi32"), 1), e.n(11)),
-        check(e.eq(fld(e.v("p"), "b"), e.n(11))),
+        check(e.eq(fld(at(e.v("p"), 0), "b"), e.n(11))),
         # a nested record: its fields are places inside the outer one; z follows the 24-byte inner at 24
         e.let("pn", block("nblk", "t_pn")),
-        e.mb.set(fld(fld(e.v("pn"), "inner"), "b"), e.n(3)),
-        e.mb.set(fld(fld(e.v("pn"), "inner"), "c"), e.n(1.5)),
-        e.mb.set(fld(e.v("pn"), "z"), e.n(9)),
-        check(e.eq(fld(fld(e.v("pn"), "inner"), "b"), e.n(3))),
-        check(e.eq(fld(e.v("pn"), "z"), e.n(9))),
+        e.mb.set(fld(fld(at(e.v("pn"), 0), "inner"), "b"), e.n(3)),
+        e.mb.set(fld(fld(at(e.v("pn"), 0), "inner"), "c"), e.n(1.5)),
+        e.mb.set(fld(at(e.v("pn"), 0), "z"), e.n(9)),
+        check(e.eq(fld(fld(at(e.v("pn"), 0), "inner"), "b"), e.n(3))),
+        check(e.eq(fld(at(e.v("pn"), 0), "z"), e.n(9))),
         check(e.eq(at(view("nblk", "t_pi32"), 1), e.n(3))),
         check(e.eq(at(view("nblk", "t_pf64"), 1), e.n(1.5))),
         check(e.eq(at(view("nblk", "t_pi32"), 6), e.n(9))),
         # a tuple field: its components are places (t.0 at 0, t.1 at 4, w at 8); assigned whole too
         e.let("pt", block("tblk", "t_pt")),
-        e.mb.set(at(fld(e.v("pt"), "t"), 1), e.n(5)),
-        e.mb.set(at(fld(e.v("pt"), "t"), 0), e.n(4)),
-        e.mb.set(fld(e.v("pt"), "w"), e.n(6)),
-        check(e.eq(at(fld(e.v("pt"), "t"), 1), e.n(5))),
+        e.mb.set(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(1)), e.n(5)),
+        e.mb.set(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(0)), e.n(4)),
+        e.mb.set(fld(at(e.v("pt"), 0), "w"), e.n(6)),
+        check(e.eq(e.mb.field(fld(at(e.v("pt"), 0), "t"), e.n(1)), e.n(5))),
         check(e.eq(at(view("tblk", "t_pi32"), 0), e.n(4))),
         check(e.eq(at(view("tblk", "t_pi32"), 1), e.n(5))),
         check(e.eq(at(view("tblk", "t_pi32"), 2), e.n(6))),
-        e.mb.set(fld(e.v("pt"), "t"), e.mb.as_(e.tup(e.n(8), e.n(9)), lo("pair_t"))),
+        e.mb.set(fld(at(e.v("pt"), 0), "t"), e.mb.as_(e.tup(e.n(8), e.n(9)), lo("pair_t"))),
         check(e.eq(at(view("tblk", "t_pi32"), 1), e.n(9))),
-        check(e.eq(fld(e.v("pt"), "w"), e.n(6))),
+        check(e.eq(fld(at(e.v("pt"), 0), "w"), e.n(6))),
     ]
 
 

@@ -1,8 +1,8 @@
 """enum-wasm.atz / enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without
 payloads, one module per target from this builder.
 
-`enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant names (a tuple of strings; constant
-names take the function at the caller's compile time, names made at runtime take its host-runtime twin, as every
+`enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant keys (a tuple of constant keys:
+strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time, names made at runtime take its host-runtime twin, as every
 library factory): the type, `of_index(i)` (the variant at the runtime i32 index `i` as an option, option.atz's over
 the enumeration: none out of range; a variant's index is the value `as i32`) and `make`, a map from each name to
 its constructor, `make.get("red")(())` the constant of that variant (a function value, as option.atz's `none`: a
@@ -15,77 +15,69 @@ whose `test` compares the index and whose `extract` yields the unit, so a match 
 exhaustiveness.
 """
 
+from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
-from . import option as option_lib
 from ..target_mb import (
-    callable_type,
-    wrapper_data,
-    const_arg,
-    const_result,
     TargetKind,
-    lower_wrap,
-    retag_values,
     a,
     acc,
     and_b,
     asp_id,
-    bind_empty,
-    bool_t,
-    def_empty_binding,
-    op_id,
     asp_iface,
     bim,
     body,
-    cast_to_panic,
+    bool_t,
+    callable_type,
+    cast_value,
     code_none,
+    code_seq,
+    const_arg,
     const_eval_in,
     const_fn,
+    const_result,
+    count_let,
+    count_loop,
     cv_of,
     cve_code,
-    cve_has,
     cve_t,
     cve_type,
     cve_value,
+    def_empty_binding,
     def_iface,
     def_obj,
     err_cve,
     fresh_unique,
     graft,
     has,
-    has_b,
     in_,
     int_t,
-    count_loop,
-    count_let,
-    unwrap_m,
-    ty_desc,
-    code_seq,
-    cast_from_panic,
-    no_cast_from,
-    cast_value,
     is_const,
-    try_er,
-    or_b,
     is_equal,
     loc,
-    lookup,
     lookup_v,
+    lower_wrap,
     lv,
     mk,
-    no_cast_to,
     ok_cve,
+    op_id,
+    or_b,
     outer,
     ret_m,
+    retag_values,
     self_type,
-    str_,
     t,
+    try_er,
     ty,
+    ty_desc,
     type_aspect,
     unique_t,
     unwrap_cve_m,
+    unwrap_m,
+    wrapper_data,
     xx,
 )
+from . import option as option_lib
 
 WASM = "wasm"
 LLVM = "llvm"
@@ -96,7 +88,7 @@ FILES = {WASM: "enum-wasm.atz", LLVM: "enum-llvm.atz"}
 # (every variant's payload type).
 FIELDS = [
     ("id", unique_t),
-    ("names", lambda e: e.list_type(str_(e))),
+    ("names", lambda e: e.list_type(e.mb.types_constkey())),
     ("i32", ty),
     ("unit", ty),
 ]
@@ -117,9 +109,7 @@ def _index_const(e, index_expr):
 
 
 def _unit_value(e):
-    return cv_of(
-        e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "unit"))
-    )
+    return cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "unit")))
 
 
 def _callable(e, x, obj, desc, fields, same, stmts):
@@ -179,9 +169,7 @@ def _ctor(e, x):
                 "c",
                 unwrap_cve_m(
                     e,
-                    cast_value(
-                        e, xx(e), loc(e), in_(e, "et"), _host_int(e, in_(e, "index"))
-                    ),
+                    cast_value(e, xx(e), loc(e), in_(e, "et"), _host_int(e, in_(e, "index"))),
                 ),
             ),
             _call_result(e, e.v("c")),
@@ -197,9 +185,7 @@ def _ctor(e, x):
         [
             e.let(
                 "c",
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))
-                ),
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))),
             ),
             e.let("r", retag_values(e, e.v("c"), in_(e, "et"))),
             _call_result(e, e.v("r")),
@@ -222,9 +208,7 @@ def _ctor(e, x):
         [
             e.let(
                 "icv",
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))
-                ),
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "argument"))),
             ),
             e.let(
                 "r",
@@ -240,15 +224,11 @@ def _ctor(e, x):
                                     e.mb.operator_lt(e.v("__i"), e.n(0)),
                                     e.call(e.lower(in_(e, "none")), e.tup()),
                                     e.if_else(
-                                        e.mb.operator_ge(
-                                            e.v("__i"), e.lower(in_(e, "count"))
-                                        ),
+                                        e.mb.operator_ge(e.v("__i"), e.lower(in_(e, "count"))),
                                         e.call(e.lower(in_(e, "none")), e.tup()),
                                         e.call(
                                             e.lower(in_(e, "some")),
-                                            e.call(
-                                                e.lower(in_(e, "adopt")), e.v("__i")
-                                            ),
+                                            e.call(e.lower(in_(e, "adopt")), e.v("__i")),
                                         ),
                                     ),
                                 ),
@@ -270,10 +250,7 @@ def _host_int(e, n):
 def _delegated(e, key):
     """Whether the aspect `key` is one an enumeration takes from its i32."""
     ids = [e.lower(e.fld(e.v("lib"), "type_id")), e.lower(e.fld(e.v("lib"), "int_id"))]
-    ids += [
-        e.lower(e.fld(e.v("values"), n))
-        for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]
-    ]
+    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
     ids += [asp_id(e, n) for n in ["initial_bind", "bind"]] + [
         op_id(e, "eq"),
         op_id(e, "ne"),
@@ -289,16 +266,14 @@ def _objs(e, x):
     fields = [p(f, ft(e)) for f, ft in FIELDS]
     def_iface(e, x, "et_m", *fields)
     def_obj(e, x, "et", "enumeration type", e.rec(*fields))
-    x.append(
-        e.impl_interface(e.v("et"), t(e, "et_m"), *[p(f, in_(e, f)) for f, _ in FIELDS])
-    )
+    x.append(e.impl_interface(e.v("et"), t(e, "et_m"), *[p(f, in_(e, f)) for f, _ in FIELDS]))
     # ---- the type: an i32's aspects, except that it is read with `match`, its constants are its fields and
     # nothing but itself converts into it ----
     self_type(
         e,
         x,
         "et",
-        e.cat(e.s("enum("), e.join(in_(e, "names"), "|"), e.s(")")),
+        e.cat(e.s("enum("), tm.keys_joined(e, in_(e, "names"), "|"), e.s(")")),
         e.mb.if_of(
             [
                 (
@@ -364,16 +339,12 @@ def _objs(e, x):
                 ),
                 ret_m(
                     e,
-                    err_cve(
-                        e, loc(e), "enum: the index is out of the enumeration's range"
-                    ),
+                    err_cve(e, loc(e), "enum: the index is out of the enumeration's range"),
                 ),
             ),
             e.let(
                 "iv",
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "cv"))
-                ),
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "i32"), a(e, "cv"))),
             ),
             e.ret(ok_cve(e, retag_values(e, e.v("iv"), outer(e)))),
         ),
@@ -403,9 +374,7 @@ def _objs(e, x):
                     e,
                     e.let(
                         "ev",
-                        unwrap_cve_m(
-                            e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value"))
-                        ),
+                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value"))),
                     ),
                     e.ret(
                         bim(
@@ -433,9 +402,7 @@ def _objs(e, x):
             p(
                 "variants",
                 e.seq(
-                    e.let(
-                        "vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))
-                    ),
+                    e.let("vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
                     e.foreach(
                         in_(e, "names"),
                         "n",
@@ -444,7 +411,7 @@ def _objs(e, x):
                             e.call(
                                 e.eval_builtin("aspect_union_variant"),
                                 e.rec(
-                                    p("key", e.mb.as_(e.v("n"), e.mb.types_constkey())),
+                                    p("key", e.v("n")),
                                     p("type", in_(e, "unit")),
                                 ),
                             ),
@@ -487,77 +454,12 @@ def _objs(e, x):
                 "field",
                 body(
                     e,
+                    e.let("vi", tm.member_index(e, in_(e, "names"), a(e, "key"))),
                     e.if_only(
-                        e.not_(
-                            has_b(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            )
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "enum: a variant is named by a constant string",
-                            ),
-                        ),
+                        e.not_(e.eq(e.v("vi"), e.int_of(-1))),
+                        ret_m(e, ok_cve(e, retag_values(e, _index_const(e, e.v("vi")), outer(e)))),
                     ),
-                    e.let(
-                        "key",
-                        bim(
-                            e,
-                            e.mb.eval_aspect_string_const(),
-                            "get",
-                            lookup_v(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            ),
-                            cve_value(e, a(e, "key")),
-                        ),
-                    ),
-                    e.let("i", e.rec(p("v", e.int_of(0)))),
-                    e.foreach(
-                        in_(e, "names"),
-                        "n",
-                        e.seq(
-                            e.if_only(
-                                e.eq(e.v("n"), e.v("key")),
-                                ret_m(
-                                    e,
-                                    ok_cve(
-                                        e,
-                                        retag_values(
-                                            e,
-                                            _index_const(e, e.fld(e.v("i"), "v")),
-                                            outer(e),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("i"), "v")),
-                        ),
-                    ),
-                    e.ret(
-                        err_cve(e, loc(e), e.cat(e.s("enum: no variant "), e.v("key")))
-                    ),
-                ),
-            ),
-            p("type_opt", e.option_type_lowered_none()),
-            p(
-                "keys",
-                e.seq(
-                    e.let("ks", e.list_new(e.mb.types_constkey())),
-                    e.foreach(
-                        in_(e, "names"),
-                        "n",
-                        e.push(e.v("ks"), e.mb.as_(e.v("n"), e.mb.types_constkey())),
-                    ),
-                    e.ret(e.v("ks")),
+                    e.ret(err_cve(e, loc(e), e.cat(e.s("enum: no variant "), tm.key_str(e, a(e, "key"))))),
                 ),
             ),
         )
@@ -575,7 +477,7 @@ def module(e, kind):
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("unit", e.fld(e.v("lib"), "unit")))
     _objs(e, x)
-    names_spec = ("tuple", "str", str_(e))
+    names_spec = ("tuple", "key", e.mb.types_constkey())
     parts = [
         *const_arg(e, "enum.type", a(e, "argument"), names_spec, "names"),
         e.let(
@@ -610,9 +512,7 @@ def module(e, kind):
         count_loop(e, "n", e.v("names")),
         e.let(
             "eo_w",
-            lower_wrap(
-                e, mk(e, "eo", p("et", e.v("et_t")), p("i32", e.lower(e.v("i32"))))
-            ),
+            lower_wrap(e, mk(e, "eo", p("et", e.v("et_t")), p("i32", e.lower(e.v("i32"))))),
         ),
         e.let(
             "eof_w",
@@ -631,7 +531,7 @@ def module(e, kind):
             ),
         ),
         # the constructors by name
-        e.let("make", e.map_new(str_(e), e.mb.types_lower_empty())),
+        e.let("make", e.map_new(e.mb.types_constkey(), e.mb.types_lower_empty())),
         e.let("mi", e.rec(p("v", e.int_of(0)))),
         e.foreach(
             e.v("names"),
@@ -659,9 +559,7 @@ def module(e, kind):
                 e.incr(e.fld(e.v("mi"), "v")),
             ),
         ),
-        const_result(
-            e, ("type", e.v("et_t")), ("of_index", e.v("eof_w")), ("make", e.v("make"))
-        ),
+        const_result(e, ("type", e.v("et_t")), ("of_index", e.v("eof_w")), ("make", e.v("make"))),
     ]
     const_fn(
         e,
@@ -671,7 +569,7 @@ def module(e, kind):
         body(e, *parts),
         result=(
             "rec",
-            [("type", "type"), ("of_index", "wrapper"), ("make", ("map", "wrapper"))],
+            [("type", "type"), ("of_index", "wrapper"), ("make", ("keyed", "wrapper"))],
         ),
         arg=names_spec,
     )

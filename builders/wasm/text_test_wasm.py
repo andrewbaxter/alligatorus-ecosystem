@@ -29,9 +29,7 @@ def app_start(e, k, top, imports, body, extra=()):
     """
     top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
     top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-    top.append(
-        e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void")))
-    )
+    top.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "void"))))
     top.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_u8"))))
     for bind, file, names in imports:
         top.append(e.let(bind, e.import_local(bind, file)))
@@ -68,9 +66,7 @@ def app_start(e, k, top, imports, body, extra=()):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top
 
 
@@ -112,9 +108,7 @@ def module(e):
     def line(s):
         return e.seq(print_str(e, k, s), print_str(e, k, k.sconst("nl")))
 
-    body = [e.let("out", k.call("bytes_new", e.tup()))] + [
-        line(int_text(k.i32(n))) for n in INTS
-    ]
+    body = [e.let("out", k.call("bytes_new", e.tup()))] + [line(int_text(k.i32(n))) for n in INTS]
     for name, _ in PARSES:
         body.append(
             e.match_of(

@@ -79,18 +79,12 @@ def module(e):
         )
     x.append(e.let("drect_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("drect_t"))))
     for f in ["t", "some", "none"]:
-        x.append(
-            e.let(
-                "drect_opt_" + f, e.fld(e.v("drect_opt_r"), "type" if f == "t" else f)
-            )
-        )
+        x.append(e.let("drect_opt_" + f, e.fld(e.v("drect_opt_r"), "type" if f == "t" else f)))
     # a tile: its pixels and the rectangle painted on since its last redraw
     record(e, x, "tile", [("data", "f32s_t"), ("dirty", "drect_opt_t")])
     x.append(e.let("tile_opt_r", e.call(e.fld(e.v("option"), "type"), e.v("tile_t"))))
     for f in ["t", "some", "none"]:
-        x.append(
-            e.let("tile_opt_" + f, e.fld(e.v("tile_opt_r"), "type" if f == "t" else f))
-        )
+        x.append(e.let("tile_opt_" + f, e.fld(e.v("tile_opt_r"), "type" if f == "t" else f)))
     vec(e, x, "tiles", "tile_opt_t")
     record(
         e,
@@ -210,9 +204,7 @@ def module(e):
         ["img", "x", "y"],
         ["img_ref", "t_i32", "t_i32"],
         "t_i32",
-        e.ret(
-            k.add(k.mul(k.div(v("y"), e.n(TILE)), g("tx")), k.div(v("x"), e.n(TILE)))
-        ),
+        e.ret(k.add(k.mul(k.div(v("y"), e.n(TILE)), g("tx")), k.div(v("x"), e.n(TILE)))),
     )
     k.dep(
         x,
@@ -327,18 +319,10 @@ def module(e):
             e.let("oy", tile_y(v("i"))),
             e.let("tw", k.dcall("rt_tile_w", v("img"), v("i"))),
             e.let("th", k.dcall("rt_tile_h", v("img"), v("i"))),
-            e.let(
-                "a", clamp_i(k.sub(v("x0"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))
-            ),
-            e.let(
-                "b", clamp_i(k.sub(v("y0"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))
-            ),
-            e.let(
-                "c", clamp_i(k.sub(v("x1"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))
-            ),
-            e.let(
-                "d", clamp_i(k.sub(v("y1"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))
-            ),
+            e.let("a", clamp_i(k.sub(v("x0"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))),
+            e.let("b", clamp_i(k.sub(v("y0"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))),
+            e.let("c", clamp_i(k.sub(v("x1"), v("ox")), k.i32(0), k.sub(v("tw"), e.n(1)))),
+            e.let("d", clamp_i(k.sub(v("y1"), v("oy")), k.i32(0), k.sub(v("th"), e.n(1)))),
             e.match_of(
                 k.m(g("tiles"), "at", v("i")),
                 "t",
@@ -482,22 +466,14 @@ def module(e):
                 x1=k.add(
                     g("x0"),
                     k.mul(
-                        k.to_f64(
-                            k.add(
-                                tile_x(v("i")), k.dcall("rt_tile_w", v("img"), v("i"))
-                            )
-                        ),
+                        k.to_f64(k.add(tile_x(v("i")), k.dcall("rt_tile_w", v("img"), v("i")))),
                         g("mmpp"),
                     ),
                 ),
                 y1=k.add(
                     g("y0"),
                     k.mul(
-                        k.to_f64(
-                            k.add(
-                                tile_y(v("i")), k.dcall("rt_tile_h", v("img"), v("i"))
-                            )
-                        ),
+                        k.to_f64(k.add(tile_y(v("i")), k.dcall("rt_tile_h", v("img"), v("i")))),
                         g("mmpp"),
                     ),
                 ),
@@ -509,10 +485,7 @@ def module(e):
         """Pushes a pixel's display bytes (and 255 when `alpha`) from `data` (an `f32s` borrow) at `px_index`."""
         return e.seq(
             e.let("rgb", k.m(v("color"), "rgb", e.tup(data, px_index))),
-            *[
-                k.m(out, "push", C("rc_srgb", e.mb.field(v("rgb"), e.n(c))))
-                for c in range(3)
-            ],
+            *[k.m(out, "push", C("rc_srgb", e.mb.field(v("rgb"), e.n(c)))) for c in range(3)],
             *([k.m(out, "push", e.mb.as_(e.n(255), k.lo("t_u8")))] if alpha else []),
         )
 
@@ -541,9 +514,7 @@ def module(e):
             e.let("th", k.dcall("rt_tile_h", v("img"), v("i"))),
             e.let(
                 "full",
-                drect(
-                    k.i32(0), k.i32(0), k.sub(v("tw"), e.n(1)), k.sub(v("th"), e.n(1))
-                ),
+                drect(k.i32(0), k.i32(0), k.sub(v("tw"), e.n(1)), k.sub(v("th"), e.n(1))),
             ),
             e.match_of(
                 k.m(g("tiles"), "at", v("i")),
@@ -576,9 +547,7 @@ def module(e):
                                 push_rgb(
                                     v("out"),
                                     v("data"),
-                                    k.mul(
-                                        k.add(k.mul(v("yy"), v("tw")), v("xx")), e.n(4)
-                                    ),
+                                    k.mul(k.add(k.mul(v("yy"), v("tw")), v("xx")), e.n(4)),
                                     True,
                                 ),
                             ),

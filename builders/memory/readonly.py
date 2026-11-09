@@ -11,22 +11,9 @@ is a compile-time state of the binding, so a binding sealed in some branches but
 Both have the runtime representation of `T` (retagged values).
 """
 
+from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
-from . import borrows
-from .borrows import (
-    binding_t,
-    binding_use,
-    const_str,
-    delegate_field,
-    dispatch,
-    rec_xl,
-    retag_m,
-    retag_v,
-    setter_set,
-    setter_t,
-)
-from .. import target_mb as tm
 from ..target_mb import (
     a,
     acc,
@@ -46,19 +33,16 @@ from ..target_mb import (
     cve_has,
     cve_t,
     cve_type,
-    cve_value,
     def_iface,
     def_obj,
     err_cve,
     fn_def,
     fn_impl,
     has,
-    has_b,
     in_,
     is_equal,
     loc,
     lookup,
-    lookup_v,
     lv,
     mk,
     ok_cve,
@@ -74,6 +58,18 @@ from ..target_mb import (
     type_can_cast_from,
     unwrap_m,
     xx,
+)
+from . import borrows
+from .borrows import (
+    binding_t,
+    binding_use,
+    delegate_field,
+    dispatch,
+    rec_xl,
+    retag_m,
+    retag_v,
+    setter_set,
+    setter_t,
 )
 
 FILE = "readonly.atz"
@@ -107,9 +103,7 @@ def _wrapper_casts(e, under):
             ),
             e.let(
                 "v",
-                unwrap_m(
-                    e, cast_value(e, xx(e), loc(e), under(), a(e, "cv")), cve_t(e)
-                ),
+                unwrap_m(e, cast_value(e, xx(e), loc(e), under(), a(e, "cv")), cve_t(e)),
             ),
             e.ret(ok_cve(e, retag_m(e, e.v("v"), outer(e), cve_t(e)))),
         ),
@@ -279,9 +273,7 @@ def _ro(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "ro_m"),
-                    is_equal(
-                        e, xx(e), under(), acc(e, xx(e), a(e, "other"), "ro_m", "under")
-                    ),
+                    is_equal(e, xx(e), under(), acc(e, xx(e), a(e, "other"), "ro_m", "under")),
                 )
             ),
         ),
@@ -304,9 +296,7 @@ def _ro(e, x):
             ),
         )
     )
-    delegate_field(
-        e, x, "ro", under, lambda xx_: in_(e, "under"), "the value has no fields"
-    )
+    delegate_field(e, x, "ro", under, "the value has no fields")
     _under_drop(e, x, "ro")
     borrows.bind_wrapping(
         e,
@@ -314,9 +304,7 @@ def _ro(e, x):
         "ro",
         "readonly",
         in_(e, "under"),
-        lambda inner, rt: (
-            lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e)))
-        )(inner),
+        lambda inner, rt: (lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e))))(inner),
     )
     _plain_binding(
         e,
@@ -444,15 +432,11 @@ def _sealed(e, x):
                                     e.eresult_err(
                                         binding_t(e),
                                         loc(e),
-                                        e.s(
-                                            "value sealed in some branches but not others"
-                                        ),
+                                        e.s("value sealed in some branches but not others"),
                                     ),
                                 ),
                             ),
-                            e.push(
-                                e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())
-                            ),
+                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
                         ),
                     ),
                     e.let(
@@ -579,20 +563,10 @@ def _sealed(e, x):
         x,
         "sref",
         runder,
-        lambda xx_: acc(e, xx_, in_(e, "sealed"), "sealed_m", "under"),
         "the value has no fields",
         prelude=[
             e.if_only(
-                and_b(
-                    e,
-                    has_b(
-                        e,
-                        xx(e),
-                        cve_type(e, a(e, "key")),
-                        e.mb.eval_aspect_string_const(),
-                    ),
-                    e.eq(const_str(e, a(e, "key")), e.s("seal")),
-                ),
+                tm.key_eq(e, a(e, "key"), "seal"),
                 ret_m(
                     e,
                     ok_cve(
@@ -640,9 +614,7 @@ def _sealed(e, x):
                     ),
                     e.if_only(
                         e.not_(cve_has(e, a(e, "value"))),
-                        ret_m(
-                            e, err_cve(e, loc(e), "assigned expression has no value")
-                        ),
+                        ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
                     e.let("us", lookup(e, xx(e), runder(), e.mb.eval_aspect_set())),
                     e.if_only(
@@ -680,9 +652,7 @@ def _sealed(e, x):
                 e.eresult_err(
                     e.mb.types_bind_result(),
                     loc(e),
-                    e.s(
-                        "a reference to a sealed binding cannot be bound; convert it to its type"
-                    ),
+                    e.s("a reference to a sealed binding cannot be bound; convert it to its type"),
                 ),
             ),
         )
@@ -808,11 +778,7 @@ def module(e):
         )
     )
     for f, ft in [("inner", binding_t(e)), ("done", bool_t(e))]:
-        x.append(
-            e.method_impl(
-                e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))
-            )
-        )
+        x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     _ro(e, x)
     _sealed(e, x)
     fn_def(e, x, TARGET, "c_ro", ty(e), ty(e))

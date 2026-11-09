@@ -42,21 +42,13 @@ def module(e):
 
         def gc(name):
             return e.call(
-                e.lower(
-                    e.call_m(
-                        e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s(name)
-                    )
-                ),
+                e.lower(e.call_m(e.fld(e.fld(e.v("spline"), "geom"), "make"), "get", e.s(name))),
                 e.tup(),
             )
 
         def ic(name):
             return e.call(
-                e.lower(
-                    e.call_m(
-                        e.fld(e.fld(e.v("spline"), "interp"), "make"), "get", e.s(name)
-                    )
-                ),
+                e.lower(e.call_m(e.fld(e.fld(e.v("spline"), "interp"), "make"), "get", e.s(name))),
                 e.tup(),
             )
 
@@ -153,9 +145,7 @@ def module(e):
             S("sp_sample", v("g_line"), v("segs"), k.f64(1), v("smp")),
             k.check(k.eq(count(v("smp")), e.n(30 + int(math.hypot(5, 5)) + 2))),
             k.check(near(col(v("smp"), "x", e.n(5)), e.n(5), 1e-6)),
-            k.check(
-                near(sample_channel_at(k, e, v("smp"), e.n(5), e.n(0)), e.n(0.5), 1e-6)
-            ),
+            k.check(near(sample_channel_at(k, e, v("smp"), e.n(5), e.n(0)), e.n(0.5), 1e-6)),
             k.check(near(col(v("smp"), "s", e.n(5)), e.n(5), 1e-9)),
             k.check(k.eq(col(v("smp"), "seg", e.n(5)), e.n(0))),
         ]
@@ -246,6 +236,4 @@ def module(e):
         ]
         return out
 
-    return wasi_test.module(
-        e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE)], checks
-    )
+    return wasi_test.module(e, [("math", math_wasm.FILE), ("spline", vector_spline.FILE)], checks)

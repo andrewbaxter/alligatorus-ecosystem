@@ -26,9 +26,7 @@ def _host(e):
                 e.call_m(
                     e.v("f"),
                     "read",
-                    e.rec(
-                        e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))
-                    ),
+                    e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len"))),
                 ),
             ),
         )
@@ -51,9 +49,7 @@ def _host(e):
         return e.call_m(e.v(v), name, args[0] if len(args) == 1 else e.tup(*args))
 
     def piece(name, *args):
-        return e.p(
-            name, method("w", name, *args) if args else method("w", name, e.tup())
-        )
+        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
 
     out.append(
         e.mb.labeled(
@@ -95,9 +91,7 @@ def _host(e):
             ),
         )
     )
-    out.append(
-        e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len"))
-    )
+    out.append(e.let("mlen", e.fld(e.call(e.mb.eval_str_utf8(), e.v("message")), "len")))
     return out
 
 
@@ -191,7 +185,5 @@ def module(e):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

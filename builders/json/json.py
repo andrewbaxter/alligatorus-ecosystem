@@ -116,9 +116,7 @@ def _stmt(e, call):
 
 def take_fields(e, out, cv, names, prefix):
     """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`."""
-    out.append(
-        e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record")))
-    )
+    out.append(e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))))
     out.append(
         e.if_only(
             e.not_(e.fld(e.v(prefix + "_rk"), "is_some")),
@@ -140,9 +138,7 @@ def take_fields(e, out, cv, names, prefix):
                 asp_iface(e, "record"),
                 "take_fields",
                 e.fld(e.v(prefix + "_rk"), "value"),
-                e.rec(
-                    e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))
-                ),
+                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))),
             ),
         )
     )
@@ -182,9 +178,7 @@ def _const_func(e, top, name, ops, gen, extra=()):
             *prelude,
             ret_m(
                 e,
-                ok_cve(
-                    e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(gen)))
-                ),
+                ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(gen)))),
             )
         ),
     )
@@ -237,9 +231,7 @@ def _break(e, label):
 
 def _ev(e, name, *args):
     """An event, made through the caller's constructor."""
-    return e.call(
-        graft(e, e.v("ev_" + name)), args[0] if len(args) == 1 else e.tup(*args)
-    )
+    return e.call(graft(e, e.v("ev_" + name)), args[0] if len(args) == 1 else e.tup(*args))
 
 
 def _yield(e, name, *args):
@@ -257,18 +249,14 @@ def _fail(e, code=None):
         )
     else:
         report = _set(e, "err", e.n(code))
-    return e.seq(
-        report, _set(e, "state", e.n(FAILED)), _yield(e, "error", _reg(e, "err"))
-    )
+    return e.seq(report, _set(e, "state", e.n(FAILED)), _yield(e, "error", _reg(e, "err")))
 
 
 def _vec(e, name, method, *args):
     """A call of the vec method as a statement."""
     return _stmt(
         e,
-        e.call(
-            e.fld(_reg(e, name), method), args[0] if len(args) == 1 else e.tup(*args)
-        ),
+        e.call(e.fld(_reg(e, name), method), args[0] if len(args) == 1 else e.tup(*args)),
     )
 
 
@@ -283,9 +271,7 @@ def _stack_len(e):
 
 def _stack_top(e):
     """The kind of the innermost container."""
-    return e.call(
-        e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _int(e, 1))
-    )
+    return e.call(e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _int(e, 1)))
 
 
 def _stack_pop(e):
@@ -346,9 +332,7 @@ def _number(e):
         ),
         e.if_only(
             _is(e, "."),
-            e.seq(
-                _push(e, _c(e)), _next(e), _require_digit(e), _digits(e, "frac_digits")
-            ),
+            e.seq(_push(e, _c(e)), _next(e), _require_digit(e), _digits(e, "frac_digits")),
         ),
         _set(e, "flag", e.n(0)),
         e.if_only(_is(e, "e"), _set(e, "flag", e.n(1))),
@@ -361,9 +345,7 @@ def _number(e):
                 _set(e, "flag", e.n(0)),
                 e.if_only(_is(e, "+"), _set(e, "flag", e.n(1))),
                 e.if_only(_is(e, "-"), _set(e, "flag", e.n(1))),
-                e.if_only(
-                    e.eq(_reg(e, "flag"), e.n(1)), e.seq(_push(e, _c(e)), _next(e))
-                ),
+                e.if_only(e.eq(_reg(e, "flag"), e.n(1)), e.seq(_push(e, _c(e)), _next(e))),
                 _require_digit(e),
                 _digits(e, "exp_digits"),
             ),
@@ -409,9 +391,7 @@ def _hex4(e, label, into):
             _set(
                 e,
                 into,
-                e.mb.operator_add(
-                    e.mb.operator_mul(_reg(e, into), _int(e, 16)), _reg(e, "h")
-                ),
+                e.mb.operator_add(e.mb.operator_mul(_reg(e, into), _int(e, 16)), _reg(e, "h")),
             ),
             _set(e, "i", e.mb.operator_add(_reg(e, "i"), _int(e, 1))),
         ),
@@ -427,9 +407,7 @@ def _utf8(e):
             e,
             e.mb.operator_add(
                 _int(e, add),
-                e.mb.operator_mod(
-                    e.mb.operator_div(cp, _int(e, 1 << shift)), _int(e, mask)
-                ),
+                e.mb.operator_mod(e.mb.operator_div(cp, _int(e, 1 << shift)), _int(e, mask)),
             ),
         )
 
@@ -482,12 +460,8 @@ def _escape(e):
                 _next(e),
                 e.if_only(_isnt(e, "u"), _fail(e, ERR_ESCAPE)),
                 _hex4(e, "hex_lo", "lo"),
-                e.if_only(
-                    e.mb.operator_lt(_reg(e, "lo"), e.n(0xDC00)), _fail(e, ERR_ESCAPE)
-                ),
-                e.if_only(
-                    e.mb.operator_gt(_reg(e, "lo"), e.n(0xDFFF)), _fail(e, ERR_ESCAPE)
-                ),
+                e.if_only(e.mb.operator_lt(_reg(e, "lo"), e.n(0xDC00)), _fail(e, ERR_ESCAPE)),
+                e.if_only(e.mb.operator_gt(_reg(e, "lo"), e.n(0xDFFF)), _fail(e, ERR_ESCAPE)),
                 _set(
                     e,
                     "cp",
@@ -537,9 +511,7 @@ def _string(e):
                 _set(e, "state", e.n(WANT_VALUE)),
                 _yield(e, "key", _data_slice(e)),
             ),
-            e.seq(
-                _set(e, "state", e.n(AFTER_VALUE)), _yield(e, "string", _data_slice(e))
-            ),
+            e.seq(_set(e, "state", e.n(AFTER_VALUE)), _yield(e, "string", _data_slice(e))),
         ),
     )
 
@@ -557,9 +529,7 @@ def _open(e, kind, state, begin):
 
 def _close(e, end):
     """Leaves the innermost container, whose closing bracket is the lookahead."""
-    return e.seq(
-        _stack_pop(e), _next(e), _set(e, "state", e.n(AFTER_VALUE)), _yield(e, end)
-    )
+    return e.seq(_stack_pop(e), _next(e), _set(e, "state", e.n(AFTER_VALUE)), _yield(e, end))
 
 
 def _value(e):
@@ -648,18 +618,14 @@ def _next_body(e):
     return e.mb.labeled(
         "next",
         e.seq(
-            e.if_only(
-                e.eq(_reg(e, "state"), e.n(FAILED)), _yield(e, "error", _reg(e, "err"))
-            ),
+            e.if_only(e.eq(_reg(e, "state"), e.n(FAILED)), _yield(e, "error", _reg(e, "err"))),
             e.if_only(e.eq(_reg(e, "state"), e.n(DONE)), _yield(e, "end")),
             e.if_only(e.eq(_c(e), e.n(UNREAD)), _next(e)),
             _loop(
                 e,
                 "main",
                 _skip_ws(e),
-                e.if_else(
-                    e.eq(_reg(e, "state"), e.n(AFTER_VALUE)), _after_value(e), _value(e)
-                ),
+                e.if_else(e.eq(_reg(e, "state"), e.n(AFTER_VALUE)), _after_value(e), _value(e)),
             ),
         ),
     )
@@ -719,9 +685,7 @@ def _write_int(e):
         e.let("v", _op(e, "value")),
         e.if_only(
             e.mb.operator_lt(e.v("v"), e.n(0)),
-            e.seq(
-                _w(e, "-"), e.mb.set(e.v("v"), e.mb.operator_sub(_int(e, 0), e.v("v")))
-            ),
+            e.seq(_w(e, "-"), e.mb.set(e.v("v"), e.mb.operator_sub(_int(e, 0), e.v("v")))),
         ),
         e.let("p", _int(e, 1)),
         _loop(
@@ -741,9 +705,7 @@ def _write_int(e):
                 e,
                 e.mb.operator_add(
                     _int(e, ord("0")),
-                    e.mb.operator_mod(
-                        e.mb.operator_div(e.v("v"), e.v("p")), _int(e, 10)
-                    ),
+                    e.mb.operator_mod(e.mb.operator_div(e.v("v"), e.v("p")), _int(e, 10)),
                 ),
             ),
             e.mb.set(e.v("p"), e.mb.operator_div(e.v("p"), _int(e, 10))),

@@ -17,9 +17,10 @@ trampoline (`wjtramp`, another generated function) to it with `Function.prototyp
 plain function without the glue needing closures.
 """
 
+from .. import target_mb as tm
+
 from ..core import values
 from ..eco_mb import p
-from .. import target_mb as tm
 from ..target_mb import (
     a,
     and_b,
@@ -98,9 +99,7 @@ def member_t(e):
 
 def members_of(e, pairs):
     """A host list of `{name, ty}` from `(name, type)` pairs (names are host strings)."""
-    return e.list_new(
-        member_t(e), *[e.rec(e.p("name", e.s(k)), e.p("ty", v)) for k, v in pairs]
-    )
+    return e.list_new(member_t(e), *[e.rec(e.p("name", e.s(k)), e.p("ty", v)) for k, v in pairs])
 
 
 def h_members(e, obj, fields, methods):
@@ -124,9 +123,7 @@ def _global(e, name, ty_):
 
 
 def _var(e, name, ty_):
-    return jsc(
-        e, "var_fn", e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("ty", ty_)
-    )
+    return jsc(e, "var_fn", e.p("mod", e.v("m")), e.p("name", e.s(name)), e.p("ty", ty_))
 
 
 def _func(e, name, params, ty_, body_):
@@ -286,9 +283,7 @@ def _runtime(e):
                     e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
                     # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
                     # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
-                    e.mb.set(
-                        L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))
-                    ),
+                    e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
                     e.mb.set(L("decoder"), e.call(L("TextDecoder"), e.tup())),
                     e.mb.set(L("encoder"), e.call(L("TextEncoder"), e.tup())),
                 )
@@ -305,14 +300,12 @@ def _runtime(e):
             or_b(
                 e,
                 e.mb.operator_ge(e.v("h"), e.fld(L("handles"), "length")),
-                e.mb.operator_eq(e.mb.field(L("handles"), e.v("h")), L("freed")),
+                e.mb.operator_eq(e.call(e.fld(L("handles"), "at"), e.v("h")), L("freed")),
             ),
             e.call(
                 L("throw_v"),
                 e.mb.operator_add(
-                    e.mb.operator_add(
-                        lit("webidl: handle "), e.call(L("String"), e.v("h"))
-                    ),
+                    e.mb.operator_add(lit("webidl: handle "), e.call(L("String"), e.v("h"))),
                     lit(what),
                 ),
             ),
@@ -331,15 +324,13 @@ def _runtime(e):
                     "f",
                     e.seq(
                         e.if_only(
-                            e.mb.operator_gt(
-                                e.fld(L("free_handles"), "length"), e.n(0)
-                            ),
+                            e.mb.operator_gt(e.fld(L("free_handles"), "length"), e.n(0)),
                             e.seq(
                                 e.let(
                                     "i",
                                     e.call(e.fld(L("free_handles"), "pop"), e.tup()),
                                 ),
-                                e.mb.set(e.mb.field(L("handles"), e.v("i")), e.v("o")),
+                                e.mb.set(e.call(e.fld(L("handles"), "at"), e.v("i")), e.v("o")),
                                 e.mb.return_to("f", e.v("i")),
                             ),
                         ),
@@ -363,7 +354,7 @@ def _runtime(e):
                     "f",
                     e.seq(
                         not_live(" is not live"),
-                        e.mb.return_to("f", e.mb.field(L("handles"), e.v("h"))),
+                        e.mb.return_to("f", e.call(e.fld(L("handles"), "at"), e.v("h"))),
                     ),
                 ),
             ),
@@ -379,7 +370,7 @@ def _runtime(e):
                 _fn_t(e, [number], void, throws),
                 e.seq(
                     not_live(" freed twice"),
-                    e.mb.set(e.mb.field(L("handles"), e.v("h")), L("freed")),
+                    e.mb.set(e.call(e.fld(L("handles"), "at"), e.v("h")), L("freed")),
                     e.seq(e.call(e.fld(L("free_handles"), "push"), e.v("h")), e.seq()),
                 ),
             ),
@@ -466,9 +457,7 @@ def _intrinsic_defs(e):
             [],
             [],
             number,
-            e.mb.operator_sub(
-                e.fld(R("handles"), "length"), e.fld(R("free_handles"), "length")
-            ),
+            e.mb.operator_sub(e.fld(R("handles"), "length"), e.fld(R("free_handles"), "length")),
         ),
         (
             "string_len",
@@ -496,7 +485,7 @@ def _intrinsic_defs(e):
             ["h", "i"],
             [number, number],
             number,
-            h_new(e.mb.field(seq_of(h), i)),
+            h_new(e.call(e.fld(seq_of(h), "at"), i)),
         ),
     ]
     for name, js_name, params in [
@@ -515,20 +504,14 @@ def _intrinsic_defs(e):
                 [number] * len(params),
                 number,
                 e.call(
-                    e.lower(
-                        _global(e, js_name, _fn_t(e, [number] * len(params), number))
-                    ),
+                    e.lower(_global(e, js_name, _fn_t(e, [number] * len(params), number))),
                     args[0] if len(args) == 1 else e.tup(*args),
                 ),
             )
         )
-    assert [d[0] for d in defs] == list(
-        INTRINSICS
-    ), "webidl-js intrinsics differ from INTRINSICS"
+    assert [d[0] for d in defs] == list(INTRINSICS), "webidl-js intrinsics differ from INTRINSICS"
     for name, params, _, _, _ in defs:
-        assert len(params) == sum(
-            2 if kind == "str" else 1 for kind in INTRINSICS[name][0]
-        ), name
+        assert len(params) == sum(2 if kind == "str" else 1 for kind in INTRINSICS[name][0]), name
     return defs
 
 
@@ -548,7 +531,7 @@ def _block(e, stmts, value):
 def _take(e, var):
     """Host statements binding `var` to the next parameter code value (`els`, at `pi`)."""
     return [
-        e.let(var, unwrap_cve_m(e, e.call_m(e.v("els"), "get", e.fld(e.v("pi"), "v")))),
+        e.let(var, unwrap_cve_m(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v"))))),
         e.incr(e.fld(e.v("pi"), "v")),
     ]
 
@@ -580,17 +563,35 @@ def _codes(e):
 
 
 def _tuple_cv(e, items):
-    """The tuple code value of the list `items` (eresult(cve)s), the target's."""
-    return tm.bim(
-        e,
-        e.mb.eval_target(),
-        "tuple",
-        e.fld(xx(e), "target"),
-        e.rec(
-            p("xx", xx(e)),
-            p("loc", loc(e)),
-            p("code", code_none(e, loc(e))),
-            p("elements", items),
+    """The tuple code value of the list `items` (eresult(cve)s), the target's: its record keyed 0..n-1."""
+    return e.mb.labeled(
+        "__tc",
+        e.seq(
+            e.let("__tp", tm.parts_new(e)),
+            e.let("__ti", e.rec(p("v", e.int_of(0)))),
+            e.foreach(
+                items,
+                "__te",
+                e.seq(
+                    e.call_m(e.v("__tp"), "put", e.tup(tm.index_key(e, e.fld(e.v("__ti"), "v")), e.v("__te"))),
+                    e.incr(e.fld(e.v("__ti"), "v")),
+                ),
+            ),
+            e.mb.return_to(
+                "__tc",
+                tm.bim(
+                    e,
+                    e.mb.eval_target(),
+                    "record",
+                    e.fld(xx(e), "target"),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("code", code_none(e, loc(e))),
+                        p("fields", e.v("__tp")),
+                    ),
+                ),
+            ),
         ),
     )
 
@@ -599,7 +600,7 @@ def _gen_lets(e):
     """Host statements opening a generator's body: the parameter code values (`els`, `pi`), the codes, the js
     types (`<name>_t`, host values lowered into the staged pieces)."""
     out = [
-        e.let("els", composite_parts(e, a(e, "argument"), "tuple")),
+        e.let("els", composite_parts(e, a(e, "argument"), "record")),
         e.let("pi", e.rec(p("v", e.int_of(0)))),
         e.let("codes", e.list_new(code_t(e))),
     ]
@@ -713,18 +714,14 @@ def _arg_conversions(e, args_list, items):
                             _take(e, "av"),
                             e.if_else(
                                 kind_is(e, e.v("ak"), "handle"),
-                                staged_in(
-                                    e, e.call(_R(e, "h_get"), graft(e, e.v("av")))
-                                ),
+                                staged_in(e, e.call(_R(e, "h_get"), graft(e, e.v("av")))),
                                 e.if_else(
                                     kind_is(e, e.v("ak"), "bool"),
                                     staged_in(
                                         e,
                                         _as_any(
                                             e,
-                                            e.mb.operator_ne(
-                                                graft(e, e.v("av")), e.n(0)
-                                            ),
+                                            e.mb.operator_ne(graft(e, e.v("av")), e.n(0)),
                                         ),
                                     ),
                                     e.if_else(
@@ -734,9 +731,7 @@ def _arg_conversions(e, args_list, items):
                                             _as_any(
                                                 e,
                                                 e.call(
-                                                    e.fld(
-                                                        graft(e, e.v("av")), "to_float"
-                                                    ),
+                                                    e.fld(graft(e, e.v("av")), "to_float"),
                                                     _T(e, "number"),
                                                 ),
                                             ),
@@ -882,9 +877,7 @@ def _finish(e, rk, ret_out, r):
                                             e.if_else(
                                                 or_b(
                                                     e,
-                                                    e.mb.operator_eq(
-                                                        graft(e, r), _nullish(e, "null")
-                                                    ),
+                                                    e.mb.operator_eq(graft(e, r), _nullish(e, "null")),
                                                     e.mb.operator_eq(
                                                         graft(e, r),
                                                         _nullish(e, "undefined"),
@@ -892,26 +885,18 @@ def _finish(e, rk, ret_out, r):
                                                 ),
                                                 e.mb.as_(
                                                     e.tup(
-                                                        e.mb.as_(
-                                                            e.n(0), _T(e, "number")
-                                                        ),
+                                                        e.mb.as_(e.n(0), _T(e, "number")),
                                                         e.if_else(
                                                             e.lower(big),
-                                                            e.mb.as_(
-                                                                e.n(0), _T(e, "bigint")
-                                                            ),
-                                                            e.mb.as_(
-                                                                e.n(0), _T(e, "number")
-                                                            ),
+                                                            e.mb.as_(e.n(0), _T(e, "bigint")),
+                                                            e.mb.as_(e.n(0), _T(e, "number")),
                                                         ),
                                                     ),
                                                     e.lower(e.v("ret_arr_t")),
                                                 ),
                                                 e.mb.as_(
                                                     e.tup(
-                                                        e.mb.as_(
-                                                            e.n(1), _T(e, "number")
-                                                        ),
+                                                        e.mb.as_(e.n(1), _T(e, "number")),
                                                         graft(e, e.v("rxv")),
                                                     ),
                                                     e.lower(e.v("ret_arr_t")),
@@ -969,9 +954,7 @@ def _hook_gen(e, x):
             p("ret_t", ty(e)),
             p("name", tm.str_(e)),
         ],
-        lambda other: e.eq(
-            tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjhook_m", "name")
-        ),
+        lambda other: e.eq(tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjhook_m", "name")),
         "wjebinding",
         [
             *_gen_lets(e),
@@ -990,9 +973,7 @@ def _hook_gen(e, x):
                         kind_is(e, e.v("kind"), "ctor"),
                         staged_in(
                             e,
-                            reflect(
-                                "reflect_get", _R(e, "global_this"), _lit(e, S("iface"))
-                            ),
+                            reflect("reflect_get", _R(e, "global_this"), _lit(e, S("iface"))),
                         ),
                         staged_in(e, _R(e, "global_this")),
                     ),
@@ -1009,9 +990,7 @@ def _hook_gen(e, x):
                     unwrap_cve_m(e, e.call_m(e.v("items"), "get", e.int_of(0))),
                     staged_in(
                         e,
-                        e.mb.as_(
-                            graft(e, e.v("targs")), e.lower(e.fld(in_rt(e), "anys_t"))
-                        ),
+                        e.mb.as_(graft(e, e.v("targs")), e.lower(e.fld(in_rt(e), "anys_t"))),
                     ),
                 ),
             ),
@@ -1137,9 +1116,7 @@ def _cb_hook_gen(e, x):
             p("table_t", ty(e)),
             p("name", tm.str_(e)),
         ],
-        lambda other: e.eq(
-            tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjcbhook_m", "name")
-        ),
+        lambda other: e.eq(tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjcbhook_m", "name")),
         "wjebinding",
         [
             *_gen_lets(e),
@@ -1237,9 +1214,7 @@ def _tramp_gen(e, x):
             p("rt", _rt_t(e)),
             p("name", tm.str_(e)),
         ],
-        lambda other: e.eq(
-            tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjtramp_m", "name")
-        ),
+        lambda other: e.eq(tm.in_(e, "name"), tm.acc(e, xx(e), other, "wjtramp_m", "name")),
         "wjebinding",
         [
             *_gen_lets(e),
@@ -1276,9 +1251,7 @@ def _tramp_gen(e, x):
                                         _as_any(e, e.mb.as_(e.n(1), _T(e, "number"))),
                                         p(
                                             "u",
-                                            _as_any(
-                                                e, e.mb.as_(e.n(0), _T(e, "number"))
-                                            ),
+                                            _as_any(e, e.mb.as_(e.n(0), _T(e, "number"))),
                                         ),
                                     ),
                                 ),
@@ -1300,9 +1273,7 @@ def _tramp_gen(e, x):
                                         _as_any(e, e.mb.as_(e.n(1), _T(e, "number"))),
                                         p(
                                             "n",
-                                            _as_any(
-                                                e, e.mb.as_(e.n(0), _T(e, "number"))
-                                            ),
+                                            _as_any(e, e.mb.as_(e.n(0), _T(e, "number"))),
                                         ),
                                     ),
                                 ),
@@ -1374,9 +1345,7 @@ def _tramp_gen(e, x):
                                     e,
                                     e.call(
                                         e.fld(
-                                            _any_cast(
-                                                e, graft(e, e.v("r_v")), _T(e, "bigint")
-                                            ),
+                                            _any_cast(e, graft(e, e.v("r_v")), _T(e, "bigint")),
                                             "to_float",
                                         ),
                                         _T(e, "number"),
@@ -1455,7 +1424,17 @@ def _absent_able_t(e, base, optional, nullable):
     """
 
     def union(*pairs):
-        return jsc(e, "h_union", e.p("variants", members_of(e, pairs)))
+        return jsc(
+            e,
+            "h_union",
+            e.p(
+                "variants",
+                e.list_new(
+                    e.rec(e.p("key", e.mb.types_constkey()), e.p("ty", ty(e))),
+                    *[e.rec(e.p("key", e.mb.as_(e.s(k), e.mb.types_constkey())), e.p("ty", v)) for k, v in pairs],
+                ),
+            ),
+        )
 
     u, n = ("u", e.v("undefined_t")), ("n", e.v("null_t"))
     return e.if_else(
@@ -1629,11 +1608,7 @@ def _define(e):
             ),
         )
     )
-    define.append(
-        e.if_only(
-            e.not_(_sig(e, "ok")), e.mb.panic(e.cat(e.s("webidl-js: "), _sig(e, "err")))
-        )
-    )
+    define.append(e.if_only(e.not_(_sig(e, "ok")), e.mb.panic(e.cat(e.s("webidl-js: "), _sig(e, "err")))))
     define.append(e.let("kind", _sig(e, "kind")))
     define.append(e.let("fname", e.cat(e.s("wi_"), e.fld(e.v("arg"), "name"))))
     # A callback hook: the trampoline over the callback's signature, the table's `get` typed with the wasm
@@ -1656,21 +1631,14 @@ def _define(e):
                     kind_is(e, e.v("ck"), "buf"),
                     e.mb.panic(
                         e.cat(
-                            e.s(
-                                "webidl-js: buffer callback arguments are not supported: "
-                            ),
+                            e.s("webidl-js: buffer callback arguments are not supported: "),
                             e.fld(e.v("arg"), "name"),
                         )
                     ),
                 ),
-                e.push(
-                    e.v("cparams"), e.cat(e.s("c"), tm.to_str(e, e.fld(e.v("ci"), "v")))
-                ),
+                e.push(e.v("cparams"), e.cat(e.s("c"), tm.to_str(e, e.fld(e.v("ci"), "v")))),
                 e.incr(e.fld(e.v("ci"), "v")),
-                *[
-                    e.if_only(e.v(flag), e.push(e.v("wtys"), number))
-                    for flag in ["optional", "nullable"]
-                ],
+                *[e.if_only(e.v(flag), e.push(e.v("wtys"), number)) for flag in ["optional", "nullable"]],
                 e.push(e.v("wtys"), _js_types(e, e.v("ck"), "wasm")),
                 e.let("jt", _js_types(e, e.v("ck"), "js")),
                 e.push(
@@ -1738,9 +1706,7 @@ def _define(e):
             jsc(
                 e,
                 "h_object",
-                e.p(
-                    "name", e.cat(e.s("WebAssembly.Table/"), e.fld(e.v("arg"), "name"))
-                ),
+                e.p("name", e.cat(e.s("WebAssembly.Table/"), e.fld(e.v("arg"), "name"))),
             ),
         )
     )
@@ -1752,9 +1718,7 @@ def _define(e):
             [
                 (
                     "get",
-                    _hfn_t(
-                        e, e.list_new(ty(e), number), e.v("cbfn_t"), e.opt_none(ty(e))
-                    ),
+                    _hfn_t(e, e.list_new(ty(e), number), e.v("cbfn_t"), e.opt_none(ty(e))),
                 )
             ],
         )
@@ -1767,9 +1731,7 @@ def _define(e):
                 "Function.prototype.bind.call",
                 _hfn_t(
                     e,
-                    e.list_new(
-                        ty(e), e.v("tramp_t"), e.v("null_t"), e.v("cbfn_t"), number
-                    ),
+                    e.list_new(ty(e), e.v("tramp_t"), e.v("null_t"), e.v("cbfn_t"), number),
                     e.v("cb_t"),
                     e.opt_none(ty(e)),
                 ),

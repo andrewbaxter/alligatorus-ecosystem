@@ -50,7 +50,7 @@ def module(e):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(e.call(lo("cells"), e.tup()), e.n(0))
+        return tm.ptr_at(e, e.call(lo("cells"), e.tup()), e.n(0))
 
     release_body = e.seq(
         e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
@@ -77,9 +77,7 @@ def module(e):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p(
-                        "destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))
-                    ),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self")))),
                 ),
             ),
         )
@@ -126,7 +124,8 @@ def module(e):
             e.let("d", e.call(lo("make"), e.tup())),
             # a write into the block through its raw pointer (`raw()`: the binding stays the owner)
             e.mb.set(
-                e.mb.field(
+                tm.ptr_at(
+                    e,
                     tm.conv(
                         e,
                         lo("ptr_cast"),
@@ -157,7 +156,5 @@ def module(e):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

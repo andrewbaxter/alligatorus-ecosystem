@@ -69,9 +69,7 @@ def _declare(e, body, start_params):
         ),
         ("fetch", "fetch", _jfn(e, [string], e.v("response_p"))),
     ]:
-        body.append(
-            e.let(g, jsc(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_)))
-        )
+        body.append(e.let(g, jsc(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
 
 
 def _assemble(e, body):
@@ -120,9 +118,7 @@ def _assemble(e, body):
         )
     )
     for var, name in [("wasm_bytes", "main.wasm"), ("wasm_map", "main.wasm.map")]:
-        body.append(
-            e.let(var + "_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s(name)))
-        )
+        body.append(e.let(var + "_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s(name))))
         body.append(
             e.let(
                 var,
@@ -144,9 +140,7 @@ def _module(e, body):
     body.append(
         e.let(
             "rt",
-            e.call(
-                e.lower(e.fld(e.v("webidl"), "runtime")), e.rec(e.p("mod", e.v("m")))
-            ),
+            e.call(e.lower(e.fld(e.v("webidl"), "runtime")), e.rec(e.p("mod", e.v("m")))),
         )
     )
 
@@ -222,9 +216,7 @@ def _glue(e, body):
         ),
     )
     on_import = e.if_only(e.eq(p_(e, "module"), e.s(webidl_wasm.MODULE)), assign)
-    on_dep = e.match_of(
-        e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import)
-    )
+    on_dep = e.match_of(e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import))
     body.append(
         e.foreach(
             e.fld(e.v("arg"), "meta"),
@@ -250,9 +242,7 @@ def _dir(e, html):
             "main.js",
             e.call(
                 e.mb.eval_str_utf8(),
-                e.cat(
-                    e.fld(e.v("out"), "js"), e.s("//# sourceMappingURL=main.js.map\n")
-                ),
+                e.cat(e.fld(e.v("out"), "js"), e.s("//# sourceMappingURL=main.js.map\n")),
             ),
         ),
         e.p("main.js.map", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "map"))),
@@ -264,9 +254,7 @@ def _dir(e, html):
         e.p("main.wasm.map", e.v("wasm_map")),
         e.p("frames.json", e.call(e.mb.eval_str_utf8(), e.fld(e.v("arg"), "frames"))),
     ]
-    return e.call(
-        e.mb.builtin("dir"), e.map_new(e.mb.types_string(), _bytes_t(e), *entries)
-    )
+    return e.call(e.mb.builtin("dir"), e.map_new(e.mb.types_string(), _bytes_t(e), *entries))
 
 
 def _ready(e, name, params, ptys, before, start_arg):
@@ -334,9 +322,7 @@ def module(e):
     body.append(
         e.let(
             "out",
-            e.call_m(
-                e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))
-            ),
+            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))),
         )
     )
     body.append(e.ret(_dir(e, True)))
@@ -390,9 +376,7 @@ def module(e):
                 ["opts", "r"],
                 [e.v("opts_t")],
                 [
-                    e.seq(
-                        e.call(e.fld(e.v("opts"), "host", "attach"), instance), e.seq()
-                    ),
+                    e.seq(e.call(e.fld(e.v("opts"), "host", "attach"), instance), e.seq()),
                 ],
                 e.call(e.lower(e.fld(e.v("rt"), "h_new")), e.fld(e.v("opts"), "root")),
             ),
@@ -446,9 +430,7 @@ def module(e):
                                     e.seq(
                                         e.seq(
                                             e.call(
-                                                e.lower(
-                                                    e.fld(e.v("rt"), "reflect_set")
-                                                ),
+                                                e.lower(e.fld(e.v("rt"), "reflect_set")),
                                                 e.tup(
                                                     e.mb.as_(
                                                         e.lower(e.v("imports")),
@@ -463,9 +445,7 @@ def module(e):
                                                         ),
                                                         e.lower(e.v("string")),
                                                     ),
-                                                    e.fld(
-                                                        e.v("opts"), "host", "imports"
-                                                    ),
+                                                    e.fld(e.v("opts"), "host", "imports"),
                                                 ),
                                             ),
                                             e.seq(),
@@ -475,17 +455,11 @@ def module(e):
                                             e.call(
                                                 e.fld(
                                                     e.call(
-                                                        e.lower(
-                                                            e.v(
-                                                                "WebAssembly_instantiate"
-                                                            )
-                                                        ),
+                                                        e.lower(e.v("WebAssembly_instantiate")),
                                                         e.tup(
                                                             e.call(
                                                                 e.lower(e.v("fetch")),
-                                                                e.fld(
-                                                                    e.v("opts"), "wasm"
-                                                                ),
+                                                                e.fld(e.v("opts"), "wasm"),
                                                             ),
                                                             e.lower(e.v("imports")),
                                                         ),
@@ -524,9 +498,7 @@ def module(e):
     mbody.append(
         e.let(
             "out",
-            e.call_m(
-                e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))
-            ),
+            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))),
         )
     )
     mbody.append(e.ret(_dir(e, False)))

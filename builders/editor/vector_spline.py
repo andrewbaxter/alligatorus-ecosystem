@@ -77,11 +77,7 @@ HOBBY_A = (5**0.5 - 1) / 2
 HOBBY_B = (3 - 5**0.5) / 2
 INTERPS = ["step", "linear", "smooth", "catmull"]
 
-TYPE_EXPORTS = [
-    pre + "_" + f
-    for pre in ["spline", "segs", "samples"]
-    for f in ["t", "own", "raw", "ref", "mut"]
-] + [
+TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "own", "raw", "ref", "mut"]] + [
     "node_t",
     "node_raw",
     "node_mut",
@@ -211,8 +207,7 @@ def module(e):
         e,
         x,
         "node",
-        [(c, "t_f64") for c in NODE_COLUMNS]
-        + [("geom", "geom_t"), ("c", "f64s_t"), ("ci", "interps_t")],
+        [(c, "t_f64") for c in NODE_COLUMNS] + [("geom", "geom_t"), ("c", "f64s_t"), ("ci", "interps_t")],
     )
     record(e, x, "seg", [(c, "t_f64") for c in CTRL_COLUMNS] + [("l", "f64s_t")])
     record(
@@ -331,9 +326,7 @@ def module(e):
             e.seq(
                 *[
                     k.if_(
-                        k.lib(
-                            "types", "str_eq", v("s"), k.sconst("n_%s_%s" % (name, vn))
-                        ),
+                        k.lib("types", "str_eq", v("s"), k.sconst("n_%s_%s" % (name, vn))),
                         k.ret(c(vn)),
                     )
                     for vn in variants
@@ -436,21 +429,14 @@ def module(e):
                 k.dcall("sp_count", v("src")),
                 "nodes",
                 e.let("j", k.dcall("sp_push", v("dst"))),
-                *[
-                    k.set(nat(v("dst"), c, v("j")), nat(v("src"), c, v("i")))
-                    for c in NODE_COLUMNS + ["geom"]
-                ],
+                *[k.set(nat(v("dst"), c, v("j")), nat(v("src"), c, v("i"))) for c in NODE_COLUMNS + ["geom"]],
                 k.for_(
                     "c",
                     0,
                     col(v("src"), "nch"),
                     "chs",
-                    k.set(
-                        chan(v("dst"), v("j"), v("c")), chan(v("src"), v("i"), v("c"))
-                    ),
-                    k.set(
-                        chani(v("dst"), v("j"), v("c")), chani(v("src"), v("i"), v("c"))
-                    ),
+                    k.set(chan(v("dst"), v("j"), v("c")), chan(v("src"), v("i"), v("c"))),
+                    k.set(chani(v("dst"), v("j"), v("c")), chani(v("src"), v("i"), v("c"))),
                 ),
             ),
         ),
@@ -493,9 +479,7 @@ def module(e):
         "t_void",
         e.seq(
             k.m(v("segs"), "clear", e.tup()),
-            k.for_(
-                "__z", 0, v("n"), "zeros", k.m(v("segs"), "push", k.dcall("seg_zero"))
-            ),
+            k.for_("__z", 0, v("n"), "zeros", k.m(v("segs"), "push", k.dcall("seg_zero"))),
         ),
     )
 
@@ -527,27 +511,21 @@ def module(e):
             e.let(
                 "d0",
                 k.fmax(
-                    k.sqrt(
-                        M("m_hypot", k.sub(v("bx"), v("ax")), k.sub(v("by"), v("ay")))
-                    ),
+                    k.sqrt(M("m_hypot", k.sub(v("bx"), v("ax")), k.sub(v("by"), v("ay")))),
                     e.n(1e-6),
                 ),
             ),
             e.let(
                 "d1",
                 k.fmax(
-                    k.sqrt(
-                        M("m_hypot", k.sub(v("cx"), v("bx")), k.sub(v("cy"), v("by")))
-                    ),
+                    k.sqrt(M("m_hypot", k.sub(v("cx"), v("bx")), k.sub(v("cy"), v("by")))),
                     e.n(1e-6),
                 ),
             ),
             e.let(
                 "d2",
                 k.fmax(
-                    k.sqrt(
-                        M("m_hypot", k.sub(v("dx"), v("cx")), k.sub(v("dy"), v("cy")))
-                    ),
+                    k.sqrt(M("m_hypot", k.sub(v("dx"), v("cx")), k.sub(v("dy"), v("cy")))),
                     e.n(1e-6),
                 ),
             ),
@@ -726,11 +704,7 @@ def module(e):
         e.seq(
             e.let("n", k.sub(v("to"), v("from"))),
             # per node j: h (chord to the next), mx, my (second derivatives), c' and dx', dy' of the elimination
-            *[
-                s
-                for name in ["h", "mx", "my", "cp", "dpx", "dpy"]
-                for s in zeros(name, k.add(v("n"), e.n(1)))
-            ],
+            *[s for name in ["h", "mx", "my", "cp", "dpx", "dpy"] for s in zeros(name, k.add(v("n"), e.n(1)))],
             k.for_(
                 "j",
                 0,
@@ -764,9 +738,7 @@ def module(e):
                 e.let("diag", k.mul(e.n(2), k.add(v("hp"), v("hn")))),
                 e.let(
                     "cprev",
-                    k.ifelse(
-                        k.gt(v("j"), e.n(1)), scratch("cp", k.sub(v("j"), e.n(1))), f(0)
-                    ),
+                    k.ifelse(k.gt(v("j"), e.n(1)), scratch("cp", k.sub(v("j"), e.n(1))), f(0)),
                 ),
                 e.let("den", k.sub(v("diag"), k.mul(v("hp"), v("cprev")))),
                 k.set(scratch("cp", v("j")), k.div(v("hn"), v("den"))),
@@ -851,9 +823,7 @@ def module(e):
                         e.let(
                             "sl" + q,
                             k.div(
-                                k.sub(
-                                    nat(v("sp"), q, v("ib")), nat(v("sp"), q, v("ia"))
-                                ),
+                                k.sub(nat(v("sp"), q, v("ib")), nat(v("sp"), q, v("ia"))),
                                 v("h"),
                             ),
                         ),
@@ -890,22 +860,14 @@ def module(e):
                     v("ia"),
                     [
                         nx(v("sp"), v("ia")),
-                        k.add(
-                            nx(v("sp"), v("ia")), k.div(k.mul(v("dax"), v("h")), e.n(3))
-                        ),
-                        k.sub(
-                            nx(v("sp"), v("ib")), k.div(k.mul(v("dbx"), v("h")), e.n(3))
-                        ),
+                        k.add(nx(v("sp"), v("ia")), k.div(k.mul(v("dax"), v("h")), e.n(3))),
+                        k.sub(nx(v("sp"), v("ib")), k.div(k.mul(v("dbx"), v("h")), e.n(3))),
                         nx(v("sp"), v("ib")),
                     ],
                     [
                         ny(v("sp"), v("ia")),
-                        k.add(
-                            ny(v("sp"), v("ia")), k.div(k.mul(v("day"), v("h")), e.n(3))
-                        ),
-                        k.sub(
-                            ny(v("sp"), v("ib")), k.div(k.mul(v("dby"), v("h")), e.n(3))
-                        ),
+                        k.add(ny(v("sp"), v("ia")), k.div(k.mul(v("day"), v("h")), e.n(3))),
+                        k.sub(ny(v("sp"), v("ib")), k.div(k.mul(v("dby"), v("h")), e.n(3))),
                         ny(v("sp"), v("ib")),
                     ],
                 ),
@@ -932,9 +894,7 @@ def module(e):
                         e.n(2),
                         k.mul(
                             k.mul(
-                                k.mul(
-                                    e.n(SQRT2), k.sub(v("st"), k.div(v("sp"), e.n(16)))
-                                ),
+                                k.mul(e.n(SQRT2), k.sub(v("st"), k.div(v("sp"), e.n(16)))),
                                 k.sub(v("sp"), k.div(v("st"), e.n(16))),
                             ),
                             k.sub(v("ct"), v("cpp")),
@@ -983,9 +943,7 @@ def module(e):
                 e.let("ib", k.add(v("ia"), e.n(1))),
                 e.let("dx", k.sub(nx(v("sp"), v("ib")), nx(v("sp"), v("ia")))),
                 e.let("dy", k.sub(ny(v("sp"), v("ib")), ny(v("sp"), v("ia")))),
-                k.set(
-                    hv("d", v("j")), k.fmax(M("m_hypot", v("dx"), v("dy")), e.n(1e-6))
-                ),
+                k.set(hv("d", v("j")), k.fmax(M("m_hypot", v("dx"), v("dy")), e.n(1e-6))),
                 k.set(hv("w", v("j")), M("m_atan2", v("dy"), v("dx"))),
             ),
             # the turning angles: the angle from the previous chord to the next (atan2 of their cross and dot)
@@ -1042,9 +1000,7 @@ def module(e):
                     k.set(hv("b", e.n(1)), k.sub(hv("b", e.n(1)), hv("a", e.n(1)))),
                     k.set(
                         hv("r", e.n(1)),
-                        k.add(
-                            hv("r", e.n(1)), k.mul(hv("a", e.n(1)), hv("psi", e.n(1)))
-                        ),
+                        k.add(hv("r", e.n(1)), k.mul(hv("a", e.n(1)), hv("psi", e.n(1)))),
                     ),
                     k.set(hv("a", e.n(1)), f(0)),
                     e.let("last", k.sub(v("n"), e.n(1))),
@@ -1083,9 +1039,7 @@ def module(e):
                         k.set(
                             hv("th", v("j")),
                             k.div(
-                                k.sub(
-                                    hv("r", v("j")), k.mul(hv("a", v("j")), v("rprev"))
-                                ),
+                                k.sub(hv("r", v("j")), k.mul(hv("a", v("j")), v("rprev"))),
                                 v("den"),
                             ),
                         ),
@@ -1099,9 +1053,7 @@ def module(e):
                             hv("th", v("jb")),
                             k.sub(
                                 hv("th", v("jb")),
-                                k.mul(
-                                    hv("cp", v("jb")), hv("th", k.add(v("jb"), e.n(1)))
-                                ),
+                                k.mul(hv("cp", v("jb")), hv("th", k.add(v("jb"), e.n(1)))),
                             ),
                         ),
                         setv("jb", k.sub(v("jb"), e.n(1))),
@@ -1147,22 +1099,14 @@ def module(e):
                     v("ia"),
                     [
                         nx(v("sp"), v("ia")),
-                        k.add(
-                            nx(v("sp"), v("ia")), k.mul(v("rho"), M("m_cos", v("wa")))
-                        ),
-                        k.sub(
-                            nx(v("sp"), v("ib")), k.mul(v("sig"), M("m_cos", v("wb")))
-                        ),
+                        k.add(nx(v("sp"), v("ia")), k.mul(v("rho"), M("m_cos", v("wa")))),
+                        k.sub(nx(v("sp"), v("ib")), k.mul(v("sig"), M("m_cos", v("wb")))),
                         nx(v("sp"), v("ib")),
                     ],
                     [
                         ny(v("sp"), v("ia")),
-                        k.add(
-                            ny(v("sp"), v("ia")), k.mul(v("rho"), M("m_sin", v("wa")))
-                        ),
-                        k.sub(
-                            ny(v("sp"), v("ib")), k.mul(v("sig"), M("m_sin", v("wb")))
-                        ),
+                        k.add(ny(v("sp"), v("ia")), k.mul(v("rho"), M("m_sin", v("wa")))),
+                        k.sub(ny(v("sp"), v("ib")), k.mul(v("sig"), M("m_sin", v("wb")))),
                         ny(v("sp"), v("ib")),
                     ],
                 ),
@@ -1178,9 +1122,7 @@ def module(e):
         "t_void",
         e.seq(
             e.let("n", k.dcall("sp_count", v("sp"))),
-            e.let(
-                "ns", k.ifelse(k.gt(v("n"), e.n(0)), k.sub(v("n"), e.n(1)), k.i32(0))
-            ),
+            e.let("ns", k.ifelse(k.gt(v("n"), e.n(0)), k.sub(v("n"), e.n(1)), k.i32(0))),
             k.dcall("segs_resize", v("segs"), v("ns")),
             k.for_(
                 "i",
@@ -1226,22 +1168,14 @@ def module(e):
                                 v("i"),
                                 [
                                     v("bx"),
-                                    k.add(
-                                        v("bx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))
-                                    ),
-                                    k.sub(
-                                        v("cx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))
-                                    ),
+                                    k.add(v("bx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
+                                    k.sub(v("cx"), k.div(k.sub(v("cx"), v("bx")), e.n(3))),
                                     v("cx"),
                                 ],
                                 [
                                     v("by"),
-                                    k.add(
-                                        v("by"), k.div(k.sub(v("cy"), v("by")), e.n(3))
-                                    ),
-                                    k.sub(
-                                        v("cy"), k.div(k.sub(v("cy"), v("by")), e.n(3))
-                                    ),
+                                    k.add(v("by"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
+                                    k.sub(v("cy"), k.div(k.sub(v("cy"), v("by")), e.n(3))),
                                     v("cy"),
                                 ],
                             ),
@@ -1296,15 +1230,11 @@ def module(e):
                                             e.n(6),
                                         ),
                                         k.div(
-                                            k.add(
-                                                k.mul(e.n(2), v("b" + q)), v("c" + q)
-                                            ),
+                                            k.add(k.mul(e.n(2), v("b" + q)), v("c" + q)),
                                             e.n(3),
                                         ),
                                         k.div(
-                                            k.add(
-                                                v("b" + q), k.mul(e.n(2), v("c" + q))
-                                            ),
+                                            k.add(v("b" + q), k.mul(e.n(2), v("c" + q))),
                                             e.n(3),
                                         ),
                                         k.div(
@@ -1363,9 +1293,7 @@ def module(e):
                                 p(
                                     "some",
                                     e.seq(
-                                        k.dcall(
-                                            solve, v("sp"), v("segs"), v("__r"), v("i")
-                                        ),
+                                        k.dcall(solve, v("sp"), v("segs"), v("__r"), v("i")),
                                         setv("run", k.call("opt_i32_none")),
                                     ),
                                 ),
@@ -1376,9 +1304,7 @@ def module(e):
                 )
                 for kind, solve in [("natural", "sp_natural"), ("hobby", "sp_hobby")]
             ],
-            k.for_(
-                "i", 0, v("ns"), "measure", k.dcall("sp_measure", v("segs"), v("i"))
-            ),
+            k.for_("i", 0, v("ns"), "measure", k.dcall("sp_measure", v("segs"), v("i"))),
         ),
     )
     k.dep(
@@ -1464,9 +1390,7 @@ def module(e):
                         k.add(
                             k.mul(
                                 k.add(
-                                    k.sub(
-                                        k.mul(e.n(2), v("v0")), k.mul(e.n(5), v("v1"))
-                                    ),
+                                    k.sub(k.mul(e.n(2), v("v0")), k.mul(e.n(5), v("v1"))),
                                     k.sub(k.mul(e.n(4), v("v2")), v("v3")),
                                 ),
                                 v("u2"),
@@ -1591,9 +1515,7 @@ def module(e):
                     k.if_(k.ge(k.sub(v("next"), v("base")), v("len")), k.brk("inside")),
                     e.let(
                         "u",
-                        k.dcall(
-                            "sp_param", v("segs"), v("i"), k.sub(v("next"), v("base"))
-                        ),
+                        k.dcall("sp_param", v("segs"), v("i"), k.sub(v("next"), v("base"))),
                     ),
                     k.dcall(
                         "sp_fill",
@@ -1652,11 +1574,7 @@ def module(e):
                     setv("found", k.b(True)),
                 ),
             ),
-            e.ret(
-                k.ifelse(
-                    v("found"), k.call("opt_i32_some", v("bi")), k.call("opt_i32_none")
-                )
-            ),
+            e.ret(k.ifelse(v("found"), k.call("opt_i32_some", v("bi")), k.call("opt_i32_none"))),
         ),
     )
     k.dep(
@@ -1706,9 +1624,7 @@ def module(e):
             *[e.let(c, at(v("segs"), c, v("bi"))) for c in CTRL_COLUMNS],
             e.let(
                 "lo",
-                k.ifelse(
-                    k.gt(v("bu"), f(1 / SUBDIV)), k.sub(v("bu"), f(1 / SUBDIV)), f(0)
-                ),
+                k.ifelse(k.gt(v("bu"), f(1 / SUBDIV)), k.sub(v("bu"), f(1 / SUBDIV)), f(0)),
             ),
             e.let(
                 "hi",
@@ -1789,34 +1705,13 @@ def module(e):
             # the Bézier control points and de Casteljau's points at u (read before the insertion shifts the nodes)
             *[e.let("p0" + q, nat(v("sp"), q, v("si"))) for q in "xy"],
             *[e.let("p3" + q, nat(v("sp"), q, v("sj"))) for q in "xy"],
-            *[
-                e.let("p1" + q, k.add(v("p0" + q), nat(v("sp"), "ho" + q, v("si"))))
-                for q in "xy"
-            ],
-            *[
-                e.let("p2" + q, k.add(v("p3" + q), nat(v("sp"), "hi" + q, v("sj"))))
-                for q in "xy"
-            ],
-            *[
-                e.let("q1" + q, M("m_lerp", v("p0" + q), v("p1" + q), v("u")))
-                for q in "xy"
-            ],
-            *[
-                e.let("mm" + q, M("m_lerp", v("p1" + q), v("p2" + q), v("u")))
-                for q in "xy"
-            ],
-            *[
-                e.let("r2" + q, M("m_lerp", v("p2" + q), v("p3" + q), v("u")))
-                for q in "xy"
-            ],
-            *[
-                e.let("q2" + q, M("m_lerp", v("q1" + q), v("mm" + q), v("u")))
-                for q in "xy"
-            ],
-            *[
-                e.let("r1" + q, M("m_lerp", v("mm" + q), v("r2" + q), v("u")))
-                for q in "xy"
-            ],
+            *[e.let("p1" + q, k.add(v("p0" + q), nat(v("sp"), "ho" + q, v("si")))) for q in "xy"],
+            *[e.let("p2" + q, k.add(v("p3" + q), nat(v("sp"), "hi" + q, v("sj")))) for q in "xy"],
+            *[e.let("q1" + q, M("m_lerp", v("p0" + q), v("p1" + q), v("u"))) for q in "xy"],
+            *[e.let("mm" + q, M("m_lerp", v("p1" + q), v("p2" + q), v("u"))) for q in "xy"],
+            *[e.let("r2" + q, M("m_lerp", v("p2" + q), v("p3" + q), v("u"))) for q in "xy"],
+            *[e.let("q2" + q, M("m_lerp", v("q1" + q), v("mm" + q), v("u"))) for q in "xy"],
+            *[e.let("r1" + q, M("m_lerp", v("mm" + q), v("r2" + q), v("u"))) for q in "xy"],
             e.let("cvs", k.call("f64s_new", e.tup())),
             k.for_(
                 "c",
@@ -1844,24 +1739,9 @@ def module(e):
             ),
             k.if_(
                 v("bez"),
-                *[
-                    k.set(
-                        nat(v("sp"), "ho" + q, v("si")), k.sub(v("q1" + q), v("p0" + q))
-                    )
-                    for q in "xy"
-                ],
-                *[
-                    k.set(
-                        nat(v("sp"), "hi" + q, v("sj")), k.sub(v("q2" + q), v("p" + q))
-                    )
-                    for q in "xy"
-                ],
-                *[
-                    k.set(
-                        nat(v("sp"), "ho" + q, v("sj")), k.sub(v("r1" + q), v("p" + q))
-                    )
-                    for q in "xy"
-                ],
+                *[k.set(nat(v("sp"), "ho" + q, v("si")), k.sub(v("q1" + q), v("p0" + q))) for q in "xy"],
+                *[k.set(nat(v("sp"), "hi" + q, v("sj")), k.sub(v("q2" + q), v("p" + q))) for q in "xy"],
+                *[k.set(nat(v("sp"), "ho" + q, v("sj")), k.sub(v("r1" + q), v("p" + q))) for q in "xy"],
                 *[
                     k.set(
                         nat(v("sp"), "hi" + q, k.add(v("sj"), e.n(1))),

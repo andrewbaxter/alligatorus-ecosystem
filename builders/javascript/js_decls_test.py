@@ -23,9 +23,7 @@ def module(e, part):
         top.append(
             e.let(
                 "parent_t",
-                _def(
-                    e, "union", e.p("node", e.v("node")), e.p("none", _jsf(e, "null"))
-                ),
+                _def(e, "union", e.p("node", e.v("node")), e.p("none", _jsf(e, "null"))),
             )
         )
         top.append(
@@ -35,9 +33,7 @@ def module(e, part):
                 e.p("object", e.v("node")),
                 e.p(
                     "fields",
-                    e.rec(
-                        e.p("name", _jsf(e, "string")), e.p("parent", e.v("parent_t"))
-                    ),
+                    e.rec(e.p("name", _jsf(e, "string")), e.p("parent", e.v("parent_t"))),
                 ),
                 e.p("methods", e.rec()),
             )
@@ -82,12 +78,8 @@ def module(e, part):
         )
 
     staged = e.seq(
-        e.let(
-            "a", e.mb.as_(e.rec(e.p("name", e.s("a")), e.p("parent", e.tup())), node)
-        ),
-        e.let(
-            "b", e.mb.as_(e.rec(e.p("name", e.s("b")), e.p("parent", e.v("a"))), node)
-        ),
+        e.let("a", e.mb.as_(e.rec(e.p("name", e.s("a")), e.p("parent", e.tup())), node)),
+        e.let("b", e.mb.as_(e.rec(e.p("name", e.s("b")), e.p("parent", e.v("a"))), node)),
         parent_of(e.v("b")),
         parent_of(e.v("a")),
     )
@@ -105,9 +97,7 @@ def module(e, part):
                 e.map_new(
                     e.mb.types_string(),
                     e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p(
-                        "main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))
-                    ),
+                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
                 ),
             )
         )

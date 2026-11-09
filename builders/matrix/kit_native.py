@@ -9,6 +9,8 @@ types can't name an interface). `Native` holds what differs."""
 
 from collections import namedtuple
 
+from . import keys
+
 # `lib`: the target module's file; `mod`: its module value's binding; `entry`: the entry function's name, `entry_ret`
 # its return prim; `prims`: every prim the kit binds; `option_file`, `union_file`, `iface_file`: the option, union and
 # interface modules;
@@ -98,7 +100,7 @@ def _decl(e, native, out, decl, decls, body):
     key = decl.key
     if decl.kind == "struct":
         # the target's record (a named aggregate value, made by casting a record literal: `{x: .., y: ..} as P`)
-        fields = e.rec(*[e.p(name, ty(body)) for name, ty in decl.members])
+        fields = keys.rec_of(e, [(name, ty(body)) for name, ty in decl.members])
         out.append(e.let("decl_t_" + key, e.call(e.fld(e.v("lib"), "record"), fields)))
         out.append(e.let("decl_" + key, e.v("decl_t_" + key)))
     elif decl.kind == "option":
@@ -109,8 +111,14 @@ def _decl(e, native, out, decl, decls, body):
         # union.atz: declared over the variant names, then given the payloads (the target's unit for a variant
         # without one); the declaration's op value names each constructor (`U.num(7)`) and the `type`.
         names = [name for name, _ in decl.members]
-        out.append(e.let("union_d_" + key, e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(n) for n in names]))))
-        payloads = e.rec(*[e.p(n, e.fld(e.v("lib"), "unit") if ty is None else ty(body)) for n, ty in decl.members])
+        out.append(
+            e.let(
+                "union_d_" + key, e.call(e.fld(e.v("union"), "declare"), e.tup(*[keys.key_expr(e, n) for n in names]))
+            )
+        )
+        payloads = keys.rec_of(
+            e, [(n, e.fld(e.v("lib"), "unit") if ty is None else ty(body)) for n, ty in decl.members]
+        )
         out.append(
             e.let(
                 "union_" + key,
@@ -121,8 +129,8 @@ def _decl(e, native, out, decl, decls, body):
             )
         )
         out.append(e.let("decl_t_" + key, e.fld(e.v("union_" + key), "type")))
-        ctors = [e.p(n, e.call_m(e.fld(e.v("union_" + key), "make"), "get", e.s(n))) for n in names]
-        out.append(e.let("decl_" + key, e.rec(e.p("type", e.v("decl_t_" + key)), *ctors)))
+        ctors = [(n, e.call_m(e.fld(e.v("union_" + key), "make"), "get", keys.key_expr(e, n))) for n in names]
+        out.append(e.let("decl_" + key, keys.rec_of(e, [("type", e.v("decl_t_" + key)), *ctors])))
     elif decl.kind == "impl":
         # a named record (two implementations over the same inner type stay distinct types) holding `inner`, and
         # the types of its constructor and of its methods' functions (over the record)

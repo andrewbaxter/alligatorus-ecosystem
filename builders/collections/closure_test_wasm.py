@@ -3,6 +3,8 @@ accumulator closure whose captures are read and written across calls, a closure 
 with the closure, counted into a cell), and `closure.of` a plain function; its exit status has a bit per failed
 check."""
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
@@ -22,7 +24,7 @@ TYPES = [
 CELLS = ["counter_cell", "b_cell"]
 DEPS = ["blk_destroy", "dbl"]
 DECLARED = ["blk_t", "blk_own", "callable_t", "callable_own"]
-MADE = ["acc_make", "over_make", "dbl_make"]
+MADE = ["acc_make", "kacc_make", "over_make", "dbl_make"]
 
 
 def module(e):
@@ -55,9 +57,7 @@ def module(e):
         )
 
     def cell(ptr):
-        return e.mb.field(
-            conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
 
     def block(name):
         return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
@@ -112,9 +112,7 @@ def module(e):
     acc_body = e.seq(
         e.mb.set(
             self_cap("total"),
-            e.mb.operator_add(
-                self_cap("total"), e.mb.operator_mul(self_cap("step"), e.v("arg"))
-            ),
+            e.mb.operator_add(self_cap("total"), e.mb.operator_mul(self_cap("step"), e.v("arg"))),
         ),
         e.ret(self_cap("total")),
     )
@@ -140,6 +138,31 @@ def module(e):
                 ),
             )
         )
+
+    # kacc: the accumulator with captures keyed by an integer (the total) and a boolean (the step)
+    def kcap(key):
+        return e.mb.field(e.v("self"), key)
+
+    kacc_body = e.seq(
+        e.mb.set(kcap(e.n(0)), e.mb.operator_add(kcap(e.n(0)), e.mb.operator_mul(kcap(e.b(True)), e.v("arg")))),
+        e.ret(kcap(e.n(0))),
+    )
+    top.append(
+        e.let(
+            "kacc_make",
+            e.fld(
+                e.call(
+                    e.fld(e.v("closure"), "new"),
+                    e.rec(
+                        p("callable", e.v("callable_t")),
+                        p("capture", e.mb.record([(e.n(0), e.v("t_i32")), (e.b(True), e.v("t_i32"))])),
+                        p("body", e.stage(kacc_body)),
+                    ),
+                ),
+                "make",
+            ),
+        )
+    )
     top.append(
         e.let(
             "dbl_make",
@@ -163,9 +186,7 @@ def module(e):
     check = fails_check(e)
 
     def bcell(name):
-        return e.mb.field(
-            conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
     def call(v, arg):
         return e.call(e.fld(e.v(v), "call"), arg)
@@ -184,11 +205,12 @@ def module(e):
             e.mb.set(bcell("counter_cell"), e.n(0)),
             e.mb.set(bcell("b_cell"), e.n(100)),
             e.seq(
-                e.let(
-                    "f", made("acc_make", e.rec(p("total", e.n(10)), p("step", e.n(2))))
-                ),
+                e.let("f", made("acc_make", e.rec(p("total", e.n(10)), p("step", e.n(2))))),
                 check(e.eq(call("f", e.n(1)), e.n(12))),
                 check(e.eq(call("f", e.n(3)), e.n(18))),
+                e.let("kf", made("kacc_make", e.mb.record([(e.n(0), e.n(10)), (e.b(True), e.n(2))]))),
+                check(e.eq(call("kf", e.n(1)), e.n(12))),
+                check(e.eq(call("kf", e.n(3)), e.n(18))),
                 e.let("g", made("dbl_make", e.tup())),
                 check(e.eq(call("g", e.n(21)), e.n(42))),
                 e.let(

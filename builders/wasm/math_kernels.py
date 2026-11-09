@@ -185,16 +185,12 @@ def define(e, k, x):
             e.let("z", k.mul(v("sv"), v("sv"))),
             e.let("w", k.mul(v("z"), v("z"))),
             e.let("t1", k.mul(v("w"), _poly(k, v("w"), [LOG[1], LOG[3], LOG[5]]))),
-            e.let(
-                "t2", k.mul(v("z"), _poly(k, v("w"), [LOG[0], LOG[2], LOG[4], LOG[6]]))
-            ),
+            e.let("t2", k.mul(v("z"), _poly(k, v("w"), [LOG[0], LOG[2], LOG[4], LOG[6]]))),
             e.let("rr", k.add(v("t2"), v("t1"))),
             e.let("hfsq", k.mul(k.mul(e.n(0.5), v("fm")), v("fm"))),
             e.let(
                 "lm",
-                k.sub(
-                    v("fm"), k.sub(v("hfsq"), k.mul(v("sv"), k.add(v("hfsq"), v("rr"))))
-                ),
+                k.sub(v("fm"), k.sub(v("hfsq"), k.mul(v("sv"), k.add(v("hfsq"), v("rr"))))),
             ),
             e.let("ef", k.to_f64(v("ex"))),
             e.ret(
@@ -237,9 +233,7 @@ def define(e, k, x):
             ),
             e.let("q", k.band(k.add(k.trunc(v("nf")), v("cosine")), e.n(3))),
             e.let("z", k.mul(v("y"), v("y"))),
-            e.let(
-                "ks", k.add(v("y"), k.mul(k.mul(v("z"), v("y")), _poly(k, v("z"), SIN)))
-            ),
+            e.let("ks", k.add(v("y"), k.mul(k.mul(v("z"), v("y")), _poly(k, v("z"), SIN)))),
             e.let(
                 "kc",
                 k.add(
@@ -296,9 +290,7 @@ def define(e, k, x):
                         k.lt(v("x"), e.n(1.1875)),
                         e.seq(
                             setv("id", e.n(1)),
-                            setv(
-                                "x", k.div(k.sub(v("x"), e.n(1)), k.add(v("x"), e.n(1)))
-                            ),
+                            setv("x", k.div(k.sub(v("x"), e.n(1)), k.add(v("x"), e.n(1)))),
                         ),
                         k.ifelse(
                             k.lt(v("x"), e.n(2.4375)),
@@ -312,9 +304,7 @@ def define(e, k, x):
                                     ),
                                 ),
                             ),
-                            e.seq(
-                                setv("id", e.n(3)), setv("x", k.div(e.n(-1), v("x")))
-                            ),
+                            e.seq(setv("id", e.n(3)), setv("x", k.div(e.n(-1), v("x")))),
                         ),
                     ),
                 ),

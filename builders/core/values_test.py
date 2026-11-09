@@ -4,8 +4,9 @@ published SipHash-1-3 test vector (Rust's library/coretests/tests/hash/sip.rs: k
 message as an i64 and exits with 0 when the hash equals the vector's low 32 bits, else 1.
 """
 
-from ..root_mode import APP, root_mode_finish
 from .. import target_mb as tm
+
+from ..root_mode import APP, root_mode_finish
 from ..wasm.wat import bind_types
 from ..apps import lowered, wasi_proc_exit
 
@@ -41,10 +42,9 @@ def _i64(e, hi, lo):
 
 def _seed_and_hash(e, hash_fn):
     def key_cell(i):
-        return e.mb.field(
-            tm.conv(
-                e, _lo(e, "ptr_cast"), e.call(_lo(e, "key"), e.tup()), _lo(e, "t_pi64")
-            ),
+        return tm.ptr_at(
+            e,
+            tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, "key"), e.tup()), _lo(e, "t_pi64")),
             e.n(i),
         )
 
@@ -121,10 +121,7 @@ def module(e, kind, mode=APP):
         top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
         return top
     body = e.seq(
-        *_seed_and_hash(e, hash_fn),
-        e.call(
-            _lo(e, "proc_exit"), e.call(e.fld(e.v("status"), "wrap"), _lo(e, "t_u32"))
-        )
+        *_seed_and_hash(e, hash_fn), e.call(_lo(e, "proc_exit"), e.call(e.fld(e.v("status"), "wrap"), _lo(e, "t_u32")))
     )
     top.append(
         e.let(
@@ -141,7 +138,5 @@ def module(e, kind, mode=APP):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

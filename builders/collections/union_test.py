@@ -63,9 +63,7 @@ def _checks(e, lo, check, bump):
         e.mb.set(e.v("x"), b(e.n(9))),
         check(e.eq(value_of(e.v("x")), e.n(9))),
         # returned through a labeled block
-        e.let(
-            "w", e.mb.labeled("w", e.seq(e.mb.return_to("w", e.call(bump, b(e.n(20))))))
-        ),
+        e.let("w", e.mb.labeled("w", e.seq(e.mb.return_to("w", e.call(bump, b(e.n(20))))))),
         check(e.eq(value_of(e.v("w")), e.n(21))),
     ]
 
@@ -115,9 +113,7 @@ def _union(e, top, bind, names, payloads):
     )
     top.append(e.let(bind + "_t", e.fld(e.v(bind), "type")))
     for n in names:
-        top.append(
-            e.let(bind + "_" + n, e.call_m(e.fld(e.v(bind), "make"), "get", e.s(n)))
-        )
+        top.append(e.let(bind + "_" + n, e.call_m(e.fld(e.v(bind), "make"), "get", e.s(n))))
 
 
 def _union_lets(e, top, lib):

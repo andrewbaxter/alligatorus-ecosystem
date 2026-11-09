@@ -27,9 +27,7 @@ def module(e, mode):
         )
     )
     setup.append(e.let("ro_i32", e.call(e.fld(e.v("readonly"), "type"), e.v("t_i32"))))
-    setup.append(
-        e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32")))
-    )
+    setup.append(e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32"))))
 
     top = []
     puts = llvm_top(e, top, setup)

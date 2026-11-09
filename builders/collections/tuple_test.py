@@ -46,29 +46,21 @@ def _layouts(e, top):
     top.append(e.let("values", e.import_local("values", values.FILE)))
     for t in ["pair", "trio"]:
         for what in ["size", "align"]:
-            top.append(
-                e.let(t + "_" + what, e.call(e.fld(e.v("values"), what), e.v(t + "_t")))
-            )
+            top.append(e.let(t + "_" + what, e.call(e.fld(e.v("values"), what), e.v(t + "_t"))))
 
 
 def _swap_body(e, pair_t):
     """swap(p) -> (p.1, p.0)."""
-    return e.mb.as_(
-        e.tup(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))), pair_t
-    )
+    return e.mb.as_(e.tup(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))), pair_t)
 
 
 def module(e, kind):
     app = AppTest(e, kind)
     app.prim("f64")
-    app.let(
-        "pair_t", e.call(e.fld(app.lib_v(), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32")))
-    )
+    app.let("pair_t", e.call(e.fld(app.lib_v(), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
     app.let(
         "trio_t",
-        e.call(
-            e.fld(app.lib_v(), "tuple"), e.tup(e.v("t_i32"), e.v("t_f64"), e.v("t_i32"))
-        ),
+        e.call(e.fld(app.lib_v(), "tuple"), e.tup(e.v("t_i32"), e.v("t_f64"), e.v("t_i32"))),
     )
     app.fn_type("swap_fn_t", ["pair_t"], "pair_t")
     check = app.lower()

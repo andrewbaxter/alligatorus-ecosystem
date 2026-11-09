@@ -61,12 +61,7 @@ def module(e):
                     p("elem", e.v("t_i32")),
                     p(
                         "values",
-                        e.tup(
-                            *[
-                                e.n(c - (1 << 32) if c >= 1 << 31 else c)
-                                for c in _crc_table()
-                            ]
-                        ),
+                        e.tup(*[e.n(c - (1 << 32) if c >= 1 << 31 else c) for c in _crc_table()]),
                     ),
                 ),
             ),
@@ -109,15 +104,11 @@ def module(e):
                 "bytes",
                 e.let(
                     "ix",
-                    k.band(
-                        e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)
-                    ),
+                    k.band(e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)),
                 ),
                 setv(
                     "c",
-                    e.mb.operator_xor(
-                        e.mb.field(v("table"), v("ix")), k.ushr(v("c"), e.n(8))
-                    ),
+                    e.mb.operator_xor(k.elem(v("table"), v("ix")), k.ushr(v("c"), e.n(8))),
                 ),
             ),
             e.ret(e.mb.operator_xor(v("c"), e.n(-1))),
@@ -151,9 +142,7 @@ def module(e):
                 k.dcall(
                     "png_crc",
                     k.str_of(
-                        k.ptr_of(
-                            k.add(k.addr(e.fld(a, "data")), v("type_at")), "t_pu8"
-                        ),
+                        k.ptr_of(k.add(k.addr(e.fld(a, "data")), v("type_at")), "t_pu8"),
                         k.sub(e.fld(a, "len"), v("type_at")),
                     ),
                 ),
@@ -183,9 +172,7 @@ def module(e):
                 put(v("out"), 0),
                 put(v("out"), 0),
             ),
-            e.let(
-                "ppm", k.trunc(k.floor(k.add(k.div(v("dpi"), e.n(0.0254)), e.n(0.5))))
-            ),
+            e.let("ppm", k.trunc(k.floor(k.add(k.div(v("dpi"), e.n(0.0254)), e.n(0.5))))),
             chunk(
                 v("out"),
                 "pHYs",
@@ -273,9 +260,7 @@ def module(e):
             k.if_(k.ne(e.fld(v("row"), "len"), k.mul(pw("w"), e.n(3))), trap(e)),
             k.if_(k.ge(pw("rows"), pw("h")), trap(e)),
             take(k.i32(0)),
-            k.for_(
-                "i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))
-            ),
+            k.for_("i", 0, e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))),
             k.set(pw("rows"), k.add(pw("rows"), e.n(1))),
         ),
     )

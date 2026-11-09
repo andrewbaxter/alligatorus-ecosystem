@@ -18,6 +18,7 @@ Everything is a dependency (`func_dep`/`alloc_dep`): a module that calls `malloc
 state block on first use; nothing is passed around.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import conv, is_const_expr
 
@@ -76,16 +77,16 @@ def _state_cells(e):
 
 def _cell(e, addr, index):
     """The i32 cell `index` (4 bytes each) at address `addr` (i32)."""
-    return e.mb.field(_i32p(e, addr), e.n(index))
+    return tm.ptr_at(e, _i32p(e, addr), e.n(index))
 
 
 def _state(e, index):
     """A cell of the state block: 0 top, 1 top size, then the bin heads."""
-    return e.mb.field(_state_cells(e), e.n(index))
+    return tm.ptr_at(e, _state_cells(e), e.n(index))
 
 
 def _bin(e, idx):
-    return e.mb.field(_state_cells(e), e.mb.operator_add(idx, e.n(STATE_BINS)))
+    return tm.ptr_at(e, _state_cells(e), e.mb.operator_add(idx, e.n(STATE_BINS)))
 
 
 def _hook(e, name):
@@ -160,9 +161,7 @@ def _insert_body(e):
         e.let("first", _bin(e, e.v("idx"))),
         e.mb.set(_fd(e, c), e.v("first")),
         e.mb.set(_bk(e, c), _i32(e, e.n(0))),
-        e.if_only(
-            e.not_(e.eq(e.v("first"), e.n(0))), e.mb.set(_bk(e, e.v("first")), c)
-        ),
+        e.if_only(e.not_(e.eq(e.v("first"), e.n(0))), e.mb.set(_bk(e, e.v("first")), c)),
         e.mb.set(_bin(e, e.v("idx")), c),
     )
 
@@ -225,18 +224,12 @@ def _malloc_body(e):
                         e.mb.operator_or(e.v("req"), e.n(CINUSE)),
                     ),
                 ),
-                e.mb.set(
-                    _head(e, e.v("r")), e.mb.operator_or(e.v("rest"), e.n(PINUSE))
-                ),
-                e.mb.set(
-                    _prev_foot(e, e.mb.operator_add(e.v("r"), e.v("rest"))), e.v("rest")
-                ),
+                e.mb.set(_head(e, e.v("r")), e.mb.operator_or(e.v("rest"), e.n(PINUSE))),
+                e.mb.set(_prev_foot(e, e.mb.operator_add(e.v("r"), e.v("rest"))), e.v("rest")),
                 _dep(e, "insert", e.v("r")),
             ),
             e.seq(
-                e.mb.set(
-                    _head(e, found), e.mb.operator_or(_head(e, found), e.n(CINUSE))
-                ),
+                e.mb.set(_head(e, found), e.mb.operator_or(_head(e, found), e.n(CINUSE))),
                 e.let("nx", e.mb.operator_add(found, _size_of(e, found))),
                 e.mb.set(
                     _head(e, e.v("nx")),
@@ -261,9 +254,7 @@ def _malloc_body(e):
         e.if_only(e.eq(e.v("grown"), e.n(-1)), e.mb.return_to("fn", _pv(e, e.n(0)))),
         e.mb.set(
             _state(e, STATE_TOP_SIZE),
-            e.mb.operator_add(
-                _state(e, STATE_TOP_SIZE), e.mb.operator_mul(e.v("pages"), e.n(PAGE))
-            ),
+            e.mb.operator_add(_state(e, STATE_TOP_SIZE), e.mb.operator_mul(e.v("pages"), e.n(PAGE))),
         ),
     )
     return e.mb.labeled(
@@ -292,16 +283,12 @@ def _malloc_body(e):
                 e.eq(_state(e, STATE_TOP), e.n(0)),
                 e.mb.set(
                     _state(e, STATE_TOP),
-                    e.mb.operator_mul(
-                        e.call(_hook(e, "memory_size_fn"), e.tup()), e.n(PAGE)
-                    ),
+                    e.mb.operator_mul(e.call(_hook(e, "memory_size_fn"), e.tup()), e.n(PAGE)),
                 ),
             ),
             e.if_only(e.mb.operator_gt(e.v("req"), _state(e, STATE_TOP_SIZE)), grow),
             e.let("c", _state(e, STATE_TOP)),
-            e.mb.set(
-                _head(e, e.v("c")), e.mb.operator_or(e.v("req"), e.n(PINUSE | CINUSE))
-            ),
+            e.mb.set(_head(e, e.v("c")), e.mb.operator_or(e.v("req"), e.n(PINUSE | CINUSE))),
             e.mb.set(_state(e, STATE_TOP), e.mb.operator_add(e.v("c"), e.v("req"))),
             e.mb.set(
                 _state(e, STATE_TOP_SIZE),
@@ -328,15 +315,11 @@ def _free_body(e):
             e.if_only(e.eq(e.v("addr"), e.n(0)), e.mb.return_label("fn")),
             e.let("c", e.mb.operator_sub(e.v("addr"), e.n(OVERHEAD))),
             # A chunk not in use is being freed twice (or the pointer is no allocation): trap.
-            e.if_only(
-                e.not_(_flag(e, e.v("c"), CINUSE)), e.call(_hook_t(e, "trap"), e.tup())
-            ),
+            e.if_only(e.not_(_flag(e, e.v("c"), CINUSE)), e.call(_hook_t(e, "trap"), e.tup())),
             e.let("s", _size_of(e, e.v("c"))),
             # The chunk is free from here on, in its own head too: when it is absorbed by a neighbour its head stays
             # behind, and a second free of it must still find it free (and trap).
-            e.mb.set(
-                _head(e, e.v("c")), e.mb.operator_and(_head(e, e.v("c")), e.n(-3))
-            ),
+            e.mb.set(_head(e, e.v("c")), e.mb.operator_and(_head(e, e.v("c")), e.n(-3))),
             # coalesce backward
             e.if_only(
                 e.not_(_flag(e, e.v("c"), PINUSE)),
@@ -376,9 +359,7 @@ def _free_body(e):
             ),
             e.mb.set(_head(e, e.v("c")), e.mb.operator_or(e.v("s"), e.n(PINUSE))),
             e.mb.set(_prev_foot(e, e.v("nx")), e.v("s")),
-            e.mb.set(
-                _head(e, e.v("nx")), e.mb.operator_and(_head(e, e.v("nx")), e.n(-2))
-            ),
+            e.mb.set(_head(e, e.v("nx")), e.mb.operator_and(_head(e, e.v("nx")), e.n(-2))),
             _dep(e, "insert", e.v("c")),
         ),
     )

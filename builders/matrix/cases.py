@@ -9,7 +9,7 @@ negative case's rejected forms are exported as `<name>_bad`."""
 
 from ..json.json import take_argument
 from ..target_mb import body, const_eval_in, const_fn, graft, loc, ok_cve, ret_m, unwrap_cve_m, xx
-from . import spec
+from . import keys, spec
 
 FILE = "matrix.atz"
 
@@ -257,6 +257,113 @@ def _one(e):
 def _pick(e):
     """`a` when `c`, else `a + 1`."""
     return e.if_else(op(e, "c"), op(e, "a"), e.mb.operator_add(op(e, "a"), k(e, 1)))
+
+
+# --- K: keys ---
+
+
+def _k1_bind(e):
+    """Each key names a binding (key i bound to i + 1); the bindings read back by their keys."""
+
+    def name(key):
+        return e.v("uk") if key is keys.UNIQ else keys.key_expr(e, key, True)
+
+    stmts = [e.let("uk", keys.key_expr(e, keys.UNIQ, True))]
+    stmts += [e.mb.bind_key(name(key), k(e, i + 1)) for i, key in enumerate(spec.K_KEYS)]
+    total = k(e, 0)
+    for key in spec.K_KEYS:
+        total = e.mb.operator_add(total, e.mb.scope_use_key(name(key)))
+    n = len(spec.K_KEYS)
+    return e.seq(*stmts, yield_(e, e.eq(total, k(e, n * (n + 1) // 2))))
+
+
+def _k2_fields(e):
+    """A K (key i holding i + 1) read field by field, then one field assigned."""
+    fields = [(key, k(e, i + 1)) for i, key in enumerate(spec.K_KEYS)]
+    total = k(e, 0)
+    for key in spec.K_KEYS:
+        total = e.mb.operator_add(total, e.mb.field(e.v("kr"), keys.key_expr(e, key, True)))
+    n = len(spec.K_KEYS)
+    moved = keys.key_expr(e, spec.K_KEYS[2], True)
+    return e.seq(
+        e.let("kr", e.mb.as_(keys.rec_of(e, fields, True), op(e, "K"))),
+        e.let("sum", total),
+        e.mb.set(e.mb.field(e.v("kr"), moved), k(e, 10)),
+        yield_(
+            e,
+            both(
+                e,
+                e.eq(e.v("sum"), k(e, n * (n + 1) // 2)),
+                e.eq(e.mb.field(e.v("kr"), moved), k(e, 10)),
+            ),
+        ),
+    )
+
+
+def _k3_tuple(e):
+    """A tuple literal and a record keyed 1 then 0 both cast to T2 (keys 0, 1), read by index."""
+    return e.seq(
+        e.let("ta", e.mb.as_(e.tup(k(e, 1), k(e, 2)), op(e, "T2"))),
+        e.let("tb", e.mb.as_(keys.rec_of(e, [(1, k(e, 4)), (0, k(e, 3))], True), op(e, "T2"))),
+        yield_(
+            e,
+            both(
+                e,
+                e.eq(e.mb.field(e.v("ta"), e.n(1)), k(e, 2)),
+                e.eq(e.mb.field(e.v("tb"), e.n(0)), k(e, 3)),
+            ),
+        ),
+    )
+
+
+def _k4_convert(e):
+    """A K (key i holding i + 1) cast to K2, and a T2 cast to T2b: every field arrives under its key."""
+    fields = [(key, k(e, i + 1)) for i, key in enumerate(spec.K_KEYS)]
+    total = k(e, 0)
+    for key in spec.K_KEYS:
+        total = e.mb.operator_add(total, e.mb.field(e.v("kb"), keys.key_expr(e, key, True)))
+    n = len(spec.K_KEYS)
+    return e.seq(
+        e.let("ka", e.mb.as_(keys.rec_of(e, fields, True), op(e, "K"))),
+        e.let("kb", e.mb.as_(e.v("ka"), op(e, "K2"))),
+        e.let("ta", e.mb.as_(e.tup(k(e, 1), k(e, 2)), op(e, "T2"))),
+        e.let("tb", e.mb.as_(e.v("ta"), op(e, "T2b"))),
+        yield_(
+            e,
+            both(
+                e,
+                e.eq(total, k(e, n * (n + 1) // 2)),
+                both(
+                    e,
+                    e.eq(e.mb.field(e.v("kb"), keys.key_expr(e, spec.K_KEYS[2], True)), k(e, 3)),
+                    e.eq(e.mb.field(e.v("tb"), e.n(1)), k(e, 2)),
+                ),
+            ),
+        ),
+    )
+
+
+def _k6_union(e):
+    """Each variant of KU (key i) made over i + 1, then matched over every variant: only its own case adds the
+    payload (any other adds 100)."""
+    d = op(e, "KU")
+    stmts = [e.let("got", k(e, 0))]
+    for i, key in enumerate(spec.K_KEYS):
+        value = e.mb.as_(e.call(e.mb.field(d, keys.key_expr(e, key, True)), k(e, i + 1)), e.fld(d, "type"))
+        cases = [
+            (
+                keys.key_expr(e, case_key, True),
+                e.mb.set(
+                    e.v("got"),
+                    e.mb.operator_add(e.v("got"), e.v("pl") if case_key is key else k(e, 100)),
+                ),
+            )
+            for case_key in spec.K_KEYS
+        ]
+        stmts.append(e.mb.match_of(value, e.mb.str("pl"), cases, None))
+    n = len(spec.K_KEYS)
+    stmts.append(yield_(e, e.eq(e.v("got"), k(e, n * (n + 1) // 2))))
+    return e.seq(*stmts)
 
 
 # --- D: data structures ---
@@ -553,6 +660,17 @@ GENS = {
     "d5_tuple": lambda e: e.seq(
         e.let("tp", e.tup(k(e, 1), k(e, 2))), yield_(e, e.eq(e.mb.field(e.v("tp"), e.n(1)), k(e, 2)))
     ),
+    "k1_bind": _k1_bind,
+    "k2_fields": _k2_fields,
+    "k3_tuple": _k3_tuple,
+    "k4_convert": _k4_convert,
+    "k5_call": lambda e: e.seq(
+        e.let("ta", e.mb.as_(e.tup(k(e, 3), k(e, 4)), op(e, "T2"))),
+        yield_(e, both(e, e.eq(call(e, "first", e.v("ta")), k(e, 3)), e.eq(call(e, "add", e.v("ta")), k(e, 7)))),
+    ),
+    "k6_union": _k6_union,
+    "k5_first_body": lambda e: e.mb.field(op(e, "p"), e.n(0)),
+    "k5_add_body": lambda e: e.mb.operator_add(op(e, "a"), op(e, "b")),
     "d6_payload": _matched("U", True, "num", "num", 7, 7),
     "d6_empty": _matched("U", True, "num", "none", None, 1),
     "d7_some": _matched("O", False, "some", "some", 9, 9),

@@ -4,6 +4,7 @@ bound first, chosen by an if/else, returned through a labeled block, and the pro
 spliced into one argument tuple; its exit status is the number of failed checks."""
 
 from .. import target_mb as tm
+
 from ..apps import func, fails_check, wasi_finish, wasi_setup, wasi_top
 
 
@@ -65,11 +66,7 @@ def module(e):
             "pair",
             ["n"],
             "pair_fn_t",
-            returning(
-                e.mb.as_(
-                    e.tup(e.v("n"), e.mb.operator_add(e.v("n"), e.n(2))), lo("pair_t")
-                )
-            ),
+            returning(e.mb.as_(e.tup(e.v("n"), e.mb.operator_add(e.v("n"), e.n(2))), lo("pair_t"))),
         )
     )
     top.append(
@@ -80,11 +77,7 @@ def module(e):
             "diff",
             ["p"],
             "diff_fn_t",
-            returning(
-                e.mb.operator_sub(
-                    e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))
-                )
-            ),
+            returning(e.mb.operator_sub(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0)))),
         )
     )
     top.append(
@@ -98,9 +91,7 @@ def module(e):
             returning(
                 e.mb.operator_add(
                     e.mb.operator_mul(e.v("a"), e.n(100)),
-                    e.mb.operator_sub(
-                        e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))
-                    ),
+                    e.mb.operator_sub(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))),
                 )
             ),
         )
@@ -163,9 +154,7 @@ def module(e):
                 e.mb.operator_add(
                     e.mb.operator_add(
                         e.mb.operator_mul(e.v("a"), e.n(1000)),
-                        e.mb.operator_mul(
-                            e.call(e.fld(e.v("b"), "wrap"), lo("t_i32")), e.n(100)
-                        ),
+                        e.mb.operator_mul(e.call(e.fld(e.v("b"), "wrap"), lo("t_i32")), e.n(100)),
                     ),
                     e.mb.operator_add(
                         e.mb.operator_mul(e.v("c"), e.n(10)),
@@ -201,9 +190,7 @@ def module(e):
             e.let("c", i32(1)),
             check(
                 e.eq(
-                    e.mb.field(
-                        e.if_else(e.eq(e.v("c"), e.n(1)), pair(20), pair(30)), e.n(0)
-                    ),
+                    e.mb.field(e.if_else(e.eq(e.v("c"), e.n(1)), pair(20), pair(30)), e.n(0)),
                     e.n(20),
                 )
             ),

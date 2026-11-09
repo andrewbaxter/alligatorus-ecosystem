@@ -74,9 +74,7 @@ class EcoMb:
         return self.mb.call(self.mb.types_list(), element_type)
 
     def list_new(self, element_type, *elements):
-        return self.call_m(
-            self.list_type(element_type), "new", self.mb.tuple_of(*elements)
-        )
+        return self.call_m(self.list_type(element_type), "new", self.mb.tuple_of(*elements))
 
     def str_list(self, *elements):
         return self.list_new(self.mb.types_string(), *elements)
@@ -106,9 +104,7 @@ class EcoMb:
         return self.mb.set(base, self.mb.operator_add(base, self.int_of(1)))
 
     def opt_some(self, element_type, value):
-        return self.call_m(
-            self.mb.call(self.mb.types_option(), element_type), "some", value
-        )
+        return self.call_m(self.mb.call(self.mb.types_option(), element_type), "some", value)
 
     def opt_none(self, element_type):
         return self.call_m(
@@ -118,9 +114,7 @@ class EcoMb:
         )
 
     def option_type_let(self):
-        return self.let(
-            "option_type", self.mb.call(self.mb.types_option(), self.mb.eval_type())
-        )
+        return self.let("option_type", self.mb.call(self.mb.types_option(), self.mb.eval_type()))
 
     def option_type_some(self, type_expr):
         return self.call_m(self.v("option_type"), "some", type_expr)
@@ -210,9 +204,7 @@ class EcoMb:
         except KeyError:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
-            raise ValueError(
-                "import of the module " + path + " from a builder with no project"
-            )
+            raise ValueError("import of the module " + path + " from a builder with no project")
         rel = path if target == self.project else "../" + target + "/" + path
         return self.mb.source_local(self.mb.str(rel))
 
@@ -244,9 +236,7 @@ class EcoMb:
         )
 
     def eresult_ok(self, result_type, value):
-        return self.call_m(
-            self.mb.call(self.mb.types_eresult(), result_type), "ok", value
-        )
+        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "ok", value)
 
     def eresult_err(self, result_type, loc, message):
         return self.call_m(
@@ -256,9 +246,7 @@ class EcoMb:
         )
 
     def eresult_errs(self, result_type, errors):
-        return self.call_m(
-            self.mb.call(self.mb.types_eresult(), result_type), "errs", errors
-        )
+        return self.call_m(self.mb.call(self.mb.types_eresult(), result_type), "errs", errors)
 
     def types_double(self):
         return self.mb.builtin("types", "double")
@@ -292,9 +280,7 @@ class EcoMb:
         return self.mb.call(self.mb.types_map(), self.mb.tuple_of(key_type, value_type))
 
     def map_new(self, key_type, value_type, *entries):
-        return self.call_m(
-            self.map_type(key_type, value_type), "new", self.rec(*entries)
-        )
+        return self.call_m(self.map_type(key_type, value_type), "new", self.rec(*entries))
 
     def not_(self, a):
         return self.mb.operator_bit_not(a)

@@ -74,9 +74,7 @@ def module(e, case):
                 e.map_new(
                     e.mb.types_string(),
                     e.call(e.mb.types_array(), e.mb.types_byte()),
-                    e.p(
-                        "main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))
-                    ),
+                    e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
                 ),
             )
         )

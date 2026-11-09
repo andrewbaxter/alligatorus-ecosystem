@@ -99,11 +99,7 @@ def module(e):
             "diff",
             ["q"],
             "diff_fn_t",
-            returning(
-                e.mb.operator_sub(
-                    e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0))
-                )
-            ),
+            returning(e.mb.operator_sub(e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0)))),
         )
     )
 
@@ -124,9 +120,7 @@ def module(e):
             e.let("n", i32(3)),
             e.let(
                 "s",
-                e.rec(
-                    e.p("x", e.v("n")), e.p("y", e.mb.operator_mul(e.v("n"), e.n(4)))
-                ),
+                e.rec(e.p("x", e.v("n")), e.p("y", e.mb.operator_mul(e.v("n"), e.n(4)))),
             ),
             check(e.eq(fld(e.v("s"), "y"), e.n(12))),
             check(e.eq(e.call(lo("sum"), e.v("s")), e.n(15))),

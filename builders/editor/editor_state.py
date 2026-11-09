@@ -115,9 +115,7 @@ def module(e):
     record(e, x, "extra", [("key", "bytes_t"), ("value", "bytes_t")])
     x.append(e.let("opt_str_r", e.call(e.fld(e.v("option"), "type"), e.v("str_t"))))
     for f in ["t", "some", "none"]:
-        x.append(
-            e.let("opt_str_" + f, e.fld(e.v("opt_str_r"), "type" if f == "t" else f))
-        )
+        x.append(e.let("opt_str_" + f, e.fld(e.v("opt_str_r"), "type" if f == "t" else f)))
     vec(e, x, "entries", "bytes_t", lib="idmap")
     vec(e, x, "changes", "change_t")
     vec(e, x, "extras", "extra_t")
@@ -203,7 +201,7 @@ def module(e):
             k.m(ents, "get", id_),
             "pl",
             None,
-            p("some", use(k.bytes_str(e.mb.field(v("pl"), e.n(0))))),
+            p("some", use(k.bytes_str(k.elem(v("pl"), 0)))),
             p("none", trap(e)),
         )
 
@@ -332,9 +330,7 @@ def module(e):
                 None,
                 p(
                     "some",
-                    k.ret(
-                        k.call("opt_str_some", k.bytes_str(e.mb.field(v("pl"), e.n(0))))
-                    ),
+                    k.ret(k.call("opt_str_some", k.bytes_str(k.elem(v("pl"), 0)))),
                 ),
                 p("none", k.ret(k.call("opt_str_none", e.tup()))),
             ),
@@ -374,7 +370,7 @@ def module(e):
                         "some",
                         e.mb.set(
                             v("found"),
-                            k.call("opt_i32_some", e.mb.field(v("pl"), e.n(0))),
+                            k.call("opt_i32_some", k.elem(v("pl"), 0)),
                         ),
                     ),
                     p("none", e.seq()),
@@ -483,9 +479,7 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(
-            *change_recorded(None, k.dcall("st_remove_raw", v("st"), v("sec"), v("id")))
-        ),
+        e.seq(*change_recorded(None, k.dcall("st_remove_raw", v("st"), v("sec"), v("id")))),
     )
     k.dep(
         x,
@@ -495,9 +489,7 @@ def module(e):
         "t_void",
         e.seq(
             *bytes_copy("copy", k.bytes_str(v("text"))),
-            k.dcall(
-                "st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())
-            ),
+            k.dcall("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())),
         ),
     )
     k.dep(
@@ -701,9 +693,7 @@ def module(e):
                             e.let("sec", k.call("opt_sec_none")),
                             expect(
                                 "string",
-                                e.mb.set(
-                                    v("sec"), k.dcall("st_section_of", v("st"), v("ev"))
-                                ),
+                                e.mb.set(v("sec"), k.dcall("st_section_of", v("st"), v("ev"))),
                             ),
                             e.let("id", k.i32(0)),
                             expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
@@ -854,9 +844,7 @@ def module(e):
                                                 p(
                                                     "key",
                                                     e.seq(
-                                                        e.let(
-                                                            "id", J("jr_int", v("ev"))
-                                                        ),
+                                                        e.let("id", J("jr_int", v("ev"))),
                                                         e.let("ev_text", new_bytes()),
                                                         J(
                                                             "jp_value",
@@ -889,9 +877,7 @@ def module(e):
         ),
     )
     k.dep(x, "st_doc", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
-    k.dep(
-        x, "st_level_text", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level")))
-    )
+    k.dep(x, "st_level_text", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level"))))
     k.dep(
         x,
         "st_changed_count",

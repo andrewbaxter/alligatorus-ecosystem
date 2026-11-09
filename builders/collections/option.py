@@ -26,6 +26,7 @@ from ..memory import destructor
 from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_impl
 from ..eco_mb import p
 from ..target_mb import (
+    tuple_parts,
     callable_type,
     view_result,
     TargetKind,
@@ -38,7 +39,6 @@ from ..target_mb import (
     asp_id,
     bind_empty,
     def_empty_binding,
-    asp_iface,
     bim,
     bim0,
     body,
@@ -144,9 +144,7 @@ def _setup(e):
     out.append(e.let("mut", e.lower(e.v("omut"))))
     out.append(e.let("raw", e.lower(e.v("view_t"))))
     for kind in KINDS:
-        out.append(
-            e.let(kind + "_t", e.lower(e.mb.as_(e.v(kind + "_i"), e.mb.eval_type())))
-        )
+        out.append(e.let(kind + "_t", e.lower(e.mb.as_(e.v(kind + "_i"), e.mb.eval_type()))))
         out.append(e.let(kind, e.lower(e.v(kind + "_w"))))
     out.append(
         e.ret(
@@ -190,9 +188,7 @@ def _objs(e, x):
             obj,
             e.cat(e.s("option." + kind + "("), ty_desc(e, in_(e, "elem")), e.s(")")),
             base_fields + [p("rt", ty(e))],
-            lambda other: is_equal(
-                e, xx(e), in_(e, "elem"), acc(e, xx(e), other, obj + "_m", "elem")
-            ),
+            lambda other: is_equal(e, xx(e), in_(e, "elem"), acc(e, xx(e), other, obj + "_m", "elem")),
             "oebinding",
             stmts,
         )
@@ -202,9 +198,7 @@ def _objs(e, x):
         [
             e.let(
                 "c",
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument"))
-                ),
+                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument"))),
             ),
             # an owned payload is stored as its under value (the option owns it now)
             e.let(
@@ -275,12 +269,7 @@ def _objs(e, x):
                 e.seq(
                     e.let(
                         "tk",
-                        lookup(
-                            e,
-                            xx(e),
-                            cve_type(e, a(e, "argument")),
-                            asp_iface(e, "tuple"),
-                        ),
+                        tuple_parts(e, xx(e), loc(e), a(e, "argument")),
                     ),
                     e.if_only(
                         e.not_(e.fld(e.v("tk"), "is_some")),
@@ -295,17 +284,7 @@ def _objs(e, x):
                     ),
                     e.let("els", e.list_new(e.mb.types_cve())),
                     e.foreach(
-                        bim(
-                            e,
-                            asp_iface(e, "tuple"),
-                            "take_elements",
-                            e.fld(e.v("tk"), "value"),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("value", cve_value(e, a(e, "argument"))),
-                            ),
-                        ),
+                        e.fld(e.v("tk"), "value"),
                         "er",
                         e.push(e.v("els"), unwrap_cve_m(e, e.v("er"))),
                     ),
@@ -360,18 +339,12 @@ def _objs(e, x):
                     ),
                 ),
             ),
-            result(
-                unwrap_cve_m(
-                    e, cast_value(e, xx(e), loc(e), in_(e, "pt"), a(e, "argument"))
-                )
-            ),
+            result(unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "pt"), a(e, "argument")))),
         ],
     )
 
     # ---- the option type: the pair tuple's aspects, except that it has no components and matches as a union ----
-    x.append(
-        e.impl_interface(e.v("ot"), t(e, "ot_m"), *[p(f, in_(e, f)) for f in BASE])
-    )
+    x.append(e.impl_interface(e.v("ot"), t(e, "ot_m"), *[p(f, in_(e, f)) for f in BASE]))
     levels_impl(e, x, "ot")
     self_type(
         e,
@@ -517,9 +490,7 @@ def _objs(e, x):
                                         cve_type(e, a(e, "base")),
                                         e.lower(e.fld(e.v("destructor"), "owned_m")),
                                     ),
-                                    is_equal(
-                                        e, xx(e), outer(e), cve_type(e, a(e, "base"))
-                                    ),
+                                    is_equal(e, xx(e), outer(e), cve_type(e, a(e, "base"))),
                                 ),
                             ),
                             # Read in place (a bound owned option, or one held in a record or container), the
@@ -531,9 +502,7 @@ def _objs(e, x):
                                     e,
                                     e.eresult_ok(
                                         cve_t(e),
-                                        retag_values(
-                                            e, e.v("payload"), in_(e, "estore")
-                                        ),
+                                        retag_values(e, e.v("payload"), in_(e, "estore")),
                                     ),
                                 ),
                             ),
@@ -567,9 +536,7 @@ def _type_parts(e, fail, ret_inner):
     (`type`), `oown` (`own`), `view_t` (`raw`) and `<kind>_i`; `fail(msg)` leaves with the error `msg`.
     """
     return [
-        refuse_borrow_part(
-            e, "option.type", e.s("the element type"), e.v("elem"), fail
-        ),
+        refuse_borrow_part(e, "option.type", e.s("the element type"), e.v("elem"), fail),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), ret_inner)),
         e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
         e.let("drops", has_b(e, xx(e), e.v("elem"), e.v("owned_m"))),
@@ -610,9 +577,7 @@ def _type_parts(e, fail, ret_inner):
             ),
         ),
         e.if_only(
-            e.not_(
-                has_b(e, xx(e), e.v("estore"), e.lower(e.fld(e.v("values"), "zero_i")))
-            ),
+            e.not_(has_b(e, xx(e), e.v("estore"), e.lower(e.fld(e.v("values"), "zero_i")))),
             fail(
                 e.cat(
                     e.s("option.type: element type "),
@@ -640,9 +605,7 @@ def _type_parts(e, fail, ret_inner):
                 e.rec(
                     p(
                         "name",
-                        e.cat(
-                            e.s("option_destroy_"), ident_of(e, ty_desc(e, e.v("elem")))
-                        ),
+                        e.cat(e.s("option_destroy_"), ident_of(e, ty_desc(e, e.v("elem")))),
                     ),
                     p("params", e.list_new(e.mb.types_string(), e.s("o"))),
                     p(
@@ -810,10 +773,7 @@ def module(e, kind):
                     p("ref", e.v("oref")),
                     p("mut", e.v("omut")),
                     p("raw", e.v("view_t")),
-                    *[
-                        p(kind + "_t", e.mb.as_(e.v(kind + "_i"), e.mb.eval_type()))
-                        for kind in KINDS
-                    ],
+                    *[p(kind + "_t", e.mb.as_(e.v(kind + "_i"), e.mb.eval_type())) for kind in KINDS],
                     # the constructors' lowering wrappers
                     *[p(kind, lower_wrap(e, e.v(kind + "_i"))) for kind in KINDS],
                 )

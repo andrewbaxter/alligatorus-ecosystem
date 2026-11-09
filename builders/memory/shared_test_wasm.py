@@ -4,6 +4,7 @@ shared four ways (one clone dropped early), one owned once, one moved. `new` yie
 from a borrow."""
 
 from .. import target_mb as tm
+
 from . import destructor
 from ..apps import wasi_proc_exit, wasi_setup
 
@@ -60,7 +61,8 @@ def module(e):
         return e.lower(e.v(name))
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
             e.n(0),
         )
@@ -94,9 +96,7 @@ def module(e):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p(
-                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
-                    ),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))),
                 ),
             ),
         )
@@ -126,9 +126,7 @@ def module(e):
         return e.call(e.fld(lo("heap"), "malloc"), e.n(n))
 
     def new():
-        return e.call(
-            lo("sp_new"), e.rec(e.p("blk", e.mb.as_(malloc(16), lo("blk_own"))))
-        )
+        return e.call(lo("sp_new"), e.rec(e.p("blk", e.mb.as_(malloc(16), lo("blk_own")))))
 
     def clone(v):
         return e.call(lo("sp_clone"), v)
@@ -144,7 +142,7 @@ def module(e):
             e.let("g", e.call(e.fld(e.v("f"), "move"), e.tup())),
         ),
         e.if_else(
-            e.eq(cell(), e.mb.field(e.call(lo("expected"), e.tup()), e.n(0))),
+            e.eq(cell(), tm.ptr_at(e, e.call(lo("expected"), e.tup()), e.n(0))),
             e.call(lo("proc_exit"), e.call(e.fld(cell(), "wrap"), lo("t_u32"))),
             e.call(lo("proc_exit"), e.mb.as_(e.n(100), lo("t_u32"))),
         ),
@@ -164,7 +162,5 @@ def module(e):
             ),
         )
     )
-    top.append(
-        e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

@@ -54,11 +54,7 @@ def _fn_def(e, out, name, arg_type, ret):
 
 def _fn_impl_void(e, out, name, body_expr):
     sig = e.fn_sigs.pop(name)
-    out.append(
-        e.func_impl(
-            e.v(name + "_b"), sig[0], e.option_type_none(), sig[2], e.stage(body_expr)
-        )
-    )
+    out.append(e.func_impl(e.v(name + "_b"), sig[0], e.option_type_none(), sig[2], e.stage(body_expr)))
 
 
 def _sx_t(e):
@@ -141,9 +137,7 @@ def _spec_text(e, file):
                     e.call_m(
                         e.v("f"),
                         "read",
-                        e.rec(
-                            p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))
-                        ),
+                        e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))),
                     ),
                     e.list_type(e.mb.types_byte()),
                 ),
@@ -175,9 +169,7 @@ def _st_is(e, field, value):
 
 
 def _entry(e, key, value):
-    return e.call(
-        e.eval_builtin("expr_record_entry"), e.rec(p("key", key), p("value", value))
-    )
+    return e.call(e.eval_builtin("expr_record_entry"), e.rec(p("key", key), p("value", value)))
 
 
 def _exports_const_fn(e, x):
@@ -193,22 +185,16 @@ def _exports_const_fn(e, x):
         e.let(
             "host",
             e.fld(
-                e.call(
-                    e.mb.must_reinterpret(), e.tup(cve_value(e, e.v("argv")), voc_t(e))
-                ),
+                e.call(e.mb.must_reinterpret(), e.tup(cve_value(e, e.v("argv")), voc_t(e))),
                 "data",
             ),
         ),
         e.let(
             "fns",
-            e.call(
-                e.mb.must_reinterpret(), e.tup(e.v("host"), e.map_type(str_(e), ty(e)))
-            ),
+            e.call(e.mb.must_reinterpret(), e.tup(e.v("host"), e.map_type(str_(e), ty(e)))),
         ),
         e.let("entries", e.list_new(e.mb.builtin("types", "expr_record_entry"))),
-        push(
-            e, e.v("entries"), _entry(e, e.stage(e.s("module")), e.stage(e.s(MODULE)))
-        ),
+        push(e, e.v("entries"), _entry(e, e.stage(e.s("module")), e.stage(e.s(MODULE)))),
         e.foreach(
             e.v("fns"),
             "fn",
@@ -279,9 +265,7 @@ def module(e):
                 _kids_of(e, a(e, "node")),
                 "c",
                 e.seq(
-                    e.if_only(
-                        e.eq(e.fld(e.v("k"), "i"), a(e, "i")), ret_m(e, e.v("c"))
-                    ),
+                    e.if_only(e.eq(e.fld(e.v("k"), "i"), a(e, "i")), ret_m(e, e.v("c"))),
                     e.incr(e.fld(e.v("k"), "i")),
                 ),
             ),
@@ -339,9 +323,7 @@ def module(e):
         )
 
     def push_byte():
-        return e.seq(
-            push(e, e.fld(e.v("st"), "tok"), e.v("b")), e.incr(e.fld(e.v("st"), "n"))
-        )
+        return e.seq(push(e, e.fld(e.v("st"), "tok"), e.v("b")), e.incr(e.fld(e.v("st"), "n")))
 
     on_open = e.seq(
         flush(),
@@ -413,9 +395,7 @@ def module(e):
                 "b",
                 e.if_else(
                     _st_is(e, "comment", 1),
-                    e.if_only(
-                        _byte_is(e, e.v("b"), "\n"), _set_st(e, "comment", e.int_of(0))
-                    ),
+                    e.if_only(_byte_is(e, e.v("b"), "\n"), _set_st(e, "comment", e.int_of(0))),
                     e.if_else(
                         _st_is(e, "quoted", 1),
                         e.if_else(
@@ -428,16 +408,12 @@ def module(e):
                 ),
             ),
             flush(),
-            e.if_only(
-                e.not_(_st_is(e, "depth", 0)), e.mb.panic(e.s("witx: unbalanced '('"))
-            ),
+            e.if_only(e.not_(_st_is(e, "depth", 0)), e.mb.panic(e.s("witx: unbalanced '('"))),
             e.ret(e.v("root")),
         ),
     )
 
-    _fn_def(
-        e, x, "h_types", e.rec(p("root", _sx_t(e)), p("types", _types_t(e))), e.tup()
-    )
+    _fn_def(e, x, "h_types", e.rec(p("root", _sx_t(e)), p("types", _types_t(e))), e.tup())
 
     def name():
         return _atom_of(e, _kid(e, e.v("n"), 1))
@@ -517,9 +493,7 @@ def module(e):
                                         ),
                                         e.mb.panic(
                                             e.cat(
-                                                e.s(
-                                                    "witx: unsupported type definition "
-                                                ),
+                                                e.s("witx: unsupported type definition "),
                                                 e.v("dh"),
                                                 e.s(" for "),
                                                 name(),
@@ -550,16 +524,10 @@ def module(e):
         ("f32", "f32"),
         ("f64", "f64"),
     ]:
-        cases.append(
-            e.if_only(
-                e.eq(e.v("arg"), e.s(witx_name)), ret_m(e, _wasm_type(e, wasm_name))
-            )
-        )
+        cases.append(e.if_only(e.eq(e.v("arg"), e.s(witx_name)), ret_m(e, _wasm_type(e, wasm_name))))
     cases.append(e.mb.panic(e.cat(e.s("witx: not a scalar type: "), e.v("arg"))))
     fn_impl(e, x, "h_scalar", body(e, *cases))
-    _fn_def(
-        e, x, "h_value_type", e.rec(p("types", _types_t(e)), p("node", _sx_t(e))), ty(e)
-    )
+    _fn_def(e, x, "h_value_type", e.rec(p("types", _types_t(e)), p("node", _sx_t(e))), ty(e))
     fn_impl(
         e,
         x,
@@ -601,9 +569,7 @@ def module(e):
             e.let("kind", _kind_of(e, e.v("wt"))),
             e.if_only(e.eq(e.v("kind"), e.s("handle")), ret_m(e, _wasm_type(e, "i32"))),
             e.if_only(
-                or_b(
-                    e, e.eq(e.v("kind"), e.s("record")), e.eq(e.v("kind"), e.s("union"))
-                ),
+                or_b(e, e.eq(e.v("kind"), e.s("record")), e.eq(e.v("kind"), e.s("union"))),
                 ret_m(e, _wasm_type(e, "void")),
             ),
             e.if_only(
@@ -617,9 +583,7 @@ def module(e):
         e,
         x,
         "h_param",
-        e.rec(
-            p("types", _types_t(e)), p("node", _sx_t(e)), p("out", e.list_type(ty(e)))
-        ),
+        e.rec(p("types", _types_t(e)), p("node", _sx_t(e)), p("out", e.list_type(ty(e)))),
         e.tup(),
     )
     _fn_impl_void(
@@ -661,9 +625,7 @@ def module(e):
         e,
         x,
         "h_result",
-        e.rec(
-            p("types", _types_t(e)), p("node", _sx_t(e)), p("out", e.list_type(ty(e)))
-        ),
+        e.rec(p("types", _types_t(e)), p("node", _sx_t(e)), p("out", e.list_type(ty(e)))),
         ty(e),
     )
     fn_impl(
@@ -675,9 +637,7 @@ def module(e):
             e.let("ex", _kid(e, a(e, "node"), 2)),
             e.if_only(
                 e.not_(e.eq(_head(e, e.v("ex")), e.s("expected"))),
-                e.mb.panic(
-                    e.cat(e.s("witx: unsupported result form "), _head(e, e.v("ex")))
-                ),
+                e.mb.panic(e.cat(e.s("witx: unsupported result form "), _head(e, e.v("ex")))),
             ),
             count_let(e, "nk"),
             count_loop(e, "nk", _kids_of(e, e.v("ex"))),
@@ -695,9 +655,7 @@ def module(e):
                                 "tk",
                                 e.seq(
                                     e.if_only(
-                                        e.mb.operator_gt(
-                                            e.fld(e.v("ti"), "i"), num(e, 0)
-                                        ),
+                                        e.mb.operator_gt(e.fld(e.v("ti"), "i"), num(e, 0)),
                                         push(e, e.v("oks"), e.v("tk")),
                                     ),
                                     e.incr(e.fld(e.v("ti"), "i")),
@@ -758,9 +716,7 @@ def module(e):
                             e.eq(_atom_of(e, _kid(e, e.v("f"), 1)), e.s("func")),
                         ),
                         e.seq(
-                            e.let(
-                                "name", _atom_of(e, _kid(e, _kid(e, e.v("f"), 2), 1))
-                            ),
+                            e.let("name", _atom_of(e, _kid(e, _kid(e, e.v("f"), 2), 1))),
                             e.let("params", e.list_new(ty(e))),
                             e.let("ret", e.rec(p("v", e.option_type_lowered_none()))),
                             e.foreach(
@@ -848,9 +804,7 @@ def module(e):
     y.append(
         e.let(
             "preview1",
-            e.call(
-                e.fld(e.v("k"), "parse"), _spec_text(e, "wasi_snapshot_preview1.witx")
-            ),
+            e.call(e.fld(e.v("k"), "parse"), _spec_text(e, "wasi_snapshot_preview1.witx")),
         )
     )
     y.append(e.let("types", e.map_new(str_(e), e.fld(e.v("k"), "wt_t"))))
@@ -871,9 +825,7 @@ def module(e):
             ),
         )
     )
-    y.append(
-        e.ret(e.rec(p("fns", e.v("fns")), p("exports", e.fld(e.v("k"), "exports"))))
-    )
+    y.append(e.ret(e.rec(p("fns", e.v("fns")), p("exports", e.fld(e.v("k"), "exports")))))
 
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))

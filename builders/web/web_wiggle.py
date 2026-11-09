@@ -1,6 +1,7 @@
 """web-wiggle.atz: wasm + WebGL2 demo drawing a wiggling square via glsl shaders and a uniform block."""
 
 from .. import target_mb as tm
+
 from ..target_mb import int_as
 from ..collections import closure_wasm
 from ..wasm.wat import bind_types
@@ -98,9 +99,7 @@ def shaders(e, out):
         e.mb.operator_mul(e.mb.operator_add(e.mb.operator_neg(qx), e.n(1)), half),
         e.n(2),
     )
-    s_left = e.mb.operator_add(
-        e.mb.operator_mul(e.mb.operator_add(qy, e.n(1)), half), e.n(3)
-    )
+    s_left = e.mb.operator_add(e.mb.operator_mul(e.mb.operator_add(qy, e.n(1)), half), e.n(3))
     fragment_body = e.stage(
         e.seq(
             e.let(
@@ -120,12 +119,8 @@ def shaders(e, out):
                 "s",
                 e.if_else(
                     e.mb.operator_ge(e.fld(e.v("a"), "y"), e.fld(e.v("a"), "x")),
-                    e.if_else(
-                        e.mb.operator_gt(e.fld(e.v("p"), "y"), e.n(0)), s_top, s_bottom
-                    ),
-                    e.if_else(
-                        e.mb.operator_gt(e.fld(e.v("p"), "x"), e.n(0)), s_right, s_left
-                    ),
+                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "y"), e.n(0)), s_top, s_bottom),
+                    e.if_else(e.mb.operator_gt(e.fld(e.v("p"), "x"), e.n(0)), s_right, s_left),
                 ),
             ),
             e.let(
@@ -176,9 +171,7 @@ def shaders(e, out):
         )
     )
     for gv in ["gl_VertexID", "gl_Position", "gl_FragCoord"]:
-        out.append(
-            e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(e.p("name", e.s(gv)))))
-        )
+        out.append(e.let(gv, e.call(e.fld(e.v("glsl"), "gl_fn"), e.rec(e.p("name", e.s(gv))))))
     out.append(
         e.let(
             "color",
@@ -235,7 +228,7 @@ def _str(e, name, text):
 
 
 def _cell(e, data, index):
-    return e.mb.field(e.lower(e.v(data)), e.n(index))
+    return tm.ptr_at(e, e.lower(e.v(data)), e.n(index))
 
 
 BODY_STYLE = "margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#808080"
@@ -245,9 +238,7 @@ CANVAS_STYLE = "width:" + str(int(SIZE_CM)) + "cm;height:" + str(int(SIZE_CM)) +
 def _byte_count(e, text):
     return e.seq(
         e.let("__n", e.rec(e.p("v", e.int_of(0)))),
-        e.foreach(
-            e.call(e.mb.eval_str_utf8(), text), "_", e.incr(e.fld(e.v("__n"), "v"))
-        ),
+        e.foreach(e.call(e.mb.eval_str_utf8(), text), "_", e.incr(e.fld(e.v("__n"), "v"))),
         e.ret(e.fld(e.v("__n"), "v")),
     )
 
@@ -258,9 +249,7 @@ def module(e):
     setup.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
     setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     bind_types(e, setup)
-    setup.append(
-        e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8")))
-    )
+    setup.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.fld(e.v("wasm"), "u8"))))
     setup.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     setup.append(
         e.let(
@@ -456,20 +445,14 @@ def module(e):
                     "px",
                     e.call(
                         e.fld(
-                            e.mb.operator_mul(
-                                e.mb.as_(e.v("cw"), e.lower(e.v("t_f64"))), e.v("dpr")
-                            ),
+                            e.mb.operator_mul(e.mb.as_(e.v("cw"), e.lower(e.v("t_f64"))), e.v("dpr")),
                             "trunc",
                         ),
                         e.lower(e.v("t_i32")),
                     ),
                 ),
-                _call(
-                    e, "h_width", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))
-                ),
-                _call(
-                    e, "h_height", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))
-                ),
+                _call(e, "h_width", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
+                _call(e, "h_height", e.v("canvas"), int_as(e, px, e.lower(e.v("t_u32")))),
                 must(
                     _call(
                         e,
@@ -481,9 +464,7 @@ def module(e):
                     ),
                     "gl",
                     must(
-                        _call(
-                            e, "h_create_shader", e.v("gl"), e.lower(e.v("c_vertex"))
-                        ),
+                        _call(e, "h_create_shader", e.v("gl"), e.lower(e.v("c_vertex"))),
                         "vsh",
                         _call(
                             e,
@@ -560,12 +541,8 @@ def module(e):
                             e.mb.set(
                                 e.fld(e.lower(e.v("ub")), "resolution"),
                                 e.tup(
-                                    e.call(
-                                        e.fld(px, "to_float"), e.lower(e.v("t_f32"))
-                                    ),
-                                    e.call(
-                                        e.fld(px, "to_float"), e.lower(e.v("t_f32"))
-                                    ),
+                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
+                                    e.call(e.fld(px, "to_float"), e.lower(e.v("t_f32"))),
                                 ),
                             ),
                             e.let(
@@ -591,9 +568,7 @@ def module(e):
                     ),
                 ),
             ),
-            e.mb.set(
-                _cell(e, "cells", 0), e.call(e.fld(e.v("win"), "forget"), e.tup())
-            ),
+            e.mb.set(_cell(e, "cells", 0), e.call(e.fld(e.v("win"), "forget"), e.tup())),
         )
     )
     frame_body = e.stage(

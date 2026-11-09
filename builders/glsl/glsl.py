@@ -8,6 +8,7 @@ spells it (`gmod.ir`); a record with exactly its fields converts to it.
 """
 
 from .. import target_mb as tm
+
 from ..core import values
 from ..target_mb import (
     er_str_t,
@@ -271,9 +272,7 @@ def _xmod(e, ret_inner=None):
 
 
 def _operand(e, xx_, loc_, ty_, cv):
-    return hf_rec(
-        e, "h_operand", e.p("xx", xx_), e.p("loc", loc_), e.p("ty", ty_), e.p("cv", cv)
-    )
+    return hf_rec(e, "h_operand", e.p("xx", xx_), e.p("loc", loc_), e.p("ty", ty_), e.p("cv", cv))
 
 
 def _operand_m(e, ty_, cv):
@@ -334,15 +333,11 @@ def _const_str(e, cv):
 
 
 def _elements(e, argv):
-    return hf_rec(
-        e, "h_elements", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", argv)
-    )
+    return hf_rec(e, "h_elements", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", argv))
 
 
 def _elements_m(e, argv):
-    return unwrap_m(
-        e, try_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e)
-    )
+    return unwrap_m(e, try_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e))
 
 
 def _def_arith(e, x):
@@ -414,9 +409,7 @@ def _def_arith(e, x):
                         ),
                     ),
                 ),
-                e.mb.set(
-                    e.fld(e.v("rc"), "v"), e.option_type_lowered_some(a(e, "self"))
-                ),
+                e.mb.set(e.fld(e.v("rc"), "v"), e.option_type_lowered_some(a(e, "self"))),
             ),
             e.if_only(
                 and_b(
@@ -540,9 +533,7 @@ def _def_arith(e, x):
                 ),
             ),
             push(e, e.v("out"), ctl_inst(e, "close", "}")),
-            e.ret(
-                cv_of(e, _code_of(e, e.v("out")), _gval_temp(e, a(e, "self"), e.v("r")))
-            ),
+            e.ret(cv_of(e, _code_of(e, e.v("out")), _gval_temp(e, a(e, "self"), e.v("r")))),
         ),
     )
     # The logical shift of an int: through uint, whose `>>` shifts zeros in.
@@ -676,9 +667,7 @@ def _def_arith(e, x):
                     push(e, e.v("exprs"), _gv_expr(e, e.v("ev"))),
                     e.let("ed", _desc_of(e, xx(e), e.v("et"))),
                     e.if_only(
-                        e.not_(
-                            e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))
-                        ),
+                        e.not_(e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))),
                         throw_err(
                             e,
                             loc(e),
@@ -867,7 +856,7 @@ def _constructible(e, src):
         or_b(
             e,
             has(e, xx(e), src, "gtype"),
-            e.fld(lookup(e, xx(e), src, asp_iface(e, "tuple")), "is_some"),
+            e.fld(tm.tuple_types(e, xx(e), src), "is_some"),
         ),
     )
 
@@ -922,9 +911,7 @@ def _conv_methods(e, x):
                     "call",
                     body(
                         e,
-                        *tm.const_type_arg(
-                            e, "glsl conversion", a(e, "argument"), "to"
-                        ),
+                        *tm.const_type_arg(e, "glsl conversion", a(e, "argument"), "to"),
                         e.let(
                             "rc",
                             cv_of(
@@ -950,11 +937,7 @@ def _conv_methods(e, x):
                                     e,
                                     loc(e),
                                     e.cat(
-                                        e.s(
-                                            "glsl: "
-                                            + op_
-                                            + " converts to a scalar type, not "
-                                        ),
+                                        e.s("glsl: " + op_ + " converts to a scalar type, not "),
                                         ty_desc(e, to),
                                     ),
                                 ),
@@ -979,9 +962,7 @@ def _conv_methods(e, x):
                             ),
                         ),
                         e.let("v", _operand_m(e, e.v("st"), e.v("rc"))),
-                        e.if_only(
-                            e.eq(e.v("sk"), e.v("tk")), ret_m(e, ok_cve(e, e.v("v")))
-                        ),
+                        e.if_only(e.eq(e.v("sk"), e.v("tk")), ret_m(e, ok_cve(e, e.v("v")))),
                         e.let("out", insts_new(e)),
                         _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
                         e.ret(
@@ -1021,9 +1002,7 @@ def _conv_methods(e, x):
     )
     conversion(
         "to_float",
-        lambda sk, tk: and_b(
-            e, kind_in(sk, "int", "uint", "float"), e.eq(tk, e.s("float"))
-        ),
+        lambda sk, tk: and_b(e, kind_in(sk, "int", "uint", "float"), e.eq(tk, e.s("float"))),
     )
 
     def when(m):
@@ -1108,9 +1087,7 @@ def _def_types(e, x):
                     is_equal(e, xx(e), outer(e), src_type(e)),
                     e.if_else(
                         e.eq(in_(e, "kind"), e.s("bool")),
-                        has_b(
-                            e, xx(e), src_type(e), e.eval_builtin("aspect_bool_const")
-                        ),
+                        has_b(e, xx(e), src_type(e), e.eval_builtin("aspect_bool_const")),
                         is_const(e, xx(e), src_type(e)),
                     ),
                 )
@@ -1119,9 +1096,7 @@ def _def_types(e, x):
         body(
             e,
             e.let("st", cve_type(e, a(e, "cv"))),
-            e.if_only(
-                is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))
-            ),
+            e.if_only(is_equal(e, xx(e), outer(e), e.v("st")), ret_m(e, ok_cve(e, a(e, "cv")))),
             e.seq(
                 e.if_only(
                     e.eq(in_(e, "kind"), e.s("bool")),
@@ -1209,12 +1184,8 @@ def _def_types(e, x):
                 ),
                 e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
                 e.if_only(
-                    e.not_(
-                        e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))
-                    ),
-                    ret_m(
-                        e, err_cve(e, loc(e), "glsl: integer literal is not integral")
-                    ),
+                    e.not_(e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))),
+                    ret_m(e, err_cve(e, loc(e), "glsl: integer literal is not integral")),
                 ),
                 e.if_only(
                     and_b(
@@ -1286,19 +1257,13 @@ def _def_types(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "gscalar"),
-                    e.eq(
-                        acc(e, xx(e), a(e, "other"), "gscalar", "kind"), in_(e, "kind")
-                    ),
+                    e.eq(acc(e, xx(e), a(e, "other"), "gscalar", "kind"), in_(e, "kind")),
                 )
             ),
         ),
     )
-    x.append(
-        e.impl_interface(e.v("gt_scalar"), t(e, "gtype"), e.p("ir", in_(e, "kind")))
-    )
-    x.append(
-        e.impl_interface(e.v("gt_scalar"), t(e, "gscalar"), e.p("kind", in_(e, "kind")))
-    )
+    x.append(e.impl_interface(e.v("gt_scalar"), t(e, "gtype"), e.p("ir", in_(e, "kind"))))
+    x.append(e.impl_interface(e.v("gt_scalar"), t(e, "gscalar"), e.p("kind", in_(e, "kind"))))
     for op_ in num_ops:
         op(
             e,
@@ -1338,9 +1303,7 @@ def _def_types(e, x):
         "gt_scalar",
         "ushr",
         e.if_else(
-            or_b(
-                e, e.eq(in_(e, "kind"), e.s("bool")), e.eq(in_(e, "kind"), e.s("float"))
-            ),
+            or_b(e, e.eq(in_(e, "kind"), e.s("bool")), e.eq(in_(e, "kind"), e.s("float"))),
             err_cve(e, loc(e), "glsl: logical shift of a non-integer"),
             e.if_else(
                 e.eq(in_(e, "kind"), e.s("uint")),
@@ -1436,9 +1399,7 @@ def _def_types(e, x):
                     has(e, xx(e), a(e, "other"), "gvec"),
                     and_b(
                         e,
-                        e.eq(
-                            acc(e, xx(e), a(e, "other"), "gvec", "kind"), in_(e, "kind")
-                        ),
+                        e.eq(acc(e, xx(e), a(e, "other"), "gvec", "kind"), in_(e, "kind")),
                         e.eq(acc(e, xx(e), a(e, "other"), "gvec", "n"), in_(e, "n")),
                     ),
                 )
@@ -1527,30 +1488,20 @@ def _def_types(e, x):
                 body(
                     e,
                     e.let("s", _operand_m(e, outer(e), a(e, "value"))),
-                    e.if_only(
-                        e.not_(
-                            has_b(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            )
-                        ),
-                        ret_m(
+                    e.let(
+                        "sw",
+                        tm.key_name(
                             e,
-                            err_cve(
-                                e, loc(e), "glsl: swizzle must be a constant string"
-                            ),
+                            a(e, "key"),
+                            lambda msg: ret_m(e, err_cve(e, loc(e), msg)),
+                            "glsl: a swizzle is a string of component letters",
                         ),
                     ),
-                    e.let("sw", _const_str(e, a(e, "key"))),
                     e.let(
                         "sets",
                         e.list_new(str_(e), e.s("xyzw"), e.s("rgba"), e.s("stpq")),
                     ),
-                    e.let(
-                        "st", e.rec(e.p("len", e.int_of(0)), e.p("bad", e.int_of(0)))
-                    ),
+                    e.let("st", e.rec(e.p("len", e.int_of(0)), e.p("bad", e.int_of(0)))),
                     e.foreach(
                         e.call(e.mb.eval_str_utf8(), e.v("sw")),
                         "b",
@@ -1575,9 +1526,7 @@ def _def_types(e, x):
                                                         in_(e, "n"),
                                                     ),
                                                 ),
-                                                e.mb.set(
-                                                    e.fld(e.v("hit"), "v"), num(e, 1)
-                                                ),
+                                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
                                             ),
                                             e.incr(e.fld(e.v("i"), "v")),
                                         ),
@@ -1641,8 +1590,6 @@ def _def_types(e, x):
                     ),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
 
@@ -1720,26 +1667,74 @@ def _def_types(e, x):
         cast_to_panic(e),
         body(e, e.ret(has(e, xx(e), a(e, "other"), "gsampler"))),
     )
-    x.append(
-        e.impl_interface(e.v("gt_sampler"), t(e, "gtype"), e.p("ir", e.s("sampler2D")))
-    )
+    x.append(e.impl_interface(e.v("gt_sampler"), t(e, "gtype"), e.p("ir", e.s("sampler2D"))))
     x.append(e.impl_interface(e.v("gt_sampler"), t(e, "gsampler")))
 
 
-def _struct_member(e, key, bind):
-    """Statements binding `bind` (a list of zero or one types) to the type of the struct's field `key`."""
-    return [
-        e.let(bind, e.list_new(ty(e))),
-        tm.zip_lists(
-            e,
-            in_(e, "keys"),
-            in_(e, "elems"),
-            "sk0",
-            "st0",
-            ty(e),
-            e.if_only(e.eq(e.v("sk0"), key), push(e, e.v(bind), e.v("st0"))),
+def _member_ident(e, keys, key):
+    """The glsl name of the struct field `key` (a constkey) among `keys`: `f<index>`, synthesized (a
+    field's key is any constkey; its text need not be a glsl identifier)."""
+    return e.mb.labeled(
+        "__mi",
+        e.seq(
+            e.let("__mix", tm.member_index(e, keys, key)),
+            e.if_only(e.eq(e.v("__mix"), e.int_of(-1)), e.mb.panic(e.s("glsl: no such struct field"))),
+            e.mb.return_to("__mi", e.cat(e.s("f"), to_str(e, e.v("__mix")))),
         ),
-    ]
+    )
+
+
+def _struct_record(e, x):
+    """`gt_struct`'s record view: its field types by key, and the fields of a value (code-less reads of its
+    members)."""
+    keys = in_(e, "keys")
+    elems = in_(e, "elems")
+    x.append(
+        e.impl_interface(
+            e.v("gt_struct"),
+            asp_iface(e, "record"),
+            e.p("field_types", tm.member_types(e, keys, elems)),
+            e.p(
+                "take_fields",
+                e.seq(
+                    e.let("fs", e.map_new(e.mb.types_constkey(), tm.er_cve_t(e))),
+                    e.let("sv", reinterpret(e, a(e, "value"), "gval")),
+                    tm.zip_lists(
+                        e,
+                        keys,
+                        elems,
+                        "pk",
+                        "pt",
+                        ty(e),
+                        e.call_m(
+                            e.v("fs"),
+                            "put",
+                            e.tup(
+                                e.v("pk"),
+                                e.eresult_ok(
+                                    cve_t(e),
+                                    cv_of(
+                                        e,
+                                        code_none(e, loc(e)),
+                                        _gval_new(
+                                            e,
+                                            e.v("pt"),
+                                            e.cat(
+                                                e.call_m(e.v("sv"), "expr", e.tup()),
+                                                e.s("."),
+                                                _member_ident(e, keys, e.v("pk")),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(e.v("fs")),
+                ),
+            ),
+        )
+    )
 
 
 def _def_struct(e, x):
@@ -1760,7 +1755,8 @@ def _def_struct(e, x):
         x,
         "gt_struct",
         in_(e, "name"),
-        e.aspect_dispatch(*ids),
+        # a struct is its fields by key (its record view)
+        e.aspect_dispatch(*ids, asp_id(e, "record")),
         body(
             e,
             e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, dtrue(e))),
@@ -1768,17 +1764,18 @@ def _def_struct(e, x):
             e.if_only(e.not_(e.fld(e.v("rk"), "is_some")), ret_m(e, dfalse(e))),
             count_let(e, "rn"),
             e.foreach(
-                bim0(
-                    e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")
-                ),
+                bim0(e, asp_iface(e, "record"), "field_types", e.fld(e.v("rk"), "value")),
                 "en",
                 e.seq(
                     e.incr(e.fld(e.v("rn"), "v")),
-                    *_struct_member(e, tm.key_str(e, e.fld(e.v("en"), "key")), "ft"),
-                    count_let(e, "fc"),
-                    count_loop(e, "fc", e.v("ft")),
                     e.if_only(
-                        e.eq(e.fld(e.v("fc"), "v"), num(e, 0)), ret_m(e, dfalse(e))
+                        e.not_(
+                            e.fld(
+                                tm.member_type(e, in_(e, "keys"), in_(e, "elems"), e.fld(e.v("en"), "key")),
+                                "is_some",
+                            )
+                        ),
+                        ret_m(e, dfalse(e)),
                     ),
                 ),
             ),
@@ -1875,6 +1872,7 @@ def _def_struct(e, x):
     )
     _bind_impl(e, x, "gt_struct")
     _set_impl(e, x, "gt_struct")
+    _struct_record(e, x)
     x.append(
         e.impl_interface(
             e.v("gt_struct"),
@@ -1884,29 +1882,10 @@ def _def_struct(e, x):
                 body(
                     e,
                     e.let("s", _operand_m(e, outer(e), a(e, "value"))),
+                    e.let("key", a(e, "key")),
+                    e.let("ft", tm.member_type(e, in_(e, "keys"), in_(e, "elems"), e.v("key"))),
                     e.if_only(
-                        e.not_(
-                            has_b(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            )
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "glsl: a struct field name is a constant string",
-                            ),
-                        ),
-                    ),
-                    e.let("key", _const_str(e, a(e, "key"))),
-                    *_struct_member(e, e.v("key"), "ft"),
-                    e.foreach(
-                        e.v("ft"),
-                        "t0",
+                        e.fld(e.v("ft"), "is_some"),
                         ret_m(
                             e,
                             ok_cve(
@@ -1916,9 +1895,11 @@ def _def_struct(e, x):
                                     cve_code(e, e.v("s")),
                                     _gval_new(
                                         e,
-                                        e.v("t0"),
+                                        e.fld(e.v("ft"), "value"),
                                         e.cat(
-                                            _gv_expr(e, e.v("s")), e.s("."), e.v("key")
+                                            _gv_expr(e, e.v("s")),
+                                            e.s("."),
+                                            _member_ident(e, in_(e, "keys"), e.v("key")),
                                         ),
                                     ),
                                 ),
@@ -1933,14 +1914,12 @@ def _def_struct(e, x):
                                 e.s("glsl: "),
                                 in_(e, "name"),
                                 e.s(" has no field "),
-                                e.v("key"),
+                                tm.key_str(e, e.v("key")),
                             ),
                         )
                     ),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
 
@@ -2045,11 +2024,19 @@ def _def_refs(e, x):
                     e.let("out", insts_new(e)),
                     e.let("f", _operand_m(e, outer(e), a(e, "function"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("f"))),
-                    e.let("elems", _elements_m(e, a(e, "argument"))),
-                    count_let(e, "ne"),
-                    count_loop(e, "ne", e.v("elems")),
                     count_let(e, "np"),
                     count_loop(e, "np", in_(e, "params")),
+                    # one parameter takes the argument itself (a tuple-viewed value too); more take its elements
+                    e.let(
+                        "elems",
+                        e.if_else(
+                            e.eq(e.fld(e.v("np"), "v"), num(e, 1)),
+                            e.list_new(e.mb.types_cve(), a(e, "argument")),
+                            _elements_m(e, a(e, "argument")),
+                        ),
+                    ),
+                    count_let(e, "ne"),
+                    count_loop(e, "ne", e.v("elems")),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("ne"), "v"), e.fld(e.v("np"), "v"))),
                         ret_m(
@@ -2189,9 +2176,7 @@ def _def_refs(e, x):
                     or_b(
                         e,
                         is_equal(e, xx(e), in_(e, "base"), a(e, "dest_type")),
-                        type_can_cast_from(
-                            e, xx(e), loc(e), a(e, "dest_type"), in_(e, "base")
-                        ),
+                        type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "base")),
                     ),
                 )
             ),
@@ -2308,9 +2293,7 @@ def _def_refs(e, x):
                             e,
                             asp_iface(e, "function"),
                             "call",
-                            lookup_v(
-                                e, xx(e), in_(e, "base"), asp_iface(e, "function")
-                            ),
+                            lookup_v(e, xx(e), in_(e, "base"), asp_iface(e, "function")),
                             e.rec(
                                 e.p("xx", xx(e)),
                                 e.p("loc", loc(e)),
@@ -2348,8 +2331,6 @@ def _def_refs(e, x):
                     ),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
     x.append(
@@ -2395,9 +2376,7 @@ def _def_refs(e, x):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "gblock_m"),
-                    e.eq(
-                        in_(e, "name"), acc(e, xx(e), a(e, "other"), "gblock_m", "name")
-                    ),
+                    e.eq(in_(e, "name"), acc(e, xx(e), a(e, "other"), "gblock_m", "name")),
                 )
             ),
         ),
@@ -2418,40 +2397,26 @@ def _def_refs(e, x):
                 "field",
                 body(
                     e,
-                    e.if_only(
-                        e.not_(
-                            has_b(
-                                e,
-                                xx(e),
-                                cve_type(e, a(e, "key")),
-                                e.mb.eval_aspect_string_const(),
-                            )
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e, loc(e), "glsl: block field must be a constant string"
-                            ),
+                    e.let("key", a(e, "key")),
+                    e.let(
+                        "ff",
+                        tm.member_find(
+                            e, in_(e, "fields"), lt(e, "gfield"), lambda m: e.call_m(m, "key", e.tup()), e.v("key")
                         ),
                     ),
-                    e.let("key", _const_str(e, a(e, "key"))),
-                    e.foreach(
-                        in_(e, "fields"),
-                        "f",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("f"), "name", e.tup()), e.v("key")),
-                            ret_m(
+                    e.if_only(
+                        e.fld(e.v("ff"), "is_some"),
+                        ret_m(
+                            e,
+                            ok_cve(
                                 e,
-                                ok_cve(
+                                cv_of(
                                     e,
-                                    cv_of(
+                                    cve_code(e, a(e, "value")),
+                                    _gval_new(
                                         e,
-                                        cve_code(e, a(e, "value")),
-                                        _gval_new(
-                                            e,
-                                            e.call_m(e.v("f"), "ty", e.tup()),
-                                            e.cat(in_(e, "ref"), e.s("."), e.v("key")),
-                                        ),
+                                        e.call_m(e.fld(e.v("ff"), "value", "m"), "ty", e.tup()),
+                                        e.cat(in_(e, "ref"), e.s(".f"), to_str(e, e.fld(e.v("ff"), "value", "at"))),
                                     ),
                                 ),
                             ),
@@ -2465,14 +2430,12 @@ def _def_refs(e, x):
                                 e.s("glsl: block "),
                                 in_(e, "name"),
                                 e.s(" has no field "),
-                                e.v("key"),
+                                tm.key_str(e, e.v("key")),
                             ),
                         )
                     ),
                 ),
             ),
-            e.p("type_opt", e.option_type_lowered_none()),
-            e.p("keys", e.list_new(e.mb.types_constkey())),
         )
     )
 
@@ -2485,9 +2448,7 @@ def _def_module(e, x):
             "set_xx",
             e.types_expr_context(),
             e.option_type_none(),
-            e.stage(
-                e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))
-            ),
+            e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
     )
     method(
@@ -2577,7 +2538,7 @@ def _def_module(e, x):
                                     e.s("  "),
                                     e.call_m(outer(e), "ir", e.v("fty")),
                                     e.s(" "),
-                                    e.v("fk"),
+                                    _member_ident(e, acc(e, cx, e.v("arg"), "gstruct", "keys"), e.v("fk")),
                                     e.s(";"),
                                 ),
                             ),
@@ -2676,6 +2637,7 @@ def _def_module(e, x):
         str_(e),
         e.seq(
             e.let("all", e.list_new(str_(e))),
+            count_let(e, "fi"),
             push(
                 e,
                 e.v("all"),
@@ -2687,19 +2649,23 @@ def _def_module(e, x):
                     e.s("_block {"),
                 ),
             ),
+            # a member's name is synthesized (`f<index>`): a field's key is any constkey
             e.foreach(
                 a(e, "fields"),
                 "f",
-                push(
-                    e,
-                    e.v("all"),
-                    e.cat(
-                        e.s("  "),
-                        _ir_of(e, outer(e), e.call_m(e.v("f"), "ty", e.tup())),
-                        e.s(" "),
-                        e.call_m(e.v("f"), "name", e.tup()),
-                        e.s(";"),
+                e.seq(
+                    push(
+                        e,
+                        e.v("all"),
+                        e.cat(
+                            e.s("  "),
+                            _ir_of(e, outer(e), e.call_m(e.v("f"), "ty", e.tup())),
+                            e.s(" f"),
+                            to_str(e, e.fld(e.v("fi"), "v")),
+                            e.s(";"),
+                        ),
                     ),
+                    e.incr(e.fld(e.v("fi"), "v")),
                 ),
             ),
             push(e, e.v("all"), e.cat(e.s("} "), a(e, "name"), e.s(";"))),
@@ -2776,9 +2742,7 @@ def _def_module(e, x):
                         e.v("entries"),
                         "put",
                         e.tup(
-                            e.call_m(
-                                e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))
-                            ),
+                            e.call_m(e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))),
                             mk(
                                 e,
                                 "gbinding",
@@ -2832,9 +2796,7 @@ def _def_module(e, x):
                 ),
                 ret_m(
                     e,
-                    e.eresult_err(
-                        str_(e), e.v("loc"), e.s("void function body yields a value")
-                    ),
+                    e.eresult_err(str_(e), e.v("loc"), e.s("void function body yields a value")),
                 ),
             ),
             e.let("need_cast", and_b(e, e.not_(e.v("ended")), e.not_(e.v("is_void")))),
@@ -2842,9 +2804,7 @@ def _def_module(e, x):
                 and_b(e, e.v("need_cast"), e.not_(cve_has(e, e.v("r")))),
                 ret_m(
                     e,
-                    e.eresult_err(
-                        str_(e), e.v("loc"), e.s("function body yields no value")
-                    ),
+                    e.eresult_err(str_(e), e.v("loc"), e.s("function body yields no value")),
                 ),
             ),
             # The return of the body's value: the function's end, which the exits of blocks landing there run too.
@@ -2963,9 +2923,7 @@ def _if_branch_stmts(e, cv_var):
             valued,
             [
                 tm.arms_first_valued(e, cve_type(e, e.v(cv_var))),
-                e.let(
-                    "bv", _operand_m(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var))
-                ),
+                e.let("bv", _operand_m(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var))),
                 _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
                 push(
                     e,
@@ -3040,9 +2998,7 @@ def _def_target(e, x):
             ),
             e.p(
                 "jump",
-                e.eresult_err(
-                    code_t(e), loc(e), e.s("glsl target: jumps are not supported")
-                ),
+                e.eresult_err(code_t(e), loc(e), e.s("glsl target: jumps are not supported")),
             ),
             # A valued block's result is its variable, named by its label (declared by h_resolve).
             e.p(
@@ -3119,7 +3075,6 @@ def _def_target(e, x):
                 ),
             ),
             structural_exits(e)[3],
-            structural_exits(e)[4],
             e.p(
                 "exit",
                 body(
@@ -3142,9 +3097,7 @@ def _def_target(e, x):
                     e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
                 ),
             ),
-            e.p(
-                "guarded", e.mb.panic(e.s("glsl target: exceptions are not supported"))
-            ),
+            e.p("guarded", e.mb.panic(e.s("glsl target: exceptions are not supported"))),
             e.p(
                 "exc_cleanup",
                 e.mb.panic(e.s("glsl target: exceptions are not supported")),
@@ -3204,9 +3157,7 @@ def _def_target(e, x):
                         e.seq(
                             e.let(
                                 "c",
-                                _operand_m(
-                                    e, e.v("boolt"), e.fld(e.v("br"), "condition")
-                                ),
+                                _operand_m(e, e.v("boolt"), e.fld(e.v("br"), "condition")),
                             ),
                             _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
                             push(
@@ -3215,9 +3166,7 @@ def _def_target(e, x):
                                 ctl_inst(
                                     e,
                                     "if",
-                                    e.cat(
-                                        e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")
-                                    ),
+                                    e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")),
                                 ),
                             ),
                             e.let("bo", insts_new(e)),
@@ -3228,9 +3177,7 @@ def _def_target(e, x):
                             e.if_else(
                                 or_b(
                                     e,
-                                    e.mb.operator_lt(
-                                        e.fld(e.v("ci"), "v"), e.fld(e.v("nc"), "v")
-                                    ),
+                                    e.mb.operator_lt(e.fld(e.v("ci"), "v"), e.fld(e.v("nc"), "v")),
                                     e.fld(a(e, "else"), "is_some"),
                                 ),
                                 push(e, e.v("out"), ctl_inst(e, "else", "} else {")),
@@ -3248,16 +3195,10 @@ def _def_target(e, x):
                             push(e, e.v("out"), ctl_inst(e, "close", "}")),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(e.fld(a(e, "else"), "is_some")), tm.arms_no_else(e)
-                    ),
+                    e.if_only(e.not_(e.fld(a(e, "else"), "is_some")), tm.arms_no_else(e)),
                     e.let(
                         "depth",
-                        e.rec(
-                            e.p(
-                                "v", e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 2))
-                            )
-                        ),
+                        e.rec(e.p("v", e.mb.operator_sub(e.fld(e.v("nc"), "v"), num(e, 2)))),
                     ),
                     e.foreach(
                         a(e, "conditions"),
@@ -3268,9 +3209,7 @@ def _def_target(e, x):
                                 push(e, e.v("out"), ctl_inst(e, "close", "}")),
                                 e.mb.set(
                                     e.fld(e.v("depth"), "v"),
-                                    e.mb.operator_sub(
-                                        e.fld(e.v("depth"), "v"), num(e, 1)
-                                    ),
+                                    e.mb.operator_sub(e.fld(e.v("depth"), "v"), num(e, 1)),
                                 ),
                             ),
                         ),
@@ -3364,12 +3303,8 @@ def _def_hooks(e, x):
                 e.if_else(
                     and_b(
                         e,
-                        e.mb.operator_ge(
-                            e.mb.as_(e.v("b"), int_t(e)), num(e, ord("0"))
-                        ),
-                        e.mb.operator_le(
-                            e.mb.as_(e.v("b"), int_t(e)), num(e, ord("9"))
-                        ),
+                        e.mb.operator_ge(e.mb.as_(e.v("b"), int_t(e)), num(e, ord("0"))),
+                        e.mb.operator_le(e.mb.as_(e.v("b"), int_t(e)), num(e, ord("9"))),
                     ),
                     e.mb.set(
                         e.fld(e.v("st"), "n"),
@@ -3420,12 +3355,10 @@ def _def_hooks(e, x):
                     count_loop(e, "n2", e.v("pair")),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("n2"), "v"), num(e, 2))),
-                        throw_err(
-                            e, loc(e), "glsl: a block field is a (name, type) tuple"
-                        ),
+                        throw_err(e, loc(e), "glsl: a block field is a (key, type) tuple"),
                     ),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
-                    e.let("fname", e.rec(e.p("v", e.dstr("")))),
+                    e.let("fkey", e.rec(e.p("v", e.opt_none(e.mb.types_constkey())))),
                     e.foreach(
                         e.v("pair"),
                         "pe",
@@ -3433,24 +3366,16 @@ def _def_hooks(e, x):
                             e.if_only(
                                 e.eq(e.fld(e.v("i"), "v"), num(e, 0)),
                                 e.seq(
-                                    e.if_only(
-                                        e.not_(
-                                            has_b(
-                                                e,
-                                                xx(e),
-                                                cve_type(e, e.v("pe")),
-                                                e.mb.eval_aspect_string_const(),
-                                            ),
-                                        ),
-                                        throw_err(
-                                            e,
-                                            loc(e),
-                                            "glsl: block field name must be a constant string",
+                                    e.mb.set(
+                                        e.fld(e.v("fkey"), "v"),
+                                        e.call(
+                                            e.eval_builtin("constkey_extract"),
+                                            e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, e.v("pe")))),
                                         ),
                                     ),
-                                    e.mb.set(
-                                        e.fld(e.v("fname"), "v"),
-                                        _const_str(e, e.v("pe")),
+                                    e.if_only(
+                                        e.not_(e.fld(e.fld(e.v("fkey"), "v"), "is_some")),
+                                        throw_err(e, loc(e), "glsl: a block field's key must be a constant key"),
                                     ),
                                 ),
                             ),
@@ -3501,9 +3426,7 @@ def _def_hooks(e, x):
                                             e,
                                             loc(e),
                                             e.cat(
-                                                e.s(
-                                                    "glsl: a block field cannot have type "
-                                                ),
+                                                e.s("glsl: a block field cannot have type "),
                                                 ty_desc(e, e.v("fty")),
                                             ),
                                         ),
@@ -3514,7 +3437,7 @@ def _def_hooks(e, x):
                                         mk(
                                             e,
                                             "gfield",
-                                            e.p("name", e.fld(e.v("fname"), "v")),
+                                            e.p("key", e.fld(e.fld(e.v("fkey"), "v"), "value")),
                                             e.p("ty", e.v("fty")),
                                         ),
                                     ),
@@ -3537,7 +3460,7 @@ def _definition_fns(e, x):
     builtin variable or a function, `gt_block` for a uniform block), so a declaration is a host value, and an empty
     of that type inside a glsl body. A wrong argument is a panic: this runtime is the program's compile time.
     """
-    pair_t = e.mb.tuple_of(str_(e), ty(e))
+    pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
 
     def wrap(obj, *fields):
         return tm.lower_wrap(e, mk(e, obj, *fields))
@@ -3583,9 +3506,7 @@ def _definition_fns(e, x):
                     ),
                 ),
             ),
-            e.ret(
-                wrap("gt_global", e.p("name", a(e, "name")), e.p("base", e.v("vty")))
-            ),
+            e.ret(wrap("gt_global", e.p("name", a(e, "name")), e.p("base", e.v("vty")))),
         ),
     )
     for kind, prefix in [
@@ -3633,11 +3554,7 @@ def _definition_fns(e, x):
                         e.p("name", a(e, "name")),
                     ),
                 ),
-                e.ret(
-                    wrap(
-                        "gt_global", e.p("name", a(e, "name")), e.p("base", a(e, "ty"))
-                    )
-                ),
+                e.ret(wrap("gt_global", e.p("name", a(e, "name")), e.p("base", a(e, "ty")))),
             ),
         )
     _fn_def(
@@ -3690,7 +3607,7 @@ def _definition_fns(e, x):
                         mk(
                             e,
                             "gfield",
-                            e.p("name", e.mb.field(e.v("pr"), e.n(0))),
+                            e.p("key", e.mb.field(e.v("pr"), e.n(0))),
                             e.p("ty", e.v("fty")),
                         ),
                     ),
@@ -3782,9 +3699,7 @@ def _definition_fns(e, x):
                         ),
                     ),
                 ),
-                e.ret(
-                    wrap("gt_global", e.p("name", e.v("sym")), e.p("base", a(e, "ty")))
-                ),
+                e.ret(wrap("gt_global", e.p("name", e.v("sym")), e.p("base", a(e, "ty")))),
             ),
         )
 
@@ -3792,7 +3707,7 @@ def _definition_fns(e, x):
 def _declaration_fns(e, y):
     """The host-facing declarations (`GGFN_KINDS`): each unwraps the module object and calls its `c_<kind>`."""
     mod_t = e.fld(e.v("mod_o"), "type")
-    pair_t = e.mb.tuple_of(str_(e), ty(e))
+    pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
     for kind, fields, throws in [
         ("gl_fn", [("name", str_(e))], False),
         ("in_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))], False),
@@ -3841,10 +3756,7 @@ def _declaration_fns(e, y):
         )
         if throws:
             tm.fn_throws(e, kind, errs_t(e))
-        args = [
-            e.p(n, e.call_m(a(e, n), "m", e.tup()) if n == "mod" else a(e, n))
-            for n, _ in fields
-        ]
+        args = [e.p(n, e.call_m(a(e, n), "m", e.tup()) if n == "mod" else a(e, n)) for n, _ in fields]
         tm.fn_impl(
             e,
             y,
@@ -3993,9 +3905,7 @@ def _def_builtins(e, x):
         x,
         "gbuiltin_t",
         e.cat(e.s("glsl builtin "), in_(e, "name")),
-        e.aspect_dispatch(
-            lv(e, "gbuiltin_m_id"), asp_id(e, "function"), asp_id(e, "bind")
-        ),
+        e.aspect_dispatch(lv(e, "gbuiltin_m_id"), asp_id(e, "function"), asp_id(e, "bind")),
         tm.no_cast_from(e),
         tm.cast_from_panic(e),
         no_cast_to(e),
@@ -4014,11 +3924,7 @@ def _def_builtins(e, x):
             ),
         ),
     )
-    x.append(
-        e.impl_interface(
-            e.v("gbuiltin_t"), t(e, "gbuiltin_m"), e.p("name", in_(e, "name"))
-        )
-    )
+    x.append(e.impl_interface(e.v("gbuiltin_t"), t(e, "gbuiltin_m"), e.p("name", in_(e, "name"))))
     tm.def_empty_binding(e, x, "gebinding", "glsl empty value binding")
     x.append(
         e.impl_interface(
@@ -4058,9 +3964,7 @@ def _def_builtins(e, x):
                                         "et",
                                         e.if_else(
                                             has(e, xx(e), e.v("et0"), "ggtype_m"),
-                                            acc(
-                                                e, xx(e), e.v("et0"), "ggtype_m", "base"
-                                            ),
+                                            acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
                                             e.v("et0"),
                                         ),
                                     ),
@@ -4140,15 +4044,11 @@ def _def_builtins(e, x):
                                         "pd",
                                         e.seq(
                                             e.if_only(
-                                                e.mb.operator_gt(
-                                                    e.fld(e.v("i"), "v"), num(e, 0)
-                                                ),
+                                                e.mb.operator_gt(e.fld(e.v("i"), "v"), num(e, 0)),
                                                 e.seq(
                                                     e.let(
                                                         "wd",
-                                                        hf(
-                                                            e, "h_parse_desc", e.v("pd")
-                                                        ),
+                                                        hf(e, "h_parse_desc", e.v("pd")),
                                                     ),
                                                     e.let(
                                                         "j",
@@ -4177,29 +4077,21 @@ def _def_builtins(e, x):
                                                                             "h_desc_match",
                                                                             e.p(
                                                                                 "want",
-                                                                                e.v(
-                                                                                    "wd"
-                                                                                ),
+                                                                                e.v("wd"),
                                                                             ),
                                                                             e.p(
                                                                                 "have",
-                                                                                e.v(
-                                                                                    "ad"
-                                                                                ),
+                                                                                e.v("ad"),
                                                                             ),
                                                                         )
                                                                     ),
                                                                 ),
                                                                 e.mb.set(
-                                                                    e.fld(
-                                                                        e.v("ok"), "v"
-                                                                    ),
+                                                                    e.fld(e.v("ok"), "v"),
                                                                     dfalse(e),
                                                                 ),
                                                             ),
-                                                            e.incr(
-                                                                e.fld(e.v("j"), "v")
-                                                            ),
+                                                            e.incr(e.fld(e.v("j"), "v")),
                                                         ),
                                                     ),
                                                 ),
@@ -4211,9 +4103,7 @@ def _def_builtins(e, x):
                                         and_b(
                                             e,
                                             e.fld(e.v("ok"), "v"),
-                                            e.not_(
-                                                e.fld(e.v("chosen"), "v", "is_some")
-                                            ),
+                                            e.not_(e.fld(e.v("chosen"), "v", "is_some")),
                                         ),
                                         e.mb.set(
                                             e.fld(e.v("chosen"), "v"),
@@ -4241,9 +4131,7 @@ def _def_builtins(e, x):
                             ),
                         ),
                     ),
-                    e.let(
-                        "parts", hf(e, "h_split", e.fld(e.v("chosen"), "v", "value"))
-                    ),
+                    e.let("parts", hf(e, "h_split", e.fld(e.v("chosen"), "v", "value"))),
                     e.let("out", insts_new(e)),
                     e.let("exprs", e.list_new(str_(e))),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
@@ -4276,9 +4164,7 @@ def _def_builtins(e, x):
                                                 e.seq(
                                                     e.let(
                                                         "ev",
-                                                        _operand_m(
-                                                            e, e.v("pty"), e.v("ec")
-                                                        ),
+                                                        _operand_m(e, e.v("pty"), e.v("ec")),
                                                     ),
                                                     _append_code(
                                                         e,
@@ -4360,25 +4246,21 @@ def module(e):
     _def_target(e, x)
     _def_hooks(e, x)
     _def_builtins(e, x)
-    _fn_def(
-        e, x, "c_fn", e.rec(e.p("params", e.list_type(ty(e))), e.p("ret", ty(e))), ty(e)
-    )
+    _fn_def(e, x, "c_fn", e.rec(e.p("params", e.list_type(ty(e))), e.p("ret", ty(e))), ty(e))
     fn_impl(
         e,
         x,
         "c_fn",
         body(
             e,
-            e.ret(
-                mk(e, "gt_fn", e.p("params", a(e, "params")), e.p("ret", a(e, "ret")))
-            ),
+            e.ret(mk(e, "gt_fn", e.p("params", a(e, "params")), e.p("ret", a(e, "ret")))),
         ),
     )
     _fn_def(
         e,
         x,
         "c_struct",
-        e.rec(e.p("name", str_(e)), e.p("fields", e.map_type(str_(e), ty(e)))),
+        e.rec(e.p("name", str_(e)), e.p("fields", e.map_type(e.mb.types_constkey(), ty(e)))),
         ty(e),
     )
     fn_impl(
@@ -4387,16 +4269,11 @@ def module(e):
         "c_struct",
         body(
             e,
-            e.let("keys", e.list_new(str_(e))),
+            e.let("names", e.list_new(e.mb.types_constkey())),
+            e.foreach(a(e, "fields"), "en", push(e, e.v("names"), e.fld(e.v("en"), "key"))),
+            e.let("keys", e.call(e.eval_builtin("constkeys_canonical"), e.v("names"))),
             e.let("elems", e.list_new(ty(e))),
-            e.foreach(
-                a(e, "fields"),
-                "en",
-                e.seq(
-                    push(e, e.v("keys"), e.fld(e.v("en"), "key")),
-                    push(e, e.v("elems"), e.fld(e.v("en"), "value")),
-                ),
-            ),
+            e.foreach(e.v("keys"), "k", push(e, e.v("elems"), e.call_m(a(e, "fields"), "get", e.v("k")))),
             e.ret(
                 mk(
                     e,
@@ -4443,9 +4320,7 @@ def module(e):
                                 e.p("vx", e.v("vx")),
                                 e.p(
                                     "entries",
-                                    e.map_new(
-                                        e.mb.types_constkey(), e.mb.eval_binding()
-                                    ),
+                                    e.map_new(e.mb.types_constkey(), e.mb.eval_binding()),
                                 ),
                             ),
                         ),
@@ -4616,9 +4491,9 @@ def _def_data(e, x):
         x,
         "gfield",
         "glsl block field",
-        e.rec(e.p("name", str_(e)), e.p("ty", ty(e))),
+        e.rec(e.p("key", e.mb.types_constkey()), e.p("ty", ty(e))),
     )
-    accessor(e, x, "gfield", "name", str_(e))
+    accessor(e, x, "gfield", "key", e.mb.types_constkey())
     accessor(e, x, "gfield", "ty", ty(e))
     def_iface(e, x, "gtype", e.p("ir", str_(e)))
     def_iface(e, x, "gscalar", e.p("kind", str_(e)))
@@ -4632,7 +4507,7 @@ def _def_data(e, x):
         "gstruct",
         e.p("id", tm.unique_t(e)),
         e.p("name", str_(e)),
-        e.p("keys", e.list_type(str_(e))),
+        e.p("keys", e.list_type(e.mb.types_constkey())),
         e.p("elems", e.list_type(ty(e))),
     )
     def_iface(e, x, "gfn", e.p("params", e.list_type(ty(e))), e.p("ret", ty(e)))
@@ -4733,9 +4608,7 @@ def _def_data(e, x):
     )
     def_obj(e, x, "gtarget", "glsl target", e.rec(e.p("mod", _gmod_t(e))))
     accessor(e, x, "gtarget", "mod", _gmod_t(e))
-    def_obj(
-        e, x, "gbinding", "glsl binding", e.rec(e.p("ty", ty(e)), e.p("name", str_(e)))
-    )
+    def_obj(e, x, "gbinding", "glsl binding", e.rec(e.p("ty", ty(e)), e.p("name", str_(e))))
     x.append(
         e.impl_interface(
             e.v("gbinding"),
@@ -4769,7 +4642,7 @@ def _def_data(e, x):
         e.rec(
             e.p("id", tm.unique_t(e)),
             e.p("name", str_(e)),
-            e.p("keys", e.list_type(str_(e))),
+            e.p("keys", e.list_type(e.mb.types_constkey())),
             e.p("elems", e.list_type(ty(e))),
         ),
     )
@@ -4815,9 +4688,7 @@ def _def_helpers(e, x):
         e.option_type_none(),
         e.option_type_none(),
     ]
-    _fn_def(
-        e, x, "h_is_glsl", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), bool_t(e)
-    )
+    _fn_def(e, x, "h_is_glsl", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), bool_t(e))
     _fn_def(e, x, "h_ir", e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))), str_(e))
     _fn_def(e, x, "h_desc", e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))), _desc_t(e))
     _fn_def(e, x, "h_type_of", _desc_t(e), ty(e))
@@ -4837,9 +4708,7 @@ def _def_helpers(e, x):
         cve_t(e),
     )
     fn_throws(e, "h_operand", errs_t(e))
-    _fn_def(
-        e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e)
-    )
+    _fn_def(e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e))
     _fn_def(
         e,
         x,
@@ -4965,23 +4834,11 @@ def _def_helpers(e, x):
                 e.not_(cve_has(e, a(e, "cv"))),
                 throw_err(e, loc(e), "argument has no value"),
             ),
-            e.let(
-                "tk", lookup(e, xx(e), cve_type(e, a(e, "cv")), asp_iface(e, "tuple"))
-            ),
+            e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_else(
                 e.fld(e.v("tk"), "is_some"),
                 e.foreach(
-                    bim(
-                        e,
-                        asp_iface(e, "tuple"),
-                        "take_elements",
-                        e.fld(e.v("tk"), "value"),
-                        e.rec(
-                            e.p("xx", xx(e)),
-                            e.p("loc", loc(e)),
-                            e.p("value", cve_value(e, a(e, "cv"))),
-                        ),
-                    ),
+                    e.fld(e.v("tk"), "value"),
                     "er",
                     push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
                 ),
@@ -5026,9 +4883,7 @@ def _def_helpers(e, x):
         "h_code",
         body(
             e,
-            e.ret(
-                e.mb.as_(mk_arg(e, "gcode", e.rec(e.p("insts", e.v("arg")))), code_t(e))
-            ),
+            e.ret(e.mb.as_(mk_arg(e, "gcode", e.rec(e.p("insts", e.v("arg")))), code_t(e))),
         ),
     )
     fn_impl(
@@ -5037,9 +4892,7 @@ def _def_helpers(e, x):
         "h_append",
         body(
             e,
-            e.foreach(
-                hf(e, "h_insts", a(e, "code")), "i", push(e, a(e, "out"), e.v("i"))
-            ),
+            e.foreach(hf(e, "h_insts", a(e, "code")), "i", push(e, a(e, "out"), e.v("i"))),
         ),
     )
     fn_impl(
@@ -5066,9 +4919,7 @@ def _def_helpers(e, x):
             e.let("lk", lookup(e, xx(e), a(e, "ty"), lt(e, "gtype"))),
             e.if_only(
                 e.not_(e.fld(e.v("lk"), "is_some")),
-                e.mb.panic(
-                    e.cat(e.s("glsl: not a glsl type: "), ty_desc(e, a(e, "ty")))
-                ),
+                e.mb.panic(e.cat(e.s("glsl: not a glsl type: "), ty_desc(e, a(e, "ty")))),
             ),
             e.ret(bim0(e, lt(e, "gtype"), "ir", e.fld(e.v("lk"), "value"))),
         ),
@@ -5135,9 +4986,7 @@ def _def_helpers(e, x):
                     ),
                 ),
             ),
-            e.mb.panic(
-                e.cat(e.s("glsl: type has no components: "), ty_desc(e, a(e, "ty")))
-            ),
+            e.mb.panic(e.cat(e.s("glsl: type has no components: "), ty_desc(e, a(e, "ty")))),
         ),
     )
     fn_impl(
@@ -5308,9 +5157,7 @@ def _def_helpers(e, x):
                 e.not_(cve_has(e, a(e, "cv"))),
                 throw_err(e, loc(e), "operand has no value"),
             ),
-            e.ret(
-                unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))
-            ),
+            e.ret(unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))),
         ),
     )
     fn_impl(
@@ -5321,9 +5168,7 @@ def _def_helpers(e, x):
             e,
             e.let(
                 "sk",
-                lookup(
-                    e, xx(e), cve_type(e, a(e, "cv")), e.mb.eval_aspect_string_const()
-                ),
+                lookup(e, xx(e), cve_type(e, a(e, "cv")), e.mb.eval_aspect_string_const()),
             ),
             e.if_only(
                 e.not_(e.fld(e.v("sk"), "is_some")),
@@ -5357,9 +5202,7 @@ def _def_helpers(e, x):
                     a(e, "expr"),
                 ),
             ),
-            e.ret(
-                cv_of(e, _code_of(e, a(e, "out")), _gval_temp(e, a(e, "ty"), e.v("r")))
-            ),
+            e.ret(cv_of(e, _code_of(e, a(e, "out")), _gval_temp(e, a(e, "ty"), e.v("r")))),
         ),
     )
     fn_impl(

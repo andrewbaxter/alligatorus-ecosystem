@@ -9,6 +9,7 @@ place. The wasm app exits with the number of failed
 checks; the llvm app prints `pass` or `fail` per check."""
 
 from .. import target_mb as tm
+
 from ..root_mode import APP, root_mode_finish
 from ..apps import (
     func,
@@ -65,18 +66,14 @@ def _checks(e, lo, check, dec):
         e.let("p0", e.call(lo("none2"), e.tup())),
         check(
             e.eq(
-                e.match_of(
-                    e.v("p0"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))
-                ),
+                e.match_of(e.v("p0"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))),
                 e.n(-5),
             )
         ),
         e.let("p1", e.call(lo("some2"), e.tup(i32(3), i32(4)))),
         check(
             e.eq(
-                e.match_of(
-                    e.v("p1"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))
-                ),
+                e.match_of(e.v("p1"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))),
                 e.n(4),
             )
         ),
@@ -84,27 +81,21 @@ def _checks(e, lo, check, dec):
         e.let("q0", e.call(lo("none3"), e.tup())),
         check(
             e.eq(
-                e.match_of(
-                    e.v("q0"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))
-                ),
+                e.match_of(e.v("q0"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
                 e.n(-7),
             )
         ),
         e.let("q1", e.call(lo("some3"), none)),
         check(
             e.eq(
-                e.match_of(
-                    e.v("q1"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))
-                ),
+                e.match_of(e.v("q1"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
                 e.n(-8),
             )
         ),
         e.let("q2", e.call(lo("some3"), some(e.n(5)))),
         check(
             e.eq(
-                e.match_of(
-                    e.v("q2"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))
-                ),
+                e.match_of(e.v("q2"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
                 e.n(5),
             )
         ),
@@ -130,7 +121,8 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
         return e.mb.as_(e.n(n), lo("t_i32"))
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
             e.n(0),
         )
@@ -224,7 +216,8 @@ def _destroy_lets(e, top, lib, count_arg):
     )
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(
                 e,
                 e.lower(e.v("ptr_cast")),
@@ -263,9 +256,7 @@ def _block_type_lets(e, top):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p(
-                        "destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))
-                    ),
+                    e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))),
                 ),
             ),
         )

@@ -11,7 +11,8 @@ def _checks(e, lo, check, bump):
     """The checks: `bump()` adds one to the cell and yields 1 (so `bump() == 1` is a true boolean with an effect)."""
 
     def cell():
-        return e.mb.field(
+        return tm.ptr_at(
+            e,
             tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
             e.n(0),
         )
@@ -55,8 +56,6 @@ def module(e, kind):
     app.fn_type("bump_fn_t", [], "t_i32")
     check = app.lower()
     lo = app.lo
-    cell = e.mb.field(
-        tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0)
-    )
+    cell = tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
     app.func("bump", [], "bump_fn_t", _bump_body(e, cell))
     return app.finish(_checks(e, lo, check, lo("bump")))

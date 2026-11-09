@@ -12,6 +12,8 @@ position `i` (traps outside the order). Dropping an owned idmap destroys the val
 (`idmap_<value>_index`, `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
+from .. import target_mb as tm
+
 from ..core import values
 from ..eco_mb import p
 from ..memory.destructor import (
@@ -21,7 +23,6 @@ from ..memory.destructor import (
     levels_dispatch,
     levels_impl,
 )
-from .. import target_mb as tm
 from ..memory import destructor, readonly
 from ..target_mb import (
     header_cell,
@@ -94,9 +95,7 @@ def _func_dep(e, name, params, ty_, body_):
 
 
 def _dep(e, name, *args):
-    return e.call(
-        up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args)
-    )
+    return e.call(up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args))
 
 
 def _cell(e, m, index):
@@ -140,9 +139,7 @@ def _index_body(e):
                         ),
                         e.let(
                             "mid",
-                            e.mb.operator_div(
-                                e.mb.operator_add(e.v("lo"), e.v("hi")), e.n(2)
-                            ),
+                            e.mb.operator_div(e.mb.operator_add(e.v("lo"), e.v("hi")), e.n(2)),
                         ),
                         e.let("at", e.call(e.fld(_order(e), "at"), e.v("mid"))),
                         e.if_only(
@@ -169,9 +166,7 @@ def _find_body(e):
         e.ret(
             e.if_else(
                 e.mb.field(e.v("r"), e.n(0)),
-                e.call(
-                    up(e, e.v("idx_some"), BODY_SETUP), e.mb.field(e.v("r"), e.n(1))
-                ),
+                e.call(up(e, e.v("idx_some"), BODY_SETUP), e.mb.field(e.v("r"), e.n(1))),
                 e.call(up(e, e.v("idx_none"), BODY_SETUP), e.tup()),
             )
         ),
@@ -279,9 +274,7 @@ def _setup(e, out):
     for pre, src in [("map", "mapr"), ("ints", "intsr")]:
         for f in ["raw", "own", "new"]:
             out.append(e.let(pre + "_" + f, e.v(src + "_" + f)))
-    out += tm.macro_type(
-        e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32"
-    )
+    out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32")
     # a position in the order, or none: `index_of`'s result
     out += tm.macro_types(
         e,
@@ -371,12 +364,10 @@ def _it(e, x):
     ]
 
     def part(self_as, index, field):
-        return e.mb.as_(e.mb.field(self_as("ppv"), e.n(index)), e.lower(in_(e, field)))
+        return e.mb.as_(tm.ptr_at(e, self_as("ppv"), e.n(index)), e.lower(in_(e, field)))
 
     places = {
-        "len": lambda self_as: e.mb.as_(
-            e.fld(part(self_as, 1, "ints_raw"), "len"), e.lower(in_(e, "ro_i32"))
-        ),
+        "len": lambda self_as: e.mb.as_(e.fld(part(self_as, 1, "ints_raw"), "len"), e.lower(in_(e, "ro_i32"))),
     }
     handle_type(
         e,
@@ -401,7 +392,8 @@ def _it(e, x):
 
     def self_part(index, field):
         return e.mb.as_(
-            e.mb.field(
+            tm.ptr_at(
+                e,
                 conv(e, up(e, e.v("ptr_cast"), 2), self_v(e), e.lower(e.v("ppv"))),
                 e.n(index),
             ),
@@ -423,13 +415,9 @@ def _it(e, x):
         if kind == "remove":
             return e.call(dep("remove"), e.tup(self_v(e), graft(e, a(e, "argument"))))
         if kind == "get":
-            return e.call(
-                e.fld(self_part(0, "map_raw"), "get"), graft(e, a(e, "argument"))
-            )
+            return e.call(e.fld(self_part(0, "map_raw"), "get"), graft(e, a(e, "argument")))
         if kind == "id_at":
-            return e.call(
-                e.fld(self_part(1, "ints_raw"), "at"), graft(e, a(e, "argument"))
-            )
+            return e.call(e.fld(self_part(1, "ints_raw"), "at"), graft(e, a(e, "argument")))
         raise AssertionError(kind)
 
     handle_methods(
@@ -440,11 +428,7 @@ def _it(e, x):
         fields,
         METHODS,
         method_body,
-        method_prelude={
-            "put": tuple_elements(
-                e, "idmap: put takes (id, value)", a(e, "argument"), "__put", 2
-            )
-        },
+        method_prelude={"put": tuple_elements(e, "idmap: put takes (id, value)", a(e, "argument"), "__put", 2)},
     )
 
 
@@ -463,9 +447,7 @@ def module(e):
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
     # index's result: whether the id is in the order, and a position
-    x.append(
-        e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32"))))
-    )
+    x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32")))))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
@@ -479,9 +461,7 @@ def module(e):
             ret_m(e, err_cve(e, loc(e), "idmap.type: argument has no value")),
         ),
         *const_type_arg(e, "idmap.type", e.v("argv"), "value"),
-        refuse_borrow_part(
-            e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)
-        ),
+        refuse_borrow_part(e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)),
         e.let("floor", floor_join(e, floor_none(e), e.v("value"), cve_t(e))),
         e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
         e.let("drops", has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic())),

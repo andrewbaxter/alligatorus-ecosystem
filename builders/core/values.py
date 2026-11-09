@@ -42,11 +42,11 @@ Callables for use in target code: `hash(v)`, `eq((a, b))`, `size(type)` and `ali
 
 from ..eco_mb import p
 from ..target_mb import (
+    tuple_parts,
     def_iface,
     fn_impl,
     fn_def,
     a,
-    asp_iface,
     bim,
     body,
     const_fn,
@@ -98,9 +98,7 @@ def _need(e, label, typ, iface, what):
                 err_cve(
                     e,
                     loc(e),
-                    e.cat(
-                        e.s(label + ": type "), ty_desc(e, typ), e.s(" has no " + what)
-                    ),
+                    e.cat(e.s(label + ": type "), ty_desc(e, typ), e.s(" has no " + what)),
                 ),
             ),
         ),
@@ -187,9 +185,7 @@ def module(e):
         "eq_i",
         (
             "eq",
-            e.rec(
-                p("xx", xx_t(e)), p("loc", loc_t(e)), p("a", cve_t(e)), p("b", cve_t(e))
-            ),
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("a", cve_t(e)), p("b", cve_t(e))),
             _eres_cve_t(e),
         ),
         id_name="eq_id",
@@ -224,9 +220,7 @@ def module(e):
         ),
         id_name="plain_id",
     )
-    def_iface(
-        e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id"
-    )
+    def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
     def_iface(
         e,
         top,
@@ -269,37 +263,21 @@ def module(e):
         body(
             e,
             *_arg_cve(e, "values.eq"),
-            e.let(
-                "tk", lookup(e, xx(e), cve_type(e, e.v("argv")), asp_iface(e, "tuple"))
-            ),
+            e.let("tk", tuple_parts(e, xx(e), loc(e), e.v("argv"))),
             e.if_only(
                 e.not_(e.fld(e.v("tk"), "is_some")),
-                ret_m(
-                    e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")
-                ),
+                ret_m(e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")),
             ),
             e.let("parts", e.map_new(e.mb.types_string(), cve_t(e))),
             e.let("ni", e.rec(p("i", e.int_of(0)))),
             e.foreach(
-                bim(
-                    e,
-                    asp_iface(e, "tuple"),
-                    "take_elements",
-                    e.fld(e.v("tk"), "value"),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("value", cve_value(e, e.v("argv"))),
-                    ),
-                ),
+                e.fld(e.v("tk"), "value"),
                 "er",
                 e.seq(
                     e.call_m(
                         e.v("parts"),
                         "put",
-                        e.tup(
-                            e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er"))
-                        ),
+                        e.tup(e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er"))),
                     ),
                     e.incr(e.fld(e.v("ni"), "i")),
                 ),
@@ -308,9 +286,7 @@ def module(e):
                 e.not_(e.eq(e.fld(e.v("ni"), "i"), e.int_of(2))),
                 ret_m(
                     e,
-                    err_cve(
-                        e, loc(e), "values.eq: argument must be a tuple of two values"
-                    ),
+                    err_cve(e, loc(e), "values.eq: argument must be a tuple of two values"),
                 ),
             ),
             e.let("av", e.call_m(e.v("parts"), "get", e.s("0"))),
@@ -361,9 +337,7 @@ def module(e):
             *_need(e, "values.align", e.v("st"), "align_i", "alignment"),
             e.let(
                 "n",
-                bim(
-                    e, e.lower(e.fld(e.v("align_i"), "type")), "align", _impl(e), xx(e)
-                ),
+                bim(e, e.lower(e.fld(e.v("align_i"), "type")), "align", _impl(e), xx(e)),
             ),
             e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("n"))))),
         ),

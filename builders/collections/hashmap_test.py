@@ -2,6 +2,7 @@
 with i32 keys. The wasm app exits with the number of failed checks; the llvm app prints `pass` or `fail` per check
 (19 checks)."""
 
+from .. import target_mb as tm
 from ..apps import AppTest
 
 COUNT = 200
@@ -14,11 +15,7 @@ def module(e, kind):
     app.sibling("set")
     top = app.top
     lo = app.lo
-    top.append(
-        e.let(
-            "imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))
-        )
-    )
+    top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
     top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
     for tname in ["imap", "iset"]:
         for f in ["type", "own", "new"]:
@@ -44,7 +41,7 @@ def module(e, kind):
                             method("mp", "get", e.n(7)),
                             "p",
                             None,
-                            e.p("some", e.mb.field(e.v("p"), e.n(0))),
+                            e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
                             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
                         ),
                         e.n(21),
@@ -56,7 +53,7 @@ def module(e, kind):
                             method("mp", "get", e.n(500)),
                             "p",
                             None,
-                            e.p("some", e.mb.field(e.v("p"), e.n(0))),
+                            e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
                             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
                         ),
                         e.n(-1),
@@ -73,7 +70,7 @@ def module(e, kind):
                             method("mp", "get", e.n(100)),
                             "p",
                             None,
-                            e.p("some", e.mb.field(e.v("p"), e.n(0))),
+                            e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
                             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
                         ),
                         e.n(5),

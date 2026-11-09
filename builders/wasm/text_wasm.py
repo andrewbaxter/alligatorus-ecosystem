@@ -137,9 +137,7 @@ def module(e):
                 "reverse",
                 k.if_(k.ge(v("i"), v("j")), k.brk("reverse")),
                 e.let("c", _out_byte(e, k, byte_at, v("i"))),
-                k.set(
-                    _out_byte(e, k, byte_at, v("i")), _out_byte(e, k, byte_at, v("j"))
-                ),
+                k.set(_out_byte(e, k, byte_at, v("i")), _out_byte(e, k, byte_at, v("j"))),
                 k.set(_out_byte(e, k, byte_at, v("j")), v("c")),
                 e.mb.set(v("i"), k.add(v("i"), e.n(1))),
                 e.mb.set(v("j"), k.sub(v("j"), e.n(1))),
@@ -160,9 +158,7 @@ def module(e):
             e.let("i", k.i32(0)),
             e.let("neg", k.i32(0)),
             k.if_(
-                k.and_(
-                    k.gt(v("len"), e.n(0)), k.eq(char(v("s"), e.n(0)), e.n(ord("-")))
-                ),
+                k.and_(k.gt(v("len"), e.n(0)), k.eq(char(v("s"), e.n(0)), e.n(ord("-")))),
                 e.mb.set(v("neg"), e.n(1)),
                 e.mb.set(v("i"), e.n(1)),
             ),
@@ -397,9 +393,7 @@ def _bigint(e, k, x, byte_at, trap):
         e.seq(
             e.let(
                 "n",
-                k.ifelse(
-                    k.gt(count(v("a")), count(v("b"))), count(v("a")), count(v("b"))
-                ),
+                k.ifelse(k.gt(count(v("a")), count(v("b"))), count(v("a")), count(v("b"))),
             ),
             k.if_(k.ge(v("n"), e.n(LIMBS)), trap()),
             k.for_(
@@ -583,9 +577,7 @@ def _f64_text(e, k, x, byte_at, trap):
                         v("r"),
                         k.add(v("ex"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
                     ),
-                    k.dcall(
-                        "bg_shl", v("s"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))
-                    ),
+                    k.dcall("bg_shl", v("s"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
                     k.dcall(
                         "bg_shl",
                         v("mp"),
@@ -594,9 +586,7 @@ def _f64_text(e, k, x, byte_at, trap):
                     k.dcall("bg_shl", v("mm"), v("ex")),
                 ),
                 e.seq(
-                    k.dcall(
-                        "bg_shl", v("r"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))
-                    ),
+                    k.dcall("bg_shl", v("r"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
                     k.dcall(
                         "bg_shl",
                         v("s"),
@@ -658,18 +648,14 @@ def _f64_text(e, k, x, byte_at, trap):
                 e.let("c1", k.dcall("bg_cmp", v("r"), v("mm"))),
                 e.let(
                     "tc1",
-                    k.or_(
-                        k.lt(v("c1"), e.n(0)), k.and_(v("even"), k.eq(v("c1"), e.n(0)))
-                    ),
+                    k.or_(k.lt(v("c1"), e.n(0)), k.and_(v("even"), k.eq(v("c1"), e.n(0)))),
                 ),
                 k.dcall("bg_copy", v("t"), v("r")),
                 k.dcall("bg_add", v("t"), v("mp")),
                 e.let("c2", k.dcall("bg_cmp", v("t"), v("s"))),
                 e.let(
                     "tc2",
-                    k.or_(
-                        k.gt(v("c2"), e.n(0)), k.and_(v("even"), k.eq(v("c2"), e.n(0)))
-                    ),
+                    k.or_(k.gt(v("c2"), e.n(0)), k.and_(v("even"), k.eq(v("c2"), e.n(0)))),
                 ),
                 k.if_(k.ge(v("n"), e.n(30)), trap()),
                 k.if_(
@@ -717,9 +703,7 @@ def _f64_text(e, k, x, byte_at, trap):
 
     def copy_digits(start, end):
         """Statements appending the digits `start` to `end` (i32 expressions) to `out`."""
-        return [
-            k.for_("ci", start, end, "copy", k.m(v("out"), "push", digit_at(v("ci"))))
-        ]
+        return [k.for_("ci", start, end, "copy", k.m(v("out"), "push", digit_at(v("ci"))))]
 
     def zeros(start, end):
         """Statements appending `end - start` zeros to `out`."""
@@ -762,13 +746,9 @@ def _f64_text(e, k, x, byte_at, trap):
             ),
             e.let(
                 "ex",
-                k.ifelse(
-                    k.eq(v("ebits"), e.n(0)), k.i32(-1074), k.sub(v("ebits"), e.n(1075))
-                ),
+                k.ifelse(k.eq(v("ebits"), e.n(0)), k.i32(-1074), k.sub(v("ebits"), e.n(1075))),
             ),
-            e.let(
-                "unequal", k.and_(k.eq(v("frac"), _i64(k, 0)), k.gt(v("ebits"), e.n(1)))
-            ),
+            e.let("unequal", k.and_(k.eq(v("frac"), _i64(k, 0)), k.gt(v("ebits"), e.n(1)))),
             e.let("m", k.dcall("f64_digits", v("f"), v("ex"), v("unequal"))),
             e.let("n", k.at(blk("fk"), 0)),
             # ECMAScript's layout: plain digits up to 10^21, a leading `0.` down to 10^-6, else an exponent
@@ -800,9 +780,7 @@ def _f64_text(e, k, x, byte_at, trap):
                         ),
                         _push(e, k, "e"),
                         e.let("ee", k.sub(v("n"), e.n(1))),
-                        k.ifelse(
-                            k.lt(v("ee"), e.n(0)), _push(e, k, "-"), _push(e, k, "+")
-                        ),
+                        k.ifelse(k.lt(v("ee"), e.n(0)), _push(e, k, "-"), _push(e, k, "+")),
                         e.let(
                             "ea",
                             k.ifelse(k.lt(v("ee"), e.n(0)), k.neg(v("ee")), v("ee")),
@@ -920,13 +898,9 @@ def _f64_parse(e, k, x, char, trap):
             ),
             e.let(
                 "q",
-                k.ifelse(
-                    k.eq(v("ebits"), e.n(0)), k.i32(-1074), k.sub(v("ebits"), e.n(1075))
-                ),
+                k.ifelse(k.eq(v("ebits"), e.n(0)), k.i32(-1074), k.sub(v("ebits"), e.n(1075))),
             ),
-            e.let(
-                "unequal", k.and_(k.eq(v("frac"), _i64(k, 0)), k.gt(v("ebits"), e.n(1)))
-            ),
+            e.let("unequal", k.and_(k.eq(v("frac"), _i64(k, 0)), k.gt(v("ebits"), e.n(1)))),
             e.let("a", blk("bg_a")),
             e.let("b", blk("bg_b")),
             e.let("c", blk("bg_c")),
@@ -986,9 +960,7 @@ def _f64_parse(e, k, x, char, trap):
             e.let("i", k.i32(0)),
             e.let("neg", k.b(False)),
             k.if_(
-                k.and_(
-                    k.gt(v("len"), e.n(0)), k.eq(char(v("s"), e.n(0)), e.n(ord("-")))
-                ),
+                k.and_(k.gt(v("len"), e.n(0)), k.eq(char(v("s"), e.n(0)), e.n(ord("-")))),
                 e.mb.set(v("neg"), k.b(True)),
                 e.mb.set(v("i"), e.n(1)),
             ),
@@ -1038,9 +1010,7 @@ def _f64_parse(e, k, x, char, trap):
                         ),
                         e.seq(
                             e.mb.set(v("extra"), k.add(v("extra"), e.n(1))),
-                            k.if_(
-                                k.ne(v("dg"), e.n(0)), e.mb.set(v("sticky"), k.b(True))
-                            ),
+                            k.if_(k.ne(v("dg"), e.n(0)), e.mb.set(v("sticky"), k.b(True))),
                         ),
                     ),
                     e.mb.set(v("ndig"), k.add(v("ndig"), e.n(1))),
@@ -1049,9 +1019,7 @@ def _f64_parse(e, k, x, char, trap):
                         e.seq(
                             e.mb.set(
                                 v("m64"),
-                                k.add(
-                                    k.mul(v("m64"), _i64(k, 10)), _as_i64(k, v("dg"))
-                                ),
+                                k.add(k.mul(v("m64"), _i64(k, 10)), _as_i64(k, v("dg"))),
                             ),
                             e.mb.set(v("n64"), k.add(v("n64"), e.n(1))),
                         ),
@@ -1101,9 +1069,7 @@ def _f64_parse(e, k, x, char, trap):
                         k.lt(v("exp"), e.n(100000)),
                         e.mb.set(
                             v("exp"),
-                            k.add(
-                                k.mul(v("exp"), e.n(10)), k.sub(v("c"), e.n(ord("0")))
-                            ),
+                            k.add(k.mul(v("exp"), e.n(10)), k.sub(v("c"), e.n(ord("0")))),
                         ),
                     ),
                     e.mb.set(v("i"), k.add(v("i"), e.n(1))),

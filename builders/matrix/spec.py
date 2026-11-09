@@ -22,6 +22,8 @@ twin) must pass, so a rejection can't come from anything but the rejected form."
 
 from collections import namedtuple
 
+from .keys import UNIQ, Rec
+
 # The type sets a check runs over.
 NUMERIC = "numeric"  # every numeric type
 SIGNED = "signed"  # int and float
@@ -81,6 +83,17 @@ _OA = Decl("OA", OPTION, [("some", "A")])
 _OB = Decl("OB", OPTION, [("some", "B")])
 _A = Decl("A", STRUCT, [("v", "t"), ("b", "OB")])
 _B = Decl("B", STRUCT, [("v", "t"), ("a", "OA")])
+
+# The key cases' keys: one of each kind (an int, a bool, a unique, a tuple, a record, a string).
+K_KEYS = [3, True, UNIQ, (1, "a"), Rec(((("a"), 1), (True, "b"))), "s"]
+_K = Decl("K", STRUCT, [(key, "t") for key in K_KEYS])
+# A struct keyed 0 and 1: the shape of a pair (a tuple is the record of its indices).
+_T2 = Decl("T2", STRUCT, [(0, "t"), (1, "t")])
+# Declared apart from K and T2 with the same keys (listed in another order): distinct types of the same shape.
+_K2 = Decl("K2", STRUCT, [(key, "t") for key in reversed(K_KEYS)])
+_T2B = Decl("T2b", STRUCT, [(1, "t"), (0, "t")])
+# A union whose variants are keyed by each kind of key, each with a payload.
+_KU = Decl("KU", UNION, [(key, "t") for key in K_KEYS])
 
 CASES = [
     Case(
@@ -241,6 +254,38 @@ CASES = [
     ),
     Case("d4", "a struct field assigned", [block("d4_set", NUMERIC, ["t", "P"])], decls=[_P]),
     Case("d5", "a tuple: construct, read components", [block("d5_tuple", NUMERIC, ["t"])]),
+    Case("k1", "a binding named by each kind of key", [block("k1_bind", NUMERIC, ["t"])]),
+    Case(
+        "k2",
+        "a struct whose fields are keyed by each kind of key: construct, read, assign",
+        [block("k2_fields", NUMERIC, ["t", "K"])],
+        decls=[_K],
+    ),
+    Case(
+        "k3",
+        "a tuple is the record of its indices: a tuple and a record keyed 0, 1 make the same struct",
+        [block("k3_tuple", NUMERIC, ["t", "T2"])],
+        decls=[_T2],
+    ),
+    Case(
+        "k4",
+        "a struct converts to another struct with the same keys, field by field (through its record view)",
+        [block("k4_convert", NUMERIC, ["t", "K", "K2", "T2", "T2b"])],
+        decls=[_K, _K2, _T2, _T2B],
+    ),
+    Case(
+        "k5",
+        "a struct keyed 0, 1 as a call's argument: one parameter takes it whole, two take its elements",
+        [block("k5_call", NUMERIC, ["t", "T2", "first", "add"])],
+        [Fn("first", [("p", "T2")], "t", [], False), Fn("add", [("a", "t"), ("b", "t")], "t", [], False)],
+        decls=[_T2],
+    ),
+    Case(
+        "k6",
+        "a union whose variants are keyed by each kind of key: construct each, match it",
+        [block("k6_union", NUMERIC, ["t", "KU"])],
+        decls=[_KU],
+    ),
     Case(
         "d6",
         "a union: variants with and without a payload, match",

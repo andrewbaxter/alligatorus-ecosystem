@@ -4,6 +4,8 @@ bind their types and dependencies at their top level and export them (`library`)
 level too. Addresses are plain i32 values; memory is read and written through typed
 pointers made from them (`ptr_of`)."""
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from ..target_mb import conv, is_const_expr
 from .wat import bind_types
@@ -58,9 +60,7 @@ class Kit:
     def dep(self, out, name, params, param_types, ret, body_):
         """A dependency `name` (bound under that name in `out`): a function defined in the module that uses it."""
         e = self.e
-        lib_func_dep(
-            e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_)
-        )
+        lib_func_dep(e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_))
 
     def _data_dep(self, out, name, kind, field):
         """A data dependency of the `kind` (`alloc_dep`, `cstr_dep`) bound under `name`, with its one `field`."""
@@ -100,9 +100,7 @@ class Kit:
     def lib(self, lib, f, *args):
         """A call of the function `f` exported by the imported module `lib`."""
         e = self.e
-        return e.call(
-            e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args)
-        )
+        return e.call(e.lower(e.fld(e.v(lib), f)), args[0] if len(args) == 1 else e.tup(*args))
 
     def i32(self, v):
         e = self.e
@@ -121,9 +119,7 @@ class Kit:
         e = self.e
         if is_const_expr(addr):
             return e.mb.as_(addr, self.lo(ptr_type))
-        return conv(
-            e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type)
-        )
+        return conv(e, e.lower(e.fld(e.v("wasm"), "int_to_ptr")), addr, self.lo(ptr_type))
 
     def addr(self, ptr):
         """A pointer's address (i32)."""
@@ -166,9 +162,7 @@ class Kit:
     def make(self, type_name, **fields):
         """A record literal of the record type bound as `type_name`, its fields by keyword."""
         e = self.e
-        return e.mb.as_(
-            e.rec(*[p(f, val) for f, val in fields.items()]), self.lo(type_name)
-        )
+        return e.mb.as_(e.rec(*[p(f, val) for f, val in fields.items()]), self.lo(type_name))
 
     def some(self, opt, value):
         """`some(value)` of the option whose constructors are bound as `<opt>_some`/`<opt>_none`."""
@@ -183,12 +177,19 @@ class Kit:
         e = self.e
         return [e.fld(s, "data"), self.m(e.fld(s, "len"), "wrap", self.lo("t_u32"))]
 
+    def elem(self, ptr, index):
+        """The place of element `index` after the pointer `ptr` (`ptr | wasm.at index`)."""
+        e = self.e
+        if isinstance(index, int):
+            index = e.n(index)
+        return tm.ptr_at(e, ptr, index)
+
     def at(self, addr, index, ptr_type="t_pi32"):
         """The place of element `index` of the array of `ptr_type`'s pointee at the address `addr`."""
         e = self.e
         if isinstance(index, int):
             index = e.n(index)
-        return e.mb.field(self.ptr_of(addr, ptr_type), index)
+        return tm.ptr_at(e, self.ptr_of(addr, ptr_type), index)
 
     def set(self, place, value):
         return self.e.mb.set(place, value)
@@ -246,9 +247,7 @@ class Kit:
                     e.lower(e.call(e.fld(e.v("wasm"), "loop_fn"), e.rec())),
                     "_",
                     e.seq(
-                        e.if_only(
-                            e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)
-                        ),
+                        e.if_only(e.mb.operator_ge(e.v(var), end), e.mb.return_label(label)),
                         e.mb.labeled(label + "_c", e.seq(*body)),
                         e.mb.set(e.v(var), e.mb.operator_add(e.v(var), e.n(1))),
                     ),
@@ -350,10 +349,4 @@ class Kit:
 def library(e, x, type_exports, exports):
     """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
     function values."""
-    return x + [
-        e.ret(
-            e.rec(
-                *[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]
-            )
-        )
-    ]
+    return x + [e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]))]

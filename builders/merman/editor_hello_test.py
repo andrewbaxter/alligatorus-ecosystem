@@ -4,6 +4,8 @@ App of editor/app.py is not used): the protocol's conformance test (tests/merman
 `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo and redo of that level
 swap the two texts; `stop` shows `stopped` and releases the handles."""
 
+from .. import target_mb as tm
+
 from .merman_editor import FILE as EDITOR_FILE
 from ..editor import editor_types
 from ..wasm.kit import Kit
@@ -30,9 +32,7 @@ def module(e):
         setup.append(e.let(name, k.fn_t(params, ret)))
     # `_start` takes the pane's element owned.
     setup.append(e.let("webidl", e.import_local("webidl", "webidl-wasm.atz")))
-    setup.append(
-        e.let("root_h", e.call(e.fld(e.v("webidl"), "handle"), e.s("HTMLElement")))
-    )
+    setup.append(e.let("root_h", e.call(e.fld(e.v("webidl"), "handle"), e.s("HTMLElement"))))
     setup.append(
         e.let(
             "start_t",
@@ -126,7 +126,7 @@ def module(e):
         top.append(e.let(name, e.call(e.fld(e.v("webidl"), "handle"), e.s(iface))))
 
     def cell(i):
-        return e.mb.field(k.lo("cells"), e.n(i))
+        return tm.ptr_at(e, k.lo("cells"), e.n(i))
 
     def length(text):
         return e.n(len(text.encode()))
@@ -191,9 +191,7 @@ def module(e):
             ),
         ),
         show(cell(2), cell(3)),
-        k.call(
-            "fs_write", e.n(7), k.lo("s_out"), length("out.txt"), doc_bytes(), cell(3)
-        ),
+        k.call("fs_write", e.n(7), k.lo("s_out"), length("out.txt"), doc_bytes(), cell(3)),
     )
     on_level = e.seq(
         e.mb.set(cell(2), edited),
@@ -242,7 +240,5 @@ def module(e):
                 ),
             )
         )
-    top.append(
-        e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render")))
-    )
+    top.append(e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render"))))
     return top

@@ -17,9 +17,7 @@ from ..wasm.kit import Kit, library
 
 FILE = "editor-fit.atz"
 
-TYPE_EXPORTS = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + [
-    "tsample_make"
-]
+TYPE_EXPORTS = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
 EXPORTS = ["track_new", "fit_speeds", "fit_spline"]
 
 track_channel_at = sample_channel_at
@@ -43,16 +41,13 @@ def module(e):
         e,
         x,
         "spline",
-        ["spline_mut", "node_mut", "geom", "interp"]
-        + ["segs_" + f for f in ["t", "mut"]],
+        ["spline_mut", "node_mut", "geom", "interp"] + ["segs_" + f for f in ["t", "mut"]],
     )
     record(e, x, "tsample", [(c, "t_f64") for c in ["t", "x", "y"]] + [("c", "f64s_t")])
     # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vnew`)
     x.append(e.let("track_r", e.call(e.fld(e.v("vec"), "type"), e.v("tsample_t"))))
     for f_ in ["t", "own", "raw", "ref", "mut"]:
-        x.append(
-            e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_))
-        )
+        x.append(e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_)))
     x.append(e.let("track_vnew", e.fld(e.v("track_r"), "new")))
     v = e.v
     f = k.f64
@@ -91,15 +86,11 @@ def module(e):
 
     def gc(name):
         """The geometry constant `name`."""
-        return e.call(
-            e.lower(e.call_m(e.fld(e.v("geom"), "make"), "get", e.s(name))), e.tup()
-        )
+        return e.call(e.lower(e.call_m(e.fld(e.v("geom"), "make"), "get", e.s(name))), e.tup())
 
     def ic(name):
         """The interpolation constant `name`."""
-        return e.call(
-            e.lower(e.call_m(e.fld(e.v("interp"), "make"), "get", e.s(name))), e.tup()
-        )
+        return e.call(e.lower(e.call_m(e.fld(e.v("interp"), "make"), "get", e.s(name))), e.tup())
 
     def zeros(name, n):
         """Statements binding `name` to a new owned `f64s` of `n` zeros (the fit's scratch)."""
@@ -163,9 +154,7 @@ def module(e):
                                 e.n(1e-3),
                             ),
                         ),
-                        k.m(
-                            v("out"), "push", k.div(k.mul(v("dd"), e.n(1000)), v("dt"))
-                        ),
+                        k.m(v("out"), "push", k.div(k.mul(v("dd"), e.n(1000)), v("dt"))),
                     ),
                 ),
             ),
@@ -251,12 +240,8 @@ def module(e):
                     e.let("q", k.div(k.sub(v("dm"), v("dj")), v("sigma"))),
                     e.let("w", M("m_exp", k.mul(k.mul(v("q"), v("q")), e.n(-0.5)))),
                     setv("wsum", k.add(v("wsum"), v("w"))),
-                    setv(
-                        "ax", k.add(v("ax"), k.mul(v("w"), at(v("track"), "x", v("m"))))
-                    ),
-                    setv(
-                        "ay", k.add(v("ay"), k.mul(v("w"), at(v("track"), "y", v("m"))))
-                    ),
+                    setv("ax", k.add(v("ax"), k.mul(v("w"), at(v("track"), "x", v("m"))))),
+                    setv("ay", k.add(v("ay"), k.mul(v("w"), at(v("track"), "y", v("m"))))),
                     setv(
                         "atime",
                         k.add(v("atime"), k.mul(v("w"), at(v("track"), "t", v("m")))),
@@ -326,11 +311,7 @@ def module(e):
                         k.ifelse(
                             k.gt(v("bl"), e.n(1e-9)),
                             k.div(
-                                k.fabs(
-                                    k.sub(
-                                        k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx"))
-                                    )
-                                ),
+                                k.fabs(k.sub(k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx")))),
                                 v("bl"),
                             ),
                             M("m_hypot", v("mx"), v("my")),

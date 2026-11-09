@@ -3,6 +3,8 @@
 through its field places, an empty record; its exit status has a bit per failed check.
 """
 
+from .. import target_mb as tm
+
 from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import conv
@@ -25,7 +27,19 @@ TYPES = [
 CELLS = ["counter_cell", "b_cell"]
 DEPS = ["blk_destroy"]
 DECLARED = ["blk_t", "blk_own"]
-MADE = ["r_own", "r_new", "empty_own", "empty_new"]
+MADE = ["r_own", "r_new", "empty_own", "empty_new", "kr_own", "kr_new"]
+
+
+def _keys(e, staged):
+    """The non-string field keys: an integer, a boolean, a record and a unique (a builtin's; lowered into staged
+    code, which has no builtins in scope)."""
+    uniq = e.mb.eval_aspect_drop_dynamic_id()
+    return [
+        e.n(3),
+        e.b(True),
+        e.mb.record([(e.s("a"), e.n(1))]),
+        e.lower(uniq) if staged else uniq,
+    ]
 
 
 def module(e):
@@ -68,9 +82,7 @@ def module(e):
         )
 
     def cell(ptr):
-        return e.mb.field(
-            conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
 
     def block(name):
         return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
@@ -87,9 +99,7 @@ def module(e):
                     p("ty", e.v("unary_t")),
                     p(
                         "body",
-                        e.stage(
-                            e.seq(e.mb.set(counter, e.mb.operator_add(counter, e.n(1))))
-                        ),
+                        e.stage(e.seq(e.mb.set(counter, e.mb.operator_add(counter, e.n(1))))),
                     ),
                 ),
             ),
@@ -137,13 +147,21 @@ def module(e):
     )
     top.append(e.let("r_own", e.fld(e.v("r"), "own")))
     top.append(e.let("r_new", e.fld(e.v("r"), "new")))
-    top.append(
-        e.let(
-            "empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))
-        )
-    )
+    top.append(e.let("empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))))
     top.append(e.let("empty_own", e.fld(e.v("empty"), "own")))
     top.append(e.let("empty_new", e.fld(e.v("empty"), "new")))
+    # a record whose fields are keyed by an integer, a boolean, a record and a unique
+    top.append(
+        e.let(
+            "kr",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.mb.record([(k, e.v("t_i32")) for k in _keys(e, False)]))),
+            ),
+        )
+    )
+    top.append(e.let("kr_own", e.fld(e.v("kr"), "own")))
+    top.append(e.let("kr_new", e.fld(e.v("kr"), "new")))
 
     top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     wasi_proc_exit(e, top)
@@ -154,9 +172,7 @@ def module(e):
     check = fails_check(e)
 
     def bcell(name):
-        return e.mb.field(
-            conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0)
-        )
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
     def fld(v, name):
         return e.fld(e.v(v), name)
@@ -203,9 +219,7 @@ def module(e):
                 # the owned field reads as its under: the block's cell
                 check(
                     e.eq(
-                        e.mb.field(
-                            conv(e, lo("ptr_cast"), fld("r", "b"), lo("t_pi32")), e.n(0)
-                        ),
+                        tm.ptr_at(e, conv(e, lo("ptr_cast"), fld("r", "b"), lo("t_pi32")), e.n(0)),
                         e.n(7),
                     )
                 ),
@@ -225,6 +239,15 @@ def module(e):
                 check(e.eq(fld("r", "x"), e.n(5))),
                 check(e.eq(e.mb.field(fld("r", "q"), e.n(1)), e.n(9))),
                 e.let("z", e.call(lo("empty_new"), e.rec())),
+                # fields keyed by other kinds of keys: made, read and assigned by those keys
+                e.let(
+                    "kv",
+                    e.call(lo("kr_new"), e.mb.record([(k, e.n(10 * (i + 1))) for i, k in enumerate(_keys(e, True))])),
+                ),
+                *[check(e.eq(e.mb.field(e.v("kv"), k), e.n(10 * (i + 1)))) for i, k in enumerate(_keys(e, True))],
+                e.mb.set(e.mb.field(e.v("kv"), _keys(e, True)[0]), e.n(5)),
+                check(e.eq(e.mb.field(e.v("kv"), _keys(e, True)[0]), e.n(5))),
+                check(e.eq(e.mb.field(e.v("kv"), _keys(e, True)[3]), e.n(40))),
                 # nothing destroyed while r lives
                 check(e.eq(bcell("counter_cell"), e.n(0))),
             ),

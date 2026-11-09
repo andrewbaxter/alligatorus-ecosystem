@@ -19,6 +19,7 @@ which compares the tag with each implementation's index in turn and returns that
 component.
 """
 
+from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
@@ -62,7 +63,6 @@ from ..target_mb import (
     retag_values,
     self_type,
     staged_in,
-    str_,
     t,
     tuple_elements,
     ty,
@@ -84,7 +84,7 @@ FILES = {WASM: "iface-tagged-wasm.atz", LLVM: "iface-tagged-llvm.atz"}
 # (the tag) and the tuple type the interface is a view of.
 TYPE_FIELDS = [
     ("id", unique_t),
-    ("names", lambda e: e.list_type(str_(e))),
+    ("names", lambda e: e.list_type(e.mb.types_constkey())),
     ("selves", lambda e: e.list_type(ty(e))),
     ("i32", ty),
     ("pt", ty),
@@ -93,10 +93,10 @@ TYPE_FIELDS = [
 DECLARE_SPEC = (
     "rec",
     [
-        ("methods", ("map", "type")),
+        ("methods", ("keyed", "type")),
         (
             "impls",
-            ("map", ("rec", [("self", "type"), ("methods", ("map", "wrapper"))])),
+            ("keyed", ("rec", [("self", "type"), ("methods", ("keyed", "wrapper"))])),
         ),
     ],
 )
@@ -169,13 +169,11 @@ def _objs(e, x):
         e,
         x,
         "im",
-        e.cat(
-            e.s("interface method "), ty_desc(e, in_(e, "it")), e.s("."), in_(e, "name")
-        ),
-        [p("it", ty(e)), p("name", str_(e)), p("fn", e.mb.types_lower_empty())],
+        e.cat(e.s("interface method "), ty_desc(e, in_(e, "it")), e.s("."), tm.key_str(e, in_(e, "key"))),
+        [p("it", ty(e)), p("key", e.mb.types_constkey()), p("fn", e.mb.types_lower_empty())],
         lambda other: and_b(
             e,
-            e.eq(in_(e, "name"), acc(e, xx(e), other, "im_m", "name")),
+            e.eq(in_(e, "key"), acc(e, xx(e), other, "im_m", "key")),
             is_equal(e, xx(e), in_(e, "it"), acc(e, xx(e), other, "im_m", "it")),
         ),
         "iebinding",
@@ -202,9 +200,7 @@ def _objs(e, x):
             ),
             e.let(
                 "pair",
-                retag_values(
-                    e, e.v("recv"), acc(e, xx(e), in_(e, "it"), "itt_m", "pt")
-                ),
+                retag_values(e, e.v("recv"), acc(e, xx(e), in_(e, "it"), "itt_m", "pt")),
             ),
             *call_result(
                 e,
@@ -214,16 +210,12 @@ def _objs(e, x):
     )
 
     # ---- the interface type: the tuple's aspects, except that it has no components ----
-    x.append(
-        e.impl_interface(
-            e.v("itt"), t(e, "itt_m"), *[p(f, in_(e, f)) for f, _ in TYPE_FIELDS]
-        )
-    )
+    x.append(e.impl_interface(e.v("itt"), t(e, "itt_m"), *[p(f, in_(e, f)) for f, _ in TYPE_FIELDS]))
     self_type(
         e,
         x,
         "itt",
-        e.cat(e.s("iface("), e.join(in_(e, "names"), "|"), e.s(")")),
+        e.cat(e.s("iface("), tm.keys_joined(e, in_(e, "names"), "|"), e.s(")")),
         e.mb.if_of(
             [
                 (
@@ -306,14 +298,12 @@ def _declare_parts(e):
     """Host statements of `iface.declare` over `__a` (`{methods, impls}`), ending in its constant result."""
     fail = fail_ret(e)
     # in a dispatch body: the implementation's function `fw` on its component `ci` of the tuple `s`, returned
-    ret_call = e.ret(
-        e.call(e.lower(e.v("fw")), e.mb.field(e.v("s"), e.lower(e.v("ci"))))
-    )
+    ret_call = e.ret(e.call(e.lower(e.v("fw")), e.mb.field(e.v("s"), e.lower(e.v("ci")))))
     return [
         e.let("mets", e.fld(e.v("__a"), "methods")),
         e.let("ims", e.fld(e.v("__a"), "impls")),
         e.let("i32", e.lower(e.v("i32"))),
-        e.let("names", e.list_new(str_(e))),
+        e.let("names", e.list_new(e.mb.types_constkey())),
         e.let("selves", e.list_new(ty(e))),
         e.let("ctypes", e.list_new(ty(e), e.v("i32"))),
         count_let(e, "nm"),
@@ -337,7 +327,7 @@ def _declare_parts(e):
                     fail(
                         e.cat(
                             e.s("iface.declare: the type of "),
-                            e.v("iname"),
+                            tm.key_str(e, e.v("iname")),
                             e.s(", "),
                             ty_desc(e, e.v("sel")),
                             e.s(", has no zero (values.zero_i)"),
@@ -349,7 +339,7 @@ def _declare_parts(e):
                     fail(
                         e.cat(
                             e.s("iface.declare: the type of "),
-                            e.v("iname"),
+                            tm.key_str(e, e.v("iname")),
                             e.s(", "),
                             ty_desc(e, e.v("sel")),
                             e.s(", drops: an implementation's value is held by value"),
@@ -363,9 +353,7 @@ def _declare_parts(e):
                         is_equal(e, xx(e), e.v("__o"), e.v("sel")),
                         fail(
                             e.cat(
-                                e.s(
-                                    "iface.declare: two implementations are of the type "
-                                ),
+                                e.s("iface.declare: two implementations are of the type "),
                                 ty_desc(e, e.v("sel")),
                             )
                         ),
@@ -378,7 +366,7 @@ def _declare_parts(e):
                     fail(
                         e.cat(
                             e.s("iface.declare: "),
-                            e.v("iname"),
+                            tm.key_str(e, e.v("iname")),
                             e.s(" must implement exactly the interface's methods"),
                         )
                     ),
@@ -391,9 +379,9 @@ def _declare_parts(e):
                         fail(
                             e.cat(
                                 e.s("iface.declare: "),
-                                e.v("iname"),
+                                tm.key_str(e, e.v("iname")),
                                 e.s(" does not implement "),
-                                e.fld(e.v("__m"), "key"),
+                                tm.key_str(e, e.fld(e.v("__m"), "key")),
                             )
                         ),
                     ),
@@ -428,7 +416,7 @@ def _declare_parts(e):
         ),
         # One dispatch function per method over the tuple `s`: the implementation whose index the tag holds (the
         # last one when no other's does) runs its function on its component.
-        e.let("refs", e.map_new(str_(e), e.mb.types_lower_empty())),
+        e.let("refs", e.map_new(e.mb.types_constkey(), e.mb.types_lower_empty())),
         e.foreach(
             e.v("mets"),
             "me",
@@ -443,16 +431,12 @@ def _declare_parts(e):
                         e.let(
                             "fw",
                             e.call_m(
-                                e.fld(
-                                    e.call_m(e.v("ims"), "get", e.v("__n")), "methods"
-                                ),
+                                e.fld(e.call_m(e.v("ims"), "get", e.v("__n")), "methods"),
                                 "get",
                                 e.v("mname"),
                             ),
                         ),
-                        e.let(
-                            "ci", e.mb.operator_add(e.fld(e.v("k"), "v"), e.int_of(1))
-                        ),
+                        e.let("ci", e.mb.operator_add(e.fld(e.v("k"), "v"), e.int_of(1))),
                         e.if_else(
                             e.eq(e.v("ci"), e.fld(e.v("ni"), "v")),
                             e.push(e.v("cells"), e.stage(ret_call)),
@@ -484,9 +468,9 @@ def _declare_parts(e):
                                 "name",
                                 e.cat(
                                     e.s("iface_"),
-                                    ident_of(e, e.join(e.v("names"), "_")),
+                                    ident_of(e, tm.keys_joined(e, e.v("names"), "_")),
                                     e.s("_"),
-                                    ident_of(e, e.v("mname")),
+                                    ident_of(e, tm.key_str(e, e.v("mname"))),
                                 ),
                             ),
                             p("params", e.list_new(e.mb.types_string(), e.s("s"))),
@@ -522,7 +506,7 @@ def _declare_parts(e):
                                     e,
                                     "im",
                                     p("it", e.v("it")),
-                                    p("name", e.v("mname")),
+                                    p("key", e.v("mname")),
                                     p("fn", wrapper_data(e, e.v("dispatch"))),
                                 ),
                             ),
@@ -554,7 +538,7 @@ def module(e, kind):
             *const_arg(e, "iface.declare", a(e, "argument"), DECLARE_SPEC, "__a"),
             *_declare_parts(e),
         ),
-        result=("rec", [("type", "type"), ("methods", ("map", "wrapper"))]),
+        result=("rec", [("type", "type"), ("methods", ("keyed", "wrapper"))]),
         arg=DECLARE_SPEC,
     )
     x.append(e.finish(e.v("d")))

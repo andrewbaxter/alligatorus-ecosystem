@@ -1,8 +1,8 @@
 """union-wasm.atz / union-llvm.atz: a tagged union, a value that is one of a fixed set of named variants each with a
 payload, one module per target from this builder.
 
-`union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant names (a tuple of
-strings), usable at once as a field or payload type behind a pointer or an owned handle; `union.impl({union: raw,
+`union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of
+constant keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a pointer or an owned handle; `union.impl({union: raw,
 payloads: {idle: unit, painting: paint_t, ...}})` gives it its payloads (a map from each name to its type; the
 target's unit for a variant without one) and yields `{type, own, ref, mut, raw, make}`: the types and `make`, a map
 from each name to its constructor, `make.get("painting")(v)` the value of that variant over `v` (a function value, as
@@ -25,6 +25,7 @@ when it has a destructor, and `match` moves the payload out of a union it consum
 value (the raw form an owned type's borrow converts to), leaving the union as it is.
 """
 
+from .. import target_mb as tm
 from ..core import values
 from ..memory import destructor
 from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_impl
@@ -89,7 +90,6 @@ from ..target_mb import (
     outer,
     ret_m,
     self_type,
-    str_,
     t,
     ty,
     ty_desc,
@@ -114,7 +114,7 @@ TARGET = "union"
 # union is a view of, the level floor of the payloads, and whether the payloads are given (`impl`).
 BASE_TYPES = [
     ("id", unique_t),
-    ("names", lambda e: e.list_type(str_(e))),
+    ("names", lambda e: e.list_type(e.mb.types_constkey())),
     ("elems", lambda e: e.list_type(ty(e))),
     ("estores", lambda e: e.list_type(ty(e))),
     ("comps", lambda e: e.list_type(e.call(e.mb.types_option(), int_t(e)))),
@@ -162,7 +162,7 @@ def _pair_of(e):
             e.mb.panic(
                 e.cat(
                     e.s("union: "),
-                    e.join(in_(e, "names"), "|"),
+                    tm.keys_joined(e, in_(e, "names"), "|"),
                     e.s(" is declared but its payloads are not given"),
                 )
             ),
@@ -182,9 +182,7 @@ def _component(e, pair_cv, index_expr):
 
 
 def _objs(e, x):
-    base_fields = [p(f, ft(e)) for f, ft in BASE_TYPES] + [
-        p("floor", e.fld(e.v("destructor"), "floor_t"))
-    ]
+    base_fields = [p(f, ft(e)) for f, ft in BASE_TYPES] + [p("floor", e.fld(e.v("destructor"), "floor_t"))]
     def_iface(e, x, "ut_m", *base_fields)
     def_obj(e, x, "ut", "union type", e.rec(*base_fields))
     def_empty_binding(e, x, "uebinding", "union constructor binding")
@@ -234,9 +232,7 @@ def _objs(e, x):
                                         e,
                                         xx(e),
                                         loc(e),
-                                        e.call_m(
-                                            _u(e, "elems"), "get", in_(e, "index")
-                                        ),
+                                        e.call_m(_u(e, "elems"), "get", in_(e, "index")),
                                         a(e, "argument"),
                                     ),
                                 ),
@@ -247,15 +243,11 @@ def _objs(e, x):
                                 e.opt_some(
                                     cve_t(e),
                                     e.if_else(
-                                        e.call_m(
-                                            _u(e, "drops"), "get", in_(e, "index")
-                                        ),
+                                        e.call_m(_u(e, "drops"), "get", in_(e, "index")),
                                         retag_values(
                                             e,
                                             e.v("c"),
-                                            e.call_m(
-                                                _u(e, "estores"), "get", in_(e, "index")
-                                            ),
+                                            e.call_m(_u(e, "estores"), "get", in_(e, "index")),
                                         ),
                                         e.v("c"),
                                     ),
@@ -290,11 +282,7 @@ def _objs(e, x):
                                             p("some", e.v("__p")),
                                             p(
                                                 "none",
-                                                e.mb.panic(
-                                                    e.s(
-                                                        "union: a component without a payload"
-                                                    )
-                                                ),
+                                                e.mb.panic(e.s("union: a component without a payload")),
                                             ),
                                         ),
                                         zero_of(
@@ -327,9 +315,7 @@ def _objs(e, x):
                                 "staged",
                                 e.call(
                                     e.eval_builtin("expr_tuple"),
-                                    e.rec(
-                                        p("loc", loc(e)), p("elements", e.v("cells"))
-                                    ),
+                                    e.rec(p("loc", loc(e)), p("elements", e.v("cells"))),
                                 ),
                             ),
                         ),
@@ -352,9 +338,7 @@ def _objs(e, x):
                         "none",
                         cv_of(
                             e,
-                            _codes(
-                                e, cve_code(e, a(e, "argument")), cve_code(e, e.v("pv"))
-                            ),
+                            _codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("pv"))),
                             cve_value(e, e.v("pv")),
                         ),
                     ),
@@ -373,9 +357,7 @@ def _objs(e, x):
         "ud",
         e.cat(e.s("union destroy "), ty_desc(e, in_(e, "ut"))),
         [p("ut", ty(e))],
-        lambda other: is_equal(
-            e, xx(e), in_(e, "ut"), acc(e, xx(e), other, "ud_m", "ut")
-        ),
+        lambda other: is_equal(e, xx(e), in_(e, "ut"), acc(e, xx(e), other, "ud_m", "ut")),
         "uebinding",
         [
             e.let("o", a(e, "argument")),
@@ -420,9 +402,7 @@ def _objs(e, x):
                                             e,
                                             e.if_only(
                                                 e.eq(
-                                                    e.mb.field(
-                                                        graft(e, e.v("o")), e.n(0)
-                                                    ),
+                                                    e.mb.field(graft(e, e.v("o")), e.n(0)),
                                                     e.mb.as_(
                                                         e.lower(e.fld(e.v("di"), "v")),
                                                         e.lower(_u(e, "i32")),
@@ -472,9 +452,7 @@ def _objs(e, x):
     )
 
     # ---- the union type: the tuple's aspects, except that it has no components and matches as a union ----
-    x.append(
-        e.impl_interface(e.v("ut"), t(e, "ut_m"), *[p(f, in_(e, f)) for f in BASE])
-    )
+    x.append(e.impl_interface(e.v("ut"), t(e, "ut_m"), *[p(f, in_(e, f)) for f in BASE]))
     levels_impl(e, x, "ut")
     # `impl` gives a declared union its payloads, once.
     x.append(
@@ -493,7 +471,7 @@ def _objs(e, x):
                         e.mb.panic(
                             e.cat(
                                 e.s("union: "),
-                                e.join(in_(e, "names"), "|"),
+                                tm.keys_joined(e, in_(e, "names"), "|"),
                                 e.s(" is implemented twice"),
                             )
                         ),
@@ -508,7 +486,7 @@ def _objs(e, x):
         e,
         x,
         "ut",
-        e.cat(e.s("union("), e.join(in_(e, "names"), "|"), e.s(")")),
+        e.cat(e.s("union("), tm.keys_joined(e, in_(e, "names"), "|"), e.s(")")),
         e.mb.if_of(
             [
                 (
@@ -550,9 +528,7 @@ def _objs(e, x):
                 e.not_(is_equal(e, xx(e), _pair_of(e), cve_type(e, a(e, "cv")))),
                 ret_m(
                     e,
-                    err_cve(
-                        e, loc(e), "union: only the union's tuple can become a union"
-                    ),
+                    err_cve(e, loc(e), "union: only the union's tuple can become a union"),
                 ),
             ),
             e.ret(ok_cve(e, retag_values(e, a(e, "cv"), outer(e)))),
@@ -578,9 +554,7 @@ def _objs(e, x):
             p(
                 "variants",
                 e.seq(
-                    e.let(
-                        "vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))
-                    ),
+                    e.let("vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
                     e.let("vi", e.rec(p("v", e.int_of(0)))),
                     e.foreach(
                         in_(e, "names"),
@@ -593,7 +567,7 @@ def _objs(e, x):
                                     e.rec(
                                         p(
                                             "key",
-                                            e.mb.as_(e.v("n"), e.mb.types_constkey()),
+                                            e.v("n"),
                                         ),
                                         p(
                                             "type",
@@ -686,9 +660,7 @@ def _objs(e, x):
                                                 e,
                                                 xx(e),
                                                 cve_type(e, a(e, "base")),
-                                                e.lower(
-                                                    e.fld(e.v("destructor"), "owned_m")
-                                                ),
+                                                e.lower(e.fld(e.v("destructor"), "owned_m")),
                                             ),
                                             is_equal(
                                                 e,
@@ -704,9 +676,7 @@ def _objs(e, x):
                                     e.if_only(
                                         and_b(
                                             e,
-                                            e.call_m(
-                                                in_(e, "drops"), "get", e.v("vix")
-                                            ),
+                                            e.call_m(in_(e, "drops"), "get", e.v("vix")),
                                             e.not_(e.v("consuming")),
                                         ),
                                         _leave(
@@ -731,9 +701,7 @@ def _objs(e, x):
                                         "__ex",
                                         e.eresult_ok(
                                             cve_t(e),
-                                            retag_values(
-                                                e, e.v("payload"), e.v("elem")
-                                            ),
+                                            retag_values(e, e.v("payload"), e.v("elem")),
                                         ),
                                     ),
                                 ),
@@ -759,7 +727,6 @@ def _reaches_unimplemented(e, x):
         bool_t(e),
     )
     rk = asp_iface(e, "record")
-    tk = asp_iface(e, "tuple")
 
     def part_reaches(types_expr):
         return e.foreach(
@@ -798,11 +765,6 @@ def _reaches_unimplemented(e, x):
                     ),
                     part_reaches(e.v("fts")),
                 ),
-            ),
-            e.let("tk", lookup(e, a(e, "xx"), a(e, "ty"), tk)),
-            e.if_only(
-                e.fld(e.v("tk"), "is_some"),
-                part_reaches(bim0(e, tk, "element_types", e.fld(e.v("tk"), "value"))),
             ),
             e.ret(e.mb.as_(e.b(False), bool_t(e))),
         ),
@@ -867,33 +829,25 @@ def _impl_parts(e, fail):
             e.seq(
                 e.if_only(
                     e.not_(e.call_m(e.v("pays"), "has", e.v("name"))),
-                    fail(
-                        e.cat(
-                            e.s("union.impl: no payload for the variant "), e.v("name")
-                        )
-                    ),
+                    fail(e.cat(e.s("union.impl: no payload for the variant "), tm.key_str(e, e.v("name")))),
                 ),
                 e.let("pl", e.call_m(e.v("pays"), "get", e.v("name"))),
                 e.if_only(
-                    hf_rec(
-                        e, "h_reaches_unimplemented", p("xx", xx(e)), p("ty", e.v("pl"))
-                    ),
+                    hf_rec(e, "h_reaches_unimplemented", p("xx", xx(e)), p("ty", e.v("pl"))),
                     fail(
                         e.cat(
                             e.s("union.impl: the payload of "),
-                            e.v("name"),
+                            tm.key_str(e, e.v("name")),
                             e.s(", "),
                             ty_desc(e, e.v("pl")),
-                            e.s(
-                                ", holds a union being implemented: an infinite union (put it behind a pointer)"
-                            ),
+                            e.s(", holds a union being implemented: an infinite union (put it behind a pointer)"),
                         )
                     ),
                 ),
                 refuse_borrow_part(
                     e,
                     "union.impl",
-                    e.cat(e.s("the payload of "), e.v("name")),
+                    e.cat(e.s("the payload of "), tm.key_str(e, e.v("name"))),
                     e.v("pl"),
                     fail,
                 ),
@@ -911,7 +865,7 @@ def _impl_parts(e, fail):
                     fail(
                         e.cat(
                             e.s("union.impl: the payload of "),
-                            e.v("name"),
+                            tm.key_str(e, e.v("name")),
                             e.s(", "),
                             ty_desc(e, e.v("pl")),
                             e.s(", drops but is not an owned type"),
@@ -947,16 +901,14 @@ def _impl_parts(e, fail):
                             fail(
                                 e.cat(
                                     e.s("union.impl: the payload of "),
-                                    e.v("name"),
+                                    tm.key_str(e, e.v("name")),
                                     e.s(", "),
                                     ty_desc(e, e.v("pl")),
                                     e.s(", has no zero (values.zero_i)"),
                                 )
                             ),
                         ),
-                        e.push(
-                            e.v("comps"), e.opt_some(int_t(e), e.fld(e.v("nc"), "v"))
-                        ),
+                        e.push(e.v("comps"), e.opt_some(int_t(e), e.fld(e.v("nc"), "v"))),
                         e.push(e.v("ctypes"), e.v("estore")),
                         e.incr(e.fld(e.v("nc"), "v")),
                     ),
@@ -978,7 +930,7 @@ def _impl_parts(e, fail):
                         "name",
                         e.cat(
                             e.s("union_destroy_"),
-                            ident_of(e, e.join(e.v("names"), "_")),
+                            ident_of(e, tm.keys_joined(e, e.v("names"), "_")),
                         ),
                     ),
                     p("params", e.list_new(e.mb.types_string(), e.s("o"))),
@@ -1052,7 +1004,7 @@ def _impl_parts(e, fail):
         e.let("uref", e.fld(e.v("oo"), "ref")),
         e.let("umut", e.fld(e.v("oo"), "mut")),
         # the constructors by name
-        e.let("make", e.map_new(str_(e), e.mb.types_lower_empty())),
+        e.let("make", e.map_new(e.mb.types_constkey(), e.mb.types_lower_empty())),
         e.let("ci", e.rec(p("v", e.int_of(0)))),
         e.foreach(
             e.v("names"),
@@ -1101,7 +1053,7 @@ def module(e, kind):
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     _objs(e, x)
     _reaches_unimplemented(e, x)
-    names_spec = ("tuple", "str", str_(e))
+    names_spec = ("tuple", "key", e.mb.types_constkey())
     const_fn(
         e,
         x,
@@ -1133,7 +1085,7 @@ def module(e, kind):
         result=("rec", [("raw", "type")]),
         arg=names_spec,
     )
-    impl_spec = ("rec", [("union", "type"), ("payloads", ("map", "type"))])
+    impl_spec = ("rec", [("union", "type"), ("payloads", ("keyed", "type"))])
     const_fn(
         e,
         x,
@@ -1153,7 +1105,7 @@ def module(e, kind):
                 ("make", e.v("make")),
             ),
         ),
-        result=owned_result(("raw", "type"), ("make", ("map", "wrapper"))),
+        result=owned_result(("raw", "type"), ("make", ("keyed", "wrapper"))),
         arg=impl_spec,
     )
     x.append(e.finish(e.v("d")))

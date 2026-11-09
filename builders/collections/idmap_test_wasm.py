@@ -1,6 +1,7 @@
 """idmap-test-wasm.atz: a WASI app exercising idmap-wasm.atz with i32 values and with owned values (vec(i32)); its
 exit status is the number of failed checks."""
 
+from .. import target_mb as tm
 from ..apps import fails_check, wasi_finish, wasi_setup, wasi_top
 
 
@@ -43,7 +44,7 @@ def module(e):
             method(v, "get", e.n(id_)),
             "p",
             None,
-            e.p("some", e.mb.field(e.v("p"), e.n(0))),
+            e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
         )
 
@@ -54,7 +55,7 @@ def module(e):
             None,
             e.p(
                 "some",
-                e.mb.as_(e.fld(e.mb.field(e.v("p"), e.n(0)), "len"), lo("t_i32")),
+                e.mb.as_(e.fld(tm.ptr_at(e, e.v("p"), e.n(0)), "len"), lo("t_i32")),
             ),
             e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
         )
