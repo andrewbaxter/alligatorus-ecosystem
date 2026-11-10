@@ -74,6 +74,15 @@ PROJECTS = {
         ("sqlite-trap-index.atz", "sqlite_test", ("index",)),
         ("sqlite-trap-name.atz", "sqlite_test", ("name",)),
     ],
+    "uv": [
+        ("libuv-1.52.atz", "libuv", ()),
+        ("executor-uv.atz", "executor", ()),
+        ("executor-uv-test.atz", "executor_test", ()),
+        ("executor-uv-test-err-ret.atz", "executor_test", ("err_ret",)),
+        ("executor-uv-test-err-throw.atz", "executor_test", ("err_throw",)),
+        ("executor-uv-test-err-pending.atz", "executor_test", ("err_pending",)),
+        ("http-static-uv.atz", "http_static", ()),
+    ],
     "javascript": [
         ("js-es2020.atz", "js", ()),
         ("js-srcmap-test.atz", "js_srcmap_test", ()),
