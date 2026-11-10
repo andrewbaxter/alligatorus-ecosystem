@@ -45,6 +45,15 @@ PROJECTS = {
         ("llvm-data-test.atz", "llvm_data_test", ()),
     ],
     "libc": [("libc-2.42.atz", "libc", ())],
+    "sqlite": [
+        ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
+        ("sqlite-3.51.atz", "sqlite", ()),
+        ("sqlite-test.atz", "sqlite_test", ()),
+        ("sqlite-trap-before.atz", "sqlite_test", ("before",)),
+        ("sqlite-trap-done.atz", "sqlite_test", ("done",)),
+        ("sqlite-trap-index.atz", "sqlite_test", ("index",)),
+        ("sqlite-trap-name.atz", "sqlite_test", ("name",)),
+    ],
     "javascript": [
         ("js-es2020.atz", "js", ()),
         ("js-srcmap-test.atz", "js_srcmap_test", ()),

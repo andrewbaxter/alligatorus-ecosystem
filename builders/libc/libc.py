@@ -36,6 +36,7 @@ EXTERNS = [
     Extern("calloc", ["u64", "u64"], "pv", False),
     Extern("realloc", ["pv", "u64"], "pv", False),
     Extern("free", ["pv"], "void", False),
+    Extern("strlen", ["pu8"], "u64", False),
 ]
 
 MATH_LIB = "m"
@@ -52,6 +53,7 @@ NOT_MATH = [
     "calloc",
     "realloc",
     "free",
+    "strlen",
 ]
 
 

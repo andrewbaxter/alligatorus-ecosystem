@@ -1,0 +1,6 @@
+{
+  "module": "../../code/sqlite/sqlite-trap-before.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 132
+}
