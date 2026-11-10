@@ -14,9 +14,35 @@ Started 2026-11-09. Builders in `builders/model/`, modules in `code/model/`, tes
 - `model-json-dynamic.atz`: JSON serializers and deserializers generated per declared type over json-dynamic.atz,
   with options for the union shape (`tagged`/`adjacent`), unknown keys, and omitting none fields; complex map keys
   are the compact JSON text of the key; errors are thrown as `error.type` with a code.
-- `inarybay.atz`: the schema graph of the Rust crate inarybay (pinned at ca871bd8), objects and enums bound to
-  model handles. `inarybay-dynamic.atz` generates the readers and writers; every case of the crate's test suite
-  round-trips byte-exact (see `tests/model/inarybay-dynamic-test.expected`).
+- `inarybay.atz`: the schema graph of the Rust crate inarybay, ported from its ports rewrite (924c57b plus the
+  working tree of 2026-11-10; the earlier port followed ca871bd8): nodes with ports joined into nets, objects and
+  enums bound to model handles, and the analysis every target generator shares. `inarybay-dynamic.atz` generates
+  the readers and writers. See "inarybay" below.
+
+## inarybay (ports rewrite)
+
+`inarybay.atz` is three builder files: `inarybay_graph.py` (records, ports and nets, `connect` with the crate's
+type rules), `inarybay_nodes.py` (the crate's constructors as functions taking records, returning records of the
+node's ports) and `inarybay_plan.py` (the crate's codegen.rs analysis without code emission: a node's dependencies
+per pass, the order a scope's nodes run in, which producer of a net wins (`assign_mode`), the scope owning a net,
+streams and validation). A generator only emits per-node code and consults the plan, so a later llvm generator
+reuses all of it. Differences from the crate, all forced by the language or the model: types are themodel refs
+(a serial range's fixed bytes meet a `bytes` field, a bit field the unsigned int carrying it; the field's length
+or range is checked when writing), custom code is target functions (calling convention in inarybay_dynamic.py),
+errors carry a code instead of message text, a read error's offset is the crate's, and the crate's Rust-code
+options (async, simple errors, unbuffered writes, type attributes, imports, `boxed`) have no counterpart.
+
+`inarybay-dynamic.atz` keeps one state record per scope run whose value slots are cells (lists of zero or one
+element): a nested scope's state holds a copy of its parent's (records are values), and a value owned by an outer
+scope assigned from inside a variant must reach the outer scope, which shared cells do. Writing is the crate's
+two phases (values in dependency order, then the serial segments streamed in order), with every nested scope
+buffered: the crate's direct streaming and sized-length patching are optimizations giving the same bytes.
+
+Tests: `iby_mirror.py` mirrors the crate's builder API in Python and infers types as the crate does, so the
+crate's test schemas are transliterated and the model the crate would generate is derived from them;
+`iby_check.py` runs the crate's assertions (round trips, values at paths, write and read errors with node and
+offset), its expected log written from the assertions (`inarybay_*_test.expected_text`), not from a run.
+`inarybay-unit-*` are the crate's unit tests (misuse panics as failing builds).
 
 ## How generation works
 

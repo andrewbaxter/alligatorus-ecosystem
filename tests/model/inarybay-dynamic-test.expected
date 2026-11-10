@@ -5,21 +5,30 @@ int_multibyte_le: fdffffff fdffffff
 int_multibyte_be: fffffffd fffffffd
 int_multibyte_npo2_le: fdffff fdffff
 int_multibyte_npo2_be: fffffd fffffd
+int_multibyte_npo2_unsigned: 800001 800001
 bitfield_single: 05 05
 bitfield_multiple: 15 15
 const_int: 21000000 21000000
-bool_: 01 01
-float_: 37894160e51040c0 37894160e51040c0
 align: 0100000001 0100000001
 align_shift: 01000001 01000001
+bool_: 01 01
+float_: 37894160e51040c0 37894160e51040c0
 delimited_bytes: 313233343536373839300a0a68656c6f 313233343536373839300a0a68656c6f
 dynamic_bytes: 0568656c6c6f 0568656c6c6f
+dynamic_bytes_shared_len: 0568656c6c6f 0568656c6c6f
 remaining_bytes: 68656c6f31323334353637383930 68656c6f31323334353637383930
 dynamic_array: 0107 0107
-enum_: 016b 016b
+enum: 016b 016b
 enum_default: 03 03
 enum_external_deps: 016b 016b
 string: 746865206c6173742074657374 746865206c6173742074657374
-const_int bad: error magic
-int_multibyte_le bad: error eof
-enum_ bad: error tag
+dynamic_bytes: 00 00
+length_overflow: error range at f_val -
+npo2_max_plus_one: error range at f_val -
+npo2_max: ok ffff7f
+npo2_min: ok 000080
+npo2_min_minus_one: error range at f_val -
+bitfield_8: error range at f_val -
+bitfield_7: ok 07
+short: error eof at range0 0
+unknown_tag: error tag at august_val 1
