@@ -18,7 +18,7 @@ Mutable state across calls lives in an object's fields (a value lowered into a f
 snapshot). The parser's `next` and the writer's pieces stage json.atz's logic once each, in the methods here.
 """
 
-from ..target_mb import t
+from ..target_mb import set_func, t
 from . import json
 
 FILE = "json-dynamic.atz"
@@ -63,12 +63,9 @@ def _method(e, out, obj, name, arg_type, ret, body):
     out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.stage(body)))
 
 
-def _func(e, out, name, arg_type, ret, body):
+def _func(e, out, name, arg_type, ret, body_):
     """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
-    ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
-    out.append(e.let(name + "_b", e.def_func(e.v("d"), "json_dynamic." + name)))
-    out.append(e.func_impl(e.v(name + "_b"), arg_type, ret_type, e.option_type_none(), e.stage(body)))
-    out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+    set_func(e, out, "json_dynamic", name, arg_type, ret, body_)
 
 
 def _bytebuf(e, top):

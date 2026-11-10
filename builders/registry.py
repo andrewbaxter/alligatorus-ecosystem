@@ -163,6 +163,18 @@ PROJECTS = {
         ("shared-test-wasm.atz", "shared_test_wasm", ()),
         ("shared-test.atz", "shared_test", ()),
     ],
+    "model": [
+        ("themodel.atz", "themodel", ()),
+        ("themodel-test.atz", "themodel_test", ()),
+        ("themodel-dynamic.atz", "themodel_dynamic", ()),
+        ("themodel-dynamic-test.atz", "themodel_dynamic_test", ()),
+        ("model-json-dynamic.atz", "model_json_dynamic", ()),
+        ("model-json-dynamic-test.atz", "model_json_dynamic_test", ()),
+        ("inarybay.atz", "inarybay", ()),
+        ("inarybay-test.atz", "inarybay_test", ()),
+        ("inarybay-dynamic.atz", "inarybay_dynamic", ()),
+        ("inarybay-dynamic-test.atz", "inarybay_dynamic_test", ()),
+    ],
     "json": [
         ("json.atz", "json", ()),
         ("json-wasm.atz", "json_target", ("wasm",)),

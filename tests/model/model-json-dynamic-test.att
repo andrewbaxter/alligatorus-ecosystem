@@ -1,0 +1,11 @@
+{
+  "module": "../../code/model/model-json-dynamic-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "model-json-dynamic-test.expected"
+  ]
+}
