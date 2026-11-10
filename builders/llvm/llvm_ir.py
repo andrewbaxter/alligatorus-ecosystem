@@ -5869,6 +5869,7 @@ def module(e):
         "h_funcdep_call",
         True,
         "lebinding",
+        exception_type=im0(e, "lfn", "throws", asp(e, xx(e), in_(e, "ty"), "lfn")),
     )
     target_mb.dep_type(
         e,

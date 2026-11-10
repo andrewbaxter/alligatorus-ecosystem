@@ -2324,12 +2324,14 @@ def conv(e, fn, value, to):
     return e.call(fn, e.rec(p("value", value), p("to", to)))
 
 
-def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
+def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None):
     """A dependency as a callable type: its function value (its empty, what the dependency's lowering wrapper
     lowers to in a target body) calls the host function `h_fn` with the stored `fields` (name first) after its
     identity `id` (a fresh unique the constructor mints: two dependencies are the same only when they are the same
     instance, never because their names agree), and the call's argument when `with_argument`. The interface
     `<obj>_m` reads every field, so a target can define the dependency without calling it (a function reference).
+    `exception_type` is the function aspect's `exception_type` expression over the fields (what a call of the
+    dependency throws, so the caller guards it; none by default).
     """
     fields = [("id", unique_t(e))] + list(fields)
     def_iface(e, x, obj + "_m", *[p(f, ft) for f, ft in fields])
@@ -2364,7 +2366,7 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
             e.v(obj),
             asp_iface(e, "function"),
             p("call", body(e, e.ret(try_er(e, hf_rec(e, h_fn, *h_args), cve_t(e))))),
-            p("exception_type", e.option_type_lowered_none()),
+            p("exception_type", e.option_type_lowered_none() if exception_type is None else exception_type),
         )
     )
     x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding_obj))))
