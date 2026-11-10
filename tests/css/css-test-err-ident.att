@@ -1,0 +1,4 @@
+{
+  "module": "../../code/css/css-test-err-ident.atz",
+  "mode": "build_fail"
+}

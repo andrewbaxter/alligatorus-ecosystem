@@ -195,9 +195,6 @@ def fn_t(e, js, params, ret, throws=None):
     return e.call(e.fld(js, "fn"), e.rec(*fields))
 
 
-VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-
 def _jmod_t(e):
     return t(e, "jmod")
 
@@ -649,16 +646,6 @@ def _lines(e, insts, out, indent):
 
 def _frame(e, loc_):
     return e.call_m(in_(e, "frames"), "index", loc_)
-
-
-def _jw(e, piece, *args):
-    """One piece written to the json writer `w`."""
-    return e.call_m(e.v("w"), piece, args[0] if args else e.tup())
-
-
-def _utf8(e, text):
-    """A string's bytes, as the json writer takes keys and strings (unsigned)."""
-    return tm.ubytes(e, e.call(e.mb.eval_str_utf8(), text))
 
 
 def _line(e, text, frame):
@@ -5528,7 +5515,6 @@ def module(e):
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    x.append(e.let("jsond", e.import_local("jsond", "json-dynamic.atz")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_iface(e, x, "jtype_m", e.p("tag", str_(e)), e.p("base", ty(e)))
@@ -6787,111 +6773,31 @@ def module(e):
             e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
             e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))),
             e.foreach(in_(e, "exports"), "x", push(e, e.v("all"), _line_plain(e, e.v("x")))),
-            # Source map v3 over one source, the sidecar: every line with a frame is one segment at column 0 whose
-            # original line is the frame (the fields are deltas from the previous segment; only the line moves).
+            # The source map: srcmap.atz's over each line's frame.
             e.let("texts", e.list_new(str_(e))),
-            e.let("segs", e.list_new(str_(e))),
-            _cell(e, "prev", e.int_of(0)),
+            e.let("lfs", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
             e.foreach(
                 e.v("all"),
                 "ln",
                 e.seq(
                     push(e, e.v("texts"), e.call_m(e.v("ln"), "text", e.tup())),
-                    e.let("fo", e.call_m(e.v("ln"), "frame", e.tup())),
-                    e.if_else(
-                        e.fld(e.v("fo"), "is_some"),
-                        e.seq(
-                            push(
-                                e,
-                                e.v("segs"),
-                                e.cat(
-                                    e.s("AA"),
-                                    e.call_m(
-                                        outer(e),
-                                        "vlq",
-                                        e.mb.operator_sub(e.fld(e.v("fo"), "value"), _cv(e, "prev")),
-                                    ),
-                                    e.s("A"),
-                                ),
-                            ),
-                            e.mb.set(_cv(e, "prev"), e.fld(e.v("fo"), "value")),
-                        ),
-                        push(e, e.v("segs"), e.dstr("")),
-                    ),
+                    push(e, e.v("lfs"), e.call_m(e.v("ln"), "frame", e.tup())),
                 ),
             ),
-            # Source map v3 over one source: json-dynamic.atz's writer (host json at compile time).
-            e.let(
-                "w",
-                e.call(e.fld(e.lower(e.fld(e.v("jsond"), "writer")), "new"), e.tup()),
-            ),
-            _jw(e, "object_begin"),
-            _jw(e, "key", _utf8(e, e.s("version"))),
-            _jw(e, "int", e.int_of(3)),
-            _jw(e, "key", _utf8(e, e.s("sources"))),
-            _jw(e, "array_begin"),
-            _jw(e, "string", _utf8(e, a(e, "frames"))),
-            _jw(e, "array_end"),
-            _jw(e, "key", _utf8(e, e.s("names"))),
-            _jw(e, "array_begin"),
-            _jw(e, "array_end"),
-            _jw(e, "key", _utf8(e, e.s("mappings"))),
-            _jw(e, "string", _utf8(e, e.join(e.v("segs"), ";"))),
-            _jw(e, "object_end"),
             e.ret(
                 e.rec(
                     e.p("js", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
-                    e.p("map", e.cat(e.call_m(e.v("w"), "text", e.tup()), e.s("\n"))),
+                    e.p(
+                        "map",
+                        e.call_m(
+                            in_(e, "frames"),
+                            "map",
+                            e.rec(e.p("frames", a(e, "frames")), e.p("lines", e.v("lfs"))),
+                        ),
+                    ),
                     e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                 )
             ),
-        ),
-    )
-    method(
-        e,
-        x,
-        "jmod",
-        "vlq",
-        int_t(e),
-        str_(e),
-        e.seq(
-            e.let("b64", e.list_new(str_(e), *[e.s(c) for c in VLQ_ALPHABET])),
-            _cell(
-                e,
-                "v",
-                e.if_else(
-                    e.mb.operator_lt(e.v("arg"), e.int_of(0)),
-                    e.mb.operator_or(
-                        e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)),
-                        e.int_of(1),
-                    ),
-                    e.mb.operator_shl(e.v("arg"), e.int_of(1)),
-                ),
-            ),
-            _cell(e, "out", e.dstr("")),
-            e.mb.labeled(
-                "digits",
-                e.mb.loop(
-                    e.seq(
-                        e.let("digit", e.mb.operator_and(_cv(e, "v"), e.int_of(31))),
-                        e.mb.set(_cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))),
-                        e.let(
-                            "d",
-                            e.if_else(
-                                e.mb.operator_gt(_cv(e, "v"), e.int_of(0)),
-                                e.mb.operator_or(e.v("digit"), e.int_of(32)),
-                                e.v("digit"),
-                            ),
-                        ),
-                        e.mb.set(
-                            _cv(e, "out"),
-                            e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d"))),
-                        ),
-                        e.if_only(e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")),
-                    )
-                ),
-            ),
-            e.ret(_cv(e, "out")),
         ),
     )
 

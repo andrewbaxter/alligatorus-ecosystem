@@ -1,15 +1,18 @@
 // Checks an app dir's source map against its frame sidecar: every mapped position names an in-range frame at column
 // 0 of the one source (the sidecar's file name), and every frame's parent is an earlier frame. Prints the counts;
 // with -v, each mapped line of a js map.
-// Usage: node tests/tools/mapcheck.mjs <dir> [--wasm] [-v] [--parents]
-//   default: main.js + main.js.map (sidecar named by the map); --wasm: main.wasm.map (binaryen's; one segment per
-//   instruction, generated lines/columns are wasm binary offsets); --parents: fail unless some frame has a parent
+// Usage: node tests/tools/mapcheck.mjs <dir> [--text NAME | --wasm] [-v] [--parents]
+//   default: main.js + main.js.map (sidecar named by the map); --text NAME: NAME + NAME.map (a stylesheet's map);
+//   --wasm: main.wasm.map (binaryen's; one segment per instruction, generated lines/columns are wasm binary
+//   offsets); --parents: fail unless some frame has a parent
 import { readFileSync } from "node:fs";
 const dir = process.argv[2];
 const flags = process.argv.slice(3);
 const wasm = flags.includes("--wasm");
-const js = wasm ? [] : readFileSync(dir + "/main.js", "utf8").split("\n");
-const map = JSON.parse(readFileSync(dir + (wasm ? "/main.wasm.map" : "/main.js.map"), "utf8"));
+const ti = flags.indexOf("--text");
+const text = ti < 0 ? "main.js" : flags[ti + 1];
+const js = wasm ? [] : readFileSync(dir + "/" + text, "utf8").split("\n");
+const map = JSON.parse(readFileSync(dir + (wasm ? "/main.wasm.map" : "/" + text + ".map"), "utf8"));
 if (map.version !== 3 || map.sources.length !== 1) throw new Error("map header");
 const frames = JSON.parse(readFileSync(dir + "/" + map.sources[0], "utf8"));
 const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
