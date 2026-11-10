@@ -58,7 +58,9 @@ PROJECTS = {
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
         ("sqlite-3.51.atz", "sqlite", ()),
+        ("sqlite-rarray-3.51.atz", "sqlite_rarray", ()),
         ("sqlite-test.atz", "sqlite_test", ()),
+        ("sqlite-rarray-test.atz", "sqlite_rarray_test", ()),
         ("sqlite-trap-before.atz", "sqlite_test", ("before",)),
         ("sqlite-trap-done.atz", "sqlite_test", ("done",)),
         ("sqlite-trap-index.atz", "sqlite_test", ("index",)),

@@ -4,11 +4,14 @@ migration statements (one text per version, run with `exec`) and the query texts
 and each parameter is bound by its placeholder name (`?N`, from the built query's parameters). At run time every
 case runs on a fresh in-memory database; a failed check prints `fail <case>: <check>` and counts, an SQLite failure
 prints `fail <case>: threw` and counts (a query expected to fail is run in its own catch). The exit status is the number of failures.
+Each case's connection has sqlite-rarray-3.51.atz's `rarray` module registered, and an array parameter value is an
+array of its elements bound with `bind_array`, as the crate binds its `Rc<Vec<Value>>` arrays.
 """
 
 from ..apps import func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 from ..sqlite.sqlite import FILE as SQLITE_FILE
+from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE
 from . import sqlite
 from . import sqlite_db_spec as spec
 from ..eco_mb import p
@@ -64,7 +67,8 @@ class CaseDb(Case):
 def _params(x, out):
     """The parameter names of the spec expression/query `x`, in first-appearance order, into `out`."""
     if isinstance(x, tuple):
-        if len(x) == 3 and x[0] == "param" and isinstance(x[1], str):
+        # a parameter, or the array parameter of an `rarray` source
+        if len(x) == 3 and x[0] in ("param", "rarray", "grarray") and isinstance(x[1], str):
             if x[1] not in out:
                 out.append(x[1])
             return
@@ -190,6 +194,8 @@ def module(e, case_name):
     llvm_setup(e, top)
     top.append(e.let("sq", e.import_local("sqlite", SQLITE_FILE)))
     top.append(e.let("S", e.import_local("S", sqlite.FILE)))
+    top.append(e.let("rarray", e.import_local("sqlite", RARRAY_FILE)))
+    top.append(e.let("ra", e.call(e.fld(e.v("rarray"), "module"), e.v("ll"))))
     top.append(e.let("t_i64", e.fld(e.v("llvm"), "i64")))
     top.append(
         e.let("case_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
@@ -212,6 +218,8 @@ def module(e, case_name):
     i64 = lambda n: e.mb.as_(e.n(n), lo("t_i64"))
     text = lambda name: e.mb.as_(e.call(lo(name), e.tup()), sq("bytes_of"))
     call = lambda name, *args: e.call(sq(name), args[0] if len(args) == 1 else e.tup(*args))
+    ra = lambda name, *args: e.call(e.lower(e.fld(e.v("rarray"), name)), args[0] if len(args) == 1 else e.tup(*args))
+    rm = lambda name, *args: e.call(e.lower(e.fld(e.v("ra"), name)), args[0] if len(args) == 1 else e.tup(*args))
     puts = e.lower(e.fld(e.v("c"), "puts"))
 
     case_names = []
@@ -247,18 +255,37 @@ def module(e, case_name):
                 out.append(check(e.eq(e.call(e.fld(e.v(got), "at"), e.n(bi)), e.n(b)), where + " byte " + str(bi)))
             return out
 
-        def bind(stmt, idx, value):
+        def push(arr, value):
+            """Appends `value` (a spec value) to the array `arr`."""
             if value is None:
-                return call("bind_null", stmt, idx)
+                return ra("push_null", arr)
             if isinstance(value, bool) or isinstance(value, int):
-                return call("bind_int64", stmt, idx, i64(int(value)))
+                return ra("push_int64", arr, i64(int(value)))
             if isinstance(value, float):
-                return call("bind_double", stmt, idx, e.mb.as_(e.n(value), e.fld(e.lower(e.v("llvm")), "f64")))
+                return ra("push_double", arr, e.mb.as_(e.n(value), e.fld(e.lower(e.v("llvm")), "f64")))
             if isinstance(value, tuple):
-                return call("bind_blob", stmt, idx, text(literal(value[1])))
-            return call("bind_text", stmt, idx, text(literal(value)))
+                return ra("push_blob", arr, text(literal(value[1])))
+            return ra("push_text", arr, text(literal(value)))
 
-        stmts = [e.let("db", call("open", text(literal(":memory:")), sq("open_readwrite")))]
+        def bind(stmt, idx, value, arr):
+            """Statements binding `value` (a spec value; an array made as `arr`) to the parameter `idx`."""
+            if value is None:
+                return [call("bind_null", stmt, idx)]
+            if isinstance(value, bool) or isinstance(value, int):
+                return [call("bind_int64", stmt, idx, i64(int(value)))]
+            if isinstance(value, float):
+                return [call("bind_double", stmt, idx, e.mb.as_(e.n(value), e.fld(e.lower(e.v("llvm")), "f64")))]
+            if isinstance(value, tuple) and value[0] == "array":
+                return [
+                    e.let(arr, ra("new", e.tup())),
+                    *[push(e.v(arr), x) for x in value[1]],
+                    rm("bind_array", stmt, idx, e.v(arr)),
+                ]
+            if isinstance(value, tuple):
+                return [call("bind_blob", stmt, idx, text(literal(value[1])))]
+            return [call("bind_text", stmt, idx, text(literal(value)))]
+
+        stmts = [e.let("db", call("open", text(literal(":memory:")), sq("open_readwrite"))), rm("register", e.v("db"))]
         applied = []
         for si, step in enumerate(case["steps"]):
             kind = step[0]
@@ -293,7 +320,7 @@ def module(e, case_name):
                     ix = "ix_" + str(si) + "_" + pn
                     stmts.append(e.let(ix, call("bind_parameter_index", e.v(st), text(texts.binding(pi)))))
                     stmts.append(check(e.not_(e.eq(e.v(ix), e.n(0))), where + " param " + pn))
-                    stmts.append(bind(e.v(st), e.v(ix), params[pn]))
+                    stmts += bind(e.v(st), e.v(ix), params[pn], "arr_" + str(si) + "_" + pn)
                 if expect == "fail":
                     stmts.append(
                         e.mb.try_catch_finally(
