@@ -487,7 +487,7 @@ def _declare_parts(e):
                                 "body",
                                 e.call(
                                     e.eval_builtin("expr_seq"),
-                                    e.rec(p("loc", loc(e)), p("exprs", e.v("cells"))),
+                                    e.rec(p("loc", loc(e)), p("exprs", e.v("cells")), p("return_stop", e.b(True))),
                                 ),
                             ),
                         ),

@@ -38,6 +38,10 @@ PROJECTS = {
     "llvm": [
         ("llvm-ir-22.atz", "llvm_ir", ()),
         ("llvm-record-test.atz", "llvm_record_test", ()),
+        ("llvm-coro-test.atz", "llvm_coro_test", ()),
+        ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
+        ("llvm-exc-test.atz", "llvm_exc_test", ()),
+        ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
     ],
     "libc": [("libc-2.42.atz", "libc", ())],

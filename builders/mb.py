@@ -211,6 +211,12 @@ class Mb:
     def eval_aspect_field_use_dynamic(self):
         return self.builtin("eval", "aspect_field_use_dynamic")
 
+    def eval_aspect_element_use_dynamic(self):
+        return self.builtin("eval", "aspect_element_use_dynamic")
+
+    def eval_aspect_element_use_dynamic_id(self):
+        return self.builtin("eval", "aspect_element_use_dynamic_id")
+
     def eval_aspect_set(self):
         return self.builtin("eval", "aspect_set")
 

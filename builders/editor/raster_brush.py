@@ -678,7 +678,6 @@ def module(e):
                 k.set(j("ki"), k.add(j("ki"), e.n(1))),
                 setv("left", k.sub(v("left"), e.n(1))),
             ),
-            e.ret(k.sub(v("dabs"), v("left"))),
         ),
     )
     return library(e, x, TYPE_EXPORTS, EXPORTS)
