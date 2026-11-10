@@ -1,0 +1,19 @@
+{
+  "module": "../../code/css/css-test.atz",
+  "mode": "build",
+  "files": {
+    "style.css": [
+      "style.css"
+    ],
+    "style.css.map": [
+      "style.css.map"
+    ],
+    "frames.json": [
+      "frames.json"
+    ]
+  },
+  "check": [
+    "sh",
+    "css-test.sh"
+  ]
+}
