@@ -49,9 +49,7 @@ from ..target_mb import (
     count_let,
     cv_no,
     cv_of,
-    errs_t,
     fn_impl,
-    fn_throws,
     graft,
     hf,
     hf_rec,
@@ -65,7 +63,7 @@ from ..target_mb import (
     mapped,
     mk,
     mk_arg,
-    must_throw,
+    must_v,
     ok_cve,
     outer,
     p_,
@@ -1350,7 +1348,6 @@ def y_defs(e, y, exported, mod_t):
             p("await", e.mb.eval_value()),
         ),
     )
-    fn_throws(e, "coro_fn", errs_t(e))
     exported.append("coro_fn")
     m = e.v("m")
 
@@ -1370,7 +1367,7 @@ def y_defs(e, y, exported, mod_t):
             e.let("m", e.call_m(a(e, "mod"), "m", e.tup())),
             e.let(
                 "r",
-                must_throw(
+                must_v(
                     e,
                     e.call_m(
                         m,

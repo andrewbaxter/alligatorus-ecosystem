@@ -12,9 +12,9 @@ from ..target_mb import (
     accessor,
     and_b,
     body,
+    bool_t,
     count_let,
     count_loop,
-    bool_t,
     def_iface,
     def_obj,
     dfalse,
@@ -33,6 +33,7 @@ from ..target_mb import (
     str_,
     t,
     to_str,
+    variant_is,
 )
 
 # The member text a callback hook's import NAME carries (`<callback name>.<callback>`; the signature itself has no
@@ -93,19 +94,9 @@ MKINDS = ["op", "get", "set", "ctor", "const", "callback", "global", "intrinsic"
 KIND_VARIANTS = ["tk_" + n for n in TKINDS] + ["mk_" + n for n in MKINDS]
 
 
-def kind_is(e, kind, *names):
-    """Whether the kind value `kind` (a `tkind` or `mkind`) is one of the variants `names`."""
-    return e.match_of(
-        kind,
-        "__k",
-        e.mb.as_(e.b(False), e.mb.types_bool()),
-        *[e.p(n, e.mb.as_(e.b(True), e.mb.types_bool())) for n in names],
-    )
-
-
 def kind_eq(e, mine, theirs, names):
     """Whether two kind values of the same union (its variants `names`) are the same variant."""
-    return e.match_of(mine, "__k", None, *[e.p(n, kind_is(e, theirs, n)) for n in names])
+    return e.match_of(mine, "__k", None, *[e.p(n, variant_is(e, theirs, n)) for n in names])
 
 
 def kind_name(e, kind, names):
@@ -1884,7 +1875,7 @@ def module(e):
                         e.call_m(e.v("r"), "args", e.tup()),
                         "ua",
                         e.if_only(
-                            kind_is(
+                            variant_is(
                                 e,
                                 hf(
                                     e,
@@ -2026,7 +2017,7 @@ def module(e):
         body(
             e,
             e.if_only(
-                e.not_(kind_is(e, a(e, "kind"), "handle")),
+                e.not_(variant_is(e, a(e, "kind"), "handle")),
                 ret_m(e, e.opt_none(str_(e))),
             ),
             e.let("defs", e.call_m(a(e, "table"), "defs", e.tup())),
@@ -2467,7 +2458,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                kind_is(e, a(e, "kind"), "global"),
+                variant_is(e, a(e, "kind"), "global"),
                 e.seq(
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
                     e.mb.set(
@@ -2482,7 +2473,7 @@ def module(e):
             # the boundary) and returns the function's handle, typed as the callback; the function's parameters after
             # the object and its result are the callback's (`cb_args`, `cb_ret`).
             e.if_only(
-                kind_is(e, a(e, "kind"), "callback"),
+                variant_is(e, a(e, "kind"), "callback"),
                 e.seq(
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
                     e.mb.set(
@@ -2601,11 +2592,11 @@ def module(e):
             ),
             # The member kinds: the member's name (its overload index split off), `constructor` for a constructor.
             e.let("mname", _some_str(e, a(e, "member"), "member hook without a member")),
-            e.if_only(kind_is(e, a(e, "kind"), "intrinsic"), e.seq(*_intrinsic_sigs(e))),
+            e.if_only(variant_is(e, a(e, "kind"), "intrinsic"), e.seq(*_intrinsic_sigs(e))),
             e.let("sp", hf(e, "h_split_overload", e.v("mname"))),
             e.let("basev", e.rec(e.p("v", e.fld(e.v("sp"), "base")))),
             e.if_only(
-                kind_is(e, a(e, "kind"), "ctor"),
+                variant_is(e, a(e, "kind"), "ctor"),
                 e.seq(
                     e.mb.set(
                         e.fld(e.v("st"), "member"),
@@ -2618,9 +2609,9 @@ def module(e):
             e.let(
                 "mkind",
                 e.if_else(
-                    kind_is(e, a(e, "kind"), "op"),
+                    variant_is(e, a(e, "kind"), "op"),
                     e.dstr("op"),
-                    e.if_else(kind_is(e, a(e, "kind"), "ctor"), e.dstr("ctor"), e.dstr("attr")),
+                    e.if_else(variant_is(e, a(e, "kind"), "ctor"), e.dstr("ctor"), e.dstr("attr")),
                 ),
             ),
             e.let(
@@ -2676,7 +2667,7 @@ def module(e):
             e.if_only(
                 and_b(
                     e,
-                    kind_is(e, a(e, "kind"), "set"),
+                    variant_is(e, a(e, "kind"), "set"),
                     e.call_m(e.v("m"), "readonly", e.tup()),
                 ),
                 _sig_err(e, e.cat(e.s("readonly attribute "), e.v("mname"))),
@@ -2685,14 +2676,14 @@ def module(e):
                 e.not_(
                     or_b(
                         e,
-                        kind_is(e, a(e, "kind"), "ctor"),
+                        variant_is(e, a(e, "kind"), "ctor"),
                         e.call_m(e.v("m"), "static_", e.tup()),
                     )
                 ),
                 e.mb.set(e.fld(e.v("st"), "self"), e.b(True)),
             ),
             e.if_only(
-                kind_is(e, a(e, "kind"), "op", "ctor"),
+                variant_is(e, a(e, "kind"), "op", "ctor"),
                 e.foreach(
                     e.call_m(e.v("m"), "args", e.tup()),
                     "ar",
@@ -2728,7 +2719,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                kind_is(e, a(e, "kind"), "set"),
+                variant_is(e, a(e, "kind"), "set"),
                 push(
                     e,
                     e.v("args"),
@@ -2744,7 +2735,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                kind_is(e, a(e, "kind"), "ctor"),
+                variant_is(e, a(e, "kind"), "ctor"),
                 e.seq(
                     e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
                     e.mb.set(
@@ -2754,7 +2745,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                kind_is(e, a(e, "kind"), "op", "get"),
+                variant_is(e, a(e, "kind"), "op", "get"),
                 e.seq(
                     e.let(
                         "ar",
@@ -2776,7 +2767,7 @@ def module(e):
                 ),
             ),
             e.if_only(
-                kind_is(e, e.fld(e.v("st"), "ret_kind"), "buf"),
+                variant_is(e, e.fld(e.v("st"), "ret_kind"), "buf"),
                 _sig_err(e, e.cat(e.s("buffer-typed return of "), e.fld(e.v("basev"), "v"))),
             ),
             e.ret(_sig_of(e)),
@@ -2890,20 +2881,20 @@ def module(e):
         body(
             e,
             e.if_only(
-                kind_is(e, a(e, "kind"), "callback"),
+                variant_is(e, a(e, "kind"), "callback"),
                 ret_m(e, e.cat(a(e, "iface"), e.s("." + CALLBACK_MEMBER))),
             ),
             e.let(
                 "mname",
                 _some_str(e, a(e, "member"), "import name of a member hook without a member"),
             ),
-            e.if_only(kind_is(e, a(e, "kind"), "intrinsic"), ret_m(e, e.v("mname"))),
+            e.if_only(variant_is(e, a(e, "kind"), "intrinsic"), ret_m(e, e.v("mname"))),
             e.ret(
                 e.cat(
                     a(e, "iface"),
                     e.s("."),
                     e.v("mname"),
-                    e.if_else(kind_is(e, a(e, "kind"), "set"), e.dstr("="), e.dstr("")),
+                    e.if_else(variant_is(e, a(e, "kind"), "set"), e.dstr("="), e.dstr("")),
                 )
             ),
         ),

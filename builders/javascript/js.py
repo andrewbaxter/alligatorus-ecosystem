@@ -130,8 +130,6 @@ from ..target_mb import (
     unwrap_m,
     xx,
     xx_t,
-    errs_t,
-    must_throw,
 )
 
 TARGET = "js"
@@ -5405,7 +5403,6 @@ def _declaration_fns(e, y):
         ),
         e.mb.eval_value(),
     )
-    tm.fn_throws(e, "func_fn", errs_t(e))
     tm.fn_impl(
         e,
         y,
@@ -5414,7 +5411,7 @@ def _declaration_fns(e, y):
             e,
             e.let(
                 "sym",
-                must_throw(
+                must_v(
                     e,
                     e.call_m(
                         e.call_m(a(e, "mod"), "m", e.tup()),
@@ -5481,7 +5478,6 @@ def _declaration_fns(e, y):
         ),
         e.mb.eval_value(),
     )
-    tm.fn_throws(e, "gen_fn", errs_t(e))
     tm.fn_impl(
         e,
         y,
@@ -5490,7 +5486,7 @@ def _declaration_fns(e, y):
             e,
             e.let(
                 "sym",
-                must_throw(
+                must_v(
                     e,
                     e.call_m(
                         e.call_m(a(e, "mod"), "m", e.tup()),

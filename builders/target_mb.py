@@ -507,8 +507,9 @@ def unwrap_cve_t(e, res):
     return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
 
 
-def throw_err(e, loc_, msg):
-    """`msg`: expr or plain string."""
+def _err_out(e, loc_, msg, out):
+    """The error `msg` (expr or plain string) at `loc_` as a compile-error list, given to `out` (a function of the
+    list's expression)."""
     if isinstance(msg, str):
         msg = e.s(msg)
     return e.match_of(
@@ -516,8 +517,18 @@ def throw_err(e, loc_, msg):
         "__x",
         None,
         p("ok", e.mb.panic(e.s("unreachable"))),
-        p("errs", e.mb.throw_(e.v("__x"))),
+        p("errs", out(e.v("__x"))),
     )
+
+
+def throw_err(e, loc_, msg):
+    """Throws the compile error `msg` (expr or plain string)."""
+    return _err_out(e, loc_, msg, e.mb.throw_)
+
+
+def leave_err(e, loc_, msg):
+    """Like `throw_err` where no error channel exists: the error leaves by `compile_errs`."""
+    return _err_out(e, loc_, msg, lambda errs: compile_errs(e, errs))
 
 
 def compile_errs(e, errs):
@@ -1594,6 +1605,29 @@ def is_target_code(e, code_tp):
     )
 
 
+def variant_is(e, value, *names):
+    """Host expression: whether the union value `value` is one of the variants `names`."""
+    return e.match_of(
+        value,
+        "__k",
+        e.mb.as_(e.b(False), e.mb.types_bool()),
+        *[p(n, e.mb.as_(e.b(True), e.mb.types_bool())) for n in names],
+    )
+
+
+def set_func(e, out, qual, name, arg_type, ret, body_, exc=None, declare=True):
+    """A function of the definition set `d` declared (as `name_b`, named `qual.name`) and implemented in one step,
+    its value bound as `name`; `ret` is None for one yielding nothing, `exc` its exception type (None: it does not
+    throw). `declare` false: `name_b` and `name` are bound already (declared ahead of their bodies)."""
+    ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
+    exc_type = e.mb.opt_some_type(exc) if exc is not None else e.option_type_none()
+    if declare:
+        out.append(e.let(name + "_b", e.def_func(e.v("d"), qual + "." + name)))
+    out.append(e.func_impl(e.v(name + "_b"), arg_type, ret_type, exc_type, e.stage(body_)))
+    if declare:
+        out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+
+
 def fn_def(e, out, target, name, arg_type, ret):
     out.append(e.let(name + "_b", e.def_func(e.v("d"), target + "." + name)))
     out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
@@ -2425,7 +2459,6 @@ def dep_declare_impl(e, x, obj, target):
         e.rec(p("dep", e.mb.eval_value()), p("body", e.mb.types_expr())),
         e.mb.eval_value(),
     )
-    fn_throws(e, "c_func_impl", errs_t(e))
     not_dep = target + ": c_func_impl: dep must be a function dependency (c_func_declare)"
     dep_steps = [
         e.let(
@@ -2435,7 +2468,7 @@ def dep_declare_impl(e, x, obj, target):
                 "__s",
                 None,
                 p("ok", e.v("__s")),
-                p("errs", throw_err(e, e.v("dloc"), not_dep)),
+                p("errs", leave_err(e, e.v("dloc"), not_dep)),
             ),
         )
         for name, value, type_ in [
@@ -2455,7 +2488,7 @@ def dep_declare_impl(e, x, obj, target):
             *dep_steps,
             e.if_only(
                 e.fld(bim0(e, e.lower(t(e, obj + "_m")), "body", e.v("d")), "is_some"),
-                throw_err(
+                leave_err(
                     e,
                     e.v("dloc"),
                     e.cat(

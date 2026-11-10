@@ -44,10 +44,11 @@ from ..target_mb import (
     ty,
     unwrap_cve_m,
     unwrap_m,
+    variant_is,
     xx,
 )
 from ..javascript.js import fn_t
-from .webidl import INTRINSICS, kind_is
+from .webidl import INTRINSICS
 
 # The runtime's values (`js.func_fn`/`var_fn`/`global_fn` results: declared values) and types a hook refers to.
 RT_VALUES = [
@@ -675,12 +676,12 @@ def _arg_conversions(e, args_list, items):
                 e.let(
                     "x",
                     e.if_else(
-                        kind_is(e, e.v("ak"), "str", "buf"),
+                        variant_is(e, e.v("ak"), "str", "buf"),
                         _block(
                             e,
                             [*_take(e, "ap_"), *_take(e, "al")],
                             e.if_else(
-                                kind_is(e, e.v("ak"), "str"),
+                                variant_is(e, e.v("ak"), "str"),
                                 staged_in(
                                     e,
                                     _as_any(
@@ -713,10 +714,10 @@ def _arg_conversions(e, args_list, items):
                             e,
                             _take(e, "av"),
                             e.if_else(
-                                kind_is(e, e.v("ak"), "handle"),
+                                variant_is(e, e.v("ak"), "handle"),
                                 staged_in(e, e.call(_R(e, "h_get"), graft(e, e.v("av")))),
                                 e.if_else(
-                                    kind_is(e, e.v("ak"), "bool"),
+                                    variant_is(e, e.v("ak"), "bool"),
                                     staged_in(
                                         e,
                                         _as_any(
@@ -725,7 +726,7 @@ def _arg_conversions(e, args_list, items):
                                         ),
                                     ),
                                     e.if_else(
-                                        kind_is(e, e.v("ak"), "i64", "u64"),
+                                        variant_is(e, e.v("ak"), "i64", "u64"),
                                         staged_in(
                                             e,
                                             _as_any(
@@ -811,13 +812,13 @@ def _result(e, rk, r):
         e.let(
             "rx",
             e.if_else(
-                kind_is(e, rk, "void"),
+                variant_is(e, rk, "void"),
                 e.opt_none(e.mb.types_cve()),
                 e.if_else(
-                    kind_is(e, rk, "handle", "str"),
+                    variant_is(e, rk, "handle", "str"),
                     conv(e.call(_R(e, "h_new"), graft(e, r))),
                     e.if_else(
-                        kind_is(e, rk, "bool"),
+                        variant_is(e, rk, "bool"),
                         conv(
                             e.if_else(
                                 _any_cast(e, graft(e, r), _T(e, "bool")),
@@ -826,7 +827,7 @@ def _result(e, rk, r):
                             )
                         ),
                         e.if_else(
-                            kind_is(e, rk, "i64", "u64"),
+                            variant_is(e, rk, "i64", "u64"),
                             conv(
                                 e.call(
                                     e.fld(
@@ -850,7 +851,7 @@ def _finish(e, rk, ret_out, r):
     setter): the body's code value, valued with the converted result, or for a nullable result (`ret_out`) with
     the pair `[0, zero]`/`[1, value]` of the option's representation (a multi-value return).
     """
-    big = kind_is(e, rk, "i64", "u64")
+    big = variant_is(e, rk, "i64", "u64")
     return [
         *_result(e, rk, r),
         e.let("ret_arr_t", tm.in_(e, "ret_t")),
@@ -970,7 +971,7 @@ def _hook_gen(e, x):
                         staged_in(e, e.call(_R(e, "h_get"), graft(e, e.v("self_")))),
                     ),
                     e.if_else(
-                        kind_is(e, e.v("kind"), "ctor"),
+                        variant_is(e, e.v("kind"), "ctor"),
                         staged_in(
                             e,
                             reflect("reflect_get", _R(e, "global_this"), _lit(e, S("iface"))),
@@ -986,7 +987,7 @@ def _hook_gen(e, x):
             e.let(
                 "args",
                 e.if_else(
-                    kind_is(e, e.v("kind"), "set"),
+                    variant_is(e, e.v("kind"), "set"),
                     unwrap_cve_m(e, e.call_m(e.v("items"), "get", e.int_of(0))),
                     staged_in(
                         e,
@@ -998,7 +999,7 @@ def _hook_gen(e, x):
             e.let("args_v", _val(e, e.v("args"))),
             e.let("r_opt", e.rec(p("v", e.opt_none(e.mb.types_cve())))),
             e.if_only(
-                kind_is(e, e.v("kind"), "op"),
+                variant_is(e, e.v("kind"), "op"),
                 e.mb.set(
                     e.fld(e.v("r_opt"), "v"),
                     e.opt_some(
@@ -1020,7 +1021,7 @@ def _hook_gen(e, x):
                 ),
             ),
             e.if_only(
-                kind_is(e, e.v("kind"), "get"),
+                variant_is(e, e.v("kind"), "get"),
                 e.mb.set(
                     e.fld(e.v("r_opt"), "v"),
                     e.opt_some(
@@ -1037,7 +1038,7 @@ def _hook_gen(e, x):
                 ),
             ),
             e.if_only(
-                kind_is(e, e.v("kind"), "set"),
+                variant_is(e, e.v("kind"), "set"),
                 e.seq(
                     e.let(
                         "setr",
@@ -1058,7 +1059,7 @@ def _hook_gen(e, x):
                 ),
             ),
             e.if_only(
-                kind_is(e, e.v("kind"), "ctor"),
+                variant_is(e, e.v("kind"), "ctor"),
                 e.mb.set(
                     e.fld(e.v("r_opt"), "v"),
                     e.opt_some(
@@ -1075,7 +1076,7 @@ def _hook_gen(e, x):
                 ),
             ),
             e.if_only(
-                kind_is(e, e.v("kind"), "global"),
+                variant_is(e, e.v("kind"), "global"),
                 e.mb.set(
                     e.fld(e.v("r_opt"), "v"),
                     e.opt_some(e.mb.types_cve(), e.v("recv_v")),
@@ -1176,7 +1177,7 @@ def _tramp_gen(e, x):
 
     def zero(ck):
         return e.if_else(
-            e.lower(kind_is(e, ck, "i64", "u64")),
+            e.lower(variant_is(e, ck, "i64", "u64")),
             _as_any(e, e.mb.as_(e.n(0), _T(e, "bigint"))),
             _as_any(e, e.mb.as_(e.n(0), _T(e, "number"))),
         )
@@ -1184,10 +1185,10 @@ def _tramp_gen(e, x):
     def conv(ck, v):
         """The JS value `v` (its own type) as what the wasm function takes, an `any`."""
         return e.if_else(
-            e.lower(kind_is(e, ck, "handle", "str")),
+            e.lower(variant_is(e, ck, "handle", "str")),
             _as_any(e, e.call(_R(e, "h_new"), _as_any(e, v))),
             e.if_else(
-                e.lower(kind_is(e, ck, "bool")),
+                e.lower(variant_is(e, ck, "bool")),
                 _as_any(
                     e,
                     e.if_else(
@@ -1197,7 +1198,7 @@ def _tramp_gen(e, x):
                     ),
                 ),
                 e.if_else(
-                    e.lower(kind_is(e, ck, "i64", "u64")),
+                    e.lower(variant_is(e, ck, "i64", "u64")),
                     _as_any(e, e.call(e.fld(v, "trunc"), _T(e, "bigint"))),
                     _as_any(e, v),
                 ),
@@ -1326,12 +1327,12 @@ def _tramp_gen(e, x):
             e.let(
                 "rx",
                 e.if_else(
-                    kind_is(e, e.v("crk"), "void"),
+                    variant_is(e, e.v("crk"), "void"),
                     e.opt_none(e.mb.types_cve()),
                     e.opt_some(
                         e.mb.types_cve(),
                         e.if_else(
-                            kind_is(e, e.v("crk"), "bool"),
+                            variant_is(e, e.v("crk"), "bool"),
                             staged_in(
                                 e,
                                 e.mb.operator_ne(
@@ -1340,7 +1341,7 @@ def _tramp_gen(e, x):
                                 ),
                             ),
                             e.if_else(
-                                kind_is(e, e.v("crk"), "i64", "u64"),
+                                variant_is(e, e.v("crk"), "i64", "u64"),
                                 staged_in(
                                     e,
                                     e.call(
@@ -1392,25 +1393,25 @@ def _js_types(e, kind, side):
     passes it: numbers, bigints for 64-bit integers) or in JS (`side` "js": what a callback receives or returns: a
     handle or string as `any`, a bool, a bigint, a number). A host expression over the kind value `kind`.
     """
-    big = kind_is(e, kind, "i64", "u64")
+    big = variant_is(e, kind, "i64", "u64")
 
     def T(name):
         return e.mb.as_(e.v(name + "_t"), ty(e))
 
     if side == "wasm":
         return e.if_else(
-            kind_is(e, kind, "void"),
+            variant_is(e, kind, "void"),
             T("void"),
             e.if_else(big, T("bigint"), T("number")),
         )
     return e.if_else(
-        kind_is(e, kind, "void"),
+        variant_is(e, kind, "void"),
         T("void"),
         e.if_else(
-            kind_is(e, kind, "handle", "str"),
+            variant_is(e, kind, "handle", "str"),
             T("any"),
             e.if_else(
-                kind_is(e, kind, "bool"),
+                variant_is(e, kind, "bool"),
                 T("bool"),
                 e.if_else(big, T("bigint"), T("number")),
             ),
@@ -1481,7 +1482,7 @@ def _hook_params(e):
                     for flag, prefix in [("optional", "o"), ("nullable", "n")]
                 ],
                 e.if_else(
-                    kind_is(e, e.v("ak"), "str", "buf"),
+                    variant_is(e, e.v("ak"), "str", "buf"),
                     e.seq(
                         e.push(e.v("params"), e.cat(e.s("a"), e.v("n"), e.s("p"))),
                         e.push(e.v("ptys"), e.v("number_t")),
@@ -1509,7 +1510,7 @@ def _hook_ret_t(e):
             e.if_else(
                 _sig(e, "ret_out"),
                 e.if_else(
-                    kind_is(e, rk, "i64", "u64"),
+                    variant_is(e, rk, "i64", "u64"),
                     e.mb.as_(
                         jsc(
                             e,
@@ -1529,7 +1530,7 @@ def _hook_ret_t(e):
                     e.mb.as_(jsc(e, "array", e.p("elem", e.v("number_t"))), ty(e)),
                 ),
                 e.if_else(
-                    kind_is(e, rk, "handle", "str", "bool"),
+                    variant_is(e, rk, "handle", "str", "bool"),
                     e.mb.as_(e.v("number_t"), ty(e)),
                     e.v("rbase"),
                 ),
@@ -1628,7 +1629,7 @@ def _define(e):
                 e.let("optional", e.call_m(e.v("cp"), "optional", e.tup())),
                 e.let("nullable", e.call_m(e.v("cp"), "nullable", e.tup())),
                 e.if_only(
-                    kind_is(e, e.v("ck"), "buf"),
+                    variant_is(e, e.v("ck"), "buf"),
                     e.mb.panic(
                         e.cat(
                             e.s("webidl-js: buffer callback arguments are not supported: "),
@@ -1651,7 +1652,7 @@ def _define(e):
     cb.append(e.let("crk", _sig(e, "cb_ret")))
     cb.append(
         e.if_only(
-            kind_is(e, e.v("crk"), "handle", "str", "buf"),
+            variant_is(e, e.v("crk"), "handle", "str", "buf"),
             e.mb.panic(
                 e.cat(
                     e.s("webidl-js: callback result kind is not supported: "),
@@ -1670,7 +1671,7 @@ def _define(e):
         e.let(
             "cb_ret_t",
             e.if_else(
-                kind_is(e, e.v("crk"), "i64", "u64"),
+                variant_is(e, e.v("crk"), "i64", "u64"),
                 e.mb.as_(number, ty(e)),
                 _js_types(e, e.v("crk"), "js"),
             ),
@@ -1758,7 +1759,7 @@ def _define(e):
             ),
         )
     )
-    define.append(e.if_only(kind_is(e, e.v("kind"), "callback"), e.seq(*cb)))
+    define.append(e.if_only(variant_is(e, e.v("kind"), "callback"), e.seq(*cb)))
     # A member hook.
     define += _hook_params(e)
     define += _hook_ret_t(e)
