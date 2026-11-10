@@ -1,11 +1,11 @@
-"""The test model the model tests share: shapes (records, a union, containers, self reference and mutual
+"""The test model the model tests share: shapes (structs, a union, containers, self reference and mutual
 recursion), built by `shapes(e, top, tm)` into the binding `m` (the handles bound by name: `point`, `shape`,
 `circle`, `polygon`, `node`, `a_`, `b_`; `extra` the field handle of Polygon's last field)."""
 
 
 def shapes(e, top, tm, unions=True):
     """Appends to `top` the statements building the shapes model as `m`, `tm` the themodel import binding;
-    `unions`: with the Shape union (else the records alone)."""
+    `unions`: with the Shape union (else the structs alone)."""
     ref = e.fld(e.v(tm), "ref")
 
     def r(tag, arg=None):
@@ -54,7 +54,7 @@ def shapes(e, top, tm, unions=True):
     declare("A", "a_")
     declare("B", "b_")
     for h in ["point", "circle", "polygon", "node", "a_", "b_"]:
-        top.append(e.call_m(e.v(h), "record", e.tup()))
+        top.append(e.call_m(e.v(h), "struct", e.tup()))
     field("point", "x", f64(), "horizontal")
     field("point", "y", f64())
     if unions:

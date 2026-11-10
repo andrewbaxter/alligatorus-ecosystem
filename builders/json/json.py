@@ -403,11 +403,12 @@ def _utf8(e):
     cp = _reg(e, "cp")
 
     def part(shift, mask, add):
+        # the bits by shift and mask: the int ops every target has with integer meaning (js's `/` divides as floats)
         return _push(
             e,
             e.mb.operator_add(
                 _int(e, add),
-                e.mb.operator_mod(e.mb.operator_div(cp, _int(e, 1 << shift)), _int(e, mask)),
+                e.mb.operator_and(e.mb.operator_shr(cp, _int(e, shift)), _int(e, mask - 1)),
             ),
         )
 
@@ -536,7 +537,7 @@ def _value(e):
     """A value whose first byte is the lookahead (a key when the state wants one), or the end of a container just
     opened."""
     return e.seq(
-        _set(e, "is_key", e.mb.operator_div(_reg(e, "state"), _int(e, WANT_KEY))),
+        _set(e, "is_key", e.if_else(e.eq(_reg(e, "state"), e.n(WANT_KEY)), _int(e, 1), _int(e, 0))),
         e.if_only(
             e.eq(_reg(e, "fresh"), e.n(1)),
             e.seq(
@@ -679,7 +680,8 @@ def _int(e, value):
 
 
 def _write_int(e):
-    """The decimal digits of `value`, most significant first, found by a power of ten below it."""
+    """The decimal digits of `value`, most significant first, found by a power of ten below it: by integer division,
+    so for a target whose int divides as integers (a js number does not: a js writer writes its numbers' own text)."""
     return e.seq(
         _sep(e),
         e.let("v", _op(e, "value")),
@@ -736,8 +738,8 @@ def _escaped_byte(e, b):
         simple.append((e.eq(b, e.n(ord(ch))), _w_text(e, out)))
     control = e.seq(
         _w_text(e, "\\u00"),
-        _wv(e, _hex_digit(e, e.mb.operator_div(b, _int(e, 16)))),
-        _wv(e, _hex_digit(e, e.mb.operator_mod(b, _int(e, 16)))),
+        _wv(e, _hex_digit(e, e.mb.operator_shr(b, _int(e, 4)))),
+        _wv(e, _hex_digit(e, e.mb.operator_and(b, _int(e, 15)))),
     )
     return e.mb.if_of(simple + [(e.mb.operator_lt(b, e.n(0x20)), control)], _wv(e, b))
 

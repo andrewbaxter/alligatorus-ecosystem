@@ -26,7 +26,7 @@ scope and in the scopes it can see; an id names the node in errors):
 - `custom({scope, id, type, serials, read, write})` -> node: a value of the themodel ref `type` made by the function
   `read` from the serial nodes' values (one argument, or a tuple of them in order) and taken apart by `write` (the
   value to the serial values, one or a tuple), both plain functions of the target;
-- `object({scope, id, type})` -> node: a record of the model (`type` its handle); `field({obj, field, serial})` gives
+- `object({scope, id, type})` -> node: a struct of the model (`type` its handle); `field({obj, field, serial})` gives
   one of its fields (a field handle) the node `serial`'s value (whose ref must be the field's);
 - `enum_({scope, id, tag, type})` -> node: a union of the model read by the earlier node `tag`;
   `variant({enum_, id, variant, tag_value})` -> scope: the variant (a variant handle) chosen by the tag value (an
@@ -1581,8 +1581,8 @@ def _builders(e, top):
             e.match_of(
                 e.call_m0(arg("type"), "kind"),
                 "__hk",
-                _panic(e, e.s("an object's type is a record of the model: "), e.call_m0(arg("type"), "name")),
-                p("record", e.seq()),
+                _panic(e, e.s("an object's type is a struct of the model: "), e.call_m0(arg("type"), "name")),
+                p("struct", e.seq()),
             ),
             *new_node(
                 arg("id"), arg("scope"), _kind(e, "obj", p("type", arg("type")), p("fields", _new_list(e, "node")))

@@ -1,13 +1,13 @@
 """themodel.atz: abstract data models, pure metadata on the dynamic target: no target type is made here. A model is
-a graph of named datatypes (records and unions) whose fields and variants have descriptions and refer to each
+a graph of named datatypes (structs and unions) whose fields and variants have descriptions and refer to each
 other by handle, so types may be mutually recursive; a target producer (themodel-<target>.atz) makes the data
 structures of a model on its target, and format generators (model-json.atz, inarybay) make serializers over those.
 
 `model.new(())` yields a model `m`:
 - `m.declare({name, description})` -> handle: a named type, declared before it is defined, so any field may refer
   to it (`ref.named(handle)`); names are unique in a model.
-- `h.record(())` makes the handle a record; `h.field({name, description, type})` -> field adds a field (`type` a
-  ref; names are unique in the record) and yields the field handle, the one thing a generator is given to treat a
+- `h.struct(())` makes the handle a struct; `h.field({name, description, type})` -> field adds a field (`type` a
+  ref; names are unique in the struct) and yields the field handle, the one thing a generator is given to treat a
   field specially.
 - `h.union(())` makes the handle a union; `h.variant({name, description, payload})` -> variant adds a variant
   (`payload` an option of a ref: none for a variant carrying nothing).
@@ -17,8 +17,8 @@ structures of a model on its target, and format generators (model-json.atz, inar
 - `m.handle(name)` -> handle finds a declared type by name (panics when there is none).
 
 Handles are objects read through accessor methods (each taking `()`): a handle has `id` (a unique: the identity
-generators key on), `name`, `description`, `kind` (`kind.type`, matched: `undefined`, `record`, `union`), `fields`
-(the record's field handles in declaration order) and `variants` (the union's); a field has `id`, `name`,
+generators key on), `name`, `description`, `kind` (`kind.type`, matched: `undefined`, `struct`, `union`), `fields`
+(the struct's field handles in declaration order) and `variants` (the union's); a field has `id`, `name`,
 `description`, `type` (a ref); a variant has `id`, `name`, `description`, `payload` (an option of a ref); a model
 has `id`, `handles` (in declaration order) and `finished`.
 
@@ -158,7 +158,7 @@ def _refs(e, top):
 def _kind(e, top):
     top.append(e.let("kind_u", e.call_m0(e.v("d"), "union")))
     top.append(e.let("kind_t", e.fld(e.v("kind_u"), "type")))
-    for tag in ["undefined", "record", "union"]:
+    for tag in ["undefined", "struct", "union"]:
         top.append(
             e.let(
                 "kv_" + tag,
@@ -328,12 +328,12 @@ def _handle_obj(e, top):
                 "__k",
                 None,
                 p("undefined", e.mb.set(_in(e, "kind"), kind_of(tag))),
-                p("record", _panic(e, e.s("type "), _in(e, "name"), e.s(" is already defined"))),
+                p("struct", _panic(e, e.s("type "), _in(e, "name"), e.s(" is already defined"))),
                 p("union", _panic(e, e.s("type "), _in(e, "name"), e.s(" is already defined"))),
             ),
         )
 
-    _method(e, top, "handle", "record", e.tup(), None, become("record"))
+    _method(e, top, "handle", "struct", e.tup(), None, become("struct"))
     _method(e, top, "handle", "union", e.tup(), None, become("union"))
 
     def unique_name(list_, what):
@@ -363,7 +363,7 @@ def _handle_obj(e, top):
         t(e, "field"),
         e.seq(
             sealed_check(),
-            must_be("record", "field"),
+            must_be("struct", "field"),
             unique_name(_in(e, "fields"), "field"),
             e.let(
                 "__f",
@@ -550,7 +550,7 @@ def _model_obj(e, top):
                             ),
                         ),
                         p(
-                            "record",
+                            "struct",
                             e.foreach(e.call_m0(e.v("__h"), "fields"), "__f", check(e.call_m0(e.v("__f"), "type"))),
                         ),
                         p(
@@ -671,7 +671,7 @@ def _texts(e, top):
                             "__k",
                             None,
                             p("undefined", e.cat(e.s("undefined"))),
-                            p("record", e.cat(e.s("record"))),
+                            p("struct", e.cat(e.s("struct"))),
                             p("union", e.cat(e.s("union"))),
                         ),
                     ),
