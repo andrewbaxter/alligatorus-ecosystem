@@ -3411,7 +3411,7 @@ def _fn_call_impl(e, x, obj, params, ret, make_inst, callee, boundary):
         operand=lambda xx_, loc_, mod, ty_, cv: _operand(e, xx_, loc_, mod, ty_, cv),
         varargs=dfalse(e),
         is_void=lambda ty_: has(e, xx(e), ty_, "wvoid"),
-        call_void=lambda: make_inst(e.list_new(str_(e))),
+        call_void=lambda: [push(e, e.v("out"), make_inst(e.list_new(str_(e))))],
         call_valued=call_valued,
     )
 
@@ -10376,7 +10376,7 @@ def module(e):
         x,
         "wloop_t",
         e.s("loop"),
-        e.aspect_dispatch(lv(e, "wloop_m_id"), asp_id(e, "iterable")),
+        e.aspect_dispatch(lv(e, "wloop_m_id"), asp_id(e, "field"), asp_id(e, "bind")),
         can_cast_from_self(e),
         cast_from_self(e),
         no_cast_to(e),
@@ -10387,40 +10387,17 @@ def module(e):
     x.append(
         e.impl_interface(
             e.v("wloop_t"),
-            asp_iface(e, "iterable"),
-            e.p("element_type", mk_arg(e, "wunit", e.tup())),
-            e.p("loop_binding", mk_arg(e, "wbinding_none", e.tup())),
-            e.p(
-                "element_access",
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        code_none(e, loc(e)),
-                        e.call(e.eval_builtin("value_empty"), mk_arg(e, "wunit", e.tup())),
-                    ),
-                ),
-            ),
-            e.p(
-                "foreach",
-                body(
-                    e,
-                    e.let("mod", _xmod(e)),
-                    e.let("out", _insts_new(e)),
-                    append_code(e, e.v("out"), cve_code(e, a(e, "base"))),
-                    e.let("head", e.call_m(e.v("mod"), "fresh_label", e.tup())),
-                    push(e, e.v("out"), _inst_bare(e, "loop", e.p("name", e.v("head")))),
-                    append_code(e, e.v("out"), a(e, "element_bind")),
-                    append_code(e, e.v("out"), cve_code(e, a(e, "body"))),
-                    e.if_only(
-                        e.not_(cve_ended(e, a(e, "body"))),
-                        push(e, e.v("out"), _br_inst(e, e.v("head"))),
-                    ),
-                    push(e, e.v("out"), _inst0_bare(e, "end")),
-                    e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
-                ),
-            ),
+            e.mb.eval_aspect_bind(),
+            e.p("bind", tm.bind_empty(e, "webinding")),
         )
+    )
+    # The loop's iterator protocol: it is its own iterator, always steps, and yields the unit.
+    tm.unit_iterator_methods(
+        e,
+        x,
+        "wloop_t",
+        "loop",
+        lambda: e.call(e.eval_builtin("value_empty"), mk_arg(e, "wunit", e.tup())),
     )
 
     # `memory_grow(pages) -> i32` and `memory_copy((dst, src, n))`: the bulk memory instructions as callables.

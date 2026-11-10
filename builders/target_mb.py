@@ -1654,16 +1654,18 @@ def view_result(e, cv, typ):
     )
 
 
-def callable_type(e, x, obj, desc, fields, same, binding, stmts):
+def callable_type(e, x, obj, desc, fields, same, binding, stmts, exception_type=None):
     """A library's callable object type `obj` (a constructor, a converter) over `fields` (its own interface
     `<obj>_m`, every field exposed): described by `desc` (a host string expression), its own type, equal to another
-    object of the interface when `same(other)` holds, converting to and from nothing, bound by the empty binding
-    `binding`; its call runs the host statements `stmts` (over `function` and `argument`).
+    object of the interface when `same(other)` holds (`None`: any object of the interface), converting to and from
+    nothing, bound by the empty binding `binding`; its call runs the host statements `stmts` (over `function` and
+    `argument`) and throws `exception_type` (an expression over the object's fields; none by default).
     """
     iface = obj + "_m"
     def_iface(e, x, iface, *fields)
     def_obj(e, x, obj, "callable", e.rec(*fields))
     x.append(e.impl_interface(e.v(obj), t(e, iface), *[p(f, in_(e, f)) for f, _ in fields]))
+    is_iface = has(e, xx(e), a(e, "other"), iface)
     self_type(
         e,
         x,
@@ -1674,7 +1676,7 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts):
         cast_from_panic(e),
         no_cast_to(e),
         cast_to_panic(e),
-        body(e, e.ret(and_b(e, has(e, xx(e), a(e, "other"), iface), same(a(e, "other"))))),
+        body(e, e.ret(is_iface if same is None else and_b(e, is_iface, same(a(e, "other"))))),
     )
     x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding))))
     x.append(
@@ -1682,7 +1684,7 @@ def callable_type(e, x, obj, desc, fields, same, binding, stmts):
             e.v(obj),
             e.eval_builtin("aspect_function"),
             p("call", body(e, *stmts)),
-            p("exception_type", e.option_type_lowered_none()),
+            p("exception_type", e.option_type_lowered_none() if exception_type is None else exception_type),
         )
     )
 
@@ -2636,6 +2638,30 @@ def const_type_arg(e, label, cv, bind, fail=None):
     ]
 
 
+ITERATOR_METHODS = ["iter", "step", "get"]
+
+
+def unit_iterator_methods(e, x, obj, label, unit_value):
+    """The iterator protocol of a stateless iterable type `obj` whose iteration never ends (`loop`): `iter` is the
+    value itself, `step` always true (a constant: the loop's exit test folds away), `get` the unit `unit_value()`."""
+    for name, result in [
+        ("iter", lambda: cv_of(e, code_none(e, loc(e)), cve_value(e, recv_of(e)))),
+        ("step", lambda: staged_in(e, e.b(True))),
+        ("get", lambda: cv_of(e, code_none(e, loc(e)), unit_value())),
+    ]:
+        meth = obj + "_" + name + "_meth"
+        method_type(e, x, meth, label + "." + name)
+        x.append(
+            e.impl_interface(
+                e.v(meth),
+                asp_iface(e, "function"),
+                p("call", body(e, e.ret(ok_cve(e, result())))),
+                p("exception_type", e.option_type_lowered_none()),
+            )
+        )
+    method_fields(e, x, obj, [(name, obj + "_" + name + "_meth") for name in ITERATOR_METHODS])
+
+
 def method_fields(e, x, obj, methods, when=None):
     """`field` on `obj` values: `methods` is a list of `(name, meth_obj)` or `(name, meth_obj, fields)`; the field
     `name` yields a bound method, a value of the callable type `meth_obj` (a `method_type`, made with the further
@@ -3445,15 +3471,17 @@ def fn_call_impl(
     varargs,
     is_void,
     call_void,
-    call_valued
+    call_valued,
+    exception_type=None
 ):
     """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them)
     converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression), then the call
     yielding a value of `ret`. `callee` are the statements that append the callee's code to `out` and bind `fnv`;
     `boundary`: the callee is foreign (`boundary_arg`). The target supplies its instruction list (`insts_new`,
     `append_code`, `code_of`), its module (`xmod`), its operand value type `val_t` and reader `val_of(cv)`, the
-    conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the void call
-    statement `call_void()` and `call_valued()`: the statements of a valued call and the value they bind.
+    conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the statements of
+    a void call `call_void()` and `call_valued()`: the statements of a valued call and the value they bind;
+    `exception_type` is the aspect's `exception_type` expression (the exception the callee throws; none by default).
     """
     valued_stmts, valued_value = call_valued()
     x.append(
@@ -3536,7 +3564,7 @@ def fn_call_impl(
                     e.if_only(
                         is_void(ret),
                         e.seq(
-                            push(e, e.v("out"), call_void()),
+                            *call_void(),
                             ret_m(e, ok_cve(e, cv_no(e, code_of(e.v("out"))))),
                         ),
                     ),
@@ -3544,7 +3572,7 @@ def fn_call_impl(
                     e.ret(ok_cve(e, cv_of(e, code_of(e.v("out")), valued_value))),
                 ),
             ),
-            p("exception_type", e.option_type_lowered_none()),
+            p("exception_type", e.option_type_lowered_none() if exception_type is None else exception_type),
         )
     )
 
@@ -3889,6 +3917,19 @@ def zip_lists(e, la, lb, va, vb, elem_t, *body_):
                 *body_,
                 e.incr(e.fld(e.v("zj"), "v")),
             ),
+        ),
+    )
+
+
+def mapped(e, label, elem_t, items, var, f):
+    """Host expression: a new list of `elem_t`, `items` each through `f` (over the bound `var`)."""
+    acc_ = "__" + label
+    return e.mb.labeled(
+        label,
+        e.seq(
+            e.let(acc_, e.list_new(elem_t)),
+            e.foreach(items, var, push(e, e.v(acc_), f(e.v(var)))),
+            e.mb.return_to(label, e.v(acc_)),
         ),
     )
 

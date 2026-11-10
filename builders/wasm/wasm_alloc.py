@@ -205,7 +205,6 @@ def _malloc_body(e):
         e.seq(
             e.let("idx", _dep(e, "binidx", e.v("req"))),
             e.foreach(_hook(e, "loop_fn"), "_", bins),
-            e.mb.return_to("search", _i32(e, e.n(0))),
         ),
     )
     found = e.v("found")

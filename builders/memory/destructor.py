@@ -964,6 +964,7 @@ def _owned(e, x):
                 asp_id(e, "field"),
                 asp_id(e, "set"),
                 e.mb.eval_aspect_drop_dynamic_id(),
+                e.mb.eval_aspect_element_use_dynamic_id(),
                 lv(e, "owned_m_id"),
                 lv(e, "owner_m_id"),
             ],
@@ -1080,6 +1081,33 @@ def _owned(e, x):
                             cv_no(
                                 e,
                                 cat_m(e, e.v("c123"), cve_code(e, e.v("r")), cve_t(e)),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    # An owned value as the element of a compiler container (a dynamic list, array or map) has no owner binding to
+    # borrow from: the lifetimes tracker knows no root for it, so such an element cannot be used; the ecosystem
+    # containers (vec, map, set) hand out borrows with the container's provenance instead.
+    x.append(
+        e.impl_interface(
+            e.v("owned"),
+            e.mb.eval_aspect_element_use_dynamic(),
+            p(
+                "element_use_dynamic",
+                body(
+                    e,
+                    e.ret(
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("owned value ("),
+                                ty_desc(e, in_(e, "under")),
+                                e.s(") as an element of a compiler container: no owner to borrow it from; hold"
+                                    " owned values in an ecosystem container (vec, map, set)"),
                             ),
                         )
                     ),

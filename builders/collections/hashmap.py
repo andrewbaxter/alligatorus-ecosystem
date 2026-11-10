@@ -278,7 +278,6 @@ def _insert_body(e, tg, lay, h, key, depth):
                     ),
                 ),
             ),
-            e.mb.return_to("ins", _i32(e, 0)),
         ),
     )
 
@@ -418,7 +417,6 @@ def _find_body(e, tg, lay):
                 lambda idx: e.mb.return_to("f", _dep_call(e, "idx_some", BODY_HOST, idx)),
                 lambda idx: none,
             ),
-            none,
         ),
     )
 
@@ -490,7 +488,6 @@ def _remove_body(e, tg, lay, with_values):
                     ),
                     lambda idx: e.mb.return_to("r", _i1(e, False)),
                 ),
-                e.mb.return_to("r", _i1(e, False)),
             ),
         )
 

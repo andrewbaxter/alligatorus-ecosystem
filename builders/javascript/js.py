@@ -6,7 +6,7 @@ operators work as js defines them, `>>>` is number-only), `bool`, `string` (`+`,
 `undefined` (their value is `() as js.null`), `void` (a function's absent result), `any` (a value of any js type,
 what a handle table holds: every js value converts into it with `as`; out of it only the named conversion
 `any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{params:
-(T, ...), ret}`, `ctor{params, ret}` (a call is `new`), `array{elem}` (`length`, `a[i]`, `push`, `foreach`; a tuple
+(T, ...), ret}`, `ctor{params, ret}` (a call is `new`), `array{elem}` (`length`, `a[i]`, `push`, `iter`; a tuple
 converts to an array literal), `object{name}` (a nominal object type, identified by its name; `members{object,
 fields, methods}` declares its members, so declarations can refer to each other; a record with exactly its fields
 converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an untagged union
@@ -689,6 +689,7 @@ JT_IDENT = [
     "jglobal_m",
     "jfdep_m",
     "jarray_m",
+    "jcursor_m",
     "jrec_m",
     "jmethod_m",
     "jobj_m",
@@ -2806,8 +2807,8 @@ def _array_at_type(e, x):
 
 def _array_type(e, x):
     """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`, `a.pop()` (the
-    last element, which an empty array has not: the caller's to know), and `foreach` (`for (var x of a)`); a tuple of
-    elements converts to an array literal."""
+    last element, which an empty array has not: the caller's to know), and `a.iter()`, a `js.cursor` over it (so
+    `foreach` works); a tuple of elements converts to an array literal."""
     elem = in_(e, "elem")
     _js_type(
         e,
@@ -2815,7 +2816,7 @@ def _array_type(e, x):
         "jt_array",
         e.cat(e.s("array("), ty_desc(e, elem), e.s(")")),
         "jarray_m",
-        [asp_id(e, "field"), asp_id(e, "iterable"), op_id(e, "eq"), op_id(e, "ne")],
+        [asp_id(e, "field"), op_id(e, "eq"), op_id(e, "ne")],
         body(
             e,
             e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
@@ -2967,78 +2968,102 @@ def _array_type(e, x):
                     ),
                 ),
             ),
+            e.if_only(
+                tm.key_eq(e, a(e, "key"), "iter"),
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        _method_value(
+                            e,
+                            e.v("v"),
+                            _form_wrap(e, e.s("(a => ({a: a, i: 0}))")),
+                            _fn_sig(e, [], mk(e, "jt_cursor", e.p("elem", elem))),
+                        ),
+                    ),
+                ),
+            ),
             e.ret(err_cve(e, loc(e), e.cat(e.s("js: an array has no field "), tm.key_str(e, a(e, "key"))))),
         ),
     )
-    x.append(
-        e.impl_interface(
-            e.v("jt_array"),
-            asp_iface(e, "iterable"),
-            e.p("element_type", elem),
-            e.p(
-                "loop_binding",
-                mk(
+
+
+def _fn_sig(e, params, ret):
+    """A `jt_fn` signature with the parameter types `params`, returning `ret`, throwing nothing."""
+    return mk(
+        e,
+        "jt_fn",
+        e.p("params", e.list_new(ty(e), *params)),
+        e.p("ret", ret),
+        e.p("throws", e.opt_none(ty(e))),
+    )
+
+
+def _cursor_type(e, x):
+    """`js.cursor{elem}`: a cursor over a js array, `{a, i}` (the array and the count of elements stepped past),
+    the iterator protocol's `step()` (advances; whether an element was reached) and `get()` (the element reached)."""
+    elem = in_(e, "elem")
+    _js_type(
+        e,
+        x,
+        "jt_cursor",
+        e.cat(e.s("cursor("), ty_desc(e, elem), e.s(")")),
+        "jcursor_m",
+        [asp_id(e, "field")],
+        body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
+        body(e, e.ret(ok_cve(e, a(e, "cv")))),
+        body(
+            e,
+            e.ret(
+                and_b(
                     e,
-                    "jbinding",
-                    e.p("name", _fresh(e, _xmod_must(e, e.v("arg")))),
-                    e.p("ty", elem),
-                ),
+                    has(e, xx(e), a(e, "other"), "jcursor_m"),
+                    is_equal(e, xx(e), elem, acc(e, xx(e), a(e, "other"), "jcursor_m", "elem")),
+                )
             ),
-            e.p(
-                "element_access",
-                ok_cve(
+        ),
+        e.dstr("object"),
+        [("elem", elem)],
+    )
+    _field_impl(
+        e,
+        x,
+        "jt_cursor",
+        body(
+            e,
+            e.let("v", _to(e, outer(e), a(e, "value"))),
+            e.if_only(
+                tm.key_eq(e, a(e, "key"), "step"),
+                ret_m(
                     e,
-                    cv_of(
+                    ok_cve(
                         e,
-                        code_none(e, loc(e)),
-                        _jval(
+                        _method_value(
                             e,
-                            elem,
-                            e.call_m(
-                                reinterpret(e, a(e, "loop"), "jbinding"),
-                                "name",
-                                e.tup(),
-                            ),
+                            e.v("v"),
+                            _form_wrap(e, e.s("(c => c.i < c.a.length ? (c.i++, true) : false)")),
+                            _fn_sig(e, [], _bool_t(e)),
                         ),
                     ),
                 ),
             ),
-            e.p(
-                "foreach",
-                body(
+            e.if_only(
+                tm.key_eq(e, a(e, "key"), "get"),
+                ret_m(
                     e,
-                    e.let("arr", _to(e, outer(e), a(e, "base"))),
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("arr"))),
-                    e.let(
-                        "name",
-                        e.call_m(reinterpret(e, a(e, "loop"), "jbinding"), "name", e.tup()),
-                    ),
-                    push(
+                    ok_cve(
                         e,
-                        e.v("out"),
-                        _inst(
+                        _method_value(
                             e,
-                            _cat(
-                                e,
-                                "for (var ",
-                                e.v("name"),
-                                " of ",
-                                _jv_expr(e, e.v("arr")),
-                                ") {",
-                            ),
-                            loc(e),
+                            e.v("v"),
+                            _form_wrap(e, e.s("(c => c.a[c.i - 1])")),
+                            _fn_sig(e, [], elem),
                         ),
                     ),
-                    e.let("bi", _insts_new(e)),
-                    _append_code(e, e.v("bi"), a(e, "element_bind")),
-                    _append_code(e, e.v("bi"), cve_code(e, a(e, "body"))),
-                    _push_indented(e, e.v("bi"), e.dstr(""), "  "),
-                    push(e, e.v("out"), _inst(e, e.s("}"), loc(e))),
-                    e.ret(ok_cve(e, cv_no(e, _code_of(e, e.v("out"))))),
                 ),
             ),
-        )
+            e.ret(err_cve(e, loc(e), e.cat(e.s("js: a cursor has no field "), tm.key_str(e, a(e, "key"))))),
+        ),
     )
 
 
@@ -5534,6 +5559,7 @@ def module(e):
     def_iface(e, x, "jglobal_m", e.p("name", str_(e)), e.p("ty", ty(e)))
     def_iface(e, x, "jfdep_m", *[e.p(f, ft) for f, ft in _fdep_fields(e)])
     def_iface(e, x, "jarray_m", e.p("elem", ty(e)))
+    def_iface(e, x, "jcursor_m", e.p("elem", ty(e)))
     def_iface(
         e,
         x,
@@ -5687,6 +5713,7 @@ def module(e):
     def_obj(e, x, "jt_slot", "js slot type", e.rec(e.p("name", str_(e)), e.p("base", ty(e))))
     def_obj(e, x, "jglobal", "js global", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
     def_obj(e, x, "jt_array", "js array type", e.rec(e.p("elem", ty(e))))
+    def_obj(e, x, "jt_cursor", "js array cursor type", e.rec(e.p("elem", ty(e))))
     def_obj(
         e,
         x,
@@ -7097,6 +7124,7 @@ def module(e):
     _global_type(e, x)
     _fdep_type(e, x)
     _array_at_type(e, x)
+    _cursor_type(e, x)
     _array_type(e, x)
     _record_type(e, x)
     _method_type(e, x)
