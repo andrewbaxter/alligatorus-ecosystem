@@ -130,7 +130,7 @@ from .borrows import (
     rec_xl,
     retag,
     retag_m,
-    retag_v,
+    retag_use,
     root_drop_m,
     same_set,
     setter_set,
@@ -488,7 +488,7 @@ def _assign_checks(e, owned, under):
         ),
         e.let(
             "tmp",
-            binding_use(e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e))),
+            unwrap_cve_m(e, binding_use(e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e)))),
         ),
     ]
 
@@ -777,7 +777,7 @@ def _obinding_impl(e, x):
                     e.let("__ev", e.call_m(tr(e), "event", gen())),
                     _lvl_event(e, in_(e, "lvl")),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,
@@ -827,7 +827,7 @@ def _obinding_impl(e, x):
                     _lvl_release(e, in_(e, "lvl"), in_(e, "id"), code_t(e)),
                     e.let(
                         "cv",
-                        binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))),
+                        unwrap_m(e, binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))), code_t(e)),
                     ),
                     e.let("c1", _destroy_m(e, in_(e, "owned"), e.v("cv"), code_t(e))),
                     e.let(
@@ -1106,8 +1106,10 @@ def _owned(e, x):
                             e.cat(
                                 e.s("owned value ("),
                                 ty_desc(e, in_(e, "under")),
-                                e.s(") as an element of a compiler container: no owner to borrow it from; hold"
-                                    " owned values in an ecosystem container (vec, map, set)"),
+                                e.s(
+                                    ") as an element of a compiler container: no owner to borrow it from; hold"
+                                    " owned values in an ecosystem container (vec, map, set)"
+                                ),
                             ),
                         )
                     ),

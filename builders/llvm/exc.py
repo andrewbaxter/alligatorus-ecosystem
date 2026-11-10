@@ -438,17 +438,21 @@ def target_hooks(e):
                 e.let("b", unwrap_m(e, _initial_bind(e, xx(e), loc(e), a(e, "callee_exc"), e.v("s")), opt_code_t)),
                 e.let(
                     "used",
-                    bim(
+                    unwrap_m(
                         e,
-                        e.mb.eval_binding(),
-                        "use",
-                        e.v("b"),
-                        e.rec(
-                            p("xx", xx(e)),
-                            p("loc", loc(e)),
-                            p("setter", e.call(e.eval_builtin("binding_setter_consumed"), e.tup())),
-                            p("code", code_none(e, loc(e))),
+                        bim(
+                            e,
+                            e.mb.eval_binding(),
+                            "use",
+                            e.v("b"),
+                            e.rec(
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("setter", e.call(e.eval_builtin("binding_setter_consumed"), e.tup())),
+                                p("code", code_none(e, loc(e))),
+                            ),
                         ),
+                        opt_code_t,
                     ),
                 ),
                 e.let(

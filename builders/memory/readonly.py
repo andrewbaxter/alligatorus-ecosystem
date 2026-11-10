@@ -67,7 +67,7 @@ from .borrows import (
     dispatch,
     rec_xl,
     retag_m,
-    retag_v,
+    retag_use,
     setter_set,
     setter_t,
 )
@@ -174,7 +174,7 @@ def plain_binding(e, x, obj, setter_obj, wrap_type, make):
             binding_t(e),
             p(
                 "use",
-                retag_v(
+                retag_use(
                     e,
                     binding_use(
                         e,
@@ -376,7 +376,7 @@ def _sealed(e, x):
             binding_t(e),
             p(
                 "use",
-                retag_v(
+                retag_use(
                     e,
                     binding_use(
                         e,

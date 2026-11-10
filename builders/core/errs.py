@@ -11,6 +11,8 @@ target), so independent sub-results report their errors together instead of the 
 - `add((c, res))` (a const function) adds a failure's errors to `c` and yields nothing: for results kept in a
   list (a loop's), which wrapped results cannot be the elements of; `end` then throws before the list is read.
 - `end(c)` (a const function) throws `c`'s errors when it holds any.
+- `leave(c)` (a const function) is `end` for code with no error channel: `c`'s errors leave by
+  `eval.compile_errors` (ending control; the stage boundary reports them) when it holds any.
 
 The order is: wrap every independent result first, then read any of them. Reading a failed result throws the
 errors gathered so far, and results wrapped after that point are never evaluated. A failed result that is never
@@ -40,6 +42,7 @@ from ..target_mb import (
     body,
     bool_t,
     cast_value,
+    compile_errs,
     const_eval_in,
     const_fn,
     cve_has,
@@ -389,13 +392,14 @@ def _wrap(e, x):
     )
 
 
-def _end(e, x):
-    """`end(c)`: staged in the caller (so the throw is the caller's, guarded by its catch or exception type)."""
+def _exit_fn(e, x, bind, name, exit_):
+    """The const function `name` (bound as `bind`) taking a collector: staged in the caller, its errors leave by
+    `exit_(errors)` when it holds any."""
     const_fn(
         e,
         x,
-        "end_b",
-        "errs.end",
+        bind,
+        name,
         body(
             e,
             e.let("ccv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), errs_t(e), a(e, "argument")))),
@@ -407,13 +411,24 @@ def _end(e, x):
                     e.stage(
                         e.seq(
                             e.let("__c", e.mb.graft(e.v("ccv"))),
-                            e.if_only(e.not_(e.eq(e.fld(e.v("__c"), "len"), e.int_of(0))), e.mb.throw_(e.v("__c"))),
+                            e.if_only(e.not_(e.eq(e.fld(e.v("__c"), "len"), e.int_of(0))), exit_(e.v("__c"))),
                         )
                     ),
                 )
             ),
         ),
     )
+
+
+def _end(e, x):
+    """`end(c)`: a throw, staged in the caller (so it is the caller's, guarded by its catch or exception type)."""
+    _exit_fn(e, x, "end_b", "errs.end", e.mb.throw_)
+
+
+def _leave(e, x):
+    """`leave(c)`: where no error channel exists (a hook whose contract yields a plain value, module code at its
+    runtime), `c`'s errors leave by `eval.compile_errors`."""
+    _exit_fn(e, x, "leave_b", "errs.leave", lambda errs: compile_errs(e, errs))
 
 
 def _add(e, x):
@@ -486,6 +501,7 @@ def module(e):
     fn_impl(e, x, "collector", body(e, e.ret(e.list_new(e.mb.builtin("types", "expr_err")))))
     _add(e, x)
     _end(e, x)
+    _leave(e, x)
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
@@ -493,6 +509,7 @@ def module(e):
                 p("collector", e.v("collector")),
                 p("add", e.fld(e.v("add_b"), "func")),
                 p("end", e.fld(e.v("end_b"), "func")),
+                p("leave", e.fld(e.v("leave_b"), "func")),
                 p("wrap", e.fld(e.v("wrap_b"), "func")),
             )
         )

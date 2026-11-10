@@ -44,7 +44,7 @@ frame it maps to); the render joins them and writes the source map (one segment 
 from .. import target_mb as tm
 
 from .. import target_mb
-from ..core import srcmap, values
+from ..core import errs, srcmap, values
 from ..target_mb import (
     er_cve_t,
     er_str_t,
@@ -130,6 +130,8 @@ from ..target_mb import (
     unwrap_m,
     xx,
     xx_t,
+    deferred_m,
+    errs_fn,
 )
 
 TARGET = "js"
@@ -720,9 +722,10 @@ def _op_impl(e, x, obj, op_, rty, expr_of, unary=False):
     """`op_` on `obj` values: both operands converted to this type (`outer`), the result a pure expression of type
     `rty`; `expr_of(a, b)` gives the expression (an expr) from the operands' expressions.
     """
-    stmts = [e.let("o1", _to(e, outer(e), a(e, "base")))]
+    items = [("o1", cast_value(e, xx(e), loc(e), outer(e), a(e, "base")))]
     if not unary:
-        stmts.append(e.let("o2", _to(e, outer(e), a(e, "reference"))))
+        items.append(("o2", cast_value(e, xx(e), loc(e), outer(e), a(e, "reference"))))
+    stmts = deferred_m(e, cve_t(e), *items)
     stmts.append(e.let("out", _insts_new(e)))
     stmts.append(_append_code(e, e.v("out"), cve_code(e, e.v("o1"))))
     if not unary:
@@ -744,8 +747,12 @@ def _short_impl(e, x, op_, test):
                 op_,
                 body(
                     e,
-                    e.let("o1", _to(e, outer(e), a(e, "base"))),
-                    e.let("o2", _to(e, outer(e), a(e, "reference"))),
+                    *deferred_m(
+                        e,
+                        cve_t(e),
+                        ("o1", cast_value(e, xx(e), loc(e), outer(e), a(e, "base"))),
+                        ("o2", cast_value(e, xx(e), loc(e), outer(e), a(e, "reference"))),
+                    ),
                     e.let("r", _fresh(e, _xmod(e))),
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("o1"))),
@@ -5527,6 +5534,7 @@ def module(e):
         entries.append(e.p(str(b), e.s(text)))
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
     x.append(e.let("jsond", e.import_local("jsond", "json-dynamic.atz")))
     x.append(e.let("d", e.define()))
@@ -5943,6 +5951,7 @@ def module(e):
         "h_args",
         body(
             e,
+            e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
             count_let(e, "np"),
             count_loop(e, "np", a(e, "params")),
             e.let("elems", e.list_new(cve_t(e))),
@@ -5984,10 +5993,14 @@ def module(e):
                             "__r",
                             None,
                             e.p("ok", push(e, e.v("elems"), e.v("__r"))),
-                            e.p("errs", ret_m(e, e.eresult_errs(args_t, e.v("__r")))),
+                            e.p("errs", e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
                         ),
                     ),
                 ),
+            ),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("__ec"), "len"), e.int_of(0))),
+                ret_m(e, e.eresult_errs(args_t, e.v("__ec"))),
             ),
             count_let(e, "ne"),
             count_loop(e, "ne", e.v("elems")),
@@ -6031,10 +6044,14 @@ def module(e):
                                 push(e, e.v("exprs"), _jv_expr(e, e.v("__r"))),
                             ),
                         ),
-                        e.p("errs", ret_m(e, e.eresult_errs(args_t, e.v("__r")))),
+                        e.p("errs", e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
                     ),
                     e.incr(e.fld(e.v("i"), "v")),
                 ),
+            ),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("__ec"), "len"), e.int_of(0))),
+                ret_m(e, e.eresult_errs(args_t, e.v("__ec"))),
             ),
             e.ret(
                 e.eresult_ok(
@@ -6134,7 +6151,7 @@ def module(e):
             e.mb.eval_binding(),
             e.p(
                 "use",
-                cv_of(e, a(e, "code"), _jval(e, in_(e, "ty"), in_(e, "name"), place=True)),
+                ok_cve(e, cv_of(e, a(e, "code"), _jval(e, in_(e, "ty"), in_(e, "name"), place=True))),
             ),
             e.p("drop", binding_drop_body(e)),
             e.p("fork", outer(e)),

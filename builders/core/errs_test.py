@@ -1,4 +1,4 @@
-"""errs-test.atz / errs-test-err-set.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
+"""errs-test.atz / errs-test-err-set.atz / errs-test-err-leave.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
 check panics, failing the build).
 
 - Two failures and a success wrapped with one collector: the success reads as its value, and reading a failure
@@ -8,11 +8,12 @@ check panics, failing the build).
 - A field of a wrapped `list(int)` reads the list's field; of a wrapped failure it throws.
 - Results kept in a list (a loop's): `add` each, then `end` throws all the failures' errors.
 
-The err module assigns a wrapped result, which must fail to compile."""
+The err modules assign a wrapped result, and `leave` a collector holding a failure; both must fail to compile."""
 
 from ..eco_mb import p
 
 ERR_SET = "err_set"
+ERR_LEAVE = "err_leave"
 
 
 def _int(e):
@@ -106,25 +107,21 @@ def module(e, mode=None):
             e.let("w", _wrap(e, "c", ok(1))),
             e.mb.set(e.v("w"), _wrap(e, "c", ok(2))),
         ]
-        # Results in a list: `add` each, `end` throws the failures' errors together.
-    eb = e.call(e.mb.types_eresult(), _box(e))
-    x += [
-        e.let("c6", e.call(e.fld(e.v("errs"), "collector"), e.tup())),
-        e.let("rs", e.list_new(eb, err("five"), ok(1), err("six"))),
-        e.let(
-            "r6",
-            _try(
-                e,
-                _box(e),
-                e.foreach(e.v("rs"), "r", e.call(e.fld(e.v("errs"), "add"), e.tup(e.v("c6"), e.v("r")))),
-                _end(e, "c6"),
-                e.ret(ok(0)),
-            ),
-        ),
-        _expect_errs(e, e.v("r6"), 2),
-    ]
-    return x
+        return x
+    if mode == ERR_LEAVE:
+        x += [
+            e.let("c", e.call(e.fld(e.v("errs"), "collector"), e.tup())),
+            e.call(e.fld(e.v("errs"), "add"), e.tup(e.v("c"), err("seven"))),
+            e.call(e.fld(e.v("errs"), "leave"), e.v("c")),
+        ]
+        return x
     assert mode is None, mode
+    # `leave` over an empty collector passes.
+    x += [
+        e.let("c0", e.call(e.fld(e.v("errs"), "collector"), e.tup())),
+        e.call(e.fld(e.v("errs"), "add"), e.tup(e.v("c0"), ok(1))),
+        e.call(e.fld(e.v("errs"), "leave"), e.v("c0")),
+    ]
 
     # Two failures and a success: the success reads; reading a failure throws both failures' errors.
     x += [

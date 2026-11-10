@@ -14,7 +14,7 @@ alike define two items. The module's SipHash key block is reached through `mod.s
 
 from .. import target_mb as tm
 
-from ..core import meta, srcmap, values
+from ..core import errs, meta, srcmap, values
 from ..target_mb import (
     INT_SPECS,
     er_str_t,
@@ -65,7 +65,10 @@ from ..target_mb import (
     cve_code,
     cve_ended,
     cve_has,
+    cast_parts_deferred,
     cve_t,
+    deferred,
+    errs_fn,
     cve_type,
     cve_value,
     def_iface,
@@ -1834,49 +1837,10 @@ def _composite_impls(e, x):
             e.let("own", part_types_of(a(e, "ty"))),
             e.let("held", acc(e, a(e, "xx"), a(e, "ty"), "wtuple", "held")),
             e.let("wvals", e.list_new(lt(e, "wval"))),
-            e.foreach(
-                e.v("own"),
-                "en",
-                e.seq(
-                    e.let(
-                        "part",
-                        must_throw(e, e.call_m(a(e, "parts"), "get", e.fld(e.v("en"), "key"))),
-                    ),
-                    e.if_else(
-                        e.call_m(e.v("held"), "has", e.fld(e.v("en"), "key")),
-                        e.seq(
-                            e.let(
-                                "hc",
-                                must_throw(
-                                    e,
-                                    cast_value(
-                                        e,
-                                        a(e, "xx"),
-                                        a(e, "loc"),
-                                        e.fld(e.v("en"), "value"),
-                                        e.v("part"),
-                                    ),
-                                ),
-                            ),
-                            append_code(e, e.v("out"), cve_code(e, e.v("hc"))),
-                        ),
-                        e.seq(
-                            e.let(
-                                "v",
-                                _operand(
-                                    e,
-                                    a(e, "xx"),
-                                    a(e, "loc"),
-                                    a(e, "mod"),
-                                    e.fld(e.v("en"), "value"),
-                                    e.v("part"),
-                                ),
-                            ),
-                            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                            push(e, e.v("wvals"), _wval_of(e, e.v("v"))),
-                        ),
-                    ),
-                ),
+            *cast_parts_deferred(
+                e,
+                lambda ty_, cv: _operand(e, a(e, "xx"), a(e, "loc"), a(e, "mod"), ty_, cv),
+                lambda cv: push(e, e.v("wvals"), _wval_of(e, cv)),
             ),
             e.ret(cv_of(e, _code_of(e, e.v("out")), _wval_multi(e, a(e, "ty"), e.v("wvals")))),
         ),
@@ -4414,6 +4378,7 @@ def module(e):
     x = []
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
     for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
@@ -5865,9 +5830,12 @@ def module(e):
         body(
             e,
             e.let("out", _insts_new(e)),
-            e.let("a2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "a"))),
+            *deferred(
+                e,
+                ("a2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "a")), cve_t(e)),
+                ("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b")), cve_t(e)),
+            ),
             append_code(e, e.v("out"), cve_code(e, e.v("a2"))),
-            e.let("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b"))),
             append_code(e, e.v("out"), cve_code(e, e.v("b2"))),
             e.let("r", _fresh(e, a(e, "mod"), a(e, "res"))),
             push(
@@ -5893,9 +5861,12 @@ def module(e):
         body(
             e,
             e.let("out", _insts_new(e)),
-            e.let("a2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "a"))),
+            *deferred(
+                e,
+                ("a2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "a")), cve_t(e)),
+                ("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b")), cve_t(e)),
+            ),
             append_code(e, e.v("out"), cve_code(e, e.v("a2"))),
-            e.let("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b"))),
             append_code(e, e.v("out"), cve_code(e, e.v("b2"))),
             e.let("i1", _int_ty(e, "i1")),
             e.let("r", _fresh(e, a(e, "mod"), e.v("i1"))),
@@ -10330,7 +10301,7 @@ def module(e):
 
     accessor(e, x, "wbinding", "ty", ty(e))
     accessor(e, x, "wbinding", "slot", _wval_t(e))
-    binding_impl(e, x, "wbinding", cv_of(e, a(e, "code"), in_(e, "slot")), binding_drop_body(e))
+    binding_impl(e, x, "wbinding", ok_cve(e, cv_of(e, a(e, "code"), in_(e, "slot"))), binding_drop_body(e))
     binding_impl(
         e,
         x,

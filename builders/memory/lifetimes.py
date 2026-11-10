@@ -62,7 +62,7 @@ from .borrows import (
     path_t,
     rec_xl,
     retag_m,
-    retag_v,
+    retag_use,
     setter_set,
     setter_t,
 )
@@ -1196,7 +1196,7 @@ def _lbinding_impl(e, x):
                 e.seq(
                     _event(e, set_(), in_(e, "gen")),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,
@@ -1686,7 +1686,7 @@ def _lat(e, x):
                 e.seq(
                     _event(e, lat_set(), in_(e, "gen")),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,

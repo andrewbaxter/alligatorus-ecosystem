@@ -503,6 +503,98 @@ def try_er(e, call, result_type):
     )
 
 
+def errs_fn(e, name):
+    """errs.atz's `name` (the module binds `errs`) from a host function body, one stage below the module."""
+    return e.lower(e.fld(e.v("errs"), name))
+
+
+def deferred(e, *items, c="__ec"):
+    """Statements binding each `(name, call, type)` of `items` (independent calls throwing `list(expr_err)`, in a host
+    function declaring that exception) to its value: every call runs first, its errors gathered by an errs.atz
+    collector `c`, and only then are the values read, so the first failed one throws the errors of all of them."""
+    out = [e.let(c, e.call(errs_fn(e, "collector"), e.tup()))]
+    for name, call, type_ in items:
+        out.append(e.let(name + "__w", e.call(errs_fn(e, "wrap"), e.tup(e.v(c), try_er(e, call, type_)))))
+    for name, _, type_ in items:
+        out.append(e.let(name, e.mb.as_(e.v(name + "__w"), type_)))
+    return out
+
+
+def deferred_m(e, ret_inner, *items, c="__ec"):
+    """`deferred` for a method body returning an eresult of `ret_inner` (no exception to throw): each `(name, res)`
+    of `items` (independent eresult(cve) results) is computed first and its errors gathered; when any failed the
+    method returns all their errors, else each `name` is bound to its value."""
+    out = [e.let(c, e.call(errs_fn(e, "collector"), e.tup()))]
+    for name, res in items:
+        out.append(e.let(name + "__r", res))
+        out.append(e.call(errs_fn(e, "add"), e.tup(e.v(c), e.v(name + "__r"))))
+    out.append(
+        e.if_only(
+            e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(0))),
+            ret_m(e, e.eresult_errs(ret_inner, e.v(c))),
+        )
+    )
+    for name, _ in items:
+        out.append(e.let(name, unwrap_m(e, e.v(name + "__r"), ret_inner)))
+    return out
+
+
+def cast_parts_deferred(e, operand, push_value):
+    """Statements of a register target's `h_cast_parts` (in a host function declaring `list(expr_err)`, binding
+    `out`, `own` and `held`): each part of `parts` converted to its slot's type (a held part cast as a value, a slot
+    part made an operand by `operand(type, cv)`), all of them before any is read, so every part's errors are
+    thrown together; then their code appended in order and each slot part's value given to `push_value(cv)`."""
+    key = e.fld(e.v("en"), "key")
+    return [
+        e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
+        e.let("__pr", e.map_new(e.mb.types_constkey(), er_cve_t(e))),
+        e.foreach(
+            e.v("own"),
+            "en",
+            e.seq(
+                e.let(
+                    "__r",
+                    try_er(
+                        e,
+                        e.mb.labeled(
+                            "__pc",
+                            e.seq(
+                                e.let("part", must_throw(e, e.call_m(a(e, "parts"), "get", key))),
+                                e.mb.return_to(
+                                    "__pc",
+                                    e.if_else(
+                                        e.call_m(e.v("held"), "has", key),
+                                        must_throw(
+                                            e,
+                                            cast_value(
+                                                e, a(e, "xx"), a(e, "loc"), e.fld(e.v("en"), "value"), e.v("part")
+                                            ),
+                                        ),
+                                        operand(e.fld(e.v("en"), "value"), e.v("part")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        cve_t(e),
+                    ),
+                ),
+                e.call(errs_fn(e, "add"), e.tup(e.v("__ec"), e.v("__r"))),
+                e.call_m(e.v("__pr"), "put", e.tup(key, e.v("__r"))),
+            ),
+        ),
+        e.call(errs_fn(e, "end"), e.v("__ec")),
+        e.foreach(
+            e.v("own"),
+            "en",
+            e.seq(
+                e.let("v", must_throw(e, e.call_m(e.v("__pr"), "get", key))),
+                append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                e.if_only(e.not_(e.call_m(e.v("held"), "has", key)), push_value(e.v("v"))),
+            ),
+        ),
+    ]
+
+
 def unwrap_cve_t(e, res):
     return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
 
@@ -1384,6 +1476,12 @@ def target_drop_body(e):
     )
 
 
+def use_then(e, res, on_ok, result_type):
+    """The eresult of `result_type`: `on_ok(u)` over the value `u` of the binding use `res` (an eresult(cve)), or
+    `res`'s errors."""
+    return e.match_of(res, "__u", None, p("ok", on_ok(e.v("__u"))), p("errs", e.eresult_errs(result_type, e.v("__u"))))
+
+
 def binding_drop_body(e):
     """Binding `drop`: consume the binding's value and drop it through the target."""
     used = bim(
@@ -1398,7 +1496,12 @@ def binding_drop_body(e):
             p("code", code_none(e, loc(e))),
         ),
     )
-    return e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", used)))
+    return use_then(
+        e,
+        used,
+        lambda u: e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", u))),
+        e.mb.types_code(),
+    )
 
 
 def type_can_cast_from(e, xx_, loc_, self_, src):
@@ -2052,10 +2155,13 @@ def def_empty_binding(e, x, obj, desc):
             e.mb.eval_binding(),
             p(
                 "use",
-                cv_of(
+                ok_cve(
                     e,
-                    code_none(e, loc(e)),
-                    e.call(e.eval_builtin("value_empty"), in_(e, "ty")),
+                    cv_of(
+                        e,
+                        code_none(e, loc(e)),
+                        e.call(e.eval_builtin("value_empty"), in_(e, "ty")),
+                    ),
                 ),
             ),
             p("drop", e.eresult_ok(e.mb.types_code(), code_none(e, loc(e)))),
@@ -2912,7 +3018,7 @@ def handle_binding(e, x, obj, desc):
             bt,
             p(
                 "use",
-                retag_values(
+                use_then(
                     e,
                     bim(
                         e,
@@ -2934,7 +3040,8 @@ def handle_binding(e, x, obj, desc):
                             p("code", a(e, "code")),
                         ),
                     ),
-                    in_(e, "ty"),
+                    lambda u: ok_cve(e, retag_values(e, u, in_(e, "ty"))),
+                    cve_t(e),
                 ),
             ),
             p(

@@ -56,7 +56,7 @@ def module(e):
         e.impl_interface(
             e.v("dbinding"),
             e.mb.eval_binding(),
-            p("use", cv_of(e, code_none(e, loc(e)), cve_value(e, in_(e, "cv")))),
+            p("use", ok_cve(e, cv_of(e, code_none(e, loc(e)), cve_value(e, in_(e, "cv"))))),
             p("drop", e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", in_(e, "cv"))))),
             p("fork", outer(e)),
             p("merge", e.eresult_ok(e.mb.eval_binding(), outer(e))),

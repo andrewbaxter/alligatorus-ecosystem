@@ -9,7 +9,7 @@ spells it (`gmod.ir`); a record with exactly its fields converts to it.
 
 from .. import target_mb as tm
 
-from ..core import values
+from ..core import errs, values
 from ..target_mb import (
     er_str_t,
     bind_fresh_impl,
@@ -98,6 +98,10 @@ from ..target_mb import (
     unwrap_m,
     xx,
     xx_t,
+    deferred,
+    errs_fn,
+    er_cve_t,
+    must_throw,
 )
 
 from .glsl_flow import (
@@ -347,8 +351,6 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
-            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             e.let("ad", _desc_of(e, xx(e), a(e, "self"))),
             e.if_only(
                 e.not_(cve_has(e, a(e, "b"))),
@@ -367,7 +369,12 @@ def _def_arith(e, x):
                     e.mb.as_(_scalar_t(e, e.fld(e.v("ad"), "kind")), ty(e)),
                 ),
             ),
-            e.let("bv", _operand(e, xx(e), loc(e), e.v("bt"), a(e, "b"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), e.v("bt"), a(e, "b")), cve_t(e)),
+            ),
+            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.let("bd", _desc_of(e, xx(e), e.v("bt"))),
             e.if_only(
@@ -475,9 +482,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             e.if_only(
                 e.not_(is_target_code(e, cve_code(e, e.v("bv")))),
                 ret_m(
@@ -543,9 +553,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.ret(
                 hf_rec(
@@ -575,9 +588,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.ret(
                 hf_rec(
@@ -640,46 +656,78 @@ def _def_arith(e, x):
                     e.p("mat", e.int_of(0)),
                 ),
             ),
+            e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
+            e.let("__cr", e.map_new(str_(e), er_cve_t(e))),
+            e.let("__ct", e.map_new(str_(e), ty(e))),
+            e.let("ci", e.rec(e.p("v", e.int_of(0)))),
+            # Every argument checked and converted first; its errors, and the others', thrown together.
             e.foreach(
                 e.v("elems"),
                 "ec",
                 e.seq(
-                    e.if_only(
+                    e.if_else(
                         e.not_(cve_has(e, e.v("ec"))),
-                        throw_err(e, loc(e), "argument has no value"),
-                    ),
-                    e.let("et0", cve_type(e, e.v("ec"))),
-                    e.let(
-                        "et",
-                        e.if_else(
-                            has(e, xx(e), e.v("et0"), "gtype"),
-                            e.if_else(
-                                has(e, xx(e), e.v("et0"), "ggtype_m"),
-                                acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
-                                e.v("et0"),
+                        e.call(
+                            errs_fn(e, "add"),
+                            e.tup(e.v("__ec"), err_cve(e, loc(e), "argument has no value")),
+                        ),
+                        e.seq(
+                            e.let("et0", cve_type(e, e.v("ec"))),
+                            e.let(
+                                "et",
+                                e.if_else(
+                                    has(e, xx(e), e.v("et0"), "gtype"),
+                                    e.if_else(
+                                        has(e, xx(e), e.v("et0"), "ggtype_m"),
+                                        acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
+                                        e.v("et0"),
+                                    ),
+                                    e.mb.as_(_scalar_t(e, e.fld(e.v("td"), "kind")), ty(e)),
+                                ),
                             ),
-                            e.mb.as_(_scalar_t(e, e.fld(e.v("td"), "kind")), ty(e)),
+                            e.let("r", try_er(e, _operand(e, xx(e), loc(e), e.v("et"), e.v("ec")), cve_t(e))),
+                            e.call(errs_fn(e, "add"), e.tup(e.v("__ec"), e.v("r"))),
+                            e.let("ed", _desc_of(e, xx(e), e.v("et"))),
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))),
+                                e.call(
+                                    errs_fn(e, "add"),
+                                    e.tup(
+                                        e.v("__ec"),
+                                        err_cve(
+                                            e,
+                                            loc(e),
+                                            e.cat(
+                                                e.s("glsl: "),
+                                                ty_desc(e, a(e, "ty")),
+                                                e.s(" constructs from "),
+                                                e.fld(e.v("td"), "kind"),
+                                                e.s(" components, not "),
+                                                ty_desc(e, e.v("et")),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            e.call_m(e.v("__cr"), "put", e.tup(to_str(e, e.fld(e.v("ci"), "v")), e.v("r"))),
+                            e.call_m(e.v("__ct"), "put", e.tup(to_str(e, e.fld(e.v("ci"), "v")), e.v("et"))),
                         ),
                     ),
-                    e.let("ev", _operand(e, xx(e), loc(e), e.v("et"), e.v("ec"))),
+                    e.incr(e.fld(e.v("ci"), "v")),
+                ),
+            ),
+            e.call(errs_fn(e, "end"), e.v("__ec")),
+            e.let("cj", e.rec(e.p("v", e.int_of(0)))),
+            e.foreach(
+                e.v("elems"),
+                "_",
+                e.seq(
+                    e.let("ck", to_str(e, e.fld(e.v("cj"), "v"))),
+                    e.let("ev", must_throw(e, e.call_m(e.v("__cr"), "get", e.v("ck")))),
+                    e.let("et", e.call_m(e.v("__ct"), "get", e.v("ck"))),
+                    e.let("ed", _desc_of(e, xx(e), e.v("et"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("ev"))),
                     push(e, e.v("exprs"), _gv_expr(e, e.v("ev"))),
-                    e.let("ed", _desc_of(e, xx(e), e.v("et"))),
-                    e.if_only(
-                        e.not_(e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))),
-                        throw_err(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s("glsl: "),
-                                ty_desc(e, a(e, "ty")),
-                                e.s(" constructs from "),
-                                e.fld(e.v("td"), "kind"),
-                                e.s(" components, not "),
-                                ty_desc(e, e.v("et")),
-                            ),
-                        ),
-                    ),
                     e.if_only(
                         e.fld(e.v("ed"), "mat"),
                         e.mb.set(e.fld(e.v("st"), "mat"), e.int_of(1)),
@@ -697,6 +745,7 @@ def _def_arith(e, x):
                         ),
                     ),
                     e.incr(e.fld(e.v("st"), "n")),
+                    e.incr(e.fld(e.v("cj"), "v")),
                 ),
             ),
             e.let(
@@ -4210,6 +4259,7 @@ def _def_builtins(e, x):
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     # A builtin call argument's descriptor: a glsl type's descriptor, or a numeric constant (any non-bool scalar).
     x.append(e.let("gargd_u", e.call_m0(e.v("d"), "union")))
@@ -4608,7 +4658,7 @@ def _def_data(e, x):
             e.mb.eval_binding(),
             e.p(
                 "use",
-                cv_of(e, a(e, "code"), _gval_new(e, in_(e, "ty"), in_(e, "name"))),
+                ok_cve(e, cv_of(e, a(e, "code"), _gval_new(e, in_(e, "ty"), in_(e, "name")))),
             ),
             e.p("drop", binding_drop_body(e)),
             e.p("fork", outer(e)),

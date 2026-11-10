@@ -17,7 +17,6 @@ from .. import target_mb as tm
 
 from ..eco_mb import p
 from ..target_mb import (
-    must_v,
     a,
     acc,
     and_b,
@@ -71,6 +70,7 @@ from ..target_mb import (
     type_can_convert,
     unwrap_cve_m,
     unwrap_m,
+    use_then,
     xx,
 )
 
@@ -102,10 +102,10 @@ def retag(e, cv, type_):
     )
 
 
-def retag_v(e, cv, type_):
-    """Retags where no error channel exists (binding use); a failure here is a bug upstream of the binding, reported
-    as the compile errors it is."""
-    return must_v(e, try_er(e, retag(e, cv, type_), cve_t(e)))
+def retag_use(e, res, type_):
+    """A wrapping binding's `use` (an eresult(cve)): the value of the under binding's use `res` viewed as `type_`;
+    `res`'s errors, or the retag's, as they are."""
+    return use_then(e, res, lambda u: try_er(e, retag(e, u, type_), cve_t(e)), cve_t(e))
 
 
 def under_bind(e, label, under, br_t, between=()):
@@ -1730,7 +1730,7 @@ def _lbb_impl(e, x):
                     e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     e.let("rid", _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e))),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,
