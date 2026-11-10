@@ -4,7 +4,7 @@ case's schema as `s_<case>` (its top scope as `sc_<case>`), given the bindings `
 
 from ..eco_mb import p
 
-# (record name, fields) of the model; an int field is (signed, bits).
+# (struct name, fields) of the model; an int field is (signed, bits).
 RECORDS = [
     ("Fixed", [("f", "bytes")]),
     ("U8", [("f", (False, 8))]),
@@ -63,7 +63,7 @@ def model(e, top):
             e.let("h_" + name, e.call_m(e.v("m"), "declare", e.rec(p("name", e.s(name)), p("description", e.s("")))))
         )
     for name, fields in RECORDS:
-        top.append(e.call_m(e.v("h_" + name), "record", e.tup()))
+        top.append(e.call_m(e.v("h_" + name), "struct", e.tup()))
         for fname, spec in fields:
             top.append(
                 e.let(
