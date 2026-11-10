@@ -1,0 +1,4 @@
+{
+  "module": "../../code/core/errs-test-err-set.atz",
+  "mode": "build_fail"
+}
