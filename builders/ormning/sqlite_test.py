@@ -313,42 +313,47 @@ class Case:
                 )
             )
         if "with" in cl:
-            rec, ctes = cl["with"]
-            cte_vals = []
-            for cid, cols, body, junctions in ctes:
-                c = self.fresh("cte")
-                stmts.append(e.let(c, e.call(self.lib("cte", "new"), e.tup(e.dstr(cid), self.body(body)))))
-                for cname, ctype in cols:
-                    if ctype is None:
-                        stmts.append(e.call_m(e.v(c), "column_inferred", e.dstr(cname)))
-                    else:
-                        stmts.append(e.call_m(e.v(c), "column", e.tup(e.dstr(cname), self.type_(ctype))))
-                for op, js in junctions:
-                    stmts.append(
-                        e.call_m(
-                            e.v(c),
-                            "body_junction",
-                            e.call(
-                                self.lib("junction", "new"),
-                                e.tup(e.call(self.lib("junction", op), e.tup()), self.body(js)),
-                            ),
-                        )
-                    )
-                cte_vals.append(e.v(c))
-            stmts.append(
-                e.call_m(
-                    qv,
-                    "with",
-                    e.call(
-                        self.lib("with"),
-                        e.tup(
-                            e.list_new(self.lib("cte", "type"), *cte_vals), self.mb.as_(e.b(rec), self.mb.types_bool())
-                        ),
-                    ),
-                )
-            )
+            stmts += self.with_(qv, cl["with"])
         lbl = self.fresh("sel")
         return self.mb.labeled(lbl, e.seq(*stmts, self.mb.return_to(lbl, qv)))
+
+    def with_(self, qv, w):
+        """The statements setting the `with` clause `w` (`(recursive, [cte...])`) of the select or delete `qv`."""
+        e = self.e
+        rec, ctes = w
+        stmts = []
+        cte_vals = []
+        for cid, cols, body, junctions in ctes:
+            c = self.fresh("cte")
+            stmts.append(e.let(c, e.call(self.lib("cte", "new"), e.tup(e.dstr(cid), self.body(body)))))
+            for cname, ctype in cols:
+                if ctype is None:
+                    stmts.append(e.call_m(e.v(c), "column_inferred", e.dstr(cname)))
+                else:
+                    stmts.append(e.call_m(e.v(c), "column", e.tup(e.dstr(cname), self.type_(ctype))))
+            for op, js in junctions:
+                stmts.append(
+                    e.call_m(
+                        e.v(c),
+                        "body_junction",
+                        e.call(
+                            self.lib("junction", "new"),
+                            e.tup(e.call(self.lib("junction", op), e.tup()), self.body(js)),
+                        ),
+                    )
+                )
+            cte_vals.append(e.v(c))
+        stmts.append(
+            e.call_m(
+                qv,
+                "with",
+                e.call(
+                    self.lib("with"),
+                    e.tup(e.list_new(self.lib("cte", "type"), *cte_vals), self.mb.as_(e.b(rec), self.mb.types_bool())),
+                ),
+            )
+        )
+        return stmts
 
     def query(self, spec):
         """A query record (a labeled block making it)."""
@@ -376,6 +381,8 @@ class Case:
             _, t, cl = spec[:3]
             stmts.append(e.let(q, e.call(self.lib("delete", "new"), e.v("t_" + t))))
             stmts += test_common.alias_sources(self, qv, cl, "using")
+            if "with" in cl:
+                stmts += self.with_(qv, cl["with"])
         else:
             raise ValueError(spec)
         if "where" in cl:
