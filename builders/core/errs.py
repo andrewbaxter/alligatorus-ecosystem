@@ -8,6 +8,8 @@ target), so independent sub-results report their errors together instead of the 
   anything `T` converts to) take the value when `res` succeeded and otherwise throw everything `c` holds at that
   moment (a `list(expr_err)`, so the code reading it is one that declares, or catches, that exception type). A
   wrapped result is not assignable; it binds, is passed and dropped as `res`.
+- `add((c, res))` (a const function) adds a failure's errors to `c` and yields nothing: for results kept in a
+  list (a loop's), which wrapped results cannot be the elements of; `end` then throws before the list is read.
 - `end(c)` (a const function) throws `c`'s errors when it holds any.
 
 The order is: wrap every independent result first, then read any of them. Reading a failed result throws the
@@ -77,7 +79,7 @@ FILE = "errs.atz"
 TARGET = "errs"
 
 
-def _ok_type(e, rt):
+def _ok_type(e, name, rt):
     """The `ok` variant's type of the eresult type `rt` (statements binding it to `okt`, leaving the const function
     with an error when `rt` is no eresult)."""
     union_t = asp_iface(e, "union")
@@ -93,7 +95,7 @@ def _ok_type(e, rt):
         e.let("uk", lookup(e, xx(e), rt, union_t)),
         e.if_only(
             e.not_(e.fld(e.v("uk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "errs.wrap: the result is not an eresult")),
+            ret_m(e, err_cve(e, loc(e), name + ": the result is not an eresult")),
         ),
         e.let("vs", e.pipe(e.fld(e.v("uk"), "value"), e.fld(union_t, "variants"), e.tup())),
         e.if_only(
@@ -104,7 +106,7 @@ def _ok_type(e, rt):
                     and_b(e, key_is(0, "ok"), key_is(1, "errs")),
                 )
             ),
-            ret_m(e, err_cve(e, loc(e), "errs.wrap: the result is not an eresult")),
+            ret_m(e, err_cve(e, loc(e), name + ": the result is not an eresult")),
         ),
         e.let("okt", e.fld(e.call_m(e.v("vs"), "get", e.int_of(0)), "type")),
     ]
@@ -278,6 +280,58 @@ def _wt(e, x):
     )
 
 
+def _pair_arg(e, name):
+    """Statements reading the const function `name`'s argument `(collector, result)`: `ccv` the collector, `rcv` the
+    result, `rt` its eresult type and `okt` the `ok` type, leaving with the parts' errors together."""
+    return [
+        e.let("argv", a(e, "argument")),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), name + ": argument has no value")),
+        ),
+        e.let("tk", tuple_parts(e, xx(e), loc(e), e.v("argv"))),
+        e.if_only(
+            e.not_(
+                and_b(
+                    e,
+                    e.fld(e.v("tk"), "is_some"),
+                    e.eq(e.fld(e.fld(e.v("tk"), "value"), "len"), e.int_of(2)),
+                )
+            ),
+            ret_m(e, err_cve(e, loc(e), name + ": argument must be a tuple (collector, result)")),
+        ),
+        e.let("cpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(0))),
+        e.let("rpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(1))),
+        # Both parts' errors together.
+        e.let("perrs", e.list_new(e.mb.builtin("types", "expr_err"))),
+        *[
+            e.match_of(
+                e.v(part),
+                "__pe",
+                None,
+                p("ok", e.seq()),
+                p("errs", e.foreach(e.v("__pe"), "__e", e.push(e.v("perrs"), e.v("__e")))),
+            )
+            for part in ("cpart", "rpart")
+        ],
+        e.if_only(
+            e.not_(e.eq(e.fld(e.v("perrs"), "len"), e.int_of(0))),
+            ret_m(e, e.eresult_errs(cve_t(e), e.v("perrs"))),
+        ),
+        e.let(
+            "ccv",
+            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), errs_t(e), unwrap_cve_m(e, e.v("cpart")))),
+        ),
+        e.let("rcv", unwrap_cve_m(e, e.v("rpart"))),
+        e.if_only(
+            e.not_(cve_has(e, e.v("rcv"))),
+            ret_m(e, err_cve(e, loc(e), name + ": the result has no value")),
+        ),
+        e.let("rt", cve_type(e, e.v("rcv"))),
+        *_ok_type(e, name, e.v("rt")),
+    ]
+
+
 def _wrap(e, x):
     const_fn(
         e,
@@ -286,51 +340,7 @@ def _wrap(e, x):
         "errs.wrap",
         body(
             e,
-            e.let("argv", a(e, "argument")),
-            e.if_only(
-                e.not_(cve_has(e, e.v("argv"))),
-                ret_m(e, err_cve(e, loc(e), "errs.wrap: argument has no value")),
-            ),
-            e.let("tk", tuple_parts(e, xx(e), loc(e), e.v("argv"))),
-            e.if_only(
-                e.not_(
-                    and_b(
-                        e,
-                        e.fld(e.v("tk"), "is_some"),
-                        e.eq(e.fld(e.fld(e.v("tk"), "value"), "len"), e.int_of(2)),
-                    )
-                ),
-                ret_m(e, err_cve(e, loc(e), "errs.wrap: argument must be a tuple (collector, result)")),
-            ),
-            e.let("cpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(0))),
-            e.let("rpart", e.call_m(e.fld(e.v("tk"), "value"), "get", e.int_of(1))),
-            # Both parts' errors together.
-            e.let("perrs", e.list_new(e.mb.builtin("types", "expr_err"))),
-            *[
-                e.match_of(
-                    e.v(part),
-                    "__pe",
-                    None,
-                    p("ok", e.seq()),
-                    p("errs", e.foreach(e.v("__pe"), "__e", e.push(e.v("perrs"), e.v("__e")))),
-                )
-                for part in ("cpart", "rpart")
-            ],
-            e.if_only(
-                e.not_(e.eq(e.fld(e.v("perrs"), "len"), e.int_of(0))),
-                ret_m(e, e.eresult_errs(cve_t(e), e.v("perrs"))),
-            ),
-            e.let(
-                "ccv",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), errs_t(e), unwrap_cve_m(e, e.v("cpart")))),
-            ),
-            e.let("rcv", unwrap_cve_m(e, e.v("rpart"))),
-            e.if_only(
-                e.not_(cve_has(e, e.v("rcv"))),
-                ret_m(e, err_cve(e, loc(e), "errs.wrap: the result has no value")),
-            ),
-            e.let("rt", cve_type(e, e.v("rcv"))),
-            *_ok_type(e, e.v("rt")),
+            *_pair_arg(e, "errs.wrap"),
             e.let("wty", e.mb.as_(mk(e, "wt", p("rt", e.v("rt")), p("t", e.v("okt"))), ty(e))),
             # Staged in the caller: a failure's errors go into the collector and the failure is rebuilt over the
             # collector itself, so what reading it throws is everything gathered by then.
@@ -406,6 +416,40 @@ def _end(e, x):
     )
 
 
+def _add(e, x):
+    """`add((c, res))`: a failure's errors go into the collector, staged in the caller; no value. For results kept in
+    a list (a loop's), which a wrapped result's type, made at each `wrap`, cannot be the element of."""
+    const_fn(
+        e,
+        x,
+        "add_b",
+        "errs.add",
+        body(
+            e,
+            *_pair_arg(e, "errs.add"),
+            e.ret(
+                const_eval_in(
+                    e,
+                    xx(e),
+                    loc(e),
+                    e.stage(
+                        e.seq(
+                            e.let("__c", e.mb.graft(e.v("ccv"))),
+                            e.match_of(
+                                e.mb.graft(e.v("rcv")),
+                                "__x",
+                                None,
+                                p("ok", e.seq()),
+                                p("errs", e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e")))),
+                            ),
+                        )
+                    ),
+                )
+            ),
+        ),
+    )
+
+
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -440,12 +484,14 @@ def module(e):
     _wrap(e, x)
     fn_def(e, x, TARGET, "collector", e.tup(), errs_t(e))
     fn_impl(e, x, "collector", body(e, e.ret(e.list_new(e.mb.builtin("types", "expr_err")))))
+    _add(e, x)
     _end(e, x)
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
             e.rec(
                 p("collector", e.v("collector")),
+                p("add", e.fld(e.v("add_b"), "func")),
                 p("end", e.fld(e.v("end_b"), "func")),
                 p("wrap", e.fld(e.v("wrap_b"), "func")),
             )

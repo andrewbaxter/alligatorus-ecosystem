@@ -6,6 +6,7 @@ check panics, failing the build).
 - An unread failure: `end` throws its errors.
 - Only successes: `end` passes and the value reads.
 - A field of a wrapped `list(int)` reads the list's field; of a wrapped failure it throws.
+- Results kept in a list (a loop's): `add` each, then `end` throws all the failures' errors.
 
 The err module assigns a wrapped result, which must fail to compile."""
 
@@ -105,7 +106,24 @@ def module(e, mode=None):
             e.let("w", _wrap(e, "c", ok(1))),
             e.mb.set(e.v("w"), _wrap(e, "c", ok(2))),
         ]
-        return x
+        # Results in a list: `add` each, `end` throws the failures' errors together.
+    eb = e.call(e.mb.types_eresult(), _box(e))
+    x += [
+        e.let("c6", e.call(e.fld(e.v("errs"), "collector"), e.tup())),
+        e.let("rs", e.list_new(eb, err("five"), ok(1), err("six"))),
+        e.let(
+            "r6",
+            _try(
+                e,
+                _box(e),
+                e.foreach(e.v("rs"), "r", e.call(e.fld(e.v("errs"), "add"), e.tup(e.v("c6"), e.v("r")))),
+                _end(e, "c6"),
+                e.ret(ok(0)),
+            ),
+        ),
+        _expect_errs(e, e.v("r6"), 2),
+    ]
+    return x
     assert mode is None, mode
 
     # Two failures and a success: the success reads; reading a failure throws both failures' errors.
@@ -181,5 +199,22 @@ def module(e, mode=None):
             ),
         ),
         _expect_errs(e, e.v("r5"), 1),
+    ]
+    # Results in a list: `add` each, `end` throws the failures' errors together.
+    eb = e.call(e.mb.types_eresult(), _box(e))
+    x += [
+        e.let("c6", e.call(e.fld(e.v("errs"), "collector"), e.tup())),
+        e.let("rs", e.list_new(eb, err("five"), ok(1), err("six"))),
+        e.let(
+            "r6",
+            _try(
+                e,
+                _box(e),
+                e.foreach(e.v("rs"), "r", e.call(e.fld(e.v("errs"), "add"), e.tup(e.v("c6"), e.v("r")))),
+                _end(e, "c6"),
+                e.ret(ok(0)),
+            ),
+        ),
+        _expect_errs(e, e.v("r6"), 2),
     ]
     return x
