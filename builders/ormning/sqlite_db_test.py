@@ -1,5 +1,5 @@
-"""good-ormning-sqlite-db-test.atz: the crate's sqlite integration tests (sqlite_db_spec.py) on a real database: an llvm
-app over sqlite-3.51.atz. At compile time good-ormning-sqlite.atz builds each case's versions and queries; the
+"""good-ormning-sqlite-db-<case>.atz: one of the crate's sqlite integration tests (sqlite_db_spec.py, `case_name`) on a
+real database, an llvm app over sqlite-3.51.atz (tests/ormning/good-ormning-sqlite-db-<case>.att runs it). At compile time good-ormning-sqlite.atz builds each case's versions and queries; the
 migration statements (one text per version, run with `exec`) and the query texts become constant texts of the app,
 and each parameter is bound by its placeholder name (`?N`, from the built query's parameters). At run time every
 case runs on a fresh in-memory database; a failed check prints `fail <case>: <check>` and counts, an SQLite failure
@@ -184,7 +184,7 @@ def _host(e, c, case, texts):
     return out, queries, mig
 
 
-def module(e):
+def module(e, case_name):
     c = CaseDb(e)
     top = []
     llvm_setup(e, top)
@@ -215,7 +215,7 @@ def module(e):
     puts = e.lower(e.fld(e.v("c"), "puts"))
 
     case_names = []
-    for case in spec.CASES:
+    for case in [c_ for c_ in spec.CASES if c_["name"] == case_name]:
         name = case["name"]
         texts = Texts(name)
         host, queries, mig = _host(e, c, case, texts)

@@ -3,13 +3,14 @@ Every entry is (module file, builder module, extra builder args); `project_of` f
 importing another names only the file."""
 
 from .matrix import table as matrix_table
+from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
 PROJECTS = {
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
-        ("good-ormning-sqlite-db-test.atz", "sqlite_db_test", ()),
+        *sqlite_db_spec.registry_entries(),
         ("good-ormning-pg.atz", "pg", ()),
         ("good-ormning-pg-test.atz", "pg_test", ()),
         ("good-ormning-mariadb.atz", "mariadb", ()),

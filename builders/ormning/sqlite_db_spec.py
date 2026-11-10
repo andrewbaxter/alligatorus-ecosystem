@@ -1625,3 +1625,13 @@ CASES = [
         ],
     },
 ]
+
+
+def file_of(name):
+    """The module file of the case `name`."""
+    return "good-ormning-sqlite-db-" + name.replace("_", "-") + ".atz"
+
+
+def registry_entries():
+    """The registry entries of the cases' modules (registry.py)."""
+    return [(file_of(c["name"]), "sqlite_db_test", (c["name"],)) for c in CASES]
