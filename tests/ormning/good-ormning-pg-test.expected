@@ -1,0 +1,782 @@
+== rename_constraint_parts_good
+v0: create table "peel" ( "bananna_hizat" text not null )
+v0: create table "bananna" ( "hizat" text not null , constraint "hizat_pk" primary key ( "hizat" ) )
+v0: alter table "peel" add constraint "peel_bananna" foreign key ( "bananna_hizat" ) references "bananna" ( "hizat" )
+v1: alter table "bananna" rename to "banana"
+v1: alter table "banana" rename column "hizat" to "hizat2"
+v1: alter table "banana" rename constraint "hizat_pk" to "hizat2_pk"
+== change_referenced_pk_good
+v0: create table "peel" ( "bananna_hizat" text not null , "bananna_zomzom" int not null )
+v0: create table "bananna" ( "hizat" text not null , "zomzom" int not null , constraint "bananna_pk" primary key ( "hizat" ) )
+v0: alter table "peel" add constraint "peel_bananna" foreign key ( "bananna_hizat" ) references "bananna" ( "hizat" )
+v1: alter table "peel" drop constraint "peel_bananna"
+v1: alter table "bananna" drop constraint "bananna_pk"
+v1: alter table "bananna" add constraint "bananna_pk" primary key ( "zomzom" )
+v1: alter table "peel" add constraint "peel_bananna" foreign key ( "bananna_zomzom" ) references "bananna" ( "zomzom" )
+== new_tables_fk_good
+v0: create table "peel" ( "bananna_hizat" text not null )
+v0: create table "bananna" ( "hizat" text not null , constraint "bananna_pk" primary key ( "hizat" ) )
+v0: alter table "peel" add constraint "peel_bananna" foreign key ( "bananna_hizat" ) references "bananna" ( "hizat" )
+== add_pk_and_fk_good
+v0: create table "bananna" ( "hizat" text not null )
+v0: create table "aapeel" ( "bananna_hizat" text not null )
+v1: alter table "bananna" add constraint "bananna_pk" primary key ( "hizat" )
+v1: alter table "aapeel" add constraint "peel_bananna" foreign key ( "bananna_hizat" ) references "bananna" ( "hizat" )
+== rename_index_parts_good
+v0: create table "bananna" ( "hizat" text not null )
+v0: create index "bananna_hizat" on "bananna" ( "hizat" )
+v1: alter table "bananna" rename to "banana"
+v1: alter table "banana" rename column "hizat" to "hizat2"
+v1: alter index "bananna_hizat" rename to "banana_hizat2"
+== change_index_unique_good
+v0: create table "bananna" ( "hizat" text not null )
+v0: create index "bananna_hizat" on "bananna" ( "hizat" )
+v1: drop index "bananna_hizat"
+v1: create unique index "bananna_hizat" on "bananna" ( "hizat" )
+== rename_chain_good
+v0: create table "tb" ( "x" int not null )
+v0: create table "ta" ( "x" int not null )
+v0: create table "t" ( "a" int not null , "b" int not null )
+v0: create index "ia" on "t" ( "a" )
+v0: create index "ib" on "t" ( "b" )
+v1: alter table "tb" rename to "tc"
+v1: alter table "ta" rename to "tb"
+v1: alter table "t" rename column "b" to "c"
+v1: alter index "ib" rename to "ic"
+v1: alter table "t" rename column "a" to "b"
+v1: alter index "ia" rename to "ib"
+== rename_chain_reverse_good
+v0: create table "tc" ( "x" int not null )
+v0: create table "tb" ( "x" int not null )
+v0: create table "t" ( "b" int not null , "c" int not null )
+v0: create index "ib" on "t" ( "b" )
+v0: create index "ic" on "t" ( "c" )
+v1: alter table "tb" rename to "ta"
+v1: alter table "tc" rename to "tb"
+v1: alter table "t" rename column "b" to "a"
+v1: alter table "t" rename column "c" to "b"
+v1: alter index "ib" rename to "ia"
+v1: alter index "ic" rename to "ib"
+== rename_swap_bad
+err:  -- These schema changes depend on each other and can't be ordered, split them across versions: update table tb, update table ta
+err:  -- These schema changes depend on each other and can't be ordered, split them across versions: update field t.b, update field t.a
+err:  -- These schema changes depend on each other and can't be ordered, split them across versions: update index t.ib, update index t.ia
+== add_field_null_default_bad
+err: t.b -- Expression is optional but destination is not
+== add_constraint_good
+v0: create table "bananna" ( "hizat" text not null )
+v1: alter table "bananna" add constraint "hizat_pk" primary key ( "hizat" )
+== change_constraint_good
+v0: create table "bananna" ( "hizat" text not null , "zomzom" int not null , constraint "bananna_pk" primary key ( "hizat" ) )
+v1: alter table "bananna" drop constraint "bananna_pk"
+v1: alter table "bananna" add constraint "bananna_pk" primary key ( "zomzom" )
+== remove_constraint_good
+v0: create table "bananna" ( "hizat" text not null , constraint "hizat_pk" primary key ( "hizat" ) )
+v1: alter table "bananna" drop constraint "hizat_pk"
+== rebuild_table_good
+v0: create table "bananna" ( "hizat" text not null , "zomzom" int not null , constraint "bananna_pk" primary key ( "hizat" ) )
+v1: create table "bananna_new" ( "hizat" text not null , "zomzom" int not null , constraint "bananna_new_pk" primary key ( "zomzom" ) )
+v2: drop table "bananna"
+v2: alter table "bananna_new" rename to "bananna"
+== pk_relation_name_clash
+v0: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v1: create table "b" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+== rename_index_three_versions_good
+v0: create table "bananna" ( "hizat" text not null )
+v0: create index "bananna_hizat" on "bananna" ( "hizat" )
+v1: alter table "bananna" rename to "banana"
+v1: alter table "banana" rename column "hizat" to "hizat2"
+v2: alter index "bananna_hizat" rename to "banana_hizat2"
+== remove_and_change_field_good
+v0: create table "t" ( "a" text not null , "b" int not null )
+v1: alter table "t" alter column "b" set type text
+v2: alter table "t" drop column "b"
+== add_field_missing_default_bad
+err: t.b -- New column missing default
+== add_field_opt_good
+v0: create table "t" ( "a" text not null )
+v1: alter table "t" add column "b" bigint
+== add_field_serial_bad
+err: bananna.zomzom -- Auto (serial) fields can't be added after table creation
+== types_good
+v0: create table "u" ( "x" int not null , "y" bigint not null )
+v0: create index "u_x" on "u" ( "x" )
+v0: create table "t" ( "a" bigserial not null , "b" bool not null , "c" bytea , "d" real not null , "e" double precision , "f" smallint not null , "g" int not null , "h" bigint not null , "i" text not null , "j" bigint not null , "k" timestamp with time zone not null , "l" timestamp with time zone , constraint "t_pk" primary key ( "a" , "b" ) )
+v0: create unique index "t_gh" on "t" ( "g" , "h" )
+v0: alter table "u" add constraint "u_t" foreign key ( "x" , "y" ) references "t" ( "g" , "h" )
+v1: alter table "u" drop constraint "u_t"
+v1: drop table "u"
+v1: alter table "t" add column "w" double precision not null default 1000000000000000000000
+v1: alter table "t" alter column "w" drop default
+v1: alter table "t" add column "v" bool not null default false
+v1: alter table "t" alter column "v" drop default
+v1: alter table "t" add column "u" real not null default 0.25
+v1: alter table "t" alter column "u" drop default
+v1: alter table "t" add column "s" bigint not null default 4000000000
+v1: alter table "t" alter column "s" drop default
+v1: alter table "t" add column "r" smallint not null default 7
+v1: alter table "t" alter column "r" drop default
+v1: alter table "t" add column "q" bigint not null default -3
+v1: alter table "t" alter column "q" drop default
+v1: alter table "t" add column "p" bool not null default true
+v1: alter table "t" alter column "p" drop default
+v1: alter table "t" add column "o" double precision not null default 1.5
+v1: alter table "t" alter column "o" drop default
+v1: alter table "t" add column "n" bytea not null default '\x000fff'
+v1: alter table "t" alter column "n" drop default
+v1: alter table "t" add column "m" text not null default 'it''s'
+v1: alter table "t" alter column "m" drop default
+== index_swap_good
+err:  -- These schema changes depend on each other and can't be ordered, split them across versions: update index t.i1, update index t.i2
+== drop_table_good
+v0: create table "b" ( "y" int not null )
+v0: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v0: alter table "b" add constraint "b_a" foreign key ( "y" ) references "a" ( "x" )
+v1: alter table "b" drop constraint "b_a"
+v1: drop table "b"
+v2: drop table "a"
+== drop_both_tables_good
+v0: create table "b" ( "y" int not null )
+v0: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v0: alter table "b" add constraint "b_a" foreign key ( "y" ) references "a" ( "x" )
+v1: alter table "b" drop constraint "b_a"
+v1: drop table "a"
+v1: drop table "b"
+== fk_renamed_remote_good
+v0: create table "b" ( "y" int not null )
+v0: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v0: alter table "b" add constraint "b_a" foreign key ( "y" ) references "a" ( "x" )
+v1: alter table "a" rename to "a2"
+v1: alter table "a2" rename column "x" to "x2"
+== custom_fields_good
+v0: create table "t" ( "n" int not null )
+v1: alter table "t" add column "s" int not null default 3
+v1: alter table "t" alter column "s" drop default
+v1: alter table "t" add column "o" int
+== field_changes_good
+v0: create table "t" ( "a" int not null , "b" int , "c" text not null , "d" smallint , "e" text not null )
+v1: alter table "t" rename column "e" to "e2"
+v1: alter table "t" rename column "d" to "d2"
+v1: alter table "t" alter column "d2" set not null
+v1: alter table "t" alter column "d2" set type bigint
+v1: alter table "t" alter column "c" drop not null
+v1: alter table "t" alter column "b" set not null
+v1: alter table "t" alter column "a" set type bigint
+v2: alter table "t" rename to "t2"
+v2: alter table "t2" rename column "d2" to "d3"
+v2: alter table "t2" alter column "d3" set type double precision
+v2: alter table "t2" alter column "a" drop not null
+== constraint_changes_good
+v0: create table "b" ( "x" int not null , "y" int not null )
+v0: create table "a" ( "x" int not null , "y" int not null , constraint "a_pk" primary key ( "x" ) )
+v0: alter table "b" add constraint "b_a" foreign key ( "x" ) references "a" ( "x" )
+v1: alter table "b" add constraint "b_pk" primary key ( "x" , "y" )
+v1: alter table "a" rename constraint "a_pk" to "a_pk2"
+v1: alter table "b" rename constraint "b_a" to "b_a2"
+v2: alter table "b" drop constraint "b_pk"
+v2: alter table "b" drop constraint "b_a2"
+== index_changes_good
+v0: create table "t" ( "a" int not null , "b" int not null )
+v0: create index "ia" on "t" ( "a" )
+v0: create unique index "ib" on "t" ( "b" )
+v0: create index "ic" on "t" ( "a" , "b" )
+v1: drop index "ic"
+v1: drop index "ia"
+v1: alter index "ib" rename to "ib2"
+v1: create index "ia" on "t" ( "b" )
+v1: create unique index "id" on "t" ( "b" , "a" )
+== fk_unique_index_good
+v0: create table "b" ( "x" int not null , "y" int not null )
+v0: create table "a" ( "x" int not null , "y" int not null )
+v0: create unique index "a_xy" on "a" ( "x" , "y" )
+v0: alter table "b" add constraint "b_a" foreign key ( "y" , "x" ) references "a" ( "y" , "x" )
+v1: alter table "b" drop constraint "b_a"
+v1: drop index "a_xy"
+v1: create unique index "a_xy" on "a" ( "y" , "x" )
+v1: alter table "b" add constraint "b_a" foreign key ( "y" , "x" ) references "a" ( "y" , "x" )
+v2: alter index "a_xy" rename to "a_xy2"
+== self_fk_good
+v0: create table "node" ( "id" bigint not null , "parent" bigint , constraint "node_parent" foreign key ( "parent" ) references "node" ( "id" ) , constraint "node_pk" primary key ( "id" ) )
+v1: alter table "node" rename to "tree"
+v2: drop table "tree"
+== fk_new_remote_table_good
+v0: create table "b" ( "y" int not null )
+v1: alter table "b" add column "z" int not null default 0
+v1: alter table "b" alter column "z" drop default
+v1: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v1: alter table "b" add constraint "b_a" foreign key ( "z" ) references "a" ( "x" )
+== drop_referenced_pk_good
+v0: create table "b" ( "y" int not null )
+v0: create table "a" ( "x" int not null , constraint "a_pk" primary key ( "x" ) )
+v0: alter table "b" add constraint "b_a" foreign key ( "y" ) references "a" ( "x" )
+v1: alter table "b" drop constraint "b_a"
+v1: alter table "a" drop constraint "a_pk"
+== default_type_mismatch_bad
+err: t.d -- Expression has type I32 which is not assignable to I64
+err: t.c -- Expression has type I16 which is not assignable to I32
+err: t.b -- Expression has type String which is not assignable to I32
+== default_custom_null_bad
+err: t.c -- Auto (serial) fields can't be added after table creation
+err: t.b -- Expression has type I64 which is not assignable to I32
+err: t.b -- Expression is optional but destination is not
+== time_defaults_good
+v0: create table "t" ( "n" int not null )
+v1: alter table "t" add column "st" timestamp with time zone not null default '2023-11-14T22:13:20.123+00:00'
+v1: alter table "t" alter column "st" drop default
+v1: alter table "t" add column "at" timestamp with time zone not null default '2023-11-14T22:13:20+00:00'
+v1: alter table "t" alter column "at" drop default
+== utc_default_ms_field_bad
+err: t.atms -- Expression has type UtcTimeS which is not assignable to UtcTimeMs
+== fixed_offset_default_bad
+err: t.at -- Expression has type FixedOffsetTime which is not assignable to UtcTimeS
+== fixed_offset_default_custom_bad
+err: t.st -- Expression has type FixedOffsetTime which is not assignable to UtcTimeS
+== select_basic
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" as "users" where "users" . "name" = $1
+arg: name_p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_new
+sql: select "users" . "id" as "id" , "users" . "name" as "name" from "users" as "users" where "users" . "id" = 3
+ret: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_clauses
+sql: select distinct "users" . "points" + 1 as "total" , "users" . "nick" as "nick" from "users" as "users" order by "users" . "points" desc , "users" . "name" asc nulls last , "users" . "nick" desc nulls first limit $1 offset 10
+arg: lim: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: total: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: nick: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== select_unaliased
+sql: select "users" . "name" as "name" from "users" order by "users" . "id" asc , "users" . "points" asc nulls first
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_literals
+sql: select 1.5 as "a" , 1e20 as "b" , 1e-5 as "c" , 2.25 as "d" , 1000000000000000000000 as "e" , '\x01abff' as "f" , 'it''s' as "g" , false as "h" , -7 as "i" , 4000000000 as "j" , -3 as "k" , 100.0 as "l" , 0.1 as "m" , true as "n" , 5 as "o" , -9000000000 as "p" , 12 as "q" , null as "r" , '2023-11-14T22:13:20+00:00' as "s" , '2023-11-14T22:13:20.123+00:00' as "t" , '2023-11-15T03:43:20+05:30' as "u" , '2023-11-14T14:13:20.500-08:00' as "v" , '\x' as "w" , '' as "x"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F32 } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bytes } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyInt } }
+ret: j: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: U32 } }
+ret: k: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I16 } }
+ret: l: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: m: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: o: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: q: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: r: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: s: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }
+ret: t: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }
+ret: u: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: FixedOffsetTime } }
+ret: v: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: FixedOffsetTime } }
+ret: w: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bytes } }
+ret: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== binops_arith
+sql: select "users" . "points" + 1 as "a" , "users" . "points" - 1 as "b" , "users" . "score" * 2.0 as "c" , "users" . "score" / 3 as "d" , "users" . "points" % 7 as "e" , "users" . "points" & 3 as "f" , "users" . "points" | 4 as "g" , "users" . "points" # 5 as "h" , "users" . "points" << 1 as "i" , "users" . "points" >> 2 as "j" , "users" . "name" || "users" . "nick" as "k" , "users" . "small" + 1 as "l" , 1 + "users" . "small" as "m" , ( "users" . "points" * 2 ) + ( "users" . "points" - 1 ) as "n" , 1 + 0.5 as "o" , 2.5 * 1 as "p" from "users" as "users"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: j: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: k: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: l: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: m: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: o: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F32 } }
+== binops_compare
+sql: select "users" . "points" = 1 as "a" , "users" . "name" <> 'x' as "b" , "users" . "points" < 2 as "c" , "users" . "score" <= 2.5 as "d" , "users" . "nick" > 'm' as "e" , "users" . "points" >= 0 as "f" , "users" . "nick" is null as "g" , null is not "users" . "nick" as "h" , "users" . "nick" is distinct from 'x' as "i" , "users" . "nick" is not distinct from 'y' as "j" , "users" . "name" like 'a%' as "k" , "users" . "nick" ilike 'A%' as "l" , "users" . "name" glob 'a*' as "m" , "users" . "name" regexp '^a' as "n" , "users" . "name" match 'a' as "o" , ( "users" . "points" + 1 ) = 2 as "p" from "users" as "users"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: e: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: j: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: k: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: l: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: m: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: o: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== exprs_misc
+sql: select case when "users" . "points" > 5 then 'big' else 'small' end as "a" , case "users" . "points" when 1 then 10 when 2 then 20 end as "b" , ( "users" . "points" :: double precision ) as "c" , ( "users" . "name" :: bigint ) as "d" , ( "users" . "nick" :: int ) as "e" , "users" . "name" collate "C" as "f" , "users" . "name" collate "we""ird" as "g" , "users" . "points" not between 1 and 9 as "h" , "users" . "score" between 0.5 and 9.5 as "i" , ( ( "users" . "points" - 1 ) * 2 ) as "j" , not "users" . "nick" is null as "k" , - "users" . "points" as "l" , ~ "users" . "points" as "m" , true and ( "users" . "points" = 1 ) and false as "n" , ( "users" . "name" = 'a' ) or ( true and false ) as "o" , ( true or false ) and true as "p" from "users" as "users"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: e: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: j: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: k: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: l: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: m: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: o: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== helper_fns
+sql: select coalesce ( "users" . "nick" , 'none' ) as "a" , coalesce ( "users" . "nick" , null ) as "b" , nullif ( "users" . "name" , '' ) as "c" , length ( "users" . "nick" ) as "d" , abs ( "users" . "points" ) as "e" , abs ( "users" . "score" ) as "f" , lower ( "users" . "name" ) as "g" , upper ( "users" . "nick" ) as "h" , random ( ) as "i" , char_length ( "users" . "nick" ) as "j" , now ( ) as "k" , round ( "users" . "score" , 2 ) as "l" , greatest ( "users" . "nick" , "users" . "name" ) as "m" from "users" as "users"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: b: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: c: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: d: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: h: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: j: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: k: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: UtcTimeMs } }
+ret: l: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: m: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== aggregates
+sql: select count ( "posts" . "title" ) as "a" , count ( distinct "posts" . "author" ) as "b" , sum ( "posts" . "likes" ) as "c" , sum ( "posts" . "author" ) as "d" , avg ( "posts" . "likes" ) as "e" , max ( "posts" . "title" ) as "f" , min ( "posts" . "author" ) as "g" , string_agg ( "posts" . "title" , ', ' order by "posts" . "title" desc ) as "h" , count ( distinct "posts" . "author" ) filter (where "posts" . "likes" > 3 ) as "i" , array_agg ( "posts" . "likes" order by "posts" . "author" asc , "posts" . "title" desc nulls last ) filter (where true ) as "j" from "posts" as "posts"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: c: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: d: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: e: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: f: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: g: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: h: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: j: Type { arr: true, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+== like_forms
+sql: select "users" . "name" like $1 as "a" , "users" . "nick" like 'a!%%' escape '!' as "b" , "users" . "name" ilike 'A%' as "c" , "users" . "nick" ilike "users" . "name" escape '\' as "d" from "users" as "users"
+arg: pat: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: d: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+== is_json
+sql: select "posts" . "body" is json as "a" , "posts" . "title" is not json as "b" , "posts" . "body" is json value as "c" , "posts" . "body" is json scalar with unique keys as "d" , "posts" . "body" is not json array without unique keys as "e" , "posts" . "body" is json object with unique keys as "f" , "posts" . "title" is json without unique keys as "g" , ( "posts" . "title" || 'x' ) is json object as "h" from "posts" as "posts"
+ret: a: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: d: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: e: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: f: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== tuples
+sql: select ( "users" . "name" , "users" . "points" ) = ( $1 , $2 ) as "a" , ( "users" . "points" , "users" . "score" ) < ( 1 , 2 ) as "b" , ( "users" . "nick" , "users" . "name" ) is distinct from ( 'a' , 'b' ) as "c" , ( "users" . "name" , "users" . "points" ) in ( ( 'a' , 1 ) , ( 'b' , 2 ) ) as "d" , ( "users" . "points" ) = ( 4 ) as "e" from "users" as "users"
+arg: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+arg: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== in_forms
+sql: select "users" . "points" in ( 1 , 2 , 3 ) as "a" , "users" . "name" not in ( 'a' ) as "b" , "users" . "id" = any ( $1 ) as "c" , "users" . "points" = any ( $2 ) as "d" , "users" . "name" <> all ( array [ 'a' , 'b' ] ) as "e" , "users" . "nick" <> all ( $3 ) as "f" , "users" . "points" in ( select "posts" . "author" as "author" from "posts" as "posts" ) as "g" , "users" . "id" not in ( select "posts" . "author" as "author" from "posts" as "posts" ) as "h" from "users" as "users"
+arg: ids: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+arg: pts: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: nicks: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: f: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== arrays
+sql: select array [ 1 , 2 , 3 ] as "a" , array [ "users" . "name" , "users" . "nick" ] as "b" , array [ $1 ] as "c" , array [ 1 , 2.5 ] as "d" , $2 as "e" , $3 as "f" from "users" as "users"
+arg: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+arg: y: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+arg: z: Type { arr: true, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: a: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: b: Type { arr: true, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: c: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+ret: d: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: e: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: f: Type { arr: true, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+== params_reuse
+sql: select "users" . "name" as "name" , $1 as "again" , $2 as "g" from "users" as "users" where ( "users" . "points" = $1 ) and ( "users" . "name" = $3 ) and ( "users" . "nick" <> $3 ) and ( "users" . "score" > $4 ) and ( "users" . "points" >= $5 ) and ( "users" . "small" < $6 ) and ( "users" . "nick" <= $7 )
+arg: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+arg: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+arg: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F64 } }
+arg: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I16 } }
+arg: f: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: again: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+== helper_and_or
+sql: select "users" . "name" as "name" from "users" as "users" where ( true and false ) or true
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== window
+sql: select "users" . "name" as "name" , row_number ( ) over ( partition by "users" . "nick"   order by "users" . "points" desc ) as "rn" , sum ( "users" . "points" ) over ( order by "users" . "id" asc   rows between 2 preceding and current row exclude ties ) as "run" , rank ( ) over ( range unbounded preceding ) as "rk" , dense_rank ( ) over ( partition by "users" . "name" , "users" . "nick"   order by "users" . "score" asc , "users" . "id" desc   groups between current row and unbounded following exclude group ) as "dr" , max ( "users" . "score" ) over ( order by "users" . "id" asc   rows between unbounded preceding and 3 following exclude no others ) as "mx" , min ( "users" . "score" ) over ( partition by "users" . "small"   range between 1 preceding and 1 following exclude current row ) as "mn" from "users" as "users"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: rn: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: run: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: rk: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: dr: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: mx: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: F64 } }
+ret: mn: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: F64 } }
+== subselect
+sql: select "users" . "name" as "name" , ( select max ( "posts" . "likes" ) from "posts" as "posts" where "posts" . "author" = "users" . "id" ) as "best" from "users" as "users" where "users" . "points" > ( select min ( "u2" . "points" ) from "users" as "u2" )
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: best: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+== exists
+sql: select "users" . "name" as "name" , exists ( select 1 ) as "e" from "users" as "users" where not exists ( select 1 from "posts" as "posts" where "posts" . "author" = "users" . "id" )
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== group_having
+sql: select "posts" . "author" as "author" , count ( "posts" . "title" ) as "n" , sum ( "posts" . "likes" ) as "s" from "posts" as "posts" group by "posts" . "author" , "posts" . "likes" having count ( "posts" . "title" ) > 1 order by "n" desc , "s" asc
+ret: author: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: s: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+== join_types
+sql: select "u" . "name" as "n" , "pi" . "title" as "a" , "pl" . "title" as "b" , "pl" . "likes" as "c" , "pc" . "title" as "d" from "users" as "u" inner join "posts" as "pi" on "pi" . "author" = "u" . "id" left join "posts" as "pl" on "pl" . "author" = "u" . "id" cross join "posts" as "pc"
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: b: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: c: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I32 } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== join_right_full
+sql: select "u" . "name" as "n" , "pr" . "title" as "t" , "pf" . "title" as "f" , "u" . "nick" as "k" from "users" as "u" right join "posts" as "pr" on "pr" . "author" = "u" . "id" full outer join "posts" as "pf" on "pf" . "author" = "u" . "points"
+ret: n: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: t: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: f: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: k: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== join_unaliased
+sql: select "users" . "name" as "name" , "posts" . "title" as "title" from "users" inner join "posts" on "posts" . "author" = "users" . "id" where "title" = 't'
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: title: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== join_lateral
+sql: select "u" . "name" as "n" , "lp" . "title" as "t" from "users" as "u" left join lateral ( select "p" . "title" as "title" from "posts" as "p" where "p" . "author" = "u" . "id" limit 1 ) as "lp" on true
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: t: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== source_subsel
+sql: select "s" . "nm" from ( select "users" . "name" as "nm" , "users" . "points" as "points" from "users" as "users" ) as "s" where "s" . "points" > 3
+ret: nm: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== source_lateral
+sql: select "s" . "nm" from lateral ( select "users" . "name" as "nm" from "users" as "users" ) as "s"
+ret: nm: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== func_unnest
+sql: select "v" . "v" from "unnest" ( $1 ) as "v"
+arg: vals: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: v: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_unnest_unaliased
+sql: select "unnest" . "unnest" from "unnest" ( $1 )
+arg: vals: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: unnest: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== func_unnest_columns
+sql: select "t" . "x" , "t" . "y" , "t" . "n" from "unnest" ( $1 , $2 ) with ordinality as "t" ( "x" , "y" , "n" )
+arg: a: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: b: Type { arr: true, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: y: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_unnest_partial_columns
+sql: select "t" . "x" , "t" . "unnest" , "t" . "ordinality" from "unnest" ( $1 , $2 ) with ordinality as "t" ( "x" )
+arg: a: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: b: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: unnest: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: ordinality: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_unnest_ordinality
+sql: select "u" . "u" , "u" . "ordinality" from "unnest" ( array [ 1 , 2 ] ) with ordinality as "u"
+ret: u: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: ordinality: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_generate_series
+sql: select "g" . "g" from "generate_series" ( 1 , $1 , 2 ) as "g"
+arg: n: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_generate_series_cols
+sql: select "g" . "i" , "g" . "o" from "generate_series" ( 1 , 5 ) with ordinality as "g" ( "i" , "o" )
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+ret: o: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== func_join
+sql: select "u" . "name" as "n" , "s" . "s" as "x" from "users" as "u" cross join "generate_series" ( 1 , "u" . "points" ) as "s"
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== err_func_unsupported
+err: Query q -- Unsupported table function foo, its output columns aren't known (supported: unnest, generate_series)
+err: Query q/Returning 0 -- Expression references FieldRef { field_id: "foo", table_id: "f" } but this field isn't available here (available fields: [])
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_func_unnest_scalar
+err: Query q/Arg 0 -- `unnest` arguments must be arrays, but got Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+err: Query q/Returning 0 -- Expression references FieldRef { field_id: "f", table_id: "f" } but this field isn't available here (available fields: [])
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_func_series_empty
+err: Query q -- `generate_series` needs a start argument
+err: Query q -- Result element 0 has no name; name it using `rename` if this is intentional
+== err_func_columns_no_alias
+err: Query q -- Column aliases on a table function need a table alias
+== err_func_too_many_columns
+err: Query q -- Table function unnest has 1 columns but 2 aliases were given
+== err_func_dup_columns
+err: Query q -- Table function unnest has multiple columns named "unnest", give them column aliases
+err: Query q -- Result element 0 has no name; name it using `rename` if this is intentional
+== distinct_on
+sql: select distinct on ( "users" . "name" , "users" . "points" + 1 ) "users" . "name" as "name" , "users" . "points" as "points" from "users" as "users" order by "users" . "name" asc , "users" . "points" desc
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== fetch_only
+sql: select "users" . "name" as "name" from "users" as "users" order by "users" . "points" desc offset 5 fetch first $1 rows only
+arg: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== fetch_ties
+sql: select "users" . "name" as "name" from "users" as "users" order by "users" . "points" desc fetch first 3 rows with ties
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== fetch_no_quantity
+sql: select "users" . "name" as "name" from "users" as "users" fetch first rows only
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== err_fetch_and_limit
+err: Query q -- A select can't have both `limit` and `fetch`
+== err_fetch_ties_no_order
+err: Query q -- `fetch ... with ties` requires `order by`
+== err_fetch_type
+err: Query q/Fetch -- fetch must be a non-optional integer, but the expression has type Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+== locks
+sql: select "u" . "name" as "n" from "users" as "u" inner join "posts" on "posts" . "author" = "u" . "id" for update of "u" , "posts" nowait for share skip locked for share of "u"
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== lock_plain
+sql: select "users" . "name" as "name" from "users" for update of "users"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== err_lock_distinct
+err: Query q -- Row locks can't be used with `distinct`, `group by`, `having`, or set operations
+== err_lock_group
+err: Query q -- Row locks can't be used with `distinct`, `group by`, `having`, or set operations
+== err_lock_unknown
+err: Query q/Lock 0 -- Locked table "users" isn't a source in this select
+== junctions
+sql: select "users" . "name" as "name" from "users" as "users" union select "posts" . "title" as "title" from "posts" as "posts" union all select "users" . "nick" as "nick" from "users" as "users" intersect select "posts" . "title" as "title" from "posts" as "posts" intersect all select 'x' except select "users" . "name" as "name" from "users" as "users" where "users" . "points" = 0 except all select distinct "users" . "name" as "name" from "users" as "users" order by "name" asc limit 5
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_body
+sql: select "users" . "id" as "id" from "users" as "users" union select distinct "u" . "id" as "id" from "posts" as "p" inner join "users" as "u" on "u" . "id" = "p" . "author" left join "posts" as "p2" on "p2" . "author" = "p" . "id" where "p" . "likes" > 1 group by "u" . "id" having count ( "p" . "title" ) > 1 order by "u" . "id" desc limit 10 offset $1 except select "users" . "id" as "id" from "users" as "users"
+arg: off: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+== select_body_sources
+sql: select "users" . "name" as "name" from "users" as "users" union select "s" . "name" from ( select "users" . "name" as "name" from "users" as "users" ) as "s" union select 'x' as "name" from  union select "f" . "f" from "unnest" ( $1 ) as "f"
+arg: ns: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== cte_plain
+sql: with "rich" ( "n" ) as ( select "users" . "name" as "n" from "users" as "users" where "users" . "points" > 100 ) , "poor" ( "n" , "p" ) as ( select "users" . "name" as "n" , "users" . "points" as "p" from "users" as "users" ) select "rich" . "n" from "rich"
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== cte_alias
+sql: with "c" ( "v" ) as ( select 1 as "v" ) select "x" . "v" from "c" as "x"
+ret: v: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== cte_recursive
+sql: with recursive "cnt" ( "x" ) as ( select 1 as "x" union all select "cnt" . "x" + 1 as "x" from "cnt" where "cnt" . "x" < 10 ) select "cnt" . "x" from "cnt"
+ret: x: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_body_new
+sql: select "users" . "name" as "name" from "users" as "users" union all select "users" . "nick" as "nick" from "users" as "users" where "users" . "points" > 0
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== cte_writes
+sql: with "ins" ( "nid" ) as ( insert into "posts" ( "author" , "title" ) values ( 1 , $1 ) returning "posts" . "id" as "nid" ) , "upd" ( "pts" ) as ( update "users" set "points" = 0 where "users" . "id" = $2 returning "users" . "points" as "pts" ) , "del" ( "gone" ) as ( delete from "posts" returning "posts" . "title" as "gone" ) select "ins" . "nid" , ( select count ( "upd" . "pts" ) from "upd" ) as "u" from "ins"
+arg: t: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+arg: uid: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: nid: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: u: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+== insert_values
+sql: insert into "users" ( "name" , "points" , "nick" , "score" , "small" ) values ( $1 , 0 , null , 0.5 , 2 ) returning "users" . "id" as "id" , "users" . "points" + 1 as "n2"
+arg: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: n2: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== insert_missing_bad
+err: Query q -- Field FieldRef { field_id: "score", table_id: "users" } is a non-optional field but is missing in insert
+err: Query q -- Field FieldRef { field_id: "small", table_id: "users" } is a non-optional field but is missing in insert
+== insert_do_nothing
+sql: insert into "posts" ( "author" , "title" ) values ( 1 , 't' ) on conflict do nothing
+== insert_do_nothing_on
+sql: insert into "posts" ( "author" , "title" ) values ( 1 , 't' ) on conflict ( "title" , "author" ) do nothing returning "posts" . "id" as "id"
+ret: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+== insert_do_update
+sql: insert into "users" ( "name" , "points" , "score" , "small" ) values ( $1 , 1 , 2 , 0 ) on conflict ( "name" ) do update set "points" = "users" . "points" + "excluded" . "points" , "nick" = "excluded" . "nick" returning "users" . "points" as "points"
+arg: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== err_insert_do_update_no_target
+err: Query q -- PostgreSQL requires a conflict target (list of fields) for `on conflict do update`
+== insert_rows
+sql: insert into "posts" ( "author" , "title" ) values ( 1 , 'a' ) , ( $1 , $2 ) returning "posts" . "id" as "id"
+arg: a2: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: t2: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+== insert_select
+sql: insert into "posts" ( "author" , "title" ) select "users" . "points" as "points" , "users" . "name" as "name" from "users" as "users" where "users" . "points" > 1
+== err_insert_row_len
+err: Query q -- Insert row 0 has 1 values but 2 columns were specified
+== err_insert_type
+err: Query q/Insert row 0 value 0 (FieldRef { field_id: "author", table_id: "posts" }) -- Expression has type String which is not assignable to I64
+== update_basic
+sql: update "users" set "points" = "users" . "points" + $1 , "nick" = $2 where "users" . "id" = $3 returning "users" . "points" as "points" , "users" . "nick" as "nick"
+arg: inc: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+arg: nick: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+arg: id: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: nick: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== update_from
+sql: update "users" as "u" set "points" = coalesce ( "p" . "author" , 0 ) , "small" = ( coalesce ( "p" . "likes" , 0 ) :: smallint ) from "posts" as "p" , ( select "users" . "id" as "id" from "users" as "users" ) as "s" where ( "u" . "id" = "p" . "author" ) and ( "s" . "id" = "u" . "id" ) returning "u" . "points" as "pts"
+ret: pts: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== update_all
+sql: update "posts" set "likes" = null , "body" = '{}'
+== delete_like
+sql: delete from "users" where "users" . "name" like $1 escape '\' returning "users" . "name" as "gone"
+arg: pat: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: gone: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== delete_alias_ilike
+sql: delete from "users" as "x" where "x" . "name" ilike 'a%'
+== delete_using
+sql: delete from "posts" as "p" using "users" as "u" , "unnest" ( $1 ) as "i" where ( "u" . "id" = "p" . "author" ) and ( "i" . "i" = "u" . "points" ) returning "p" . "title" as "t" , "u" . "name" as "n"
+arg: ids: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: t: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== delete_with
+sql: with "old" ( "a" ) as ( select "users" . "id" as "a" from "users" as "users" where "users" . "points" < 0 ) delete from "posts" where "posts" . "author" in ( select "old" . "a" from "old" )
+== delete_all
+sql: delete from "posts"
+== err_type_mismatch
+err: Query q/Where -- Operator arms types don't match: left has type String and right has I64
+== err_where_not_bool
+err: Query q/Where -- Expected bool but type is non-bool: got I64
+== err_unknown_field
+err: Query q/Returning 0 -- Expression references FieldRef { field_id: "nope", table_id: "users" } but this field isn't available here (available fields: ["users.data", "users.id", "users.name", "users.nick", "users.points", "users.score", "users.small"])
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_unknown_unqualified
+err: Query q/Returning 0 -- Field "nope" not found in any table
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_unknown_table
+err: Query q/From -- No table with id TableRef("nope") in version
+err: Query q -- Result element 0 has no name; name it using `rename` if this is intentional
+== err_res_count_none
+err: Query q -- Query has returning values but result count is None
+== err_no_returns
+err: Query q -- Select must have at least one output, but outputs are empty
+err: Query q -- Query has no returning values but result count is Many
+== err_param_types
+err: Query q/Where/Chain element 1/Bin op right/Param (x) -- Parameter x specified with multiple types: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }, Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== err_unnamed_result
+err: Query q -- Result element 0 has no name; name it using `rename` if this is intentional
+== err_dup_result
+err: Query q -- Result element 1 has name name which is already used by another result element; rename it using `as`
+== err_optional_assign
+err: Query q/Set field 0 -- Expression is optional but destination is not
+== err_null_compare
+err: Query q/Where -- Comparing a non-optional value with null using Is, this is always the same result
+== err_null_compare_left
+err: Query q/Where -- Comparing a non-optional value with null using IsNot, this is always the same result
+== err_limit_type
+err: Query q/limit -- limit must be a non-optional integer, but the expression has type Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== err_offset_opt
+err: Query q/offset -- offset must be a non-optional integer, but the expression has type Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: I64 } }
+== err_logic_type
+err: Query q/Where/Chain element 0 -- Expected bool but type is non-bool: got String
+== err_chain_op
+err: Query q/Returning 0 -- Operator chains are only supported for and/or, not Plus
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_not_type
+err: Query q/Returning 0 -- Expected bool but type is non-bool: got I64
+== err_ambiguous
+err: Query q/Returning 0 -- Field "name" is ambiguous (found in multiple tables)
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 0
+err: Query q -- Query has no returning values but result count is Many
+== err_tuple_misuse
+err: Query q/Returning 0 -- Row values can only be used with `in` or for comparing rows
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 2
+err: Query q -- Query has no returning values but result count is Many
+== err_in_scalar
+err: Query q/Where -- The right side of `in` must be a list, a subquery, or an array, but got Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== err_in_len
+err: Query q/Where -- Operator In arms record type lengths don't match: left has 2 fields and right has 3
+== err_row_compare_len
+err: Query q/Where -- Operator Equals arms record type lengths don't match: left has 2 fields and right has 3
+== err_row_compare_type
+err: Query q/Where/Record pair 1 -- Operator arms types don't match: left has type I64 and right has String
+== err_is_json_type
+err: Query q/Returning 0/Is json -- Operator arms types don't match: left has type I64 and right has String
+== err_like_type
+err: Query q/Returning 0/Like expr -- Operator arms types don't match: left has type I64 and right has String
+== err_array_mixed
+err: Query q/Returning 0/Array element 1 -- Operator arms types don't match: left has type String and right has I32
+== err_between_type
+err: Query q/Returning 0 -- Operator arms types don't match: left has type String and right has I64
+err: Query q/Returning 0 -- Operator arms types don't match: left has type String and right has I64
+== err_case_type
+err: Query q/Returning 0/Case else -- Operator arms types don't match: left has type String and right has I32
+== err_case_cond
+err: Query q/Returning 0/Case condition 0 -- Expected bool but type is non-bool: got String
+== err_cast_multi
+err: Query q/Returning 0/Cast -- Select outputs must be scalars, but got result with more than one field: 2
+== err_sum_type
+err: Query q/Returning 0 -- abs requires a numeric argument, but got String
+== err_join_on_type
+err: Query q/Join 0 -- Expected bool but type is non-bool: got String
+== err_junction_len
+err: Query q/Junction 0 -- Operator arms record type lengths don't match: left has 1 fields and right has 2
+== err_junction_type
+err: Query q/Junction 0 -- Operator arms types don't match: left has type String and right has I64
+== err_cte_len
+err: Query q/CTE 0 -- Select returns 1 columns but the CTE needs exactly 2 columns
+== err_cte_type
+err: Query q/CTE 0/Select return 0 -- Expression has type String which is not assignable to I64
+== err_sb_limit_type
+err: Query q/Junction 0/Limit -- Operator arms types don't match: left has type String and right has I64
+== err_subsel_multi
+err: Query q/Returning 0 -- Select outputs must be scalars, but got result with more than one field: 2
+err: Query q -- Query has no returning values but result count is Many
+== err_update_unknown_field
+err: Query q/Set field 0 -- Expression references FieldRef { field_id: "nope", table_id: "users" } but this field isn't available here (available fields: ["users.data", "users.id", "users.name", "users.nick", "users.points", "users.score", "users.small"])
+err: Query q/Set field 0 -- Select outputs must be scalars, but got result with more than one field: 0
+== err_delete_where_type
+err: Query q/Where -- Expected bool but type is non-bool: got String
+== custom_types
+sql: select "t" . "s" as "s" , "t" . "l" as "l" , "t" . "st" as "st" , "t" . "s" + 1 as "a" , ( "t" . "n" :: int ) as "b" , $1 as "c" , coalesce ( "t" . "l" , $2 ) as "d" from "t" as "t" where ( "t" . "s" = $3 ) and ( "t" . "l" = 2 )
+arg: pl: Type { arr: true, opt: false, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+arg: dl: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+arg: ps: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Status"), type_: I32 } }
+ret: s: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Status"), type_: I32 } }
+ret: l: Type { arr: false, opt: true, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+ret: st: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Stamp"), type_: UtcTimeMs } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Status"), type_: I32 } }
+ret: b: Type { arr: false, opt: true, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+ret: c: Type { arr: true, opt: false, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Level"), type_: I32 } }
+== err_custom_mismatch
+err: Query q/Where -- Operator arms custom types don't match: left has type Some("Status") and right has Some("Level")
+== err_custom_assign
+err: Query q/Set field 0 -- Expression has custom type Some("Level") which is not assignable to custom type Some("Status")
+== err_custom_array_mixed
+err: Query q/Returning 0/Array element 1 -- Operator arms custom types don't match: left has type Status and right has Level
+== time_types
+sql: select "t" . "at" as "at" , "t" . "atms" as "atms" , "t" . "at" < '2023-11-14T22:13:20+00:00' as "a" , "t" . "atms" > $1 as "b" , max ( "t" . "at" ) as "c" , "t" . "st" = $2 as "d" from "t" as "t" where "t" . "at" between '1970-01-01T00:00:00+00:00' and $3
+arg: since: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeMs } }
+arg: st: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Stamp"), type_: UtcTimeMs } }
+arg: until: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }
+ret: at: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }
+ret: atms: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: UtcTimeMs } }
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: b: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: Bool } }
+ret: c: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: UtcTimeS } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+== err_time_fixed_compare
+err: Query q/Where -- Operator arms types don't match: left has type UtcTimeS and right has FixedOffsetTime
+== err_time_mismatch
+err: Query q/Where -- Operator arms types don't match: left has type UtcTimeS and right has UtcTimeMs
+== time_update_insert
+sql: insert into "t" ( "s" , "n" , "at" , "atms" , "st" ) values ( 1 , 2 , '1970-01-01T00:00:01+00:00' , $1 , $2 ) returning "t" . "at" as "at"
+arg: ms: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: UtcTimeMs } }
+arg: st: Type { arr: false, opt: false, type_: SimpleType { custom: Some("Stamp"), type_: UtcTimeMs } }
+ret: at: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }

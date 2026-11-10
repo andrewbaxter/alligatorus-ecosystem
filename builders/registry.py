@@ -6,6 +6,15 @@ from .matrix import table as matrix_table
 from .root_mode import APP, IR
 
 PROJECTS = {
+    "ormning": [
+        ("good-ormning-sqlite.atz", "sqlite", ()),
+        ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
+        ("good-ormning-sqlite-db-test.atz", "sqlite_db_test", ()),
+        ("good-ormning-pg.atz", "pg", ()),
+        ("good-ormning-pg-test.atz", "pg_test", ()),
+        ("good-ormning-mariadb.atz", "mariadb", ()),
+        ("good-ormning-mariadb-test.atz", "mariadb_test", ()),
+    ],
     "matrix": matrix_table.entries(),
     "wasm": [
         ("wasm-alloc.atz", "wasm_alloc", ()),
