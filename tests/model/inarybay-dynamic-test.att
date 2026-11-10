@@ -1,0 +1,11 @@
+{
+  "module": "../../code/model/inarybay-dynamic-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "inarybay-dynamic-test.expected"
+  ]
+}

@@ -7,7 +7,7 @@ which gives the imports of the wasm module's `host_module` from `host.imports`, 
 
 from . import webidl_wasm
 from .webidl_js import h_members, jsc
-from ..target_mb import errs_t, must_throw, p_, ty
+from ..target_mb import must_v, p_, ty
 
 HTML = """<!doctype html>
 <html>
@@ -413,7 +413,7 @@ def module(e):
     mbody.append(
         e.let(
             "start_n",
-            must_throw(
+            must_v(
                 e,
                 e.call_m(
                     e.call_m0(e.v("m"), "m"),
@@ -512,8 +512,8 @@ def module(e):
                 e.p("host_module", e.mb.types_string()),
             ),
             e.option_type_some(e.mb.builtin("types", "dir")),
-            # the js module's compile errors (the `start` function's) are the build's
-            e.option_type_some(errs_t(e)),
+            # the js module's compile errors (the `start` function's) leave as the build's compile errors
+            e.mb.opt_none_type(),
             e.stage(e.mb.seq(mbody)),
         )
     )

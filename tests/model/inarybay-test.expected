@@ -1,0 +1,224 @@
+== fixed_bytes
+scope root root obj
+  obj: obj -> Fixed
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: fixed_bytes -> bytes
+  obj__f: obj_field
+== int_singlebyte
+scope root root obj
+  obj: obj -> U8
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> uint8
+  obj__f: obj_field
+== int_signed
+scope root root obj
+  obj: obj -> I8
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> int8
+  obj__f: obj_field
+== int_multibyte_le
+scope root root obj
+  obj: obj -> I32
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> int32
+  obj__f: obj_field
+== int_multibyte_be
+scope root root obj
+  obj: obj -> I32
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> int32
+  obj__f: obj_field
+== int_multibyte_npo2_le
+scope root root obj
+  obj: obj -> I32
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> int32
+  obj__f: obj_field
+== int_multibyte_npo2_be
+scope root root obj
+  obj: obj -> I32
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> int32
+  obj__f: obj_field
+== bitfield_single
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  obj: obj -> U8
+  f_val: int -> uint8
+  obj__f: obj_field
+== bitfield_multiple
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  obj: obj -> Bits
+  f_val: int -> uint8
+  obj__f: obj_field
+  g_val: int -> uint8
+  obj__g: obj_field
+== const_int
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  range0_int: int -> int32
+  range0_magic: const_int
+  obj: obj -> Const
+== bool_
+scope root root obj
+  obj: obj -> Bool
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: int -> uint8
+  f_val_bool: bool_ -> bool
+  obj__f: obj_field
+== float_
+scope root root obj
+  obj: obj -> Float
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val__bytes: fixed_bytes -> bytes
+  f_val: float_ -> float64
+  obj__f: obj_field
+== align
+scope root root obj
+  obj: obj -> Align
+  range0__serial_seg: segment
+  range0: fixed_range
+  g_val: int -> uint8
+  obj__f: obj_field
+  align__serial_seg: segment
+  align: align
+  range1__serial_seg: segment
+  range1: fixed_range
+  f_val: int -> uint8
+  obj__g: obj_field
+== align_shift
+scope root root obj
+  obj: obj -> Align
+  range0__serial_seg: segment
+  range0: fixed_range
+  g_val: int -> uint8
+  obj__f: obj_field
+  align__serial_seg: segment
+  align: align
+  range1__serial_seg: segment
+  range1: fixed_range
+  f_val: int -> uint8
+  obj__g: obj_field
+== delimited_bytes
+scope root root obj
+  obj: obj -> Delim
+  g_val__serial_seg: segment
+  g_val: delimited_bytes -> bytes
+  obj__g: obj_field
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: fixed_bytes -> bytes
+  obj__f: obj_field
+== dynamic_bytes
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_len: int -> uint8
+  obj: obj -> Dyn
+  f_val__serial_seg: segment
+  f_val: dynamic_bytes -> bytes
+  obj__f: obj_field
+== remaining_bytes
+scope root root obj
+  obj: obj -> Delim
+  range0__serial_seg: segment
+  range0: fixed_range
+  f_val: fixed_bytes -> bytes
+  obj__f: obj_field
+  g_val__serial_seg: segment
+  g_val: remaining_bytes -> bytes
+  obj__g: obj_field
+== dynamic_array
+scope root root obj
+  obj: obj -> Arr
+  range0__serial_seg: segment
+  range0: fixed_range
+  thrusters_len: int -> uint8
+  thrusters_val__serial_seg: segment
+  thrusters_val: dynamic_array -> list(Thrusters)
+    scope thrusters_val__scope root thrusters_obj
+      thrusters_obj: obj -> Thrusters
+      range1__serial_seg: segment
+      range1: fixed_range
+      f_val: int -> int8
+      thrusters_obj__f: obj_field
+  obj__thrusters: obj_field
+== enum_
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  august_tag: int -> uint8
+  august_val__serial_seg: segment
+  august_val: enum_ -> August
+    scope var_nov root nov_obj
+      nov_obj: obj -> November
+      range1__serial_seg: segment
+      range1: fixed_range
+      f_val: int -> int8
+      nov_obj__f: obj_field
+    scope var_dec root dec_obj
+      dec_obj: obj -> December
+      range1__serial_seg: segment
+      range1: fixed_range
+      f_val: int -> int8
+      dec_obj__f: obj_field
+  obj: obj -> Enum
+  obj__august: obj_field
+== enum_default
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  august_tag: int -> uint8
+  august_val__serial_seg: segment
+  august_val: enum_ -> AugustD
+    scope var_nov root nov_obj
+      nov_obj: obj -> November
+      range1__serial_seg: segment
+      range1: fixed_range
+      f_val: int -> int8
+      nov_obj__f: obj_field
+    scope var_dec root dec_obj
+      var_dec__tag: enum_dummy -> uint8
+      dec_obj: obj -> DecemberD
+      dec_obj__what: obj_field
+  obj: obj -> EnumD
+  obj__august: obj_field
+== enum_external_deps
+scope root root obj
+  range0__serial_seg: segment
+  range0: fixed_range
+  august_tag: int -> uint8
+  shared0__serial_seg: segment
+  shared0: fixed_range
+  august_val__serial_seg: segment
+  august_val: enum_ -> August
+    scope var_nov root nov_obj
+      nov_obj: obj -> November
+      f_val1: int -> int8
+      nov_obj__f: obj_field
+    scope var_dec root dec_obj
+      dec_obj: obj -> December
+      f_val2: int -> int8
+      dec_obj__f: obj_field
+  obj: obj -> Enum
+  obj__august: obj_field
+== string
+scope root root obj
+  obj: obj -> Text
+  g_val__serial_seg: segment
+  g_val: remaining_bytes -> bytes
+  g_str: string_utf8 -> string
+  obj__g: obj_field

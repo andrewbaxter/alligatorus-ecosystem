@@ -25,32 +25,21 @@ from ..core import values
 from ..memory import destructor
 from ..eco_mb import p
 from ..target_mb import (
-    up,
-    cast_value,
-    type_can_cast_from,
-    retag_values,
-    bool_t,
-    outer,
-    lookup_v,
-    has_b,
-    handle_binds,
-    handle_binding,
-    type_aspect,
-    is_equal,
-    and_b,
     a,
     acc,
+    and_b,
     asp_id,
-    bind_empty,
-    boundary_arg,
-    def_empty_binding,
     asp_iface,
     bim,
+    bind_empty,
     body,
+    bool_t,
+    boundary_arg,
     call_result,
     can_cast_from_self,
     cast_from_self,
     cast_to_panic,
+    cast_value,
     code_none,
     const_eval_in,
     const_fn,
@@ -62,6 +51,7 @@ from ..target_mb import (
     cve_t,
     cve_type,
     cve_value,
+    def_empty_binding,
     def_iface,
     def_obj,
     dfalse,
@@ -71,21 +61,28 @@ from ..target_mb import (
     fn_impl,
     fn_throws,
     graft,
+    handle_binding,
+    handle_binds,
     has,
+    has_b,
     hf_rec,
     in_,
     int_t,
+    is_equal,
     loc,
     loc_t,
     lookup,
+    lookup_v,
     lower_wrap,
     lv,
     mk,
     no_cast_to,
     ok_cve,
     or_b,
+    outer,
     push,
     ret_m,
+    retag_values,
     self_type,
     str_,
     t,
@@ -93,14 +90,18 @@ from ..target_mb import (
     try_er,
     ty,
     ty_desc,
+    type_aspect,
+    type_can_cast_from,
     unwrap_cve_m,
     unwrap_cve_t,
     unwrap_m,
+    up,
+    variant_is,
     xx,
     xx_t,
 )
 from ..wasm.wat import bind_types
-from .webidl import CALLBACK_BOUNDARY, MKINDS, TKINDS, kind_eq, kind_is, kind_name
+from .webidl import CALLBACK_BOUNDARY, MKINDS, TKINDS, kind_eq, kind_name
 
 
 def _callback_pair(e, callt):
@@ -139,7 +140,7 @@ WRET_TYPES = [("void", "t_void"), ("str", "t_i32")] + WPARAM_TYPES
 
 
 def _kind_is(e, kind):
-    return kind_is(e, in_(e, "kind"), kind)
+    return variant_is(e, in_(e, "kind"), kind)
 
 
 def _kind_type(e, kind, pairs, what):
@@ -1082,7 +1083,7 @@ def module(e):
                                 "cp",
                                 e.seq(
                                     e.if_only(
-                                        kind_is(
+                                        variant_is(
                                             e,
                                             e.call_m(e.v("cp"), "kind", e.tup()),
                                             "buf",
@@ -1104,7 +1105,7 @@ def module(e):
                                         e.v("cparams"),
                                         e.v("cp"),
                                         e.if_else(
-                                            kind_is(
+                                            variant_is(
                                                 e,
                                                 e.call_m(e.v("cp"), "kind", e.tup()),
                                                 "handle",
@@ -1129,7 +1130,7 @@ def module(e):
                             ),
                             e.let("crk", e.call_m(e.v("sig"), "cb_ret", e.tup())),
                             e.if_only(
-                                kind_is(e, e.v("crk"), "handle", "str", "buf"),
+                                variant_is(e, e.v("crk"), "handle", "str", "buf"),
                                 ret_m(
                                     e,
                                     err_cve(
@@ -1196,7 +1197,7 @@ def module(e):
                             "ap",
                             e.seq(
                                 e.let("ak", e.call_m(e.v("ap"), "kind", e.tup())),
-                                e.let("abytes", kind_is(e, e.v("ak"), "str", "buf")),
+                                e.let("abytes", variant_is(e, e.v("ak"), "str", "buf")),
                                 e.let(
                                     "absent_able",
                                     or_b(
@@ -1220,7 +1221,7 @@ def module(e):
                                             e.v("abytes"),
                                             e.mb.as_(e.lower_v("t_bytes"), ty(e)),
                                             e.if_else(
-                                                kind_is(e, e.v("ak"), "handle"),
+                                                variant_is(e, e.v("ak"), "handle"),
                                                 _raw_of(
                                                     e,
                                                     e.call_m(e.v("ap"), "iface", e.tup()),
@@ -1240,7 +1241,7 @@ def module(e):
                     ),
                     e.let("ret_out", e.call_m(e.v("sig"), "ret_out", e.tup())),
                     e.let("rkind", e.call_m(e.v("sig"), "ret_kind", e.tup())),
-                    e.let("rhandle", kind_is(e, e.v("rkind"), "handle", "str")),
+                    e.let("rhandle", variant_is(e, e.v("rkind"), "handle", "str")),
                     e.let(
                         "rty",
                         e.if_else(

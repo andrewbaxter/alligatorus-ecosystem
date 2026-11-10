@@ -98,7 +98,6 @@ from ..target_mb import (
     unwrap_m,
     xx,
     xx_t,
-    must_throw,
 )
 
 from .glsl_flow import (
@@ -3649,7 +3648,6 @@ def _definition_fns(e, x):
             ),
             e.mb.eval_value(),
         )
-        fn_throws(e, "c_" + kind, errs_t(e))
         fn_impl(
             e,
             x,
@@ -3684,7 +3682,7 @@ def _definition_fns(e, x):
                 ),
                 e.let(
                     "sym",
-                    must_throw(
+                    tm.must_v(
                         e,
                         e.call_m(
                             a(e, "mod"),
@@ -3708,11 +3706,11 @@ def _declaration_fns(e, y):
     """The host-facing declarations (`GGFN_KINDS`): each unwraps the module object and calls its `c_<kind>`."""
     mod_t = e.fld(e.v("mod_o"), "type")
     pair_t = e.mb.tuple_of(e.mb.types_constkey(), ty(e))
-    for kind, fields, throws in [
-        ("gl_fn", [("name", str_(e))], False),
-        ("in_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))], False),
-        ("out_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))], False),
-        ("uniform_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))], False),
+    for kind, fields in [
+        ("gl_fn", [("name", str_(e))]),
+        ("in_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))]),
+        ("out_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))]),
+        ("uniform_fn", [("mod", mod_t), ("name", str_(e)), ("ty", ty(e))]),
         (
             "uniform_block_fn",
             [
@@ -3721,7 +3719,6 @@ def _declaration_fns(e, y):
                 ("layout", str_(e)),
                 ("fields", e.list_type(pair_t)),
             ],
-            False,
         ),
         (
             "func_fn",
@@ -3732,7 +3729,6 @@ def _declaration_fns(e, y):
                 ("ty", ty(e)),
                 ("body", e.mb.types_expr()),
             ],
-            True,
         ),
         (
             "export_fn",
@@ -3743,7 +3739,6 @@ def _declaration_fns(e, y):
                 ("ty", ty(e)),
                 ("body", e.mb.types_expr()),
             ],
-            True,
         ),
     ]:
         tm.fn_def(
@@ -3754,8 +3749,6 @@ def _declaration_fns(e, y):
             e.rec(*[e.p(n, t_) for n, t_ in fields]),
             e.mb.eval_value(),
         )
-        if throws:
-            tm.fn_throws(e, kind, errs_t(e))
         args = [e.p(n, e.call_m(a(e, n), "m", e.tup()) if n == "mod" else a(e, n)) for n, _ in fields]
         tm.fn_impl(
             e,
