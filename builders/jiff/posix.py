@@ -13,13 +13,31 @@ int field share `posix_field_error`, the field being the variant holding it). Va
 this path are not ported: `NumberError::TooBig` (numbers have at most three digits), the `InvalidUtf8` errors (an
 abbreviation is ASCII), `TimeError::HourPosix` (the IANA hours are always on) and the `TzEnv*` kinds (`TzEnv` is not
 `TimeZone::posix`). The parser's position is passed between its functions with the value parsed (`posix_parsed_*`).
+
+Evaluation is jiff-core's: `posix_tz_to_offset`, `posix_tz_to_offset_info` (jiff's `TimeZoneOffsetInfo`, with the
+`dst` enum), `posix_tz_to_ambiguous_offset` (`to_ambiguous_timestamp(..).offset()`, jiff's `AmbiguousOffset`) and
+`posix_tz_previous_transition`/`posix_tz_next_transition` (options of `time_zone_transition`), over the DST range of
+a year (`posix_dst_info`, in UTC or wall clock time). They never fail (jiff-core's `expect`s hold on parsed zones).
 """
 
+import calendar
+
 from . import civil
-from .civil import WEEKDAY, WEEKDAYS
+from .civil import DATE, DATETIME, TIME, WEEKDAY, WEEKDAYS
 from .offset import OFFSET
-from .spec import OFFSET_TOTAL_SECONDS_MAX, Case, enum, error, fn, option, struct
+from .spec import (
+    OFFSET_TOTAL_SECONDS_MAX,
+    UNIX_EPOCH_SECONDS_MAX,
+    UNIX_EPOCH_SECONDS_MIN,
+    Case,
+    enum,
+    error,
+    fn,
+    option,
+    struct,
+)
 from .text import SINK, TEXT, byte, done, k64, push
+from .timestamp import TS
 
 # jiff-core's `REASONABLE_ABBREVIATION_MAX` (with `alloc`, as jiff builds it)
 ABBREVIATION_MAX = 255
@@ -703,6 +721,495 @@ def posix_tz_to_string(c):
     )
 
 
+# --- evaluation (jiff-core's `TimeZone::to_offset`, `to_offset_info`, `to_ambiguous_timestamp`, transitions) ---
+
+DST_KIND = enum("dst", "no", "yes")
+OFFSET_INFO = struct("time_zone_offset_info", ("offset", OFFSET), ("abbreviation", TEXT), ("dst", DST_KIND))
+TRANSITION = struct(
+    "time_zone_transition", ("timestamp", TS), ("offset", OFFSET), ("abbreviation", TEXT), ("dst", DST_KIND)
+)
+AMBIGUOUS_PAIR = struct("ambiguous_offset_pair", ("before", OFFSET), ("after", OFFSET))
+AMBIGUOUS = enum("ambiguous_offset", ("unambiguous", OFFSET), ("gap", AMBIGUOUS_PAIR), ("fold", AMBIGUOUS_PAIR))
+# jiff-core's `DstInfo`: the DST range of a year (start inclusive, end exclusive; start may be after end)
+DST_INFO = struct("posix_dst_info", ("start", DATETIME), ("end", DATETIME))
+O_DATE, O_DATETIME, O_TS, O_TRANSITION = option(DATE), option(DATETIME), option(TS), option(TRANSITION)
+
+
+def _civil_date(c, year, month, day):
+    return c.new(DATE, year=year, month=c.k(month, "i8"), day=c.k(day, "i8"))
+
+
+def _civil_time(c, h, m, s, ns):
+    return c.new(TIME, hour=c.k(h, "i8"), minute=c.k(m, "i8"), second=c.k(s, "i8"), subsec_nanosecond=k32(c, ns))
+
+
+def _year_min(c, year):
+    """The first datetime of the year `year()`."""
+    return c.new(DATETIME, date=_civil_date(c, year(), 1, 1), time=_civil_time(c, 0, 0, 0, 0))
+
+
+def _year_max(c, year):
+    """The last datetime of the year `year()`."""
+    return c.new(DATETIME, date=_civil_date(c, year(), 12, 31), time=_civil_time(c, 23, 59, 59, 999_999_999))
+
+
+def _div_euclid(c, name, days, m):
+    """Statements binding the i64 locals `days` and `name` (which holds an i64) to `name`'s `div_euclid(m)` and
+    `rem_euclid(m)`."""
+    return [
+        c.let(days, c.div(c.v(name), k64(c, m))),
+        c.set(c.v(name), c.rem(c.v(name), k64(c, m))),
+        c.if_(
+            c.lt(c.v(name), k64(c, 0)),
+            c.seq(c.set(c.v(name), c.add(c.v(name), k64(c, m))), c.set(c.v(days), c.sub(c.v(days), k64(c, 1)))),
+        ),
+    ]
+
+
+def _epoch(c, date):
+    return c.wrap(c.call("date_to_unix_epoch_day", date), "i64")
+
+
+def _from_epoch(c, day):
+    return c.call("date_from_unix_epoch_day", c.wrap(day, "i32"))
+
+
+def _outside_dates(c, day):
+    """A bool: the epoch day `day()` (an i64) lies outside the dates (`Date::MIN..=Date::MAX`, the Unix epoch days)."""
+    return c.not_(c.in_bounds(day, "unix_epoch_days"))
+
+
+@fn("posix_datetime_lt", [("a", DATETIME), ("b", DATETIME)], "bool")
+def posix_datetime_lt(c):
+    """`a < b` (datetimes order by their date, then their time)."""
+    stmts = []
+    for part, field in [("date", "year"), ("date", "month"), ("date", "day")] + [
+        ("time", f) for f in ["hour", "minute", "second", "subsec_nanosecond"]
+    ]:
+        a, b = (lambda: c.get(c.p("a"), part, field)), (lambda: c.get(c.p("b"), part, field))
+        stmts += [c.if_(c.lt(a(), b()), c.ret(c.k(True, "bool"))), c.if_(c.gt(a(), b()), c.ret(c.k(False, "bool")))]
+    return c.seq(*stmts, c.ret(c.k(False, "bool")))
+
+
+@fn(
+    "posix_datetime_checked_add_seconds",
+    [("dt", DATETIME), ("seconds", "i32")],
+    O_DATETIME,
+    calls=["ts_time_to_second", "ts_time_from_second", "date_to_unix_epoch_day", "date_from_unix_epoch_day"],
+)
+def posix_datetime_checked_add_seconds(c):
+    """jiff-core's `DateTime::checked_add_seconds`, its error as none: the date leaves the dates."""
+    dt = lambda *f: c.get(c.p("dt"), *f)  # noqa: E731
+    t = lambda f: c.get(c.v("t"), f)  # noqa: E731
+    return c.seq(
+        c.let("s", c.add(c.wrap(c.call("ts_time_to_second", dt("time")), "i64"), c.wrap(c.p("seconds"), "i64"))),
+        *_div_euclid(c, "s", "days", 86400),
+        c.let("day", c.add(_epoch(c, dt("date")), c.v("days"))),
+        c.if_(_outside_dates(c, lambda: c.v("day")), c.ret(c.none(O_DATETIME))),
+        c.let("t", c.call("ts_time_from_second", c.wrap(c.v("s"), "i32"))),
+        c.ret(
+            c.some(
+                O_DATETIME,
+                c.new(
+                    DATETIME,
+                    date=_from_epoch(c, c.v("day")),
+                    time=c.new(
+                        TIME,
+                        hour=t("hour"),
+                        minute=t("minute"),
+                        second=t("second"),
+                        subsec_nanosecond=dt("time", "subsec_nanosecond"),
+                    ),
+                ),
+            )
+        ),
+    )
+
+
+@fn(
+    "posix_datetime_saturating_add_seconds",
+    [("dt", DATETIME), ("seconds", "i32")],
+    DATETIME,
+    calls=["posix_datetime_checked_add_seconds"],
+)
+def posix_datetime_saturating_add_seconds(c):
+    """jiff-core's `DateTime::saturating_add_seconds`: `DateTime::MIN` or `MAX` when the sum leaves the dates."""
+    year = lambda y: lambda: c.k(y, "i16")  # noqa: E731
+    saturated = c.if_(c.lt(c.p("seconds"), k32(c, 0)), _year_min(c, year(-9999)), _year_max(c, year(9999)))
+    return c.ret(
+        c.match(
+            c.call("posix_datetime_checked_add_seconds", c.p("dt"), c.p("seconds")),
+            [("some", c.v("sum")), ("none", saturated)],
+            bind="sum",
+        )
+    )
+
+
+@fn(
+    "posix_datetime_to_timestamp_utc",
+    [("dt", DATETIME)],
+    O_TS,
+    calls=["date_to_unix_epoch_day", "ts_time_to_second"],
+)
+def posix_datetime_to_timestamp_utc(c):
+    """jiff-core's `DateTime::to_timestamp(Offset::UTC)`, its error as none (outside the timestamps)."""
+    dt = lambda *f: c.get(c.p("dt"), *f)  # noqa: E731
+    sec, nano = (lambda: c.v("sec")), (lambda: c.v("nano"))
+    return c.seq(
+        c.let(
+            "sec",
+            c.add(
+                c.mul(_epoch(c, dt("date")), k64(c, 86400)),
+                c.wrap(c.call("ts_time_to_second", dt("time")), "i64"),
+            ),
+        ),
+        c.let("nano", dt("time", "subsec_nanosecond")),
+        c.if_(
+            c.and_(c.lt(sec(), k64(c, 0)), c.ne(nano(), k32(c, 0))),
+            c.seq(c.set(sec(), c.add(sec(), k64(c, 1))), c.set(nano(), c.sub(nano(), k32(c, 1_000_000_000)))),
+        ),
+        c.if_(c.not_(c.in_bounds(sec, "unix_epoch_seconds")), c.ret(c.none(O_TS))),
+        c.ret(c.some(O_TS, c.new(TS, second=sec(), nanosecond=nano()))),
+    )
+
+
+@fn(
+    "posix_day_to_date",
+    [("day", DAY), ("year", "i16")],
+    O_DATE,
+    calls=[
+        "date_to_unix_epoch_day",
+        "date_from_unix_epoch_day",
+        "is_leap_year",
+        "days_in_year",
+        "days_in_month",
+        "unix_epoch_day_weekday",
+        "weekday_to_monday_zero",
+    ],
+)
+def posix_day_to_date(c):
+    """jiff-core's `Day::to_date`: none for a zero-based Julian day 365 of a year without one."""
+    year = lambda: c.p("year")  # noqa: E731
+    n = lambda: c.wrap(c.v("n"), "i64")  # noqa: E731
+    w = lambda f: c.get(c.v("n"), f)  # noqa: E731
+    mz = lambda wd: c.wrap(c.call("weekday_to_monday_zero", wd), "i64")  # noqa: E731
+
+    def mod7(x):
+        return c.rem(c.add(c.rem(x, k64(c, 7)), k64(c, 7)), k64(c, 7))
+
+    first = lambda: _epoch(c, c.new(DATE, year=year(), month=w("month"), day=c.k(1, "i8")))  # noqa: E731
+    first_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(first(), "i32")))  # noqa: E731
+    last = lambda: c.sub(c.add(first(), c.wrap(c.call("days_in_month", year(), w("month")), "i64")), k64(c, 1))  # noqa
+    last_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(last(), "i32")))  # noqa: E731
+    # the last weekday of the month (week 5), else the `week`th
+    last_of = c.sub(last(), mod7(c.sub(last_wd(), mz(w("weekday")))))
+    nth = c.add(
+        c.add(first(), mod7(c.sub(mz(w("weekday")), first_wd()))),
+        c.mul(c.sub(c.wrap(w("week"), "i64"), k64(c, 1)), k64(c, 7)),
+    )
+    leap_skip = c.if_(c.and_(c.call("is_leap_year", year()), c.ge(n(), k64(c, 60))), k64(c, 0), k64(c, -1))
+    return c.seq(
+        c.let("jan1", _epoch(c, _civil_date(c, year(), 1, 1))),
+        c.ret(
+            c.match(
+                c.p("day"),
+                [
+                    ("julian_one", c.some(O_DATE, _from_epoch(c, c.add(c.add(c.v("jan1"), n()), leap_skip)))),
+                    (
+                        "julian_zero",
+                        c.if_(
+                            c.ge(n(), c.wrap(c.call("days_in_year", year()), "i64")),
+                            c.none(O_DATE),
+                            c.some(O_DATE, _from_epoch(c, c.add(c.v("jan1"), n()))),
+                        ),
+                    ),
+                    (
+                        "weekday_of_month",
+                        c.some(O_DATE, _from_epoch(c, c.if_(c.eq(w("week"), c.k(5, "i8")), last_of, nth))),
+                    ),
+                ],
+                bind="n",
+            )
+        ),
+    )
+
+
+@fn(
+    "posix_day_time_to_datetime",
+    [("day_time", DAY_TIME), ("year", "i16"), ("offset", "i32")],
+    DATETIME,
+    calls=["posix_day_to_date", "date_to_unix_epoch_day", "date_from_unix_epoch_day", "ts_time_from_second"],
+)
+def posix_day_time_to_datetime(c):
+    """jiff-core's `DayTime::to_datetime`: the transition in the year `year` with the offset `offset` (its seconds)
+    subtracted, kept within the year (its first or last datetime)."""
+    year = lambda: c.p("year")  # noqa: E731
+    d = lambda: c.v("d")  # noqa: E731
+    on_date = c.seq(
+        c.let("s", c.sub(c.wrap(c.get(c.p("day_time"), "time", "second"), "i64"), c.wrap(c.p("offset"), "i64"))),
+        c.let("negative", c.lt(c.v("s"), k64(c, 0))),
+        *_div_euclid(c, "s", "days", 86400),
+        c.let("day", c.add(_epoch(c, d()), c.v("days"))),
+        c.if_(
+            _outside_dates(c, lambda: c.v("day")),
+            c.ret(c.if_(c.v("negative"), _year_min(c, year), _year_max(c, year))),
+        ),
+        c.let("date", _from_epoch(c, c.v("day"))),
+        c.if_(c.lt(c.get(c.v("date"), "year"), year()), c.ret(_year_min(c, year))),
+        c.if_(c.gt(c.get(c.v("date"), "year"), year()), c.ret(_year_max(c, year))),
+        c.ret(c.new(DATETIME, date=c.v("date"), time=c.call("ts_time_from_second", c.wrap(c.v("s"), "i32")))),
+    )
+    return c.seq(
+        c.match(
+            c.call("posix_day_to_date", c.get(c.p("day_time"), "date"), year()),
+            [("some", on_date), ("none", c.ret(_year_max(c, year)))],
+            bind="d",
+        ),
+    )
+
+
+def _lt(c, a, b):
+    return c.call("posix_datetime_lt", a, b)
+
+
+@fn(
+    "posix_dst_info_utc",
+    [("dst", DST), ("std_offset", OFFSET), ("year", "i16")],
+    DST_INFO,
+    calls=["posix_day_time_to_datetime", "posix_datetime_saturating_add_seconds"],
+)
+def posix_dst_info_utc(c):
+    """jiff-core's `TimeZone::dst_info_utc`: the year's DST range in UTC (starting from standard time, ending from
+    DST), DST all year when it starts on January 1 at midnight and standard time can't occur before the year ends."""
+    std = lambda: c.get(c.p("std_offset"), "seconds")  # noqa: E731
+    rule = lambda f: c.get(c.p("dst"), "rule", f)  # noqa: E731
+    start = lambda *f: c.get(c.v("start"), *f)  # noqa: E731
+    midnight = c.and_(
+        c.and_(c.eq(start("time", "hour"), c.k(0, "i8")), c.eq(start("time", "minute"), c.k(0, "i8"))),
+        c.and_(c.eq(start("time", "second"), c.k(0, "i8")), c.eq(start("time", "subsec_nanosecond"), k32(c, 0))),
+    )
+    jan1 = c.and_(c.eq(start("date", "month"), c.k(1, "i8")), c.eq(start("date", "day"), c.k(1, "i8")))
+    return c.seq(
+        c.let("start", c.call("posix_day_time_to_datetime", rule("start"), c.p("year"), std())),
+        c.let(
+            "end",
+            c.call("posix_day_time_to_datetime", rule("end"), c.p("year"), c.get(c.p("dst"), "offset", "seconds")),
+        ),
+        # the end reread with the standard offset
+        c.let("end_std", c.call("posix_datetime_saturating_add_seconds", c.v("end"), std())),
+        c.if_(
+            c.and_(c.and_(jan1, midnight), c.ne(c.p("year"), c.get(c.v("end_std"), "date", "year"))),
+            c.ret(c.new(DST_INFO, start=c.v("start"), end=_year_max(c, lambda: c.p("year")))),
+        ),
+        c.ret(c.new(DST_INFO, start=c.v("start"), end=c.v("end"))),
+    )
+
+
+@fn("posix_dst_info_wall", [("dst", DST), ("year", "i16")], DST_INFO, calls=["posix_day_time_to_datetime"])
+def posix_dst_info_wall(c):
+    """jiff-core's `TimeZone::dst_info_wall`: the year's DST range in wall clock time."""
+    rule = lambda f: c.get(c.p("dst"), "rule", f)  # noqa: E731
+    at = lambda f: c.call("posix_day_time_to_datetime", rule(f), c.p("year"), k32(c, 0))  # noqa: E731
+    return c.ret(c.new(DST_INFO, start=at("start"), end=at("end")))
+
+
+@fn("posix_dst_info_in_dst", [("info", DST_INFO), ("dt", DATETIME)], "bool", calls=["posix_datetime_lt"])
+def posix_dst_info_in_dst(c):
+    """jiff-core's `DstInfo::in_dst`."""
+    s, e, dt = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end")), (lambda: c.p("dt"))
+    return c.ret(
+        c.if_(
+            c.not_(_lt(c, e(), s())),
+            c.and_(c.not_(_lt(c, dt(), s())), _lt(c, dt(), e())),
+            c.not_(c.and_(c.not_(_lt(c, dt(), e())), _lt(c, dt(), s()))),
+        )
+    )
+
+
+@fn("posix_dst_info_ordered", [("info", DST_INFO)], DST_INFO, calls=["posix_datetime_lt"])
+def posix_dst_info_ordered(c):
+    """jiff-core's `DstInfo::ordered`: the range's earlier datetime as `start`, its later as `end`."""
+    s, e = (lambda: c.get(c.p("info"), "start")), (lambda: c.get(c.p("info"), "end"))
+    return c.ret(
+        c.if_(c.not_(_lt(c, e(), s())), c.new(DST_INFO, start=s(), end=e()), c.new(DST_INFO, start=e(), end=s()))
+    )
+
+
+def _std(c):
+    return c.get(c.p("tz"), "std_offset")
+
+
+def _utc(c):
+    return c.new(OFFSET, seconds=k32(c, 0))
+
+
+def _utc_info(c):
+    """Statements binding `dt` (the parameter `timestamp` in UTC) and `info` (the DST range of its year, of the DST
+    `d` bound by a match)."""
+    return [
+        c.let("dt", c.call("timestamp_to_datetime", c.p("timestamp"), _utc(c))),
+        c.let("info", c.call("posix_dst_info_utc", c.v("d"), _std(c), c.get(c.v("dt"), "date", "year"))),
+    ]
+
+
+def _in_dst_utc(c):
+    """`_utc_info`, then `in_dst`: the DST is in effect at the timestamp."""
+    return _utc_info(c) + [c.let("in_dst", c.call("posix_dst_info_in_dst", c.v("info"), c.v("dt")))]
+
+
+UTC_CALLS = ["timestamp_to_datetime", "posix_dst_info_utc", "posix_dst_info_in_dst"]
+
+
+def _by_dst(c, dst_value, std_value):
+    """Returns `dst_value()` when DST is in effect at the parameter `timestamp`, else `std_value()`."""
+    dst = c.seq(*_in_dst_utc(c), c.ret(c.if_(c.v("in_dst"), dst_value(), std_value())))
+    return c.match(c.get(c.p("tz"), "dst"), [("some", dst), ("none", c.ret(std_value()))], bind="d")
+
+
+@fn("posix_tz_to_offset", [("tz", TZ), ("timestamp", TS)], OFFSET, calls=UTC_CALLS)
+def posix_tz_to_offset(c):
+    """jiff-core's `TimeZone::to_offset`."""
+    return _by_dst(c, lambda: c.get(c.v("d"), "offset"), lambda: _std(c))
+
+
+def _info(c, kind, offset, abbreviation, struct_=OFFSET_INFO, **fields):
+    return c.new(struct_, offset=offset, abbreviation=abbreviation, dst=c.enum(DST_KIND, kind), **fields)
+
+
+def _std_info(c, struct_=OFFSET_INFO, **fields):
+    return _info(c, "no", _std(c), c.get(c.p("tz"), "std_abbrev"), struct_, **fields)
+
+
+def _dst_info(c, struct_=OFFSET_INFO, **fields):
+    return _info(c, "yes", c.get(c.v("d"), "offset"), c.get(c.v("d"), "abbrev"), struct_, **fields)
+
+
+@fn("posix_tz_to_offset_info", [("tz", TZ), ("timestamp", TS)], OFFSET_INFO, calls=UTC_CALLS)
+def posix_tz_to_offset_info(c):
+    """jiff-core's `TimeZone::to_offset_info` (jiff's `TimeZoneOffsetInfo`)."""
+    return _by_dst(c, lambda: _dst_info(c), lambda: _std_info(c))
+
+
+@fn(
+    "posix_tz_to_ambiguous_offset",
+    [("tz", TZ), ("datetime", DATETIME)],
+    AMBIGUOUS,
+    calls=[
+        "posix_dst_info_wall",
+        "posix_dst_info_in_dst",
+        "posix_datetime_saturating_add_seconds",
+        "posix_datetime_lt",
+    ],
+)
+def posix_tz_to_ambiguous_offset(c):
+    """jiff-core's `TimeZone::to_ambiguous_timestamp(..).offset()` (jiff's `AmbiguousOffset` of a civil datetime):
+    a positive DST difference makes a gap at DST's start and a fold at its end, a negative one the reverse."""
+    dt = lambda: c.p("datetime")  # noqa: E731
+    std = lambda: _std(c)  # noqa: E731
+    dst = lambda: c.get(c.v("d"), "offset")  # noqa: E731
+    info = lambda f: c.get(c.v("info"), f)  # noqa: E731
+    sat = lambda at, secs: c.call("posix_datetime_saturating_add_seconds", at, secs)  # noqa: E731
+    diff = lambda: c.v("diff")  # noqa: E731
+
+    def within(lo, hi):
+        """`lo() <= datetime < hi()`."""
+        return c.and_(c.not_(_lt(c, dt(), lo())), _lt(c, dt(), hi()))
+
+    def unambiguous(offset):
+        return c.ret(c.enum(AMBIGUOUS, "unambiguous", offset))
+
+    def pair(kind, before, after):
+        return c.ret(c.enum(AMBIGUOUS, kind, c.new(AMBIGUOUS_PAIR, before=before, after=after)))
+
+    behind = c.seq(
+        c.if_(c.v("in_dst"), unambiguous(dst())),
+        c.let("fold_start", sat(info("start"), diff())),
+        c.let("gap_end", sat(info("end"), c.neg(diff()))),
+        c.if_(within(lambda: c.v("fold_start"), lambda: info("start")), pair("fold", std(), dst())),
+        c.if_(within(lambda: info("end"), lambda: c.v("gap_end")), pair("gap", dst(), std())),
+        unambiguous(std()),
+    )
+    ahead = c.seq(
+        c.if_(c.not_(c.v("in_dst")), unambiguous(std())),
+        c.let("gap_end", sat(info("start"), diff())),
+        c.let("fold_start", sat(info("end"), c.neg(diff()))),
+        c.if_(within(lambda: info("start"), lambda: c.v("gap_end")), pair("gap", std(), dst())),
+        c.if_(within(lambda: c.v("fold_start"), lambda: info("end")), pair("fold", dst(), std())),
+        unambiguous(dst()),
+    )
+    some = c.seq(
+        c.let("info", c.call("posix_dst_info_wall", c.v("d"), c.get(dt(), "date", "year"))),
+        c.let("diff", c.sub(c.get(dst(), "seconds"), c.get(std(), "seconds"))),
+        c.if_(c.eq(diff(), k32(c, 0)), unambiguous(std())),
+        c.let("in_dst", c.call("posix_dst_info_in_dst", c.v("info"), dt())),
+        c.if_(c.lt(diff(), k32(c, 0)), behind),
+        ahead,
+    )
+    return c.match(c.get(c.p("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="d")
+
+
+TRANSITION_CALLS = UTC_CALLS + ["posix_dst_info_ordered", "posix_datetime_lt", "posix_datetime_to_timestamp_utc"]
+
+
+def _transition(c, at, info):
+    """Returns the transition at the UTC datetime `at()` with the DST range `info()` (none outside the
+    timestamps)."""
+    at_dt = c.call("timestamp_to_datetime", c.v("ts"), _utc(c))
+    in_dst = c.call("posix_dst_info_in_dst", info(), at_dt)
+    found = c.some(
+        O_TRANSITION,
+        c.if_(in_dst, _dst_info(c, TRANSITION, timestamp=c.v("ts")), _std_info(c, TRANSITION, timestamp=c.v("ts"))),
+    )
+    return c.ret(
+        c.match(
+            c.call("posix_datetime_to_timestamp_utc", at()),
+            [("some", found), ("none", c.none(O_TRANSITION))],
+            bind="ts",
+        )
+    )
+
+
+def _transition_fn(name, before):
+    """jiff-core's `TimeZone::previous_transition` (`before`) or `next_transition`: the transition nearest the
+    timestamp on that side of it, looked for in its year (UTC) and then the year before (after)."""
+
+    @fn(name, [("tz", TZ), ("timestamp", TS)], O_TRANSITION, calls=TRANSITION_CALLS)
+    def gen(c):
+        dt = lambda: c.v("dt")  # noqa: E731
+        o = lambda f: c.get(c.v("o"), f)  # noqa: E731
+        year = lambda: c.get(dt(), "date", "year")  # noqa: E731
+        if before:
+            # previous: the later if before the timestamp, else the earlier if before it, else last year's later
+            other = c.not_(_lt(c, o("start"), dt()))
+            edge, step, near, far, other_edge = -9999, -1, "end", "start", "end"
+            first = _lt(c, o(near), dt())
+            second = _lt(c, o(far), dt())
+        else:
+            # next: the earlier if after the timestamp, else the later if after it, else next year's earlier
+            other = c.not_(_lt(c, dt(), o("end")))
+            edge, step, near, far, other_edge = 9999, 1, "start", "end", "start"
+            first = _lt(c, dt(), o(near))
+            second = _lt(c, dt(), o(far))
+        other_info = c.call("posix_dst_info_utc", c.v("d"), _std(c), c.add(year(), c.k(step, "i16")))
+        at = c.if_(
+            first, o(near), c.if_(second, o(far), c.get(c.call("posix_dst_info_ordered", c.v("info2")), other_edge))
+        )
+        some = c.seq(
+            *_utc_info(c),
+            c.let("o", c.call("posix_dst_info_ordered", c.v("info"))),
+            c.let("other", other),
+            c.if_(c.and_(c.v("other"), c.eq(year(), c.k(edge, "i16"))), c.ret(c.none(O_TRANSITION))),
+            c.let("info2", c.if_(c.v("other"), other_info, c.v("info"))),
+            c.let("at", at),
+            _transition(c, lambda: c.v("at"), lambda: c.v("info2")),
+        )
+        return c.match(c.get(c.p("tz"), "dst"), [("some", some), ("none", c.ret(c.none(O_TRANSITION)))], bind="d")
+
+
+_transition_fn("posix_tz_previous_transition", True)
+_transition_fn("posix_tz_next_transition", False)
+
+
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
 
 CASES = []
@@ -1028,6 +1535,196 @@ for _s in VALID:
     case("posix_tz_to_string", tz_of(_s))
 
 
+def _utc_second(y, mo, d, h=0, mi=0, s=0):
+    return calendar.timegm((y, mo, d, h, mi, s))
+
+
+def _ts(second, nanosecond=0):
+    return {"second": second, "nanosecond": nanosecond}
+
+
+def _near(second):
+    """The timestamps around the UTC second `second`: a second and a nanosecond before it, it, a second after."""
+    return [_ts(second - 1), _ts(second - 1, 999_999_999), _ts(second), _ts(second + 1)]
+
+
+def _wall(y, mo, d, h=0, mi=0, s=0, ns=0):
+    return {
+        "date": {"year": y, "month": mo, "day": d},
+        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
+    }
+
+
+# the timestamps every evaluated time zone gets: the limits, the epoch (and just before it), around 2024
+EVAL_TIMESTAMPS = [
+    _ts(UNIX_EPOCH_SECONDS_MIN),
+    _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
+    _ts(0),
+    _ts(-1, -1),
+    _ts(_utc_second(2024, 1, 1) - 1),
+    _ts(_utc_second(2024, 1, 1)),
+    _ts(_utc_second(2024, 7, 1, 12)),
+    _ts(_utc_second(2024, 12, 31, 23, 59, 59), 999_999_999),
+]
+# the civil datetimes every evaluated time zone gets: the limits, around 2024
+EVAL_WALLS = [
+    _wall(-9999, 1, 1),
+    _wall(9999, 12, 31, 23, 59, 59, 999_999_999),
+    _wall(2024, 1, 1),
+    _wall(2024, 7, 1, 12),
+    _wall(2024, 12, 31, 23, 30),
+]
+# (time zone, its own timestamps (around its transitions), its own civil datetimes (around its wall transitions))
+EVAL = [
+    ("EST5", [], []),
+    (
+        "EST5EDT,M3.2.0,M11.1.0",
+        _near(_utc_second(2024, 3, 10, 7)) + _near(_utc_second(2024, 11, 3, 6)),
+        [
+            _wall(2024, 3, 10, 1, 59, 59, 999_999_999),
+            _wall(2024, 3, 10, 2),
+            _wall(2024, 3, 10, 2, 30),
+            _wall(2024, 3, 10, 3),
+            _wall(2024, 11, 3, 0, 59, 59),
+            _wall(2024, 11, 3, 1),
+            _wall(2024, 11, 3, 1, 59, 59, 999_999_999),
+            _wall(2024, 11, 3, 2),
+        ],
+    ),
+    (
+        "AEST-10AEDT,M10.1.0,M4.1.0/3",
+        _near(_utc_second(2024, 4, 6, 16)) + _near(_utc_second(2024, 10, 5, 16)),
+        [
+            _wall(2024, 4, 7, 1, 59, 59),
+            _wall(2024, 4, 7, 2),
+            _wall(2024, 4, 7, 2, 30),
+            _wall(2024, 4, 7, 3),
+            _wall(2024, 10, 6, 1, 59, 59),
+            _wall(2024, 10, 6, 2),
+            _wall(2024, 10, 6, 2, 59, 59),
+            _wall(2024, 10, 6, 3),
+        ],
+    ),
+    (
+        "IST-1GMT0,M10.5.0,M3.5.0/1",
+        _near(_utc_second(2024, 3, 31, 1)) + _near(_utc_second(2024, 10, 27, 1)),
+        [
+            _wall(2024, 3, 31, 0, 59, 59),
+            _wall(2024, 3, 31, 1),
+            _wall(2024, 3, 31, 1, 30),
+            _wall(2024, 3, 31, 2),
+            _wall(2024, 10, 27, 0, 59, 59),
+            _wall(2024, 10, 27, 1),
+            _wall(2024, 10, 27, 1, 30),
+            _wall(2024, 10, 27, 2),
+        ],
+    ),
+    (
+        "CET-1CEST,M3.5.0,M10.5.0/3",
+        [_ts(_utc_second(2024, 3, 31, 1)), _ts(_utc_second(2024, 10, 27, 1) - 1), _ts(_utc_second(2024, 10, 27, 1))],
+        [_wall(2024, 3, 31, 2, 30), _wall(2024, 3, 31, 3), _wall(2024, 10, 27, 2, 30), _wall(2024, 10, 27, 3)],
+    ),
+    (
+        "<-04>4<-03>,M9.1.6/24,M4.1.6/24",
+        [
+            _ts(_utc_second(2024, 4, 7, 3) - 1),
+            _ts(_utc_second(2024, 4, 7, 3)),
+            _ts(_utc_second(2024, 9, 8, 4) - 1),
+            _ts(_utc_second(2024, 9, 8, 4)),
+        ],
+        [
+            _wall(2024, 4, 6, 22, 59, 59),
+            _wall(2024, 4, 6, 23),
+            _wall(2024, 4, 6, 23, 30),
+            _wall(2024, 4, 7),
+            _wall(2024, 9, 7, 23, 59, 59),
+            _wall(2024, 9, 8),
+            _wall(2024, 9, 8, 0, 30),
+            _wall(2024, 9, 8, 1),
+        ],
+    ),
+    (
+        "NZST-12NZDT,M9.5.0,M4.1.0/3",
+        [_ts(_utc_second(2024, 4, 6, 14)), _ts(_utc_second(2024, 9, 28, 14) - 1), _ts(_utc_second(2024, 9, 28, 14))],
+        [_wall(2024, 4, 7, 2, 30), _wall(2024, 9, 29, 2, 30)],
+    ),
+    (
+        "EST5EDT,M3.5.0,M11.5.0",
+        [_ts(_utc_second(2024, 3, 31, 7) - 1), _ts(_utc_second(2024, 3, 31, 7)), _ts(_utc_second(2024, 11, 24, 6))],
+        [_wall(2024, 3, 31, 2, 30), _wall(2024, 11, 24, 1, 30)],
+    ),
+    # permanent DST, behind standard time
+    (
+        "XXX-2<+01>-1,0/0,J365/23",
+        [
+            _ts(_utc_second(2024, 12, 31, 22) - 1),
+            _ts(_utc_second(2024, 12, 31, 22)),
+            _ts(_utc_second(2023, 12, 31, 23)),
+        ],
+        [_wall(2024, 12, 31, 22, 30), _wall(2024, 12, 31, 23), _wall(2024, 1, 1, 0, 30), _wall(2087, 12, 31, 23)],
+    ),
+    (
+        "WART4WARST,J1/-3,J365/20",
+        _near(_utc_second(2024, 1, 1, 1)) + _near(_utc_second(2024, 12, 31, 23)),
+        [
+            _wall(2024, 12, 31, 19, 59, 59),
+            _wall(2024, 12, 31, 20),
+            _wall(2024, 12, 31, 20, 30),
+            _wall(2024, 12, 31, 21),
+        ],
+    ),
+    (
+        "EST5EDT,0/0,J365/25",
+        _near(_utc_second(2024, 1, 1, 5)) + [_ts(_utc_second(2025, 1, 1, 4, 59, 59))],
+        [_wall(2024, 1, 1, 0, 30), _wall(2024, 1, 1, 1), _wall(2024, 12, 31, 23, 59, 59)],
+    ),
+    (
+        "XXX3EDT4,0/0,J365/23",
+        [_ts(_utc_second(2024, 12, 31, 22)), _ts(_utc_second(2025, 1, 1, 2, 59, 59))],
+        [_wall(2024, 12, 31, 23, 30)],
+    ),
+    ("XXX3EDT4,J1/-167:59:59,J365/167:59:59", [], [_wall(2024, 3, 1)]),
+    (
+        "EST5EDT,59,365",
+        [
+            _ts(_utc_second(2024, 2, 29, 7)),
+            _ts(_utc_second(2023, 3, 1, 7)),
+            _ts(_utc_second(2024, 12, 31, 6)),
+            _ts(_utc_second(2023, 12, 31, 6)),
+        ],
+        [_wall(2024, 2, 29, 2, 30), _wall(2023, 3, 1, 2, 30), _wall(2024, 12, 31, 1, 30), _wall(2023, 12, 31, 1, 30)],
+    ),
+    (
+        "EST5EDT,J60,J365",
+        [_ts(_utc_second(2024, 3, 1, 7)), _ts(_utc_second(2023, 3, 1, 7)), _ts(_utc_second(2023, 12, 31, 6))],
+        [_wall(2024, 3, 1, 2, 30), _wall(2024, 2, 29, 2, 30)],
+    ),
+    (
+        "ABC5DEF5,M3.2.0,M11.1.0",
+        [_ts(_utc_second(2024, 3, 10, 7))],
+        [_wall(2024, 3, 10, 2, 30), _wall(2024, 11, 3, 1, 30)],
+    ),
+    ("EST24EDT,J1,J365", [], []),
+    ("EST-24EDT,J1,J365", [], []),
+    (
+        "ABC5DEF6:30:01,M12.5.6/-12:30:45,M1.1.0/7",
+        [_ts(_utc_second(2024, 1, 7, 13, 30, 1)), _ts(_utc_second(2024, 12, 27, 16, 29, 15))],
+        [_wall(2024, 12, 27, 11, 29, 15), _wall(2024, 12, 27, 10), _wall(2024, 1, 7, 7), _wall(2024, 1, 7, 8, 30)],
+    ),
+]
+for _s, _stamps, _walls in EVAL:
+    _tz = tz_of(_s)
+    for _t in EVAL_TIMESTAMPS[:4] + _stamps:
+        case("posix_tz_to_offset_info", _tz, _t)
+    for _t in EVAL_TIMESTAMPS[:2] + EVAL_TIMESTAMPS[6:7] + _stamps:
+        case("posix_tz_previous_transition", _tz, _t)
+        case("posix_tz_next_transition", _tz, _t)
+    for _t in EVAL_TIMESTAMPS[1:3] + EVAL_TIMESTAMPS[6:7]:
+        case("posix_tz_to_offset", _tz, _t)
+    for _w in EVAL_WALLS[:2] + EVAL_WALLS[3:4] + _walls:
+        case("posix_tz_to_ambiguous_offset", _tz, _w)
+
+
 # --- the oracle (oracle.py) ---
 
 CORE = "jiff_core::tz::posix::"
@@ -1074,10 +1771,22 @@ def _rust_tz(tz):
     return "ptz({}, {})".format(value, rust_str(tz_text(tz)))
 
 
+# the second argument as a jiff-core timestamp or civil datetime
+CORE_TS = "jiff_core::Timestamp::new({a1[second]}, {a1[nanosecond]}).unwrap()"
+CORE_DT = (
+    "jiff_core::civil::DateTime::new({a1[date][year]}, {a1[date][month]}, {a1[date][day]}, {a1[time][hour]}, "
+    "{a1[time][minute]}, {a1[time][second]}, {a1[time][subsec_nanosecond]}).unwrap()"
+)
+
 ORACLE = {
     "posix_tz_parse": CORE + "TimeZone::parse({a0})",
     "posix_tz_parse_prefix": CORE + "TimeZone::parse_prefix({a0})",
     "posix_tz_to_string": "posix_print({P0})",
+    "posix_tz_to_offset": "{P0}.0.to_offset(" + CORE_TS + ")",
+    "posix_tz_to_offset_info": "{P0}.0.to_offset_info(" + CORE_TS + ")",
+    "posix_tz_to_ambiguous_offset": "{P0}.0.to_ambiguous_timestamp(" + CORE_DT + ").offset()",
+    "posix_tz_previous_transition": "{P0}.0.previous_transition(" + CORE_TS + ")",
+    "posix_tz_next_transition": "{P0}.0.next_transition(" + CORE_TS + ")",
 }
 
 ORACLE_ARGS = {
@@ -1131,6 +1840,59 @@ impl Out for jiff_core::tz::posix::TimeZone {
 impl Out for (jiff_core::tz::posix::TimeZone, usize) {
     fn out(&self) -> String {
         format!("{{\"tz\":{},\"len\":{}}}", self.0.out(), self.1)
+    }
+}
+
+impl Out for jiff_core::tz::Offset {
+    fn out(&self) -> String {
+        posix_offset_json(*self)
+    }
+}
+
+impl Out for jiff_core::Timestamp {
+    fn out(&self) -> String {
+        format!("{{\"second\":{},\"nanosecond\":{}}}", self.as_second(), self.subsec_nanosecond())
+    }
+}
+
+fn posix_dst_json(dst: jiff_core::tz::Dst) -> &'static str {
+    if dst.is_dst() { "\"yes\"" } else { "\"no\"" }
+}
+
+impl Out for jiff_core::tz::OffsetInfo {
+    fn out(&self) -> String {
+        format!(
+            "{{\"offset\":{},\"abbreviation\":{},\"dst\":{}}}",
+            posix_offset_json(self.offset()),
+            text_json(self.abbreviation().as_str()),
+            posix_dst_json(self.dst())
+        )
+    }
+}
+
+impl Out for jiff_core::tz::Transition {
+    fn out(&self) -> String {
+        format!(
+            "{{\"timestamp\":{},\"offset\":{},\"abbreviation\":{},\"dst\":{}}}",
+            self.timestamp().out(),
+            posix_offset_json(self.offset()),
+            text_json(self.abbreviation().as_str()),
+            posix_dst_json(self.dst())
+        )
+    }
+}
+
+impl Out for jiff_core::tz::AmbiguousOffset {
+    fn out(&self) -> String {
+        use jiff_core::tz::AmbiguousOffset as A;
+        let pair = |b: jiff_core::tz::Offset, a: jiff_core::tz::Offset| {
+            format!("{{\"before\":{},\"after\":{}}}", posix_offset_json(b), posix_offset_json(a))
+        };
+        match *self {
+            A::Unambiguous { offset } => format!("{{\"unambiguous\":{}}}", posix_offset_json(offset)),
+            A::Gap { before, after } => format!("{{\"gap\":{}}}", pair(before, after)),
+            A::Fold { before, after } => format!("{{\"fold\":{}}}", pair(before, after)),
+        }
     }
 }
 

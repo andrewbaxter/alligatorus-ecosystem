@@ -15,7 +15,7 @@ PARTS = {
     "round": 2,
     "span": 2,
     "relative": 2,
-    "posix": 1,
+    "posix": 3,
 }
 
 AREAS = list(PARTS)

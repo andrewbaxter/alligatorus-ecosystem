@@ -30343,5 +30343,4710 @@ null
 "ABC5DEF,0,9",
 "ABC5DEF,M3.2.0,M11.1.0",
 "AAABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB5",
-"<A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-AAA>5"
+"<A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-A1+-AAA>5",
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377699130000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253397570400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1699164000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1699164000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1699164000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1741503600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730613600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1741503600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377697369600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253394496000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1696089600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1696089600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1696089600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712419200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743868800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1728144000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 39600
+},
+"abbreviation": "AEDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743868800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 36000
+},
+"abbreviation": "AEST",
+"dst": "no"
+}
+},
+{
+"seconds": 39600
+},
+{
+"seconds": 39600
+},
+{
+"seconds": 36000
+},
+{
+"unambiguous": {
+"seconds": 39600
+}
+},
+{
+"unambiguous": {
+"seconds": 39600
+}
+},
+{
+"unambiguous": {
+"seconds": 36000
+}
+},
+{
+"unambiguous": {
+"seconds": 39600
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 39600
+},
+"after": {
+"seconds": 36000
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 39600
+},
+"after": {
+"seconds": 36000
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 36000
+}
+},
+{
+"unambiguous": {
+"seconds": 36000
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 36000
+},
+"after": {
+"seconds": 39600
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 36000
+},
+"after": {
+"seconds": 39600
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 39600
+}
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377697942000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253396947600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1698541200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1698541200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1698541200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743296400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 0
+},
+"abbreviation": "GMT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743296400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "IST",
+"dst": "no"
+}
+},
+{
+"seconds": 0
+},
+{
+"seconds": 0
+},
+{
+"seconds": 3600
+},
+{
+"unambiguous": {
+"seconds": 0
+}
+},
+{
+"unambiguous": {
+"seconds": 0
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 0
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 0
+},
+"after": {
+"seconds": 3600
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 0
+},
+"after": {
+"seconds": 3600
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 3600
+},
+"after": {
+"seconds": 0
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 3600
+},
+"after": {
+"seconds": 0
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 0
+}
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377697942000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253396947600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1698541200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1729990800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "CET",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711846800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743296400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "CEST",
+"dst": "yes"
+}
+},
+{
+"seconds": 3600
+},
+{
+"seconds": 3600
+},
+{
+"seconds": 7200
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 7200
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 3600
+},
+"after": {
+"seconds": 7200
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 7200
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 7200
+},
+"after": {
+"seconds": 3600
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377696725200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253392120000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1712458800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1725768000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1693713600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712458800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1693713600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1725768000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712458800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1725768000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "-03",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712458800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743908400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "-04",
+"dst": "no"
+}
+},
+{
+"seconds": -10800
+},
+{
+"seconds": -10800
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -10800
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -10800
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -10800
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -10800
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377697376800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253393884000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1712412000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1727532000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1695477600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1727532000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712412000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1727532000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 46800
+},
+"abbreviation": "NZDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1712412000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743861600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 43200
+},
+"abbreviation": "NZST",
+"dst": "no"
+}
+},
+{
+"seconds": 46800
+},
+{
+"seconds": 46800
+},
+{
+"seconds": 43200
+},
+{
+"unambiguous": {
+"seconds": 46800
+}
+},
+{
+"unambiguous": {
+"seconds": 46800
+}
+},
+{
+"unambiguous": {
+"seconds": 43200
+}
+},
+{
+"fold": {
+"before": {
+"seconds": 46800
+},
+"after": {
+"seconds": 43200
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 43200
+},
+"after": {
+"seconds": 46800
+}
+}
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377697920400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253399384800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1711868400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1732428000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1700978400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711868400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1700978400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1732428000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1711868400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1743318000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673580800,
+"nanosecond": -1
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370764800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1672531200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 3600
+},
+"abbreviation": "+01",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": 7200
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"seconds": 3600
+},
+{
+"seconds": 3600
+},
+{
+"seconds": 3600
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 7200
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 3600
+},
+"after": {
+"seconds": 7200
+}
+}
+},
+{
+"unambiguous": {
+"seconds": 3600
+}
+},
+{
+"gap": {
+"before": {
+"seconds": 3600
+},
+"after": {
+"seconds": 7200
+}
+}
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673584400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370768400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704063600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704063600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704063600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704070800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735693200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735686000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "WART",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735693200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "WARST",
+"dst": "yes"
+}
+},
+{
+"seconds": -10800
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -10800
+},
+{
+"gap": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -10800
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -10800
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673580800,
+"nanosecond": -1
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370782800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704085200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704085200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704085200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704085200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735707600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -14400
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673580800,
+"nanosecond": -1
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370775600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704078000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704078000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735700400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -10800
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -10800
+}
+}
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673580800,
+"nanosecond": -1
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370764800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -10800
+},
+"abbreviation": "XXX",
+"dst": "no"
+}
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -10800
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377699994000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253375887600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1709190000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735624800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735624800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1672531199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1709190000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1740812400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1677654000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067199,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -14400
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377699994000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253375887600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1709276400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735624800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704002400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735624800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1672466400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704002400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1677654000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1709276400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -14400
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"seconds": -14400
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -14400
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -14400
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -14400
+}
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377699130000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253397574000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1710054000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730617200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1699167600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1730617200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"seconds": -18000
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"offset": {
+"seconds": -86400
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -82800
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -86400
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -82800
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377705023200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -82800
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253370858400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -82800
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704160800,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -82800
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735689599,
+"nanosecond": 999999999
+},
+"offset": {
+"seconds": -86400
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"seconds": -82800
+},
+{
+"seconds": -86400
+},
+{
+"seconds": -82800
+},
+{
+"unambiguous": {
+"seconds": -86400
+}
+},
+{
+"unambiguous": {
+"seconds": -86400
+}
+},
+{
+"unambiguous": {
+"seconds": -82800
+}
+},
+{
+"offset": {
+"seconds": 90000
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 86400
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": 90000
+},
+"abbreviation": "EDT",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": 86400
+},
+"abbreviation": "EST",
+"dst": "no"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377673750000,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 86400
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253402131600,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 86400
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704067200,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 90000
+},
+"abbreviation": "EDT",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735520400,
+"nanosecond": 0
+},
+"offset": {
+"seconds": 86400
+},
+"abbreviation": "EST",
+"dst": "no"
+}
+},
+{
+"seconds": 86400
+},
+{
+"seconds": 90000
+},
+{
+"seconds": 90000
+},
+{
+"unambiguous": {
+"seconds": 86400
+}
+},
+{
+"unambiguous": {
+"seconds": 86400
+}
+},
+{
+"unambiguous": {
+"seconds": 90000
+}
+},
+{
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+},
+{
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": -377704549799,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 253401668955,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"none": null
+},
+{
+"some": {
+"timestamp": {
+"second": 1704634201,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735316955,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1703867355,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1735316955,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -23401
+},
+"abbreviation": "DEF",
+"dst": "yes"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1704634201,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"some": {
+"timestamp": {
+"second": 1736083801,
+"nanosecond": 0
+},
+"offset": {
+"seconds": -18000
+},
+"abbreviation": "ABC",
+"dst": "no"
+}
+},
+{
+"seconds": -23401
+},
+{
+"seconds": -23401
+},
+{
+"seconds": -18000
+},
+{
+"unambiguous": {
+"seconds": -23401
+}
+},
+{
+"unambiguous": {
+"seconds": -23401
+}
+},
+{
+"unambiguous": {
+"seconds": -18000
+}
+},
+{
+"unambiguous": {
+"seconds": -23401
+}
+},
+{
+"fold": {
+"before": {
+"seconds": -18000
+},
+"after": {
+"seconds": -23401
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -23401
+},
+"after": {
+"seconds": -18000
+}
+}
+},
+{
+"gap": {
+"before": {
+"seconds": -23401
+},
+"after": {
+"seconds": -18000
+}
+}
+}
 ]
