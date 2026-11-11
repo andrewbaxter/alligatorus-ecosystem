@@ -4645,18 +4645,15 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4664,18 +4661,15 @@ true,
 "month": 1,
 "day": 1
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4683,18 +4677,15 @@ true,
 "month": 2,
 "day": 28
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4702,18 +4693,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
-"some": "jiff"
+"year": {
+"some": {
+"jiff": 2023
+}
 },
-"year": 2023,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4721,18 +4711,20 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
-"some": "era_year"
-},
+"year": {
+"some": {
+"era_year": {
 "year": 5,
-"era": "bce",
+"era": "bce"
+}
+}
+},
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4740,18 +4732,20 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
-"some": "era_year"
-},
+"year": {
+"some": {
+"era_year": {
 "year": 2000,
-"era": "ce",
+"era": "ce"
+}
+}
+},
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4759,18 +4753,15 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "some": 2
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4778,18 +4769,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_month"
-},
-"day": 31
+"day": {
+"some": {
+"of_month": 31
+}
+}
 },
 {
 "original": {
@@ -4797,18 +4787,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_year"
-},
-"day": 100
+"day": {
+"some": {
+"of_year": 100
+}
+}
 },
 {
 "original": {
@@ -4816,18 +4805,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_year_no_leap"
-},
-"day": 100
+"day": {
+"some": {
+"of_year_no_leap": 100
+}
+}
 },
 {
 "original": {
@@ -4835,18 +4823,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
-"some": "jiff"
+"year": {
+"some": {
+"jiff": 7
+}
 },
-"year": 7,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 {
 "original": {
@@ -4854,18 +4841,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_month"
-},
-"day": 7
+"day": {
+"some": {
+"of_month": 7
+}
+}
 },
 {
 "ok": {
@@ -6169,18 +6155,15 @@ true,
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -6539,18 +6522,15 @@ false,
 "month": 12,
 "day": 31
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -6870,18 +6850,15 @@ false,
 "month": 1,
 "day": 1
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7222,18 +7199,15 @@ false,
 "month": 12,
 "day": 31
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7776,18 +7750,15 @@ null
 "month": 1,
 "day": 1
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7826,18 +7797,15 @@ null
 "month": 1,
 "day": 1
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7876,18 +7844,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7926,18 +7891,69 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
-"some": "jiff"
+"year": {
+"some": {
+"jiff": 7
+}
 },
+"month": {
+"none": null
+},
+"day": {
+"none": null
+}
+},
+"time_with": {
+"original": {
+"hour": 12,
+"minute": 30,
+"second": 45,
+"subsec_nanosecond": 123456789
+},
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
+}
+},
+{
+"date_with": {
+"original": {
+"year": 2024,
+"month": 2,
+"day": 29
+},
+"year": {
+"some": {
+"era_year": {
 "year": 7,
-"era": "ce",
+"era": "bce"
+}
+}
+},
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -7976,68 +7992,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
-"some": "era_year"
-},
-"year": 7,
-"era": "bce",
-"month": {
+"year": {
 "none": null
 },
-"day_kind": {
-"none": null
-},
-"day": 0
-},
-"time_with": {
-"original": {
-"hour": 12,
-"minute": 30,
-"second": 45,
-"subsec_nanosecond": 123456789
-},
-"hour": {
-"none": null
-},
-"minute": {
-"none": null
-},
-"second": {
-"none": null
-},
-"millisecond": {
-"none": null
-},
-"microsecond": {
-"none": null
-},
-"nanosecond": {
-"none": null
-},
-"subsec_nanosecond": {
-"none": null
-}
-}
-},
-{
-"date_with": {
-"original": {
-"year": 2024,
-"month": 2,
-"day": 29
-},
-"year_kind": {
-"none": null
-},
-"year": 0,
-"era": "ce",
 "month": {
 "some": 7
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8076,18 +8039,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_month"
-},
-"day": 7
+"day": {
+"some": {
+"of_month": 7
+}
+}
 },
 "time_with": {
 "original": {
@@ -8126,18 +8088,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_year"
-},
-"day": 7
+"day": {
+"some": {
+"of_year": 7
+}
+}
 },
 "time_with": {
 "original": {
@@ -8176,18 +8137,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
-"some": "of_year_no_leap"
-},
-"day": 7
+"day": {
+"some": {
+"of_year_no_leap": 7
+}
+}
 },
 "time_with": {
 "original": {
@@ -8226,18 +8186,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8276,18 +8233,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8326,18 +8280,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8376,18 +8327,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8426,18 +8374,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8476,18 +8421,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {
@@ -8526,18 +8468,15 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": {
+"year": {
 "none": null
 },
-"year": 0,
-"era": "ce",
 "month": {
 "none": null
 },
-"day_kind": {
+"day": {
 "none": null
-},
-"day": 0
+}
 },
 "time_with": {
 "original": {

@@ -303,6 +303,15 @@ from . import table  # noqa: E402
 assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
 
 types_used()
+# one export namespace: every struct, enum and function name (and the unions'), each once
+_names = (
+    [s.name for s in STRUCTS]
+    + [n.name for n in ENUMS]
+    + [f.name for f in FNS]
+    + ["e"]
+    + [result_name(t) for t in results()]
+)
+assert len(_names) == len(set(_names)), sorted({n for n in _names if _names.count(n) > 1})
 for _f in FNS:
     for _callee in _f.calls:
         fn_named(_callee)
