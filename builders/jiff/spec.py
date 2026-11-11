@@ -14,12 +14,19 @@ statements that returns (`c.ret`, `c.fail`). Its cases form a test root per targ
 from collections import namedtuple
 
 # The abstract prims every kit maps to a type of its target.
-PRIMS = ["i8", "i16", "i32", "i64", "f64", "bool"]
+PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 
-Struct = namedtuple("Struct", ["name", "fields"])
+# The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
+# integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
+# target has none (wat, dynamic). A function over i128 values (int128.py) has a body per representation.
+REPRS = ["native", "limbs"]
+
+# `repr`: the i128 representation the struct belongs to (only that representation's kits declare it), or None.
+Struct = namedtuple("Struct", ["name", "fields", "repr"])
 # `payload`: a type reference, or None (no payload).
 Variant = namedtuple("Variant", ["name", "payload"])
-# `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body.
+# `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body, or
+# {repr: gen} for a function with a body per i128 representation (`repr_fn`).
 Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
 # A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
 # struct's fields).
@@ -32,9 +39,15 @@ ENUMS = []
 FNS = []
 
 
-def struct(name, *fields):
-    STRUCTS.append(Struct(name, list(fields)))
+def struct(name, *fields, repr=None):
+    assert repr is None or repr in REPRS, repr
+    STRUCTS.append(Struct(name, list(fields), repr))
     return name
+
+
+def structs_for(repr):
+    """The structs a kit of the i128 representation `repr` declares."""
+    return [s for s in STRUCTS if s.repr is None or s.repr == repr]
 
 
 def enum(name, *variants):
@@ -72,6 +85,18 @@ def is_enum(ty):
 def enum_named(name):
     (n,) = [n for n in ENUMS if n.name == name]
     return n
+
+
+def repr_fn(name, params, ret, gens, calls=()):
+    """Registers the function `name` with a body per i128 representation (`gens`: {repr: gen})."""
+    assert sorted(gens) == sorted(REPRS), name
+    assert all(f.name != name for f in FNS), name
+    FNS.append(Fn(name, list(params), ret, False, list(calls), dict(gens)))
+
+
+def gens_of(f):
+    """{repr: gen} of the function `f`: one body for every representation, or its own per representation."""
+    return f.gen if isinstance(f.gen, dict) else {repr: f.gen for repr in REPRS}
 
 
 def fn(name, params, ret, fallible=False, calls=()):
@@ -233,7 +258,8 @@ def result_name(ty):
 
 def area_of(f):
     """The area (its module's name: `civil`, `time`, ...) whose namespace exports the function `f`."""
-    return f.gen.__module__.rsplit(".", 1)[1]
+    gen = next(iter(gens_of(f).values()))
+    return gen.__module__.rsplit(".", 1)[1]
 
 
 def fn_named(name):
@@ -262,9 +288,9 @@ def types_used():
 
 
 # The area modules, in definition order (each registers its declarations when imported).
-from . import civil, time, duration, offset, timestamp  # noqa: E402
+from . import int128, civil, time, duration, offset, timestamp  # noqa: E402
 
-AREAS = [civil, time, duration, offset, timestamp]
+AREAS = [int128, civil, time, duration, offset, timestamp]
 
 from . import table  # noqa: E402
 

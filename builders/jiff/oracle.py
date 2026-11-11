@@ -45,7 +45,7 @@ trait Out {
 macro_rules! out_int {
     ($($t:ty),*) => { $(impl Out for $t { fn out(&self) -> String { self.to_string() } })* };
 }
-out_int!(i8, i16, i32, i64, bool);
+out_int!(i8, i16, i32, i64, i128, bool);
 
 impl Out for f64 {
     fn out(&self) -> String {

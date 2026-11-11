@@ -15,8 +15,20 @@ from . import core, spec
 _N = 0
 
 
+def _i128(e, body, value):
+    """The i128 `value`, made by the kit's `i128_from_parts` (an i128 is opaque but to its functions)."""
+    hi = value >> 64
+    lo = value & (2**64 - 1)
+    if lo >= 2**63:
+        lo -= 2**64
+    parts = e.tup(core.int_const(e, hi, lambda: body.prim("i64")), core.int_const(e, lo, lambda: body.prim("i64")))
+    return e.call(body.fn("i128_from_parts"), parts)
+
+
 def const(e, body, ty, value):
     """The constant `value` (a JSON value) of the type reference `ty`."""
+    if ty == "i128":
+        return _i128(e, body, value)
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
     if spec.is_prim(ty):
@@ -35,6 +47,8 @@ def const(e, body, ty, value):
 
 def _differs(e, body, ty, got, value):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`."""
+    if ty == "i128":
+        return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
     if spec.is_prim(ty):
         return e.mb.operator_ne(got(), const(e, body, ty, value))
     if spec.is_enum(ty):

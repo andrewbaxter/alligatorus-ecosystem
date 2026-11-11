@@ -23,8 +23,10 @@ Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
 
-Floats are `f32`, `f64` and `f80` (x87 `x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its
-constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
+Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
+(a constant of it is a number literal within ±2^53, as for every integer). Floats are `f32`, `f64` and `f80` (x87
+`x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its constants the `0xK` spelling of the host
+double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
 (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
 constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and f80
 arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
@@ -43,6 +45,7 @@ from ..target_mb import (
     drop_id,
     elem_id,
     INT_SPECS,
+    IntSpec,
     er_str_t,
     composite_shape_impls,
     er_cve_t,
@@ -238,6 +241,10 @@ DEP_FACTORIES = [
     "data_dep",
     "cstr_dep",
 ]
+
+# The integer types: the register targets' shared ones (target_mb.INT_SPECS) and llvm's own i128 (wasm has no
+# 128-bit integer).
+LLVM_INT_SPECS = INT_SPECS + [IntSpec("i128", 128, True, -(2.0**127), 2.0**127 - 1)]
 
 LlvmPrim = namedtuple("LlvmPrim", ["llvm", "ir", "host", "bits", "signed", "is_float"])
 
@@ -10864,7 +10871,7 @@ def module(e):
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
     exported = []
-    for spec in INT_SPECS:
+    for spec in LLVM_INT_SPECS:
         exported.append(spec.name)
         y.append(
             e.let(

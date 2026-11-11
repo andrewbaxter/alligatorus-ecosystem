@@ -1,7 +1,7 @@
 """The jiff test roots' module files, for the registry (which can't import the builders): one root per target and
 area. `AREAS` are spec.AREAS's names (spec.py checks they agree)."""
 
-AREAS = ["civil", "time", "duration", "offset", "timestamp"]
+AREAS = ["int128", "civil", "time", "duration", "offset", "timestamp"]
 
 TARGETS = ["dynamic", "wasm", "llvm", "js"]
 

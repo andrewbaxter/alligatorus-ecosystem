@@ -13,6 +13,9 @@ from . import core, kit, spec
 
 FILE = "jiff-js.atz"
 
+# A bigint is unbounded: it is the i128 too (spec.REPRS).
+REPR = "native"
+
 
 def _js(e, name):
     return e.fld(e.v("js"), name)
@@ -104,14 +107,14 @@ def _union(e, x, tb, name, variants):
 def module(e):
     tb = TopBody(e)
     x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("js", e.import_local("js", "js-es2020.atz"))]
-    for s in spec.STRUCTS:
+    for s in spec.structs_for(REPR):
         x.append(e.let("s_" + s.name, e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_" + s.name))))))
     for name, variants in kit.enums():
         _union(e, x, tb, name, variants)
     # an option is the js.tagged union of `some` and `none`
     for ty in spec.OPTIONS:
         _union(e, x, tb, "o_" + ty, [("some", ty), ("none", None)])
-    for s in spec.STRUCTS:
+    for s in spec.structs_for(REPR):
         fields = e.rec(*[p(n, kit.ty_of(tb, ty)) for n, ty in s.fields])
         x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
     for name, variants in kit.unions():
@@ -132,7 +135,7 @@ def module(e):
             )
         )
     for f in spec.FNS:
-        code = e.seq(e.ret(kit.core_call(e, Body(e, f), f)))
+        code = e.seq(e.ret(kit.core_call(e, Body(e, f), f, REPR)))
         x.append(
             e.let(
                 "fn_" + f.name,
@@ -140,7 +143,7 @@ def module(e):
             )
         )
     exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
-    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.STRUCTS]
+    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR)]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
     exports += [p("o_" + ty, e.v("u_o_" + ty)) for ty in spec.OPTIONS]

@@ -39,10 +39,11 @@ def op_value(e, body, f, name):
     return body.param(name)
 
 
-def core_call(e, body, f):
-    """The call of `f`'s const function in jiff.atz: the function's body, staged here."""
-    ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f)]
-    return e.call(e.fld(body.core(), f.name), e.rec(*ops))
+def core_call(e, body, f, repr):
+    """The call of `f`'s const function in jiff.atz for the i128 representation `repr` (the kit's): the function's
+    body, staged here."""
+    ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f, repr)]
+    return e.call(e.fld(body.core(), core.export_name(f, repr)), e.rec(*ops))
 
 
 def enums():

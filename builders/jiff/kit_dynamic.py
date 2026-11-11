@@ -9,11 +9,16 @@ Exports, by the spec's names (spec.py):
 - `e`, the error union, and `r_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
   variant (`ok`, `err` for a result).
 
-The abstract prims are `byte short int long` (i8 to i64) and `bool`."""
+The abstract prims are `byte short int long` (i8 to i64), `double` (f64) and `bool`; an i128 is the struct
+`i128_limbs` (two i64 limbs: the JVM has no 128-bit integer)."""
 
 from . import core, kit, spec
 
 FILE = "jiff-dynamic.atz"
+
+# The JVM has no 128-bit integer: i128 is two i64 limbs (spec.REPRS).
+REPR = "limbs"
+I128_LIMBS = "i128_limbs"
 
 PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long", "f64": "double"}
 
@@ -31,6 +36,8 @@ class Body:
     def prim(self, prim):
         if prim == "bool":
             return self.e.mb.types_bool()
+        if prim == "i128":
+            return self.struct(I128_LIMBS)
         return self.e.mb.builtin("types", PRIMS[prim])
 
     def struct(self, name):
@@ -112,11 +119,11 @@ def module(e):
     x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("d", e.define()), e.option_type_let()]
     top = TopBody(e)
     # Every struct is declared before any is given its fields, so a struct may hold any other.
-    for s in spec.STRUCTS:
+    for s in spec.structs_for(REPR):
         x.append(e.let("rb_" + s.name, e.call_m(e.v("d"), "record", e.s(s.name))))
     for name, variants in kit.enums():
         _union(e, x, top, name, variants)
-    for s in spec.STRUCTS:
+    for s in spec.structs_for(REPR):
         x.append(e.call_m(e.v("rb_" + s.name), "impl", e.rec(*[e.p(n, kit.ty_of(top, ty)) for n, ty in s.fields])))
     for name, variants in kit.unions():
         _union(e, x, top, name, variants)
@@ -135,11 +142,11 @@ def module(e):
             ret = e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
         else:
             ret = kit.ty_of(top, f.ret)
-        code = kit.core_call(e, Body(e, params), f)
+        code = kit.core_call(e, Body(e, params), f, REPR)
         x.append(e.func_impl(e.v("fb_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     x.append(e.finish(e.v("d")))
     exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
-    exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.STRUCTS]
+    exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.structs_for(REPR)]
     exports += [e.p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [e.p(name, e.v("u_" + name)) for name, _ in kit.unions()]
     x.append(e.ret(e.rec(*exports)))

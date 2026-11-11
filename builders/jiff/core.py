@@ -1,6 +1,7 @@
 """jiff.atz: the logic of the jiff port, belonging to no target.
 
-Every export is a const function, one per function of the spec (spec.py), named as the function: called from
+Every export is a const function, one per function of the spec (spec.py), named as the function (a function with a
+body per i128 representation has one per representation, `<name>__<repr>`): called from
 inside a target function body with a record of ops (values of the caller's target), it stages the function's body
 in the caller's context. The ops (`ops(f)`):
 
@@ -61,16 +62,36 @@ def _all_ops(f):
 _OPS = {}
 
 
-def ops(f):
-    """The ops of the function `f`'s const function, in order: those its body uses (found by generating the body
-    once, in a builder of its own, recording the ops it reads), so a call passes and unpacks only those."""
-    if f.name not in _OPS:
+def export_name(f, repr):
+    """The name of the const function staging `f`'s body for the i128 representation `repr` (spec.REPRS): the
+    function's own name, or `<name>__<repr>` for one with a body per representation."""
+    return f.name + "__" + repr if isinstance(f.gen, dict) else f.name
+
+
+def ops(f, repr):
+    """The ops of `f`'s const function for the representation `repr`, in order: those its body uses (found by
+    generating the body once, in a builder of its own, recording the ops it reads), so a call passes and unpacks
+    only those."""
+    key = export_name(f, repr)
+    if key not in _OPS:
         c = Ctx(EcoMb("jiff"), f)
-        f.gen(c)
-        _OPS[f.name] = [name for name in _all_ops(f) if name in c.used]
+        spec.gens_of(f)[repr](c)
+        _OPS[key] = [name for name in _all_ops(f) if name in c.used]
         unused = {"f_" + callee for callee in f.calls} - c.used
         assert not unused, (f.name, "declares calls it doesn't make", sorted(unused))
-    return _OPS[f.name]
+    return _OPS[key]
+
+
+def exports():
+    """(export name, f, repr, gen) of every const function: one per function, or one per representation of a
+    function with a body per representation."""
+    out = []
+    for f in spec.FNS:
+        if isinstance(f.gen, dict):
+            out.extend((export_name(f, r), f, r, f.gen[r]) for r in spec.REPRS)
+        else:
+            out.append((f.name, f, spec.REPRS[0], f.gen))
+    return out
 
 
 class Ctx:
@@ -300,13 +321,11 @@ class Ctx:
 
 def module(e):
     top = [e.let("d", e.define()), e.option_type_let()]
-    for f in spec.FNS:
+    for name, f, repr, gen in exports():
         prelude = []
-        take_argument(e, prelude, ops(f))
-        staged = const_eval_in(e, xx(e), loc(e), e.stage(e.mb.labeled(FN_LABEL, f.gen(Ctx(e, f)))))
-        const_fn(
-            e, top, f.name + "_b", "jiff." + f.name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged))))
-        )
+        take_argument(e, prelude, ops(f, repr))
+        staged = const_eval_in(e, xx(e), loc(e), e.stage(e.mb.labeled(FN_LABEL, gen(Ctx(e, f)))))
+        const_fn(e, top, name + "_b", "jiff." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged)))))
     top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(*[e.p(f.name, e.fld(e.v(f.name + "_b"), "func")) for f in spec.FNS])))
+    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _, _ in exports()])))
     return top

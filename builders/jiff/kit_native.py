@@ -12,7 +12,8 @@ Exports, by the spec's names (spec.py):
   variant;
 - `fn_t_<name>`, every function's type.
 
-The abstract prims are the target's `i8 i16 i32 i64` and `i1` (bool)."""
+The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`, and on
+wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs)."""
 
 from ..eco_mb import p
 from . import core, kit, spec
@@ -24,17 +25,29 @@ OPTIONS = {"wasm": "option-wasm.atz", "llvm": "option-llvm.atz"}
 
 PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "f64": "f64", "bool": "i1"}
 
+# The i128 representation (spec.REPRS): llvm's own `i128`; wasm has no 128-bit integer, so two i64 limbs.
+REPRS = {"wasm": "limbs", "llvm": "native"}
+I128_LIMBS = "i128_limbs"
+
+
+def _prims(kind):
+    """The target prims a kit binds (`t_<prim>`)."""
+    return sorted(set(PRIMS.values()) | ({"i128"} if REPRS[kind] == "native" else set()))
+
 
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
-    def __init__(self, e):
+    def __init__(self, e, kind):
         self.e = e
+        self.kind = kind
 
     def _lo(self, name):
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
+        if prim == "i128":
+            return self._lo("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self._lo("t_i128")
         return self._lo("t_" + PRIMS[prim])
 
     def struct(self, name):
@@ -65,10 +78,13 @@ class Body:
 class SetupBody:
     """The setup block's own bindings, where the types are made."""
 
-    def __init__(self, e):
+    def __init__(self, e, kind):
         self.e = e
+        self.kind = kind
 
     def prim(self, prim):
+        if prim == "i128":
+            return self.e.v("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self.e.v("t_i128")
         return self.e.v("t_" + PRIMS[prim])
 
     def struct(self, name):
@@ -119,22 +135,23 @@ def _union(e, out, sb, name, variants):
 
 
 def module(e, kind):
-    sb = SetupBody(e)
+    sb = SetupBody(e, kind)
+    structs = spec.structs_for(REPRS[kind])
     setup = [e.let("lib", e.import_local("lib", LIBS[kind])), e.let("union", e.import_local("union", UNIONS[kind]))]
     setup.append(e.let("option", e.import_local("option", OPTIONS[kind])))
-    prims = sorted(set(PRIMS.values()))
+    prims = _prims(kind)
     for prim in prims:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
-    for s in spec.STRUCTS:
+    for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
     for name, variants in kit.enums():
         _union(e, setup, sb, name, variants)
-    for s in spec.STRUCTS:
+    for s in structs:
         fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in s.fields])
         setup.append(e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
     # an option's element is complete (option.atz needs its zero): after every struct has its fields; no struct
     # holds an option
-    assert not any(spec.is_option(ty) for s in spec.STRUCTS for _, ty in s.fields)
+    assert not any(spec.is_option(ty) for s in structs for _, ty in s.fields)
     for ty in spec.OPTIONS:
         setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
     for name, variants in kit.unions():
@@ -142,7 +159,7 @@ def module(e, kind):
     for f in spec.FNS:
         setup.append(e.let("fn_t_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], _ret_t(sb, f))))
     exported = ["t_" + prim for prim in prims]
-    exported += ["s_" + s.name for s in spec.STRUCTS]
+    exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
     exported += ["o_" + ty for ty in spec.OPTIONS]
     exported += ["fn_t_" + f.name for f in spec.FNS]
@@ -166,9 +183,9 @@ def module(e, kind):
                 ),
             )
         )
-    body = Body(e)
+    body = Body(e, kind)
     for f in spec.FNS:
-        code = e.seq(e.ret(kit.core_call(e, body, f)))
+        code = e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind])))
         x.append(
             e.let(
                 "fn_" + f.name,
@@ -176,7 +193,7 @@ def module(e, kind):
             )
         )
     exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
-    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.STRUCTS]
+    exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
     exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.OPTIONS]
