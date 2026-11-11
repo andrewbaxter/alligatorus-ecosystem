@@ -30,7 +30,7 @@ class Fns:
         return self.e.fld(self.e.v("ibd"), "error", "type")
 
     def throw(self, detail):
-        """In a body: the codec's error at the context's node and offset (`arg.ctx`)."""
+        """In a body: the codec's `custom` error at the context's node and offset (`arg.ctx`)."""
         e = self.e
         ctx = e.fld(e.v("arg"), "ctx")
         off = e.if_else(
@@ -39,14 +39,9 @@ class Fns:
             e.call_m(e.call(e.mb.types_option(), e.mb.types_int()), "some", e.fld(ctx, "offset")),
         )
         return e.mb.throw_(
-            e.mb.as_(
-                e.rec(
-                    p("code", e.dstr("custom")),
-                    p("node", e.fld(ctx, "node")),
-                    p("offset", off),
-                    p("detail", e.dstr(detail)),
-                ),
-                e.lower(self.err_t()),
+            e.call(
+                e.lower(e.fld(e.v("ibd"), "error", "custom")),
+                e.rec(p("node", e.fld(ctx, "node")), p("offset", off), p("detail", e.dstr(detail))),
             )
         )
 

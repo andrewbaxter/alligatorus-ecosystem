@@ -123,7 +123,7 @@ def _checked_len(e, L, nn, port_var, n_expr):
         e.let("__n", _wl(e, n_expr)),
         e.if_only(
             e.not_(RT(e, "fits", e.v("__n"), lo(e, "lbits"), lo(e, "lsigned"))),
-            throw(e, L, "range", e.cat(e.s("length "), e.to_str(e.v("__n")), e.s(" doesn't fit in the length field"))),
+            throw(e, L, "range", [("value", e.v("__n")), ("bits", lo(e, "lbits"))]),
         ),
         e.let("__lv", e.call_m(e.v("__n"), "wrap", lo(e, "lt"))),
         nn.assign(port_var, e.v("__lv"), True),
@@ -276,7 +276,7 @@ def read_node(e, L, top):
                                     p("some", e.v("__rb")),
                                     p(
                                         "none",
-                                        throw(e, L, "eof", e.s("the input ended before the delimiter"), _offset(e, st)),
+                                        throw(e, L, "unterminated", (), _offset(e, st)),
                                     ),
                                 ),
                             ),
@@ -318,11 +318,11 @@ def read_node(e, L, top):
                             e.let("__r", RT(e, "varint_read", io)),
                             e.if_only(
                                 e.eq(e.fld(e.v("__r"), "status"), e.int_of(1)),
-                                throw(e, L, "eof", e.s("the input ended in a varint"), _offset(e, st)),
+                                throw(e, L, "eof", [("needed", e.int_of(1))], _offset(e, st)),
                             ),
                             e.if_only(
                                 e.eq(e.fld(e.v("__r"), "status"), e.int_of(2)),
-                                throw(e, L, "varint", e.s("a varint overflows 64 bits"), _offset(e, st)),
+                                throw(e, L, "varint", (), _offset(e, st)),
                             ),
                             _bump(e, st, e.fld(e.v("__r"), "len")),
                             e.let(
@@ -494,7 +494,7 @@ def read_node(e, L, top):
                             e.let("__b", nn.val("p_b")),
                             e.if_only(
                                 e.not_(G(e, "gen_eq", lo(e, "codec"), lo(e, "netk"), e.v("__a"), e.v("__b"))),
-                                throw(e, L, "mismatch", e.s("the two values differ"), _offset(e, st)),
+                                throw(e, L, "mismatch", (), _offset(e, st)),
                             ),
                         ),
                     ),
@@ -516,7 +516,7 @@ def read_node(e, L, top):
                                 e.let("__cv", nn.val("p_in")),
                                 e.if_only(
                                     e.not_(_cond_expr(e, kind, e.v("__cv"))),
-                                    throw(e, L, "magic", e.s("magic value mismatch"), _offset(e, st)),
+                                    throw(e, L, "magic", (), _offset(e, st)),
                                 ),
                             ),
                         ),
@@ -561,7 +561,7 @@ def read_node(e, L, top):
                                     "__tx",
                                     None,
                                     p("some", e.v("__tx")),
-                                    p("none", throw(e, L, "utf8", e.s("invalid utf8"), _offset(e, st))),
+                                    p("none", throw(e, L, "utf8", (), _offset(e, st))),
                                 ),
                             ),
                             nn.assign("p_out", e.v("__v"), False),
@@ -676,9 +676,7 @@ def _read_enum(e, L, nn, k):
                 e.v("rest"),
                 S(
                     e,
-                    e.seq(
-                        e.let("__tag", nn.val("p_tag")), throw(e, L, "tag", e.s("unknown variant tag"), _offset(e, st))
-                    ),
+                    e.seq(e.let("__tag", nn.val("p_tag")), throw(e, L, "tag", (), _offset(e, st))),
                 ),
             ),
         ),
@@ -729,19 +727,7 @@ def _read_sized(e, L, nn, elem, nest_read):
                     e.let("__c", consumed),
                     e.if_only(
                         e.not_(e.eq(e.v("__c"), e.v("__n"))),
-                        throw(
-                            e,
-                            L,
-                            "unconsumed",
-                            e.cat(
-                                e.s("sized region not fully consumed: "),
-                                e.to_str(e.v("__c")),
-                                e.s(" of "),
-                                e.to_str(e.v("__n")),
-                                e.s(" bytes read"),
-                            ),
-                            _offset(e, st),
-                        ),
+                        throw(e, L, "unconsumed", [("consumed", e.v("__c")), ("len", e.v("__n"))], _offset(e, st)),
                     ),
                     e.mb.set(_offset(e, st), _offset(e, e.v("__st2"))),
                     e.let("__x", nn.elem_val("elem", "rp")),
@@ -775,7 +761,7 @@ def _read_at(e, L, nn, k, elem, nest_read):
                 e.let("__p", e.mb.operator_sub(e.call_m0(io, "len"), e.v("__p0"))),
                 e.if_only(
                     e.mb.operator_lt(e.v("__p"), e.int_of(0)),
-                    throw(e, L, "eof", e.s("a region starts before the start of the stream"), _offset(e, st)),
+                    throw(e, L, "before_start", [("distance", e.v("__p0"))], _offset(e, st)),
                 ),
             ]
         else:
@@ -858,7 +844,13 @@ def _read_scan(e, L, nn, k, elem):
                         nn.run("elem", e.v("__r2"), False),
                         e.if_only(
                             e.not_(e.eq(e.call_m0(e.v("__r2"), "pos"), e.call_m0(e.v("__r2"), "len"))),
-                            throw(e, L, "unconsumed", e.s("bytes after the scanned region"), _offset(e, e.v("__st2"))),
+                            throw(
+                                e,
+                                L,
+                                "unconsumed",
+                                [("consumed", e.call_m0(e.v("__r2"), "pos")), ("len", e.call_m0(e.v("__r2"), "len"))],
+                                _offset(e, e.v("__st2")),
+                            ),
                         ),
                         e.let("__x", nn.elem_val("elem", "rp")),
                         e.mb.set(
@@ -873,7 +865,7 @@ def _read_scan(e, L, nn, k, elem):
             ),
             e.if_only(
                 e.mb.operator_lt(e.fld(e.v("__found"), "v"), e.int_of(0)),
-                throw(e, L, "not_found", e.s("no valid match for the signature near the end"), _offset(e, st)),
+                throw(e, L, "not_found", (), _offset(e, st)),
             ),
         ]
         if iso:
@@ -1407,15 +1399,7 @@ def _write_array(e, L, nn, k, elem, nest_write):
                             e.if_only(
                                 e.not_(e.eq(e.fld(e.v("__xs"), "len"), lo(e, "count"))),
                                 throw(
-                                    e,
-                                    L,
-                                    "count",
-                                    e.cat(
-                                        e.s("the array has "),
-                                        e.to_str(e.fld(e.v("__xs"), "len")),
-                                        e.s(" elements but the format requires exactly "),
-                                        e.to_str(lo(e, "count")),
-                                    ),
+                                    e, L, "count", [("len", e.fld(e.v("__xs"), "len")), ("expected", lo(e, "count"))]
                                 ),
                             ),
                             *body_,
@@ -1534,16 +1518,7 @@ def _write_int(e, L, nn, k):
                     e.if_only(
                         e.not_(RT(e, "fits", e.v("__v"), e.mb.operator_mul(lo(e, "n"), e.int_of(8)), lo(e, "signed"))),
                         throw(
-                            e,
-                            L,
-                            "range",
-                            e.cat(
-                                e.s("value "),
-                                e.to_str(e.v("__v")),
-                                e.s(" doesn't fit in "),
-                                e.to_str(lo(e, "n")),
-                                e.s(" bytes"),
-                            ),
+                            e, L, "range", [("value", e.v("__v")), ("bits", e.mb.operator_mul(lo(e, "n"), e.int_of(8)))]
                         ),
                     ),
                     e.let("__b", RT(e, "zeros", lo(e, "n"))),
@@ -1562,18 +1537,7 @@ def _write_int(e, L, nn, k):
                     e.let("__v", _wl(e, nn.val("p_out"))),
                     e.if_only(
                         e.not_(RT(e, "fits", e.v("__v"), lo(e, "n"), lo(e, "signed"))),
-                        throw(
-                            e,
-                            L,
-                            "range",
-                            e.cat(
-                                e.s("value "),
-                                e.to_str(e.v("__v")),
-                                e.s(" doesn't fit in "),
-                                e.to_str(lo(e, "n")),
-                                e.s(" bits"),
-                            ),
-                        ),
+                        throw(e, L, "range", [("value", e.v("__v")), ("bits", lo(e, "n"))]),
                     ),
                     e.let("__iv", e.call_m(e.v("__v"), "wrap", lo(e, "it"))),
                     nn.assign("p_in", e.v("__iv"), True),
@@ -1663,18 +1627,7 @@ def stream_node(e, L, top):
             ),
         ),
     )
-    region_err = throw(
-        e,
-        L,
-        "region",
-        e.cat(
-            e.s("the region is "),
-            e.to_str(e.fld(e.v("__s"), "len")),
-            e.s(" bytes but starts only "),
-            e.to_str(e.v("__pos")),
-            e.s(" bytes before the end"),
-        ),
-    )
+    region_err = throw(e, L, "region", [("len", e.fld(e.v("__s"), "len")), ("room", e.v("__pos"))])
     arms = [
         (tag, plain)
         for tag in [
@@ -1757,16 +1710,7 @@ def stream_node(e, L, top):
                             e.let("__s", _seg_get(e, L, st)),
                             e.if_only(
                                 e.mb.operator_gt(e.fld(e.v("__s"), "len"), lo(e, "maxd")),
-                                throw(
-                                    e,
-                                    L,
-                                    "region",
-                                    e.cat(
-                                        e.s("the region is "),
-                                        e.to_str(e.fld(e.v("__s"), "len")),
-                                        e.s(" bytes, more than the maximum scan distance"),
-                                    ),
-                                ),
+                                throw(e, L, "region", [("len", e.fld(e.v("__s"), "len")), ("room", lo(e, "maxd"))]),
                             ),
                             fixup(True, e.fld(e.v("__s"), "len"), e.v("__s")),
                         ),

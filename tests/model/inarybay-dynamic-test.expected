@@ -31,4 +31,6 @@ npo2_min_minus_one: error range at f_val -
 bitfield_8: error range at f_val -
 bitfield_7: ok 07
 short: error eof at range0 0
+short: the input ended before 4 bytes (node range0 at offset 0)
 unknown_tag: error tag at august_val 1
+unknown_tag: unknown variant tag (node august_val at offset 1)

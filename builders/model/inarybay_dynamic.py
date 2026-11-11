@@ -6,13 +6,13 @@ name) validates the schema and yields a codec: a definition set of generated fun
 returns. For every top-level scope with `read`, `read_<prefix>(reader)` reads the scope's root from a `reader`
 (below) and yields its value; with `write`, `write_<prefix>((writer, value))` writes it; every procedure gets
 `proc_read_<id>({reader, offset, <params>})` -> {value, offset} and `proc_write_<id>({writer, value, <params>})`.
-They throw `error.type`: `{code, node, offset, detail}`, `node` the id of the failing node, `offset` the byte
-offset where it started reading (none for a write error), `code` one of `eof` (input ending early), `magic` (a
-const that did not match), `tag` (an enum tag no variant takes), `utf8` (text that is not UTF-8), `varint` (a
-varint overflowing 64 bits), `unconsumed` (a sized region not read to its end), `not_found` (no signature found
-by a scan), `mismatch` (an `assert_eq`), `range` (writing: a value or length that does not fit its field),
-`count` (writing: a fixed array of another length), `inconsistent` (writing: two derived values that differ),
-`region` (writing: a region longer than the room before the end); custom functions throw it too.
+They throw `error.type`: `{kind, node, offset}`, `node` the id of the failing node, `offset` the byte offset
+where it started reading (none for a write error), `kind` a union (`error.kind_type`) of what failed, each variant
+carrying what that failure knows (inarybay_dyn_rt.ERROR_KINDS): `eof {needed}`, `unterminated`, `before_start
+{distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed, len}`, `not_found` when reading;
+`range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`, `region {len, room}` when
+writing; `custom {detail}` a custom node's function's own failure (`error.custom({node, offset, detail})` makes
+one). Errors hold no text: `error.text(err)` describes one, `error.kind_name(kind)` names its kind.
 
 `reader.new({bytes, pos, end_tail})` reads a `list(ubyte)` from `pos` (`end_tail` 0): `r.read(n)` -> option of the
 bytes (none at the end, nothing consumed), `r.read_all(())`, `r.read_delimited(delim)` -> option, `r.at_eof(())`,
@@ -87,7 +87,16 @@ def module(e):
         e.ret(
             e.rec(
                 p("codec", e.rec(p("type", t(e, "codec")))),
-                p("error", e.rec(p("type", L.T("err")))),
+                p(
+                    "error",
+                    e.rec(
+                        p("type", L.T("err")),
+                        p("kind_type", L.UT("ekind")),
+                        p("kind_name", e.v("kind_name")),
+                        p("text", e.v("error_text")),
+                        p("custom", e.v("custom_error")),
+                    ),
+                ),
                 p("ctx", e.rec(p("type", L.T("ctx")))),
                 p("reader", e.rec(p("type", t(e, "reader")), p("new", e.fld(e.v("reader"), "new")))),
                 p("writer", e.rec(p("type", t(e, "writer")), p("new", e.fld(e.v("writer"), "new")))),

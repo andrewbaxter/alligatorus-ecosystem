@@ -58,7 +58,7 @@ tree_inconsistent_param: write error inconsistent at value -
 lowheap: rt same
 lowheap: line = GET / HTTP/1.1
 lowheap: rest = 486f73743a20780d0a
-lowheap: read error eof at line_bytes 0
+lowheap: read error unterminated at line_bytes 0
 lowheap: read error utf8 at line 4
 ipv4: rt same
 ipv4: total_len = 60
@@ -146,7 +146,7 @@ trailer_derived: version = 1
 trailer_derived: body = 7879
 trailer_derived: section.check = 9
 trailer_derived: section.data = 
-trailer_errors: read error eof at footer 0
+trailer_errors: read error before_start at footer 0
 trailer_errors: read error magic at footer_magic 14
 trailer_errors: read error unconsumed at section 6
 sized_at: rt same

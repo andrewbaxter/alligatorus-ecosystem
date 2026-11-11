@@ -29,6 +29,9 @@ FUNCTIONS = [
     "zigzag_decode",
     "apply_fixups",
     "find_back",
+    "kind_name",
+    "error_text",
+    "custom_error",
 ]
 
 
@@ -41,13 +44,49 @@ def _wl(e, x):
     return e.call_m(x, "wrap", e.mb.types_long())
 
 
+# The error kinds: tag -> payload fields (name, int/long/str). Reading: `eof` (the input ended before `needed`
+# bytes), `unterminated` (it ended before a delimiter), `before_start` (a region `distance` bytes before the end of
+# a shorter stream), `varint` (a varint overflowing 64 bits), `magic` (a const that did not match), `tag` (an enum tag
+# no variant takes), `utf8`, `mismatch` (an `assert_eq`), `unconsumed` (a sized or scanned region read `consumed` of
+# its `len` bytes), `not_found` (no signature found by a scan). Writing: `range` (`value` doesn't fit in `bits` bits),
+# `length` (a fixed byte field given `len` bytes, not `expected`), `count` (a fixed array of `len` elements, not
+# `expected`), `inconsistent` (two derived values differ), `region` (a region of `len` bytes with `room` for fewer).
+# `custom`: a custom node's function failed (`detail` its own text).
+ERROR_KINDS = {
+    "eof": [("needed", "int")],
+    "unterminated": [],
+    "before_start": [("distance", "int")],
+    "varint": [],
+    "magic": [],
+    "tag": [],
+    "utf8": [],
+    "mismatch": [],
+    "unconsumed": [("consumed", "int"), ("len", "int")],
+    "not_found": [],
+    "range": [("value", "long"), ("bits", "int")],
+    "length": [("len", "int"), ("expected", "int")],
+    "count": [("len", "int"), ("expected", "int")],
+    "inconsistent": [],
+    "region": [("len", "int"), ("room", "int")],
+    "custom": [("detail", "str")],
+}
+
+
 def records(e, L, top):
     """The error, the context a custom function is given, a varint read's outcome and a positioned region."""
     for name in ["err", "ctx", "varint", "fixup"]:
         L.record(top, name)
-    L.impl(
-        top, "err", p("code", L.str_t()), p("node", L.str_t()), p("offset", L.opt_t(L.int_t())), p("detail", L.str_t())
-    )
+    # the error's kind: a union over the failures a codec reports, each variant's payload what that failure knows
+    L.union(top, "ekind")
+    for kind, fields in ERROR_KINDS.items():
+        L.record(top, "ek_" + kind)
+        L.impl(
+            top,
+            "ek_" + kind,
+            *[p(name, {"int": L.int_t(), "long": L.long_t(), "str": L.str_t()}[t_]) for name, t_ in fields]
+        )
+        L.variant(top, "ekind", kind, "ek_" + kind)
+    L.impl(top, "err", p("kind", L.UT("ekind")), p("node", L.str_t()), p("offset", L.opt_t(L.int_t())))
     L.impl(top, "ctx", p("node", L.str_t()), p("offset", L.int_t()), p("writing", L.bool_t()))
     # status: 0 read, 1 the input ended, 2 the value overflows 64 bits
     L.impl(top, "varint", p("status", L.int_t()), p("value", L.long_t()), p("len", L.int_t()))
@@ -599,6 +638,105 @@ def functions(e, L, top):
                     ),
                 ),
             ),
+        ),
+    )
+    # kind_name(kind): the error kind's tag
+    L.func(
+        top,
+        "kind_name",
+        L.UT("ekind"),
+        L.str_t(),
+        e.seq(e.ret(e.match_of(e.v("arg"), "__k", None, *[p(kind, e.dstr(kind)) for kind in ERROR_KINDS]))),
+    )
+    # error_text(err): a description of the error, for people
+    k = e.v("__k")
+    texts = {
+        "eof": [e.s("the input ended before "), e.to_str(e.fld(k, "needed")), e.s(" bytes")],
+        "unterminated": [e.s("the input ended before the delimiter")],
+        "before_start": [
+            e.s("a region starts "),
+            e.to_str(e.fld(k, "distance")),
+            e.s(" bytes before the end of a shorter stream"),
+        ],
+        "varint": [e.s("a varint overflows 64 bits")],
+        "magic": [e.s("magic value mismatch")],
+        "tag": [e.s("unknown variant tag")],
+        "utf8": [e.s("invalid utf8")],
+        "mismatch": [e.s("the two values differ")],
+        "unconsumed": [
+            e.s("region not fully consumed: "),
+            e.to_str(e.fld(k, "consumed")),
+            e.s(" of "),
+            e.to_str(e.fld(k, "len")),
+            e.s(" bytes read"),
+        ],
+        "not_found": [e.s("no valid match for the signature near the end")],
+        "range": [
+            e.s("value "),
+            e.to_str(e.fld(k, "value")),
+            e.s(" doesn't fit in "),
+            e.to_str(e.fld(k, "bits")),
+            e.s(" bits"),
+        ],
+        "length": [
+            e.s("a fixed byte field given "),
+            e.to_str(e.fld(k, "len")),
+            e.s(" bytes, not "),
+            e.to_str(e.fld(k, "expected")),
+        ],
+        "count": [
+            e.s("the array has "),
+            e.to_str(e.fld(k, "len")),
+            e.s(" elements but the format requires exactly "),
+            e.to_str(e.fld(k, "expected")),
+        ],
+        "inconsistent": [e.s("a derived value is inconsistent with the one produced first")],
+        "region": [
+            e.s("the region is "),
+            e.to_str(e.fld(k, "len")),
+            e.s(" bytes but has room for "),
+            e.to_str(e.fld(k, "room")),
+        ],
+        "custom": [e.fld(k, "detail")],
+    }
+    assert set(texts) == set(ERROR_KINDS)
+    at = e.match_of(
+        e.fld(e.v("arg"), "offset"),
+        "__o",
+        None,
+        p("some", e.cat(e.s(" at offset "), e.to_str(e.v("__o")))),
+        p("none", e.dstr("")),
+    )
+    L.func(
+        top,
+        "error_text",
+        L.T("err"),
+        L.str_t(),
+        e.seq(
+            e.let(
+                "__t",
+                e.match_of(
+                    e.fld(e.v("arg"), "kind"), "__k", None, *[p(kind, e.cat(*parts)) for kind, parts in texts.items()]
+                ),
+            ),
+            e.ret(e.cat(e.v("__t"), e.s(" (node "), e.fld(e.v("arg"), "node"), at, e.s(")"))),
+        ),
+    )
+    # custom_error({node, offset, detail}): the error a custom node's function throws
+    L.func(
+        top,
+        "custom_error",
+        e.rec(p("node", L.str_t()), p("offset", L.opt_t(L.int_t())), p("detail", L.str_t())),
+        L.T("err"),
+        e.seq(
+            e.ret(
+                L.mk(
+                    "err",
+                    p("kind", L.uv("ekind", "custom", L.mk("ek_custom", p("detail", L.arg("detail"))))),
+                    p("node", L.arg("node")),
+                    p("offset", L.arg("offset")),
+                )
+            )
         ),
     )
     # find_back((window, signature, before)): the last index below `before` (and at least 0) where `signature`

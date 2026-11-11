@@ -76,7 +76,7 @@ def _read_n(e, L, io, n, st):
         p("some", e.v("__rb")),
         p(
             "none",
-            throw(e, L, "eof", e.cat(e.s("the input ended before "), e.to_str(n), e.s(" bytes")), _offset(e, st)),
+            throw(e, L, "eof", [("needed", n)], _offset(e, st)),
         ),
     )
 

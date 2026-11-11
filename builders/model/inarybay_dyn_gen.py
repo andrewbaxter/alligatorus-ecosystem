@@ -131,18 +131,18 @@ def host_staged(e, expr):
     return must_v(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
 
 
-def throw(e, L, code, detail, offset=None):
-    """In a snippet: throws the codec's error (`offset` an int expression, none for a write error)."""
+def throw(e, L, kind, fields=(), offset=None):
+    """In a snippet: throws the codec's error of the kind `kind` (its payload `fields`, (name, expression) pairs) at
+    the node bound as `nid` (`offset` an int expression, none for a write error)."""
     off = (
         L.none(e.mb.types_int())
         if offset is None
         else e.call_m(e.call(e.mb.types_option(), e.mb.types_int()), "some", offset)
     )
+    payload = e.mb.as_(e.rec(*[p(n, x) for n, x in fields]), up(e, e.fld(e.v("ek_" + kind + "_r"), "type")))
+    k = e.mb.as_(e.call(up(e, e.v("ekindv_" + kind)), payload), up(e, e.v("ekind_t")))
     return e.mb.throw_(
-        e.mb.as_(
-            e.rec(p("code", e.dstr(code)), p("node", lo(e, "nid")), p("offset", off), p("detail", detail)),
-            up(e, e.fld(e.v("err_r"), "type")),
-        )
+        e.mb.as_(e.rec(p("kind", k), p("node", lo(e, "nid")), p("offset", off)), up(e, e.fld(e.v("err_r"), "type")))
     )
 
 
@@ -534,19 +534,7 @@ def values(e, L, top):
                         e.seq(
                             e.if_only(
                                 e.not_(e.eq(e.fld(value, "len"), lo(e, "len"))),
-                                throw(
-                                    e,
-                                    L,
-                                    "range",
-                                    e.cat(
-                                        e.s("the value of "),
-                                        lo(e, "pname"),
-                                        e.s(" is "),
-                                        e.to_str(e.fld(value, "len")),
-                                        e.s(" bytes, not "),
-                                        e.to_str(lo(e, "len")),
-                                    ),
-                                ),
+                                throw(e, L, "length", [("len", e.fld(value, "len")), ("expected", lo(e, "len"))]),
                             ),
                             RT(
                                 e,
@@ -630,16 +618,7 @@ def values(e, L, top):
                     e,
                     e.if_only(
                         e.not_(graft(e, e.v("eq"))),
-                        throw(
-                            e,
-                            L,
-                            "inconsistent",
-                            e.cat(
-                                e.s("the value derived by "),
-                                lo(e, "pname"),
-                                e.s(" is inconsistent with the one produced first"),
-                            ),
-                        ),
+                        throw(e, L, "inconsistent"),
                     ),
                 ),
             ),

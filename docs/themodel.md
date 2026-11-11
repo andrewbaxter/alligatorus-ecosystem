@@ -29,7 +29,7 @@ streams and validation). A generator only emits per-node code and consults the p
 reuses all of it. Differences from the crate, all forced by the language or the model: types are themodel refs
 (a serial range's fixed bytes meet a `bytes` field, a bit field the unsigned int carrying it; the field's length
 or range is checked when writing), custom code is target functions (calling convention in inarybay_dynamic.py),
-errors carry a code instead of message text, a read error's offset is the crate's, and the crate's Rust-code
+errors are structured (`{kind, node, offset}`, the kind a union whose variants carry what each failure knows; text is rendered on demand by `error.text`), a read error's offset is the crate's, and the crate's Rust-code
 options (async, simple errors, unbuffered writes, type attributes, imports, `boxed`) have no counterpart.
 
 `inarybay-dynamic.atz` keeps one state record per scope run whose value slots are cells (lists of zero or one

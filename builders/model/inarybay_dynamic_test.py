@@ -107,9 +107,9 @@ def hex_(e, bytes_expr):
 
 
 def err_text(e, err):
-    """The error's code, node and offset (`-` for a write error)."""
+    """The error's kind, node and offset (`-` for a write error)."""
     return e.cat(
-        e.fld(err, "code"),
+        e.call(e.fld(e.v("ibd"), "error", "kind_name"), e.fld(err, "kind")),
         e.s(" at "),
         e.fld(err, "node"),
         e.s(" "),
@@ -165,7 +165,10 @@ def read_only(e, k, label, case, bytes_, prefix=""):
         (
             "__err",
             e.fld(e.v("ibd"), "error", "type"),
-            e.call(e.mb.log(), e.cat(e.s(label + ": error "), err_text(e, e.v("__err")))),
+            e.seq(
+                e.call(e.mb.log(), e.cat(e.s(label + ": error "), err_text(e, e.v("__err")))),
+                e.call(e.mb.log(), e.cat(e.s(label + ": "), e.call(e.fld(e.v("ibd"), "error", "text"), e.v("__err")))),
+            ),
         ),
         None,
     )

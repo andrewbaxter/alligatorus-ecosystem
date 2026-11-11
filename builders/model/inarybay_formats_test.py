@@ -335,7 +335,7 @@ def cases(e, k, mirrors):
     c.round_trip("l", b"GET / HTTP/1.1\r\nHost: x\r\n")
     c.check("l", ["line"], "GET / HTTP/1.1")
     c.check("l", ["rest"], b"Host: x\r\n")
-    c.read_err(b"no newline", "eof", "line_bytes", 0)
+    c.read_err(b"no newline", "unterminated", "line_bytes", 0)
     c.read_err(b"\xff\xfe\r\n", "utf8", "line", 4)
 
     c = case("ipv4", "ipv4")
@@ -632,7 +632,7 @@ def _cases_more(case):
     c.check("back", ["section", "data"], b"")
     c = case("trailer", "trailer_errors")
     # shorter than the footer distance: can't seek before the start (the crate asserts the node)
-    c.read_err(TRAILER[:3], "eof", "footer", 0)
+    c.read_err(TRAILER[:3], "before_start", "footer", 0)
     # bad footer magic (the crate asserts only an error)
     bad = bytearray(TRAILER)
     bad[12] = ord("X")
