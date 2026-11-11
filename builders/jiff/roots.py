@@ -6,15 +6,18 @@ against the oracle (checks.py).
 - llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
 - js: a node app (kit_js)."""
 
+import json
+
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
 
-# Cases per function of a staged test root (wat, llvm, js): a function's staged body is one item of the root's JVM
-# method, which the compiler can't split across its method chunks (32000 bytes), so the cases are spread over
-# functions (`jiff_cases_<i>`) the entry calls in order.
-CHUNK = 25
+# The size (bytes of a statement's expression JSON) of the cases a staged test function holds (wat, llvm, js): a
+# function's staged body is one item of the root's JVM method, which the compiler can't split across its method
+# chunks (32000 bytes of bytecode), so the cases are spread over functions (`jiff_cases_<i>`) the entry calls in
+# order, by size (case sizes differ by orders of magnitude: a span case against an int case).
+CHUNK_SIZE = 150000
 
 
 def part_cases(area, part):
@@ -32,7 +35,16 @@ def _stmts(e, root, body):
 
 
 def _chunks(stmts):
-    return [stmts[i : i + CHUNK] for i in range(0, len(stmts), CHUNK)]
+    """The case statements in consecutive runs of at most `CHUNK_SIZE` (a statement larger alone is a run alone)."""
+    out, size = [], 0
+    for stmt in stmts:
+        n = len(json.dumps(stmt))
+        if not out or size + n > CHUNK_SIZE:
+            out.append([])
+            size = 0
+        out[-1].append(stmt)
+        size += n
+    return out
 
 
 def _chunk_fns(e, x, func, ty, bodies):
