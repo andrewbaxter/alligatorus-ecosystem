@@ -1,0 +1,11 @@
+{
+  "module": "../../code/model/inarybay-formats-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "inarybay-formats-test.expected"
+  ]
+}
