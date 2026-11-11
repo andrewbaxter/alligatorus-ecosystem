@@ -53,6 +53,9 @@ PROJECTS = {
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
+        ("f80-test.atz", "f80_test", ()),
+        ("f80-test-ir.atz", "f80_test", (IR,)),
+        ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
     ],
     "libc": [("libc-2.42.atz", "libc", ())],
     "sqlite": [
