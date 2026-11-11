@@ -288,9 +288,9 @@ def types_used():
 
 
 # The area modules, in definition order (each registers its declarations when imported).
-from . import int128, civil, time, duration, offset, timestamp  # noqa: E402
+from . import int128, civil, time, duration, offset, timestamp, round, span  # noqa: E402
 
-AREAS = [int128, civil, time, duration, offset, timestamp]
+AREAS = [int128, civil, time, duration, offset, timestamp, round, span]
 
 from . import table  # noqa: E402
 
