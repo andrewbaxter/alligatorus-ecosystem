@@ -40,6 +40,7 @@ Callables for use in target code: `hash(v)`, `eq((a, b))`, `size(type)` and `ali
 `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`) are exported for type dispatch tables.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
     tuple_parts,
@@ -64,7 +65,6 @@ from ..target_mb import (
     ret_m,
     ty_desc,
     unique_t,
-    unwrap_cve_m,
     xx,
     xx_t,
 )
@@ -268,29 +268,30 @@ def module(e):
                 e.not_(e.fld(e.v("tk"), "is_some")),
                 ret_m(e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")),
             ),
-            e.let("parts", e.map_new(e.mb.types_string(), cve_t(e))),
-            e.let("ni", e.rec(p("i", e.int_of(0)))),
+            # every part and the count are checked before any failure leaves: the errors of all of them are the
+            # call's
+            tm.gather_let(e, "__eqc"),
+            e.let("parts", e.list_new(cve_t(e))),
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                e.seq(
-                    e.call_m(
-                        e.v("parts"),
-                        "put",
-                        e.tup(e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er"))),
+                e.mb.labeled(
+                    "__eql",
+                    e.seq(
+                        e.push(
+                            e.v("parts"),
+                            tm.unwrap_or(e, e.v("er"), tm.fail_collect(e, "__eqc", e.mb.return_label("__eql"))),
+                        )
                     ),
-                    e.incr(e.fld(e.v("ni"), "i")),
                 ),
             ),
             e.if_only(
-                e.not_(e.eq(e.fld(e.v("ni"), "i"), e.int_of(2))),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "values.eq: argument must be a tuple of two values"),
-                ),
+                e.not_(e.eq(e.fld(e.fld(e.v("tk"), "value"), "len"), e.int_of(2))),
+                tm.fail_collect(e, "__eqc", e.seq())("values.eq: argument must be a tuple of two values"),
             ),
-            e.let("av", e.call_m(e.v("parts"), "get", e.s("0"))),
-            e.let("bv", e.call_m(e.v("parts"), "get", e.s("1"))),
+            tm.fail_gathered(e, "__eqc", tm.fail_ret(e)),
+            e.let("av", e.call_m(e.v("parts"), "get", e.int_of(0))),
+            e.let("bv", e.call_m(e.v("parts"), "get", e.int_of(1))),
             *_need(e, "values.eq", cve_type(e, e.v("av")), "eq_i", "eq"),
             e.ret(
                 bim(
@@ -362,20 +363,14 @@ def module(e):
         body(
             e,
             e.ret(
-                e.match_of(
-                    e.call(
+                e.match_er(e.call(
                         e.mb.reinterpret(),
                         e.tup(
                             loc(e),
                             cve_value(e, a(e, "cv")),
                             e.lower(e.fld(e.v("retag"), "type")),
                         ),
-                    ),
-                    "__t",
-                    None,
-                    p("ok", e.mb.as_(e.b(True), e.mb.types_bool())),
-                    p("errs", e.mb.as_(e.b(False), e.mb.types_bool())),
-                )
+                    ), "__t", e.mb.as_(e.b(True), e.mb.types_bool()), e.mb.as_(e.b(False), e.mb.types_bool()))
             ),
         ),
     )
@@ -399,20 +394,14 @@ def module(e):
         body(
             e,
             # A register (a dynamic value: the value reinterprets as one) keeps its source under the new type.
-            e.match_of(
-                e.call(
+            e.match_er(e.call(
                     e.mb.reinterpret(),
                     e.tup(
                         loc(e),
                         cve_value(e, a(e, "cv")),
                         e.mb.builtin("types", "value_dynamic"),
                     ),
-                ),
-                "__d",
-                None,
-                p(
-                    "ok",
-                    ret_m(
+                ), "__d", ret_m(
                         e,
                         e.call(
                             e.mb.eval_codevalue(),
@@ -430,10 +419,7 @@ def module(e):
                                 ),
                             ),
                         ),
-                    ),
-                ),
-                p("errs", e.seq()),
-            ),
+                    ), e.seq()),
             e.ret(
                 e.call(
                     e.mb.eval_codevalue(),

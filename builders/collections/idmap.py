@@ -14,7 +14,7 @@ position `i` (traps outside the order). Dropping an owned idmap destroys the val
 
 from .. import target_mb as tm
 
-from ..core import values
+from ..core import errs, values
 from ..eco_mb import p
 from ..memory.destructor import (
     refuse_borrow_part,
@@ -253,38 +253,24 @@ def _setup(e, out):
     label = "idmap.type"
     for name in ["i32", "i1", "ix_t", "void", "pv", "ppv", "ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, e.lower(e.v(name))))
-    out += tm.macro_types(
+    out += tm.macros_deferred(
         e,
         label,
-        e.fld(e.v("map"), "type"),
-        e.tup(e.lower(e.v("i32")), e.lower(e.v("value"))),
-        "mapr",
-        ["raw", "own"],
-        ["new"],
-    )
-    out += tm.macro_types(
-        e,
-        label,
-        e.fld(e.v("vec"), "type"),
-        e.lower(e.v("i32")),
-        "intsr",
-        ["raw", "own"],
-        ["new"],
+        (
+            e.fld(e.v("map"), "type"),
+            e.tup(e.lower(e.v("i32")), e.lower(e.v("value"))),
+            "mapr",
+            ["raw", "own"],
+            ["new"],
+        ),
+        (e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "intsr", ["raw", "own"], ["new"]),
+        (e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32", None, ()),
+        # a position in the order, or none: `index_of`'s result
+        (e.fld(e.v("option"), "type"), e.lower(e.v("i32")), "idx", ["type"], ["some", "none"]),
     )
     for pre, src in [("map", "mapr"), ("ints", "intsr")]:
         for f in ["raw", "own", "new"]:
             out.append(e.let(pre + "_" + f, e.v(src + "_" + f)))
-    out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32")
-    # a position in the order, or none: `index_of`'s result
-    out += tm.macro_types(
-        e,
-        label,
-        e.fld(e.v("option"), "type"),
-        e.lower(e.v("i32")),
-        "idx",
-        ["type"],
-        ["some", "none"],
-    )
     lib = e.lower(e.v("lib"))
     for name, params, fn_params, ret, fbody in [
         ("m_index", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("ix_t"), _index_body),
@@ -442,6 +428,7 @@ def module(e):
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))

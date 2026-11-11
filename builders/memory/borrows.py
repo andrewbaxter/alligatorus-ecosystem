@@ -17,7 +17,6 @@ from .. import target_mb as tm
 
 from ..eco_mb import p
 from ..target_mb import (
-    must_v,
     a,
     acc,
     and_b,
@@ -44,7 +43,7 @@ from ..target_mb import (
     errs_t,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     has,
     has_b,
     hf_rec,
@@ -64,13 +63,14 @@ from ..target_mb import (
     ret_m,
     self_type,
     t,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
     type_can_convert,
     unwrap_cve_m,
     unwrap_m,
+    use_then,
     xx,
 )
 
@@ -86,8 +86,8 @@ def setter_t(e):
 
 
 def must(e, res):
-    """Unwraps an eresult inside a host function, rethrowing its errors."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
+    """Unwraps an eresult inside a failing host function, its errors leaving it."""
+    return tm.must_ok(e, res)
 
 
 def rec_xl(e, *fields):
@@ -102,10 +102,10 @@ def retag(e, cv, type_):
     )
 
 
-def retag_v(e, cv, type_):
-    """Retags where no error channel exists (binding use); a failure here is a bug upstream of the binding, reported
-    as the compile errors it is."""
-    return must_v(e, try_er(e, retag(e, cv, type_), cve_t(e)))
+def retag_use(e, res, type_):
+    """A wrapping binding's `use` (an eresult(cve)): the value of the under binding's use `res` viewed as `type_`;
+    `res`'s errors, or the retag's, as they are."""
+    return use_then(e, res, lambda u: as_er(e, retag(e, u, type_), cve_t(e)), cve_t(e))
 
 
 def under_bind(e, label, under, br_t, between=()):
@@ -249,13 +249,13 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
 
 
 def retag_m(e, cv, type_, ret_inner):
-    return unwrap_m(e, try_er(e, retag(e, cv, type_), cve_t(e)), ret_inner)
+    return unwrap_m(e, as_er(e, retag(e, cv, type_), cve_t(e)), ret_inner)
 
 
 def cat_m(e, first, second, ret_inner):
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -517,7 +517,7 @@ def use_m(e, origin, path, kind, held, ret_inner):
     option), leaving the method on an error."""
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -538,7 +538,7 @@ def use_m(e, origin, path, kind, held, ret_inner):
 def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -558,23 +558,95 @@ def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
     )
 
 
-def root_drop_m(e, gen, id_, what, ret_inner):
-    """Statement value: the tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`)."""
-    return unwrap_m(
-        e,
-        e.call_m(
-            tr(e),
-            "root_drop",
-            e.rec(
-                p("loc", loc(e)),
-                p("gen", gen),
-                p("root", id_),
-                p("id", id_),
-                p("what", e.s(what)),
+def branch_check(e, c, others, obj, differs, msg):
+    """Statement of a binding's `merge` (the `others` being `obj` bindings): the first branch `o` (the other
+    binding) for which `differs(o)` adds the error `msg` to the expr_err list `c` (`tm.gather_let`)."""
+    label = c + "_bc"
+    return e.mb.labeled(
+        label,
+        e.seq(
+            e.foreach(
+                others,
+                "o",
+                e.if_only(
+                    differs(reinterpret(e, e.v("o"), obj)),
+                    tm.fail_collect(e, c, e.mb.return_label(label))(msg),
+                ),
             ),
         ),
-        ret_inner,
     )
+
+
+def inner_merge(e, c):
+    """The statement of a binding's `merge` merging its inner binding with `inners` (`inners_let`): `m`, a part of
+    the expr_err list `c` (`tm.part_opt`; read it by `tm.part_value` after `tm.fail_gathered`)."""
+    return tm.part_opt(
+        e,
+        c,
+        "m",
+        binding_t(e),
+        lambda fail: [
+            e.let(
+                "m",
+                tm.unwrap_or(
+                    e,
+                    bim(e, binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
+                    fail,
+                ),
+            )
+        ],
+    )
+
+
+def inners_let(e, others, obj):
+    """Statements binding `inners`, the inner bindings of the `others` (`obj` bindings) of a binding's `merge`."""
+    return [
+        e.let("inners", e.list_new(binding_t(e))),
+        e.foreach(others, "o", e.push(e.v("inners"), e.call_m(reinterpret(e, e.v("o"), obj), "inner", e.tup()))),
+    ]
+
+
+def field_stmts(e, label, name, read):
+    """The statements of a const function's argument field part (`tm.part_opt`): `<name>cv`, the field `name` of
+    `fields`, which must have a value, then `read(fail)`; `label` names the function in the errors."""
+
+    def stmts(fail):
+        return [
+            e.let(name + "cv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(name)), fail)),
+            e.if_only(e.not_(cve_has(e, e.v(name + "cv"))), fail(label + ": " + name + " has no value")),
+            *read(fail),
+        ]
+
+    return stmts
+
+
+def fail_result(e, ret_inner):
+    """The `fail` of a method body (label `m`) returning an eresult of `ret_inner`: its error result."""
+    return tm.Fail(
+        lambda msg: ret_m(e, e.eresult_err(ret_inner, loc(e), e.s(msg) if isinstance(msg, str) else msg)),
+        lambda errs: ret_m(e, e.eresult_errs(ret_inner, errs)),
+        True,
+    )
+
+
+def root_drop_er(e, gen, id_, what):
+    """The tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`), an eresult."""
+    return e.call_m(
+        tr(e),
+        "root_drop",
+        e.rec(
+            p("loc", loc(e)),
+            p("gen", gen),
+            p("root", id_),
+            p("id", id_),
+            p("what", e.s(what)),
+        ),
+    )
+
+
+def root_drop_m(e, gen, id_, what, ret_inner):
+    """Statement value: the tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`)."""
+    return unwrap_m(e, root_drop_er(e, gen, id_, what), ret_inner)
 
 
 def plain_refused(e, owned, under):
@@ -806,7 +878,7 @@ def _host_fns(e, x):
         e.rec(*xl(), p("first", code_t(e)), p("second", code_t(e))),
         code_t(e),
     )
-    fn_throws(e, "h_cat", errs_t(e))
+    fn_fails(e, "h_cat")
     fn_impl(
         e,
         x,
@@ -852,7 +924,7 @@ def _host_fns(e, x):
         ),
         int_t(e),
     )
-    fn_throws(e, "h_use", errs_t(e))
+    fn_fails(e, "h_use", boxed=e.mb.types_int_box())
     fn_impl(
         e,
         x,
@@ -902,7 +974,7 @@ def _host_fns(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_wrap", errs_t(e))
+    fn_fails(e, "h_wrap")
 
     def hold(tracked, path):
         """Expression (in h_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
@@ -1730,7 +1802,7 @@ def _lbb_impl(e, x):
                     e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     e.let("rid", _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e))),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,
@@ -2136,6 +2208,10 @@ def bind_exports(e, x, lib):
     builders here use: an interface as `{type}`, an object as `{new}`."""
     for n in VALUE_EXPORTS:
         x.append(e.let(n, e.fld(lib, n)))
+    # The host functions among them fail (fn_fails in `_host_fns`): their calls here are unwrapped too.
+    tm.fails_imported(e, "h_cat", code_t(e))
+    tm.fails_imported(e, "h_use", int_t(e), boxed=e.mb.types_int_box())
+    tm.fails_imported(e, "h_wrap", cve_t(e))
     for n in TYPE_EXPORTS:
         x.append(e.let(n, e.rec(p("type", e.fld(lib, n)))))
     for n in NEW_EXPORTS:

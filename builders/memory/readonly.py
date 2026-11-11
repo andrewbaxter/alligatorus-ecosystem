@@ -67,7 +67,7 @@ from .borrows import (
     dispatch,
     rec_xl,
     retag_m,
-    retag_v,
+    retag_use,
     setter_set,
     setter_t,
 )
@@ -174,7 +174,7 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
             binding_t(e),
             p(
                 "use",
-                retag_v(
+                retag_use(
                     e,
                     binding_use(
                         e,
@@ -376,7 +376,7 @@ def _sealed(e, x):
             binding_t(e),
             p(
                 "use",
-                retag_v(
+                retag_use(
                     e,
                     binding_use(
                         e,
@@ -414,45 +414,21 @@ def _sealed(e, x):
                 "merge",
                 body(
                     e,
-                    e.let("inners", e.list_new(binding_t(e))),
-                    e.foreach(
+                    # the branches' sealed states and the inner merge are independent: the errors of both (the
+                    # first disagreement of the states) are the merge's
+                    tm.gather_let(e, "__smc"),
+                    borrows.branch_check(
+                        e,
+                        "__smc",
                         a(e, "others"),
-                        "o",
-                        e.seq(
-                            e.let("ob", reinterpret(e, e.v("o"), "sb")),
-                            e.if_only(
-                                e.not_(
-                                    e.eq(
-                                        e.call_m(e.v("ob"), "done", e.tup()),
-                                        in_(e, "done"),
-                                    )
-                                ),
-                                ret_m(
-                                    e,
-                                    e.eresult_err(
-                                        binding_t(e),
-                                        loc(e),
-                                        e.s("value sealed in some branches but not others"),
-                                    ),
-                                ),
-                            ),
-                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
-                        ),
+                        "sb",
+                        lambda ob: e.not_(e.eq(e.call_m(ob, "done", e.tup()), in_(e, "done"))),
+                        "value sealed in some branches but not others",
                     ),
-                    e.let(
-                        "m",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "merge",
-                                in_(e, "inner"),
-                                rec_xl(e, p("others", e.v("inners"))),
-                            ),
-                            binding_t(e),
-                        ),
-                    ),
+                    *borrows.inners_let(e, a(e, "others"), "sb"),
+                    borrows.inner_merge(e, "__smc"),
+                    tm.fail_gathered(e, "__smc", borrows.fail_result(e, binding_t(e))),
+                    tm.part_value(e, "m"),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
@@ -597,39 +573,49 @@ def _sealed(e, x):
                 "set",
                 body(
                     e,
+                    # the seal, the under's set, the value and the target are independent: the errors of all of
+                    # them are the assignment's
+                    tm.gather_let(e, "__rsc"),
                     e.if_only(
                         in_(e, "done"),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(
-                                    e.s("sealed "),
-                                    ty_desc(e, runder()),
-                                    e.s(" cannot be assigned"),
-                                ),
-                            ),
+                        tm.fail_collect(e, "__rsc", e.seq())(
+                            e.cat(
+                                e.s("sealed "),
+                                ty_desc(e, runder()),
+                                e.s(" cannot be assigned"),
+                            )
                         ),
-                    ),
-                    e.if_only(
-                        e.not_(cve_has(e, a(e, "value"))),
-                        ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
                     e.let("us", lookup(e, xx(e), runder(), e.mb.eval_aspect_set())),
                     e.if_only(
                         e.not_(e.fld(e.v("us"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "the value is not assignable")),
+                        tm.fail_collect(e, "__rsc", e.seq())("the value is not assignable"),
                     ),
-                    e.let(
+                    tm.part_opt(
+                        e,
+                        "__rsc",
                         "nv",
-                        unwrap_m(
-                            e,
-                            cast_value(e, xx(e), loc(e), runder(), a(e, "value")),
-                            cve_t(e),
-                        ),
+                        cve_t(e),
+                        lambda fail: [
+                            e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
+                            e.let("nv", tm.unwrap_or(e, cast_value(e, xx(e), loc(e), runder(), a(e, "value")), fail)),
+                        ],
                     ),
-                    e.let("sv", retag_m(e, a(e, "target"), runder(), cve_t(e))),
+                    tm.part_opt(
+                        e,
+                        "__rsc",
+                        "sv",
+                        cve_t(e),
+                        lambda fail: [
+                            e.let(
+                                "sv",
+                                tm.unwrap_or(e, tm.as_er(e, borrows.retag(e, a(e, "target"), runder()), cve_t(e)), fail),
+                            )
+                        ],
+                    ),
+                    tm.fail_gathered(e, "__rsc", tm.fail_ret(e)),
+                    tm.part_value(e, "nv"),
+                    tm.part_value(e, "sv"),
                     e.ret(
                         bim(
                             e,

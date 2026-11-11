@@ -3,6 +3,8 @@ under node and compares its lines): `number` and `bigint` with js's operators (f
 unbounded BigInts), their conversions, bool and string operators, a typed function, a valued `if`.
 """
 
+from .. import target_mb as tm
+
 
 def _bytes_t(e):
     return e.call(e.mb.types_array(), e.mb.types_byte())
@@ -192,7 +194,7 @@ def module(e):
         ),
         _log(e, "if", _str(e, "number", e.v("lo"))),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",

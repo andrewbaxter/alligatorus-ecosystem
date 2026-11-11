@@ -68,7 +68,7 @@ from ..target_mb import (
     errs_t,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     has_b,
@@ -92,9 +92,9 @@ from ..target_mb import (
     self_type,
     staged_in,
     t,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -107,6 +107,11 @@ from ..target_mb import (
 )
 from . import lifetimes
 from .borrows import (
+    field_stmts,
+    branch_check,
+    inner_merge,
+    inners_let,
+    fail_result,
     bind_exports,
     bind_wrapping,
     binding_t,
@@ -130,7 +135,8 @@ from .borrows import (
     rec_xl,
     retag,
     retag_m,
-    retag_v,
+    retag_use,
+    root_drop_er,
     root_drop_m,
     same_set,
     setter_set,
@@ -162,7 +168,7 @@ def _host_fns(e, x):
         ),
         code_t(e),
     )
-    fn_throws(e, "h_destroy", errs_t(e))
+    fn_fails(e, "h_destroy")
     fn_impl(
         e,
         x,
@@ -175,7 +181,7 @@ def _host_fns(e, x):
             e.let("ub", lookup(e, xx(e), e.v("under"), e.mb.eval_aspect_bind())),
             e.if_only(
                 e.not_(e.fld(e.v("ub"), "is_some")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -418,60 +424,59 @@ def _floor_join_fn(e, x):
     )
 
 
-def _destroy_m(e, owned, cv, ret_inner):
-    return unwrap_m(
+def _destroy_er(e, owned, cv):
+    """The code destroying `cv`, a value of the owned type `owned`, as an eresult."""
+    return as_er(
         e,
-        try_er(
+        hf_rec(
             e,
-            hf_rec(
-                e,
-                "h_destroy",
-                p("xx", xx(e)),
-                p("loc", loc(e)),
-                p("owned", owned),
-                p("cv", cv),
-            ),
-            code_t(e),
+            "h_destroy",
+            p("xx", xx(e)),
+            p("loc", loc(e)),
+            p("owned", owned),
+            p("cv", cv),
         ),
-        ret_inner,
+        code_t(e),
     )
+
+
+def _destroy_m(e, owned, cv, ret_inner):
+    return unwrap_m(e, _destroy_er(e, owned, cv), ret_inner)
 
 
 def _assign_checks(e, owned, under):
     """Statements beginning an assignment of an owned value (`value`) to a place of the owned type `owned` over
     `under`: the value present and of that type, the under storable and assignable; bind `tmp` (the new under value,
     bound and consumed) and `br` (its binding result, whose code runs first)."""
-    return [
-        e.if_only(
-            e.not_(cve_has(e, a(e, "value"))),
-            ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
-        ),
-        e.if_only(
-            e.not_(is_equal(e, xx(e), owned, cve_type(e, a(e, "value")))),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
+    # the value's checks and the under's bind and set are independent: the errors of all of them are the
+    # assignment's
+    check_fail = tm.fail_collect(e, "__aec", e.seq())
+
+    def value_stmts(fail):
+        return [
+            e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
+            e.if_only(
+                e.not_(is_equal(e, xx(e), owned, cve_type(e, a(e, "value")))),
+                fail(
                     e.cat(
                         e.s("only an "),
                         ty_desc(e, owned),
                         e.s(" value can be assigned here"),
-                    ),
+                    )
                 ),
             ),
-        ),
+            e.let("nv", tm.unwrap_or(e, as_er(e, retag(e, a(e, "value"), under), cve_t(e)), fail)),
+        ]
+
+    return [
         e.let("ub", lookup(e, xx(e), under, e.mb.eval_aspect_bind())),
-        e.if_only(
-            e.not_(e.fld(e.v("ub"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "owned value cannot be stored")),
-        ),
         e.let("us", lookup(e, xx(e), under, e.mb.eval_aspect_set())),
-        e.if_only(
-            e.not_(e.fld(e.v("us"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), "owned value is not assignable")),
-        ),
-        e.let("nv", retag_m(e, a(e, "value"), under, cve_t(e))),
+        tm.gather_let(e, "__aec"),
+        tm.part_opt(e, "__aec", "nv", cve_t(e), value_stmts),
+        e.if_only(e.not_(e.fld(e.v("ub"), "is_some")), check_fail("owned value cannot be stored")),
+        e.if_only(e.not_(e.fld(e.v("us"), "is_some")), check_fail("owned value is not assignable")),
+        tm.fail_gathered(e, "__aec", tm.fail_ret(e)),
+        tm.part_value(e, "nv"),
         e.let(
             "br",
             unwrap_m(
@@ -488,7 +493,7 @@ def _assign_checks(e, owned, under):
         ),
         e.let(
             "tmp",
-            binding_use(e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e))),
+            unwrap_cve_m(e, binding_use(e, e.fld(e.v("br"), "binding"), consumed(e), code_none(e, loc(e)))),
         ),
     ]
 
@@ -649,14 +654,15 @@ def _lvl_event(e, lvl):
     )
 
 
-def _lvl_release(e, lvl, id_, ret_inner):
-    """Statement: the binding `id_` leaves its level, when it has one: nothing of a higher level may be alive."""
+def _lvl_release(e, lvl, id_, fail):
+    """Statement: the binding `id_` leaves its level, when it has one: nothing of a higher level may be alive (else
+    its errors leave by `fail`)."""
     return e.if_only(
         e.fld(lvl, "is_some"),
         e.seq(
             e.let(
                 "__ln",
-                unwrap_m(
+                tm.unwrap_or(
                     e,
                     e.call_m(
                         _lvl_v(e, lvl, "set"),
@@ -669,7 +675,7 @@ def _lvl_release(e, lvl, id_, ret_inner):
                             p("check", e.b(True)),
                         ),
                     ),
-                    ret_inner,
+                    fail,
                 ),
             )
         ),
@@ -694,9 +700,9 @@ def _lvl_fork(e, lvl, id_):
     )
 
 
-def _lvl_merge(e, lvl, others, id_, bind_as):
-    """Statements binding `mlvl`, the level of a merged binding: the branches must agree on it; its generation is
-    the set's merge of theirs."""
+def _lvl_merge(e, lvl, others, id_, fail):
+    """Statements binding `mlvl`, the level of a merged binding: the branches must agree on it (else the first
+    disagreement leaves by `fail`); its generation is the set's merge of theirs."""
     return [
         e.let("lcands", e.list_new(int_t(e))),
         e.if_only(e.fld(lvl, "is_some"), e.push(e.v("lcands"), _lvl_v(e, lvl, "gen"))),
@@ -710,14 +716,7 @@ def _lvl_merge(e, lvl, others, id_, bind_as):
                 ),
                 e.if_only(
                     e.not_(e.eq(e.fld(e.v("olv"), "is_some"), e.fld(lvl, "is_some"))),
-                    ret_m(
-                        e,
-                        e.eresult_err(
-                            bind_as,
-                            loc(e),
-                            e.s("lifetime level assigned in some branches but not others"),
-                        ),
-                    ),
+                    fail("lifetime level assigned in some branches but not others"),
                 ),
                 e.if_only(
                     e.fld(e.v("olv"), "is_some"),
@@ -729,14 +728,7 @@ def _lvl_merge(e, lvl, others, id_, bind_as):
                                     _lvl_v(e, lvl, "level"),
                                 )
                             ),
-                            ret_m(
-                                e,
-                                e.eresult_err(
-                                    bind_as,
-                                    loc(e),
-                                    e.s("lifetime level assigned differently across branches"),
-                                ),
-                            ),
+                            fail("lifetime level assigned differently across branches"),
                         ),
                         e.push(e.v("lcands"), _lvl_v(e, e.v("olv"), "gen")),
                     ),
@@ -777,7 +769,7 @@ def _obinding_impl(e, x):
                     e.let("__ev", e.call_m(tr(e), "event", gen())),
                     _lvl_event(e, in_(e, "lvl")),
                     e.ret(
-                        retag_v(
+                        retag_use(
                             e,
                             binding_use(
                                 e,
@@ -820,24 +812,58 @@ def _obinding_impl(e, x):
                             ret_m(e, e.eresult_ok(code_t(e), code_none(e, loc(e)))),
                         ),
                     ),
-                    e.let(
-                        "__rd",
-                        root_drop_m(e, gen(), in_(e, "id"), "dropped", code_t(e)),
-                    ),
-                    _lvl_release(e, in_(e, "lvl"), in_(e, "id"), code_t(e)),
-                    e.let(
-                        "cv",
-                        binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))),
-                    ),
-                    e.let("c1", _destroy_m(e, in_(e, "owned"), e.v("cv"), code_t(e))),
-                    e.let(
-                        "c2",
-                        unwrap_m(
-                            e,
-                            bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e)),
-                            code_t(e),
+                    # the tracker's drop check, the level's release, the destroy and the inner drop are independent:
+                    # the errors of all of them are the drop's
+                    tm.gather_let(e, "__dec"),
+                    e.mb.labeled(
+                        "__dl_rd",
+                        e.seq(
+                            e.let(
+                                "__rd",
+                                tm.unwrap_or(
+                                    e,
+                                    root_drop_er(e, gen(), in_(e, "id"), "dropped"),
+                                    tm.fail_collect(e, "__dec", e.mb.return_label("__dl_rd")),
+                                ),
+                            ),
                         ),
                     ),
+                    e.mb.labeled(
+                        "__dl_lr",
+                        _lvl_release(
+                            e, in_(e, "lvl"), in_(e, "id"), tm.fail_collect(e, "__dec", e.mb.return_label("__dl_lr"))
+                        ),
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__dec",
+                        "c1",
+                        code_t(e),
+                        lambda fail: [
+                            e.let(
+                                "cv",
+                                tm.unwrap_or(
+                                    e, binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))), fail
+                                ),
+                            ),
+                            e.let("c1", tm.unwrap_or(e, _destroy_er(e, in_(e, "owned"), e.v("cv")), fail)),
+                        ],
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__dec",
+                        "c2",
+                        code_t(e),
+                        lambda fail: [
+                            e.let(
+                                "c2",
+                                tm.unwrap_or(e, bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e)), fail),
+                            )
+                        ],
+                    ),
+                    tm.fail_gathered(e, "__dec", fail_result(e, code_t(e))),
+                    tm.part_value(e, "c1"),
+                    tm.part_value(e, "c2"),
                     e.ret(e.eresult_ok(code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e)))),
                 ),
             ),
@@ -857,47 +883,30 @@ def _obinding_impl(e, x):
                 "merge",
                 body(
                     e,
-                    e.let("inners", e.list_new(binding_t(e))),
-                    e.foreach(
+                    # the branches' moved states, their levels and the inner merge are independent: the errors of
+                    # all of them (the first disagreement of each) are the merge's
+                    tm.gather_let(e, "__mec"),
+                    branch_check(
+                        e,
+                        "__mec",
                         a(e, "others"),
-                        "o",
-                        e.seq(
-                            e.let("ob", reinterpret(e, e.v("o"), "obinding")),
-                            e.if_only(
-                                e.not_(
-                                    e.eq(
-                                        e.call_m(e.v("ob"), "moved", e.tup()),
-                                        in_(e, "moved"),
-                                    )
-                                ),
-                                ret_m(
-                                    e,
-                                    e.eresult_err(
-                                        binding_t(e),
-                                        loc(e),
-                                        e.s("owned value moved in some branches but not others"),
-                                    ),
-                                ),
-                            ),
-                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
-                        ),
+                        "obinding",
+                        lambda ob: e.not_(e.eq(e.call_m(ob, "moved", e.tup()), in_(e, "moved"))),
+                        "owned value moved in some branches but not others",
                     ),
+                    *inners_let(e, a(e, "others"), "obinding"),
                     *merge_gen(e, tr(e), gen(), in_(e, "id"), a(e, "others"), "obinding"),
-                    *_lvl_merge(e, in_(e, "lvl"), a(e, "others"), in_(e, "id"), binding_t(e)),
-                    e.let(
-                        "m",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "merge",
-                                in_(e, "inner"),
-                                rec_xl(e, p("others", e.v("inners"))),
-                            ),
-                            binding_t(e),
-                        ),
+                    tm.part_opt(
+                        e,
+                        "__mec",
+                        "mlvl",
+                        e.mb.call(e.mb.types_option(), lv(e, "lvl_rec_t")),
+                        lambda fail: _lvl_merge(e, in_(e, "lvl"), a(e, "others"), in_(e, "id"), fail),
                     ),
+                    inner_merge(e, "__mec"),
+                    tm.fail_gathered(e, "__mec", fail_result(e, binding_t(e))),
+                    tm.part_value(e, "mlvl"),
+                    tm.part_value(e, "m"),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
@@ -1106,8 +1115,10 @@ def _owned(e, x):
                             e.cat(
                                 e.s("owned value ("),
                                 ty_desc(e, in_(e, "under")),
-                                e.s(") as an element of a compiler container: no owner to borrow it from; hold"
-                                    " owned values in an ecosystem container (vec, map, set)"),
+                                e.s(
+                                    ") as an element of a compiler container: no owner to borrow it from; hold"
+                                    " owned values in an ecosystem container (vec, map, set)"
+                                ),
                             ),
                         )
                     ),
@@ -1124,9 +1135,31 @@ def _owned(e, x):
                 "drop",
                 body(
                     e,
-                    e.let("c1", _destroy_m(e, outer(e), a(e, "cv"), code_t(e))),
-                    e.let("v", retag_m(e, a(e, "cv"), in_(e, "under"), code_t(e))),
-                    e.let("c2", unwrap_m(e, drop_value(e, e.v("v")), code_t(e))),
+                    # the destroy and the under's drop are independent: the errors of both are the drop's
+                    tm.gather_let(e, "__oec"),
+                    tm.part_opt(
+                        e,
+                        "__oec",
+                        "c1",
+                        code_t(e),
+                        lambda fail: [e.let("c1", tm.unwrap_or(e, _destroy_er(e, outer(e), a(e, "cv")), fail))],
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__oec",
+                        "c2",
+                        code_t(e),
+                        lambda fail: [
+                            e.let(
+                                "v",
+                                tm.unwrap_or(e, as_er(e, retag(e, a(e, "cv"), in_(e, "under")), cve_t(e)), fail),
+                            ),
+                            e.let("c2", tm.unwrap_or(e, drop_value(e, e.v("v")), fail)),
+                        ],
+                    ),
+                    tm.fail_gathered(e, "__oec", fail_result(e, code_t(e))),
+                    tm.part_value(e, "c1"),
+                    tm.part_value(e, "c2"),
                     e.ret(e.eresult_ok(code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e)))),
                 ),
             ),
@@ -1683,7 +1716,7 @@ def _move_like(e, x, obj, desc, result, no, drop):
                     e.let("id", acc(e, xx(e), e.v("r"), "oref_m", "id")),
                     e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", cve_t(e))),
                     e.let("lvl", acc(e, xx(e), e.v("r"), "oref_m", "lvl")),
-                    _lvl_release(e, e.v("lvl"), e.v("id"), cve_t(e)),
+                    _lvl_release(e, e.v("lvl"), e.v("id"), tm.fail_ret(e)),
                     e.let(
                         "__moved",
                         setter_set(
@@ -1832,7 +1865,7 @@ def floor_join(e, acc, typ, ret_inner):
         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("acc", acc), p("type", typ)),
     )
     if ret_inner is None:
-        return e.match_of(res, "__fj", None, p("ok", e.v("__fj")), p("errs", e.mb.throw_(e.v("__fj"))))
+        return tm.must_ok(e, res)
     return unwrap_m(e, res, ret_inner)
 
 
@@ -1992,70 +2025,67 @@ def _leveled_fn(e, x):
             ),
         ),
     ]
-    for name in ["type", "set", "level"]:
-        parts.append(e.let(name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))))
-        parts.append(
+    # the type, the set and the level are each read before any failure leaves: the errors of all of them are the
+    # call's
+    def type_stmts(fail):
+        return [
+            *const_type_arg(e, "destructor.leveled", e.v("typecv"), "ot", fail),
             e.if_only(
-                e.not_(cve_has(e, e.v(name + "cv"))),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "destructor.leveled: " + name + " has no value"),
-                ),
-            )
-        )
-    parts.extend(const_type_arg(e, "destructor.leveled", e.v("typecv"), "ot"))
-    parts.append(
-        e.if_only(
-            e.not_(has(e, xx(e), e.v("ot"), "owned_m")),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
+                e.not_(has(e, xx(e), e.v("ot"), "owned_m")),
+                fail(
                     e.cat(
                         e.s("destructor.leveled: type must be an owned type, not "),
                         ty_desc(e, e.v("ot")),
-                    ),
+                    )
                 ),
             ),
-        )
-    )
+        ]
+
     # the set: a constant lifetime set value (a constant object: its data; anything else fails the reinterpretation)
-    parts.append(
-        e.let(
-            "svoc",
-            unwrap_m(
-                e,
-                e.call(
-                    e.mb.reinterpret(),
-                    e.tup(loc(e), cve_value(e, e.v("setcv")), voc_t(e)),
+    def set_stmts(fail):
+        return [
+            e.let(
+                "svoc",
+                tm.unwrap_or(
+                    e,
+                    e.call(
+                        e.mb.reinterpret(),
+                        e.tup(loc(e), cve_value(e, e.v("setcv")), voc_t(e)),
+                    ),
+                    fail,
                 ),
-                cve_t(e),
             ),
-        )
-    )
-    parts.append(
-        e.let(
-            "ls",
-            unwrap_m(
-                e,
-                e.call(
-                    e.mb.reinterpret(),
-                    e.tup(loc(e), e.fld(e.v("svoc"), "data"), lv(e, "lset_t")),
+            e.let(
+                "ls",
+                tm.unwrap_or(
+                    e,
+                    e.call(
+                        e.mb.reinterpret(),
+                        e.tup(loc(e), e.fld(e.v("svoc"), "data"), lv(e, "lset_t")),
+                    ),
+                    fail,
                 ),
-                cve_t(e),
             ),
-        )
-    )
-    parts.append(
-        e.if_only(
-            e.not_(is_const(e, xx(e), cve_type(e, e.v("levelcv")))),
-            ret_m(
-                e,
-                err_cve(e, loc(e), "destructor.leveled: level must be a constant integer"),
-            ),
-        )
-    )
+        ]
+
+    def level_stmts(fail):
+        return [
+            e.if_only(
+                e.not_(is_const(e, xx(e), cve_type(e, e.v("levelcv")))),
+                fail("destructor.leveled: level must be a constant integer"),
+            )
+        ]
+
+    parts += [
+        tm.gather_let(e, "__lec"),
+        tm.part_opt(e, "__lec", "ot", ty(e), field_stmts(e, "destructor.leveled", "type", type_stmts)),
+        tm.part_opt(e, "__lec", "ls", lv(e, "lset_t"), field_stmts(e, "destructor.leveled", "set", set_stmts)),
+        tm.part_opt(e, "__lec", "levelcv", cve_t(e), field_stmts(e, "destructor.leveled", "level", level_stmts)),
+        tm.fail_gathered(e, "__lec", tm.fail_ret(e)),
+        tm.part_value(e, "ot"),
+        tm.part_value(e, "ls"),
+        tm.part_value(e, "levelcv"),
+    ]
     parts.append(
         e.let(
             "ld",

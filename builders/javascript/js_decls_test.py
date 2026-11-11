@@ -2,6 +2,8 @@
 to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it under node), so
 a cyclic declaration crosses a module boundary."""
 
+from .. import target_mb as tm
+
 
 def _jsf(e, name):
     return e.fld(e.v("js"), name)
@@ -83,7 +85,7 @@ def module(e, part):
         parent_of(e.v("b")),
         parent_of(e.v("a")),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",

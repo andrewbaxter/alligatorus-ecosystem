@@ -17,6 +17,7 @@ when read; bytes are a `list(ubyte)`.
 
 from ..eco_mb import p
 from ..target_mb import (
+    errs_t,
     as_object,
     graft,
     ok_cve,
@@ -68,9 +69,11 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def _func(e, out, name, arg_type, ret, body_, throws=False):
-    """A run-time function of the set; `throws`: it declares `error.type`."""
-    set_func(e, out, "model_json_dynamic", name, arg_type, ret, body_, e.v("err_t") if throws else None)
+def _func(e, out, name, arg_type, ret, body_, throws=False, module_throws=False):
+    """A run-time function of the set; `throws`: it declares `error.type`; `module_throws`: it is a definition
+    function module code calls, throwing its set's compile errors there (`list(expr_err)`)."""
+    exc = e.v("err_t") if throws else errs_t(e) if module_throws else None
+    set_func(e, out, "model_json_dynamic", name, arg_type, ret, body_, exc)
 
 
 def _throw(e, code, detail):
@@ -487,6 +490,7 @@ def _build(e, top):
             e.finish(e.v("dc")),
             e.ret(e.v("c")),
         ),
+        module_throws=True,
     )
 
 

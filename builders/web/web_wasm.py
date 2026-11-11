@@ -5,9 +5,11 @@ which gives the imports of the wasm module's `host_module` from `host.imports`, 
 `wasm`, calls `host.attach(instance)` and then `_start(root)` with an owned handle of the element `root`.
 """
 
+from .. import target_mb as tm
+
 from . import webidl_wasm
 from .webidl_js import h_members, jsc
-from ..target_mb import must_v, p_, ty
+from ..target_mb import errs_t, module_must, p_, ty
 
 HTML = """<!doctype html>
 <html>
@@ -146,25 +148,25 @@ def _module(e, body):
 
 
 def _set_key(e, obj, key, value):
-    """A statement in the js module `m`: `obj[key] = value` for the host string `key` (an import name is not an
-    identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
+    """A statement in the js module `m`, as the eresult of its run: `obj[key] = value` for the host string `key` (an
+    import name is not an identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
     return e.call_m(
-        e.v("m"),
-        "run",
-        e.stage(
-            e.seq(
-                e.call(
-                    e.lower(e.fld(e.v("rt"), "reflect_set")),
-                    e.tup(
-                        e.mb.as_(obj, e.lower(e.v("any"))),
-                        e.mb.as_(e.lower(key), e.lower(e.v("string"))),
-                        e.mb.as_(value, e.lower(e.v("any"))),
+            e.v("m"),
+            "run",
+            e.stage(
+                e.seq(
+                    e.call(
+                        e.lower(e.fld(e.v("rt"), "reflect_set")),
+                        e.tup(
+                            e.mb.as_(obj, e.lower(e.v("any"))),
+                            e.mb.as_(e.lower(key), e.lower(e.v("string"))),
+                            e.mb.as_(value, e.lower(e.v("any"))),
+                        ),
                     ),
-                ),
-                e.seq(),
-            )
-        ),
-    )
+                    e.seq(),
+                )
+            ),
+        )
 
 
 def _glue(e, body):
@@ -190,10 +192,13 @@ def _glue(e, body):
     body.append(e.let("any", e.lower(e.fld(e.v("js"), "any"))))
     body.append(e.let("string", e.lower(e.fld(e.v("js"), "string"))))
     body.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(e.mb.set(e.lower(e.v("imports")), e.rec(e.p("webidl", e.rec())))),
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(e.mb.set(e.lower(e.v("imports")), e.rec(e.p("webidl", e.rec())))),
+            ),
         )
     )
     assign = e.seq(
@@ -208,15 +213,17 @@ def _glue(e, body):
                 ),
             ),
         ),
-        _set_key(
-            e,
-            e.fld(e.lower(e.v("imports")), "webidl"),
-            p_(e, "name"),
-            e.lower(e.v("hook")),
-        ),
+        e.match_er(_set_key(
+                e,
+                e.fld(e.lower(e.v("imports")), "webidl"),
+                p_(e, "name"),
+                e.lower(e.v("hook")),
+            ), "__r", e.seq(), e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce")))),
     )
     on_import = e.if_only(e.eq(p_(e, "module"), e.s(webidl_wasm.MODULE)), assign)
     on_dep = e.match_of(e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import))
+    # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
+    body.append(tm.gather_let(e, "__gic"))
     body.append(
         e.foreach(
             e.fld(e.v("arg"), "meta"),
@@ -230,6 +237,7 @@ def _glue(e, body):
             ),
         )
     )
+    body.append(e.if_only(e.not_(e.eq(e.fld(e.v("__gic"), "len"), e.int_of(0))), e.mb.throw_(e.v("__gic"))))
 
 
 def _dir(e, html):
@@ -299,23 +307,26 @@ def module(e):
     _glue(e, body)
     body.append(e.let("ready", _ready(e, "ready", ["r"], [], [], e.tup())))
     body.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(
-                e.call(
-                    e.fld(
-                        e.call(
-                            e.lower(e.v("WebAssembly_instantiate")),
-                            e.tup(
-                                e.call(e.lower(e.v("fetch")), e.s("main.wasm")),
-                                e.lower(e.v("imports")),
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(
+                    e.call(
+                        e.fld(
+                            e.call(
+                                e.lower(e.v("WebAssembly_instantiate")),
+                                e.tup(
+                                    e.call(e.lower(e.v("fetch")), e.s("main.wasm")),
+                                    e.lower(e.v("imports")),
+                                ),
                             ),
+                            "then",
                         ),
-                        "then",
-                    ),
-                    e.lower(e.v("ready")),
-                )
+                        e.lower(e.v("ready")),
+                    )
+                ),
             ),
         )
     )
@@ -335,7 +346,8 @@ def module(e):
                 e.p("frames", e.mb.types_string()),
             ),
             e.option_type_some(e.mb.builtin("types", "dir")),
-            e.mb.opt_none_type(),
+            # a definition function: the js module's compile errors are thrown to the module's top level
+            e.option_type_some(errs_t(e)),
             e.stage(e.mb.seq(body)),
         )
     )
@@ -413,7 +425,7 @@ def module(e):
     mbody.append(
         e.let(
             "start_n",
-            must_v(
+            module_must(
                 e,
                 e.call_m(
                     e.call_m0(e.v("m"), "m"),
@@ -512,8 +524,8 @@ def module(e):
                 e.p("host_module", e.mb.types_string()),
             ),
             e.option_type_some(e.mb.builtin("types", "dir")),
-            # the js module's compile errors (the `start` function's) leave as the build's compile errors
-            e.mb.opt_none_type(),
+            # the js module's compile errors (the `start` function's) are thrown to the module's top level
+            e.option_type_some(errs_t(e)),
             e.stage(e.mb.seq(mbody)),
         )
     )

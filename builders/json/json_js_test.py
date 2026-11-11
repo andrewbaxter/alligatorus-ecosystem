@@ -3,6 +3,7 @@ echoed compactly through the parser and writer (nesting, escapes both ways, a su
 kept as their text), malformed documents (their error codes), and the writer's own number pieces (`int`, and a
 bigint beyond a double's exact range)."""
 
+from .. import target_mb as tm
 from . import json_js
 
 # (document, what the echo prints)
@@ -103,7 +104,7 @@ def module(e):
         e.call(e.fld(e.v("w2"), "array_end"), e.tup()),
         e.call(lo("log"), e.call(e.fld(e.v("w2"), "text"), e.tup())),
     ]
-    top.append(e.call_m(e.v("m"), "run", e.stage(e.seq(*staged))))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*staged)))))
     top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
     top.append(
         e.ret(
