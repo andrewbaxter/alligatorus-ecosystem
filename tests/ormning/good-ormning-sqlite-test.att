@@ -1,0 +1,11 @@
+{
+  "module": "../../code/ormning/good-ormning-sqlite-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "good-ormning-sqlite-test.expected"
+  ]
+}

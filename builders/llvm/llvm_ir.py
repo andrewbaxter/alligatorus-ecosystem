@@ -18,7 +18,14 @@ factories' results) are host values: the lowering wrapper (`eval.lower_empty`) o
 Internal symbols are minted per module from a hint; only externs and exported functions carry user names.
 Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
-`mod.siphash_key()`."""
+`mod.siphash_key()`.
+
+Floats are `f32`, `f64` and `f80` (x87 `x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its
+constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
+(`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
+constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and f80
+arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
+the function type `ty`, `indirect` the parameter indices bound to `*m` constraints (their pointee as `elementtype`)."""
 
 from .. import target_mb as tm
 
@@ -160,6 +167,11 @@ def _fn_def(e, out, name, arg_type, ret):
 RANGE_METHODS = target_mb.ITERATOR_METHODS
 
 
+def _sip_hash(e, *args):
+    """`target_mb.sip_hash` over the llvm function dependency (its `siphash13_u64` is not strict)."""
+    return sip_hash(e, *args, dep_fields=(e.p("strict", e.b(False)),))
+
+
 def _unwrap_s(e, res):
     """The `ok` of `res` in a hook yielding `eresult(str)` (the function compile): its errors are the hook's result."""
     return unwrap_m(e, res, str_(e))
@@ -210,6 +222,7 @@ DATA_FACTORIES = ["const_list", "global_list", "const_def", "global_def"]
 
 DEP_FACTORIES = [
     "func_dep",
+    "func_dep_strict",
     "func_declare",
     "func_impl",
     "alloc_dep",
@@ -504,7 +517,14 @@ def _data_defs(e, x):
                 ),
             ),
         ),
-        e.p("float", body(e, need("lfloat", "float", tyv), ret_m(e, to_str(e, s)))),
+        e.p(
+            "float",
+            body(
+                e,
+                need("lfloat", "float", tyv),
+                ret_m(e, _float_lit(e, acc(e, cxv, tyv, "lfloat", "bits"), s)),
+            ),
+        ),
         e.p(
             "ptr",
             body(
@@ -543,7 +563,11 @@ def _data_defs(e, x):
             list_arm(
                 "float list",
                 need("lfloat", "float list", elem),
-                lambda v: e.cat(elem_ir(elem), e.s(" "), to_str(e, v)),
+                lambda v: e.cat(
+                    elem_ir(elem),
+                    e.s(" "),
+                    _float_lit(e, acc(e, cxv, elem, "lfloat", "bits"), v),
+                ),
             ),
         ),
         e.p(
@@ -996,7 +1020,7 @@ def _int_hash_body(e):
         e.if_else(
             e.eq(in_(e, "bits"), num(e, 64)),
             e.ret(
-                sip_hash(
+                _sip_hash(
                     e,
                     lambda x: x,
                     e.p(
@@ -1025,7 +1049,7 @@ def _int_hash_body(e):
                 )
             ),
             e.ret(
-                sip_hash(
+                _sip_hash(
                     e,
                     lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
                     e.p(
@@ -1064,7 +1088,7 @@ def _ptr_hash_body(e):
         e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
         e.let("pi64", mk(e, "lt_ptr", e.p("pointee", e.v("sh_i64")))),
         e.ret(
-            sip_hash(
+            _sip_hash(
                 e,
                 lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
                 e.p(
@@ -1315,6 +1339,11 @@ def _flush_pend(e):
     )
 
 
+def _strictfp(e):
+    """The ` strictfp` attribute of a call rendered in a strict function (`lmod.strict`), else nothing."""
+    return e.if_else(in_(e, "strict"), e.dstr(" strictfp"), e.dstr(""))
+
+
 def _render_terminator(e, *line_parts):
     return e.seq(
         push(e, e.v("out"), e.cat(*line_parts, _dbg(e))),
@@ -1330,23 +1359,105 @@ def _typed_of(e, lval_tp):
     return e.call_m(outer(e), "typed", lval_tp)
 
 
+def _f80(e):
+    """The float type being implemented is x86_fp80."""
+    return e.eq(in_(e, "bits"), num(e, 80))
+
+
+def _float_int_bound(e, sign):
+    """The magnitude bound (times `sign`) of the integers the float type being implemented holds exactly: 2^24 for
+    f32, 2^53 for f64; an f80's 64-bit mantissa holds every i64 and u64 (2^64 bounds them all)."""
+    return e.if_else(
+        _f80(e),
+        e.mb.as_(num(e, sign * 18446744073709551616.0), e.types_double()),
+        e.if_else(
+            e.eq(in_(e, "bits"), num(e, 64)),
+            e.mb.as_(num(e, sign * 9007199254740992.0), e.types_double()),
+            e.mb.as_(num(e, sign * 16777216.0), e.types_double()),
+        ),
+    )
+
+
+def _float_lit(e, bits, d):
+    """The IR literal of the constant host double `d` as a float of `bits`: f64 its decimal, f32 the float it rounds
+    to (as a double, which is exact), f80 its `0xK` spelling."""
+    return e.if_else(
+        e.eq(bits, num(e, 64)),
+        to_str(e, d),
+        e.if_else(
+            e.eq(bits, num(e, 80)),
+            hf(e, "h_f80_hex", d),
+            to_str(e, e.mb.as_(e.call_m(d, "to_float", e.types_float()), e.types_double())),
+        ),
+    )
+
+
+# The operands of a constrained float operation: the rounding mode is the one the program set (an x87 control
+# word), and exceptions are strict (no reordering or speculation across the environment changes).
+FP_ROUND = '!"round.dynamic"'
+FP_EXCEPT = '!"fpexcept.strict"'
+
+
+def _fp_meta(e, *items):
+    """A constrained operation's metadata operands (strings, or string expressions)."""
+    return e.list_new(str_(e), *[e.s(i) if isinstance(i, str) else i for i in items])
+
+
+def _fp_sfx(e, ty_):
+    """The intrinsic name suffix of an int or float type (`i32`, `f80`)."""
+    return e.if_else(
+        has(e, xx(e), ty_, "lfloat"),
+        e.cat(e.s("f"), to_str(e, acc(e, xx(e), ty_, "lfloat", "bits"))),
+        e.cat(e.s("i"), to_str(e, acc(e, xx(e), ty_, "lint", "bits"))),
+    )
+
+
+def _is_f80(e, ty_):
+    return and_b(e, has(e, xx(e), ty_, "lfloat"), e.eq(acc(e, xx(e), ty_, "lfloat", "bits"), num(e, 80)))
+
+
+def _mod_strict(e):
+    """The function being compiled is strict (in a host form taking `mod`)."""
+    return e.call_m(a(e, "mod"), "strict", e.tup())
+
+
+def _f80_strict_check(e, is_f80, op_):
+    """f80 arithmetic and conversions only run in a strict function: their results depend on the x87 control word the
+    program loads, which the compiler leaves alone (and need not keep) anywhere else."""
+    return e.if_only(
+        and_b(e, is_f80, e.not_(_mod_strict(e))),
+        throw_err(
+            e,
+            loc(e),
+            e.cat(
+                e.s("llvm: f80 "),
+                op_,
+                e.s(" outside a strict function (define it with func_strict_fn, export_strict_fn or func_dep_strict)"),
+            ),
+        ),
+    )
+
+
+def _fpc_inst(e, name, ret, args, meta):
+    """The constrained operation `name` yielding `ret` into the host form's fresh `r`."""
+    return _inst(
+        e,
+        loc(e),
+        "fpc",
+        e.p("res", _lval_new(e, ret, e.v("r"))),
+        e.p("name", name),
+        e.p("ret", ret),
+        e.p("args", e.list_new(lt(e, "lval"), *args)),
+        e.p("meta", meta),
+    )
+
+
 def _signed_op(e, signed, unsigned):
     return e.if_else(in_(e, "signed"), e.dstr(signed), e.dstr(unsigned))
 
 
 def _conv(e, op_, from_, to):
-    return ok_cve(
-        e,
-        hf_rec(
-            e,
-            "h_conv",
-            e.p("loc", loc(e)),
-            e.p("mod", _xmod(e)),
-            e.p("op", op_),
-            e.p("a", from_),
-            e.p("to", to),
-        ),
-    )
+    return target_mb.host_op_cve(e, "h_conv", _xmod(e), e.p("op", op_), e.p("a", from_), e.p("to", to))
 
 
 def _literal(e, ty_, ref):
@@ -2582,7 +2693,7 @@ def _def_extern_type(e, x):
             bim0(e, ty(e), "desc", in_(e, "base")),
             e.s(")"),
         ),
-        e.aspect_dispatch(lv(e, "lextern_m_id"), asp_id(e, "function")),
+        e.aspect_dispatch(lv(e, "lextern_m_id"), asp_id(e, "function"), asp_id(e, "bind")),
         can_cast_from_self(e),
         cast_from_self(e),
         body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "dest_type")))),
@@ -2622,6 +2733,9 @@ def _def_extern_type(e, x):
             e.p("base", in_(e, "base")),
         )
     )
+    x.append(
+        e.impl_interface(e.v("lt_extern"), e.mb.eval_aspect_bind(), e.p("bind", target_mb.bind_empty(e, "lebinding")))
+    )
     # The call of an extern function: a call of its symbol, the host boundary for borrowed arguments.
     _fn_call_impl(
         e,
@@ -2651,6 +2765,301 @@ def _def_extern_type(e, x):
             e.let("fnv", _lval_new(e, in_(e, "base"), e.cat(e.s("@"), in_(e, "name")))),
         ],
         True,
+    )
+
+
+def _f80_hex_fn(e, x):
+    """`h_f80_hex`: the x86_fp80 constant `0xK<sign+exponent:4><mantissa:16>` holding the host double `arg` exactly
+    (LLVM reads no decimal x86_fp80 constant, nor an fpext constant expression). The double is scaled into [1, 2) by
+    powers of two (exact, also for subnormals, which an f80 holds normalized) and its 53 significant bits read off as
+    hex digits after the explicit integer bit. The host gives no NaN payload: a NaN is the positive quiet NaN (what
+    fpext makes of the host's NaN)."""
+    dbl = e.types_double()
+    st = e.v("st")
+
+    def d(v):
+        return e.mb.as_(e.n(v), dbl)
+
+    def hexd(v):
+        return e.call_m(e.v("hex"), "get", to_str(e, v))
+
+    scale = []
+    # Down into [1, 2) from above, then up from below: the greedy steps reach any finite double (2^-1074 .. 2^1024).
+    for k in [512, 256, 128, 64, 32, 16, 8, 4, 2, 1]:
+        scale.append(
+            e.if_only(
+                e.mb.operator_ge(e.fld(st, "a"), d(float(2**k))),
+                e.seq(
+                    e.mb.set(e.fld(st, "a"), e.mb.operator_div(e.fld(st, "a"), d(float(2**k)))),
+                    e.mb.set(e.fld(st, "ex"), e.mb.operator_add(e.fld(st, "ex"), e.int_of(k))),
+                ),
+            )
+        )
+    for k in [512, 512, 256, 128, 64, 32, 16, 8, 4, 2, 1]:
+        scale.append(
+            e.if_only(
+                e.mb.operator_lt(e.mb.operator_mul(e.fld(st, "a"), d(float(2**k))), d(2.0)),
+                e.seq(
+                    e.mb.set(e.fld(st, "a"), e.mb.operator_mul(e.fld(st, "a"), d(float(2**k)))),
+                    e.mb.set(e.fld(st, "ex"), e.mb.operator_sub(e.fld(st, "ex"), e.int_of(k))),
+                ),
+            )
+        )
+    digits = []
+    # The first digit is the integer bit and three fraction bits, each next one four more (all exact: the fraction
+    # has at most 52 bits and only shifts left).
+    for i in range(16):
+        t_, q_ = "t" + str(i), "q" + str(i)
+        digits.append(e.let(t_, e.mb.operator_mul(e.fld(st, "f"), d(8.0 if i == 0 else 16.0))))
+        digits.append(e.let(q_, e.call_m(e.v(t_), "trunc", e.mb.types_long())))
+        digits.append(e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.v(t_), e.call_m(e.v(q_), "to_float", dbl))))
+        digits.append(push(e, e.v("ds"), hexd(e.mb.operator_add(e.v(q_), e.int_of(8)) if i == 0 else e.v(q_))))
+    _fn_def(e, x, "h_f80_hex", dbl, str_(e))
+    fn_impl(
+        e,
+        x,
+        "h_f80_hex",
+        body(
+            e,
+            e.let("hex", e.map_new(str_(e), str_(e), *[e.p(str(i), e.s("%X" % i)) for i in range(16)])),
+            e.if_only(e.not_(e.eq(e.v("arg"), e.v("arg"))), ret_m(e, e.dstr("0xK7FFFC000000000000000"))),
+            # The sign: -0 is told from 0 by the infinity it divides one into.
+            e.let(
+                "neg",
+                or_b(
+                    e,
+                    e.mb.operator_lt(e.v("arg"), d(0.0)),
+                    and_b(e, e.eq(e.v("arg"), d(0.0)), e.mb.operator_lt(e.mb.operator_div(d(1.0), e.v("arg")), d(0.0))),
+                ),
+            ),
+            e.let("sx", e.if_else(e.v("neg"), e.dstr("8"), e.dstr("0"))),
+            e.let("sf", e.if_else(e.v("neg"), e.dstr("F"), e.dstr("7"))),
+            e.if_only(e.eq(e.v("arg"), d(0.0)), ret_m(e, e.cat(e.s("0xK"), e.v("sx"), e.s("0000000000000000000")))),
+            e.let(
+                "st",
+                e.rec(
+                    e.p("a", e.if_else(e.v("neg"), e.mb.operator_neg(e.v("arg")), e.v("arg"))),
+                    e.p("ex", e.int_of(0)),
+                    e.p("f", d(0.0)),
+                ),
+            ),
+            e.if_only(
+                e.eq(e.fld(st, "a"), e.mb.operator_div(d(1.0), d(0.0))),
+                ret_m(e, e.cat(e.s("0xK"), e.v("sf"), e.s("FFF8000000000000000"))),
+            ),
+            *scale,
+            e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.fld(st, "a"), d(1.0))),
+            # Sign and the exponent biased by 16383, as four hex digits.
+            e.let(
+                "se",
+                e.mb.operator_add(
+                    e.mb.operator_add(e.fld(st, "ex"), e.int_of(16383)),
+                    e.if_else(e.v("neg"), e.int_of(32768), e.int_of(0)),
+                ),
+            ),
+            e.let("ds", e.list_new(str_(e))),
+            *[
+                push(e, e.v("ds"), hexd(e.mb.operator_mod(e.mb.operator_div(e.v("se"), e.int_of(16**k)), e.int_of(16))))
+                for k in [3, 2, 1, 0]
+            ],
+            *digits,
+            e.ret(e.cat(e.s("0xK"), e.join(e.v("ds"), ""))),
+        ),
+    )
+
+
+def _llvm_str_fn(e, x):
+    """`h_llvm_str`: the string `arg` as an LLVM string literal (quoted; `"`, `\\` and the bytes outside printable
+    ASCII as `\\XX` escapes)."""
+    entries = []
+    for b in range(256):
+        text = "\\%02X" % b if b < 32 or b >= 127 or b in (ord('"'), ord("\\")) else ""
+        entries.append(e.p(str(b), e.s(text)))
+    _fn_def(e, x, "h_llvm_str", str_(e), str_(e))
+    fn_impl(
+        e,
+        x,
+        "h_llvm_str",
+        body(
+            e,
+            e.let("table", e.map_new(str_(e), str_(e), *entries)),
+            e.let("out", e.list_new(e.mb.types_byte())),
+            e.foreach(
+                e.call(e.mb.eval_str_utf8(), e.v("arg")),
+                "b",
+                e.seq(
+                    e.let(
+                        "esc",
+                        e.call_m(
+                            e.v("table"),
+                            "get",
+                            to_str(e, e.mb.operator_and(e.mb.as_(e.v("b"), int_t(e)), num(e, 255))),
+                        ),
+                    ),
+                    e.if_else(
+                        e.eq(e.v("esc"), e.s("")),
+                        push(e, e.v("out"), e.v("b")),
+                        e.foreach(e.call(e.mb.eval_str_utf8(), e.v("esc")), "eb", push(e, e.v("out"), e.v("eb"))),
+                    ),
+                ),
+            ),
+            e.ret(
+                e.cat(
+                    e.s('"'),
+                    e.match_of(
+                        e.call(e.eval_builtin("str_from_utf8"), e.v("out")),
+                        "__s",
+                        None,
+                        e.p("some", e.v("__s")),
+                        e.p("none", e.mb.panic(e.s("llvm: escaped string is not valid UTF-8"))),
+                    ),
+                    e.s('"'),
+                )
+            ),
+        ),
+    )
+
+
+def _def_asm_type(e, x):
+    """The type of an inline asm callable (`asm_fn`): its call is the `asm` instruction (`asm sideeffect "<text>",
+    "<constraints>"`) taking `base`'s parameters. Each `asm_fn` mints its own type (identified by `id`). `indirect`
+    are the parameter indices bound to indirect (`*m`) constraints; `base` and `indirect` are checked at the call,
+    where the declaration has a context."""
+    base = in_(e, "base")
+    self_type(
+        e,
+        x,
+        "lt_asm",
+        e.cat(e.s("asm("), in_(e, "text"), e.s(": "), bim0(e, ty(e), "desc", base), e.s(")")),
+        e.aspect_dispatch(lv(e, "lasm_m_id"), asp_id(e, "function"), asp_id(e, "bind")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "dest_type")))),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.ret(err_cve(e, loc(e), "llvm asm cannot be cast")),
+        ),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "lasm_m"),
+                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "lasm_m", "id")),
+                )
+            ),
+        ),
+    )
+    x.append(e.impl_interface(e.v("lt_asm"), t(e, "lasm_m"), e.p("id", in_(e, "id"))))
+    x.append(
+        e.impl_interface(e.v("lt_asm"), e.mb.eval_aspect_bind(), e.p("bind", target_mb.bind_empty(e, "lebinding")))
+    )
+    checks = [
+        e.if_only(
+            e.not_(has(e, xx(e), base, "lfn")),
+            ret_m(
+                e,
+                err_cve(e, loc(e), e.cat(e.s("llvm asm ty must be a function type, not "), ty_desc(e, base))),
+            ),
+        ),
+        e.if_only(
+            acc(e, xx(e), base, "lfn", "varargs"),
+            ret_m(e, err_cve(e, loc(e), "llvm asm ty must not be varargs")),
+        ),
+        e.if_only(
+            e.fld(acc(e, xx(e), base, "lfn", "throws"), "is_some"),
+            ret_m(e, err_cve(e, loc(e), "llvm asm ty must not throw")),
+        ),
+        e.let("asm_ptys", e.map_new(str_(e), ty(e))),
+        count_let(e, "asm_pn"),
+        e.foreach(
+            acc(e, xx(e), base, "lfn", "params"),
+            "asm_p",
+            e.seq(
+                e.call_m(e.v("asm_ptys"), "put", e.tup(to_str(e, e.fld(e.v("asm_pn"), "v")), e.v("asm_p"))),
+                e.incr(e.fld(e.v("asm_pn"), "v")),
+            ),
+        ),
+        e.foreach(
+            in_(e, "indirect"),
+            "asm_ii",
+            e.seq(
+                e.if_only(
+                    or_b(
+                        e,
+                        e.mb.operator_lt(e.v("asm_ii"), num(e, 0)),
+                        e.mb.operator_ge(e.v("asm_ii"), e.fld(e.v("asm_pn"), "v")),
+                    ),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("llvm asm indirect operand "),
+                                to_str(e, e.v("asm_ii")),
+                                e.s(" is not a parameter index"),
+                            ),
+                        ),
+                    ),
+                ),
+                e.if_only(
+                    e.not_(has(e, xx(e), e.call_m(e.v("asm_ptys"), "get", to_str(e, e.v("asm_ii"))), "lptr")),
+                    ret_m(
+                        e,
+                        err_cve(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("llvm asm indirect operand "),
+                                to_str(e, e.v("asm_ii")),
+                                e.s(" must be a pointer parameter, not "),
+                                ty_desc(e, e.call_m(e.v("asm_ptys"), "get", to_str(e, e.v("asm_ii")))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ]
+    # Like an extern's, the call is a host boundary for borrowed arguments.
+    ret_ty = im0(e, "lfn", "ret", asp(e, xx(e), base, "lfn"))
+    _fn_call_impl(
+        e,
+        x,
+        "lt_asm",
+        im0(e, "lfn", "params", asp(e, xx(e), base, "lfn")),
+        ret_ty,
+        dfalse(e),
+        e.opt_none(ty(e)),
+        checks
+        + [
+            append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
+            e.let(
+                "asm_callee",
+                e.cat(
+                    e.s("asm sideeffect "),
+                    hf(e, "h_llvm_str", in_(e, "text")),
+                    e.s(", "),
+                    hf(e, "h_llvm_str", in_(e, "constraints")),
+                ),
+            ),
+        ],
+        True,
+        call_inst=lambda res: _inst(
+            e,
+            loc(e),
+            "asm",
+            e.p("res", res),
+            e.p("ret", ret_ty),
+            e.p("callee", e.v("asm_callee")),
+            e.p("args", e.v("args")),
+            e.p("indirect", in_(e, "indirect")),
+        ),
     )
 
 
@@ -2901,20 +3310,23 @@ def _lmod_dbg(e, x):
     )
 
 
-def _fn_call_impl(e, x, obj, params, ret, varargs, throws, callee, boundary):
-    """The `function` aspect of a callable llvm type (`target_mb.fn_call_impl`): a `call` of `fnv` over `args`. A
-    callee that throws (`throws` some) returns its ABI aggregate (`exc.h_abi_ret`): the call extracts the flag and
-    the exception into an `excheck` (resolved by `guarded`, or the function compile) and its value at 1."""
+def _fn_call_impl(e, x, obj, params, ret, varargs, throws, callee, boundary, call_inst=None):
+    """The `function` aspect of a callable llvm type (`target_mb.fn_call_impl`): a `call` of `fnv` over `args`, or
+    the instruction `call_inst(res)` makes (inline asm). A callee that throws (`throws` some) returns its ABI
+    aggregate (`exc.h_abi_ret`): the call extracts the flag and the exception into an `excheck` (resolved by
+    `guarded`, or the function compile) and its value at 1."""
 
-    def call_inst(res):
-        return _inst(
-            e,
-            loc(e),
-            "call",
-            e.p("res", res),
-            e.p("fn", e.v("fnv")),
-            e.p("args", e.v("args")),
-        )
+    if call_inst is None:
+
+        def call_inst(res):
+            return _inst(
+                e,
+                loc(e),
+                "call",
+                e.p("res", res),
+                e.p("fn", e.v("fnv")),
+                e.p("args", e.v("args")),
+            )
 
     def extv(res, agg, idx):
         return _inst(e, loc(e), "extv", e.p("res", res), e.p("agg", agg), e.p("idx", idx))
@@ -3048,7 +3460,12 @@ def _declaration_fns(e, y):
             ),
         ),
     )
-    for name, public in [("func_fn", False), ("export_fn", True)]:
+    for name, public, strict in [
+        ("func_fn", False, False),
+        ("export_fn", True, False),
+        ("func_strict_fn", False, True),
+        ("export_strict_fn", True, True),
+    ]:
         target_mb.fn_def(
             e,
             y,
@@ -3082,6 +3499,7 @@ def _declaration_fns(e, y):
                                 e.p("ty", a(e, "ty")),
                                 e.p("body", a(e, "body")),
                                 e.p("public", e.b(public)),
+                                e.p("strict", e.b(strict)),
                             ),
                         ),
                     ),
@@ -3098,6 +3516,45 @@ def _declaration_fns(e, y):
         e.mb.eval_value(),
     )
     target_mb.fn_impl(e, y, "ref_fn", body(e, e.ret(_kglobal(e, a(e, "ref"), a(e, "ty"), False))))
+    target_mb.fn_def(
+        e,
+        y,
+        "llvm",
+        "asm_fn",
+        e.rec(
+            e.p("text", str_(e)),
+            e.p("constraints", str_(e)),
+            e.p("ty", ty(e)),
+            e.p("indirect", e.list_type(int_t(e))),
+        ),
+        e.mb.eval_value(),
+    )
+    target_mb.fn_impl(
+        e,
+        y,
+        "asm_fn",
+        body(
+            e,
+            e.ret(
+                e.call(
+                    e.mb.eval_lower_empty(),
+                    e.mb.as_(
+                        e.call(
+                            e.fld(e.lower_v("k"), "lt_asm_new"),
+                            e.rec(
+                                e.p("id", target_mb.fresh_unique(e)),
+                                e.p("text", a(e, "text")),
+                                e.p("constraints", a(e, "constraints")),
+                                e.p("base", a(e, "ty")),
+                                e.p("indirect", a(e, "indirect")),
+                            ),
+                        ),
+                        ty(e),
+                    ),
+                )
+            ),
+        ),
+    )
 
 
 def _plain_tail(e):
@@ -3162,6 +3619,7 @@ def _plain_tail(e):
                 e.p("public", a(e, "public")),
             ),
         ),
+        e.mb.set(in_(e, "strict"), e.v("outer_strict")),
         e.ret(e.eresult_ok(str_(e), e.cat(e.s("@"), e.v("fname")))),
     ]
 
@@ -3218,7 +3676,9 @@ def _define_fn_method(e, x):
                     a(e, "name"),
                     e.s("("),
                     e.join(a(e, "sig"), ", "),
-                    e.s(") nounwind !dbg !"),
+                    e.s(") nounwind"),
+                    _strictfp(e),
+                    e.s(" !dbg !"),
                     to_str(e, e.v("fsp")),
                     e.s(" {\n"),
                     e.join(e.v("lines"), "\n"),
@@ -3250,7 +3710,7 @@ def _fn_method(e, x, is_coro):
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("body", e.mb.types_expr()),
-            *([] if is_coro else [e.p("public", bool_t(e))]),
+            *([] if is_coro else [e.p("public", bool_t(e)), e.p("strict", bool_t(e))]),
         ),
         e.call(e.mb.types_eresult(), rt),
         body(
@@ -3258,6 +3718,12 @@ def _fn_method(e, x, is_coro):
             # A public function keeps its name, the symbol other objects link against; any other function's name
             # is a hint, minted into a module-unique symbol.
             e.let("fname", a(e, "sym")),
+            # A strict function (`strictfp`: the floating point environment is the program's, e.g. an x87 control
+            # word loaded by inline asm) has every float operation and conversion constrained (round.dynamic,
+            # fpexcept.strict) and every call strictfp; a coroutine is never strict. A function defined while this
+            # one compiles (a dependency on first use) sets its own state and restores this one's.
+            e.let("outer_strict", in_(e, "strict")),
+            e.mb.set(in_(e, "strict"), e.b(False) if is_coro else a(e, "strict")),
             e.let("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
             e.let("ptypes", acc(e, in_(e, "xx", "value"), a(e, "ty"), "lfn", "params")),
             e.let("fret", acc(e, in_(e, "xx", "value"), a(e, "ty"), "lfn", "ret")),
@@ -3761,6 +4227,34 @@ def module(e):
     # `guarded` into a transfer to a landing, or lowered into a `throw`).
     _def_variant(e, x, "throw", e.rec(e.p("exc", _lval_t(e))))
     _def_variant(e, x, "excheck", e.rec(e.p("flag", _lval_t(e)), e.p("exc", _lval_t(e))))
+    # A constrained float operation (only in a strict function): `@llvm.experimental.constrained.<name>` of `args`
+    # and the `meta` operands (rounding, exception behavior, or a comparison's predicate), yielding `ret`.
+    _def_variant(
+        e,
+        x,
+        "fpc",
+        e.rec(
+            e.p("res", _lval_t(e)),
+            e.p("name", str_(e)),
+            e.p("ret", ty(e)),
+            e.p("args", e.list_type(t(e, "lval"))),
+            e.p("meta", e.list_type(str_(e))),
+        ),
+    )
+    # A call of inline asm (`callee` its `asm sideeffect "<text>", "<constraints>"` spelling): the arguments at the
+    # `indirect` positions are pointers passed with their pointee as `elementtype` (an indirect `*m` constraint).
+    _def_variant(
+        e,
+        x,
+        "asm",
+        e.rec(
+            e.p("res", e.call(e.mb.types_option(), _lval_t(e))),
+            e.p("ret", ty(e)),
+            e.p("callee", str_(e)),
+            e.p("args", e.list_type(t(e, "lval"))),
+            e.p("indirect", e.list_type(int_t(e))),
+        ),
+    )
     x.append(e.let("ldep_u", e.call_m0(e.v("d"), "union")))
     x.append(
         e.let(
@@ -3867,6 +4361,8 @@ def module(e):
             e.p("dbg", e.list_type(str_(e))),
             e.p("dbg_keys", e.map_type(str_(e), e.mb.types_int_box())),
             e.p("sp", int_t(e)),
+            # While a strict function's body compiles and renders (`lmod.func_at`).
+            e.p("strict", bool_t(e)),
         ),
     )
     def_obj(e, x, "ltarget", "llvm target", e.rec(e.p("mod", _lmod_t(e))))
@@ -4016,6 +4512,20 @@ def module(e):
         e.rec(e.p("name", str_(e)), e.p("base", ty(e)), e.p("libs", e.list_type(str_(e)))),
     )
     def_iface(e, x, "lextern_m", e.p("name", str_(e)), e.p("base", ty(e)))
+    def_obj(
+        e,
+        x,
+        "lt_asm",
+        "llvm inline asm type",
+        e.rec(
+            e.p("id", target_mb.unique_t(e)),
+            e.p("text", str_(e)),
+            e.p("constraints", str_(e)),
+            e.p("base", ty(e)),
+            e.p("indirect", e.list_type(int_t(e))),
+        ),
+    )
+    def_iface(e, x, "lasm_m", e.p("id", target_mb.unique_t(e)))
     _fn_def(
         e,
         x,
@@ -4218,6 +4728,7 @@ def module(e):
         x,
         "h_conv",
         e.rec(
+            e.p("xx", xx_t(e)),
             e.p("loc", loc_t(e)),
             e.p("mod", _lmod_t(e)),
             e.p("op", str_(e)),
@@ -4226,6 +4737,7 @@ def module(e):
         ),
         cve_t(e),
     )
+    fn_throws(e, "h_conv", errs_t(e))
     _fn_def(
         e,
         x,
@@ -4600,17 +5112,33 @@ def module(e):
             e.let("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b"))),
             append_code(e, e.v("out"), cve_code(e, e.v("b2"))),
             e.let("r", _fresh(e, a(e, "mod"))),
-            push(
-                e,
-                e.v("out"),
-                _inst(
+            e.let("fl", has(e, xx(e), a(e, "ty"), "lfloat")),
+            _f80_strict_check(e, _is_f80(e, a(e, "ty")), a(e, "op")),
+            e.if_else(
+                and_b(e, e.v("fl"), _mod_strict(e)),
+                push(
                     e,
-                    loc(e),
-                    "binop",
-                    e.p("res", _lval_new(e, a(e, "res"), e.v("r"))),
-                    e.p("op", a(e, "op")),
-                    e.p("a", _lval_of(e, e.v("a2"))),
-                    e.p("b", _lval_of(e, e.v("b2"))),
+                    e.v("out"),
+                    _fpc_inst(
+                        e,
+                        e.cat(a(e, "op"), e.s("."), _fp_sfx(e, a(e, "ty"))),
+                        a(e, "res"),
+                        [_lval_of(e, e.v("a2")), _lval_of(e, e.v("b2"))],
+                        _fp_meta(e, FP_ROUND, FP_EXCEPT),
+                    ),
+                ),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "binop",
+                        e.p("res", _lval_new(e, a(e, "res"), e.v("r"))),
+                        e.p("op", a(e, "op")),
+                        e.p("a", _lval_of(e, e.v("a2"))),
+                        e.p("b", _lval_of(e, e.v("b2"))),
+                    ),
                 ),
             ),
             e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_new(e, a(e, "res"), e.v("r")))),
@@ -4628,17 +5156,33 @@ def module(e):
             e.let("b2", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "b"))),
             append_code(e, e.v("out"), cve_code(e, e.v("b2"))),
             e.let("r", _fresh(e, a(e, "mod"))),
-            push(
-                e,
-                e.v("out"),
-                _inst(
+            e.let("fl", has(e, xx(e), a(e, "ty"), "lfloat")),
+            # `op` is the predicate: of `icmp` for ints, of `fcmp` (or the constrained fcmp) for floats.
+            e.if_else(
+                and_b(e, e.v("fl"), _mod_strict(e)),
+                push(
                     e,
-                    loc(e),
-                    "cmp",
-                    e.p("res", _lval_new(e, _int_ty(e, "i1"), e.v("r"))),
-                    e.p("op", a(e, "op")),
-                    e.p("a", _lval_of(e, e.v("a2"))),
-                    e.p("b", _lval_of(e, e.v("b2"))),
+                    e.v("out"),
+                    _fpc_inst(
+                        e,
+                        e.cat(e.s("fcmp."), _fp_sfx(e, a(e, "ty"))),
+                        _int_ty(e, "i1"),
+                        [_lval_of(e, e.v("a2")), _lval_of(e, e.v("b2"))],
+                        _fp_meta(e, e.cat(e.s('!"'), a(e, "op"), e.s('"')), FP_EXCEPT),
+                    ),
+                ),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "cmp",
+                        e.p("res", _lval_new(e, _int_ty(e, "i1"), e.v("r"))),
+                        e.p("op", e.cat(e.if_else(e.v("fl"), e.dstr("fcmp "), e.dstr("icmp ")), a(e, "op"))),
+                        e.p("a", _lval_of(e, e.v("a2"))),
+                        e.p("b", _lval_of(e, e.v("b2"))),
+                    ),
                 ),
             ),
             e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_new(e, _int_ty(e, "i1"), e.v("r")))),
@@ -4685,6 +5229,8 @@ def module(e):
         ),
     )
     _composite_impls(e, x)
+    _f80_hex_fn(e, x)
+    _llvm_str_fn(e, x)
     fn_impl(
         e,
         x,
@@ -4704,17 +5250,46 @@ def module(e):
             e.let("out", _insts_new(e)),
             append_code(e, e.v("out"), cve_code(e, e.v("a0"))),
             e.let("r", _fresh(e, a(e, "mod"))),
-            push(
-                e,
-                e.v("out"),
-                _inst(
+            e.let("from", cve_type(e, e.v("a0"))),
+            _f80_strict_check(e, or_b(e, _is_f80(e, e.v("from")), _is_f80(e, a(e, "to"))), a(e, "op")),
+            e.if_else(
+                and_b(
                     e,
-                    loc(e),
-                    "conv",
-                    e.p("res", _lval_new(e, a(e, "to"), e.v("r"))),
-                    e.p("op", a(e, "op")),
-                    e.p("a", _lval_of(e, e.v("a0"))),
-                    e.p("to", a(e, "to")),
+                    or_b(e, has(e, xx(e), e.v("from"), "lfloat"), has(e, xx(e), a(e, "to"), "lfloat")),
+                    _mod_strict(e),
+                ),
+                push(
+                    e,
+                    e.v("out"),
+                    _fpc_inst(
+                        e,
+                        e.cat(a(e, "op"), e.s("."), _fp_sfx(e, a(e, "to")), e.s("."), _fp_sfx(e, e.v("from"))),
+                        a(e, "to"),
+                        [_lval_of(e, e.v("a0"))],
+                        # Widening and float-to-int conversions take no rounding mode.
+                        e.if_else(
+                            or_b(
+                                e,
+                                e.eq(a(e, "op"), e.s("fpext")),
+                                or_b(e, e.eq(a(e, "op"), e.s("fptosi")), e.eq(a(e, "op"), e.s("fptoui"))),
+                            ),
+                            _fp_meta(e, FP_EXCEPT),
+                            _fp_meta(e, FP_ROUND, FP_EXCEPT),
+                        ),
+                    ),
+                ),
+                push(
+                    e,
+                    e.v("out"),
+                    _inst(
+                        e,
+                        loc(e),
+                        "conv",
+                        e.p("res", _lval_new(e, a(e, "to"), e.v("r"))),
+                        e.p("op", a(e, "op")),
+                        e.p("a", _lval_of(e, e.v("a0"))),
+                        e.p("to", a(e, "to")),
+                    ),
                 ),
             ),
             e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_new(e, a(e, "to"), e.v("r")))),
@@ -5557,6 +6132,7 @@ def module(e):
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("body", e.call(e.mb.types_option(), e.mb.types_expr())),
+            e.p("strict", bool_t(e)),
             e.p("argument", cve_t(e)),
         ),
         cve_t(e),
@@ -5594,6 +6170,7 @@ def module(e):
                         a(e, "ty"),
                         a(e, "body"),
                         "@",
+                        func_fields=(e.p("strict", a(e, "strict")),),
                     ),
                 ),
             ),
@@ -5864,6 +6441,7 @@ def module(e):
             ("params", e.list_type(str_(e))),
             ("ty", ty(e)),
             ("body", e.call(e.mb.types_option(), e.mb.types_expr())),
+            ("strict", bool_t(e)),
         ],
         "h_funcdep_call",
         True,
@@ -5966,43 +6544,46 @@ def module(e):
         "c_range",
         body(e, e.ret(target_mb.lower_wrap(e, mk(e, "lrng", e.p("elem", e.v("arg")))))),
     )
-    _fn_def(
-        e,
-        x,
-        "c_func_dep",
-        e.rec(
-            e.p("name", str_(e)),
-            e.p("params", e.list_type(str_(e))),
-            e.p("ty", ty(e)),
-            e.p("body", e.mb.types_expr()),
-        ),
-        e.mb.eval_value(),
-    )
-    fn_impl(
-        e,
-        x,
-        "c_func_dep",
-        body(
+    # `func_dep` and `func_dep_strict` (the function defined strict, see `lmod.func_at`).
+    for name, strict in [("c_func_dep", False), ("c_func_dep_strict", True)]:
+        _fn_def(
             e,
-            e.ret(
-                target_mb.lower_wrap(
-                    e,
-                    mk(
-                        e,
-                        "lfdep",
-                        e.p("id", target_mb.fresh_unique(e)),
-                        e.p("name", a(e, "name")),
-                        e.p("params", a(e, "params")),
-                        e.p("ty", a(e, "ty")),
-                        e.p("body", e.opt_some(e.mb.types_expr(), a(e, "body"))),
-                    ),
-                )
+            x,
+            name,
+            e.rec(
+                e.p("name", str_(e)),
+                e.p("params", e.list_type(str_(e))),
+                e.p("ty", ty(e)),
+                e.p("body", e.mb.types_expr()),
             ),
-        ),
-    )
+            e.mb.eval_value(),
+        )
+        fn_impl(
+            e,
+            x,
+            name,
+            body(
+                e,
+                e.ret(
+                    target_mb.lower_wrap(
+                        e,
+                        mk(
+                            e,
+                            "lfdep",
+                            e.p("id", target_mb.fresh_unique(e)),
+                            e.p("name", a(e, "name")),
+                            e.p("params", a(e, "params")),
+                            e.p("ty", a(e, "ty")),
+                            e.p("body", e.opt_some(e.mb.types_expr(), a(e, "body"))),
+                            e.p("strict", e.b(strict)),
+                        ),
+                    )
+                ),
+            ),
+        )
     # `func_declare{name, params, ty}` makes the dependency without its body, so bodies can refer to it (self and
     # mutual recursion); `func_impl{dep, body}` gives it its body, once, and yields the completed dependency.
-    target_mb.dep_declare_impl(e, x, "lfdep", "llvm")
+    target_mb.dep_declare_impl(e, x, "lfdep", "llvm", declare_fields=(e.p("strict", e.b(False)),))
     _fn_def(
         e,
         x,
@@ -6163,6 +6744,7 @@ def module(e):
     accessor(e, x, "lmod", "sip_fn_id", target_mb.unique_t(e))
     accessor(e, x, "lmod", "exc_slots", e.map_type(str_(e), str_(e)))
     accessor(e, x, "lmod", "suspends", e.map_type(str_(e), code_t(e)))
+    accessor(e, x, "lmod", "strict", bool_t(e))
     for vo in ["lfield", "lglobal", "lalloca", "llabel", "linst", "lmod"]:
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
         x.append(e.impl_interface(e.v(vo), t(e, vo + "_m")))
@@ -6707,6 +7289,7 @@ def module(e):
                                         e.s("("),
                                         e.join(e.v("parts"), ", "),
                                         e.s(")"),
+                                        _strictfp(e),
                                         _dbg(e),
                                     ),
                                 ),
@@ -6726,12 +7309,97 @@ def module(e):
                             ),
                         ),
                         e.p(
+                            "fpc",
+                            e.seq(
+                                e.let("parts", e.list_new(str_(e))),
+                                e.foreach(p_(e, "args"), "ax", push(e, e.v("parts"), _typed_of(e, e.v("ax")))),
+                                e.foreach(
+                                    p_(e, "meta"), "mx", push(e, e.v("parts"), e.cat(e.s("metadata "), e.v("mx")))
+                                ),
+                                _render_arm(
+                                    e,
+                                    e.s("  "),
+                                    _lv_ref(e, p_(e, "res")),
+                                    e.s(" = call "),
+                                    _ir_of(e, p_(e, "ret")),
+                                    e.s(" @llvm.experimental.constrained."),
+                                    p_(e, "name"),
+                                    e.s("("),
+                                    e.join(e.v("parts"), ", "),
+                                    e.s(") strictfp"),
+                                ),
+                            ),
+                        ),
+                        e.p(
+                            "asm",
+                            e.seq(
+                                e.let("parts", e.list_new(str_(e))),
+                                e.let("ai", e.rec(e.p("i", e.int_of(0)))),
+                                e.foreach(
+                                    p_(e, "args"),
+                                    "ax",
+                                    e.seq(
+                                        e.let("ind", e.rec(e.p("v", dfalse(e)))),
+                                        e.foreach(
+                                            p_(e, "indirect"),
+                                            "ix",
+                                            e.if_only(
+                                                e.eq(e.v("ix"), e.fld(e.v("ai"), "i")),
+                                                e.mb.set(e.fld(e.v("ind"), "v"), e.b(True)),
+                                            ),
+                                        ),
+                                        push(
+                                            e,
+                                            e.v("parts"),
+                                            e.if_else(
+                                                e.fld(e.v("ind"), "v"),
+                                                e.cat(
+                                                    e.s("ptr elementtype("),
+                                                    _ir_of(
+                                                        e,
+                                                        acc(
+                                                            e,
+                                                            in_(e, "xx", "value"),
+                                                            _lv_ty(e, e.v("ax")),
+                                                            "lptr",
+                                                            "pointee",
+                                                        ),
+                                                    ),
+                                                    e.s(") "),
+                                                    _lv_ref(e, e.v("ax")),
+                                                ),
+                                                _typed_of(e, e.v("ax")),
+                                            ),
+                                        ),
+                                        e.incr(e.fld(e.v("ai"), "i")),
+                                    ),
+                                ),
+                                _render_arm(
+                                    e,
+                                    e.s("  "),
+                                    e.if_else(
+                                        e.fld(p_(e, "res"), "is_some"),
+                                        e.cat(_lv_ref(e, e.fld(p_(e, "res"), "value")), e.s(" = ")),
+                                        e.dstr(""),
+                                    ),
+                                    e.s("call "),
+                                    _ir_of(e, p_(e, "ret")),
+                                    e.s(" "),
+                                    p_(e, "callee"),
+                                    e.s("("),
+                                    e.join(e.v("parts"), ", "),
+                                    e.s(")"),
+                                    _strictfp(e),
+                                ),
+                            ),
+                        ),
+                        e.p(
                             "trap",
                             e.seq(
                                 push(
                                     e,
                                     e.v("out"),
-                                    e.cat(e.s("  call void @llvm.trap()"), _dbg(e)),
+                                    e.cat(e.s("  call void @llvm.trap()"), _strictfp(e), _dbg(e)),
                                 ),
                                 _render_terminator(e, e.s("  unreachable")),
                             ),
@@ -6902,6 +7570,7 @@ def module(e):
             e.p("ty", ty(e)),
             e.p("body", e.mb.types_expr()),
             e.p("public", bool_t(e)),
+            e.p("strict", bool_t(e)),
         ),
         er_str_t(e),
         body(
@@ -6921,7 +7590,7 @@ def module(e):
                                 e.call_m(outer(e), "mint", a(e, "name")),
                             ),
                         ),
-                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public"]],
+                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict"]],
                     ),
                 )
             ),
@@ -6942,19 +7611,20 @@ def module(e):
         "lt_int",
         e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), e.int_of(7)), e.int_of(8)),
         _int_hash_body(e),
-        "0",
+        e.s("0"),
         _lval_new,
     )
     value_aspects(
         e,
         x,
         "lt_float",
-        e.mb.operator_div(in_(e, "bits"), e.int_of(8)),
+        # An f80 is stored as x86-64's long double: 16 bytes aligned to 16 (its 10 value bytes first).
+        e.if_else(_f80(e), e.int_of(16), e.mb.operator_div(in_(e, "bits"), e.int_of(8))),
         None,
-        "0.0",
+        e.if_else(_f80(e), e.dstr("0xK00000000000000000000"), e.dstr("0.0")),
         _lval_new,
     )
-    value_aspects(e, x, "lt_ptr", num(e, 8), _ptr_hash_body(e), "null", _lval_new)
+    value_aspects(e, x, "lt_ptr", num(e, 8), _ptr_hash_body(e), e.s("null"), _lval_new)
     self_type(
         e,
         x,
@@ -7140,7 +7810,7 @@ def module(e):
         "lt_int",
         "eq",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("icmp eq"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7148,7 +7818,7 @@ def module(e):
         "lt_int",
         "ne",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("icmp ne"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7156,7 +7826,7 @@ def module(e):
         "lt_int",
         "lt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "icmp slt", "icmp ult"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, _signed_op(e, "slt", "ult"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7164,7 +7834,7 @@ def module(e):
         "lt_int",
         "le",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "icmp sle", "icmp ule"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, _signed_op(e, "sle", "ule"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7172,7 +7842,7 @@ def module(e):
         "lt_int",
         "gt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "icmp sgt", "icmp ugt"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, _signed_op(e, "sgt", "ugt"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7180,7 +7850,7 @@ def module(e):
         "lt_int",
         "ge",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "icmp sge", "icmp uge"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, _signed_op(e, "sge", "uge"), _xmod(e)), cve_t(e)),
     )
     x.append(
         e.impl_interface(
@@ -7318,25 +7988,11 @@ def module(e):
                                     e,
                                     e.mb.operator_ge(
                                         acc(e, xx(e), src_type(e), "lint", "min"),
-                                        e.if_else(
-                                            e.eq(in_(e, "bits"), num(e, 64)),
-                                            e.mb.as_(
-                                                num(e, -9007199254740992.0),
-                                                e.types_double(),
-                                            ),
-                                            e.mb.as_(num(e, -16777216.0), e.types_double()),
-                                        ),
+                                        _float_int_bound(e, -1.0),
                                     ),
                                     e.mb.operator_le(
                                         acc(e, xx(e), src_type(e), "lint", "max"),
-                                        e.if_else(
-                                            e.eq(in_(e, "bits"), num(e, 64)),
-                                            e.mb.as_(
-                                                num(e, 9007199254740992.0),
-                                                e.types_double(),
-                                            ),
-                                            e.mb.as_(num(e, 16777216.0), e.types_double()),
-                                        ),
+                                        _float_int_bound(e, 1.0),
                                     ),
                                 ),
                             ),
@@ -7359,20 +8015,7 @@ def module(e):
                             e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, a(e, "cv")))),
                         ),
                     ),
-                    e.let(
-                        "s",
-                        e.if_else(
-                            e.eq(in_(e, "bits"), num(e, 64)),
-                            to_str(e, e.v("d")),
-                            to_str(
-                                e,
-                                e.mb.as_(
-                                    e.call_m(e.v("d"), "to_float", e.types_float()),
-                                    e.types_double(),
-                                ),
-                            ),
-                        ),
-                    ),
+                    e.let("s", _float_lit(e, in_(e, "bits"), e.v("d"))),
                     ret_m(
                         e,
                         ok_cve(
@@ -7424,7 +8067,11 @@ def module(e):
             t(e, "ltype"),
             e.p(
                 "ir",
-                e.if_else(e.eq(in_(e, "bits"), num(e, 32)), e.dstr("float"), e.dstr("double")),
+                e.if_else(
+                    e.eq(in_(e, "bits"), num(e, 32)),
+                    e.dstr("float"),
+                    e.if_else(_f80(e), e.dstr("x86_fp80"), e.dstr("double")),
+                ),
             ),
             e.p("ssa", outer(e)),
         )
@@ -7476,7 +8123,7 @@ def module(e):
         "lt_float",
         "eq",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp oeq"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("oeq"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7484,7 +8131,7 @@ def module(e):
         "lt_float",
         "ne",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp une"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("une"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7492,7 +8139,7 @@ def module(e):
         "lt_float",
         "lt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp olt"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("olt"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7500,7 +8147,7 @@ def module(e):
         "lt_float",
         "le",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp ole"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ole"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7508,7 +8155,7 @@ def module(e):
         "lt_float",
         "gt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp ogt"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ogt"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -7516,7 +8163,7 @@ def module(e):
         "lt_float",
         "ge",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("fcmp oge"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("oge"), _xmod(e)), cve_t(e)),
     )
     x.append(
         e.impl_interface(
@@ -7687,35 +8334,35 @@ def module(e):
             ),
         )
     )
-    op(e, x, "lt_ptr", "eq", try_er(e, cmp_body(e, e.s("icmp eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "lt_ptr", "ne", try_er(e, cmp_body(e, e.s("icmp ne"), _xmod(e)), cve_t(e)))
+    op(e, x, "lt_ptr", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
+    op(e, x, "lt_ptr", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
     op(
         e,
         x,
         "lt_ptr",
         "lt",
-        try_er(e, cmp_body(e, e.s("icmp ult"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ult"), _xmod(e)), cve_t(e)),
     )
     op(
         e,
         x,
         "lt_ptr",
         "le",
-        try_er(e, cmp_body(e, e.s("icmp ule"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ule"), _xmod(e)), cve_t(e)),
     )
     op(
         e,
         x,
         "lt_ptr",
         "gt",
-        try_er(e, cmp_body(e, e.s("icmp ugt"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("ugt"), _xmod(e)), cve_t(e)),
     )
     op(
         e,
         x,
         "lt_ptr",
         "ge",
-        try_er(e, cmp_body(e, e.s("icmp uge"), _xmod(e)), cve_t(e)),
+        try_er(e, cmp_body(e, e.s("uge"), _xmod(e)), cve_t(e)),
     )
     x.append(
         e.impl_interface(
@@ -8551,6 +9198,7 @@ def module(e):
     ids = []
     ids.append(lv(e, "lgtype_m_id"))
     ids.append(asp_id(e, "set"))
+    ids.append(asp_id(e, "bind"))
     ids.append(asp_id(e, "function"))
     ids.append(asp_id(e, "field"))
     for op_ in bin_ops:
@@ -8622,6 +9270,9 @@ def module(e):
                 )
             ),
         ),
+    )
+    x.append(
+        e.impl_interface(e.v("lt_global"), e.mb.eval_aspect_bind(), e.p("bind", target_mb.bind_empty(e, "lebinding")))
     )
     x.append(
         e.impl_interface(
@@ -8781,6 +9432,7 @@ def module(e):
         )
     )
     _def_extern_type(e, x)
+    _def_asm_type(e, x)
     accessor(e, x, "lbinding", "ty", ty(e))
     accessor(e, x, "lbinding", "ptr", str_(e))
     method(
@@ -9235,6 +9887,7 @@ def module(e):
                             ),
                             e.p("dbg_keys", e.map_new(str_(e), e.mb.types_int_box())),
                             e.p("sp", e.int_of(0)),
+                            e.p("strict", e.b(False)),
                         ),
                     ),
                     e.let("tgt", mk(e, "ltarget", e.p("mod", e.v("m")))),
@@ -9308,8 +9961,16 @@ def module(e):
 
     def fn_ref(cv, to):
         # A function is a reference (as in a global initializer, where there is no module to emit into): the same
-        # reference under the pointer type.
-        return ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv)))))
+        # reference under the pointer type. A declared function (a declaration lowered into a body: an empty of the
+        # global type naming its symbol) is its symbol's reference, as an in-memory global's address is.
+        return e.if_else(
+            has(e, xx(e), cve_type(e, cv), "lgtype_m"),
+            ok_cve(
+                e,
+                cv_of(e, cve_code(e, cv), _lval_new(e, to, acc(e, xx(e), cve_type(e, cv), "lgtype_m", "ref"))),
+            ),
+            ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv))))),
+        )
 
     def loaded(cv, make):
         # The value as its base type (a global or constant reference cast to its base: a load, or the reference as
@@ -9536,6 +10197,7 @@ def module(e):
         "record_impl",
         "range",
         "func_dep",
+        "func_dep_strict",
         "func_declare",
         "func_impl",
         "alloc_dep",
@@ -9575,6 +10237,7 @@ def module(e):
         "lloop_t",
         "ltrap_t",
         "lt_extern",
+        "lt_asm",
         "lt_ptr",
         "lt_global",
         "lt_arr",
@@ -9610,7 +10273,7 @@ def module(e):
                 ),
             )
         )
-    for bits in [32, 64]:
+    for bits in [32, 64, 80]:
         exported.append("f" + str(bits))
         y.append(e.let("f" + str(bits), lty(e, "lt_float", e.rec(e.p("bits", e.int_of(bits))))))
     exported.append("void")
@@ -9623,7 +10286,7 @@ def module(e):
     exported.append("trap")
     y.append(e.let("trap", target_mb.lower_wrap(e, lty(e, "ltrap_t", e.tup()))))
     y.append(e.let("d", e.define()))
-    exported.extend(["extern_fn", "func_fn", "export_fn", "ref_fn"])
+    exported.extend(["extern_fn", "func_fn", "export_fn", "ref_fn", "func_strict_fn", "export_strict_fn", "asm_fn"])
     y.append(e.option_type_let())
     y.append(e.let("mod_o", e.def_object(e.v("d"), "llvm module")))
     y.append(e.object_impl(e.v("mod_o"), e.rec(e.p("m", e.fld(e.v("k"), "mod_t")))))

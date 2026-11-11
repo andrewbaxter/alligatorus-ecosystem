@@ -70,7 +70,7 @@ Transformation nodes:
   serial})` -> {output}, connected to `serial`;
 - `const_({scope, id, serial, value})`: the serial value must be `value` (a tag value) when reading, is `value` when
   writing, and is not part of the data;
-- `object({scope, id, type})` -> {node, output}: a record of the model; `field({obj, field})` -> port: a field
+- `object({scope, id, type})` -> {node, output}: a struct of the model; `field({obj, field})` -> port: a field
   (a themodel field handle; every field must be connected);
 - `custom({scope, id, type, read, write})` -> {node, output}: conversion by target functions to a value of the ref
   `type`; `derive({scope, id, type, code})` -> {node, output}: a value computed from context inputs the same way in

@@ -3,9 +3,19 @@ Every entry is (module file, builder module, extra builder args); `project_of` f
 importing another names only the file."""
 
 from .matrix import table as matrix_table
+from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
 PROJECTS = {
+    "ormning": [
+        ("good-ormning-sqlite.atz", "sqlite", ()),
+        ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
+        *sqlite_db_spec.registry_entries(),
+        ("good-ormning-pg.atz", "pg", ()),
+        ("good-ormning-pg-test.atz", "pg_test", ()),
+        ("good-ormning-mariadb.atz", "mariadb", ()),
+        ("good-ormning-mariadb-test.atz", "mariadb_test", ()),
+    ],
     "matrix": matrix_table.entries(),
     "wasm": [
         ("wasm-alloc.atz", "wasm_alloc", ()),
@@ -43,12 +53,17 @@ PROJECTS = {
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
+        ("f80-test.atz", "f80_test", ()),
+        ("f80-test-ir.atz", "f80_test", (IR,)),
+        ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
     ],
     "libc": [("libc-2.42.atz", "libc", ())],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
         ("sqlite-3.51.atz", "sqlite", ()),
+        ("sqlite-rarray-3.51.atz", "sqlite_rarray", ()),
         ("sqlite-test.atz", "sqlite_test", ()),
+        ("sqlite-rarray-test.atz", "sqlite_rarray_test", ()),
         ("sqlite-trap-before.atz", "sqlite_test", ("before",)),
         ("sqlite-trap-done.atz", "sqlite_test", ("done",)),
         ("sqlite-trap-index.atz", "sqlite_test", ("index",)),
@@ -182,7 +197,12 @@ PROJECTS = {
         ("themodel-test.atz", "themodel_test", ()),
         ("themodel-dynamic.atz", "themodel_dynamic", ()),
         ("themodel-dynamic-test.atz", "themodel_dynamic_test", ()),
+        ("themodel-js.atz", "themodel_js", ()),
+        ("themodel-js-test.atz", "themodel_js_test", ()),
+        ("model-json.atz", "model_json", ()),
         ("model-json-dynamic.atz", "model_json_dynamic", ()),
+        ("model-json-js.atz", "model_json_js", ()),
+        ("model-json-js-test.atz", "model_json_js_test", ()),
         ("model-json-dynamic-test.atz", "model_json_dynamic_test", ()),
         ("inarybay.atz", "inarybay", ()),
         ("inarybay-test.atz", "inarybay_test", ()),
@@ -213,6 +233,8 @@ PROJECTS = {
         ("json-two-libc.atz", "json_two", ("llvm",)),
         ("json-two-libc-ir.atz", "json_two", ("llvm", "ir")),
         ("json-dynamic.atz", "json_dynamic", ()),
+        ("json-js.atz", "json_js", ()),
+        ("json-js-test.atz", "json_js_test", ()),
         ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
     ],
     "collections": [

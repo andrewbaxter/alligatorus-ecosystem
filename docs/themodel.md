@@ -5,11 +5,11 @@ Started 2026-11-09. Builders in `builders/model/`, modules in `code/model/`, tes
 ## What landed (dynamic target)
 
 - `themodel.atz`: abstract data models as pure metadata. A model declares named types (handles) before defining
-  them, so types may be mutually recursive; records have fields with descriptions and refs, unions have variants
+  them, so types may be mutually recursive; structs have fields with descriptions and refs, unions have variants
   with optional payloads. Refs are objects (`view()` is the union to match) so generators can lower them into the
   code they make. Misuse of the builder API panics, like a definition set's misuse.
 - `themodel-dynamic.atz`: the model's data structures on the dynamic target: one definition set with a declared
-  record per model record and a union per model union; `type_of(ref)` maps refs to builtin types (maps box their
+  record per model struct and a union per model union; `type_of(ref)` maps refs to builtin types (maps box their
   primitive keys and values). `make((graph, variant, payload))` builds union values.
 - `model-json-dynamic.atz`: JSON serializers and deserializers generated per declared type over json-dynamic.atz,
   with options for the union shape (`tagged`/`adjacent`), unknown keys, and omitting none fields; complex map keys
@@ -66,9 +66,47 @@ Compiler changes made for this (worktree `.work/compiler-model`, branch `themode
   `coro_fn`, the shared `c_func_impl`, and web-wasm's `module_build`) therefore no longer throw: their errors leave by
   `eval.compile_errors` (`must_v`, `leave_err` in target_mb.py). Cache schema 66 (master's 65 + 1).
 
+## js (2026-11-10)
+
+- `themodel-js.atz`: structs are declared js objects (values are plain objects, `{x: 1.5, y: 2.5}`), unions declared
+  tagged unions (`js.tagged_declare`/`tagged_impl`, so they may contain themselves), options the tagged union of
+  `some`/`none`, lists `js.array`, bytes js.atz's `uint8array`, ints up to 32 bits `number` and 64-bit `bigint`,
+  floats `number`, maps a declared `Map` per map ref (`g.map(ref)`: `new`, `get`/`set`/`has`/`delete`, `entries`
+  through `Array.from` as `[k, v]` records). A map keyed by anything but a bool, int, float or string is refused (a
+  js Map compares such keys by identity). Test: tests/model/themodel-js-test.att (node).
+- `json-js.atz`: json.atz's pull parser and writer as js code (implementations of the object types `JsonParser`,
+  `JsonWriter` and `JsonBuf` over `Uint8Array` buffers; text through `TextEncoder`/`TextDecoder`); numbers are
+  their text, so 64-bit ints round-trip exactly. Test: tests/json-js/json-js-test.att.
+- js.atz additions: `tagged_declare`/`tagged_impl`, `index{object, elem}` (an indexed declared object: `o.at(i)` the
+  place `o[i]`), `uint8array`, host forms `h_tagged`, `h_tagged_declare`, `h_tagged_impl`, `h_record_declare`,
+  `h_record_impl`, `h_variant`, `h_ctor`; fixes: string literals with non-ASCII text (the escape table was keyed by
+  unsigned bytes), bigint constants from their exact text.
+- json.atz: bit extraction by shifts and masks and `is_key` by comparison (it relied on integer division, which a
+  js number does not do); `write_int` still divides (a js writer writes numbers' own text).
+- The model kind `record` is now `struct` (`h.struct(())`).
+
+- model-json is a target-neutral core, `model-json.atz` (the encoding, options, errors and every generator constant
+  function), and a layer per target giving it ops (user decision 2026-11-10): `model-json-dynamic.atz` and
+  `model-json-js.atz`. A layer's constant ops compose type-dependent code (number text and parsing, lists, bytes,
+  maps, options, variants, the parser and writer, `throw`); its run-time ops are functions (text pieces, payload
+  text, `cat`, `int_text`). The ops travel as a constant record, the second argument of every core constant
+  function (a generated body lowers the layer's record in, each op lowered on its own: a js declaration is a
+  lowering wrapper, callable only once lowered itself). The codec holds the layer's graph as a plain object
+  (`types.object`), lifted back into the layer's ops as the constant it is. On js, integers parse exactly through
+  `BigInt` (a token with a fraction or exponent is a `type` error, as `str_to_long` makes it on dynamic). Test:
+  tests/model/model-json-js-test.att (the dynamic test's cases plus 64-bit bounds).
+
+inarybay is being rewritten elsewhere (user, 2026-11-10: the port ignored the `./inarybay` reference); not to be
+touched here.
+
+Compiler problems met (worked around in the libraries, not fixed): an ill-typed `if` over constant object types
+recursed forever (`TypeObjectConst.typeCastTo` ↔ `DynUtil.consumeThenRestamp`, a stack overflow) instead of
+reporting; lifting a declared record value into a stage throws an uncaught `IllegalStateException` ("AspectLift
+lookup failed") instead of a compile error.
+
 ## Other targets (not done)
 
-The target producers for wasm, llvm and js and the generators over them are not written. What they need:
+The target producers for wasm and llvm and the generators over them are not written. What they need:
 
 - wasm: records as heap records (record-wasm.atz) with owned fields; recursion (`Node{next: option(Node)}`) needs
   a declare/impl split for record-wasm (a destroy function dependency declared before the fields are known, as
@@ -76,8 +114,7 @@ The target producers for wasm, llvm and js and the generators over them are not 
   keys) and offers no iteration; text-wasm parses i32 and f64 only (64-bit integers need number text of their own).
 - llvm: no heap record library exists (record-wasm is wasm-only); the collections (vec, option, union, map) exist
   for both.
-- js: `js.record` for records, `js.tagged` for unions and options, `js.array` for lists, a declared `Map` object for
-  maps, number/bigint by width; JSON through `JSON.parse` into `any` with typed checks, or json.atz over strings.
 
-The open design question is how recursive and owned model data should look on the native targets (owned boxes
-through declared records, or raw pointers), and how maps keyed by strings should be represented there.
+Decided 2026-11-10: recursive fields are owned heap data; map/set get keys with destructors (owned keys, borrowed
+lookups) and iteration; text-wasm gets 64-bit int text; every model type kind has a declare/impl split on every
+target.

@@ -1332,9 +1332,9 @@ def functions(e, L, top):
                     arg("id"),
                     e.s(": the type "),
                     e.call_m0(arg("type"), "name"),
-                    e.s(" is not a record"),
+                    e.s(" is not a struct"),
                 ),
-                p("record", e.seq()),
+                p("struct", e.seq()),
             ),
             e.let("__n", _n(e, L, arg("scope"), arg("id"), False, kind(e, L, "object", p("type", arg("type"))))),
             e.let(
@@ -1366,7 +1366,7 @@ def functions(e, L, top):
                 L.panic(
                     e.s("the field "),
                     e.call_m0(arg("field"), "name"),
-                    e.s(" is not of the record "),
+                    e.s(" is not of the struct "),
                     e.call_m0(e.v("__h"), "name"),
                 ),
             ),

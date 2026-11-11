@@ -173,6 +173,8 @@ def h_defs(e, x):
                 p("insv", e.seq(_opt_refs_of(e, p_(e, "agg"), out, "ag"), refs(p_(e, "val")))),
                 p("extv", refs(p_(e, "agg"))),
                 p("call", e.seq(refs(p_(e, "fn")), e.foreach(p_(e, "args"), "ca", refs(e.v("ca"))))),
+                p("fpc", e.foreach(p_(e, "args"), "fa", refs(e.v("fa")))),
+                p("asm", e.foreach(p_(e, "args"), "aa", refs(e.v("aa")))),
                 p("ret", _opt_refs_of(e, p_(e, "val"), out, "rv")),
                 p("trap", e.seq()),
                 p("meta", e.seq()),
@@ -226,7 +228,9 @@ def h_defs(e, x):
                     p("gep", some),
                     p("insv", some),
                     p("extv", some),
+                    p("fpc", some),
                     p("call", p_(e, "res")),
+                    p("asm", p_(e, "res")),
                 )
             ),
         ),
@@ -360,6 +364,28 @@ def h_defs(e, x):
                             p("res", p_(e, "res")),
                             p("fn", sub_lv(p_(e, "fn"))),
                             p("args", mapped(e, "ca", _lval_t(e), p_(e, "args"), "cx", sub_lv)),
+                        ),
+                    ),
+                    p(
+                        "fpc",
+                        rebuilt(
+                            "fpc",
+                            p("res", p_(e, "res")),
+                            p("name", p_(e, "name")),
+                            p("ret", p_(e, "ret")),
+                            p("args", mapped(e, "fa", _lval_t(e), p_(e, "args"), "fx", sub_lv)),
+                            p("meta", p_(e, "meta")),
+                        ),
+                    ),
+                    p(
+                        "asm",
+                        rebuilt(
+                            "asm",
+                            p("res", p_(e, "res")),
+                            p("ret", p_(e, "ret")),
+                            p("callee", p_(e, "callee")),
+                            p("args", mapped(e, "aa", _lval_t(e), p_(e, "args"), "ax", sub_lv)),
+                            p("indirect", p_(e, "indirect")),
                         ),
                     ),
                     p("ret", rebuilt("ret", p("val", sub_opt(p_(e, "val"), "rv")))),
@@ -508,7 +534,8 @@ def fn_t(e, params, ret, throws):
 def split_tail(e, rt):
     """`coro_at`'s end (after the body compile: `out` its instructions, `pre` the parameter stores, `sig` the
     parameter signature, `sstart` the first slot index, `glue0` the start's drop glue, `throws` the coroutine's
-    exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
+    exception type, `suspends` the drop glue by suspension, `outer_strict` the enclosing function's strict state,
+    restored): the frame type, the functions defined."""
     loc_ = e.v("loc")
     i32 = e.v("i32")
     i1 = e.v("i1")
@@ -1300,6 +1327,7 @@ def split_tail(e, rt):
         ),
         e.let("iparams", e.list_new(ty(e), e.v("fr_ptr_t"))),
         e.foreach(e.v("ptypes"), "pt", push(e, e.v("iparams"), e.v("pt"))),
+        e.mb.set(in_(e, "strict"), e.v("outer_strict")),
         e.ret(
             e.eresult_ok(
                 rt,

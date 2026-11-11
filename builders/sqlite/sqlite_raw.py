@@ -3,7 +3,8 @@ record of extern declarations under their C names (`sqlite3_open_v2`, ...) and t
 
 Nothing here is checked or managed: functions return their result codes, out-parameters are pointers the caller
 provides, text is NUL-terminated `ptr(u8)`, connections, statements, blob handles and backups are `ptr(void)` the
-caller closes, and callbacks and destructor arguments (`SQLITE_STATIC`, `SQLITE_TRANSIENT`) are `ptr(void)`.
+caller closes, and callbacks, destructor arguments (`SQLITE_STATIC`, `SQLITE_TRANSIENT`), virtual-table modules
+(`sqlite3_module`), `sqlite3_value`s and function contexts (`sqlite3_context`) are `ptr(void)`.
 sqlite-3.51.atz is the checked layer over it; its owned connections and statements pass to these externs directly
 (an extern's argument takes a borrow of an owned value as its plain pointer), for what the checked layer does not
 cover.
@@ -11,7 +12,10 @@ cover.
 Constants (`int`s that take the integer type they meet): `result_<name>` for the primary result codes,
 `type_<name>` for the fundamental datatypes (`integer`, `float`, `text`, `blob`, `null`), `open_<name>` for the
 `sqlite3_open_v2` flags, `prepare_<name>` for the `sqlite3_prepare_v3` flags, `limit_<name>` for the
-`sqlite3_limit` categories and `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`).
+`sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `enc_<name>`
+for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: `sqlite3_result_text64`'s last argument) and
+`index_constraint_<name>` for the operators of a virtual table's `sqlite3_index_info` constraints (`eq`, `gt`, ...,
+`function`).
 """
 
 from ..llvm.extern import Extern, bind_types, llvm_top
@@ -74,6 +78,7 @@ EXTERNS = [
     Extern("sqlite3_bind_parameter_count", ["pv"], "i32", False),
     Extern("sqlite3_bind_parameter_index", ["pv", "pu8"], "i32", False),
     Extern("sqlite3_bind_parameter_name", ["pv", "i32"], "pu8", False),
+    Extern("sqlite3_bind_pointer", ["pv", "i32", "pv", "pu8", "pv"], "i32", False),
     # columns
     Extern("sqlite3_column_type", ["pv", "i32"], "i32", False),
     Extern("sqlite3_column_int", ["pv", "i32"], "i32", False),
@@ -84,6 +89,16 @@ EXTERNS = [
     Extern("sqlite3_column_bytes", ["pv", "i32"], "i32", False),
     Extern("sqlite3_column_name", ["pv", "i32"], "pu8", False),
     Extern("sqlite3_column_decltype", ["pv", "i32"], "pu8", False),
+    # virtual tables: a module's methods and an application-defined function's results
+    Extern("sqlite3_create_module_v2", ["pv", "pu8", "pv", "pv", "pv"], "i32", False),
+    Extern("sqlite3_declare_vtab", ["pv", "pu8"], "i32", False),
+    Extern("sqlite3_value_pointer", ["pv", "pu8"], "pv", False),
+    Extern("sqlite3_result_null", ["pv"], "void", False),
+    Extern("sqlite3_result_int64", ["pv", "i64"], "void", False),
+    Extern("sqlite3_result_double", ["pv", "f64"], "void", False),
+    Extern("sqlite3_result_text64", ["pv", "pu8", "u64", "pv", "u8"], "void", False),
+    Extern("sqlite3_result_blob64", ["pv", "pv", "u64", "pv"], "void", False),
+    Extern("sqlite3_result_zeroblob", ["pv", "i32"], "void", False),
     # incremental blob I/O
     Extern("sqlite3_blob_open", ["pv", "pu8", "pu8", "pu8", "i64", "i32", "ppv"], "i32", False),
     Extern("sqlite3_blob_reopen", ["pv", "i64"], "i32", False),
@@ -177,6 +192,28 @@ LIMITS = [
 
 BLOBS = [("readonly", 0), ("readwrite", 1)]
 
+ENCODINGS = [("utf8", 1), ("utf16le", 2), ("utf16be", 3), ("utf16", 4)]
+
+INDEX_CONSTRAINTS = [
+    ("eq", 2),
+    ("gt", 4),
+    ("le", 8),
+    ("lt", 16),
+    ("ge", 32),
+    ("match", 64),
+    ("like", 65),
+    ("glob", 66),
+    ("regexp", 67),
+    ("ne", 68),
+    ("isnot", 69),
+    ("isnotnull", 70),
+    ("isnull", 71),
+    ("is", 72),
+    ("limit", 73),
+    ("offset", 74),
+    ("function", 150),
+]
+
 CONSTS = (
     [("result_" + n, v) for n, v in RESULTS]
     + [("type_" + n, v) for n, v in TYPES]
@@ -184,6 +221,8 @@ CONSTS = (
     + [("prepare_" + n, v) for n, v in PREPARES]
     + [("limit_" + n, v) for n, v in LIMITS]
     + [("blob_" + n, v) for n, v in BLOBS]
+    + [("enc_" + n, v) for n, v in ENCODINGS]
+    + [("index_constraint_" + n, v) for n, v in INDEX_CONSTRAINTS]
 )
 
 

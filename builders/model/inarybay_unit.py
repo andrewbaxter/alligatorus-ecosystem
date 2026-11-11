@@ -59,7 +59,7 @@ class U:
                 )
             )
         for name, fields in records:
-            self.do(e.call_m(e.v("h_" + name), "record", e.tup()))
+            self.do(e.call_m(e.v("h_" + name), "struct", e.tup()))
             for fname, ref in fields:
                 self.do(
                     e.let(

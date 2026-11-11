@@ -212,7 +212,7 @@ class Mirror:
                 )
             )
         for name, fields in self.records.items():
-            self.blk.append(e.call_m(self.h(name), "record", e.tup()))
+            self.blk.append(e.call_m(self.h(name), "struct", e.tup()))
             for f, t_ in fields:
                 if t_ is None:
                     raise ValueError(f"{self.name}: field {name}.{f} has no type")

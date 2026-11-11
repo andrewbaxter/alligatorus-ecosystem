@@ -2,10 +2,10 @@
 the model's data exists on the host at compile time.
 
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a target type per
-declared type: records are declared record types of one definition set (`d.record`, so they may refer to each
+declared type: structs are declared record types of one definition set (`d.record`, so they may refer to each
 other), unions declared unions whose variants carry the payload type (an empty record for a variant carrying
 nothing); the set is finished before `build` returns. On a graph `g`:
-- `g.model(())` is the model; `g.type(handle)` the target type of a declared type (a record value is made by casting
+- `g.model(())` is the model; `g.type(handle)` the target type of a declared type (a struct value is made by casting
   a record literal to it, `{x: 1.5 as double, y: 2.5 as double} as T`; its fields are places; a union value is
   read with `match` over the variant names);
 - `g.type_of(ref)` the target type of any ref: `bool`, `byte`..`long` and `ubyte`..`ulong` for ints by signedness
@@ -296,7 +296,7 @@ def _build(e, top):
                     "__k",
                     None,
                     p(
-                        "record",
+                        "struct",
                         e.seq(
                             e.let("rb", e.call_m(e.v("d2"), "record", e.call_m0(e.v("h"), "name"))),
                             e.call_m(
@@ -332,7 +332,7 @@ def _build(e, top):
                     ),
                 ),
             ),
-            # pass 2: records get their fields, unions their variants
+            # pass 2: structs get their fields, unions their variants
             e.let("i", e.int_of(0)),
             e.foreach(
                 handles_of("r"),

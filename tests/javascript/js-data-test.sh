@@ -19,7 +19,10 @@ q.next 1
 p.next none
 map a 5
 map zz missing
-size 1"
+size 1
+u8 7
+u8 len 3
+expr 5"
 if [ "$got" != "$want" ]; then
     echo "FAIL js-data-test run: '$got'"; exit 1
 fi

@@ -908,7 +908,7 @@ def _validation(e, L, top):
             ),
             p(
                 "object",
-                # every field of the record is connected (its value could not be made otherwise)
+                # every field of the struct is connected (its value could not be made otherwise)
                 e.foreach(
                     e.call_m0(e.fld(e.v("__k"), "type"), "fields"),
                     "__f",
