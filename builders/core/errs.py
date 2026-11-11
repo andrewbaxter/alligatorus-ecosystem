@@ -64,8 +64,8 @@ def _ok_type(e, name, rt):
             e.not_(
                 and_b(
                     e,
-                    e.eq(e.fld(e.v("vs"), "len"), e.int_of(2)),
-                    and_b(e, key_is(0, "ok"), key_is(1, "errs")),
+                    e.eq(e.fld(e.v("vs"), "len"), e.int_of(3)),
+                    and_b(e, key_is(0, "ok"), and_b(e, key_is(1, "errs"), key_is(2, "mixed"))),
                 )
             ),
             ret_m(e, err_cve(e, loc(e), name + ": the result is not an eresult")),
@@ -99,13 +99,7 @@ def _pair_arg(e, name):
         # Both parts' errors together.
         e.let("perrs", e.list_new(e.mb.builtin("types", "expr_err"))),
         *[
-            e.match_of(
-                e.v(part),
-                "__pe",
-                None,
-                p("ok", e.seq()),
-                p("errs", e.foreach(e.v("__pe"), "__e", e.push(e.v("perrs"), e.v("__e")))),
-            )
+            e.match_er(e.v(part), "__pe", e.seq(), e.foreach(e.v("__pe"), "__e", e.push(e.v("perrs"), e.v("__e"))))
             for part in ("cpart", "rpart")
         ],
         e.if_only(
@@ -144,13 +138,7 @@ def _add(e, x):
                     e.stage(
                         e.seq(
                             e.let("__c", e.mb.graft(e.v("ccv"))),
-                            e.match_of(
-                                e.mb.graft(e.v("rcv")),
-                                "__x",
-                                None,
-                                p("ok", e.seq()),
-                                p("errs", e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e")))),
-                            ),
+                            e.match_er(e.mb.graft(e.v("rcv")), "__x", e.seq(), e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e")))),
                         )
                     ),
                 )

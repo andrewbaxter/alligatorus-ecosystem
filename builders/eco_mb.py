@@ -279,6 +279,28 @@ class EcoMb:
             out.append((self.mb.str(tag), body))
         return self.mb.match_of(base, self.mb.str(key), out, fallback)
 
+    def match_er(self, base, key, ok, errs):
+        """A match on the eresult `base` naming every variant, its payload bound as `key`: `ok` is the `ok` arm's
+        body, `errs` the `errs` arm's (`key` the errors); the `mixed` arm takes the errors path too, its value set
+        aside: a copy of `errs` where `key` reads the payload's `errs`."""
+        return self.match_of(base, key, None, ("ok", ok), ("errs", errs), ("mixed", self._mixed_errs(errs, key)))
+
+    def _mixed_errs(self, body, key):
+        """A copy of `body` (fresh node ids) with each use of `key` read as `key.errs`."""
+        if isinstance(body, list):
+            return [self._mixed_errs(x, key) for x in body]
+        if not isinstance(body, dict):
+            return body
+        variant = body.get("variant")
+        if isinstance(variant, dict) and len(variant) == 1:
+            ((kind, v),) = variant.items()
+            if kind == "scope_use" and v["variant"].get("literal", {}).get("str") == key:
+                return self.fld(self.v(key), "errs")
+        out = {k: self._mixed_errs(x, key) for k, x in body.items()}
+        if "id" in out and isinstance(out["id"], int):
+            out["id"] = self.mb._id()
+        return out
+
     def map_type(self, key_type, value_type):
         return self.mb.call(self.mb.types_map(), self.mb.tuple_of(key_type, value_type))
 

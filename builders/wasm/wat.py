@@ -2050,11 +2050,11 @@ def _composite_impls(e, x):
                     push(e, e.v("names"), e.v("kn")),
                     e.let(
                         "c",
-                        e.match_of(
+                        e.match_er(
                             e.fld(e.v("en"), "value"),
                             "__c",
+                            e.v("__c"),
                             ret_m(e, e.opt_none(cve_t(e))),
-                            e.p("ok", e.v("__c")),
                         ),
                     ),
                     e.if_only(e.not_(cve_has(e, e.v("c"))), ret_m(e, e.opt_none(cve_t(e)))),
@@ -5539,16 +5539,7 @@ def module(e):
                     e.p("none", _insts_new(e)),
                     e.p(
                         "target",
-                        e.match_of(
-                            e.call_m(e.v("c"), "cast", lt(e, "wcode")),
-                            "r",
-                            None,
-                            e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p(
-                                "errs",
-                                e.mb.panic(e.s("wasm: code belongs to another target")),
-                            ),
-                        ),
+                        e.match_er(e.call_m(e.v("c"), "cast", lt(e, "wcode")), "r", e.call_m(e.v("r"), "insts", e.tup()), e.mb.panic(e.s("wasm: code belongs to another target"))),
                     ),
                 )
             ),

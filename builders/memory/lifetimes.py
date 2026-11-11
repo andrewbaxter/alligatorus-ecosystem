@@ -173,13 +173,7 @@ def _path_desc(e, path):
 
 def _err_add(e, c, loc_, msg):
     """Statement: the compile error `msg` at `loc_` added to the expr_err list `c` (`tm.gather_let`)."""
-    return e.match_of(
-        e.eresult_err(e.mb.types_int_box(), loc_, msg),
-        "__x",
-        None,
-        p("ok", e.mb.panic(e.s("unreachable"))),
-        p("errs", e.foreach(e.v("__x"), "__ce", e.push(e.v(c), e.v("__ce")))),
-    )
+    return e.match_er(e.eresult_err(e.mb.types_int_box(), loc_, msg), "__x", e.mb.panic(e.s("unreachable")), e.foreach(e.v("__x"), "__ce", e.push(e.v(c), e.v("__ce"))))
 
 
 def _errs_leave(e, c):

@@ -2099,11 +2099,11 @@ def _composite_impls(e, x):
                     push(e, e.v("names"), e.v("kn")),
                     e.let(
                         "c",
-                        e.match_of(
+                        e.match_er(
                             e.fld(e.v("en"), "value"),
                             "__c",
+                            e.v("__c"),
                             ret_m(e, e.opt_none(cve_t(e))),
-                            e.p("ok", e.v("__c")),
                         ),
                     ),
                     e.if_only(e.not_(cve_has(e, e.v("c"))), ret_m(e, e.opt_none(cve_t(e)))),
@@ -4880,16 +4880,7 @@ def module(e):
                     e.p("none", _insts_new(e)),
                     e.p(
                         "target",
-                        e.match_of(
-                            e.call_m(e.v("c"), "cast", lt(e, "lcode")),
-                            "r",
-                            None,
-                            e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p(
-                                "errs",
-                                e.mb.panic(e.s("llvm: codeT(e) belongs to another target")),
-                            ),
-                        ),
+                        e.match_er(e.call_m(e.v("c"), "cast", lt(e, "lcode")), "r", e.call_m(e.v("r"), "insts", e.tup()), e.mb.panic(e.s("llvm: codeT(e) belongs to another target"))),
                     ),
                 )
             ),
@@ -8460,8 +8451,7 @@ def module(e):
                                 e.seq(
                                     e.let(
                                         "i0",
-                                        e.match_of(
-                                            e.if_else(
+                                        e.match_er(e.if_else(
                                                 _is_llvm(e, xx(e), a(e, "reference")),
                                                 as_er(
                                                     e,
@@ -8475,17 +8465,9 @@ def module(e):
                                                     _int_ty(e, "i64"),
                                                     a(e, "reference"),
                                                 ),
-                                            ),
-                                            "__ir",
-                                            None,
-                                            e.p("ok", e.v("__ir")),
-                                            e.p(
-                                                "errs",
-                                                e.mb.return_to(
+                                            ), "__ir", e.v("__ir"), e.mb.return_to(
                                                     "__pai", e.eresult_errs(e.mb.types_cve(), e.v("__ir"))
-                                                ),
-                                            ),
-                                        ),
+                                                )),
                                     ),
                                     e.if_only(
                                         e.not_(has(e, xx(e), cve_type(e, e.v("i0")), "lint")),

@@ -363,20 +363,14 @@ def module(e):
         body(
             e,
             e.ret(
-                e.match_of(
-                    e.call(
+                e.match_er(e.call(
                         e.mb.reinterpret(),
                         e.tup(
                             loc(e),
                             cve_value(e, a(e, "cv")),
                             e.lower(e.fld(e.v("retag"), "type")),
                         ),
-                    ),
-                    "__t",
-                    None,
-                    p("ok", e.mb.as_(e.b(True), e.mb.types_bool())),
-                    p("errs", e.mb.as_(e.b(False), e.mb.types_bool())),
-                )
+                    ), "__t", e.mb.as_(e.b(True), e.mb.types_bool()), e.mb.as_(e.b(False), e.mb.types_bool()))
             ),
         ),
     )
@@ -400,20 +394,14 @@ def module(e):
         body(
             e,
             # A register (a dynamic value: the value reinterprets as one) keeps its source under the new type.
-            e.match_of(
-                e.call(
+            e.match_er(e.call(
                     e.mb.reinterpret(),
                     e.tup(
                         loc(e),
                         cve_value(e, a(e, "cv")),
                         e.mb.builtin("types", "value_dynamic"),
                     ),
-                ),
-                "__d",
-                None,
-                p(
-                    "ok",
-                    ret_m(
+                ), "__d", ret_m(
                         e,
                         e.call(
                             e.mb.eval_codevalue(),
@@ -431,10 +419,7 @@ def module(e):
                                 ),
                             ),
                         ),
-                    ),
-                ),
-                p("errs", e.seq()),
-            ),
+                    ), e.seq()),
             e.ret(
                 e.call(
                     e.mb.eval_codevalue(),

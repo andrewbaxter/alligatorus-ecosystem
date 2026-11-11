@@ -510,7 +510,7 @@ def fail_errs(e, errs):
 
 def must_ok(e, res):
     """The `ok` of the eresult `res`; its errors leave the enclosing failing host function or `as_er`."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", fail_errs(e, e.v("__r"))))
+    return e.match_er(res, "__r", e.v("__r"), fail_errs(e, e.v("__r")))
 
 
 def fail_if_any(e, c):
@@ -617,13 +617,7 @@ def _err_out(e, loc_, msg, out):
     list's expression)."""
     if isinstance(msg, str):
         msg = e.s(msg)
-    return e.match_of(
-        err_cve(e, loc_, msg),
-        "__x",
-        None,
-        p("ok", e.mb.panic(e.s("unreachable"))),
-        p("errs", out(e.v("__x"))),
-    )
+    return e.match_er(err_cve(e, loc_, msg), "__x", e.mb.panic(e.s("unreachable")), out(e.v("__x")))
 
 
 def fail_err(e, loc_, msg):
@@ -640,7 +634,7 @@ def module_fail(e, loc_, msg):
 
 def module_must(e, res):
     """The `ok` of the eresult `res` in module-level code (see `module_fail`); its errors are thrown."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
+    return e.match_er(res, "__r", e.v("__r"), e.mb.throw_(e.v("__r")))
 
 
 def lib_call_m(e, lib, fn, *fields):
@@ -793,13 +787,7 @@ def wrapper_data(e, wrapper):
 
 def reinterpret_opt(e, value, type_, name):
     """Host expression: `value` reinterpreted as `type_`, an option (none when it is of another kind)."""
-    return e.match_of(
-        e.call(e.mb.reinterpret(), e.tup(loc(e), value, type_)),
-        name,
-        None,
-        p("ok", e.opt_some(type_, e.v(name))),
-        p("errs", e.opt_none(type_)),
-    )
+    return e.match_er(e.call(e.mb.reinterpret(), e.tup(loc(e), value, type_)), name, e.opt_some(type_, e.v(name)), e.opt_none(type_))
 
 
 def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
@@ -859,13 +847,7 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     if spec == "voc":
         return out + [
             e.if_only(
-                e.match_of(
-                    e.call(e.mb.reinterpret(), e.tup(loc(e), cve_value(e, cv), voc_t(e))),
-                    "__o",
-                    None,
-                    p("ok", e.mb.as_(e.b(False), bool_t(e))),
-                    p("errs", e.mb.as_(e.b(True), bool_t(e))),
-                ),
+                e.match_er(e.call(e.mb.reinterpret(), e.tup(loc(e), cve_value(e, cv), voc_t(e))), "__o", e.mb.as_(e.b(False), bool_t(e)), e.mb.as_(e.b(True), bool_t(e))),
                 fail(label + ": " + shown + " must be a constant object"),
             ),
             e.let(bind, cve_value(e, cv)),
@@ -1594,7 +1576,7 @@ def target_drop_body(e):
 def use_then(e, res, on_ok, result_type):
     """The eresult of `result_type`: `on_ok(u)` over the value `u` of the binding use `res` (an eresult(cve)), or
     `res`'s errors."""
-    return e.match_of(res, "__u", None, p("ok", on_ok(e.v("__u"))), p("errs", e.eresult_errs(result_type, e.v("__u"))))
+    return e.match_er(res, "__u", on_ok(e.v("__u")), e.eresult_errs(result_type, e.v("__u")))
 
 
 def binding_drop_body(e):
@@ -1798,13 +1780,7 @@ def _returns_to_opt(opt, label):
 
 
 def unwrap_m(e, res, ret_inner):
-    return e.match_of(
-        res,
-        "__r",
-        None,
-        p("ok", e.v("__r")),
-        p("errs", ret_m(e, e.eresult_errs(ret_inner, e.v("__r")))),
-    )
+    return e.match_er(res, "__r", e.v("__r"), ret_m(e, e.eresult_errs(ret_inner, e.v("__r"))))
 
 
 def unwrap_cve_m(e, res):
@@ -1813,7 +1789,7 @@ def unwrap_cve_m(e, res):
 
 def unwrap_or(e, res, fail):
     """The `ok` of the eresult(cve) `res`; its errors leave by `fail.errs(errors)` (`fail_ret`: the error result)."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", fail.errs(e.v("__r"))))
+    return e.match_er(res, "__r", e.v("__r"), fail.errs(e.v("__r")))
 
 
 def and_b(e, a_, b_):
@@ -2749,13 +2725,7 @@ def dep_declare_impl(e, x, obj, target, declare_fields=()):
     dep_steps = [
         e.let(
             name,
-            e.match_of(
-                e.call(e.mb.reinterpret(), e.tup(e.v("dloc"), value, type_)),
-                "__s",
-                None,
-                p("ok", e.v("__s")),
-                p("errs", module_fail(e, e.v("dloc"), not_dep)),
-            ),
+            e.match_er(e.call(e.mb.reinterpret(), e.tup(e.v("dloc"), value, type_)), "__s", e.v("__s"), module_fail(e, e.v("dloc"), not_dep)),
         )
         for name, value, type_ in [
             ("dvoc", a(e, "dep"), voc_t(e)),
@@ -2812,38 +2782,20 @@ def structural_exits(e):
                             code_none(e, loc(e)),
                             # The lowering wrapper (`eval.lower_empty`, a constant object) lowers to the empty of
                             # the type it names; any other constant is itself.
-                            e.match_of(
-                                e.call(
+                            e.match_er(e.call(
                                     e.mb.reinterpret(),
                                     e.tup(loc(e), a(e, "value"), voc_t(e)),
-                                ),
-                                "__o",
-                                None,
-                                p(
-                                    "ok",
-                                    e.match_of(
-                                        e.call(
+                                ), "__o", e.match_er(e.call(
                                             e.mb.reinterpret(),
                                             e.tup(
                                                 loc(e),
                                                 e.fld(e.v("__o"), "data"),
                                                 e.mb.types_lower_empty(),
                                             ),
-                                        ),
-                                        "__w",
-                                        None,
-                                        p(
-                                            "ok",
-                                            e.call(
+                                        ), "__w", e.call(
                                                 e.eval_builtin("value_empty"),
                                                 e.fld(e.v("__w"), "type"),
-                                            ),
-                                        ),
-                                        p("errs", a(e, "value")),
-                                    ),
-                                ),
-                                p("errs", a(e, "value")),
-                            ),
+                                            ), a(e, "value")), a(e, "value")),
                         ),
                     )
                 ),
@@ -3812,19 +3764,13 @@ def fn_result_check(e, xx_, loc_, r, fail):
         cve_has(e, r),
         e.if_only(
             has_b(e, xx_, cve_type(e, r), leaves_i),
-            e.match_of(
-                bim(
+            e.match_er(bim(
                     e,
                     leaves_i,
                     "leaves",
                     lookup_v(e, xx_, cve_type(e, r), leaves_i),
                     e.rec(p("xx", xx_), p("loc", loc_)),
-                ),
-                "__x",
-                None,
-                p("ok", e.seq()),
-                p("errs", fail(e.v("__x"))),
-            ),
+                ), "__x", e.seq(), fail(e.v("__x"))),
         ),
     )
 
@@ -4859,8 +4805,7 @@ def drop_reversed(e, xx_, loc_, cvs):
                         ),
                         "is_some",
                     ),
-                    e.match_of(
-                        e.call(
+                    e.match_er(e.call(
                             e.mb.eval_drop_value(),
                             e.rec(
                                 e.p("xx", xx_),
@@ -4874,12 +4819,7 @@ def drop_reversed(e, xx_, loc_, cvs):
                                     ),
                                 ),
                             ),
-                        ),
-                        "__dr",
-                        None,
-                        p("ok", append_code(e, e.v("out"), e.v("__dr"))),
-                        p("errs", e.foreach(e.v("__dr"), "__ce", e.push(e.v("dq_ec"), e.v("__ce")))),
-                    ),
+                        ), "__dr", append_code(e, e.v("out"), e.v("__dr")), e.foreach(e.v("__dr"), "__ce", e.push(e.v("dq_ec"), e.v("__ce")))),
                 ),
             ),
         ),

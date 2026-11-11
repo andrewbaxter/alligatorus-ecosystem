@@ -372,7 +372,7 @@ def _key_miss(e, msg):
     gather = tm.fail_collect(e, "__kc", e.seq())
     return e.seq(
         tm.gather_let(e, "__kc"),
-        e.match_of(e.v("v__r"), "__kr", None, e.p("ok", e.seq()), e.p("errs", gather.errs(e.v("__kr")))),
+        e.match_er(e.v("v__r"), "__kr", e.seq(), gather.errs(e.v("__kr"))),
         gather(msg),
         ret_m(e, e.eresult_errs(cve_t(e), e.v("__kc"))),
     )
@@ -2491,27 +2491,17 @@ def _obj_exporter(e, x):
                     ),
                     e.let(
                         "bex",
-                        e.match_of(
-                            e.call(
+                        e.match_er(e.call(
                                 e.mb.reinterpret(),
                                 e.tup(
                                     loc(e),
                                     e.v("sa"),
                                     e.mb.builtin("types", "artifact_inline"),
                                 ),
-                            ),
-                            "__i",
-                            None,
-                            e.p(
-                                "ok",
-                                e.call(
+                            ), "__i", e.call(
                                     e.eval_builtin("artifact_body_exporter_body"),
                                     e.fld(e.v("__i"), "body"),
-                                ),
-                            ),
-                            e.p(
-                                "errs",
-                                e.call(
+                                ), e.call(
                                     e.eval_builtin("artifact_body_exporter_source_ref"),
                                     e.fld(
                                         e.call(
@@ -2523,9 +2513,7 @@ def _obj_exporter(e, x):
                                         ),
                                         "id",
                                     ),
-                                ),
-                            ),
-                        ),
+                                )),
                     ),
                     bim(
                         e,
@@ -4691,8 +4679,7 @@ def _exc_hooks(e):
                 push(e, e.v("out"), _label_inst(e, e.v("k"), loc(e))),
                 e.let(
                     "v",
-                    e.match_of(
-                        cast_value(
+                    e.match_er(cast_value(
                             e,
                             xx(e),
                             loc(e),
@@ -4702,12 +4689,7 @@ def _exc_hooks(e):
                                 code_none(e, loc(e)),
                                 _jval(e, a(e, "callee_exc"), _cat(e, e.v("k"), "x")),
                             ),
-                        ),
-                        "__r",
-                        None,
-                        e.p("ok", e.v("__r")),
-                        e.p("errs", ret_m(e, e.eresult_errs(opt_code_t, e.v("__r")))),
-                    ),
+                        ), "__r", e.v("__r"), ret_m(e, e.eresult_errs(opt_code_t, e.v("__r")))),
                 ),
                 # A conversion without code only changes the static type (the js value is the same): no block, so
                 # the core guards the call straight to `next`, or not at all when there is no `next`.
@@ -6466,16 +6448,7 @@ def module(e):
                     e.p("none", _insts_new(e)),
                     e.p(
                         "target",
-                        e.match_of(
-                            e.call_m(e.v("c"), "cast", lt(e, "jcode")),
-                            "r",
-                            None,
-                            e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p(
-                                "errs",
-                                e.mb.panic(e.s("js: code belongs to another target")),
-                            ),
-                        ),
+                        e.match_er(e.call_m(e.v("c"), "cast", lt(e, "jcode")), "r", e.call_m(e.v("r"), "insts", e.tup()), e.mb.panic(e.s("js: code belongs to another target"))),
                     ),
                 )
             ),
@@ -6622,13 +6595,7 @@ def module(e):
                     e.foreach(
                         e.fld(e.v("tk"), "value"),
                         "er",
-                        e.match_of(
-                            e.v("er"),
-                            "__r",
-                            None,
-                            e.p("ok", push(e, e.v("elems"), e.v("__r"))),
-                            e.p("errs", e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
-                        ),
+                        e.match_er(e.v("er"), "__r", push(e, e.v("elems"), e.v("__r")), e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
                     ),
                 ),
             ),
@@ -6661,25 +6628,16 @@ def module(e):
                 a(e, "params"),
                 "pt",
                 e.seq(
-                    e.match_of(
-                        cast_value(
+                    e.match_er(cast_value(
                             e,
                             xx(e),
                             loc(e),
                             e.v("pt"),
                             e.call_m(e.v("elems"), "get", e.fld(e.v("i"), "v")),
-                        ),
-                        "__r",
-                        None,
-                        e.p(
-                            "ok",
-                            e.seq(
+                        ), "__r", e.seq(
                                 _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
                                 push(e, e.v("exprs"), _jv_expr(e, e.v("__r"))),
-                            ),
-                        ),
-                        e.p("errs", e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
-                    ),
+                            ), e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
                     e.incr(e.fld(e.v("i"), "v")),
                 ),
             ),
@@ -7300,13 +7258,7 @@ def module(e):
             ),
             e.if_only(
                 e.v("returns"),
-                e.match_of(
-                    cast_value(e, e.v("mxx"), e.v("floc"), e.v("ret"), e.v("r")),
-                    "__r",
-                    None,
-                    e.p(
-                        "ok",
-                        e.seq(
+                e.match_er(cast_value(e, e.v("mxx"), e.v("floc"), e.v("ret"), e.v("r")), "__r", e.seq(
                             _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
                             push(
                                 e,
@@ -7321,10 +7273,7 @@ def module(e):
                                     e.v("floc"),
                                 ),
                             ),
-                        ),
-                    ),
-                    e.p("errs", ret_m(e, e.eresult_errs(str_(e), e.v("__r")))),
-                ),
+                        ), ret_m(e, e.eresult_errs(str_(e), e.v("__r")))),
             ),
             e.let("ff", e.opt_some(int_t(e), _frame(e, e.v("floc")))),
             push(

@@ -60,13 +60,7 @@ def module(e, mode=None):
         e.let("c2", _collector(e)),
         e.let("many", e.list_new(e.mb.builtin("types", "expr_err"))),
         *[
-            e.match_of(
-                err(m),
-                "__x",
-                None,
-                p("ok", e.seq()),
-                p("errs", e.foreach(e.v("__x"), "__e", e.push(e.v("many"), e.v("__e")))),
-            )
+            e.match_er(err(m), "__x", e.seq(), e.foreach(e.v("__x"), "__e", e.push(e.v("many"), e.v("__e"))))
             for m in ("three", "four")
         ],
         _add(e, "c2", e.eresult_errs(_box(e), e.v("many"))),

@@ -380,13 +380,7 @@ def _str_eq_any(e, x, words):
 
 def _fail(e, loc_, msg):
     """Throws the compile error `msg` at `loc_` to the module's top level (a statement: control ends)."""
-    return e.match_of(
-        e.eresult_err(str_(e), loc_, msg),
-        "__x",
-        None,
-        p("ok", e.mb.panic(e.s("css: an error result held no error"))),
-        p("errs", e.mb.throw_(e.v("__x"))),
-    )
+    return e.match_er(e.eresult_err(str_(e), loc_, msg), "__x", e.mb.panic(e.s("css: an error result held no error")), e.mb.throw_(e.v("__x")))
 
 
 def _opt_t(e, typ):
@@ -732,13 +726,7 @@ def _hand_written(e, x):
     )
 
     def err(entry, msg):
-        return e.match_of(
-            e.eresult_err(str_(e), e.call(e.eval_builtin("expr_loc"), e.stage(e.s(entry))), msg),
-            "__x",
-            None,
-            p("ok", e.mb.panic(e.s("css: an error result held no error"))),
-            p("errs", e.foreach(e.v("__x"), "__e", push(e, e.v("hw_errs"), e.v("__e")))),
-        )
+        return e.match_er(e.eresult_err(str_(e), e.call(e.eval_builtin("expr_loc"), e.stage(e.s(entry))), msg), "__x", e.mb.panic(e.s("css: an error result held no error")), e.foreach(e.v("__x"), "__e", push(e, e.v("hw_errs"), e.v("__e"))))
 
     for name, syntax in PROSE_TYPES.items():
         x.append(

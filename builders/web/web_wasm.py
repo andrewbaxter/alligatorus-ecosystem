@@ -213,18 +213,12 @@ def _glue(e, body):
                 ),
             ),
         ),
-        e.match_of(
-            _set_key(
+        e.match_er(_set_key(
                 e,
                 e.fld(e.lower(e.v("imports")), "webidl"),
                 p_(e, "name"),
                 e.lower(e.v("hook")),
-            ),
-            "__r",
-            None,
-            e.p("ok", e.seq()),
-            e.p("errs", e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce")))),
-        ),
+            ), "__r", e.seq(), e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce")))),
     )
     on_import = e.if_only(e.eq(p_(e, "module"), e.s(webidl_wasm.MODULE)), assign)
     on_dep = e.match_of(e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import))

@@ -5028,16 +5028,7 @@ def _def_helpers(e, x):
                     e.p("none", insts_new(e)),
                     e.p(
                         "target",
-                        e.match_of(
-                            e.call_m(e.v("c"), "cast", lt(e, "gcode")),
-                            "r",
-                            None,
-                            e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p(
-                                "errs",
-                                e.mb.panic(e.s("glsl: code belongs to another target")),
-                            ),
-                        ),
+                        e.match_er(e.call_m(e.v("c"), "cast", lt(e, "gcode")), "r", e.call_m(e.v("r"), "insts", e.tup()), e.mb.panic(e.s("glsl: code belongs to another target"))),
                     ),
                 )
             ),

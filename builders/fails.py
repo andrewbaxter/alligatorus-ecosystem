@@ -73,7 +73,7 @@ class Resolver:
 
     def _unwrap(self, target, call):
         e = self.e
-        return e.match_of(call, "__fr", None, p("ok", e.v("__fr")), p("errs", self._errs(target, e.v("__fr"))))
+        return e.match_er(call, "__fr", e.v("__fr"), self._errs(target, e.v("__fr")))
 
     def _fresh(self):
         self.labels += 1

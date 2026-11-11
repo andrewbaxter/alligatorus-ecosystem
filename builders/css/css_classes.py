@@ -35,13 +35,7 @@ FILE = "css-classes.atz"
 
 
 def _fail(e, loc_, msg):
-    return e.match_of(
-        e.eresult_err(str_(e), loc_, msg),
-        "__x",
-        None,
-        p("ok", e.mb.panic(e.s("css-classes: an error result held no error"))),
-        p("errs", e.mb.throw_(e.v("__x"))),
-    )
+    return e.match_er(e.eresult_err(str_(e), loc_, msg), "__x", e.mb.panic(e.s("css-classes: an error result held no error")), e.mb.throw_(e.v("__x")))
 
 
 def _upper(e):
