@@ -76,7 +76,7 @@ from ..target_mb import (
     ret_m,
     staged_in,
     t,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     unique_t,
@@ -613,17 +613,13 @@ def _impl(e, x):
         it)."""
         return unwrap_cve_m(
             e,
-            try_er(
-                e,
-                e.call(
-                    e.lower(e.fld(e.v("lib"), "fn_key")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("ty", tm.wrap_type(e, wrapper)),
-                    ),
+            e.call(
+                e.lower(e.fld(e.v("lib"), "fn_key")),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("ty", tm.wrap_type(e, wrapper)),
                 ),
-                e.lower(e.fld(e.v("lib"), "fnkey_t")),
             ),
         )
 

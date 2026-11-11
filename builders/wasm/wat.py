@@ -24,7 +24,7 @@ from ..target_mb import (
     zip_lists,
     reversed_codes,
     append_code,
-    must_throw,
+    must_ok,
     retag_cv,
     binop_body,
     cmp_body,
@@ -77,7 +77,7 @@ from ..target_mb import (
     err_cve,
     errs_t,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     has_b,
@@ -124,16 +124,15 @@ from ..target_mb import (
     structural_exits,
     t,
     target_drop_body,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
     type_can_cast_from,
     type_can_convert,
     unwrap_cve_m,
-    unwrap_cve_t,
     unwrap_m,
     xx,
     xx_t,
@@ -338,7 +337,7 @@ def _fmath_methods(e, x):
         ),
         ret_m(
             e,
-            try_er(
+            as_er(
                 e,
                 hf_rec(
                     e,
@@ -356,7 +355,7 @@ def _fmath_methods(e, x):
     ]
     binary = [
         e.ret(
-            try_er(
+            as_er(
                 e,
                 hf_rec(
                     e,
@@ -399,7 +398,7 @@ def _fmath_methods(e, x):
                             "v",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     tm.ssa(
                                         e,
@@ -462,9 +461,9 @@ def _int_hash_body(e):
                     [
                         e.let(
                             "keyv",
-                            unwrap_cve_t(
+                            must_ok(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     _operand(
                                         e,
@@ -504,9 +503,9 @@ def _int_hash_body(e):
                     [
                         e.let(
                             "keyv",
-                            unwrap_cve_t(
+                            must_ok(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     _operand(
                                         e,
@@ -559,9 +558,9 @@ def _ptr_hash_body(e):
                 [
                     e.let(
                         "keyv",
-                        unwrap_cve_t(
+                        must_ok(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 _operand(
                                     e,
@@ -727,7 +726,7 @@ def _ptr_arith_body(e, op_):
     def binop(op_text, a_, b_):
         return unwrap_cve_m(
             e,
-            try_er(
+            as_er(
                 e,
                 hf_rec(
                     e,
@@ -920,7 +919,7 @@ def _xmod(e, ret_inner=None):
 def _xmod_must(e):
     """The current wasm module from `arg.xx`, in a host function that throws its errors."""
     return e.call_m(
-        must_throw(
+        must_ok(
             e,
             e.call(
                 e.mb.reinterpret(),
@@ -1041,7 +1040,7 @@ def _if_branch_stmts(e, cv_var):
                     "bv",
                     unwrap_cve_m(
                         e,
-                        try_er(
+                        as_er(
                             e,
                             tm.ssa(e, xx(e), loc(e), e.v("mod"), e.v(cv_var)),
                             cve_t(e),
@@ -1095,7 +1094,7 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                             "c",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     _operand(
                                         e,
@@ -1387,7 +1386,7 @@ def _tuple_type(e, x):
                 ),
             ),
             e.ret(
-                try_er(
+                as_er(
                     e,
                     hf_rec(
                         e,
@@ -1651,7 +1650,7 @@ def _tuple_type(e, x):
                         a(e, "key"),
                     ),
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             hf_rec(
                                 e,
@@ -1779,7 +1778,7 @@ def _composite_defs(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_cast_parts", errs_t(e))
+    fn_fails(e, "h_cast_parts")
     _fn_def(
         e,
         x,
@@ -1794,7 +1793,7 @@ def _composite_defs(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_field", errs_t(e))
+    fn_fails(e, "h_field")
     _fn_def(
         e,
         x,
@@ -1883,7 +1882,7 @@ def _composite_impls(e, x):
             ),
             e.if_only(
                 e.not_(e.fld(e.v("rank"), "found")),
-                throw_err(e, a(e, "loc"), e.cat(e.s("composite has no part "), key_str(e, a(e, "key")))),
+                fail_err(e, a(e, "loc"), e.cat(e.s("composite has no part "), key_str(e, a(e, "key")))),
             ),
             e.let("out", _insts_new(e)),
             append_code(e, e.v("out"), cve_code(e, a(e, "value"))),
@@ -3432,8 +3431,8 @@ def _fnref_type(e, x):
         )
     )
     x.append(e.impl_interface(e.v("wt_fnref"), t(e, "wfnref"), e.p("fn", in_(e, "fn"))))
-    op(e, x, "wt_fnref", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_fnref", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_fnref", "eq", as_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_fnref", "ne", as_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
     bind_impl(
         e,
         x,
@@ -3467,7 +3466,7 @@ def _fnref_type(e, x):
                 "fcv",
                 unwrap_cve_m(
                     e,
-                    try_er(
+                    as_er(
                         e,
                         _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")),
                         cve_t(e),
@@ -3525,7 +3524,7 @@ def _fn_index_fn(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("ty", ty(e))),
         t(e, "wfkey"),
     )
-    fn_throws(e, "h_fn_key", errs_t(e))
+    fn_fails(e, "h_fn_key")
     _fn_def(
         e,
         x,
@@ -3533,7 +3532,7 @@ def _fn_index_fn(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("key", t(e, "wfkey"))),
         int_t(e),
     )
-    fn_throws(e, "h_key_index", errs_t(e))
+    fn_fails(e, "h_key_index", boxed=e.mb.types_int_box())
     _fn_def(e, x, "h_key_fn", e.rec(e.p("xx", xx_t(e)), e.p("key", t(e, "wfkey"))), ty(e))
     rec_t = e.rec(e.p("index", int_t(e)), e.p("fn", ty(e)))
     _fn_def(
@@ -3543,7 +3542,7 @@ def _fn_index_fn(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         rec_t,
     )
-    fn_throws(e, "h_fn_index", errs_t(e))
+    fn_fails(e, "h_fn_index")
 
     def key(variant, **fields):
         return ret_m(
@@ -3605,7 +3604,7 @@ def _fn_index_fn(e, x):
             ),
             # A function dependency's function value (its empty, in a body).
             e.if_only(has(e, xx(e), st, "wfdep_m"), key("wk_dep", dep=st)),
-            throw_err(
+            fail_err(
                 e,
                 loc(e),
                 e.cat(
@@ -3708,7 +3707,7 @@ def _fn_index_fn(e, x):
             e,
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "wasm: function reference of no value"),
+                fail_err(e, loc(e), "wasm: function reference of no value"),
             ),
             e.let(
                 "key",
@@ -3755,7 +3754,7 @@ def _fn_ref_fn(e, x):
                 "r",
                 unwrap_cve_m(
                     e,
-                    try_er(
+                    as_er(
                         e,
                         hf_rec(
                             e,
@@ -3797,7 +3796,7 @@ def _fn_ref_fn(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_fnrefdep_call", errs_t(e))
+    fn_fails(e, "h_fnrefdep_call")
     fn_impl(
         e,
         x,
@@ -4024,7 +4023,7 @@ def _fn_ref_fn(e, x):
                         e.v("keys"),
                         unwrap_cve_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,
@@ -5156,7 +5155,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_ssa", errs_t(e))
+    fn_fails(e, "h_ssa")
     _fn_def(
         e,
         x,
@@ -5178,7 +5177,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_operand", errs_t(e))
+    fn_fails(e, "h_operand")
     _fn_def(
         e,
         x,
@@ -5200,7 +5199,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_set", errs_t(e))
+    fn_fails(e, "h_set")
     _fn_def(
         e,
         x,
@@ -5217,7 +5216,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_binop", errs_t(e))
+    fn_fails(e, "h_binop")
     _fn_def(
         e,
         x,
@@ -5233,7 +5232,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_cmp", errs_t(e))
+    fn_fails(e, "h_cmp")
     _fn_def(
         e,
         x,
@@ -5248,7 +5247,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_unop", errs_t(e))
+    fn_fails(e, "h_unop")
     _fn_def(
         e,
         x,
@@ -5261,7 +5260,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_store_new", errs_t(e))
+    fn_fails(e, "h_store_new")
     _fn_def(e, x, "h_fresh_val", e.rec(e.p("mod", _wmod_t(e)), e.p("ty", ty(e))), _wval_t(e))
     _fn_def(
         e,
@@ -5497,7 +5496,7 @@ def module(e):
             e,
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "expression has no value"),
+                fail_err(e, loc(e), "expression has no value"),
             ),
             e.if_only(
                 has(e, xx(e), cve_type(e, a(e, "cv")), "wgtype_m"),
@@ -5511,7 +5510,7 @@ def module(e):
                         e.p("mod", a(e, "mod")),
                         e.p(
                             "cv",
-                            unwrap_cve_t(
+                            must_ok(
                                 e,
                                 cast_value(
                                     e,
@@ -5534,7 +5533,7 @@ def module(e):
             e.let("lk", lookup(e, xx(e), cve_type(e, a(e, "cv")), lt(e, "wtype"))),
             e.if_only(
                 e.not_(e.fld(e.v("lk"), "is_some")),
-                throw_err(e, loc(e), "not a wasm value"),
+                fail_err(e, loc(e), "not a wasm value"),
             ),
             e.let("st", im0(e, "wtype", "ssa", e.fld(e.v("lk"), "value"))),
             # The value viewed as its ssa type: the target's own view, not a conversion (an owned value refuses to be
@@ -5737,11 +5736,11 @@ def module(e):
             e,
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "operand has no value"),
+                fail_err(e, loc(e), "operand has no value"),
             ),
             e.let(
                 "c",
-                unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv"))),
+                must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv"))),
             ),
             e.ret(
                 hf_rec(
@@ -5809,7 +5808,7 @@ def module(e):
             ),
             e.if_only(
                 e.not_(_wv_is_mem(e, e.v("sl"))),
-                throw_err(e, loc(e), "value is not assignable"),
+                fail_err(e, loc(e), "value is not assignable"),
             ),
             e.let("v", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "value"))),
             e.let("out", _insts_new(e)),
@@ -6252,7 +6251,7 @@ def module(e):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), *dep_fields),
         str_(e),
     )
-    fn_throws(e, "h_funcdep_define", errs_t(e))
+    fn_fails(e, "h_funcdep_define")
     fn_impl(
         e,
         x,
@@ -6262,7 +6261,7 @@ def module(e):
             e.let("mod", _xmod_must(e)),
             e.if_only(
                 e.not_(e.fld(a(e, "body"), "is_some")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -6273,7 +6272,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                must_throw(
+                must_ok(
                     e,
                     tm.def_func_once(
                         e,
@@ -6301,7 +6300,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_funcdep_call", errs_t(e))
+    fn_fails(e, "h_funcdep_call")
     fn_impl(
         e,
         x,
@@ -6327,7 +6326,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                must_throw(
+                must_ok(
                     e,
                     bim(
                         e,
@@ -6358,7 +6357,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_allocdep_call", errs_t(e))
+    fn_fails(e, "h_allocdep_call")
     fn_impl(
         e,
         x,
@@ -6414,7 +6413,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_datadep_call", errs_t(e))
+    fn_fails(e, "h_datadep_call")
     fn_impl(
         e,
         x,
@@ -6424,7 +6423,7 @@ def module(e):
             e.let("mod", _xmod_must(e)),
             e.if_only(
                 e.not_(has(e, xx(e), a(e, "elem"), "wint")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -6451,7 +6450,7 @@ def module(e):
                             e.mb.operator_lt(e.mb.as_(e.v("v"), e.types_double()), e.v("min")),
                             e.mb.operator_gt(e.mb.as_(e.v("v"), e.types_double()), e.v("max")),
                         ),
-                        throw_err(
+                        fail_err(
                             e,
                             loc(e),
                             e.cat(
@@ -6643,7 +6642,7 @@ def module(e):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_cstrdep_call", errs_t(e))
+    fn_fails(e, "h_cstrdep_call")
     fn_impl(
         e,
         x,
@@ -6692,7 +6691,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                unwrap_cve_t(
+                must_ok(
                     e,
                     const_eval_in(
                         e,
@@ -8464,7 +8463,7 @@ def module(e):
                     e,
                     e.if_else(
                         e.v("need_cast"),
-                        try_er(
+                        as_er(
                             e,
                             _operand(
                                 e,
@@ -8809,7 +8808,7 @@ def module(e):
         "wt_int",
         "add",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8817,7 +8816,7 @@ def module(e):
         "wt_int",
         "sub",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8825,7 +8824,7 @@ def module(e):
         "wt_int",
         "mul",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8833,7 +8832,7 @@ def module(e):
         "wt_int",
         "div",
         NUM_IFACES,
-        try_er(e, binop_body(e, _signed_op(e, "div_s", "div_u"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, _signed_op(e, "div_s", "div_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8841,7 +8840,7 @@ def module(e):
         "wt_int",
         "mod",
         NUM_IFACES,
-        try_er(e, binop_body(e, _signed_op(e, "rem_s", "rem_u"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, _signed_op(e, "rem_s", "rem_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8849,7 +8848,7 @@ def module(e):
         "wt_int",
         "and",
         NUM_IFACES,
-        short_circuit_body(e, "and", try_er(e, binop_body(e, e.s("and"), _xmod(e)), cve_t(e))),
+        short_circuit_body(e, "and", as_er(e, binop_body(e, e.s("and"), _xmod(e)), cve_t(e))),
     )
     num_op(
         e,
@@ -8857,7 +8856,7 @@ def module(e):
         "wt_int",
         "or",
         NUM_IFACES,
-        short_circuit_body(e, "or", try_er(e, binop_body(e, e.s("or"), _xmod(e)), cve_t(e))),
+        short_circuit_body(e, "or", as_er(e, binop_body(e, e.s("or"), _xmod(e)), cve_t(e))),
     )
     num_op(
         e,
@@ -8865,22 +8864,22 @@ def module(e):
         "wt_int",
         "xor",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("xor"), _xmod(e)), cve_t(e)),
     )
-    op(e, x, "wt_int", "shl", try_er(e, binop_body(e, e.s("shl"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_int", "shl", as_er(e, binop_body(e, e.s("shl"), _xmod(e)), cve_t(e)))
     op(
         e,
         x,
         "wt_int",
         "shr",
-        try_er(e, binop_body(e, _signed_op(e, "shr_s", "shr_u"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, _signed_op(e, "shr_s", "shr_u"), _xmod(e)), cve_t(e)),
     )
     op(
         e,
         x,
         "wt_int",
         "ushr",
-        try_er(e, binop_body(e, e.s("shr_u"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("shr_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8888,7 +8887,7 @@ def module(e):
         "wt_int",
         "eq",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8896,7 +8895,7 @@ def module(e):
         "wt_int",
         "ne",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8904,7 +8903,7 @@ def module(e):
         "wt_int",
         "lt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "lt_s", "lt_u"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, _signed_op(e, "lt_s", "lt_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8912,7 +8911,7 @@ def module(e):
         "wt_int",
         "le",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "le_s", "le_u"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, _signed_op(e, "le_s", "le_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8920,7 +8919,7 @@ def module(e):
         "wt_int",
         "gt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "gt_s", "gt_u"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, _signed_op(e, "gt_s", "gt_u"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -8928,7 +8927,7 @@ def module(e):
         "wt_int",
         "ge",
         NUM_IFACES,
-        try_er(e, cmp_body(e, _signed_op(e, "ge_s", "ge_u"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, _signed_op(e, "ge_s", "ge_u"), _xmod(e)), cve_t(e)),
     )
     x.append(
         e.impl_interface(
@@ -8939,7 +8938,7 @@ def module(e):
                 body(
                     e,
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             hf_rec(
                                 e,
@@ -8969,7 +8968,7 @@ def module(e):
                 body(
                     e,
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             hf_rec(
                                 e,
@@ -9207,7 +9206,7 @@ def module(e):
         "wt_float",
         "add",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("add"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9215,7 +9214,7 @@ def module(e):
         "wt_float",
         "sub",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("sub"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9223,7 +9222,7 @@ def module(e):
         "wt_float",
         "mul",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("mul"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9231,7 +9230,7 @@ def module(e):
         "wt_float",
         "div",
         NUM_IFACES,
-        try_er(e, binop_body(e, e.s("div"), _xmod(e)), cve_t(e)),
+        as_er(e, binop_body(e, e.s("div"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9239,7 +9238,7 @@ def module(e):
         "wt_float",
         "eq",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9247,7 +9246,7 @@ def module(e):
         "wt_float",
         "ne",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9255,7 +9254,7 @@ def module(e):
         "wt_float",
         "lt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("lt"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9263,7 +9262,7 @@ def module(e):
         "wt_float",
         "le",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("le"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9271,7 +9270,7 @@ def module(e):
         "wt_float",
         "gt",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("gt"), _xmod(e)), cve_t(e)),
     )
     num_op(
         e,
@@ -9279,7 +9278,7 @@ def module(e):
         "wt_float",
         "ge",
         NUM_IFACES,
-        try_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)),
+        as_er(e, cmp_body(e, e.s("ge"), _xmod(e)), cve_t(e)),
     )
     x.append(
         e.impl_interface(
@@ -9290,7 +9289,7 @@ def module(e):
                 body(
                     e,
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             hf_rec(
                                 e,
@@ -9467,7 +9466,7 @@ def module(e):
                             "pv",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "value")),
                                     cve_t(e),
@@ -9554,7 +9553,7 @@ def module(e):
                             "iv",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     _operand(e, xx(e), loc(e), _xmod(e), e.v("i32"), a(e, "key")),
                                     cve_t(e),
@@ -9565,7 +9564,7 @@ def module(e):
                             "scaled",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     hf_rec(
                                         e,
@@ -9594,7 +9593,7 @@ def module(e):
                             "addr",
                             unwrap_cve_m(
                                 e,
-                                try_er(
+                                as_er(
                                     e,
                                     hf_rec(
                                         e,
@@ -9640,14 +9639,14 @@ def module(e):
             ),
         )
     )
-    op(e, x, "wt_ptr", "eq", try_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_ptr", "ne", try_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "eq", as_er(e, cmp_body(e, e.s("eq"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "ne", as_er(e, cmp_body(e, e.s("ne"), _xmod(e)), cve_t(e)))
     for op_ in ["add", "sub"]:
         x.append(e.impl_interface(e.v("wt_ptr"), op_iface(e, op_), e.p(op_, _ptr_arith_body(e, op_))))
-    op(e, x, "wt_ptr", "lt", try_er(e, cmp_body(e, e.s("lt_u"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_ptr", "le", try_er(e, cmp_body(e, e.s("le_u"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_ptr", "gt", try_er(e, cmp_body(e, e.s("gt_u"), _xmod(e)), cve_t(e)))
-    op(e, x, "wt_ptr", "ge", try_er(e, cmp_body(e, e.s("ge_u"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "lt", as_er(e, cmp_body(e, e.s("lt_u"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "le", as_er(e, cmp_body(e, e.s("le_u"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "gt", as_er(e, cmp_body(e, e.s("gt_u"), _xmod(e)), cve_t(e)))
+    op(e, x, "wt_ptr", "ge", as_er(e, cmp_body(e, e.s("ge_u"), _xmod(e)), cve_t(e)))
     bind_impl(
         e,
         x,
@@ -9857,7 +9856,7 @@ def module(e):
                 "v",
                 unwrap_cve_m(
                     e,
-                    try_er(
+                    as_er(
                         e,
                         _operand(e, xx(e), loc(e), _xmod(e), in_(e, "base"), a(e, "cv")),
                         cve_t(e),
@@ -10433,7 +10432,7 @@ def module(e):
                 "v",
                 unwrap_cve_m(
                     e,
-                    try_er(
+                    as_er(
                         e,
                         _operand(e, xx(e), loc(e), e.v("mod"), e.v("oty"), cv),
                         cve_t(e),
@@ -10838,7 +10837,7 @@ def module(e):
                         "r",
                         unwrap_cve_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,

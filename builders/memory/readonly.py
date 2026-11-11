@@ -148,8 +148,8 @@ def _wrapper_casts(e, under):
     ]
 
 
-def under_drop(e, x, obj, under):
-    """Dropping a wrapped value outside a binding drops it as the under type `under()` (over the type's fields)."""
+def _under_drop(e, x, obj):
+    """Dropping a wrapped value outside a binding drops the `under` value."""
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -158,7 +158,7 @@ def under_drop(e, x, obj, under):
                 "drop",
                 body(
                     e,
-                    e.let("v", retag_m(e, a(e, "cv"), under(), code_t(e))),
+                    e.let("v", retag_m(e, a(e, "cv"), in_(e, "under"), code_t(e))),
                     e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
                 ),
             ),
@@ -166,7 +166,7 @@ def under_drop(e, x, obj, under):
     )
 
 
-def plain_binding(e, x, obj, setter_obj, wrap_type, make):
+def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
     """A binding wrapping the under binding whose loads are retagged to `wrap_type()`; `make(inner)` rebuilds it."""
     x.append(
         e.impl_interface(
@@ -297,7 +297,7 @@ def _ro(e, x):
         )
     )
     delegate_field(e, x, "ro", under, "the value has no fields")
-    under_drop(e, x, "ro", under)
+    _under_drop(e, x, "ro")
     borrows.bind_wrapping(
         e,
         x,
@@ -306,7 +306,7 @@ def _ro(e, x):
         in_(e, "under"),
         lambda inner, rt: (lambda inner: mk(e, "rob", p("inner", inner), p("ty", outer(e))))(inner),
     )
-    plain_binding(
+    _plain_binding(
         e,
         x,
         "rob",
@@ -360,7 +360,7 @@ def _sealed(e, x):
             ),
         ),
     )
-    under_drop(e, x, "sealed", under)
+    _under_drop(e, x, "sealed")
     borrows.bind_wrapping(
         e,
         x,

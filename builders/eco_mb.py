@@ -17,6 +17,9 @@ class EcoMb:
     def __init__(self, project=None):
         self.project = project
         self.fn_sigs = {}
+        # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
+        self.fn_ret_types = {}
+        self.fail_types = {}
         self.mb = Mb()
 
     def v(self, name):

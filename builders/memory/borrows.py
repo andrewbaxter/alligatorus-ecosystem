@@ -43,7 +43,7 @@ from ..target_mb import (
     errs_t,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     has,
     has_b,
     hf_rec,
@@ -63,7 +63,7 @@ from ..target_mb import (
     ret_m,
     self_type,
     t,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -86,8 +86,8 @@ def setter_t(e):
 
 
 def must(e, res):
-    """Unwraps an eresult inside a host function, rethrowing its errors."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
+    """Unwraps an eresult inside a failing host function, its errors leaving it."""
+    return tm.must_ok(e, res)
 
 
 def rec_xl(e, *fields):
@@ -105,7 +105,7 @@ def retag(e, cv, type_):
 def retag_use(e, res, type_):
     """A wrapping binding's `use` (an eresult(cve)): the value of the under binding's use `res` viewed as `type_`;
     `res`'s errors, or the retag's, as they are."""
-    return use_then(e, res, lambda u: try_er(e, retag(e, u, type_), cve_t(e)), cve_t(e))
+    return use_then(e, res, lambda u: as_er(e, retag(e, u, type_), cve_t(e)), cve_t(e))
 
 
 def under_bind(e, label, under, br_t, between=()):
@@ -249,13 +249,13 @@ def bind_wrapping(e, x, obj, label, under, make_binding, slot=None, pre=()):
 
 
 def retag_m(e, cv, type_, ret_inner):
-    return unwrap_m(e, try_er(e, retag(e, cv, type_), cve_t(e)), ret_inner)
+    return unwrap_m(e, as_er(e, retag(e, cv, type_), cve_t(e)), ret_inner)
 
 
 def cat_m(e, first, second, ret_inner):
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -517,7 +517,7 @@ def use_m(e, origin, path, kind, held, ret_inner):
     option), leaving the method on an error."""
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -538,7 +538,7 @@ def use_m(e, origin, path, kind, held, ret_inner):
 def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -806,7 +806,7 @@ def _host_fns(e, x):
         e.rec(*xl(), p("first", code_t(e)), p("second", code_t(e))),
         code_t(e),
     )
-    fn_throws(e, "h_cat", errs_t(e))
+    fn_fails(e, "h_cat")
     fn_impl(
         e,
         x,
@@ -852,7 +852,7 @@ def _host_fns(e, x):
         ),
         int_t(e),
     )
-    fn_throws(e, "h_use", errs_t(e))
+    fn_fails(e, "h_use", boxed=e.mb.types_int_box())
     fn_impl(
         e,
         x,
@@ -902,7 +902,7 @@ def _host_fns(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_wrap", errs_t(e))
+    fn_fails(e, "h_wrap")
 
     def hold(tracked, path):
         """Expression (in h_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
@@ -2136,6 +2136,10 @@ def bind_exports(e, x, lib):
     builders here use: an interface as `{type}`, an object as `{new}`."""
     for n in VALUE_EXPORTS:
         x.append(e.let(n, e.fld(lib, n)))
+    # The host functions among them fail (fn_fails in `_host_fns`): their calls here are unwrapped too.
+    tm.fails_imported(e, "h_cat", code_t(e))
+    tm.fails_imported(e, "h_use", int_t(e), boxed=e.mb.types_int_box())
+    tm.fails_imported(e, "h_wrap", cve_t(e))
     for n in TYPE_EXPORTS:
         x.append(e.let(n, e.rec(p("type", e.fld(lib, n)))))
     for n in NEW_EXPORTS:

@@ -49,7 +49,7 @@ from ..target_mb import (
     err_cve,
     errs_t,
     fn_impl,
-    fn_throws,
+    fn_fails,
     has,
     has_b,
     hf,
@@ -87,21 +87,21 @@ from ..target_mb import (
     structural_exits,
     t,
     target_drop_body,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_can_cast_from,
     unwrap_cve_m,
-    unwrap_cve_t,
+    must_ok,
     unwrap_m,
     xx,
     xx_t,
     deferred,
     errs_fn,
+    fail_if_any,
     er_cve_t,
-    must_throw,
 )
 
 from .glsl_flow import (
@@ -279,7 +279,7 @@ def _operand(e, xx_, loc_, ty_, cv):
 
 
 def _operand_m(e, ty_, cv):
-    return unwrap_cve_m(e, try_er(e, _operand(e, xx(e), loc(e), ty_, cv), cve_t(e)))
+    return unwrap_cve_m(e, as_er(e, _operand(e, xx(e), loc(e), ty_, cv), cve_t(e)))
 
 
 def _is_glsl(e, xx_, cv):
@@ -312,7 +312,7 @@ def _vec_t(e, kind, n):
 
 def _hostop(e, host_fn, op_, *operands):
     """An operator's body: the host function `host_fn` over the module, the operation `op_` and the `operands`."""
-    return try_er(
+    return as_er(
         e,
         hf_rec(
             e,
@@ -340,7 +340,7 @@ def _elements(e, argv):
 
 
 def _elements_m(e, argv):
-    return unwrap_m(e, try_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e))
+    return unwrap_m(e, as_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e))
 
 
 def _def_arith(e, x):
@@ -354,7 +354,7 @@ def _def_arith(e, x):
             e.let("ad", _desc_of(e, xx(e), a(e, "self"))),
             e.if_only(
                 e.not_(cve_has(e, a(e, "b"))),
-                throw_err(e, loc(e), "operand has no value"),
+                fail_err(e, loc(e), "operand has no value"),
             ),
             e.let("bt0", cve_type(e, a(e, "b"))),
             e.let(
@@ -379,7 +379,7 @@ def _def_arith(e, x):
             e.let("bd", _desc_of(e, xx(e), e.v("bt"))),
             e.if_only(
                 e.not_(e.eq(e.fld(e.v("ad"), "kind"), e.fld(e.v("bd"), "kind"))),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -439,7 +439,7 @@ def _def_arith(e, x):
             ),
             e.if_only(
                 e.not_(e.fld(e.v("rc"), "v", "is_some")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -685,7 +685,7 @@ def _def_arith(e, x):
                                     e.mb.as_(_scalar_t(e, e.fld(e.v("td"), "kind")), ty(e)),
                                 ),
                             ),
-                            e.let("r", try_er(e, _operand(e, xx(e), loc(e), e.v("et"), e.v("ec")), cve_t(e))),
+                            e.let("r", as_er(e, _operand(e, xx(e), loc(e), e.v("et"), e.v("ec")), cve_t(e))),
                             e.call(errs_fn(e, "add"), e.tup(e.v("__ec"), e.v("r"))),
                             e.let("ed", _desc_of(e, xx(e), e.v("et"))),
                             e.if_only(
@@ -716,14 +716,14 @@ def _def_arith(e, x):
                     e.incr(e.fld(e.v("ci"), "v")),
                 ),
             ),
-            e.call(errs_fn(e, "end"), e.v("__ec")),
+            fail_if_any(e, e.v("__ec")),
             e.let("cj", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
                 e.v("elems"),
                 "_",
                 e.seq(
                     e.let("ck", to_str(e, e.fld(e.v("cj"), "v"))),
-                    e.let("ev", must_throw(e, e.call_m(e.v("__cr"), "get", e.v("ck")))),
+                    e.let("ev", must_ok(e, e.call_m(e.v("__cr"), "get", e.v("ck")))),
                     e.let("et", e.call_m(e.v("__ct"), "get", e.v("ck"))),
                     e.let("ed", _desc_of(e, xx(e), e.v("et"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("ev"))),
@@ -776,7 +776,7 @@ def _def_arith(e, x):
             ),
             e.if_only(
                 e.not_(e.v("ok")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -818,7 +818,7 @@ def _bind_impl(e, x, obj):
         obj,
         lambda br_t: unwrap_m(
             e,
-            try_er(e, _operand(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e)),
+            as_er(e, _operand(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e)),
             br_t,
         ),
         insts_new,
@@ -881,7 +881,7 @@ def _set_impl(e, x, obj):
 
 def _construct(e, cv):
     """Constructs a value of the type (`outer`) from `cv`: a glsl value, a constant or a tuple of them."""
-    return try_er(
+    return as_er(
         e,
         hf_rec(
             e,
@@ -1356,7 +1356,7 @@ def _def_types(e, x):
             e.if_else(
                 e.eq(in_(e, "kind"), e.s("uint")),
                 _binop(e, "h_arith", ">>"),
-                try_er(
+                as_er(
                     e,
                     hf_rec(
                         e,
@@ -2864,7 +2864,7 @@ def _def_module(e, x):
                         "v",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 _operand(
                                     e,
@@ -3166,7 +3166,7 @@ def _def_target(e, x):
                     ),
                     e.let("rt", cve_type(e, a(e, "cv"))),
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             _operand(
                                 e,
@@ -3334,7 +3334,7 @@ def _def_hooks(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(t(e, "gfield")),
     )
-    fn_throws(e, "h_fields", errs_t(e))
+    fn_fails(e, "h_fields")
     fn_impl(
         e,
         x,
@@ -3403,7 +3403,7 @@ def _def_hooks(e, x):
                     count_loop(e, "n2", e.v("pair")),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("n2"), "v"), num(e, 2))),
-                        throw_err(e, loc(e), "glsl: a block field is a (key, type) tuple"),
+                        fail_err(e, loc(e), "glsl: a block field is a (key, type) tuple"),
                     ),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
                     e.let("fkey", e.rec(e.p("v", e.opt_none(e.mb.types_constkey())))),
@@ -3423,7 +3423,7 @@ def _def_hooks(e, x):
                                     ),
                                     e.if_only(
                                         e.not_(e.fld(e.fld(e.v("fkey"), "v"), "is_some")),
-                                        throw_err(e, loc(e), "glsl: a block field's key must be a constant key"),
+                                        fail_err(e, loc(e), "glsl: a block field's key must be a constant key"),
                                     ),
                                 ),
                             ),
@@ -3442,7 +3442,7 @@ def _def_hooks(e, x):
                                     ),
                                     e.if_only(
                                         e.not_(e.fld(e.v("tk"), "is_some")),
-                                        throw_err(
+                                        fail_err(
                                             e,
                                             loc(e),
                                             "glsl: block field type must be a constant type",
@@ -3470,7 +3470,7 @@ def _def_hooks(e, x):
                                                 ),
                                             )
                                         ),
-                                        throw_err(
+                                        fail_err(
                                             e,
                                             loc(e),
                                             e.cat(
@@ -4750,7 +4750,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_operand", errs_t(e))
+    fn_fails(e, "h_operand")
     _fn_def(e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e))
     _fn_def(
         e,
@@ -4779,7 +4779,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_arith", errs_t(e))
+    fn_fails(e, "h_arith")
     _fn_def(
         e,
         x,
@@ -4794,7 +4794,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_ushr", errs_t(e))
+    fn_fails(e, "h_ushr")
     _fn_def(
         e,
         x,
@@ -4810,7 +4810,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_logic", errs_t(e))
+    fn_fails(e, "h_logic")
     _fn_def(
         e,
         x,
@@ -4826,7 +4826,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_cmp", errs_t(e))
+    fn_fails(e, "h_cmp")
     _fn_def(
         e,
         x,
@@ -4841,7 +4841,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_unop", errs_t(e))
+    fn_fails(e, "h_unop")
     _fn_def(e, x, "h_gval", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), cve_t(e))
     _fn_def(
         e,
@@ -4856,7 +4856,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_construct", errs_t(e))
+    fn_fails(e, "h_construct")
     _fn_def(e, x, "h_components", e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))), int_t(e))
     _fn_def(
         e,
@@ -4865,7 +4865,7 @@ def _def_helpers(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(e.mb.types_cve()),
     )
-    fn_throws(e, "h_elements", errs_t(e))
+    fn_fails(e, "h_elements")
     fn_impl(
         e,
         x,
@@ -4875,7 +4875,7 @@ def _def_helpers(e, x):
             e.let("els", e.list_new(e.mb.types_cve())),
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "argument has no value"),
+                fail_err(e, loc(e), "argument has no value"),
             ),
             e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_else(
@@ -4883,7 +4883,7 @@ def _def_helpers(e, x):
                 e.foreach(
                     e.fld(e.v("tk"), "value"),
                     "er",
-                    push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
+                    push(e, e.v("els"), must_ok(e, e.v("er"))),
                 ),
                 push(e, e.v("els"), a(e, "cv")),
             ),
@@ -5198,9 +5198,9 @@ def _def_helpers(e, x):
             e,
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "operand has no value"),
+                fail_err(e, loc(e), "operand has no value"),
             ),
-            e.ret(unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))),
+            e.ret(must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))),
         ),
     )
     fn_impl(

@@ -1,5 +1,6 @@
 """Helpers shared by the target ecosystem modules (llvm, wat, wasi, js, glsl, webidl, ...)."""
 
+from . import fails
 from collections import namedtuple
 
 from .eco_mb import p
@@ -34,7 +35,7 @@ def const_eval_in(e, xx_, loc_, staged):
 
 
 def host_cve(e, staged):
-    return unwrap_cve_t(e, const_eval_in(e, xx(e), loc(e), staged))
+    return must_ok(e, const_eval_in(e, xx(e), loc(e), staged))
 
 
 def str_cve(e, str_expr):
@@ -495,12 +496,25 @@ def errs_t(e):
     return e.list_type(e.mb.builtin("types", "expr_err"))
 
 
-def try_er(e, call, result_type):
-    return e.mb.try_catch_finally(
-        e.eresult_ok(result_type, call),
-        ("__errs", errs_t(e), e.eresult_errs(result_type, e.v("__errs"))),
-        None,
-    )
+def as_er(e, expr, result_type):
+    """`expr` (a `result_type` value whose failures, `fail_err`/`must_ok`/failing host function calls, leave it) as an
+    `eresult(result_type)` (resolved by `fails`)."""
+    return e.mb._node(fails.BOUNDARY, {"expr": expr, "result_type": result_type})
+
+
+def fail_errs(e, errs):
+    """Leaves the enclosing failing host function or `as_er` with the compile errors `errs`."""
+    return e.mb._node(fails.FAIL, errs)
+
+
+def must_ok(e, res):
+    """The `ok` of the eresult `res`; its errors leave the enclosing failing host function or `as_er`."""
+    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", fail_errs(e, e.v("__r"))))
+
+
+def fail_if_any(e, c):
+    """Leaves the enclosing failing host function or `as_er` with the errors of the errs.atz collector `c`, if any."""
+    return e.if_only(e.not_(e.eq(e.fld(c, "len"), e.int_of(0))), fail_errs(e, c))
 
 
 def errs_fn(e, name):
@@ -509,14 +523,16 @@ def errs_fn(e, name):
 
 
 def deferred(e, *items, c="__ec"):
-    """Statements binding each `(name, call, type)` of `items` (independent calls throwing `list(expr_err)`, in a host
-    function declaring that exception) to its value: every call runs first, its errors gathered by an errs.atz
-    collector `c`, and only then are the values read, so the first failed one throws the errors of all of them."""
+    """Statements binding each `(name, expr, type)` of `items` (independent failing computations, in a failing host
+    function or `as_er`) to its value: every one runs first, its errors gathered by an errs.atz collector `c`, and
+    when any failed the enclosing function or boundary leaves with all their errors."""
     out = [e.let(c, e.call(errs_fn(e, "collector"), e.tup()))]
-    for name, call, type_ in items:
-        out.append(e.let(name + "__w", e.call(errs_fn(e, "wrap"), e.tup(e.v(c), try_er(e, call, type_)))))
-    for name, _, type_ in items:
-        out.append(e.let(name, e.mb.as_(e.v(name + "__w"), type_)))
+    for name, expr, type_ in items:
+        out.append(e.let(name + "__r", as_er(e, expr, type_)))
+        out.append(e.call(errs_fn(e, "add"), e.tup(e.v(c), e.v(name + "__r"))))
+    out.append(fail_if_any(e, e.v(c)))
+    for name, _, _ in items:
+        out.append(e.let(name, must_ok(e, e.v(name + "__r"))))
     return out
 
 
@@ -554,17 +570,17 @@ def cast_parts_deferred(e, operand, push_value):
             e.seq(
                 e.let(
                     "__r",
-                    try_er(
+                    as_er(
                         e,
                         e.mb.labeled(
                             "__pc",
                             e.seq(
-                                e.let("part", must_throw(e, e.call_m(a(e, "parts"), "get", key))),
+                                e.let("part", must_ok(e, e.call_m(a(e, "parts"), "get", key))),
                                 e.mb.return_to(
                                     "__pc",
                                     e.if_else(
                                         e.call_m(e.v("held"), "has", key),
-                                        must_throw(
+                                        must_ok(
                                             e,
                                             cast_value(
                                                 e, a(e, "xx"), a(e, "loc"), e.fld(e.v("en"), "value"), e.v("part")
@@ -582,21 +598,17 @@ def cast_parts_deferred(e, operand, push_value):
                 e.call_m(e.v("__pr"), "put", e.tup(key, e.v("__r"))),
             ),
         ),
-        e.call(errs_fn(e, "end"), e.v("__ec")),
+        fail_if_any(e, e.v("__ec")),
         e.foreach(
             e.v("own"),
             "en",
             e.seq(
-                e.let("v", must_throw(e, e.call_m(e.v("__pr"), "get", key))),
+                e.let("v", must_ok(e, e.call_m(e.v("__pr"), "get", key))),
                 append_code(e, e.v("out"), cve_code(e, e.v("v"))),
                 e.if_only(e.not_(e.call_m(e.v("held"), "has", key)), push_value(e.v("v"))),
             ),
         ),
     ]
-
-
-def unwrap_cve_t(e, res):
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
 
 
 def _err_out(e, loc_, msg, out):
@@ -613,13 +625,13 @@ def _err_out(e, loc_, msg, out):
     )
 
 
-def throw_err(e, loc_, msg):
-    """Throws the compile error `msg` (expr or plain string)."""
-    return _err_out(e, loc_, msg, e.mb.throw_)
+def fail_err(e, loc_, msg):
+    """Leaves the enclosing failing host function or `as_er` with the compile error `msg` (expr or plain string)."""
+    return _err_out(e, loc_, msg, lambda errs: fail_errs(e, errs))
 
 
 def leave_err(e, loc_, msg):
-    """Like `throw_err` where no error channel exists: the error leaves by `compile_errs`."""
+    """Like `fail_err` where no error channel exists: the error leaves by `compile_errs`."""
     return _err_out(e, loc_, msg, lambda errs: compile_errs(e, errs))
 
 
@@ -1667,6 +1679,14 @@ def returns_to(expr, label):
             or returns_to(c["exception_type"], label)
             or returns_to(c["body"], label)
         )
+    # The `fails` markers: a failure returns to its function or boundary once resolved, its errors are an
+    # expression; a boundary's expression and a failing function's body are their own.
+    if kind == fails.FAIL:
+        return returns_to(v, label)
+    if kind == fails.BOUNDARY:
+        return returns_to(v["expr"], label)
+    if kind == fails.FAILING_FN:
+        return False
     raise AssertionError(kind)
 
 
@@ -1735,16 +1755,40 @@ def fn_def(e, out, target, name, arg_type, ret):
     out.append(e.let(name + "_b", e.def_func(e.v("d"), target + "." + name)))
     out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
     e.fn_sigs[name] = [arg_type, e.option_type_some(ret), e.option_type_none()]
+    e.fn_ret_types[name] = ret
     return e.v(name)
 
 
 def fn_impl(e, out, name, body_expr):
     sig = e.fn_sigs.pop(name)
+    if name in e.fail_types:
+        result_type, boxed = e.fail_types[name]
+        body_expr = e.mb._node(
+            fails.FAILING_FN,
+            {
+                # The body is one stage below the signature: the types are lowered into it.
+                "body": body_expr,
+                "result_type": e.lower(result_type if boxed is None else boxed),
+                "value_type": None if boxed is None else e.lower(result_type),
+            },
+        )
     out.append(e.func_impl(e.v(name + "_b"), sig[0], sig[1], sig[2], e.stage(body_expr)))
 
 
-def fn_throws(e, name, exception_type):
-    e.fn_sigs[name][2] = e.option_type_some(exception_type)
+def fails_imported(e, name, result_type, boxed=None):
+    """Registers `name`, a failing host function of an imported module bound under that name, as failing here (its
+    calls are unwrapped as the module's own are); `result_type` and `boxed` as its `fn_fails`."""
+    e.fail_types[name] = (result_type, boxed)
+
+
+def fn_fails(e, name, boxed=None):
+    """The host function `name` can fail: it returns `eresult(T)` of its declared result `T`, its body written as if
+    failures (`fail_err`, `must_ok`, calls to the module's other failing host functions) left it directly and its
+    returns were values (resolved by `fails`). A primitive `T` is carried as its box type `boxed` (an eresult holds
+    objects): returned as it, read back as `T`."""
+    result_type = e.fn_ret_types[name]
+    e.fail_types[name] = (result_type, boxed)
+    e.fn_sigs[name][1] = e.option_type_some(e.call(e.mb.types_eresult(), result_type if boxed is None else boxed))
 
 
 def accessor(e, x, obj, field, typ):
@@ -2503,7 +2547,7 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
         e.impl_interface(
             e.v(obj),
             asp_iface(e, "function"),
-            p("call", body(e, e.ret(try_er(e, hf_rec(e, h_fn, *h_args), cve_t(e))))),
+            p("call", body(e, e.ret(as_er(e, hf_rec(e, h_fn, *h_args), cve_t(e))))),
             p("exception_type", e.option_type_lowered_none()),
         )
     )
@@ -2889,7 +2933,7 @@ def conversion_method(e, x, obj, label, mod, op_, stmts):
                         "v",
                         unwrap_cve_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 ssa(
                                     e,
@@ -3324,7 +3368,7 @@ def handle_type(
                     e,
                     unwrap_cve_m(
                         e,
-                        try_er(
+                        as_er(
                             e,
                             e.call(
                                 e.lower(e.fld(e.v("values"), "retag_value")),
@@ -3651,7 +3695,7 @@ def fn_call_impl(
                                         "v",
                                         unwrap_cve_m(
                                             e,
-                                            try_er(
+                                            as_er(
                                                 e,
                                                 operand(
                                                     xx(e),
@@ -3686,7 +3730,7 @@ def fn_call_impl(
                                         "v",
                                         unwrap_cve_m(
                                             e,
-                                            try_er(
+                                            as_er(
                                                 e,
                                                 ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
                                                 cve_t(e),
@@ -4110,11 +4154,6 @@ def append_code(e, out, code_tp):
     return hf_rec(e, "h_append", e.p("out", out), e.p("code", code_tp))
 
 
-def must_throw(e, res):
-    """The `ok` of the eresult `res`; its errors are thrown (a host function declaring the errors)."""
-    return e.match_of(res, "__r", None, e.p("ok", e.v("__r")), e.p("errs", e.mb.throw_(e.v("__r"))))
-
-
 def retag_cv(e, cv, ty_, mod):
     return ok_cve(
         e,
@@ -4432,7 +4471,7 @@ def set_impl(e, x, obj, mod):
                 body(
                     e,
                     e.ret(
-                        try_er(
+                        as_er(
                             e,
                             hf_rec(
                                 e,
@@ -4470,7 +4509,7 @@ def bind_impl(e, x, obj, mod, binding):
                         "r",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,
@@ -4544,7 +4583,7 @@ def drop_reversed(e, xx_, loc_, cvs):
                     append_code(
                         e,
                         e.v("out"),
-                        must_throw(
+                        must_ok(
                             e,
                             e.call(
                                 e.mb.eval_drop_value(),
@@ -4835,7 +4874,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
     def key(i):
         return ptr_at(e, graft(e, e.v("keypc")), e.n(i))
 
-    return try_er(
+    return as_er(
         e,
         e.mb.labeled(
             "h",
@@ -4869,7 +4908,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
                 ),
                 e.let(
                     "args",
-                    unwrap_cve_t(
+                    must_ok(
                         e,
                         const_eval_in(
                             e,

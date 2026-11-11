@@ -14,7 +14,7 @@ import pathlib
 import subprocess
 import sys
 
-from . import dupcheck
+from . import dupcheck, fails
 from .eco_mb import EcoMb
 from .mb import module_json
 from .registry import modules
@@ -46,7 +46,9 @@ def build_text(file):
                 if e.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            return module_json(builder.module(EcoMb(project), *builder_args))
+            e = EcoMb(project)
+            exprs = builder.module(e, *builder_args)
+            return module_json(fails.resolve(e, exprs))
     raise KeyError(file)
 
 

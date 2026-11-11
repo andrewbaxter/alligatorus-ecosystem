@@ -52,7 +52,7 @@ from ..target_mb import (
     push,
     ret_m,
     str_,
-    try_er,
+    as_er,
     ty,
     unwrap_cve_m,
     unwrap_m,
@@ -397,7 +397,7 @@ def type_defs(e, x):
             e.let(
                 "v",
                 unwrap_cve_m(
-                    e, try_er(e, li._operand(e, xx(e), loc(e), e.v("mod"), e.v("exc_t"), a(e, "argument")), cve_t(e))
+                    e, as_er(e, li._operand(e, xx(e), loc(e), e.v("mod"), e.v("exc_t"), a(e, "argument")), cve_t(e))
                 ),
             ),
             e.let(

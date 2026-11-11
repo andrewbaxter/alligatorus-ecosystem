@@ -66,7 +66,7 @@ from ..target_mb import (
     fail_ret,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     has_b,
@@ -85,7 +85,7 @@ from ..target_mb import (
     ret_m,
     self_type,
     t,
-    throw_err,
+    fail_err,
     ty,
     ty_desc,
     type_aspect,
@@ -757,7 +757,7 @@ def module(e, kind):
         e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("elem", ty(e))),
         _types_t(e),
     )
-    fn_throws(e, "c_types", errs_t(e))
+    fn_fails(e, "c_types")
     fn_impl(
         e,
         x,
@@ -765,7 +765,7 @@ def module(e, kind):
         body(
             e,
             e.let("elem", a(e, "elem")),
-            *_type_parts(e, lambda msg: throw_err(e, loc(e), msg), None),
+            *_type_parts(e, lambda msg: fail_err(e, loc(e), msg), None),
             e.ret(
                 e.rec(
                     p("type", e.v("rt")),

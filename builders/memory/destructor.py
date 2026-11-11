@@ -68,7 +68,7 @@ from ..target_mb import (
     errs_t,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     has_b,
@@ -92,9 +92,9 @@ from ..target_mb import (
     self_type,
     staged_in,
     t,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -162,7 +162,7 @@ def _host_fns(e, x):
         ),
         code_t(e),
     )
-    fn_throws(e, "h_destroy", errs_t(e))
+    fn_fails(e, "h_destroy")
     fn_impl(
         e,
         x,
@@ -175,7 +175,7 @@ def _host_fns(e, x):
             e.let("ub", lookup(e, xx(e), e.v("under"), e.mb.eval_aspect_bind())),
             e.if_only(
                 e.not_(e.fld(e.v("ub"), "is_some")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -421,7 +421,7 @@ def _floor_join_fn(e, x):
 def _destroy_m(e, owned, cv, ret_inner):
     return unwrap_m(
         e,
-        try_er(
+        as_er(
             e,
             hf_rec(
                 e,
@@ -1834,7 +1834,7 @@ def floor_join(e, acc, typ, ret_inner):
         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("acc", acc), p("type", typ)),
     )
     if ret_inner is None:
-        return e.match_of(res, "__fj", None, p("ok", e.v("__fj")), p("errs", e.mb.throw_(e.v("__fj"))))
+        return tm.must_ok(e, res)
     return unwrap_m(e, res, ret_inner)
 
 

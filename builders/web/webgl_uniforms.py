@@ -26,7 +26,7 @@ from ..target_mb import (
     err_cve,
     errs_t,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     hf_rec,
@@ -47,12 +47,12 @@ from ..target_mb import (
     self_type,
     str_,
     t,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     unwrap_cve_m,
-    unwrap_cve_t,
+    must_ok,
     unwrap_m,
     xx,
     xx_t,
@@ -225,7 +225,7 @@ def module(e):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(cve_t(e)),
     )
-    fn_throws(e, "h_elements", errs_t(e))
+    fn_fails(e, "h_elements")
     _fn_def(e, x, "h_align", e.rec(e.p("v", int_t(e)), e.p("a", int_t(e))), int_t(e))
     fn_impl(
         e,
@@ -253,17 +253,17 @@ def module(e):
             e.let("els", e.list_new(e.mb.types_cve())),
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "argument has no value"),
+                fail_err(e, loc(e), "argument has no value"),
             ),
             e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_only(
                 e.not_(e.fld(e.v("tk"), "is_some")),
-                throw_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
+                fail_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
+                push(e, e.v("els"), must_ok(e, e.v("er"))),
             ),
             e.ret(e.v("els")),
         ),
@@ -601,7 +601,7 @@ def module(e):
                         "elems",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,

@@ -59,7 +59,7 @@ from ..target_mb import (
     errs_t,
     fn_def,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     handle_binding,
     handle_binds,
@@ -86,14 +86,14 @@ from ..target_mb import (
     self_type,
     str_,
     t,
-    throw_err,
-    try_er,
+    fail_err,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
     type_can_cast_from,
     unwrap_cve_m,
-    unwrap_cve_t,
+    must_ok,
     unwrap_m,
     up,
     variant_is,
@@ -166,13 +166,9 @@ def _opt_types(e, elem):
     """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types)."""
     return unwrap_m(
         e,
-        try_er(
-            e,
-            e.call(
-                e.lower(e.fld(e.v("option"), "types")),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem)),
-            ),
-            e.lower(e.fld(e.v("option"), "types_t")),
+        e.call(
+            e.lower(e.fld(e.v("option"), "types")),
+            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem)),
         ),
         cve_t(e),
     )
@@ -856,7 +852,7 @@ def module(e):
         e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
         str_(e),
     )
-    fn_throws(e, "h_str", errs_t(e))
+    fn_fails(e, "h_str")
     fn_impl(
         e,
         x,
@@ -865,7 +861,7 @@ def module(e):
             e,
             e.let(
                 "c",
-                unwrap_cve_t(e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv"))))),
+                must_ok(e, const_eval_in(e, xx(e), loc(e), e.stage(graft(e, a(e, "cv"))))),
             ),
             e.let(
                 "sk",
@@ -873,7 +869,7 @@ def module(e):
             ),
             e.if_only(
                 e.not_(e.fld(e.v("sk"), "is_some")),
-                throw_err(e, loc(e), "webidl: iface and member must be strings"),
+                fail_err(e, loc(e), "webidl: iface and member must be strings"),
             ),
             e.ret(
                 bim(
@@ -934,7 +930,7 @@ def module(e):
                         "iface",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,
@@ -962,7 +958,7 @@ def module(e):
                                 "mname",
                                 unwrap_m(
                                     e,
-                                    try_er(
+                                    as_er(
                                         e,
                                         hf_rec(
                                             e,
@@ -1332,17 +1328,13 @@ def module(e):
                                 "optr",
                                 unwrap_m(
                                     e,
-                                    try_er(
-                                        e,
-                                        e.call(
-                                            e.lower(e.fld(e.v("option"), "types")),
-                                            e.rec(
-                                                p("xx", xx(e)),
-                                                p("loc", loc(e)),
-                                                p("elem", e.fld(e.v("rhts"), "type")),
-                                            ),
+                                    e.call(
+                                        e.lower(e.fld(e.v("option"), "types")),
+                                        e.rec(
+                                            p("xx", xx(e)),
+                                            p("loc", loc(e)),
+                                            p("elem", e.fld(e.v("rhts"), "type")),
                                         ),
-                                        e.lower(e.fld(e.v("option"), "types_t")),
                                     ),
                                     cve_t(e),
                                 ),

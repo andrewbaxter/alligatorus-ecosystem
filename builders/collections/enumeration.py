@@ -67,7 +67,7 @@ from ..target_mb import (
     retag_values,
     self_type,
     t,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -497,13 +497,9 @@ def module(e, kind):
             "optr",
             unwrap_m(
                 e,
-                try_er(
-                    e,
-                    e.call(
-                        e.lower(e.fld(e.v("option"), "types")),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", e.v("et_t"))),
-                    ),
-                    e.lower(e.fld(e.v("option"), "types_t")),
+                e.call(
+                    e.lower(e.fld(e.v("option"), "types")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", e.v("et_t"))),
                 ),
                 cve_t(e),
             ),
