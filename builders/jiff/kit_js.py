@@ -6,7 +6,13 @@ without a payload takes `undefined`).
 Exports, by the spec's names (spec.py): every function (a function dependency, declared then
 implemented, taking its parameters as a tuple, one as itself; a fallible one returns its result union), every
 struct's type, every enum (`{type, <variant>...}`, payload-less variants), `e` and the result unions `r_<ty>`
-(`{type, <variant>...}`)."""
+(`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string).
+
+Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`) and a `sink` the object
+`JiffSink`, a growable byte buffer (`items`, a `Uint8Array` doubling when full, and `n`, the bytes used). The exported
+form of a function taking or returning a `text` takes and returns js strings instead (a `TextEncoder` encodes, a
+`TextDecoder` decodes); that of a printer has no sink parameter and returns the string it printed. A `text` inside a
+struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink functions are not exported."""
 
 from ..eco_mb import p
 from . import core, kit, spec
@@ -26,6 +32,19 @@ def prim_name(prim):
     return {"bool": "bool", "f64": "number"}.get(prim, "bigint")
 
 
+SINK_CAPACITY = 16
+
+
+def _public(f):
+    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
+    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
+
+
+def _exported(f):
+    """Whether the kit exports the function `f`: all but its own sink functions."""
+    return not (spec.is_kit_fn(f) and spec.is_printer(f))
+
+
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
@@ -37,6 +56,8 @@ class Body:
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
+        if spec.is_kit_type(prim):
+            return self._lo("t_" + prim)
         return self.e.lower(_js(self.e, prim_name(prim)))
 
     def struct(self, name):
@@ -69,6 +90,8 @@ class TopBody:
         self.e = e
 
     def prim(self, prim):
+        if spec.is_kit_type(prim):
+            return self.e.v("t_" + prim)
         return _js(self.e, prim_name(prim))
 
     def struct(self, name):
@@ -104,9 +127,147 @@ def _union(e, x, tb, name, variants):
     x.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
 
 
+def _object(e, x, bind, name, fields, methods):
+    """The declared js object type `bind` named `name`: `fields` and `methods` ({name: type expression})."""
+    x.append(e.let(bind, e.call(_js(e, "object"), e.rec(p("name", e.s(name))))))
+    members = [p("object", e.v(bind)), p("fields", e.rec(*fields)), p("methods", e.rec(*methods))]
+    x.append(e.call(_js(e, "members"), e.rec(*members)))
+
+
+def _text_decls(e, x):
+    """The text types (`t_text`, `t_sink`), `TextEncoder` and `TextDecoder` (`enc_t`, `enc_new`, `dec_t`,
+    `dec_new`) and the `Uint8Array` constructor `u8_new`."""
+    x.append(e.let("t_text", e.fld(_js(e, "uint8array"), "type")))
+    x.append(e.let("u8_new", e.fld(_js(e, "uint8array"), "new")))
+    _object(e, x, "enc_t", "TextEncoder", [], [p("encode", _fn_t(e, [_js(e, "string")], e.v("t_text")))])
+    _object(e, x, "dec_t", "TextDecoder", [], [p("decode", _fn_t(e, [e.v("t_text")], _js(e, "string")))])
+    for bind, name, ty in [("enc_new", "TextEncoder", "enc_t"), ("dec_new", "TextDecoder", "dec_t")]:
+        ctor = e.call(_js(e, "ctor"), e.rec(p("params", e.tup()), p("ret", e.v(ty))))
+        x.append(e.let(bind, e.call(_js(e, "global_fn"), e.rec(p("name", e.s(name)), p("ty", ctor)))))
+    _object(e, x, "t_sink", "JiffSink", [p("items", e.v("t_text")), p("n", _js(e, "number"))], [])
+
+
+def _dep(e, x, bind, name, params, ty, code):
+    """The js function dependency `bind` (declared, then given the staged body `code`)."""
+    declared = e.rec(p("name", e.s(name)), p("params", e.tup(*[e.s(n) for n in params])), p("ty", ty))
+    x.append(e.let(bind, e.call(_js(e, "func_declare"), declared)))
+    x.append(e.let(bind, e.call(_js(e, "func_impl"), e.rec(p("dep", e.v(bind)), p("body", e.stage(code))))))
+
+
+def _num(e, value):
+    return e.mb.as_(e.n(value), e.lower(_js(e, "number")))
+
+
+def _to_number(e, x):
+    return e.call_m(x, "to_float", e.lower(_js(e, "number")))
+
+
+def _to_bigint(e, x):
+    return e.call_m(x, "trunc", e.lower(_js(e, "bigint")))
+
+
+def _decode(e, bytes_):
+    return e.call_m(e.call(e.lower(e.v("dec_new")), e.tup()), "decode", bytes_)
+
+
+def _text_deps(e, x):
+    """`text_from_string`, `text_to_string`, `sink_new` (an empty sink) and `sink_text` (a sink's bytes as a
+    string)."""
+    string, text, sink = _js(e, "string"), e.v("t_text"), e.v("t_sink")
+    encode = e.call_m(e.call(e.lower(e.v("enc_new")), e.tup()), "encode", e.v("s"))
+    _dep(e, x, "text_from_string", "jiff_text_from_string", ["s"], _fn_t(e, [string], text), e.seq(e.ret(encode)))
+    _dep(
+        e,
+        x,
+        "text_to_string",
+        "jiff_text_to_string",
+        ["t"],
+        _fn_t(e, [e.v("t_text")], _js(e, "string")),
+        e.seq(e.ret(_decode(e, e.v("t")))),
+    )
+    fresh = e.rec(p("items", e.call(e.lower(e.v("u8_new")), _num(e, SINK_CAPACITY))), p("n", _num(e, 0)))
+    _dep(e, x, "sink_new", "jiff_sink_new", [], _fn_t(e, [], sink), e.seq(e.ret(e.mb.as_(fresh, e.lower(sink)))))
+    used = e.call_m(e.fld(e.v("w"), "items"), "subarray", e.tup(_num(e, 0), e.fld(e.v("w"), "n")))
+    _dep(
+        e,
+        x,
+        "sink_text",
+        "jiff_sink_text",
+        ["w"],
+        _fn_t(e, [e.v("t_sink")], _js(e, "string")),
+        e.seq(e.ret(_decode(e, used))),
+    )
+
+
+def _kit_body(e, f):
+    """The body (statements) of the kit function `f` (text.py): a text is a `Uint8Array`, a sink a `JiffSink`."""
+    v, mb = e.v, e.mb
+    items, n = e.fld(v("w"), "items"), e.fld(v("w"), "n")
+
+    def grow():
+        """Doubles the sink's bytes when they are full."""
+        items_ = e.fld(v("w"), "items")
+        grown = e.call(e.lower(v("u8_new")), mb.operator_mul(e.fld(items_, "length"), _num(e, 2)))
+        return e.if_only(
+            e.eq(e.fld(v("w"), "n"), e.fld(e.fld(v("w"), "items"), "length")),
+            e.seq(
+                e.let("grown", grown),
+                e.call_m(v("grown"), "set", e.tup(e.fld(v("w"), "items"), _num(e, 0))),
+                mb.set(e.fld(v("w"), "items"), v("grown")),
+            ),
+        )
+
+    bodies = {
+        "text_len": lambda: [e.ret(_to_bigint(e, e.fld(v("t"), "length")))],
+        "text_byte": lambda: [e.ret(_to_bigint(e, e.call_m(v("t"), "at", _to_number(e, v("i")))))],
+        "text_sub": lambda: [
+            e.ret(e.call_m(v("t"), "subarray", e.tup(_to_number(e, v("start")), _to_number(e, v("end")))))
+        ],
+        "sink_push": lambda: [
+            grow(),
+            mb.set(e.call_m(items, "at", e.fld(v("w"), "n")), _to_number(e, v("b"))),
+            mb.set(n, mb.operator_add(e.fld(v("w"), "n"), _num(e, 1))),
+            e.ret(_to_bigint(e, e.fld(v("w"), "n"))),
+        ],
+        "sink_len": lambda: [e.ret(_to_bigint(e, e.fld(v("w"), "n")))],
+    }
+    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    return bodies[f.name]()
+
+
+def _public_ty(tb, ty):
+    """The type of `ty` in an exported form: a js string for a `text`."""
+    return _js(tb.e, "string") if ty == "text" else kit.ty_of(tb, ty)
+
+
+def _public_body(e, body, f):
+    """The exported form of `f` (`_public`): its `text` parameters encoded, a fresh sink for a printer, its `text`
+    result (or the printed text) decoded."""
+    args = []
+    for name, ty in f.params:
+        if ty == "text":
+            args.append(e.call(e.lower(e.v("text_from_string")), e.v(name)))
+        elif ty == "sink":
+            args.append(e.v("sink"))
+        else:
+            args.append(e.v(name))
+    call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
+    if spec.is_printer(f):
+        return e.seq(
+            e.let("sink", e.call(e.lower(e.v("sink_new")), e.tup())),
+            call,
+            e.ret(e.call(e.lower(e.v("sink_text")), e.v("sink"))),
+        )
+    if f.ret == "text":
+        return e.seq(e.ret(e.call(e.lower(e.v("text_to_string")), call)))
+    return e.seq(e.ret(call))
+
+
 def module(e):
     tb = TopBody(e)
     x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("js", e.import_local("js", "js-es2020.atz"))]
+    _text_decls(e, x)
+    _text_deps(e, x)
     for s in spec.structs_for(REPR):
         x.append(e.let("s_" + s.name, e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_" + s.name))))))
     for name, variants in kit.enums():
@@ -135,14 +296,30 @@ def module(e):
             )
         )
     for f in spec.FNS:
-        code = e.seq(e.ret(kit.core_call(e, Body(e, f), f, REPR)))
+        if spec.is_kit_fn(f):
+            code = e.seq(*_kit_body(e, f))
+        else:
+            code = e.seq(e.ret(kit.core_call(e, Body(e, f), f, REPR)))
         x.append(
             e.let(
                 "fn_" + f.name,
                 e.call(_js(e, "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
             )
         )
-    exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
+    public = [f for f in spec.FNS if _exported(f)]
+    for f in public:
+        if not _public(f):
+            continue
+        params = [(n, ty) for n, ty in f.params if ty != "sink"]
+        ret = _js(e, "string") if spec.is_printer(f) else _public_ty(tb, f.ret)
+        if f.fallible:
+            ret = e.v("ut_" + spec.result_name(f.ret))
+        ty = _fn_t(e, [_public_ty(tb, t_) for _, t_ in params], ret)
+        _dep(
+            e, x, "fnp_" + f.name, "jiff_" + f.name + "_str", [n for n, _ in params], ty, _public_body(e, Body(e, f), f)
+        )
+    exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
+    exports += [p(n, e.v(n)) for n in ["text_from_string", "text_to_string"]]
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR)]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]

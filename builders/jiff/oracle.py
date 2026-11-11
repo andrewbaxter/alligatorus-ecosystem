@@ -71,7 +71,7 @@ fn value<T: Out>(v: T) {
 fn result<T: Out, E: Display>(r: Result<T, E>) {
     match r {
         Ok(v) => println!("v {}", v.out()),
-        Err(e) => println!("e {}", e),
+        Err(e) => println!("e {}", e.to_string().replace('\\n', "\\\\n")),
     }
 }
 
@@ -79,11 +79,32 @@ fn main() {
 """
 
 
+def rust_str(text):
+    """The Rust string literal of `text`."""
+    out = []
+    for ch in text:
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif ord(ch) < 0x20:
+            out.append("\\u{%x}" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
 def _rust_args(f, args):
+    """The template fields of a case's arguments (a printer's case has none for its sink)."""
     fields = {}
-    for i, ((_, ty), arg) in enumerate(zip(f.params, args)):
-        # a bool as Rust's literal
-        fields["a" + str(i)] = ("true" if arg else "false") if ty == "bool" else arg
+    params = [(n, ty) for n, ty in f.params if ty != "sink"]
+    assert len(params) == len(args), (f.name, args)
+    for i, ((_, ty), arg) in enumerate(zip(params, args)):
+        # a bool as Rust's literal, a text as a string literal
+        if ty == "bool":
+            fields["a" + str(i)] = "true" if arg else "false"
+        elif ty == "text":
+            fields["a" + str(i)] = rust_str(arg)
+        else:
+            fields["a" + str(i)] = arg
         if ty in STRUCT_ARGS:
             prefix, template = STRUCT_ARGS[ty]
             fields[prefix + str(i)] = template(arg) if callable(template) else template.format(**arg)

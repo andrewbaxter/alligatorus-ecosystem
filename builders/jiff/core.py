@@ -1,11 +1,12 @@
 """jiff.atz: the logic of the jiff port, belonging to no target.
 
-Every export is a const function, one per function of the spec (spec.py), named as the function (a function with a
-body per i128 representation has one per representation, `<name>__<repr>`): called from
-inside a target function body with a record of ops (values of the caller's target), it stages the function's body
+Every export is a const function, one per function of the spec (spec.py) but the kit functions (whose bodies the
+kits write), named as the function (a function with a body per i128 representation has one per representation,
+`<name>__<repr>`): called from inside a target function body with a record of ops (values of the caller's target),
+it stages the function's body
 in the caller's context. The ops (`ops(f)`):
 
-    t_<prim>        the target's type for each abstract prim (i8 i16 i32 i64 bool)
+    t_<prim>        the target's type for each abstract prim (i8 i16 i32 i64 bool) and kit type (text sink)
     s_<struct>      each struct's type: a record literal cast to it constructs one
     n_<enum>        each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
     o_<ty>          each option (`spec.option`): the target's option of `ty`, with the constructors `some(v)` and
@@ -48,7 +49,7 @@ def int_const(e, value, ty):
 
 def _all_ops(f):
     return (
-        ["t_" + prim for prim in spec.PRIMS]
+        ["t_" + prim for prim in spec.PRIMS + spec.KIT_TYPES]
         + ["s_" + s.name for s in spec.STRUCTS]
         + ["n_" + n.name for n in spec.ENUMS]
         + ["o_" + ty for ty in spec.OPTIONS]
@@ -87,6 +88,8 @@ def exports():
     function with a body per representation."""
     out = []
     for f in spec.FNS:
+        if spec.is_kit_fn(f):
+            continue
         if isinstance(f.gen, dict):
             out.extend((export_name(f, r), f, r, f.gen[r]) for r in spec.REPRS)
         else:
@@ -122,7 +125,7 @@ class Ctx:
         assert not spec.is_option(ty), ty
         if spec.is_enum(ty):
             return self.e.fld(self.op("n_" + ty), "type")
-        return self.op(("t_" if spec.is_prim(ty) else "s_") + ty)
+        return self.op(("t_" if spec.is_prim(ty) or spec.is_kit_type(ty) else "s_") + ty)
 
     def enum(self, name, variant, payload=None):
         """The enum `name`'s value `variant` (carrying `payload` when the variant has one)."""

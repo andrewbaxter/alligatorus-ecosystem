@@ -10,7 +10,14 @@ Exports, by the spec's names (spec.py):
   variant (`ok`, `err` for a result).
 
 The abstract prims are `byte short int long` (i8 to i64), `double` (f64) and `bool`; an i128 is the struct
-`i128_limbs` (two i64 limbs: the JVM has no 128-bit integer)."""
+`i128_limbs` (two i64 limbs: the JVM has no 128-bit integer).
+
+Text (spec.KIT_TYPES): a `text` is a `list(byte)` of UTF-8 bytes (`eval.str_utf8` yields a fixed array, which no
+code can make, so its bytes are copied into a list) and a `sink` the object `jiff sink` over a `list(byte)` (`push`,
+`len`, `text`). The exported form of a function taking or returning a `text` takes and returns strings instead;
+that of a printer has no sink parameter and returns the string it printed. A `text` inside a struct stays a
+`list(byte)` (`text_to_string` reads it). `text_from_string` and `text_to_string` are exported; the kit's sink
+functions are not."""
 
 from . import core, kit, spec
 
@@ -21,6 +28,20 @@ REPR = "limbs"
 I128_LIMBS = "i128_limbs"
 
 PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long", "f64": "double"}
+
+
+def _exported(f):
+    """Whether the kit exports the function `f`: all but its own sink functions."""
+    return not (spec.is_kit_fn(f) and spec.is_printer(f))
+
+
+def _public(f):
+    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
+    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
+
+
+def _text_t(e):
+    return e.list_type(e.mb.types_byte())
 
 
 class Body:
@@ -34,6 +55,10 @@ class Body:
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
+        if prim == "text":
+            return _text_t(self.e)
+        if prim == "sink":
+            return self.sink()
         if prim == "bool":
             return self.e.mb.types_bool()
         if prim == "i128":
@@ -42,6 +67,9 @@ class Body:
 
     def struct(self, name):
         return self.e.lower(self.e.fld(self.e.v("rb_" + name), "type"))
+
+    def sink(self):
+        return self.e.lower(self.e.fld(self.e.v("ob_sink"), "type"))
 
     def union(self, name):
         return self._lo("u_" + name)
@@ -60,7 +88,7 @@ class Body:
         return self._lo("fn_" + name)
 
     def param(self, name):
-        return self.params[name]
+        return self.params[name]()
 
     def core(self):
         return self._lo("jiff")
@@ -74,6 +102,9 @@ class TopBody(Body):
 
     def struct(self, name):
         return self.e.fld(self.e.v("rb_" + name), "type")
+
+    def sink(self):
+        return self.e.fld(self.e.v("ob_sink"), "type")
 
     def enum_type(self, name):
         return self.e.fld(self.e.v("ub_n_" + name), "type")
@@ -115,6 +146,136 @@ def _union(e, x, top, name, variants):
     )
 
 
+def _sink(e, x):
+    """The sink object `ob_sink`: `push(b)` appends the byte `b` (an int), `len()` its length (a long), `text()` its
+    bytes as a string (the core writes UTF-8 only: other bytes are a panic)."""
+    mb = e.mb
+    items = lambda: e.fld(e.v("inner"), "items")  # noqa: E731
+    x.append(e.let("ob_sink", e.def_object(e.v("d"), "jiff sink")))
+    x.append(e.object_impl(e.v("ob_sink"), e.rec(e.p("items", _text_t(e)))))
+
+    def method(name, arg, ret, body):
+        ret_t = e.option_type_some(ret) if ret is not None else e.option_type_none()
+        x.append(e.method_impl(e.v("ob_sink"), name, arg, ret_t, e.stage(body)))
+
+    method("push", mb.types_int(), None, e.push(items(), e.call_m(e.v("arg"), "wrap", mb.types_byte())))
+    method("len", e.tup(), mb.types_long(), e.seq(e.ret(e.call_m(e.fld(items(), "len"), "wrap", mb.types_long()))))
+    method("text", e.tup(), mb.types_string(), e.seq(e.ret(_utf8_string(e, items()))))
+
+
+def _utf8_string(e, bytes_):
+    """The string of the UTF-8 `bytes_` (a `list(byte)`)."""
+    return e.match_of(
+        e.call(e.eval_builtin("str_from_utf8"), bytes_),
+        "__s",
+        None,
+        e.p("some", e.v("__s")),
+        e.p("none", e.mb.panic(e.s("jiff: a text is not UTF-8"))),
+    )
+
+
+def _bytes_loop(e, label, index, end, *stmts):
+    """`for <index> in <index>..end`: the local `index` (bound already) counting up to `end` (an expression without
+    effects, made fresh each use by the thunk `end`), `stmts` run for each."""
+    mb = e.mb
+    return mb.labeled(
+        label,
+        mb.loop(
+            e.seq(
+                e.if_only(mb.operator_ge(e.v(index), end()), mb.return_label(label)),
+                *stmts,
+                mb.set(e.v(index), mb.operator_add(e.v(index), e.mb.as_(e.n(1), e.mb.types_long()))),
+            )
+        ),
+    )
+
+
+def _kit_body(e, body, f):
+    """The body of the kit function `f` (text.py): a text is a `list(byte)`, a sink a `jiff sink`."""
+    mb = e.mb
+    a = body.param
+
+    def int_(x):
+        return e.call_m(x, "wrap", mb.types_int())
+
+    def long_(x):
+        return e.call_m(x, "wrap", mb.types_long())
+
+    def sub():
+        return e.seq(
+            e.let("out", e.list_new(mb.types_byte())),
+            e.let("i", a("start")),
+            _bytes_loop(e, "sub", "i", lambda: a("end"), e.push(e.v("out"), e.call_m(a("t"), "get", int_(e.v("i"))))),
+            e.ret(e.v("out")),
+        )
+
+    bodies = {
+        "text_len": lambda: long_(e.fld(a("t"), "len")),
+        "text_byte": lambda: mb.operator_and(int_(e.call_m(a("t"), "get", int_(a("i")))), e.int_of(255)),
+        "text_sub": sub,
+        "sink_push": lambda: e.seq(e.call_m(a("w"), "push", a("b")), e.ret(e.call_m0(a("w"), "len"))),
+        "sink_len": lambda: e.call_m0(a("w"), "len"),
+    }
+    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    return bodies[f.name]()
+
+
+def _conversions(e, x):
+    """`text_from_string` (a string's UTF-8 bytes as a text) and `text_to_string`, functions of the set."""
+    mb = e.mb
+    from_ = e.seq(
+        e.let("out", e.list_new(mb.types_byte())),
+        e.foreach(e.call(mb.eval_str_utf8(), e.v("arg")), "b", e.push(e.v("out"), e.v("b"))),
+        e.ret(e.v("out")),
+    )
+    for name, arg, ret, code in [
+        ("text_from_string", mb.types_string(), _text_t(e), from_),
+        ("text_to_string", _text_t(e), mb.types_string(), _utf8_string(e, e.v("arg"))),
+    ]:
+        x.append(e.let("fb_" + name, e.def_func(e.v("d"), "jiff." + name)))
+        x.append(e.let("fn_" + name, e.fld(e.v("fb_" + name), "func")))
+        x.append(e.func_impl(e.v("fb_" + name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
+
+
+def _public_ty(top, ty):
+    """The type of `ty` in an exported form: a string for a `text`."""
+    return e_string(top.e) if ty == "text" else kit.ty_of(top, ty)
+
+
+def e_string(e):
+    return e.mb.types_string()
+
+
+def _public_code(e, f, params):
+    """The exported form of `f` (`_public`) over its parameters `params` ({name: expression}): its `text` parameters
+    as texts, a fresh sink for a printer, its `text` result (or the printed text) as a string."""
+    lo = lambda name: e.lower(e.v(name))  # noqa: E731
+    args = []
+    for name, ty in f.params:
+        if ty == "text":
+            args.append(e.call(lo("fn_text_from_string"), params[name]()))
+        elif ty == "sink":
+            args.append(e.v("sink"))
+        else:
+            args.append(params[name]())
+    call = e.call(lo("fn_" + f.name), args[0] if len(args) == 1 else e.tup(*args))
+    if spec.is_printer(f):
+        fresh = e.call(e.lower(e.fld(e.v("ob_sink"), "new")), e.rec(e.p("items", e.list_new(e.mb.types_byte()))))
+        return e.seq(e.let("sink", fresh), call, e.ret(e.call_m0(e.v("sink"), "text")))
+    if f.ret == "text":
+        return e.call(lo("fn_text_to_string"), call)
+    return call
+
+
+def _arg(e, top, params, ty_of):
+    """The argument type of a function over `params` ((name, ty)) and a thunk making each parameter's expression,
+    by name."""
+    types = [ty_of(top, ty) for _, ty in params]
+    if len(params) == 1:
+        return types[0], {params[0][0]: lambda: e.v("arg")}
+    return e.tup(*types), {name: (lambda i=i: e.mb.field(e.v("arg"), e.n(i))) for i, (name, _) in enumerate(params)}
+
+
 def module(e):
     x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("d", e.define()), e.option_type_let()]
     top = TopBody(e)
@@ -127,25 +288,40 @@ def module(e):
         x.append(e.call_m(e.v("rb_" + s.name), "impl", e.rec(*[e.p(n, kit.ty_of(top, ty)) for n, ty in s.fields])))
     for name, variants in kit.unions():
         _union(e, x, top, name, variants)
+    _sink(e, x)
+    _conversions(e, x)
+    public = [f for f in spec.FNS if _exported(f)]
     for f in spec.FNS:
         x.append(e.let("fb_" + f.name, e.def_func(e.v("d"), "jiff." + f.name)))
         x.append(e.let("fn_" + f.name, e.fld(e.v("fb_" + f.name), "func")))
-    for f in spec.FNS:
-        types = [kit.ty_of(top, ty) for _, ty in f.params]
-        if len(f.params) == 1:
-            arg = types[0]
-            params = {f.params[0][0]: e.v("arg")}
-        else:
-            arg = e.tup(*types)
-            params = {name: e.mb.field(e.v("arg"), e.n(i)) for i, (name, _) in enumerate(f.params)}
+    for f in public:
+        if _public(f):
+            x.append(e.let("fbp_" + f.name, e.def_func(e.v("d"), "jiff.public." + f.name)))
+            x.append(e.let("fnp_" + f.name, e.fld(e.v("fbp_" + f.name), "func")))
+
+    def ret_of(f, ty):
         if f.fallible:
-            ret = e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
+            return e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
+        return ty
+
+    for f in spec.FNS:
+        arg, params = _arg(e, top, f.params, kit.ty_of)
+        ret = ret_of(f, kit.ty_of(top, f.ret))
+        if spec.is_kit_fn(f):
+            code = _kit_body(e, Body(e, params), f)
         else:
-            ret = kit.ty_of(top, f.ret)
-        code = kit.core_call(e, Body(e, params), f, REPR)
+            code = kit.core_call(e, Body(e, params), f, REPR)
         x.append(e.func_impl(e.v("fb_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
+    for f in public:
+        if not _public(f):
+            continue
+        arg, params = _arg(e, top, [(n, ty) for n, ty in f.params if ty != "sink"], _public_ty)
+        ret = ret_of(f, e_string(e) if spec.is_printer(f) else _public_ty(top, f.ret))
+        code = _public_code(e, f, params)
+        x.append(e.func_impl(e.v("fbp_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     x.append(e.finish(e.v("d")))
-    exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
+    exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
+    exports += [e.p(n, e.v("fn_" + n)) for n in ["text_from_string", "text_to_string"]]
     exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.structs_for(REPR)]
     exports += [e.p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [e.p(name, e.v("u_" + name)) for name, _ in kit.unions()]

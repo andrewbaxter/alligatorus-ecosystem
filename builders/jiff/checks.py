@@ -7,8 +7,14 @@ An expected value is a JSON value of the function's return type (an int, a float
 `{"none": null}`);
 a fallible function's is `{"ok": value}` or `{"err": [variant, payload]}` (payload null without one).
 
-A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py) and
-`fail(index)` (a statement ending the run)."""
+A text (spec.KIT_TYPES) is a JSON string: the root's `string(value)` is the target's string of it (what a kit's
+exported function takes and returns), `text(value)` the kit's `text` of it (what a struct holds) and `text_out(x)`
+a kit `text` as the target's string; texts compare by the kit's `text_eq`. A printer's case has no argument for its
+sink: the root's `sink()` is the target's buffer argument (None where the exported form has no sink parameter) and
+the expected value is the printed text.
+
+A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py),
+`fail(index)` (a statement ending the run) and the text forms above."""
 
 from . import core, spec
 
@@ -30,6 +36,8 @@ def const(e, body, ty, value):
     """The constant `value` (a JSON value) of the type reference `ty`."""
     if ty == "i128":
         return _i128(e, body, value)
+    if ty == "text":
+        return body.text(value)
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
     if ty == "f64":
@@ -51,9 +59,13 @@ def const(e, body, ty, value):
     return e.mb.as_(e.rec(*[e.p(n, const(e, body, fty, value[n])) for n, fty in s.fields]), body.struct(ty))
 
 
-def _differs(e, body, ty, got, value):
-    """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`."""
+def _differs(e, body, ty, got, value, public=False):
+    """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`
+    (`public`: a text is the target's string, an exported function's result, else the kit's `text`)."""
     global _N
+    if ty == "text":
+        text = got() if public else body.text_out(got())
+        return e.not_(e.call(body.fn("text_eq"), e.tup(text, body.string(value))))
     if ty == "i128":
         return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
     if spec.is_prim(ty):
@@ -118,16 +130,28 @@ def case_stmt(e, body, index, case, expected):
     # the payload bindings are numbered per case: a root's names depend on its cases alone
     _N = 0
     f = spec.fn_named(case.fn)
-    args = [const(e, body, ty, case.args[i]) for i, (_, ty) in enumerate(f.params)]
+    values = iter(case.args)
+    args = []
+    for _, ty in f.params:
+        if ty == "sink":
+            sink = body.sink()
+            if sink is not None:
+                args.append(sink)
+        elif ty == "text":
+            args.append(body.string(next(values)))
+        else:
+            args.append(const(e, body, ty, next(values)))
+    assert next(values, None) is None, case
     call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
     name = "c" + str(index)
+    ret = "text" if spec.is_printer(f) else f.ret
     if not f.fallible:
         return e.seq(
             e.let(name, call),
-            e.if_only(_differs(e, body, f.ret, lambda: e.v(name), expected), body.fail(index)),
+            e.if_only(_differs(e, body, ret, lambda: e.v(name), expected, public=True), body.fail(index)),
         )
     if "ok" in expected:
-        ok = e.if_only(_differs(e, body, f.ret, lambda: e.v(name + "_v"), expected["ok"]), body.fail(index))
+        ok = e.if_only(_differs(e, body, ret, lambda: e.v(name + "_v"), expected["ok"], public=True), body.fail(index))
         err = body.fail(index)
     else:
         ok = body.fail(index)

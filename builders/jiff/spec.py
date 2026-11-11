@@ -17,6 +17,13 @@ from collections import namedtuple
 # The abstract prims every kit maps to a type of its target.
 PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 
+# The kit types (docs/jiff.md, Text): opaque to the core, each kit's own. `text` is a run of UTF-8 bytes the core
+# reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`).
+# A kit's public API takes and returns its target's string type where a function's own parameter or result is a
+# `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
+# printer) returns the text it printed.
+KIT_TYPES = ["text", "sink"]
+
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
 # target has none (wat, dynamic). A function over i128 values (int128.py) has a body per representation.
@@ -27,7 +34,8 @@ Struct = namedtuple("Struct", ["name", "fields", "repr"])
 # `payload`: a type reference, or None (no payload).
 Variant = namedtuple("Variant", ["name", "payload"])
 # `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body, or
-# {repr: gen} for a function with a body per i128 representation (`repr_fn`).
+# {repr: gen} for a function with a body per i128 representation (`repr_fn`), or None for a kit function
+# (`kit_fn`: every kit writes its own body).
 Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
 # A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
 # struct's fields).
@@ -115,6 +123,26 @@ def repr_fn(name, params, ret, gens, calls=()):
     assert all(f.name != name for f in FNS), name
     FNS.append(Fn(name, list(params), ret, False, list(calls), dict(gens)))
     AREA_OF[name] = _registering_area()
+
+
+def kit_fn(name, params, ret):
+    """Registers the kit function `name` (over the kit types, KIT_TYPES): no core body, each kit writes its own."""
+    assert all(f.name != name for f in FNS), name
+    FNS.append(Fn(name, list(params), ret, False, [], None))
+    AREA_OF[name] = _registering_area()
+
+
+def is_kit_fn(f):
+    return f.gen is None
+
+
+def is_kit_type(ty):
+    return ty in KIT_TYPES
+
+
+def is_printer(f):
+    """A function printing to a `sink` parameter (its public form returns the text it printed)."""
+    return any(ty == "sink" for _, ty in f.params)
 
 
 def gens_of(f):
@@ -324,7 +352,7 @@ def types_used():
     refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
     for ty in refs:
         inner = option_inner(ty) if is_option(ty) else ty
-        assert is_prim(inner) or is_enum(inner) or inner in [s.name for s in STRUCTS], ty
+        assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in [s.name for s in STRUCTS], ty
     return refs
 
 
@@ -354,3 +382,9 @@ assert len(_names) == len(set(_names)), sorted({n for n in _names if _names.coun
 for _f in FNS:
     for _callee in _f.calls:
         fn_named(_callee)
+    # a sink is only ever a parameter
+    assert all(ty != "sink" for ty in [_f.ret] + [t for s in STRUCTS for _, t in s.fields]), _f.name
+    # a printer returns the sink's length (an i64) and can't fail: its public form returns the printed text
+    assert not is_printer(_f) or (_f.ret == "i64" and not _f.fallible), _f.name
+    # a fallible function's result union holds no text (its public form would need a result union of the string)
+    assert not (_f.fallible and _f.ret == "text"), _f.name

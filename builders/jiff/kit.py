@@ -1,7 +1,7 @@
 """What every jiff kit shares: the record of ops a function body's const function call takes (core.ops), built from
 a kit's `Body`, which gives each op's value where the body is staged:
 
-    prim(prim)          the target type of an abstract prim
+    prim(prim)          the target type of an abstract prim or a kit type (`text`, `sink`)
     struct(name)        a struct's type
     option(ty)          the option of `ty`'s op value (its `some` and `none` constructors); option_type(ty) its type
     union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
@@ -15,7 +15,7 @@ from . import core, spec
 
 def ty_of(body, ty):
     """The target type of the type reference `ty`."""
-    if spec.is_prim(ty):
+    if spec.is_prim(ty) or spec.is_kit_type(ty):
         return body.prim(ty)
     if spec.is_option(ty):
         return body.option_type(spec.option_inner(ty))
@@ -41,7 +41,8 @@ def op_value(e, body, f, name):
 
 def core_call(e, body, f, repr):
     """The call of `f`'s const function in jiff.atz for the i128 representation `repr` (the kit's): the function's
-    body, staged here."""
+    body, staged here (a kit function has none: the kit writes its body)."""
+    assert not spec.is_kit_fn(f), f.name
     ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f, repr)]
     return e.call(e.fld(body.core(), core.export_name(f, repr)), e.rec(*ops))
 

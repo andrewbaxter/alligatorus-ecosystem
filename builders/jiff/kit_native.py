@@ -10,10 +10,17 @@ Exports, by the spec's names (spec.py):
 - every enum (`weekday`, ...): `{type, <variant>...}`, a union of payload-less variants (a constructor takes `()`);
 - `e`, the error union, and `r_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
   variant;
-- `fn_t_<name>`, every function's type.
+- `fn_t_<name>`, every function's type;
+- `str_t`, `str_of` (slice-<target>.atz's `slice(u8)`: the text), `bytes_t`, `bytes_own`, `bytes_mut`, `bytes_new`
+  (vec-<target>.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
 
 The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`, and on
-wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs)."""
+wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs).
+
+Text (spec.KIT_TYPES): a `text` is a `str`, read directly, and a `sink` is a `bytes_mut`, the caller's buffer
+(text-wasm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
+appended (it points into the buffer: read it before the buffer grows again); the kit's sink functions are not
+exported."""
 
 from ..eco_mb import p
 from . import core, kit, spec
@@ -22,6 +29,14 @@ FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
 UNIONS = {"wasm": "union-wasm.atz", "llvm": "union-llvm.atz"}
 OPTIONS = {"wasm": "option-wasm.atz", "llvm": "option-llvm.atz"}
+SLICES = {"wasm": "slice-wasm.atz", "llvm": "slice-llvm.atz"}
+VECS = {"wasm": "vec-wasm.atz", "llvm": "vec-llvm.atz"}
+
+# The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
+# types and constructor, the byte.
+TEXT_BINDINGS = ["t_text", "str_of", "bytes_t", "bytes_own", "t_sink", "bytes_new", "t_u8"]
+# their export names
+TEXT_EXPORTS = {"t_text": "str_t", "t_sink": "bytes_mut"}
 
 PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "f64": "f64", "bool": "i1"}
 
@@ -48,6 +63,8 @@ class Body:
     def prim(self, prim):
         if prim == "i128":
             return self._lo("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self._lo("t_i128")
+        if spec.is_kit_type(prim):
+            return self._lo("t_" + prim)
         return self._lo("t_" + PRIMS[prim])
 
     def struct(self, name):
@@ -85,6 +102,8 @@ class SetupBody:
     def prim(self, prim):
         if prim == "i128":
             return self.e.v("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self.e.v("t_i128")
+        if spec.is_kit_type(prim):
+            return self.e.v("t_" + prim)
         return self.e.v("t_" + PRIMS[prim])
 
     def struct(self, name):
@@ -179,6 +198,64 @@ def _union(e, out, sb, name, variants):
     out.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
 
 
+def _text_setup(e, kind, out):
+    """Binds the text bindings (TEXT_BINDINGS) into the setup block `out`."""
+    lib = e.v("lib")
+    out.append(e.let("slice", e.import_local("slice", SLICES[kind])))
+    out.append(e.let("vec", e.import_local("vec", VECS[kind])))
+    out.append(e.let("t_u8", e.fld(lib, "u8")))
+    out.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
+    out.append(e.let("t_text", e.fld(e.v("str_r"), "type")))
+    out.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
+    out.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
+    for name, field in [("bytes_t", "type"), ("bytes_own", "own"), ("t_sink", "mut"), ("bytes_new", "new")]:
+        out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
+
+
+def _kit_body(e, body, f):
+    """The body (statements) of the kit function `f` (text.py): a text is a `str`, a sink a `bytes_mut`."""
+    v = e.v
+
+    def wrap(x, prim):
+        return e.call_m(x, "wrap", body.prim(prim))
+
+    def index(name):
+        return wrap(v(name), "i32")
+
+    def length(name):
+        return wrap(e.fld(v(name), "len"), "i64")
+
+    bodies = {
+        "text_len": lambda: [e.ret(length("t"))],
+        "text_byte": lambda: [e.ret(e.mb.as_(e.call_m(v("t"), "at", index("i")), body.prim("i32")))],
+        "text_sub": lambda: [e.ret(e.call_m(v("t"), "sub", e.tup(index("start"), index("end"))))],
+        "sink_push": lambda: [
+            e.call_m(v("w"), "push", e.call_m(v("b"), "wrap", e.lower(v("t_u8")))),
+            e.ret(length("w")),
+        ],
+        "sink_len": lambda: [e.ret(length("w"))],
+    }
+    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    return bodies[f.name]()
+
+
+def _printer_body(e, body, f):
+    """The exported form of the printer `f`: calls it, then yields the `str` view of what it appended to its
+    buffer."""
+    (w,) = [n for n, ty in f.params if ty == "sink"]
+    args = [e.v(n) for n, _ in f.params]
+    return e.seq(
+        e.let("start", e.fld(e.v(w), "len")),
+        e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args)),
+        e.ret(e.call_m(e.call_m(e.v(w), "slice", e.tup()), "sub", e.tup(e.v("start"), e.fld(e.v(w), "len")))),
+    )
+
+
+def _exported(f):
+    """Whether the kit exports the function `f`: all but its own sink functions."""
+    return not (spec.is_kit_fn(f) and spec.is_printer(f))
+
+
 def module(e, kind):
     sb = SetupBody(e, kind)
     structs = spec.structs_for(REPRS[kind])
@@ -187,6 +264,7 @@ def module(e, kind):
     prims = _prims(kind)
     for prim in prims:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
+    _text_setup(e, kind, setup)
     for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
     for kind_, item in _by_value_order(structs):
@@ -202,12 +280,17 @@ def module(e, kind):
     for name, variants in kit.unions():
         _union(e, setup, sb, name, variants)
     for f in spec.FNS:
-        setup.append(e.let("fn_t_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], _ret_t(sb, f))))
-    exported = ["t_" + prim for prim in prims]
+        params = [kit.ty_of(sb, ty) for _, ty in f.params]
+        setup.append(e.let("fn_t_" + f.name, _fn_t(e, params, _ret_t(sb, f))))
+        if spec.is_printer(f) and _exported(f):
+            setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], e.v("t_text"))))
+    printers = [f for f in spec.FNS if spec.is_printer(f) and _exported(f)]
+    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS
     exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
     exported += ["o_" + ty for ty in spec.OPTIONS]
     exported += ["fn_t_" + f.name for f in spec.FNS]
+    exported += ["fn_tp_" + f.name for f in printers]
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
     x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("lib", e.import_local("lib", LIBS[kind]))]
@@ -229,19 +312,31 @@ def module(e, kind):
             )
         )
     body = Body(e, kind)
+
+    def impl(name, code):
+        dep = e.rec(p("dep", e.v(name)), p("body", e.stage(code)))
+        x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
+
     for f in spec.FNS:
-        code = e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind])))
-        x.append(
-            e.let(
-                "fn_" + f.name,
-                e.call(e.fld(e.v("lib"), "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
-            )
+        if spec.is_kit_fn(f):
+            impl("fn_" + f.name, e.seq(*_kit_body(e, body, f)))
+        else:
+            impl("fn_" + f.name, e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind]))))
+    for f in printers:
+        declared = e.rec(
+            p("name", e.s("jiff_" + f.name + "_str")),
+            p("params", e.tup(*[e.s(n) for n, _ in f.params])),
+            p("ty", e.v("fn_tp_" + f.name)),
         )
-    exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
+        x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
+        impl("fnp_" + f.name, _printer_body(e, body, f))
+    public = [f for f in spec.FNS if _exported(f)]
+    exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
+    exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
     exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
     exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.OPTIONS]
-    exports += [p("fn_t_" + f.name, e.v("fn_t_" + f.name)) for f in spec.FNS]
+    exports += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
     x.append(e.ret(e.rec(*exports)))
     return x

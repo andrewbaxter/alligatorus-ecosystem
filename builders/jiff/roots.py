@@ -75,17 +75,45 @@ class DynamicBody:
     def fail(self, index):
         return self.e.mb.panic(self.e.s("jiff: case " + str(index) + " failed"))
 
+    def string(self, value):
+        return self.e.s(value)
+
+    def text(self, value):
+        return self.e.call(self.fn("text_from_string"), self.string(value))
+
+    def text_out(self, x):
+        return self.e.call(self.fn("text_to_string"), x)
+
+    def sink(self):
+        return None
+
 
 def dynamic(e, area):
     return [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)), *_stmts(e, area, DynamicBody(e))]
 
 
 class NativeBody:
-    """The entry function's view: module bindings one stage up."""
+    """The entry function's view: module bindings one stage up. A text constant is a `cstr_dep` bound at the module
+    level (`texts`: {text: binding name}); a printer appends to the chunk function's buffer `out`."""
 
     def __init__(self, e, kind):
         self.e = e
         self.kind = kind
+        self.texts = {}
+
+    def string(self, value):
+        if value not in self.texts:
+            self.texts[value] = "text_" + str(len(self.texts))
+        return self.e.mb.as_(self.e.call(self.e.lower(self.e.v(self.texts[value])), self.e.tup()), self._jl("str_of"))
+
+    def text(self, value):
+        return self.string(value)
+
+    def text_out(self, x):
+        return x
+
+    def sink(self):
+        return self.e.mb.as_(self.e.v("out"), self._jl("bytes_mut"))
 
     def _jl(self, name):
         return self.e.lower(self.e.fld(self.e.v("jiff"), name))
@@ -152,6 +180,15 @@ def native(e, kind, area):
         return e.ret(e.mb.labeled("main", e.seq(*stmts, e.mb.return_to("main", i32(e.n(0))))))
 
     chunks = _chunks(_stmts(e, area, body))
+    for value, name in body.texts.items():
+        dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(value)))
+        x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
+    if any(spec.is_printer(spec.fn_named(c.fn)) for c, _ in part_cases(*area)):
+        # the buffer the printers append to, owned by each chunk function
+        def out():
+            return e.let("out", e.mb.as_(e.call(body._jl("bytes_new"), e.tup()), body._jl("bytes_own")))
+
+        chunks = [[out(), *c] for c in chunks]
     bodies = [e.seq(main_block(c)) if kind == "llvm" else e.seq(*c) for c in chunks]
     names = _chunk_fns(e, x, lambda f: e.fld(e.v("lib"), f), lambda: e.fld(e.v("k"), "entry_t"), bodies)
     if kind == "llvm":
@@ -208,6 +245,18 @@ class JsBody:
     def fail(self, index):
         e = self.e
         return e.call(e.lower(e.v("exit")), e.mb.as_(e.n(index), e.lower(e.fld(e.v("js"), "number"))))
+
+    def string(self, value):
+        return self.e.mb.as_(self.e.s(value), self.e.lower(self.e.fld(self.e.v("js"), "string")))
+
+    def text(self, value):
+        return self.e.call(self.fn("text_from_string"), self.string(value))
+
+    def text_out(self, x):
+        return self.e.call(self.fn("text_to_string"), x)
+
+    def sink(self):
+        return None
 
 
 def js(e, area):
