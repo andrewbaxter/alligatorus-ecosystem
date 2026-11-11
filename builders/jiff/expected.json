@@ -35048,5 +35048,5980 @@ null
 "seconds": -18000
 }
 }
+},
+{
+"ok": 0
+},
+{
+"none": null
+},
+{
+"ok": 0
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 0,
+"end": 1,
+"next": 1
+}
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 0,
+"end": 3,
+"next": 3
+}
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 0,
+"end": 3,
+"next": 3
+}
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 1,
+"end": 1,
+"next": 2
+}
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 1,
+"end": 4,
+"next": 5
+}
+},
+{
+"none": null
+},
+{
+"ok": 2
+},
+{
+"some": {
+"start": 0,
+"end": 3,
+"next": 3
+}
+},
+{
+"some": {
+"start": 4,
+"end": 7,
+"next": 7
+}
+},
+{
+"none": null
+},
+{
+"ok": 2
+},
+{
+"some": {
+"start": 9,
+"end": 12,
+"next": 12
+}
+},
+{
+"some": {
+"start": 18,
+"end": 21,
+"next": 21
+}
+},
+{
+"none": null
+},
+{
+"ok": 2
+},
+{
+"some": {
+"start": 1,
+"end": 5,
+"next": 6
+}
+},
+{
+"some": {
+"start": 8,
+"end": 12,
+"next": 13
+}
+},
+{
+"none": null
+},
+{
+"ok": 4
+},
+{
+"some": {
+"start": 0,
+"end": 3,
+"next": 3
+}
+},
+{
+"some": {
+"start": 5,
+"end": 5,
+"next": 6
+}
+},
+{
+"some": {
+"start": 8,
+"end": 15,
+"next": 16
+}
+},
+{
+"some": {
+"start": 17,
+"end": 21,
+"next": 21
+}
+},
+{
+"none": null
+},
+{
+"ok": 2
+},
+{
+"some": {
+"start": 0,
+"end": 7,
+"next": 7
+}
+},
+{
+"some": {
+"start": 8,
+"end": 16,
+"next": 16
+}
+},
+{
+"none": null
+},
+{
+"ok": 10
+},
+{
+"some": {
+"start": 0,
+"end": 4,
+"next": 4
+}
+},
+{
+"some": {
+"start": 5,
+"end": 7,
+"next": 7
+}
+},
+{
+"some": {
+"start": 8,
+"end": 12,
+"next": 12
+}
+},
+{
+"some": {
+"start": 13,
+"end": 17,
+"next": 17
+}
+},
+{
+"some": {
+"start": 18,
+"end": 19,
+"next": 19
+}
+},
+{
+"some": {
+"start": 20,
+"end": 23,
+"next": 23
+}
+},
+{
+"some": {
+"start": 24,
+"end": 31,
+"next": 31
+}
+},
+{
+"some": {
+"start": 32,
+"end": 36,
+"next": 36
+}
+},
+{
+"some": {
+"start": 37,
+"end": 38,
+"next": 38
+}
+},
+{
+"some": {
+"start": 39,
+"end": 40,
+"next": 40
+}
+},
+{
+"none": null
+},
+{
+"ok": 9
+},
+{
+"some": {
+"start": 0,
+"end": 4,
+"next": 4
+}
+},
+{
+"some": {
+"start": 5,
+"end": 21,
+"next": 21
+}
+},
+{
+"some": {
+"start": 22,
+"end": 30,
+"next": 30
+}
+},
+{
+"some": {
+"start": 31,
+"end": 32,
+"next": 32
+}
+},
+{
+"some": {
+"start": 33,
+"end": 36,
+"next": 36
+}
+},
+{
+"some": {
+"start": 37,
+"end": 41,
+"next": 41
+}
+},
+{
+"some": {
+"start": 42,
+"end": 45,
+"next": 45
+}
+},
+{
+"some": {
+"start": 46,
+"end": 48,
+"next": 48
+}
+},
+{
+"some": {
+"start": 49,
+"end": 55,
+"next": 55
+}
+},
+{
+"none": null
+},
+{
+"ok": 3
+},
+{
+"some": {
+"start": 0,
+"end": 4,
+"next": 4
+}
+},
+{
+"some": {
+"start": 6,
+"end": 19,
+"next": 20
+}
+},
+{
+"some": {
+"start": 21,
+"end": 33,
+"next": 33
+}
+},
+{
+"none": null
+},
+{
+"ok": 3
+},
+{
+"some": {
+"start": 0,
+"end": 1,
+"next": 1
+}
+},
+{
+"some": {
+"start": 3,
+"end": 4,
+"next": 5
+}
+},
+{
+"some": {
+"start": 6,
+"end": 7,
+"next": 7
+}
+},
+{
+"none": null
+},
+{
+"ok": 3
+},
+{
+"some": {
+"start": 0,
+"end": 2,
+"next": 2
+}
+},
+{
+"some": {
+"start": 4,
+"end": 9,
+"next": 10
+}
+},
+{
+"some": {
+"start": 11,
+"end": 13,
+"next": 13
+}
+},
+{
+"none": null
+},
+{
+"ok": 1
+},
+{
+"some": {
+"start": 0,
+"end": 1,
+"next": 1
+}
+},
+{
+"none": null
+},
+{
+"ok": 0
+},
+{
+"none": null
+},
+{
+"err": [
+"zic_expected_whitespace_after_quoted_field",
+null
+]
+},
+{
+"err": [
+"zic_expected_whitespace_after_quoted_field",
+null
+]
+},
+{
+"err": [
+"zic_expected_close_quote",
+null
+]
+},
+{
+"err": [
+"zic_expected_close_quote",
+null
+]
+},
+{
+"err": [
+"zic_line_nul",
+null
+]
+},
+{
+"err": [
+"zic_line_nul",
+null
+]
+},
+{
+"err": [
+"zic_line_newline",
+null
+]
+},
+{
+"err": [
+"zic_line_newline",
+null
+]
+},
+{
+"ok": 1
+},
+{
+"ok": 0
+},
+{
+"ok": 1
+},
+{
+"err": [
+"zic_line_max_length",
+null
+]
+},
+{
+"err": [
+"zic_line_max_length",
+null
+]
+},
+{
+"ok": 2
+},
+{
+"err": [
+"zic_expected_whitespace_after_quoted_field",
+null
+]
+},
+{
+"ok": 123
+},
+{
+"err": "no_digits"
+},
+{
+"err": {
+"invalid_digit": 97
+}
+},
+{
+"ok": 9223372036854775807
+},
+{
+"err": "too_big"
+},
+{
+"err": "too_big"
+},
+{
+"ok": 12
+},
+{
+"ok": 0
+},
+{
+"err": {
+"invalid_digit": 45
+}
+},
+{
+"err": {
+"invalid_digit": 32
+}
+},
+{
+"err": {
+"invalid_digit": 195
+}
+},
+{
+"ok": 7
+},
+{
+"ok": 0
+},
+{
+"ok": 1
+},
+{
+"ok": -1
+},
+{
+"ok": 2025
+},
+{
+"ok": 9999
+},
+{
+"ok": -9999
+},
+{
+"err": "range"
+},
+{
+"err": "range"
+},
+{
+"err": {
+"invalid_digit": 43
+}
+},
+{
+"err": {
+"invalid_digit": 32
+}
+},
+{
+"err": {
+"invalid_digit": 32
+}
+},
+{
+"err": "no_digits"
+},
+{
+"err": "no_digits"
+},
+{
+"err": {
+"invalid_digit": 45
+}
+},
+{
+"err": "too_big"
+},
+{
+"err": {
+"invalid_digit": 120
+}
+},
+{
+"ok": 1
+},
+{
+"ok": 0
+},
+{
+"ok": 1883
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"ok": 1
+},
+{
+"ok": 2
+},
+{
+"ok": 20
+},
+{
+"ok": 30
+},
+{
+"ok": 31
+},
+{
+"ok": 1
+},
+{
+"ok": 1
+},
+{
+"ok": 1
+},
+{
+"err": "no_digits"
+},
+{
+"err": "range"
+},
+{
+"err": "range"
+},
+{
+"err": "range"
+},
+{
+"err": "range"
+},
+{
+"err": {
+"invalid_digit": 120
+}
+},
+{
+"err": "too_big"
+},
+{
+"some": 1
+},
+{
+"some": 1
+},
+{
+"some": 1
+},
+{
+"some": 2
+},
+{
+"some": 2
+},
+{
+"some": 2
+},
+{
+"some": 3
+},
+{
+"some": 3
+},
+{
+"some": 3
+},
+{
+"some": 4
+},
+{
+"some": 4
+},
+{
+"some": 4
+},
+{
+"some": 5
+},
+{
+"some": 6
+},
+{
+"some": 6
+},
+{
+"some": 7
+},
+{
+"some": 7
+},
+{
+"some": 8
+},
+{
+"some": 8
+},
+{
+"some": 8
+},
+{
+"some": 9
+},
+{
+"some": 9
+},
+{
+"some": 9
+},
+{
+"some": 10
+},
+{
+"some": 10
+},
+{
+"some": 10
+},
+{
+"some": 11
+},
+{
+"some": 11
+},
+{
+"some": 11
+},
+{
+"some": 12
+},
+{
+"some": 12
+},
+{
+"some": 12
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"some": 9
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"some": "monday"
+},
+{
+"some": "monday"
+},
+{
+"some": "monday"
+},
+{
+"some": "tuesday"
+},
+{
+"some": "tuesday"
+},
+{
+"some": "tuesday"
+},
+{
+"some": "wednesday"
+},
+{
+"some": "wednesday"
+},
+{
+"some": "wednesday"
+},
+{
+"some": "thursday"
+},
+{
+"some": "thursday"
+},
+{
+"some": "thursday"
+},
+{
+"some": "friday"
+},
+{
+"some": "friday"
+},
+{
+"some": "friday"
+},
+{
+"some": "saturday"
+},
+{
+"some": "saturday"
+},
+{
+"some": "saturday"
+},
+{
+"some": "sunday"
+},
+{
+"some": "sunday"
+},
+{
+"some": "sunday"
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"ok": {
+"day": 5
+}
+},
+{
+"ok": {
+"day": 5
+}
+},
+{
+"ok": {
+"day": 31
+}
+},
+{
+"ok": {
+"last": "sunday"
+}
+},
+{
+"ok": {
+"last": "sunday"
+}
+},
+{
+"ok": {
+"last": "sunday"
+}
+},
+{
+"ok": {
+"last": "sunday"
+}
+},
+{
+"ok": {
+"last": "sunday"
+}
+},
+{
+"ok": {
+"last": "monday"
+}
+},
+{
+"ok": {
+"last": "friday"
+}
+},
+{
+"ok": {
+"on_or_before": {
+"weekday": "sunday",
+"day": 25
+}
+}
+},
+{
+"ok": {
+"on_or_before": {
+"weekday": "sunday",
+"day": 25
+}
+}
+},
+{
+"ok": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 8
+}
+}
+},
+{
+"ok": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 8
+}
+}
+},
+{
+"ok": {
+"on_or_before": {
+"weekday": "friday",
+"day": 1
+}
+}
+},
+{
+"ok": {
+"on_or_after": {
+"weekday": "saturday",
+"day": 31
+}
+}
+},
+{
+"ok": {
+"on_or_after": {
+"weekday": "monday",
+"day": 1
+}
+}
+},
+{
+"ok": {
+"on_or_after": {
+"weekday": "thursday",
+"day": 22
+}
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": {
+"day": "range"
+}
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": {
+"day": "no_digits"
+}
+},
+{
+"err": {
+"day": "no_digits"
+}
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": {
+"day": {
+"invalid_digit": 62
+}
+}
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_day_of_week"
+},
+{
+"err": "unrecognized_format"
+},
+{
+"err": {
+"day": {
+"invalid_digit": 120
+}
+}
+},
+{
+"err": "unrecognized_format"
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 3600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 3660,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 3661,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 3661,
+"nanos": 100000000
+}
+},
+{
+"ok": {
+"secs": 3661,
+"nanos": 123456789
+}
+},
+{
+"ok": {
+"secs": 60,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 1,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 1
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -3600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -3660,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -3661,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -3661,
+"nanos": -100000000
+}
+},
+{
+"ok": {
+"secs": -3661,
+"nanos": -123456789
+}
+},
+{
+"ok": {
+"secs": -60,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": -1
+}
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"err": {
+"hour": "range"
+}
+},
+{
+"err": "expected_minute_after_hours"
+},
+{
+"err": "expected_minute_after_hours"
+},
+{
+"err": {
+"minute": "range"
+}
+},
+{
+"err": "expected_second_after_minutes"
+},
+{
+"err": {
+"second": "range"
+}
+},
+{
+"err": "expected_nanosecond_digits"
+},
+{
+"err": "nanosecond_too_many_digits"
+},
+{
+"err": "nanosecond_too_many_digits"
+},
+{
+"err": "unrecognized_trailing"
+},
+{
+"err": "unrecognized_trailing"
+},
+{
+"err": "expected_minute_after_hours"
+},
+{
+"err": "expected_minute_after_hours"
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"ok": {
+"secs": 631107417600,
+"nanos": 0
+}
+},
+{
+"err": {
+"hour": "range"
+}
+},
+{
+"ok": {
+"secs": 631107417660,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 631107417601,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 631107417600,
+"nanos": 999999999
+}
+},
+{
+"ok": {
+"secs": -631107417600,
+"nanos": 0
+}
+},
+{
+"err": {
+"hour": "range"
+}
+},
+{
+"ok": {
+"secs": -631107417660,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -631107417601,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -631107417600,
+"nanos": -999999999
+}
+},
+{
+"ok": {
+"secs": 7200,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 2048,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 1785,
+"nanos": 500000000
+}
+},
+{
+"ok": {
+"secs": -18000,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -17762,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 86400,
+"nanos": 0
+}
+},
+{
+"err": "expected_colon_after_hour"
+},
+{
+"err": "expected_dot_after_seconds"
+},
+{
+"err": {
+"minute": "range"
+}
+},
+{
+"err": {
+"minute": "too_big"
+}
+},
+{
+"err": {
+"hour": "too_big"
+}
+},
+{
+"err": {
+"second": "too_big"
+}
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"err": "expected_time_one_hour"
+},
+{
+"ok": {
+"secs": 1800,
+"nanos": 0
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"some": "wall"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": -18000,
+"nanos": 0
+},
+"suffix": {
+"some": "wall"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"err": "empty"
+},
+{
+"err": {
+"duration": "expected_time_one_hour"
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"err": "last_char_multibyte"
+},
+{
+"err": "last_char_multibyte"
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 86400,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"err": {
+"duration": "expected_colon_after_minute"
+}
+},
+{
+"err": {
+"duration": "expected_colon_after_minute"
+}
+},
+{
+"ok": {
+"dur": {
+"secs": -5400,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 90000,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3723,
+"nanos": 500000000
+},
+"suffix": {
+"some": "universal"
+}
+}
+},
+{
+"err": {
+"duration": "expected_time_one_hour"
+}
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"ok": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": -18000,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"err": "empty"
+},
+{
+"err": {
+"duration": "expected_time_one_hour"
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "dst"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 1800,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": -3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+},
+{
+"ok": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "dst"
+}
+}
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"err": "last_char_multibyte"
+},
+{
+"err": "unrecognized_suffix"
+},
+{
+"err": {
+"duration": "expected_colon_after_minute"
+}
+},
+{
+"err": {
+"duration": "expected_time_one_hour"
+}
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"some": "empty"
+},
+{
+"some": "begin"
+},
+{
+"some": "begin"
+},
+{
+"some": "begin"
+},
+{
+"some": "begin"
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"some": "empty"
+},
+{
+"some": {
+"component_dots": {
+"component": "."
+}
+}
+},
+{
+"some": {
+"component_dots": {
+"component": ".."
+}
+}
+},
+{
+"some": {
+"component_dots": {
+"component": "."
+}
+}
+},
+{
+"some": {
+"component_dots": {
+"component": ".."
+}
+}
+},
+{
+"some": {
+"component_dots": {
+"component": "."
+}
+}
+},
+{
+"some": {
+"component_dots": {
+"component": ".."
+}
+}
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"ok": "none"
+},
+{
+"ok": {
+"named": {
+"name": "foo"
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": -18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": -3600,
+"nanos": 0
+},
+"suffix": {
+"some": "dst"
+}
+}
+}
+},
+{
+"err": {
+"name": "empty"
+}
+},
+{
+"err": {
+"save": {
+"duration": "expected_time_one_hour"
+}
+}
+},
+{
+"err": {
+"name": "begin"
+}
+},
+{
+"err": {
+"name": "begin"
+}
+},
+{
+"ok": {
+"named": {
+"name": "US"
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": 1800,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": -3600,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+}
+},
+{
+"err": {
+"save": "unrecognized_suffix"
+}
+},
+{
+"ok": {
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+}
+},
+{
+"none": null
+},
+{
+"some": "empty_abbreviation"
+},
+{
+"some": "invalid_abbreviation"
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"some": "empty_abbreviation"
+},
+{
+"none": null
+},
+{
+"some": "invalid_abbreviation"
+},
+{
+"some": "invalid_abbreviation"
+},
+{
+"none": null
+},
+{
+"none": null
+},
+{
+"ok": {
+"variable": {
+"before": "E",
+"after": "T"
+}
+}
+},
+{
+"ok": {
+"variable": {
+"before": "AB",
+"after": "XYZ"
+}
+}
+},
+{
+"ok": "offset"
+},
+{
+"ok": {
+"pair": {
+"std": "EST",
+"dst": "EDT"
+}
+}
+},
+{
+"ok": {
+"pair": {
+"std": "+EST",
+"dst": "-EDT"
+}
+}
+},
+{
+"ok": {
+"fixed": {
+"format": "GMT"
+}
+}
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"ok": {
+"variable": {
+"before": "CE",
+"after": "T"
+}
+}
+},
+{
+"ok": {
+"fixed": {
+"format": "LMT"
+}
+}
+},
+{
+"ok": {
+"pair": {
+"std": "GMT",
+"dst": "BST"
+}
+}
+},
+{
+"ok": {
+"fixed": {
+"format": "-03"
+}
+}
+},
+{
+"ok": {
+"fixed": {
+"format": "+0530"
+}
+}
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "empty_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"err": "invalid_abbreviation"
+},
+{
+"ok": {
+"year": 2025
+}
+},
+{
+"ok": {
+"year": 9999
+}
+},
+{
+"ok": {
+"year": -9999
+}
+},
+{
+"ok": "only"
+},
+{
+"ok": "only"
+},
+{
+"ok": "max"
+},
+{
+"ok": "max"
+},
+{
+"ok": "max"
+},
+{
+"err": "range"
+},
+{
+"err": "range"
+},
+{
+"err": {
+"invalid_digit": 111
+}
+},
+{
+"err": {
+"invalid_digit": 111
+}
+},
+{
+"err": {
+"invalid_digit": 111
+}
+},
+{
+"err": {
+"invalid_digit": 111
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"err": "no_digits"
+},
+{
+"ok": {
+"year": -1
+}
+},
+{
+"err": {
+"invalid_digit": 109
+}
+},
+{
+"ok": {
+"year": 2025
+}
+},
+{
+"ok": {
+"year": 9999
+}
+},
+{
+"ok": {
+"year": -9999
+}
+},
+{
+"ok": {
+"year_month": {
+"year": 2025,
+"month": 1
+}
+}
+},
+{
+"ok": {
+"year_month_day": {
+"year": 2025,
+"month": 1,
+"day": {
+"day": 5
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": -18000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": 3661,
+"nanos": 1
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": 18000,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+},
+{
+"err": "expected_year"
+},
+{
+"err": {
+"year": "range"
+}
+},
+{
+"err": {
+"year": "range"
+}
+},
+{
+"err": "month"
+},
+{
+"err": "month"
+},
+{
+"err": {
+"day": "unrecognized_day_of_week"
+}
+},
+{
+"err": {
+"day": {
+"day": "range"
+}
+}
+},
+{
+"err": {
+"day": {
+"day": "range"
+}
+}
+},
+{
+"err": {
+"time": {
+"duration": "expected_time_one_hour"
+}
+}
+},
+{
+"err": {
+"time": {
+"duration": "nanosecond_too_many_digits"
+}
+}
+},
+{
+"ok": {
+"year_month_day": {
+"year": 1853,
+"month": 7,
+"day": {
+"day": 16
+}
+}
+}
+},
+{
+"ok": {
+"year_month": {
+"year": 1894,
+"month": 6
+}
+}
+},
+{
+"ok": {
+"year": 1981
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 1973,
+"month": 4,
+"day": {
+"day": 29
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 1883,
+"month": 11,
+"day": {
+"day": 18
+},
+"duration": {
+"dur": {
+"secs": 61200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 1918,
+"month": 3,
+"day": {
+"day": 31
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+}
+}
+},
+{
+"err": "expected_nothing_after_time"
+},
+{
+"err": {
+"year": {
+"invalid_digit": 120
+}
+}
+},
+{
+"err": "expected_year"
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2025,
+"month": 1,
+"day": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 8
+}
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"ok": {
+"year_month": {
+"year": 2025,
+"month": 1
+}
+}
+},
+{
+"err": "expected_nothing_after_time"
+},
+{
+"ok": {
+"year_month": {
+"year": 1973,
+"month": 4
+}
+}
+},
+{
+"ok": {
+"year_month_day_time": {
+"year": 2007,
+"month": 3,
+"day": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 8
+}
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+},
+{
+"err": "expected_year"
+},
+{
+"err": "month"
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 2006
+},
+"inn": 10,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 1973
+},
+"inn": 4,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "D"
+}
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 1973
+},
+"inn": 4,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "wall"
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "dst"
+}
+},
+"letters": "D"
+}
+},
+{
+"ok": {
+"name": "Swiss",
+"from": 1941,
+"to": {
+"year": 1942
+},
+"inn": 5,
+"on": {
+"on_or_after": {
+"weekday": "monday",
+"day": 1
+}
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"ok": {
+"name": "EU",
+"from": 1977,
+"to": "only",
+"inn": 9,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+},
+{
+"ok": {
+"name": "EU",
+"from": 1981,
+"to": "max",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"ok": {
+"name": "NYC",
+"from": 1920,
+"to": "only",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "D"
+}
+},
+{
+"ok": {
+"name": "Morocco",
+"from": 2087,
+"to": "only",
+"inn": 5,
+"on": {
+"day": 11
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+},
+{
+"ok": {
+"name": "Eire",
+"from": 1971,
+"to": "only",
+"inn": 10,
+"on": {
+"day": 31
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": -3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+},
+{
+"ok": {
+"name": "Namibia",
+"from": 1994,
+"to": {
+"year": 2017
+},
+"inn": 9,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 1
+}
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "CAT"
+}
+},
+{
+"ok": {
+"name": "Arg",
+"from": 2008,
+"to": {
+"year": 2009
+},
+"inn": 10,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 15
+}
+},
+"at": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+},
+{
+"ok": {
+"name": "Troll",
+"from": 2005,
+"to": "max",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "+02"
+}
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 2006
+},
+"inn": 10,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 10
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 8
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 0
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 1
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 12
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"name": "begin"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"name": "empty"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"from": {
+"invalid_digit": 120
+}
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"from": "range"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"to": {
+"invalid_digit": 109
+}
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+"inn"
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"on": "unrecognized_day_of_week"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"on": {
+"day": "range"
+}
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"on": "unrecognized_format"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"at": "unrecognized_suffix"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"at": {
+"duration": {
+"minute": "range"
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"at": "empty"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"at": "last_char_multibyte"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"save": "unrecognized_suffix"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"save": "empty"
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"save": {
+"duration": "expected_dot_after_seconds"
+}
+}
+]
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 1973
+},
+"inn": 4,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+},
+{
+"ok": {
+"name": "US",
+"from": 1973,
+"to": {
+"year": 1967
+},
+"inn": 4,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "D"
+}
+},
+{
+"err": [
+"zic_rule_line",
+{
+"name": "begin"
+}
+]
+},
+{
+"ok": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 2006
+},
+"inn": 10,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"ok": {
+"name": "EU",
+"from": 1981,
+"to": "max",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 1
+}
+]
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1973,
+"month": 4,
+"day": {
+"day": 29
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Europe/Zurich",
+"stdoff": {
+"secs": 2048,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1853,
+"month": 7,
+"day": {
+"day": 16
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "America/New_York",
+"stdoff": {
+"secs": -17762,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1883,
+"month": 11,
+"day": {
+"day": 18
+},
+"duration": {
+"dur": {
+"secs": 61200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Europe/London",
+"stdoff": {
+"secs": -75,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1847,
+"month": 12,
+"day": {
+"day": 1
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Asia/Kolkata",
+"stdoff": {
+"secs": 21208,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1854,
+"month": 6,
+"day": {
+"day": 28
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Etc/UTC",
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "UTC"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "Antarctica/Troll",
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "-00"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 2005,
+"month": 2,
+"day": {
+"day": 12
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "America/Sao_Paulo",
+"stdoff": {
+"secs": -11188,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year": 1914
+}
+}
+}
+},
+{
+"ok": {
+"name": "Australia/Lord_Howe",
+"stdoff": {
+"secs": 38180,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month": {
+"year": 1895,
+"month": 2
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Pacific/Kiritimati",
+"stdoff": {
+"secs": -37760,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year": 1901
+}
+}
+}
+},
+{
+"ok": {
+"name": "Europe/Dublin",
+"stdoff": {
+"secs": -1521,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1880,
+"month": 8,
+"day": {
+"day": 2
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "Africa/Casablanca",
+"stdoff": {
+"secs": -1820,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1913,
+"month": 10,
+"day": {
+"day": 26
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "EST5EDT",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "US"
+}
+},
+"format": {
+"variable": {
+"before": "E",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "Asia/Tehran",
+"stdoff": {
+"secs": 12344,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year": 1916
+}
+}
+}
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": "expected_nothing_after_time"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"name": "empty"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"name": {
+"component_dots": {
+"component": ".."
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"rules": {
+"name": "begin"
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"rules": {
+"save": "unrecognized_suffix"
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"format": "invalid_abbreviation"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"format": "invalid_abbreviation"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"format": "empty_abbreviation"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": {
+"year": "range"
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": "month"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": {
+"day": {
+"day": "range"
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": {
+"time": "unrecognized_suffix"
+}
+}
+]
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1973,
+"month": 4,
+"day": {
+"day": 29
+},
+"duration": {
+"dur": {
+"secs": 90000,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "EU"
+}
+},
+"format": {
+"variable": {
+"before": "CE",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+"format": {
+"fixed": {
+"format": "CEST"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1981,
+"month": 3,
+"day": {
+"last": "sunday"
+},
+"duration": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "dst"
+}
+}
+},
+"format": "offset",
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+"format": {
+"pair": {
+"std": "GMT",
+"dst": "BST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"err": [
+"zic_zone_first",
+{
+"name": {
+"component_dots": {
+"component": "."
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"name": {
+"component_dots": {
+"component": ".."
+}
+}
+}
+]
+},
+{
+"ok": {
+"name": "America/Menominee",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"name": "Europe/Zurich",
+"stdoff": {
+"secs": 2048,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1853,
+"month": 7,
+"day": {
+"day": 16
+}
+}
+}
+}
+}
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"ok": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1973,
+"month": 4,
+"day": {
+"day": 29
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": -21600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "US"
+}
+},
+"format": {
+"variable": {
+"before": "C",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 1785,
+"nanos": 500000000
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "BMT"
+}
+},
+"until": {
+"some": {
+"year_month": {
+"year": 1894,
+"month": 6
+}
+}
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "Swiss"
+}
+},
+"format": {
+"variable": {
+"before": "CE",
+"after": "T"
+}
+},
+"until": {
+"some": {
+"year": 1981
+}
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "EU"
+}
+},
+"format": {
+"variable": {
+"before": "CE",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "NYC"
+}
+},
+"format": {
+"variable": {
+"before": "E",
+"after": "T"
+}
+},
+"until": {
+"some": {
+"year": 1942
+}
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "Troll"
+}
+},
+"format": "offset",
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 19800,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "IST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": -10800,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "Brazil"
+}
+},
+"format": {
+"pair": {
+"std": "-03",
+"dst": "-02"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+}
+},
+"format": {
+"fixed": {
+"format": "IST"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1971,
+"month": 10,
+"day": {
+"day": 31
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "GMT"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1916,
+"month": 5,
+"day": {
+"day": 21
+},
+"duration": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "standard"
+}
+}
+}
+}
+}
+}
+},
+{
+"err": [
+"zic_zone_continuation",
+"expected_continuation_three_fields"
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+"expected_continuation_three_fields"
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+"expected_continuation_three_fields"
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": "expected_nothing_after_time"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"rules": {
+"save": {
+"duration": "expected_time_one_hour"
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"format": "invalid_abbreviation"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": {
+"year": {
+"invalid_digit": 120
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": {
+"day": "unrecognized_day_of_week"
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": {
+"time": "last_char_multibyte"
+}
+}
+]
+},
+{
+"ok": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "EST"
+}
+},
+"until": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"target": "Greenwich",
+"name": "G_M_T"
+}
+},
+{
+"ok": {
+"target": "Europe/Zurich",
+"name": "Europe/Vaduz"
+}
+},
+{
+"ok": {
+"target": "Etc/UTC",
+"name": "Etc/Universal"
+}
+},
+{
+"ok": {
+"target": "America/New_York",
+"name": "US/Eastern"
+}
+},
+{
+"err": [
+"zic_link_line",
+"expected_two_fields"
+]
+},
+{
+"err": [
+"zic_link_line",
+"expected_two_fields"
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"target": "empty"
+}
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"name": "empty"
+}
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"target": {
+"component_dots": {
+"component": "."
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"name": {
+"component_dots": {
+"component": ".."
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_link_line",
+"expected_two_fields"
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"target": {
+"component_dots": {
+"component": "."
+}
+}
+}
+]
+},
+{
+"ok": {
+"target": "Europe/Zurich",
+"name": "Europe/Vaduz"
+}
+},
+{
+"ok": {
+"target": "Etc/UTC",
+"name": "UTC"
+}
+},
+{
+"err": [
+"zic_link_line",
+"expected_two_fields"
+]
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 1918,
+"to": {
+"year": 1919
+},
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "D"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 1942,
+"to": "only",
+"inn": 2,
+"on": {
+"day": 9
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "W"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 1945,
+"to": "only",
+"inn": 8,
+"on": {
+"day": 14
+},
+"at": {
+"dur": {
+"secs": 82800,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "P"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 2007,
+"to": "max",
+"inn": 3,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 8
+}
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "D"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 2007,
+"to": "max",
+"inn": 11,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 1
+}
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "EU",
+"from": 1981,
+"to": "max",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "Morocco",
+"from": 2087,
+"to": "only",
+"inn": 5,
+"on": {
+"day": 11
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "Eire",
+"from": 1971,
+"to": "only",
+"inn": 10,
+"on": {
+"day": 31
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": -3600,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "Troll",
+"from": 2005,
+"to": "max",
+"inn": 3,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 3600,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+},
+"save": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "+02"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "LH",
+"from": 2008,
+"to": "max",
+"inn": 4,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 1
+}
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "LH",
+"from": 2008,
+"to": "max",
+"inn": 10,
+"on": {
+"on_or_after": {
+"weekday": "sunday",
+"day": 1
+}
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 1800,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "America/New_York",
+"stdoff": {
+"secs": -17762,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day_time": {
+"year": 1883,
+"month": 11,
+"day": {
+"day": 18
+},
+"duration": {
+"dur": {
+"secs": 61200,
+"nanos": 0
+},
+"suffix": {
+"some": "universal"
+}
+}
+}
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "Europe/London",
+"stdoff": {
+"secs": -75,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1847,
+"month": 12,
+"day": {
+"day": 1
+}
+}
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "Europe/London"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "Etc/UTC",
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "UTC"
+}
+},
+"until": {
+"none": null
+}
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "Asia/Kolkata",
+"stdoff": {
+"secs": 21208,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month_day": {
+"year": 1854,
+"month": 6,
+"day": {
+"day": 28
+}
+}
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "Asia/Kolkata"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "Australia/Lord_Howe",
+"stdoff": {
+"secs": 38180,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "LMT"
+}
+},
+"until": {
+"some": {
+"year_month": {
+"year": 1895,
+"month": 2
+}
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "Australia/Lord_Howe"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"link": {
+"target": "Etc/UTC",
+"name": "Etc/Universal"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"link": {
+"target": "America/New_York",
+"name": "US/Eastern"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"link": {
+"target": "Europe/Zurich",
+"name": "Europe/Vaduz"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 2006
+},
+"inn": 10,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"zone": {
+"name": "Etc/GMT+5",
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "-05"
+}
+},
+"until": {
+"none": null
+}
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"link": {
+"target": "Etc/UTC",
+"name": "UTC"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "x",
+"from": 2000,
+"to": "only",
+"inn": 1,
+"on": {
+"day": 1
+},
+"at": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": ""
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"err": [
+"zic_unrecognized_line",
+null
+]
+},
+{
+"err": [
+"zic_unrecognized_line",
+null
+]
+},
+{
+"err": [
+"zic_unrecognized_line",
+null
+]
+},
+{
+"ok": {
+"entry": {
+"some": {
+"link": {
+"target": "Etc/UTC",
+"name": "UTC"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"err": [
+"zic_unrecognized_line",
+null
+]
+},
+{
+"err": [
+"zic_unrecognized_line",
+null
+]
+},
+{
+"ok": {
+"entry": {
+"some": {
+"rule": {
+"name": "US",
+"from": 1967,
+"to": {
+"year": 2006
+},
+"inn": 10,
+"on": {
+"last": "sunday"
+},
+"at": {
+"dur": {
+"secs": 7200,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"save": {
+"dur": {
+"secs": 0,
+"nanos": 0
+},
+"suffix": {
+"none": null
+}
+},
+"letters": "S"
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"err": [
+"zic_rule_line",
+{
+"expected_nine_fields": 8
+}
+]
+},
+{
+"err": [
+"zic_rule_line",
+{
+"from": {
+"invalid_digit": 120
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"format": "invalid_abbreviation"
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+{
+"until": "expected_nothing_after_time"
+}
+]
+},
+{
+"err": [
+"zic_link_line",
+"expected_two_fields"
+]
+},
+{
+"err": [
+"zic_link_line",
+{
+"target": {
+"component_dots": {
+"component": ".."
+}
+}
+}
+]
+},
+{
+"err": [
+"zic_zone_first",
+"expected_first_four_fields"
+]
+},
+{
+"err": [
+"zic_expected_whitespace_after_quoted_field",
+null
+]
+},
+{
+"err": [
+"zic_expected_close_quote",
+null
+]
+},
+{
+"err": [
+"zic_line_nul",
+null
+]
+},
+{
+"err": [
+"zic_line_newline",
+null
+]
+},
+{
+"err": [
+"zic_line_max_length",
+null
+]
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "US"
+}
+},
+"format": {
+"variable": {
+"before": "E",
+"after": "T"
+}
+},
+"until": {
+"some": {
+"year": 1920
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": -18000,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "NYC"
+}
+},
+"format": {
+"variable": {
+"before": "E",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": -21600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "US"
+}
+},
+"format": {
+"variable": {
+"before": "C",
+"after": "T"
+}
+},
+"until": {
+"none": null
+}
+}
+}
+},
+"continuation_zone_for": {
+"none": null
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": 3600,
+"nanos": 0
+},
+"rules": {
+"named": {
+"name": "Swiss"
+}
+},
+"format": {
+"variable": {
+"before": "CE",
+"after": "T"
+}
+},
+"until": {
+"some": {
+"year": 1981
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": 1785,
+"nanos": 500000000
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "BMT"
+}
+},
+"until": {
+"some": {
+"year_month": {
+"year": 1894,
+"month": 6
+}
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"some": {
+"name": "America/New_York"
+}
+}
+}
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+"expected_continuation_three_fields"
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": "month"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"until": "expected_nothing_after_time"
+}
+]
+},
+{
+"err": [
+"zic_zone_continuation",
+{
+"stdoff": "expected_time_one_hour"
+}
+]
+},
+{
+"err": [
+"zic_expected_close_quote",
+null
+]
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "UTC"
+}
+},
+"until": {
+"some": {
+"year": 2000
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": ""
+}
+}
+}
+},
+{
+"ok": {
+"entry": {
+"some": {
+"continuation": {
+"stdoff": {
+"secs": 0,
+"nanos": 0
+},
+"rules": "none",
+"format": {
+"fixed": {
+"format": "UTC"
+}
+},
+"until": {
+"some": {
+"year": 2000
+}
+}
+}
+}
+},
+"continuation_zone_for": {
+"some": {
+"name": "Europe/Z\u00fcrich"
+}
+}
+}
 }
 ]
