@@ -6,6 +6,7 @@ cases."""
 # the areas (spec.AREAS's names) and their parts
 PARTS = {
     "int128": 2,
+    "text": 1,
     "civil": 3,
     "time": 1,
     "duration": 1,
@@ -14,6 +15,7 @@ PARTS = {
     "round": 2,
     "span": 2,
     "relative": 1,
+    "posix": 1,
 }
 
 AREAS = list(PARTS)

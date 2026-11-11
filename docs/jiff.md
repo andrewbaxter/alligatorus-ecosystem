@@ -119,6 +119,17 @@ identical once panics are errors, UnsignedDuration conversions.
 `round.py`, `span.py`, `relative.py`. Test roots: one per target, area and part (`table.PARTS`, at most
 `PART_CASES` cases a part: a root's module has a size limit).
 
+## Text
+
+The core reads and writes UTF-8 bytes on every target, through kit functions over two opaque types: `text` (input:
+`text_len(t)`, `text_byte(t, i)`) and `sink` (output: `sink_push(w, b)`). The kits convert at the public API:
+
+| | text in | text out |
+|---|---|---|
+| wat, llvm | `str` (slice.atz's `slice(u8)`) read directly | appended to the caller's `bytes_mut` (vec.atz's `vec(u8)` borrowed mutably), a `str` view of what was appended returned (text-wasm.atz's convention) |
+| js | `string`, encoded by `TextEncoder` into a `Uint8Array` | a growable byte buffer, decoded by `TextDecoder` into a `string` |
+| dynamic | `string`, `eval.str_utf8` | `list(ubyte)`, `eval.str_from_utf8` |
+
 ## Decisions (user, 2026-11-11)
 
 - `f64` is a prim (it exists on every target: dynamic `double`, wat/llvm `f64`, js `number`).
