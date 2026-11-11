@@ -13,6 +13,7 @@ PARTS = {
     "timestamp": 1,
     "round": 2,
     "span": 2,
+    "relative": 1,
 }
 
 AREAS = list(PARTS)
