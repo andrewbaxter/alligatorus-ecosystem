@@ -52,13 +52,17 @@ original crate that prints, for every case of `<dialect>_spec.py`, what the crat
 
 The crate's own sqlite integration tests (good-ormning's `source/integration_tests`, `build_sqlite.rs` and
 `tests/sqlite.rs`) are ported in `builders/ormning/sqlite_db_spec.py` and run on a real database:
-`good-ormning-sqlite-db-test.atz` is an llvm app over `sqlite-3.51.atz` whose SQL (migration scripts per version,
+each case is an llvm app over `sqlite-3.51.atz` and `sqlite-rarray-3.51.atz` (`good-ormning-sqlite-db-<case>.atz`, run by
+`tests/ormning/good-ormning-sqlite-db-<case>.att`; a failed check prints `fail <case>: <check>`) whose SQL (migration scripts per version,
 query texts) is built at compile time by good-ormning-sqlite.atz; at run time each case migrates a fresh in-memory
 database version by version and runs its queries, parameters bound by name, rows checked value by value (the steps
 between two migrations are the crate's migrate callback). The `good_query!` SQL of the crate's tests is written as
-the query trees its macro parser would produce. Not ported: `test_generated_query_functions_compile` (Rust only),
-`test_migrate_good_version_utctime_ms` (the runtime's old time format), and the array parameter queries
-(`test_param_arr_i32`, two in `test_fixes_sqlite`), which need rusqlite's `rarray` module, not part of SQLite.
+the query trees its macro parser would produce. Array parameters are bound as `sqlite-rarray-3.51.atz` arrays (the
+port of rusqlite's `rarray` module, registered on each case's connection) and read by the queries through
+`rarray(?N)`, as the crate's are. 79 of the 81 tests are ported (74 cases: the chrono and jiff variants of the time
+tests are one case each, `test_good_query_combinations` is two); not ported: `test_generated_query_functions_compile`
+(Rust only) and `test_migrate_good_version_utctime_ms` (the runtime's old time format); `test_fixes_sqlite`'s check
+of a Rust runtime error is left out.
 
 ## API (good-ormning-sqlite.atz)
 

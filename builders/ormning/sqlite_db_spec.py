@@ -15,10 +15,14 @@ A case is `{name, versions, steps}`:
   - `("version", value)`: the crate's `get_schema_version`: the version table's init statements, then the stored
     version is `value` (None: no version stored yet, the crate's `-1`).
 Queries are what the crate's query macro makes of each test's SQL: field references are `("fref", table, field)` (table
-"" for a bare name), number literals `anyint`/`anyfloat`, `count(*)` is `count(1)` (i32). Extra expressions (rendered by
+"" for a bare name), number literals `anyint`/`anyfloat`, `count(*)` is `count(1)` (i32), a `rarray(?1)` table source is
+`("grarray", param, type)` (the macro's `__good_ormning_rarray`). Extra expressions (rendered by
 sqlite_db_test.py's `CaseDb`): `("null", "any_null")` (the macro's `null`), `("agg", call, cond or None, [(x, order)])`
 (a function call with `filter (where cond)` and an in-argument `order by`).
-Values: int (an integer column), float (a real), str (text), None (NULL), `("blob", text)` (a blob of the text's bytes).
+Values: int (an integer column), float (a real), str (text), None (NULL), `("blob", text)` (a blob of the text's bytes),
+`("array", [values])` (an array parameter: sqlite-rarray-3.51.atz's array of the values, which the query reads with
+`rarray(?N)`, the crate's `Rc<Vec<Value>>`; the port renders an array parameter as `rarray(?N)`, and `x in ($1)` as
+`x in (select value from rarray(?N))`, like the crate).
 Time values are their stored form (`utctime_s` integer seconds, `utctime_ms` text), the crate's chrono/jiff variants
 being the same at the SQL level.
 """
@@ -848,6 +852,29 @@ CASES = [
             q(get("one", "bananna", "hizat"), [["higgins"]]),
         ],
     },
+    {
+        "name": "param_arr_i32",
+        "versions": bananna("i32"),
+        "steps": [
+            ("migrate", 1),
+            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=7),
+            q(
+                get(
+                    "many",
+                    "bananna",
+                    "hizat",
+                    where=(
+                        "bin",
+                        "in",
+                        f("bananna", "hizat"),
+                        ("subsel", sel(("grarray", "p1", ("i32", "arr")), returns=[("expr", f("", "value"))])),
+                    ),
+                ),
+                [[7]],
+                p1=("array", [7]),
+            ),
+        ],
+    },
     # The param_<type> tests; the chrono and jiff variants of a time type are one case (the same SQL and stored form).
     *[
         {
@@ -1400,8 +1427,8 @@ CASES = [
             ]
         ],
     },
-    # fixes_sqlite, without its `in` array parameter queries (see param_arr_i32) and its last assertion (`good_query_one`
-    # erroring on two rows is the crate's Rust runtime, SQLite returns the rows).
+    # fixes_sqlite, without its last assertion (`good_query_one` erroring on two rows is the crate's Rust runtime, SQLite
+    # returns the rows).
     {
         "name": "fixes_sqlite",
         "versions": SCHEMAS["fixes"],
@@ -1490,6 +1517,25 @@ CASES = [
                     joins=[("inner", ("table", "u"), None, eq(f("u", "t_id"), f("t", "rowid")))],
                 ),
                 [[1.5, 1, "a", 1, None, 1, "x"]],
+            ),
+            # `in ($1)` with an array parameter
+            q(
+                t_names(
+                    "many",
+                    where=("bin", "in", f("t", "n"), ("array", [p("p1", "i32", "arr")])),
+                    order=[(f("t", "name"), "asc")],
+                ),
+                [["b"], ["c"]],
+                p1=("array", [2, 3]),
+            ),
+            q(
+                t_names(
+                    "many",
+                    where=("bin", "in", f("t", "name"), ("array", [p("p1", "str", "arr")])),
+                    order=[(f("t", "name"), "asc")],
+                ),
+                [["a"], ["c"]],
+                p1=("array", ["a", "c"]),
             ),
             q(
                 select(
@@ -1625,3 +1671,13 @@ CASES = [
         ],
     },
 ]
+
+
+def file_of(name):
+    """The module file of the case `name`."""
+    return "good-ormning-sqlite-db-" + name.replace("_", "-") + ".atz"
+
+
+def registry_entries():
+    """The registry entries of the cases' modules (registry.py)."""
+    return [(file_of(c["name"]), "sqlite_db_test", (c["name"],)) for c in CASES]

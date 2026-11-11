@@ -9308,8 +9308,16 @@ def module(e):
 
     def fn_ref(cv, to):
         # A function is a reference (as in a global initializer, where there is no module to emit into): the same
-        # reference under the pointer type.
-        return ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv)))))
+        # reference under the pointer type. A declared function (a declaration lowered into a body: an empty of the
+        # global type naming its symbol) is its symbol's reference, as an in-memory global's address is.
+        return e.if_else(
+            has(e, xx(e), cve_type(e, cv), "lgtype_m"),
+            ok_cve(
+                e,
+                cv_of(e, cve_code(e, cv), _lval_new(e, to, acc(e, xx(e), cve_type(e, cv), "lgtype_m", "ref"))),
+            ),
+            ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv))))),
+        )
 
     def loaded(cv, make):
         # The value as its base type (a global or constant reference cast to its base: a load, or the reference as
