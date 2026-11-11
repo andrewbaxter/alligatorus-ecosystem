@@ -98,23 +98,26 @@ master in 98621952.
 
 - one staged body can't exceed what a root method chunk holds ("method body cannot be split: no chunk boundary
   within 32000 bytes"): test cases are staged 25 per function (`roots.CHUNK`);
-- a module's root class can't exceed the JVM class size (`ClassTooLargeException`): one test root per target and
-  area (`table.py`);
+- a module's root class can't exceed the JVM class size (`ClassTooLargeException`): one test root per target,
+  area and part (`table.py`);
 - on wasm (wasi `proc_exit`) a failing case index above 125 shows as an invalid exit status (still a failure).
 
 ## Status
 
-2026-11-10: civil (Date, Weekday, ISOWeekDate, Era, Date/Time/DateTime `with` builders), Time, DateTime,
-SignedDuration, Offset, Timestamp: 227 functions, 1974 oracle cases, all green on dynamic, wat, llvm and js. Not yet:
-i128/f64 methods, `Option`-returning methods are ported as fallible (an error variant per `None`), Span, rounding,
-time zones, Zoned, formatting/parsing.
+2026-11-11 (eco branch `jiff`): int128 (target-specific i128), civil (Date, Weekday, ISOWeekDate, Era, `with`
+builders), Time, DateTime, SignedDuration (incl. i128 and f64 methods), Offset, Timestamp, Unit/RoundMode and the
+round builders, Span without a relative: about 300 functions, about 3900 oracle cases, all green on dynamic, wat, llvm
+and js (52 test roots). In progress: Span arithmetic relative to civil values (`relative.py`). Not yet: time zones and
+Zoned, formatting and parsing. Not ported by design: f32 methods (no f32 prim), panicking forms whose fallible twin is
+identical once panics are errors, UnsignedDuration conversions.
 
 ## Layout
 
 `builders/jiff/`: `spec.py` (declarations, bounds table), `core.py` (jiff.atz, `Ctx`), `kit.py` + `kit_dynamic.py`,
 `kit_native.py` (wat, llvm), `kit_js.py`, `checks.py` + `roots.py` + `table.py` (test roots), `cases.py` +
-`oracle.py`; the areas
-(`spec.AREAS`, in definition order): `civil.py`, `time.py`, `duration.py`, `offset.py`, `timestamp.py`.
+`oracle.py`; the areas (`spec.AREAS`, in definition order): `int128.py`, `civil.py`, `time.py`, `duration.py`, `offset.py`, `timestamp.py`,
+`round.py`, `span.py`, `relative.py`. Test roots: one per target, area and part (`table.PARTS`, at most
+`PART_CASES` cases a part: a root's module has a size limit).
 
 ## Decisions (user, 2026-11-11)
 
