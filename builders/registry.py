@@ -57,6 +57,11 @@ PROJECTS = {
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
     ],
+    "net": [
+        ("socket-raw.atz", "socket_raw", ()),
+        ("socket.atz", "socket", ()),
+        ("socket-test.atz", "socket_test", ()),
+    ],
     "libc": [("libc-2.42.atz", "libc", ())],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
@@ -212,15 +217,51 @@ PROJECTS = {
         ("inarybay-network-test.atz", "inarybay_network_test", ()),
         ("inarybay-unit-ok.atz", "inarybay_unit", ("ok",)),
         ("inarybay-unit-type-mismatch.atz", "inarybay_unit", ("type_mismatch",)),
-        ("inarybay-unit-constraint-mismatch.atz", "inarybay_unit", ("constraint_mismatch",)),
-        ("inarybay-unit-unresolved-output.atz", "inarybay_unit", ("unresolved_output",)),
-        ("inarybay-unit-cross-array-boundary.atz", "inarybay_unit", ("cross_array_boundary",)),
-        ("inarybay-unit-unconnected-field.atz", "inarybay_unit", ("unconnected_field",)),
-        ("inarybay-unit-overlapping-range.atz", "inarybay_unit", ("overlapping_range",)),
-        ("inarybay-unit-value-escapes-one-variant.atz", "inarybay_unit", ("value_escapes_one_variant",)),
-        ("inarybay-unit-default-tag-unconsumed.atz", "inarybay_unit", ("default_tag_unconsumed",)),
-        ("inarybay-unit-param-outside-procedure.atz", "inarybay_unit", ("param_outside_procedure",)),
-        ("inarybay-unit-procedure-captures-outer-value.atz", "inarybay_unit", ("procedure_captures_outer_value",)),
+        (
+            "inarybay-unit-constraint-mismatch.atz",
+            "inarybay_unit",
+            ("constraint_mismatch",),
+        ),
+        (
+            "inarybay-unit-unresolved-output.atz",
+            "inarybay_unit",
+            ("unresolved_output",),
+        ),
+        (
+            "inarybay-unit-cross-array-boundary.atz",
+            "inarybay_unit",
+            ("cross_array_boundary",),
+        ),
+        (
+            "inarybay-unit-unconnected-field.atz",
+            "inarybay_unit",
+            ("unconnected_field",),
+        ),
+        (
+            "inarybay-unit-overlapping-range.atz",
+            "inarybay_unit",
+            ("overlapping_range",),
+        ),
+        (
+            "inarybay-unit-value-escapes-one-variant.atz",
+            "inarybay_unit",
+            ("value_escapes_one_variant",),
+        ),
+        (
+            "inarybay-unit-default-tag-unconsumed.atz",
+            "inarybay_unit",
+            ("default_tag_unconsumed",),
+        ),
+        (
+            "inarybay-unit-param-outside-procedure.atz",
+            "inarybay_unit",
+            ("param_outside_procedure",),
+        ),
+        (
+            "inarybay-unit-procedure-captures-outer-value.atz",
+            "inarybay_unit",
+            ("procedure_captures_outer_value",),
+        ),
     ],
     "json": [
         ("json.atz", "json", ()),
