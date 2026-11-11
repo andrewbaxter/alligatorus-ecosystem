@@ -146,13 +146,19 @@ def module(e, kind):
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
     for name, variants in kit.enums():
         _union(e, setup, sb, name, variants)
+    # an option's element must be complete (option.atz needs its zero): options of prims and enums are made before
+    # the structs are given their fields (so a struct may hold one), options of structs after (no struct holds one)
+    struct_names = {s.name for s in structs}
+    early = [ty for ty in spec.OPTIONS if ty not in struct_names]
+    assert not any(
+        spec.is_option(ty) and spec.option_inner(ty) in struct_names for s in structs for _, ty in s.fields
+    ), "a struct holds an option of a struct"
+    for ty in early:
+        setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
     for s in structs:
         fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in s.fields])
         setup.append(e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
-    # an option's element is complete (option.atz needs its zero): after every struct has its fields; no struct
-    # holds an option
-    assert not any(spec.is_option(ty) for s in structs for _, ty in s.fields)
-    for ty in spec.OPTIONS:
+    for ty in [ty for ty in spec.OPTIONS if ty in struct_names]:
         setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
     for name, variants in kit.unions():
         _union(e, setup, sb, name, variants)
