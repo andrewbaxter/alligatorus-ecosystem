@@ -2085,7 +2085,8 @@ def num_op(e, x, obj, op_, ifaces, body_expr):
     target type) aspect names. With a constant or an operand of the same type the operation is `body_expr`. Over
     an operand of another numeric type (the target's own integer or float type, not the 1-bit bool, not a wrapper
     reading as one) it widens losslessly: two integers of the same signedness to the wider one, two floats to the
-    wider one, an integer to a float holding every value of it (its width at most half the float's); the operator
+    wider one, an integer to a float holding every value of it (its width at most half the float's, or at most 64
+    for an 80-bit float, whose significand is 64 bits); the operator
     of the wider type then runs it. Signed with unsigned, and a pair neither side of which holds the other, is a
     captured error."""
     int_i, float_i, type_i = ifaces
@@ -2120,7 +2121,15 @@ def num_op(e, x, obj, op_, ifaces, body_expr):
             e.if_else(
                 has(e, xx(e), o_, float_i),
                 e.mb.operator_le(bits(o_, float_i), bits(t_, float_i)),
-                e.mb.operator_le(e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)),
+                or_b(
+                    e,
+                    e.mb.operator_le(e.mb.operator_mul(bits(o_, int_i), num(e, 2)), bits(t_, float_i)),
+                    and_b(
+                        e,
+                        e.eq(bits(t_, float_i), num(e, 80)),
+                        e.mb.operator_le(bits(o_, int_i), num(e, 64)),
+                    ),
+                ),
             ),
         )
 
@@ -2430,11 +2439,12 @@ def def_once(e, mod, id_, define):
     )
 
 
-def def_func_once(e, mod, id_, name, params, ty_, body_, prefix):
+def def_func_once(e, mod, id_, name, params, ty_, body_, prefix, func_fields=()):
     """The symbol `mod` defines for the function dependency `id_` (an `eresult(str)`: the body's compile errors are
     the errors): the one already recorded, else a symbol minted from `name` and recorded under `id_` BEFORE the body
     compiles (`mod.func_at`), so the body may call the dependency itself (recursion); `body_` is the dependency's
-    body option, `prefix` the target's symbol sigil (what `func_at` yields for the minted name).
+    body option, `prefix` the target's symbol sigil (what `func_at` yields for the minted name); `func_fields` are
+    the target's own further `func_at` fields.
     """
     return e.match_of(
         e.call_m(mod, "def_ref", id_),
@@ -2464,6 +2474,7 @@ def def_func_once(e, mod, id_, name, params, ty_, body_, prefix):
                                 p("ty", ty_),
                                 p("body", e.fld(body_, "value")),
                                 p("public", e.b(False)),
+                                *func_fields,
                             ),
                         ),
                     ),
@@ -2628,12 +2639,14 @@ def conv(e, fn, value, to):
     return e.call(fn, e.rec(p("value", value), p("to", to)))
 
 
-def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
+def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None):
     """A dependency as a callable type: its function value (its empty, what the dependency's lowering wrapper
     lowers to in a target body) calls the host function `h_fn` with the stored `fields` (name first) after its
     identity `id` (a fresh unique the constructor mints: two dependencies are the same only when they are the same
     instance, never because their names agree), and the call's argument when `with_argument`. The interface
     `<obj>_m` reads every field, so a target can define the dependency without calling it (a function reference).
+    `exception_type` is the function aspect's `exception_type` expression over the fields (what a call of the
+    dependency throws, so the caller guards it; none by default).
     """
     fields = [("id", unique_t(e))] + list(fields)
     def_iface(e, x, obj + "_m", *[p(f, ft) for f, ft in fields])
@@ -2668,17 +2681,18 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj):
             e.v(obj),
             asp_iface(e, "function"),
             p("call", body(e, e.ret(as_er(e, hf_rec(e, h_fn, *h_args), cve_t(e))))),
-            p("exception_type", e.option_type_lowered_none()),
+            p("exception_type", e.option_type_lowered_none() if exception_type is None else exception_type),
         )
     )
     x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, binding_obj))))
 
 
-def dep_declare_impl(e, x, obj, target):
+def dep_declare_impl(e, x, obj, target, declare_fields=()):
     """The host functions `c_func_declare{name, params, ty}` (the function dependency `obj` without its body, as
     its lowering wrapper) and `c_func_impl{dep, body}` (its body given once; the completed dependency, `dep` the
     wrapper; a second body is an error at it), over a dependency type whose `body` field is an option; a dependency
-    used while unimplemented is the define hook's error."""
+    used while unimplemented is the define hook's error. `declare_fields` are the target's further fields of the
+    dependency, as `c_func_declare` sets them."""
     method(
         e,
         x,
@@ -2716,6 +2730,7 @@ def dep_declare_impl(e, x, obj, target):
                         p("params", a(e, "params")),
                         p("ty", a(e, "ty")),
                         p("body", e.opt_none(e.mb.types_expr())),
+                        *declare_fields,
                     ),
                 )
             ),
@@ -4408,6 +4423,28 @@ def retag_cv(e, cv, ty_, mod):
     )
 
 
+def host_op_cve(e, host_fn, mod, *fields):
+    """The host function `host_fn` over the module `mod` and `fields` (with `xx` and `loc`), as an operation's body:
+    its code value, its captured errors raised."""
+    return as_er(
+        e,
+        hf_rec(e, host_fn, e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("mod", mod), *fields),
+        cve_t(e),
+    )
+
+
+def fn_def_fields(e, mod, name, params, ty_, body_):
+    """The fields of a target's function definition const function (`func_fn` and its kin): the module `mod`, the
+    name, the parameter names `params`, the function type `ty_` and the body `body_`, staged."""
+    return [
+        e.p("mod", mod),
+        e.p("name", e.s(name)),
+        e.p("params", e.tup(*[e.s(pn) for pn in params])),
+        e.p("ty", ty_),
+        e.p("body", e.stage(body_)),
+    ]
+
+
 def hostop_body(e, host_fn, op_, mod, *extra):
     """A binary operator's body on a register target: the host function `host_fn` over the module `mod`, the
     operator's type (`ty`, the self type), the operation `op_` and the two operands, plus the `extra` fields.
@@ -4991,8 +5028,8 @@ def match_hook(e, arms_body):
 
 
 def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
-    """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, when given: `konst(e, type,
-    text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object: eq stages
+    """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, a text expression when given:
+    `konst(e, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object: eq stages
     the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "size_i"), e.p("size", size_expr)))
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "align_i"), e.p("align", size_expr)))
@@ -5008,7 +5045,7 @@ def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
                         cv_of(
                             e,
                             code_none(e, a(e, "loc")),
-                            konst(e, outer(e), e.s(zero_text)),
+                            konst(e, outer(e), zero_text),
                         ),
                     ),
                 ),
@@ -5106,7 +5143,7 @@ def siphash_body(e):
     )
 
 
-def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
+def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv, dep_fields=()):
     """In a values.hash impl (host code): the argument `cv`, converted to i64 by `to_i64(x)`, hashed by the SipHash
     dependency under the module's key block; `key_arg` is the `alloc_dep` size/type field for that block,
     `siphash_t` the target's type of the hash function, `xmod_must` the module (a host function throwing its
@@ -5178,6 +5215,7 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv):
                             "body",
                             e.opt_some(e.mb.types_expr(), e.stage(siphash_body(e))),
                         ),
+                        *dep_fields,
                         e.p("argument", e.v("args")),
                     ),
                 ),

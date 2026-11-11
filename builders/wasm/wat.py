@@ -8820,7 +8820,7 @@ def module(e):
         "wt_int",
         e.mb.operator_div(e.mb.operator_add(in_(e, "bits"), e.int_of(7)), e.int_of(8)),
         _int_hash_body(e),
-        "0",
+        e.s("0"),
         _wval_konst,
     )
     value_aspects(
@@ -8829,10 +8829,10 @@ def module(e):
         "wt_float",
         e.mb.operator_div(in_(e, "bits"), e.int_of(8)),
         None,
-        "0",
+        e.s("0"),
         _wval_konst,
     )
-    value_aspects(e, x, "wt_ptr", num(e, 4), _ptr_hash_body(e), "0", _wval_konst)
+    value_aspects(e, x, "wt_ptr", num(e, 4), _ptr_hash_body(e), e.s("0"), _wval_konst)
     value_aspects(e, x, "wt_fnref", num(e, 4), None, None, _wval_konst)
     self_type(
         e,

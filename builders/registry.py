@@ -3,9 +3,19 @@ Every entry is (module file, builder module, extra builder args); `project_of` f
 importing another names only the file."""
 
 from .matrix import table as matrix_table
+from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
 PROJECTS = {
+    "ormning": [
+        ("good-ormning-sqlite.atz", "sqlite", ()),
+        ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
+        *sqlite_db_spec.registry_entries(),
+        ("good-ormning-pg.atz", "pg", ()),
+        ("good-ormning-pg-test.atz", "pg_test", ()),
+        ("good-ormning-mariadb.atz", "mariadb", ()),
+        ("good-ormning-mariadb-test.atz", "mariadb_test", ()),
+    ],
     "matrix": matrix_table.entries(),
     "wasm": [
         ("wasm-alloc.atz", "wasm_alloc", ()),
@@ -43,8 +53,22 @@ PROJECTS = {
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
+        ("f80-test.atz", "f80_test", ()),
+        ("f80-test-ir.atz", "f80_test", (IR,)),
+        ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
     ],
     "libc": [("libc-2.42.atz", "libc", ())],
+    "sqlite": [
+        ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
+        ("sqlite-3.51.atz", "sqlite", ()),
+        ("sqlite-rarray-3.51.atz", "sqlite_rarray", ()),
+        ("sqlite-test.atz", "sqlite_test", ()),
+        ("sqlite-rarray-test.atz", "sqlite_rarray_test", ()),
+        ("sqlite-trap-before.atz", "sqlite_test", ("before",)),
+        ("sqlite-trap-done.atz", "sqlite_test", ("done",)),
+        ("sqlite-trap-index.atz", "sqlite_test", ("index",)),
+        ("sqlite-trap-name.atz", "sqlite_test", ("name",)),
+    ],
     "javascript": [
         ("js-es2020.atz", "js", ()),
         ("js-srcmap-test.atz", "js_srcmap_test", ()),
@@ -73,6 +97,20 @@ PROJECTS = {
         ("webidl-events-test.atz", "webidl_events_test", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("web-wiggle.atz", "web_wiggle", ()),
+    ],
+    "css": [
+        ("css.atz", "css", ()),
+        ("css-classes.atz", "css_classes", ()),
+        ("css-test.atz", "css_test", ("app",)),
+        ("css-test-err-value.atz", "css_test", ("err_value",)),
+        ("css-test-err-prop.atz", "css_test", ("err_prop",)),
+        ("css-test-err-ident.atz", "css_test", ("err_ident",)),
+        ("css-test-err-unit.atz", "css_test", ("err_unit",)),
+        ("css-test-err-range.atz", "css_test", ("err_range",)),
+        ("css-test-err-prose.atz", "css_test", ("err_prose",)),
+        ("css-test-err-urange.atz", "css_test", ("err_urange",)),
+        ("css-test-err-at.atz", "css_test", ("err_at",)),
+        ("css-test-err-desc.atz", "css_test", ("err_desc",)),
     ],
     "pipewire": [
         ("spa-pod-1.6.atz", "spa_pod", ()),
@@ -162,12 +200,30 @@ PROJECTS = {
         ("themodel-test.atz", "themodel_test", ()),
         ("themodel-dynamic.atz", "themodel_dynamic", ()),
         ("themodel-dynamic-test.atz", "themodel_dynamic_test", ()),
+        ("themodel-js.atz", "themodel_js", ()),
+        ("themodel-js-test.atz", "themodel_js_test", ()),
+        ("model-json.atz", "model_json", ()),
         ("model-json-dynamic.atz", "model_json_dynamic", ()),
+        ("model-json-js.atz", "model_json_js", ()),
+        ("model-json-js-test.atz", "model_json_js_test", ()),
         ("model-json-dynamic-test.atz", "model_json_dynamic_test", ()),
         ("inarybay.atz", "inarybay", ()),
         ("inarybay-test.atz", "inarybay_test", ()),
         ("inarybay-dynamic.atz", "inarybay_dynamic", ()),
         ("inarybay-dynamic-test.atz", "inarybay_dynamic_test", ()),
+        ("inarybay-formats-test.atz", "inarybay_formats_test", ()),
+        ("inarybay-network-test.atz", "inarybay_network_test", ()),
+        ("inarybay-unit-ok.atz", "inarybay_unit", ("ok",)),
+        ("inarybay-unit-type-mismatch.atz", "inarybay_unit", ("type_mismatch",)),
+        ("inarybay-unit-constraint-mismatch.atz", "inarybay_unit", ("constraint_mismatch",)),
+        ("inarybay-unit-unresolved-output.atz", "inarybay_unit", ("unresolved_output",)),
+        ("inarybay-unit-cross-array-boundary.atz", "inarybay_unit", ("cross_array_boundary",)),
+        ("inarybay-unit-unconnected-field.atz", "inarybay_unit", ("unconnected_field",)),
+        ("inarybay-unit-overlapping-range.atz", "inarybay_unit", ("overlapping_range",)),
+        ("inarybay-unit-value-escapes-one-variant.atz", "inarybay_unit", ("value_escapes_one_variant",)),
+        ("inarybay-unit-default-tag-unconsumed.atz", "inarybay_unit", ("default_tag_unconsumed",)),
+        ("inarybay-unit-param-outside-procedure.atz", "inarybay_unit", ("param_outside_procedure",)),
+        ("inarybay-unit-procedure-captures-outer-value.atz", "inarybay_unit", ("procedure_captures_outer_value",)),
     ],
     "json": [
         ("json.atz", "json", ()),
@@ -180,6 +236,8 @@ PROJECTS = {
         ("json-two-libc.atz", "json_two", ("llvm",)),
         ("json-two-libc-ir.atz", "json_two", ("llvm", "ir")),
         ("json-dynamic.atz", "json_dynamic", ()),
+        ("json-js.atz", "json_js", ()),
+        ("json-js-test.atz", "json_js_test", ()),
         ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
     ],
     "collections": [

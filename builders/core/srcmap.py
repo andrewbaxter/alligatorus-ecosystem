@@ -12,14 +12,20 @@ those indices back into locations.
     table.count(()) -> int  the number of frames so far
     table.render(()) -> str the sidecar json: {"sources": [ids], "frames": [{"source", "expr", "parent"}]},
                             `expr` and `parent` null when absent
+    table.map({frames, lines}) -> str
+                            the target's source map v3 over its text lines (`lines`: each line's frame, none for
+                            a line no expression produced), naming the sidecar file `frames` its one source: each
+                            framed line is one segment at column 0 whose original line is the frame
 
 Frame indices are stable once handed out, so a target may intern as it emits and render at the end.
 """
 
 from ..eco_mb import p
-from ..target_mb import def_obj, in_, method, mk, push
+from ..target_mb import a, def_obj, in_, method, mk, push
 
 FILE = "srcmap.atz"
+
+VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 
 def _int_list(e):
@@ -201,6 +207,87 @@ def _render_body(e):
     )
 
 
+def _vlq_body(e):
+    """The base64 VLQ of the integer `arg` (a source map segment field)."""
+    return e.seq(
+        e.let("b64", e.list_new(e.mb.types_string(), *[e.s(c) for c in VLQ_ALPHABET])),
+        _cell(
+            e,
+            "v",
+            e.if_else(
+                e.mb.operator_lt(e.v("arg"), e.int_of(0)),
+                e.mb.operator_or(
+                    e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)),
+                    e.int_of(1),
+                ),
+                e.mb.operator_shl(e.v("arg"), e.int_of(1)),
+            ),
+        ),
+        _cell(e, "out", e.dstr("")),
+        e.mb.labeled(
+            "digits",
+            e.mb.loop(
+                e.seq(
+                    e.let("digit", e.mb.operator_and(_cv(e, "v"), e.int_of(31))),
+                    e.mb.set(_cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))),
+                    e.let(
+                        "d",
+                        e.if_else(
+                            e.mb.operator_gt(_cv(e, "v"), e.int_of(0)),
+                            e.mb.operator_or(e.v("digit"), e.int_of(32)),
+                            e.v("digit"),
+                        ),
+                    ),
+                    e.mb.set(_cv(e, "out"), e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d")))),
+                    e.if_only(e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")),
+                )
+            ),
+        ),
+        e.ret(_cv(e, "out")),
+    )
+
+
+def _map_body(e):
+    """Source map v3 over one source, the sidecar: the fields of a segment are deltas from the previous segment's, and
+    only the original line (the frame) moves."""
+    return e.seq(
+        e.let("segs", e.list_new(e.mb.types_string())),
+        _cell(e, "prev", e.int_of(0)),
+        e.foreach(
+            a(e, "lines"),
+            "fo",
+            e.if_else(
+                e.fld(e.v("fo"), "is_some"),
+                e.seq(
+                    push(
+                        e,
+                        e.v("segs"),
+                        e.cat(
+                            e.s("AA"),
+                            e.call(
+                                e.lower_v("vlq"),
+                                e.mb.operator_sub(e.fld(e.v("fo"), "value"), _cv(e, "prev")),
+                            ),
+                            e.s("A"),
+                        ),
+                    ),
+                    e.mb.set(_cv(e, "prev"), e.fld(e.v("fo"), "value")),
+                ),
+                push(e, e.v("segs"), e.dstr("")),
+            ),
+        ),
+        e.ret(
+            e.cat(
+                e.s('{"version":3,"sources":['),
+                e.call(e.eval_builtin("str_to_json"), a(e, "frames")),
+                e.s('],"names":[],"mappings":"'),
+                e.join(e.v("segs"), ";"),
+                e.s('"}\n'),
+            )
+        ),
+    )
+
+
 def module(e):
     top = []
     top.append(e.let("d", e.define()))
@@ -230,6 +317,26 @@ def module(e):
         e.fld(in_(e, "f_source"), "len"),
     )
     method(e, top, "table", "render", e.tup(), e.mb.types_string(), _render_body(e))
+    top.append(e.let("vlq_b", e.def_func(e.v("d"), "srcmap.vlq")))
+    top.append(e.let("vlq", e.fld(e.v("vlq_b"), "func")))
+    top.append(
+        e.func_impl(
+            e.v("vlq_b"),
+            e.mb.types_int(),
+            e.option_type_some(e.mb.types_string()),
+            e.mb.opt_none_type(),
+            e.stage(_vlq_body(e)),
+        )
+    )
+    method(
+        e,
+        top,
+        "table",
+        "map",
+        e.rec(p("frames", e.mb.types_string()), p("lines", e.list_type(_opt_int(e)))),
+        e.mb.types_string(),
+        _map_body(e),
+    )
     top.append(e.let("new_b", e.def_func(e.v("d"), "srcmap.new")))
     top.append(
         e.func_impl(

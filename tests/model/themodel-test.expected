@@ -1,14 +1,14 @@
-Point: record -- a position
+Point: struct -- a position
   x: float64 -- horizontal
   y: float64
 Shape: union
   circle(Circle) -- round
   poly(Polygon)
   empty -- nothing
-Circle: record
+Circle: struct
   center: Point
   radius: float64
-Polygon: record
+Polygon: struct
   points: list(Point)
   name: option(string)
   tags: map(string, int32)
@@ -16,12 +16,12 @@ Polygon: record
   flag: bool
   sizes: list(uint8)
   extra: bool
-Node: record -- a linked list
+Node: struct -- a linked list
   value: int64
   next: option(Node)
-A: record
+A: struct
   b: option(B)
-B: record
+B: struct
   a: option(A)
 a position
 bool

@@ -316,19 +316,7 @@ def _vec_t(e, kind, n):
 
 def _hostop(e, host_fn, op_, *operands):
     """An operator's body: the host function `host_fn` over the module, the operation `op_` and the `operands`."""
-    return as_er(
-        e,
-        hf_rec(
-            e,
-            host_fn,
-            e.p("xx", xx(e)),
-            e.p("loc", loc(e)),
-            e.p("mod", _xmod(e)),
-            e.p("op", e.s(op_)),
-            *operands,
-        ),
-        cve_t(e),
-    )
+    return tm.host_op_cve(e, host_fn, _xmod(e), e.p("op", e.s(op_)), *operands)
 
 
 def _unary(e, op_):
@@ -889,19 +877,7 @@ def _set_impl(e, x, obj):
 
 def _construct(e, cv):
     """Constructs a value of the type (`outer`) from `cv`: a glsl value, a constant or a tuple of them."""
-    return as_er(
-        e,
-        hf_rec(
-            e,
-            "h_construct",
-            e.p("xx", xx(e)),
-            e.p("loc", loc(e)),
-            e.p("mod", _xmod(e)),
-            e.p("ty", outer(e)),
-            e.p("argument", cv),
-        ),
-        cve_t(e),
-    )
+    return tm.host_op_cve(e, "h_construct", _xmod(e), e.p("ty", outer(e)), e.p("argument", cv))
 
 
 def _constructible(e, src):

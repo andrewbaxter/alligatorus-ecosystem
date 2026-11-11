@@ -130,15 +130,7 @@ def _var(e, name, ty_):
 
 def _func(e, name, params, ty_, body_):
     """A function compiled into the module `m` from the staged body `body_` (a js expression over the parameters)."""
-    return jsc(
-        e,
-        "func_fn",
-        e.p("mod", e.v("m")),
-        e.p("name", e.s(name)),
-        e.p("params", e.tup(*[e.s(pn) for pn in params])),
-        e.p("ty", ty_),
-        e.p("body", e.stage(body_)),
-    )
+    return jsc(e, "func_fn", *tm.fn_def_fields(e, e.v("m"), name, params, ty_, body_))
 
 
 def _rt_t(e):

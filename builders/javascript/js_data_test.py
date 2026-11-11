@@ -1,7 +1,9 @@
 """js-data-test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js-data-test.att runs it
 under node and compares its lines): an array from a tuple literal (`push`, `length`, `foreach`, elements read and set),
 a declared object type referring to itself through a `Point | null` union field, record literals as objects, `match` on
-unions, and js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`).
+unions, js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`), a
+`Uint8Array` declared as an indexed object (`js.index`: `b.at(i)` reads and sets `b[i]`), and a declared tagged union
+containing itself through an array (`js.tagged_declare` then `js.tagged_impl`), read with `match`.
 """
 
 from .. import target_mb as tm
@@ -85,7 +87,38 @@ def module(e):
             ),
         )
     )
+    top.append(e.let("u8_t", _def(e, "object", e.p("name", e.s("Uint8Array")))))
+    top.append(
+        _def(
+            e,
+            "members",
+            e.p("object", e.v("u8_t")),
+            e.p("fields", e.rec(e.p("length", number))),
+            e.p("methods", e.rec()),
+        )
+    )
+    top.append(_def(e, "index", e.p("object", e.v("u8_t")), e.p("elem", number)))
+    top.append(e.let("expr_t", _def(e, "tagged_declare", e.p("name", e.s("Expr")))))
+    top.append(
+        _def(
+            e,
+            "tagged_impl",
+            e.p("ty", e.v("expr_t")),
+            e.p(
+                "variants",
+                e.rec(e.p("lit", number), e.p("add", _def(e, "array", e.p("elem", e.v("expr_t"))))),
+            ),
+        )
+    )
+    top.append(e.let("exprs_t", _def(e, "array", e.p("elem", e.v("expr_t")))))
+    for k in ["lit", "add"]:
+        top.append(e.let("expr_" + k, _def(e, "variant", e.p("ty", e.v("expr_t")), e.p("key", e.s(k)))))
     for name, js_name, ty_ in [
+        (
+            "u8_new",
+            "Uint8Array",
+            _def(e, "ctor", e.p("params", e.tup(number)), e.p("ret", e.v("u8_t"))),
+        ),
         ("log", "console.log", _fn(e, [string], _jsf(e, "void"))),
         ("str", "String", _fn(e, [number], string)),
         ("json", "JSON.stringify", _fn(e, [e.v("point")], string)),
@@ -175,6 +208,42 @@ def module(e):
         got("a"),
         got("zz"),
         _log(e, "size", _num(e, e.fld(e.v("mp"), "size"))),
+        e.let("b", e.call(e.lower(e.v("u8_new")), e.n(3))),
+        mb.set(e.call(e.fld(e.v("b"), "at"), mb.as_(e.n(1), e.lower(number))), e.n(7)),
+        _log(e, "u8", _num(e, e.call(e.fld(e.v("b"), "at"), mb.as_(e.n(1), e.lower(number))))),
+        _log(e, "u8 len", _num(e, e.fld(e.v("b"), "length"))),
+        e.let(
+            "ex",
+            e.call(
+                e.lower(e.v("expr_add")),
+                mb.as_(
+                    e.tup(e.call(e.lower(e.v("expr_lit")), e.n(2)), e.call(e.lower(e.v("expr_lit")), e.n(3))),
+                    e.lower(e.v("exprs_t")),
+                ),
+            ),
+        ),
+        mb.set(total, e.n(0)),
+        e.match_of(
+            e.v("ex"),
+            "xa",
+            None,
+            ("lit", mb.set(total, e.v("xa"))),
+            (
+                "add",
+                e.foreach(
+                    e.v("xa"),
+                    "xe",
+                    e.match_of(
+                        e.v("xe"),
+                        "xl",
+                        None,
+                        ("lit", mb.set(total, mb.operator_add(total, e.v("xl")))),
+                        ("add", e.seq()),
+                    ),
+                ),
+            ),
+        ),
+        _log(e, "expr", _num(e, total)),
     )
     top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(

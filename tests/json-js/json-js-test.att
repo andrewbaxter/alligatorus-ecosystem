@@ -1,0 +1,5 @@
+{
+  "module": "../../code/json/json-js-test.atz",
+  "mode": "run",
+  "stdout": "{\"a\":[1,-2.5e3,true,false,null],\"b\":{\"c\":\"x\\ty\"}}\n\"é😀 \\\" \\\\ / \\b\\f\\n\\r\\t\\u0001\"\n\"é😀\"\n[]\n{}\njson error 4\njson error 5\njson error 2\njson error 5\n[42,-0.5,9007199254740993]\n"
+}

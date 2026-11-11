@@ -8,10 +8,12 @@ what a handle table holds: every js value converts into it with `as`; out of it 
 `any_cast{value, to}`, unchecked; `===` compares identities); the const functions `fn{params:
 (T, ...), ret}`, `ctor{params, ret}` (a call is `new`), `array{elem}` (`length`, `a[i]`, `push`, `iter`; a tuple
 converts to an array literal), `object{name}` (a nominal object type, identified by its name; `members{object,
-fields, methods}` declares its members, so declarations can refer to each other; a record with exactly its fields
-converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an untagged union
+fields, methods}` declares its members, so declarations can refer to each other; `index{object, elem}`, after them,
+makes its values indexed by a number, `o.at(i)` the place `o[i]` as an array's (a typed array); a record with
+exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an untagged union
 whose members have distinct runtime tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T, ...}` (a tagged
-union, the object `{tag, value}`: `variant{ty, name}` is a variant's constructor, `match` compares the tag; an
+union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{ty, variants}` for a named one that may
+contain itself: `variant{ty, name}` is a variant's constructor, `match` compares the tag; an
 option is the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with
 the receiver first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object,
 inner, methods}` (an implementation of an object type's methods over an inner value, each a staged body compiled to
@@ -142,6 +144,7 @@ JGFN_KINDS = [
     "gen_fn",
     "var_fn",
     "h_fn",
+    "h_ctor",
     "fn",
     "ctor",
     "array",
@@ -150,8 +153,11 @@ JGFN_KINDS = [
     "record_impl",
     "object",
     "members",
+    "index",
     "union",
     "tagged",
+    "tagged_declare",
+    "tagged_impl",
     "variant",
     "method_ref",
     "impl",
@@ -169,8 +175,11 @@ TYPE_KINDS = [
     "record_impl",
     "object",
     "members",
+    "index",
     "union",
     "tagged",
+    "tagged_declare",
+    "tagged_impl",
     "variant",
     "method_ref",
     "impl",
@@ -178,7 +187,18 @@ TYPE_KINDS = [
 ]
 # Host functions making types from host values (types computed at runtime, lists): what a library building glue over
 # a spec uses where the const factories want constants (`h_fn` beside them, declared with the declarations).
-HOST_TYPE_FNS = ["h_object", "h_array", "h_union", "h_members"]
+HOST_TYPE_FNS = [
+    "h_object",
+    "h_array",
+    "h_union",
+    "h_members",
+    "h_tagged",
+    "h_tagged_declare",
+    "h_tagged_impl",
+    "h_record_declare",
+    "h_record_impl",
+    "h_variant",
+]
 # The function dependencies' host functions (`_fdep_type`): declared first, given their bodies later.
 FDEP_FNS = ["func_declare", "func_impl"]
 
@@ -195,9 +215,6 @@ def fn_t(e, js, params, ret, throws=None):
     if throws is not None:
         fields.append(e.p("throws", throws))
     return e.call(e.fld(js, "fn"), e.rec(*fields))
-
-
-VLQ_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 
 def _jmod_t(e):
@@ -725,16 +742,6 @@ def _frame(e, loc_):
     return e.call_m(in_(e, "frames"), "index", loc_)
 
 
-def _jw(e, piece, *args):
-    """One piece written to the json writer `w`."""
-    return e.call_m(e.v("w"), piece, args[0] if args else e.tup())
-
-
-def _utf8(e, text):
-    """A string's bytes, as the json writer takes keys and strings (unsigned)."""
-    return tm.ubytes(e, e.call(e.mb.eval_str_utf8(), text))
-
-
 def _line(e, text, frame):
     """A module line: its text and the source frame it maps to (none for text with no source location)."""
     return mk(e, "jline", e.p("text", text), e.p("frame", frame))
@@ -1011,9 +1018,29 @@ def _num_literal(e, bigint):
     )
     checks = []
     if bigint:
+        # an integer constant's own text (exact: a double holds integers only to 2^53); any other an integral double
+        checks.append(
+            e.let(
+                "exact",
+                e.mb.as_(
+                    e.call(
+                        e.eval_builtin("str_to_long"),
+                        e.call(
+                            e.eval_builtin("const_numeric_to_str"),
+                            e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, a(e, "cv")))),
+                        ),
+                    ),
+                    e.call(e.mb.types_option(), e.mb.types_long()),
+                ),
+            )
+        )
         checks.append(
             e.if_only(
-                e.not_(e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))),
+                and_b(
+                    e,
+                    e.not_(e.fld(e.v("exact"), "is_some")),
+                    e.not_(e.eq(e.call_m(e.v("l"), "to_float", e.types_double()), e.v("d"))),
+                ),
                 ret_m(
                     e,
                     err_cve(
@@ -1024,7 +1051,11 @@ def _num_literal(e, bigint):
                 ),
             )
         )
-        lit = _cat(e, to_str(e, e.v("l")), "n")
+        lit = _cat(
+            e,
+            e.match_of(e.v("exact"), "__x", None, e.p("some", to_str(e, e.v("__x"))), e.p("none", to_str(e, e.v("l")))),
+            "n",
+        )
     return e.seq(
         e.let("d", _const_double(e, a(e, "cv"))),
         e.let("l", e.call_m(e.v("d"), "trunc", e.mb.types_long())),
@@ -1463,11 +1494,200 @@ def _any_type(e, x):
     )
 
 
+def _h_callable(e, y, hname, obj):
+    """`h_fn`/`h_ctor{params, ret, throws}`: a function (constructor) type over host values."""
+    tm.fn_def(
+        e,
+        y,
+        "js",
+        hname,
+        e.rec(
+            e.p("params", e.list_type(ty(e))),
+            e.p("ret", ty(e)),
+            e.p("throws", e.call(e.mb.types_option(), ty(e))),
+        ),
+        ty(e),
+    )
+    tm.fn_impl(
+        e,
+        y,
+        hname,
+        body(
+            e,
+            e.ret(
+                e.mb.as_(
+                    e.call(
+                        e.fld(e.lower_v("k"), obj + "_new"),
+                        e.rec(
+                            e.p("params", a(e, "params")),
+                            e.p("ret", a(e, "ret")),
+                            e.p("throws", a(e, "throws")),
+                        ),
+                    ),
+                    ty(e),
+                )
+            ),
+        ),
+    )
+
+
+def _canonical(e, entries, *, kv=False):
+    """Host statements binding `keys` (canonical order) and `elems` (their types) over the host list `entries` of
+    `{key, ty}`; `kv`: bind `vs`, the `{key, ty}` list in that order, instead of `elems`."""
+    out = [
+        e.let("__ks", e.list_new(e.mb.types_constkey())),
+        e.let("__by", e.map_new(e.mb.types_constkey(), ty(e))),
+        e.foreach(
+            entries,
+            "__en",
+            e.seq(
+                push(e, e.v("__ks"), e.fld(e.v("__en"), "key")),
+                e.call_m(e.v("__by"), "put", e.tup(e.fld(e.v("__en"), "key"), e.fld(e.v("__en"), "ty"))),
+            ),
+        ),
+        e.let("keys", e.call(e.eval_builtin("constkeys_canonical"), e.v("__ks"))),
+    ]
+    if kv:
+        out += [
+            e.let("vs", e.list_new(_variant_t(e))),
+            e.foreach(
+                e.v("keys"),
+                "__k",
+                push(e, e.v("vs"), e.rec(e.p("key", e.v("__k")), e.p("ty", e.call_m(e.v("__by"), "get", e.v("__k"))))),
+            ),
+        ]
+    else:
+        out += [
+            e.let("elems", e.list_new(ty(e))),
+            e.foreach(e.v("keys"), "__k", push(e, e.v("elems"), e.call_m(e.v("__by"), "get", e.v("__k")))),
+        ]
+    return out
+
+
 def _host_type_fns(e, x):
     """`h_object{name}`, `h_array{elem}`, `h_union{variants: [{key, ty}, ...]}` and `h_members{object, fields,
     methods}` (lists of `{name, ty}`): the type factories `object`, `array`, `union` and `members` over host values
     (a computed name, dynamic types, lists), for host code building types from a spec; `object` must be a js.object
-    type (a library's misuse otherwise)."""
+    type (a library's misuse otherwise). Likewise `h_tagged{variants}`, `h_tagged_declare{name}`, `h_tagged_impl{ty,
+    variants}`, `h_record_declare{name}` and `h_record_impl{rec, fields}` (`variants`/`fields` lists of `{key, ty}`,
+    in any order: the types order them canonically, as the const factories do), and `h_variant{ty, key}`, the
+    constructor's type (a callable type: its empty value is the constructor) of the variant `key` of a tagged union,
+    which must have it."""
+    _fn_def(e, x, "h_tagged", e.rec(e.p("variants", _variants_t(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_tagged",
+        body(
+            e,
+            *_canonical(e, a(e, "variants"), kv=True),
+            e.ret(e.mb.as_(_tagged_new(e, e.opt_none(str_(e)), e.not_(dfalse(e)), e.v("vs")), ty(e))),
+        ),
+    )
+    _fn_def(e, x, "h_tagged_declare", e.rec(e.p("name", str_(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_tagged_declare",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(_tagged_new(e, e.opt_some(str_(e), a(e, "name")), dfalse(e), e.list_new(_variant_t(e))), ty(e))
+            ),
+        ),
+    )
+    _fn_def(e, x, "h_tagged_impl", e.rec(e.p("ty", ty(e)), e.p("variants", _variants_t(e))), tm.unit_t(e))
+    fn_impl(
+        e,
+        x,
+        "h_tagged_impl",
+        body(
+            e,
+            *_canonical(e, a(e, "variants"), kv=True),
+            e.call_m(reinterpret(e, a(e, "ty"), "jt_tagged"), "set_variants", e.v("vs")),
+            e.ret(e.tup()),
+        ),
+    )
+    _fn_def(e, x, "h_record_declare", e.rec(e.p("name", str_(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_record_declare",
+        body(
+            e,
+            e.ret(
+                e.mb.as_(
+                    mk(
+                        e,
+                        "jt_rec",
+                        e.p("id", tm.fresh_unique(e)),
+                        e.p("named", e.opt_some(str_(e), a(e, "name"))),
+                        e.p("impl", dfalse(e)),
+                        e.p("keys", e.list_new(e.mb.types_constkey())),
+                        e.p("elems", e.list_new(ty(e))),
+                    ),
+                    ty(e),
+                )
+            ),
+        ),
+    )
+    _fn_def(e, x, "h_record_impl", e.rec(e.p("rec", ty(e)), e.p("fields", _variants_t(e))), tm.unit_t(e))
+    fn_impl(
+        e,
+        x,
+        "h_record_impl",
+        body(
+            e,
+            *_canonical(e, a(e, "fields")),
+            e.call_m(
+                reinterpret(e, a(e, "rec"), "jt_rec"),
+                "set_fields",
+                e.rec(e.p("keys", e.v("keys")), e.p("elems", e.v("elems"))),
+            ),
+            e.ret(e.tup()),
+        ),
+    )
+    _fn_def(e, x, "h_variant", e.rec(e.p("ty", ty(e)), e.p("key", e.mb.types_constkey())), ty(e))
+    fn_impl(
+        e,
+        x,
+        "h_variant",
+        body(
+            e,
+            e.let("i", e.rec(e.p("v", e.int_of(0)))),
+            e.let("found", e.list_new(ty(e))),
+            e.foreach(
+                e.call_m(reinterpret(e, a(e, "ty"), "jt_tagged"), "variants", e.tup()),
+                "vr",
+                e.seq(
+                    e.if_only(
+                        e.eq(e.fld(e.v("vr"), "key"), a(e, "key")),
+                        push(
+                            e,
+                            e.v("found"),
+                            e.mb.as_(
+                                mk(
+                                    e,
+                                    "jt_variant",
+                                    e.p("ty", a(e, "ty")),
+                                    e.p("key", a(e, "key")),
+                                    e.p("index", e.fld(e.v("i"), "v")),
+                                    e.p("payload", e.fld(e.v("vr"), "ty")),
+                                ),
+                                ty(e),
+                            ),
+                        ),
+                    ),
+                    e.incr(e.fld(e.v("i"), "v")),
+                ),
+            ),
+            e.if_only(
+                e.eq(_count(e, e.v("found")), e.int_of(0)),
+                e.mb.panic(e.cat(e.s("js h_variant: the tagged union has no variant "), tm.key_str(e, a(e, "key")))),
+            ),
+            e.ret(e.call_m(e.v("found"), "get", e.int_of(0))),
+        ),
+    )
     _fn_def(e, x, "h_object", e.rec(e.p("name", str_(e))), ty(e))
     fn_impl(
         e,
@@ -1484,6 +1704,7 @@ def _host_type_fns(e, x):
                         e.p("name", a(e, "name")),
                         e.p("fields", e.list_new(_member_t(e))),
                         e.p("methods", e.list_new(_member_t(e))),
+                        e.p("index", e.list_new(_member_t(e))),
                         e.p(
                             "artifact_id",
                             e.opt_none(e.mb.builtin("types", "artifact_id_source")),
@@ -2211,6 +2432,7 @@ def _obj_exporter(e, x):
                         art_t,
                         ("fj", member_json("fields")),
                         ("mj", member_json("methods")),
+                        ("xj", member_json("index")),
                         (
                             "ida",
                             bim(
@@ -2263,6 +2485,7 @@ def _obj_exporter(e, x):
                                 ),
                                 e.p("fields", e.v("fj")),
                                 e.p("methods", e.v("mj")),
+                                e.p("index", e.v("xj")),
                             ),
                         ),
                     ),
@@ -2385,6 +2608,7 @@ def _obj_exporter(e, x):
                             ),
                             e.p("fields", e.list_new(_member_t(e))),
                             e.p("methods", e.list_new(_member_t(e))),
+                            e.p("index", e.list_new(_member_t(e))),
                             e.p("artifact_id", a(e, "id")),
                         ),
                     ),
@@ -2464,7 +2688,7 @@ def _obj_exporter(e, x):
                                 ),
                             ),
                         )
-                        for kind in ["fields", "methods"]
+                        for kind in ["fields", "methods", "index"]
                     ],
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("__imc"), "len"), e.int_of(0))),
@@ -2589,12 +2813,12 @@ def _tuple_elems(e, cv, what):
     return tm.tuple_elements_any(e, "js: " + what + " must be a tuple", cv, "elems")
 
 
-def _rec_fields(e, label, fail):
+def _rec_fields(e, label, key, fail):
     """In a definition's body: binds `keys` (constkeys, in canonical order) and `elems` (their js types)
-    to the record of types of its field `fields` (fields keyed by any constkeys), else leaves by `fail` (every
+    to the record of types of its field `key` (fields keyed by any constkeys), else leaves by `fail` (every
     field's errors together)."""
     return [
-        e.let("fcv", _jgfn_field(e, "fields", fail)),
+        e.let("fcv", _jgfn_field(e, key, fail)),
         e.let("frk", lookup(e, xx(e), cve_type(e, e.v("fcv")), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v("frk"), "is_some")),
@@ -3448,6 +3672,33 @@ def _object_type(e, x):
         body(
             e,
             _recv_res(e),
+            # an indexed object's `o.at(i)`: element `i` (a place), as an array's
+            e.foreach(
+                in_(e, "index"),
+                "xm",
+                e.if_only(
+                    tm.key_eq(e, a(e, "key"), "at"),
+                    _ret_v(
+                        e,
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                cve_code(e, e.v("v")),
+                                e.call(
+                                    e.eval_builtin("value_empty"),
+                                    mk(
+                                        e,
+                                        "jt_array_at",
+                                        e.p("elem", e.fld(e.v("xm"), "ty")),
+                                        e.p("recv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("v")))),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
             e.foreach(
                 fields,
                 "fm",
@@ -3493,6 +3744,7 @@ def _object_type(e, x):
     accessor(e, x, "jt_obj", "name", str_(e))
     accessor(e, x, "jt_obj", "fields", _members_t(e))
     accessor(e, x, "jt_obj", "methods", _members_t(e))
+    accessor(e, x, "jt_obj", "index", _members_t(e))
     accessor(e, x, "jt_obj", "artifact_id", _artifact_id_opt_t(e))
     x.append(
         e.method_impl(
@@ -3509,7 +3761,7 @@ def _object_type(e, x):
         )
     )
     _obj_exporter(e, x)
-    for kind in ["fields", "methods"]:
+    for kind in ["fields", "methods", "index"]:
         x.append(
             e.method_impl(
                 e.v("jt_obj"),
@@ -3548,12 +3800,13 @@ def _union_test(e, tag, x_):
     return out
 
 
-def _variants_equal(e, marker, variants):
+def _variants_equal(e, marker, variants, pre=()):
     """`is_equal` of a union type (`marker` its kind's marker): the other is of the kind, with the same variants (names
-    and types) in the same order."""
+    and types) in the same order; `pre`: statements deciding first (a declared union's identity)."""
     return body(
         e,
         e.if_only(e.not_(has(e, xx(e), a(e, "other"), marker)), ret_m(e, dfalse(e))),
+        *pre,
         e.let("ov", acc(e, xx(e), a(e, "other"), marker, "variants")),
         e.if_only(
             e.not_(e.eq(_count(e, variants), _count(e, e.v("ov")))),
@@ -3676,13 +3929,18 @@ def _tagged_type(e, x):
     key order (a number: synthesized, like a field's name), `value` its payload (a variant without one takes
     `undefined`). Its variants are keyed by any constkeys. Its values are made by its constructors
     (`js.variant{ty, key}`); it converts only from itself; `match` compares the tag and reads `value`.
+    `js.tagged_declare{name}` declares a named tagged union without variants (nominal: its identity is the
+    declaration), `js.tagged_impl{ty, variants: {k: T, ...}}` gives it its variants once, so a union may contain
+    itself (through an array, an option, a record or another union); its constructors are made after.
     """
     variants = in_(e, "variants")
+    named = in_(e, "named")
     _js_type(
         e,
         x,
         "jt_tagged",
         e.seq(
+            e.if_only(e.fld(named, "is_some"), e.ret(e.fld(named, "value"))),
             e.let("__ds", e.list_new(str_(e))),
             e.foreach(
                 variants,
@@ -3703,9 +3961,40 @@ def _tagged_type(e, x):
         [e.eval_builtin("aspect_union_id")],
         can_cast_from_self(e),
         cast_from_self(e),
-        _variants_equal(e, "jtagged_m", variants),
+        _variants_equal(
+            e,
+            "jtagged_m",
+            variants,
+            [
+                e.if_only(
+                    or_b(e, e.fld(named, "is_some"), acc(e, xx(e), a(e, "other"), "jtagged_m", "nominal")),
+                    ret_m(e, e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "jtagged_m", "id"))),
+                )
+            ],
+        ),
         e.dstr("object"),
-        [("variants", variants)],
+        [("variants", variants), ("id", in_(e, "id")), ("nominal", e.fld(named, "is_some"))],
+    )
+    accessor(e, x, "jt_tagged", "variants", _variants_t(e))
+    x.append(
+        e.method_impl(
+            e.v("jt_tagged"),
+            "set_variants",
+            _variants_t(e),
+            e.option_type_none(),
+            e.stage(
+                e.seq(
+                    e.if_only(
+                        in_(e, "impl"),
+                        e.mb.panic(
+                            e.cat(e.s("js: tagged union "), e.fld(named, "value"), e.s(" is implemented twice"))
+                        ),
+                    ),
+                    e.mb.set(in_(e, "variants"), e.v("arg")),
+                    e.mb.set(in_(e, "impl"), e.mb.as_(e.b(True), bool_t(e))),
+                ),
+            ),
+        )
     )
     _union_aspect(
         e,
@@ -3714,6 +4003,19 @@ def _tagged_type(e, x):
         variants,
         lambda vr, i, b_: _cat(e, "(", b_, ".tag === ", to_str(e, i), ")"),
         lambda vr, b_: _cat(e, b_, ".value"),
+    )
+
+
+def _tagged_new(e, named, impl, variants):
+    """A tagged union type object (`jt_tagged`): `named` its declared name (none: a structural union), `impl` whether
+    it has its variants."""
+    return mk(
+        e,
+        "jt_tagged",
+        e.p("id", tm.fresh_unique(e)),
+        e.p("named", named),
+        e.p("impl", impl),
+        e.p("variants", variants),
     )
 
 
@@ -4759,8 +5061,11 @@ def _definition_fn(e, x, kind):
         "record": ["fields"],
         "record_declare": ["name"],
         "record_impl": ["rec", "fields"],
+        "tagged_declare": ["name"],
+        "tagged_impl": ["ty", "variants"],
         "object": ["name"],
         "members": ["object", "fields", "methods"],
+        "index": ["object", "elem"],
         "variant": ["ty", "key"],
         "method_ref": ["object", "name"],
         "impl": ["name", "object", "inner", "methods"],
@@ -4865,7 +5170,14 @@ def _definition_fn(e, x, kind):
                     ),
                 ),
             ),
-            e.let("ut", mk(e, "jt_" + kind, e.p("variants", e.v("vs")))),
+            e.let(
+                "ut",
+                (
+                    mk(e, "jt_union", e.p("variants", e.v("vs")))
+                    if kind == "union"
+                    else _tagged_new(e, e.opt_none(str_(e)), e.not_(dfalse(e)), e.v("vs"))
+                ),
+            ),
             ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("ut"), ty(e)))))),
         ]
     else:
@@ -5096,7 +5408,7 @@ def _definition_fn(e, x, kind):
             ]
         elif kind == "record":
             stmts += [
-                *_rec_fields(e, "js record", tm.fail_ret(e)),
+                *_rec_fields(e, "js record", "fields", tm.fail_ret(e)),
                 e.let(
                     "rt",
                     mk(
@@ -5128,6 +5440,54 @@ def _definition_fn(e, x, kind):
                 ),
                 ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("rt"), ty(e)))))),
             ]
+        elif kind == "tagged_declare":
+            stmts += [
+                *_definition_name(e),
+                e.let("tt", _tagged_new(e, e.opt_some(str_(e), e.v("name")), dfalse(e), e.list_new(_variant_t(e)))),
+                ret_m(e, ok_cve(e, _jgfn_staged(e, e.lower(e.mb.as_(e.v("tt"), ty(e)))))),
+            ]
+        elif kind == "tagged_impl":
+            stmts += [
+                e.let("tcv", _jgfn_field(e, "ty")),
+                *tm.const_type_arg(e, "js tagged_impl", e.v("tcv"), "tty"),
+                e.if_only(
+                    or_b(
+                        e,
+                        e.not_(has(e, xx(e), e.v("tty"), "jtagged_m")),
+                        e.not_(acc(e, xx(e), e.v("tty"), "jtagged_m", "nominal")),
+                    ),
+                    ret_m(e, err_cve(e, loc(e), "js tagged_impl ty must be a js.tagged_declare type")),
+                ),
+                *_rec_fields(e, "js tagged_impl", "variants", tm.fail_ret(e)),
+                e.let("vs", e.list_new(_variant_t(e))),
+                tm.zip_lists(
+                    e,
+                    e.v("keys"),
+                    e.v("elems"),
+                    "vk",
+                    "vt",
+                    ty(e),
+                    e.seq(
+                        e.if_only(
+                            has(e, xx(e), e.v("vt"), "jmethod_m"),
+                            ret_m(
+                                e,
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    e.cat(
+                                        e.s("js tagged_impl members must be plain js types, not "),
+                                        ty_desc(e, e.v("vt")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        push(e, e.v("vs"), e.rec(e.p("key", e.v("vk")), e.p("ty", e.v("vt")))),
+                    ),
+                ),
+                e.call_m(reinterpret(e, e.v("tty"), "jt_tagged"), "set_variants", e.v("vs")),
+                ret_m(e, ok_cve(e, cv_no(e, code_none(e, loc(e))))),
+            ]
         elif kind == "record_impl":
             stmts += [
                 # the record and its fields are checked before any failure leaves: their errors together
@@ -5146,7 +5506,7 @@ def _definition_fn(e, x, kind):
                         ),
                     ],
                 ),
-                _part_bound(e, "__ric", "__rif", rec_binds, lambda f: _rec_fields(e, "js record_impl", f)),
+                _part_bound(e, "__ric", "__rif", rec_binds, lambda f: _rec_fields(e, "js record_impl", "fields", f)),
                 tm.fail_gathered(e, "__ric", tm.fail_ret(e)),
                 *_part_read(e, "__rir", [("rty", ty(e))]),
                 *_part_read(e, "__rif", rec_binds),
@@ -5268,6 +5628,59 @@ def _definition_fn(e, x, kind):
                     e.foreach(e.v(kind + "_ms"), "mm0", e.call_m(e.v("oo"), "add_" + kind, e.v("mm0")))
                     for kind in ["fields", "methods"]
                 ],
+                ret_m(e, ok_cve(e, cv_no(e, code_none(e, loc(e))))),
+            ]
+        elif kind == "index":
+            stmts += [
+                # the object and the element type are checked before any failure leaves, then every conflict with
+                # the object's members: their errors together
+                tm.gather_let(e, "__ixc"),
+                _part_bound(e, "__ixc", "__ixo", [("ot", ty(e))], lambda f: _definition_object(e, "js index", f)),
+                _part_bound(
+                    e,
+                    "__ixc",
+                    "__ixe",
+                    [("et", ty(e))],
+                    lambda f: [
+                        e.let("ecv", _jgfn_field(e, "elem", f)),
+                        *tm.const_type_arg(e, "js index", e.v("ecv"), "et", f),
+                        e.if_only(
+                            e.not_(has(e, xx(e), e.v("et"), "jtype_m")),
+                            f(e.cat(e.s("js index elem must be a js type, not "), ty_desc(e, e.v("et")))),
+                        ),
+                    ],
+                ),
+                tm.fail_gathered(e, "__ixc", tm.fail_ret(e)),
+                *_part_read(e, "__ixo", [("ot", ty(e))]),
+                *_part_read(e, "__ixe", [("et", ty(e))]),
+                _definition_oo(e),
+                *[
+                    e.foreach(
+                        e.call_m(e.v("oo"), kind, e.tup()),
+                        "xm",
+                        e.if_only(
+                            tm.key_eq(e, _member_key(e, e.v("xm")), "at"),
+                            *tm.err_push(
+                                e, "__ixc", e.cat(e.s("js index: "), ty_desc(e, e.v("ot")), e.s(" " + what))
+                            ),
+                        ),
+                    )
+                    for kind, what in [
+                        ("index", "is indexed already"),
+                        ("methods", "has a method named at"),
+                        ("fields", "has a field named at"),
+                    ]
+                ],
+                tm.fail_gathered(e, "__ixc", tm.fail_ret(e)),
+                e.call_m(
+                    e.v("oo"),
+                    "add_index",
+                    e.rec(
+                        e.p("key", e.mb.as_(e.s("at"), e.mb.types_constkey())),
+                        e.p("name", e.s("at")),
+                        e.p("ty", e.v("et")),
+                    ),
+                ),
                 ret_m(e, ok_cve(e, cv_no(e, code_none(e, loc(e))))),
             ]
         elif kind == "method_ref":
@@ -5575,6 +5988,7 @@ def _definition_fn(e, x, kind):
                         e.p("name", e.v("name")),
                         e.p("fields", e.list_new(_member_t(e))),
                         e.p("methods", e.list_new(_member_t(e))),
+                        e.p("index", e.list_new(_member_t(e))),
                         e.p(
                             "artifact_id",
                             e.opt_none(e.mb.builtin("types", "artifact_id_source")),
@@ -5673,40 +6087,10 @@ def _declaration_fns(e, y):
         ),
     )
     # `h_fn{params, ret, throws}`: a function type from a host list of parameter types (`fn` takes a tuple: this is
-    # for host code building signatures from lists, as a library building glue over a spec does).
-    tm.fn_def(
-        e,
-        y,
-        "js",
-        "h_fn",
-        e.rec(
-            e.p("params", e.list_type(ty(e))),
-            e.p("ret", ty(e)),
-            e.p("throws", e.call(e.mb.types_option(), ty(e))),
-        ),
-        ty(e),
-    )
-    tm.fn_impl(
-        e,
-        y,
-        "h_fn",
-        body(
-            e,
-            e.ret(
-                e.mb.as_(
-                    e.call(
-                        e.fld(e.lower_v("k"), "jt_fn_new"),
-                        e.rec(
-                            e.p("params", a(e, "params")),
-                            e.p("ret", a(e, "ret")),
-                            e.p("throws", a(e, "throws")),
-                        ),
-                    ),
-                    ty(e),
-                )
-            ),
-        ),
-    )
+    # for host code building signatures from lists, as a library building glue over a spec does); `h_ctor` the same
+    # for a constructor's type.
+    for hname, obj in [("h_fn", "jt_fn"), ("h_ctor", "jt_ctor")]:
+        _h_callable(e, y, hname, obj)
     tm.fn_def(
         e,
         y,
@@ -5769,12 +6153,12 @@ def module(e):
             text = "\\u%04x" % b
         else:
             text = ""
-        entries.append(e.p(str(b), e.s(text)))
+        # keyed by the byte as `eval.str_utf8` yields it: signed, so the bytes of non-ASCII text are negative
+        entries.append(e.p(str(b if b < 128 else b - 256), e.s(text)))
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    x.append(e.let("jsond", e.import_local("jsond", "json-dynamic.atz")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_iface(e, x, "jtype_m", e.p("tag", str_(e)), e.p("base", ty(e)))
@@ -5834,7 +6218,7 @@ def module(e):
     def_iface(e, x, "jmethod_m", e.p("form", t(e, "jmform_u")), e.p("sig", ty(e)))
     def_iface(e, x, "jobj_m", e.p("id", tm.unique_t(e)), e.p("name", str_(e)))
     def_iface(e, x, "junion_m", e.p("variants", _variants_t(e)))
-    def_iface(e, x, "jtagged_m", e.p("variants", _variants_t(e)))
+    def_iface(e, x, "jtagged_m", e.p("variants", _variants_t(e)), e.p("id", tm.unique_t(e)), e.p("nominal", bool_t(e)))
     def_iface(e, x, "jvariant_m", e.p("ty", ty(e)), e.p("key", e.mb.types_constkey()))
     def_iface(e, x, "jmref_m", e.p("object", ty(e)), e.p("name", str_(e)))
     def_iface(
@@ -5986,12 +6370,24 @@ def module(e):
             e.p("name", str_(e)),
             e.p("fields", _members_t(e)),
             e.p("methods", _members_t(e)),
+            e.p("index", _members_t(e)),
             e.p("artifact_id", _artifact_id_opt_t(e)),
         ),
     )
     def_obj(e, x, "jobj_exporter", "js object type exporter", e.tup())
     def_obj(e, x, "jt_union", "js union type", e.rec(e.p("variants", _variants_t(e))))
-    def_obj(e, x, "jt_tagged", "js tagged union type", e.rec(e.p("variants", _variants_t(e))))
+    def_obj(
+        e,
+        x,
+        "jt_tagged",
+        "js tagged union type",
+        e.rec(
+            e.p("id", tm.unique_t(e)),
+            e.p("named", e.call(e.mb.types_option(), str_(e))),
+            e.p("impl", bool_t(e)),
+            e.p("variants", _variants_t(e)),
+        ),
+    )
     def_obj(
         e,
         x,
@@ -7045,111 +7441,31 @@ def module(e):
             e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
             e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))),
             e.foreach(in_(e, "exports"), "x", push(e, e.v("all"), _line_plain(e, e.v("x")))),
-            # Source map v3 over one source, the sidecar: every line with a frame is one segment at column 0 whose
-            # original line is the frame (the fields are deltas from the previous segment; only the line moves).
+            # The source map: srcmap.atz's over each line's frame.
             e.let("texts", e.list_new(str_(e))),
-            e.let("segs", e.list_new(str_(e))),
-            _cell(e, "prev", e.int_of(0)),
+            e.let("lfs", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
             e.foreach(
                 e.v("all"),
                 "ln",
                 e.seq(
                     push(e, e.v("texts"), e.call_m(e.v("ln"), "text", e.tup())),
-                    e.let("fo", e.call_m(e.v("ln"), "frame", e.tup())),
-                    e.if_else(
-                        e.fld(e.v("fo"), "is_some"),
-                        e.seq(
-                            push(
-                                e,
-                                e.v("segs"),
-                                e.cat(
-                                    e.s("AA"),
-                                    e.call_m(
-                                        outer(e),
-                                        "vlq",
-                                        e.mb.operator_sub(e.fld(e.v("fo"), "value"), _cv(e, "prev")),
-                                    ),
-                                    e.s("A"),
-                                ),
-                            ),
-                            e.mb.set(_cv(e, "prev"), e.fld(e.v("fo"), "value")),
-                        ),
-                        push(e, e.v("segs"), e.dstr("")),
-                    ),
+                    push(e, e.v("lfs"), e.call_m(e.v("ln"), "frame", e.tup())),
                 ),
             ),
-            # Source map v3 over one source: json-dynamic.atz's writer (host json at compile time).
-            e.let(
-                "w",
-                e.call(e.fld(e.lower(e.fld(e.v("jsond"), "writer")), "new"), e.tup()),
-            ),
-            _jw(e, "object_begin"),
-            _jw(e, "key", _utf8(e, e.s("version"))),
-            _jw(e, "int", e.int_of(3)),
-            _jw(e, "key", _utf8(e, e.s("sources"))),
-            _jw(e, "array_begin"),
-            _jw(e, "string", _utf8(e, a(e, "frames"))),
-            _jw(e, "array_end"),
-            _jw(e, "key", _utf8(e, e.s("names"))),
-            _jw(e, "array_begin"),
-            _jw(e, "array_end"),
-            _jw(e, "key", _utf8(e, e.s("mappings"))),
-            _jw(e, "string", _utf8(e, e.join(e.v("segs"), ";"))),
-            _jw(e, "object_end"),
             e.ret(
                 e.rec(
                     e.p("js", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
-                    e.p("map", e.cat(e.call_m(e.v("w"), "text", e.tup()), e.s("\n"))),
+                    e.p(
+                        "map",
+                        e.call_m(
+                            in_(e, "frames"),
+                            "map",
+                            e.rec(e.p("frames", a(e, "frames")), e.p("lines", e.v("lfs"))),
+                        ),
+                    ),
                     e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                 )
             ),
-        ),
-    )
-    method(
-        e,
-        x,
-        "jmod",
-        "vlq",
-        int_t(e),
-        str_(e),
-        e.seq(
-            e.let("b64", e.list_new(str_(e), *[e.s(c) for c in VLQ_ALPHABET])),
-            _cell(
-                e,
-                "v",
-                e.if_else(
-                    e.mb.operator_lt(e.v("arg"), e.int_of(0)),
-                    e.mb.operator_or(
-                        e.mb.operator_shl(e.mb.operator_neg(e.v("arg")), e.int_of(1)),
-                        e.int_of(1),
-                    ),
-                    e.mb.operator_shl(e.v("arg"), e.int_of(1)),
-                ),
-            ),
-            _cell(e, "out", e.dstr("")),
-            e.mb.labeled(
-                "digits",
-                e.mb.loop(
-                    e.seq(
-                        e.let("digit", e.mb.operator_and(_cv(e, "v"), e.int_of(31))),
-                        e.mb.set(_cv(e, "v"), e.mb.operator_ushr(_cv(e, "v"), e.int_of(5))),
-                        e.let(
-                            "d",
-                            e.if_else(
-                                e.mb.operator_gt(_cv(e, "v"), e.int_of(0)),
-                                e.mb.operator_or(e.v("digit"), e.int_of(32)),
-                                e.v("digit"),
-                            ),
-                        ),
-                        e.mb.set(
-                            _cv(e, "out"),
-                            e.cat(_cv(e, "out"), e.call_m(e.v("b64"), "get", e.v("d"))),
-                        ),
-                        e.if_only(e.eq(_cv(e, "v"), e.int_of(0)), e.mb.return_label("digits")),
-                    )
-                ),
-            ),
-            e.ret(_cv(e, "out")),
         ),
     )
 
@@ -7470,6 +7786,7 @@ def module(e):
         "jt_any",
         "jglobal",
         "jt_fn",
+        "jt_ctor",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
     for name in FDEP_FNS:
@@ -7589,10 +7906,55 @@ def module(e):
 
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
+    _uint8array(e, top)
     exports = []
     for name in ["new", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
+    exports.append(e.p("uint8array", e.rec(e.p("type", e.v("u8_t")), e.p("new", e.v("u8_new")))))
     top.append(e.ret(e.rec(*exports)))
     return top
+
+
+def _uint8array(e, top):
+    """`uint8array`: ES's `Uint8Array`, `{type, new}`: an indexed object (`b.at(i)` the place `b[i]`, an element's
+    assignment wrapping to 0..255 as js's does) with `length`, `subarray((start, end))` (a view of the same bytes) and
+    `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero bytes. Declared with this
+    module's own factories, as a module using it would."""
+    number = e.fld(e.v("k"), "number")
+
+    def jsk(kind, *fields):
+        return e.call(e.fld(e.v("k"), kind), e.rec(*fields))
+
+    def fn_t(params, ret):
+        return jsk("fn", e.p("params", e.tup(*params)), e.p("ret", ret))
+
+    top.append(e.let("u8_t", jsk("object", e.p("name", e.s("Uint8Array")))))
+    top.append(
+        jsk(
+            "members",
+            e.p("object", e.v("u8_t")),
+            e.p("fields", e.rec(e.p("length", number))),
+            e.p(
+                "methods",
+                e.rec(
+                    e.p("subarray", fn_t([number, number], e.v("u8_t"))),
+                    e.p("set", fn_t([e.v("u8_t"), number], e.fld(e.v("k"), "void"))),
+                ),
+            ),
+        )
+    )
+    top.append(jsk("index", e.p("object", e.v("u8_t")), e.p("elem", number)))
+    top.append(
+        e.let(
+            "u8_new",
+            e.call(
+                e.fld(e.v("k"), "global_fn"),
+                e.rec(
+                    e.p("name", e.s("Uint8Array")),
+                    e.p("ty", jsk("ctor", e.p("params", e.tup(number)), e.p("ret", e.v("u8_t")))),
+                ),
+            ),
+        )
+    )
