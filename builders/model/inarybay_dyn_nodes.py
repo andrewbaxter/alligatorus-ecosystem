@@ -29,7 +29,6 @@ from .inarybay_dyn_gen import (
     cell_get,
     cell_set,
     args,
-    cf_impl,
     codec_spec,
     ib_call,
     key,
@@ -41,6 +40,7 @@ from .inarybay_dyn_gen import (
     throw,
     up,
 )
+from .gen import cf_impl
 
 # gen_args modes: what the function of the node is called for
 ARG_MODES = {

@@ -15,7 +15,6 @@ from .inarybay_dyn_gen import (
     RT,
     S,
     args,
-    cf_impl,
     codec_spec,
     ib_call,
     key,
@@ -27,6 +26,7 @@ from .inarybay_dyn_gen import (
     throw,
     up,
 )
+from .gen import cf_impl
 
 
 def _l(e, n):

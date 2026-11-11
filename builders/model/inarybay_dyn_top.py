@@ -9,7 +9,6 @@ from .inarybay_dyn_gen import (
     S,
     cell_set,
     args,
-    cf_impl,
     codec_spec,
     ib,
     ib_call,
@@ -21,6 +20,7 @@ from .inarybay_dyn_gen import (
     seq_codes,
     up,
 )
+from .gen import cf_impl
 
 
 def _root_lets(e, L):

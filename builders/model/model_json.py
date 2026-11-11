@@ -77,6 +77,7 @@ from ..target_mb import (
 )
 from ..json import json
 from . import gen, themodel
+from .gen import cf_impl
 
 FILE = "model-json.atz"
 
@@ -191,21 +192,6 @@ CONST_FNS = [
 def _cf_decl(e, out):
     for name in CONST_FNS:
         out.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s("model_json." + name))))
-
-
-def cf_impl(e, out, name, body_):
-    """The implementation of the declared constant function `name` (bound as `<name>_b`)."""
-    out.append(
-        e.call_m(
-            e.v(name + "_b"),
-            "impl",
-            e.rec(
-                p("impl_body", e.stage(body_)),
-                p("exception_type", e.mb.opt_none_type()),
-                p("description", e.opt_none(_str(e))),
-            ),
-        )
-    )
 
 
 def _getters(e, out, obj, fields):

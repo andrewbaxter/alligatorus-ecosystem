@@ -1,4 +1,6 @@
-"""Pieces shared by the model generators (themodel-dynamic, model-json-dynamic, inarybay-dynamic)."""
+"""Pieces shared by the model generators (themodel-dynamic, model-json, inarybay-dynamic)."""
+
+from ..eco_mb import p
 
 
 def map_lookup(e, map_, key, missing):
@@ -15,3 +17,18 @@ def gen_body(e, name, piece, *extra):
     the model piece `piece` (lowered: a constant or a key) and the parameters `extra` (the code is made when the
     body compiles)."""
     return e.stage(e.call(e.lower(e.lower(e.fld(e.v(name + "_b"), "func"))), e.tup(e.lower(e.v("c")), piece, *extra)))
+
+
+def cf_impl(e, out, name, body_):
+    """The implementation of the declared constant function `name` (bound as `<name>_b`)."""
+    out.append(
+        e.call_m(
+            e.v(name + "_b"),
+            "impl",
+            e.rec(
+                p("impl_body", e.stage(body_)),
+                p("exception_type", e.mb.opt_none_type()),
+                p("description", e.opt_none(e.mb.types_string())),
+            ),
+        )
+    )

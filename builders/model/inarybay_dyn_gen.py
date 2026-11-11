@@ -29,6 +29,7 @@ from ..target_mb import (
     unwrap_m,
     xx,
 )
+from .gen import cf_impl
 
 SNIPPET = 2
 
@@ -165,20 +166,6 @@ def args(e, label, specs):
 
 def codec_spec(e):
     return ("obj", lt(e, "codec"))
-
-
-def cf_impl(e, top, name, body_):
-    top.append(
-        e.call_m(
-            e.v(name + "_b"),
-            "impl",
-            e.rec(
-                p("impl_body", e.stage(body_)),
-                p("exception_type", e.mb.opt_none_type()),
-                p("description", e.opt_none(e.mb.types_string())),
-            ),
-        )
-    )
 
 
 def codec_object(e, L, top):
