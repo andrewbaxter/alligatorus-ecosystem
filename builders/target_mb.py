@@ -979,12 +979,17 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                 fail,
             ),
             e.let(bind, e.list_new(elem_t)),
-            e.foreach(
-                e.v(bind + "_es"),
-                bind + "_el",
-                e.seq(
-                    *const_arg(e, label, e.v(bind + "_el"), elem_spec, bind + "_x", fail=fail),
-                    e.push(e.v(bind), e.v(bind + "_x")),
+            *parts_each(
+                e,
+                fail,
+                bind,
+                lambda part: e.foreach(
+                    e.v(bind + "_es"),
+                    bind + "_el",
+                    part.block(
+                        *const_arg(e, label, e.v(bind + "_el"), elem_spec, bind + "_x", fail=part.fail),
+                        e.push(e.v(bind), e.v(bind + "_x")),
+                    ),
                 ),
             ),
         ]
@@ -1008,17 +1013,44 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                 ),
             ),
         ]
+        if not fail.aggregates:
+            for f, fspec in fields:
+                out += const_arg(
+                    e,
+                    label,
+                    unwrap_or(e, e.call_m(e.v(bind + "_fs"), "get", e.s(f)), fail),
+                    fspec,
+                    bind + "_" + f,
+                    f,
+                    fail,
+                )
+            return out + [e.let(bind, e.rec(*[p(f, e.v(bind + "_" + f)) for f, _ in fields]))]
+        # every field is taken (an option, none when it failed) before any failure leaves
+        c = bind + "_ec"
+        out.append(gather_let(e, c))
         for f, fspec in fields:
-            out += const_arg(
-                e,
-                label,
-                unwrap_or(e, e.call_m(e.v(bind + "_fs"), "get", e.s(f)), fail),
-                fspec,
-                bind + "_" + f,
-                f,
-                fail,
+            out.append(
+                part_opt(
+                    e,
+                    c,
+                    bind + "_" + f,
+                    bound_type(e, fspec),
+                    lambda field_fail, f=f, fspec=fspec: const_arg(
+                        e,
+                        label,
+                        unwrap_or(e, e.call_m(e.v(bind + "_fs"), "get", e.s(f)), field_fail),
+                        fspec,
+                        bind + "_" + f,
+                        f,
+                        field_fail,
+                    ),
+                )
             )
-        return out + [e.let(bind, e.rec(*[p(f, e.v(bind + "_" + f)) for f, _ in fields]))]
+        out.append(fail_gathered(e, c, fail))
+        return out + [
+            *[part_value(e, bind + "_" + f) for f, _ in fields],
+            e.let(bind, e.rec(*[p(f, e.v(bind + "_" + f)) for f, _ in fields])),
+        ]
     if spec[0] in ("map", "keyed"):
         # a map from names to values of the spec: a record's fields by name, or a constant map (a constant object
         # holding the host map, as a lowered host map is); "keyed" keys a part by its key (any constkey), "map" by
@@ -1047,34 +1079,43 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
                             ),
                         ),
                     ),
-                    e.foreach(
-                        e.v(bind + "_fs"),
-                        bind + "_en",
-                        e.seq(
-                            *const_arg(
-                                e,
-                                label,
-                                unwrap_or(e, e.fld(e.v(bind + "_en"), "value"), fail),
-                                vspec,
-                                bind + "_x",
-                                shown,
-                                fail,
-                            ),
-                            e.call_m(
-                                e.v(bind),
-                                "put",
-                                e.tup(
-                                    (
-                                        e.fld(e.v(bind + "_en"), "key")
-                                        if keyed_
-                                        else key_name(
-                                            e,
-                                            e.fld(e.v(bind + "_en"), "key"),
-                                            fail,
-                                            label + ": the keys of " + shown + " must be strings",
-                                        )
+                    *parts_each(
+                        e,
+                        fail,
+                        bind,
+                        lambda part: e.foreach(
+                            e.v(bind + "_fs"),
+                            bind + "_en",
+                            part.block(
+                                *const_arg(
+                                    e,
+                                    label,
+                                    unwrap_or(e, e.fld(e.v(bind + "_en"), "value"), part.fail),
+                                    vspec,
+                                    bind + "_x",
+                                    shown,
+                                    part.fail,
+                                ),
+                                e.call_m(
+                                    e.v(bind),
+                                    "put",
+                                    e.tup(
+                                        (
+                                            e.fld(e.v(bind + "_en"), "key")
+                                            if keyed_
+                                            else key_name(
+                                                e,
+                                                e.fld(e.v(bind + "_en"), "key"),
+                                                part.fail,
+                                                label + ": the keys of " + shown + " must be strings",
+                                            )
+                                        ),
+                                        (
+                                            wrapper_data(e, e.v(bind + "_x"))
+                                            if vspec == "wrapper"
+                                            else e.v(bind + "_x")
+                                        ),
                                     ),
-                                    (wrapper_data(e, e.v(bind + "_x")) if vspec == "wrapper" else e.v(bind + "_x")),
                                 ),
                             ),
                         ),
@@ -1186,7 +1227,7 @@ def macro_call(e, fn_mod, arg):
     """Host expression: the constant result (a code value) of the const function `fn_mod` (a module-level expression
     of the host's module) called on `arg` (a staged expression over lowered host constants), evaluated in the host's
     context (the const function's caller); errors leave the method."""
-    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(up(e, fn_mod, 2), arg))))
+    return unwrap_cve_m(e, macro_result(e, fn_mod, arg))
 
 
 def macro_type(e, label, fn_mod, arg, bind):
@@ -1197,27 +1238,71 @@ def macro_type(e, label, fn_mod, arg, bind):
     ]
 
 
+def macro_result(e, fn_mod, arg):
+    """Host expression: the eresult of the constant result of the const function `fn_mod` called on `arg` (see
+    `macro_call`, which leaves the method on its errors)."""
+    return const_eval_in(e, xx(e), loc(e), e.stage(e.call(up(e, fn_mod, 2), arg)))
+
+
 def macro_types(e, label, fn_mod, arg, bind, fields, values=()):
     """Host statements binding `bind_<field>` to each type field `fields` and each value field `values` of the record
     the const function `fn_mod` (see `macro_call`) yields."""
-    out = [
-        e.let(bind + "_cv", macro_call(e, fn_mod, arg)),
-        *record_fields(e, label, e.v(bind + "_cv"), bind + "_f"),
-    ]
+    return [e.let(bind + "_cv", macro_call(e, fn_mod, arg)), *macro_fields(e, label, bind, fields, values)]
+
+
+def macro_fields(e, label, bind, fields, values=(), fail=None):
+    """`macro_types` over the macro's result already bound to `bind + "_cv"`, its errors leaving by `fail` (the error
+    result by default): binds `bind_<field>` to each type field `fields` (every one taken before their errors leave)
+    and each value field `values`."""
+    fail = fail or fail_ret(e)
+    c = bind + "_ec"
+    out = [*record_fields(e, label, e.v(bind + "_cv"), bind + "_f", fail), gather_let(e, c)]
     for f in fields:
-        out += const_type_arg(e, label, field(e, e.v(bind + "_f"), f), bind + "_" + f)
+        out.append(
+            part_opt(
+                e,
+                c,
+                bind + "_" + f,
+                ty(e),
+                lambda ffail, f=f: const_type_arg(
+                    e, label, unwrap_or(e, e.call_m(e.v(bind + "_f"), "get", e.s(f)), ffail), bind + "_" + f, ffail
+                ),
+            )
+        )
+    out.append(fail_gathered(e, c, fail))
+    out += [part_value(e, bind + "_" + f) for f in fields]
     for f in values:
-        out.append(e.let(bind + "_" + f, cve_value(e, field(e, e.v(bind + "_f"), f))))
+        out.append(
+            e.let(bind + "_" + f, cve_value(e, unwrap_or(e, e.call_m(e.v(bind + "_f"), "get", e.s(f)), fail)))
+        )
     return out
 
 
-def record_fields(e, label, cv, bind):
-    """Binds `bind` to the fields (a map of name to code-value) of the record `cv`, else errors out."""
+def macros_deferred(e, label, *calls):
+    """Host statements of a const function's body running every macro of `calls` (`(fn_mod, arg, bind, fields,
+    values)`, as `macro_types` takes them; `fields` None: the macro yields a type, bound to `bind` as `macro_type`
+    does) before any of their errors leaves: all of them are the method's error result together. The module binds
+    `errs`."""
+    out = deferred_m(
+        e, cve_t(e), *[(bind + "_cv", macro_result(e, fn_mod, arg)) for fn_mod, arg, bind, _, _ in calls], c="__mc"
+    )
+    for _, _, bind, fields, value_fields in calls:
+        if fields is None:
+            out += const_type_arg(e, label, e.v(bind + "_cv"), bind)
+        else:
+            out += macro_fields(e, label, bind, fields, value_fields)
+    return out
+
+
+def record_fields(e, label, cv, bind, fail=None):
+    """Binds `bind` to the fields (a map of name to code-value) of the record `cv`, else leaves by `fail(message)`
+    (the error result by default)."""
+    fail = fail or fail_ret(e)
     return [
         e.let(bind + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v(bind + "_rk"), "is_some")),
-            ret_m(e, err_cve(e, loc(e), label + ": " + bind + " must be a record")),
+            fail(label + ": " + bind + " must be a record"),
         ),
         e.let(
             bind,
@@ -1246,6 +1331,16 @@ def const_result(e, *fields):
         return e.rec(*[p(name, rec(value) if isinstance(value, list) else e.lower(value)) for name, value in fields_])
 
     return e.ret(ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(rec(fields))))))
+
+
+def bound_type(e, spec):
+    """The host type of the local `const_arg` binds for `spec`: `spec_type`, but a wrapper is bound as the value it
+    is (a map of wrappers holds their data, `wrapper_data`)."""
+    if spec == "wrapper":
+        return e.mb.eval_value()
+    if not isinstance(spec, str) and spec[0] == "rec":
+        return e.rec(*[p(f, bound_type(e, fspec)) for f, fspec in spec[1]])
+    return spec_type(e, spec)
 
 
 def spec_type(e, spec):
@@ -1378,6 +1473,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
         not_const = Fail(
             lambda msg: e.mb.return_to("c", e.mb.as_(e.b(False), bool_t(e))),
             lambda errs: e.mb.return_to("c", e.mb.as_(e.b(False), bool_t(e))),
+            False,
         )
         body_ = body(
             e,
@@ -2467,17 +2563,29 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                     ),
                 ),
             ),
-            e.let("valuecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("value")))),
-            e.if_only(
-                e.not_(cve_has(e, e.v("valuecv"))),
-                ret_m(e, err_cve(e, loc(e), name + ": value has no value")),
-            ),
-            *const_type_arg(
+            gather_let(e, "__nc"),
+            part_opt(
                 e,
-                name,
-                unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("to"))),
-                "to",
+                "__nc",
+                "valuecv",
+                cve_t(e),
+                lambda fail: [
+                    e.let("valuecv", unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("value")), fail)),
+                    e.if_only(e.not_(cve_has(e, e.v("valuecv"))), fail(name + ": value has no value")),
+                ],
             ),
+            part_opt(
+                e,
+                "__nc",
+                "to",
+                ty(e),
+                lambda fail: const_type_arg(
+                    e, name, unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("to")), fail), "to", fail
+                ),
+            ),
+            fail_gathered(e, "__nc", fail_ret(e)),
+            part_value(e, "valuecv"),
+            part_value(e, "to"),
             e.let("st", cve_type(e, e.v("valuecv"))),
             e.if_only(
                 e.not_(and_b(e, src_ok(e.v("st")), to_ok(e.v("to")))),
@@ -2941,28 +3049,47 @@ def conversion_method(e, x, obj, label, mod, op_, stmts):
                 "call",
                 body(
                     e,
-                    *const_type_arg(e, label + " conversion", a(e, "argument"), "to"),
-                    e.let(
-                        "v",
-                        unwrap_cve_m(
-                            e,
-                            as_er(
-                                e,
-                                ssa(
-                                    e,
-                                    xx(e),
-                                    loc(e),
-                                    mod,
-                                    cv_of(
-                                        e,
-                                        cve_code(e, a(e, "function")),
-                                        cve_value(e, recv_of(e)),
-                                    ),
-                                ),
-                                cve_t(e),
-                            ),
-                        ),
+                    gather_let(e, "__cm"),
+                    part_opt(
+                        e,
+                        "__cm",
+                        "to",
+                        ty(e),
+                        lambda fail: const_type_arg(e, label + " conversion", a(e, "argument"), "to", fail),
                     ),
+                    part_opt(
+                        e,
+                        "__cm",
+                        "v",
+                        cve_t(e),
+                        lambda fail: [
+                            e.let(
+                                "v",
+                                unwrap_or(
+                                    e,
+                                    as_er(
+                                        e,
+                                        ssa(
+                                            e,
+                                            xx(e),
+                                            loc(e),
+                                            mod,
+                                            cv_of(
+                                                e,
+                                                cve_code(e, a(e, "function")),
+                                                cve_value(e, recv_of(e)),
+                                            ),
+                                        ),
+                                        cve_t(e),
+                                    ),
+                                    fail,
+                                ),
+                            )
+                        ],
+                    ),
+                    fail_gathered(e, "__cm", fail_ret(e)),
+                    part_value(e, "to"),
+                    part_value(e, "v"),
                     e.let("st", cve_type(e, e.v("v"))),
                     *stmts,
                     e.ret(
@@ -3557,11 +3684,14 @@ def method_dispatch(e):
 
 class Fail:
     """How a host body leaves on an error: `fail(message)` (also `fail.msg`) with a message (a string or an
-    expression), `fail.errs(errors)` with an errors list (`unwrap_or`)."""
+    expression), `fail.errs(errors)` with an errors list (`unwrap_or`). `aggregates`: its messages are compile
+    errors, so independent parts (`const_arg`'s fields and elements) gather theirs and leave once with all of them;
+    false when a message is no compile error (a misuse panic, a probe answering no)."""
 
-    def __init__(self, msg, errs):
+    def __init__(self, msg, errs, aggregates):
         self.msg = msg
         self.errs = errs
+        self.aggregates = aggregates
 
     def __call__(self, msg):
         return self.msg(msg)
@@ -3572,7 +3702,80 @@ def fail_ret(e):
     return Fail(
         lambda msg: ret_m(e, err_cve(e, loc(e), msg)),
         lambda errs: ret_m(e, e.eresult_errs(e.mb.types_cve(), errs)),
+        True,
     )
+
+
+def fail_collect(e, c, leave):
+    """The `fail` of one independent part: its errors are added to the expr_err list `c` (see `fail_gathered`) and
+    the part leaves by `leave` (a statement)."""
+
+    def push_all(errs):
+        return e.foreach(errs, "__ce", e.push(e.v(c), e.v("__ce")))
+
+    return Fail(
+        lambda msg: e.seq(_err_out(e, loc(e), msg, push_all), leave),
+        lambda errs: e.seq(push_all(errs), leave),
+        True,
+    )
+
+
+def err_push(e, c, msg):
+    """Statements adding the compile error `msg` (expr or plain string, at the call's location) to the expr_err list
+    `c` (see `gather_let`)."""
+    return [_err_out(e, loc(e), msg, lambda errs: e.foreach(errs, "__ce", e.push(e.v(c), e.v("__ce"))))]
+
+
+def gather_let(e, c):
+    """The statement binding `c` to an empty expr_err list, gathering the errors of independent parts
+    (`fail_collect`)."""
+    return e.let(c, e.list_new(e.mb.builtin("types", "expr_err")))
+
+
+def fail_gathered(e, c, fail):
+    """The statement leaving by `fail` with the errors gathered in `c`, if any."""
+    return e.if_only(e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(0))), fail.errs(e.v(c)))
+
+
+def part_opt(e, c, bind, type_, stmts):
+    """The statement binding `bind + "_o"` to an option of `bind`, the value of `type_` the statements `stmts(fail)`
+    bind: none when they failed, their errors added to the expr_err list `c` (`fail` is their `fail_collect`). Read
+    `bind_o.value` once `fail_gathered` passed."""
+    label = bind + "_pv"
+    fail = fail_collect(e, c, e.mb.return_to(label, e.opt_none(type_)))
+    return e.let(
+        bind + "_o",
+        e.mb.labeled(label, e.seq(*stmts(fail), e.mb.return_to(label, e.opt_some(type_, e.v(bind))))),
+    )
+
+
+def part_value(e, bind):
+    """`bind`'s value from its `part_opt` option (after `fail_gathered`)."""
+    return e.let(bind, e.fld(e.v(bind + "_o"), "value"))
+
+
+class Part:
+    """One independent part of a `parts_each` loop: `fail` leaves the part, `block(*stmts)` is the part's body."""
+
+    def __init__(self, fail, block):
+        self.fail = fail
+        self.block = block
+
+
+def parts_each(e, fail, bind, loop):
+    """Statements running `loop(part)` (a loop statement whose body is `part.block(...)`, its parts failing by
+    `part.fail`): when `fail` aggregates, every part runs and the errors of all of them leave by `fail` together
+    afterwards (an expr_err list `bind + "_ec"`, each part a block labeled `bind + "_pl"`); else the first failing
+    part leaves by `fail` at once."""
+    if not fail.aggregates:
+        return [loop(Part(fail, e.seq))]
+    c = bind + "_ec"
+    label = bind + "_pl"
+    return [
+        gather_let(e, c),
+        loop(Part(fail_collect(e, c, e.mb.return_label(label)), lambda *xs: e.mb.labeled(label, e.seq(*xs)))),
+        fail_gathered(e, c, fail),
+    ]
 
 
 def fail_module(e):
@@ -3581,6 +3784,7 @@ def fail_module(e):
     return Fail(
         lambda msg: e.mb.panic(e.s(msg) if isinstance(msg, str) else msg),
         e.mb.throw_,
+        False,
     )
 
 
@@ -3669,7 +3873,8 @@ def fn_call_impl(
     is_void,
     call_void,
     call_valued,
-    exception_type=None
+    exception_type=None,
+    callee_bind=()
 ):
     """The `function` aspect of a callable target type `obj`: the call's argument (one element, or a tuple of them)
     converted to `params` (`call_args`), the rest as they are when `varargs` (a bool expression), then the call
@@ -3679,8 +3884,12 @@ def fn_call_impl(
     conversion `operand(xx, loc, mod, ty, cv)` of an argument to a parameter type, `is_void(ty)`, the statements of
     a void call `call_void()` and `call_valued()`: the statements of a valued call and the value they bind;
     `exception_type` is the aspect's `exception_type` expression (the exception the callee throws; none by default).
+    The call's errors are gathered in the expr_err list `__aec` (open before `callee` runs, so a callee that converts
+    a value adds its errors there, by `fail_collect`, and binds `fnv` in `callee_bind`, statements run once every
+    error was gathered).
     """
     valued_stmts, valued_value = call_valued()
+    arg_fail = fail_collect(e, "__aec", e.mb.return_label("__al"))
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -3690,6 +3899,9 @@ def fn_call_impl(
                 body(
                     e,
                     e.let("out", insts_new()),
+                    # every argument is converted before any failure leaves: the errors of all of them (and of
+                    # the callee), and of their count, are the call's
+                    gather_let(e, "__aec"),
                     *callee,
                     e.let("args", e.list_new(val_t)),
                     *call_args(e, params, varargs),
@@ -3697,16 +3909,19 @@ def fn_call_impl(
                         e.v("elems"),
                         "ec",
                         e.seq(
+                            e.mb.labeled(
+                                "__al",
+                                e.seq(
                             e.let(
                                 "ec1",
-                                boundary_arg(e, e.v("ec")) if boundary else e.v("ec"),
+                                boundary_arg(e, e.v("ec"), arg_fail) if boundary else e.v("ec"),
                             ),
                             e.if_only(
                                 e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                                 e.seq(
                                     e.let(
                                         "v",
-                                        unwrap_cve_m(
+                                        unwrap_or(
                                             e,
                                             as_er(
                                                 e,
@@ -3723,6 +3938,7 @@ def fn_call_impl(
                                                 ),
                                                 cve_t(e),
                                             ),
+                                            arg_fail,
                                         ),
                                     ),
                                     append_code(e.v("out"), cve_code(e, e.v("v"))),
@@ -3734,30 +3950,42 @@ def fn_call_impl(
                                 e.seq(
                                     e.if_only(
                                         e.not_(varargs),
-                                        ret_m(
-                                            e,
-                                            err_cve(e, loc(e), "too many call arguments"),
+                                        e.seq(
+                                            # the first argument past the parameters reports the count once
+                                            e.if_only(
+                                                e.eq(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
+                                                arg_fail("too many call arguments"),
+                                            ),
+                                            e.mb.return_label("__al"),
                                         ),
                                     ),
                                     e.let(
                                         "v",
-                                        unwrap_cve_m(
+                                        unwrap_or(
                                             e,
                                             as_er(
                                                 e,
                                                 ssa(e, xx(e), loc(e), xmod(), e.v("ec1")),
                                                 cve_t(e),
                                             ),
+                                            arg_fail,
                                         ),
                                     ),
                                     append_code(e.v("out"), cve_code(e, e.v("v"))),
                                     push(e, e.v("args"), val_of(e.v("v"))),
                                 ),
                             ),
+                                ),
+                            ),
                             e.incr(e.fld(e.v("st"), "i")),
                         ),
                     ),
-                    call_args_enough(e),
+                    e.if_only(
+                        e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
+                        e.seq(*err_push(e, "__aec", "too few call arguments")),
+                    ),
+                    fail_gathered(e, "__aec", fail_ret(e)),
+                    *callee_bind,
                     e.if_only(
                         is_void(ret),
                         e.seq(
@@ -3774,22 +4002,15 @@ def fn_call_impl(
     )
 
 
-def call_args_enough(e):
-    """Host statement after the elements were converted: fewer than the parameters is the call's error."""
-    return e.if_only(
-        e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
-        ret_m(e, err_cve(e, loc(e), "too few call arguments")),
-    )
-
-
-def boundary_arg(e, ec):
+def boundary_arg(e, ec, fail=None):
     """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
-    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is.
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is; a
+    failing conversion leaves by `fail` (the error result by default).
     """
     plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
     return e.if_else(
         has_b(e, xx(e), cve_type(e, ec), plain_i),
-        unwrap_cve_m(
+        unwrap_or(
             e,
             bim(
                 e,
@@ -3798,6 +4019,7 @@ def boundary_arg(e, ec):
                 lookup_v(e, xx(e), cve_type(e, ec), plain_i),
                 e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", ec)),
             ),
+            fail or fail_ret(e),
         ),
         ec,
     )
@@ -3925,10 +4147,15 @@ def tuple_elements_any(e, label, cv, bind, fail=None):
         e.let(bind + "_tp", tuple_parts(e, xx(e), loc(e), cv)),
         e.if_only(e.not_(e.fld(e.v(bind + "_tp"), "is_some")), fail(label)),
         e.let(bind, e.list_new(e.mb.types_cve())),
-        e.foreach(
-            e.fld(e.v(bind + "_tp"), "value"),
-            bind + "_er",
-            e.push(e.v(bind), unwrap_or(e, e.v(bind + "_er"), fail)),
+        *parts_each(
+            e,
+            fail,
+            bind,
+            lambda part: e.foreach(
+                e.fld(e.v(bind + "_tp"), "value"),
+                bind + "_er",
+                part.block(e.push(e.v(bind), unwrap_or(e, e.v(bind + "_er"), part.fail))),
+            ),
         ),
     ]
 
@@ -4570,9 +4797,11 @@ def binding_impl(e, x, obj, use_body, drop_body):
 
 def drop_reversed(e, xx_, loc_, cvs):
     """Statements appending to `out` the drops of the values `cvs` (code values whose code has run), last first,
-    for those whose type has the drop aspect."""
+    for those whose type has the drop aspect; every drop is made, and the errors of all failing ones leave the
+    enclosing failing host function or `as_er` together."""
     return [
         *indexed(e, cvs, cve_t(e), "dqm"),
+        gather_let(e, "dq_ec"),
         e.let("di", e.rec(e.p("v", e.fld(e.v("dqm_i"), "v")))),
         e.foreach(
             cvs,
@@ -4593,31 +4822,31 @@ def drop_reversed(e, xx_, loc_, cvs):
                         ),
                         "is_some",
                     ),
-                    append_code(
-                        e,
-                        e.v("out"),
-                        must_ok(
-                            e,
-                            e.call(
-                                e.mb.eval_drop_value(),
-                                e.rec(
-                                    e.p("xx", xx_),
-                                    e.p("loc", loc_),
-                                    e.p(
-                                        "cv",
-                                        cv_of(
-                                            e,
-                                            code_none(e, loc_),
-                                            cve_value(e, e.v("dq")),
-                                        ),
+                    e.match_of(
+                        e.call(
+                            e.mb.eval_drop_value(),
+                            e.rec(
+                                e.p("xx", xx_),
+                                e.p("loc", loc_),
+                                e.p(
+                                    "cv",
+                                    cv_of(
+                                        e,
+                                        code_none(e, loc_),
+                                        cve_value(e, e.v("dq")),
                                     ),
                                 ),
                             ),
                         ),
+                        "__dr",
+                        None,
+                        p("ok", append_code(e, e.v("out"), e.v("__dr"))),
+                        p("errs", e.foreach(e.v("__dr"), "__ce", e.push(e.v("dq_ec"), e.v("__ce")))),
                     ),
                 ),
             ),
         ),
+        e.if_only(e.not_(e.eq(e.fld(e.v("dq_ec"), "len"), e.int_of(0))), fail_errs(e, e.v("dq_ec"))),
     ]
 
 
@@ -5066,9 +5295,10 @@ def argument_fields(e, label, bind):
     ]
 
 
-def layout_of(e, label, type_expr, bind, iface, method, noun):
+def layout_of(e, label, type_expr, bind, iface, method, noun, fail=None):
     """Binds `bind` to what values.atz's `iface` (`size_i`/`align_i`, with its `method`) answers for `type_expr`,
-    else errors out (`noun` names it in the error)."""
+    else leaves by `fail(message)` (the error result by default; `noun` names it in the error)."""
+    fail = fail or fail_ret(e)
     return [
         e.let(
             bind + "_k",
@@ -5076,18 +5306,7 @@ def layout_of(e, label, type_expr, bind, iface, method, noun):
         ),
         e.if_only(
             e.not_(e.fld(e.v(bind + "_k"), "is_some")),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s(label + ": type "),
-                        ty_desc(e, type_expr),
-                        e.s(" has no " + noun + " aspect"),
-                    ),
-                ),
-            ),
+            fail(e.cat(e.s(label + ": type "), ty_desc(e, type_expr), e.s(" has no " + noun + " aspect"))),
         ),
         e.let(
             bind,

@@ -53,8 +53,15 @@ from ..target_mb import (
     const_eval_in,
     const_fn,
     cve_has,
+    cve_t,
     cve_type,
     cve_value,
+    fail_gathered,
+    fail_ret,
+    gather_let,
+    part_opt,
+    part_value,
+    unwrap_or,
     err_cve,
     graft,
     loc,
@@ -142,13 +149,23 @@ def take_fields(e, out, cv, names, prefix):
             ),
         )
     )
+    # every field is taken before any failure leaves: the errors of all of them are the call's
+    c = prefix + "_ec"
+    out.append(gather_let(e, c))
     for name in names:
         out.append(
-            e.let(
+            part_opt(
+                e,
+                c,
                 prefix + name,
-                unwrap_cve_m(e, e.call_m(e.v(prefix + "_fields"), "get", e.s(name))),
+                cve_t(e),
+                lambda fail, name=name: [
+                    e.let(prefix + name, unwrap_or(e, e.call_m(e.v(prefix + "_fields"), "get", e.s(name)), fail))
+                ],
             )
         )
+    out.append(fail_gathered(e, c, fail_ret(e)))
+    out.extend(part_value(e, prefix + name) for name in names)
 
 
 def take_argument(e, out, names):

@@ -148,11 +148,9 @@ def _module(e, body):
 
 
 def _set_key(e, obj, key, value):
-    """A statement in the js module `m`: `obj[key] = value` for the host string `key` (an import name is not an
-    identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
-    return tm.module_must(
-        e,
-        e.call_m(
+    """A statement in the js module `m`, as the eresult of its run: `obj[key] = value` for the host string `key` (an
+    import name is not an identifier path: `Reflect.set`, the runtime's, over the `any` values)."""
+    return e.call_m(
             e.v("m"),
             "run",
             e.stage(
@@ -168,8 +166,7 @@ def _set_key(e, obj, key, value):
                     e.seq(),
                 )
             ),
-        ),
-    )
+        )
 
 
 def _glue(e, body):
@@ -216,15 +213,23 @@ def _glue(e, body):
                 ),
             ),
         ),
-        _set_key(
-            e,
-            e.fld(e.lower(e.v("imports")), "webidl"),
-            p_(e, "name"),
-            e.lower(e.v("hook")),
+        e.match_of(
+            _set_key(
+                e,
+                e.fld(e.lower(e.v("imports")), "webidl"),
+                p_(e, "name"),
+                e.lower(e.v("hook")),
+            ),
+            "__r",
+            None,
+            e.p("ok", e.seq()),
+            e.p("errs", e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce")))),
         ),
     )
     on_import = e.if_only(e.eq(p_(e, "module"), e.s(webidl_wasm.MODULE)), assign)
     on_dep = e.match_of(e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import))
+    # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
+    body.append(tm.gather_let(e, "__gic"))
     body.append(
         e.foreach(
             e.fld(e.v("arg"), "meta"),
@@ -238,6 +243,7 @@ def _glue(e, body):
             ),
         )
     )
+    body.append(e.if_only(e.not_(e.eq(e.fld(e.v("__gic"), "len"), e.int_of(0))), e.mb.throw_(e.v("__gic"))))
 
 
 def _dir(e, html):

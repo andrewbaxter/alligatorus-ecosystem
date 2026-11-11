@@ -21,12 +21,18 @@ container), it hands the payload out as its under value (the raw form an owned t
 the option as it is.
 """
 
-from ..core import values
+from ..core import errs, values
 from ..memory import destructor
 from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_impl
 from ..eco_mb import p
 from ..target_mb import (
-    tuple_parts,
+    Fail,
+    deferred_m,
+    fail_collect,
+    fail_errs,
+    fail_gathered,
+    gather_let,
+    tuple_elements_any,
     callable_type,
     view_result,
     TargetKind,
@@ -267,26 +273,8 @@ def _objs(e, x):
             e.if_only(
                 in_(e, "drops"),
                 e.seq(
-                    e.let(
-                        "tk",
-                        tuple_parts(e, xx(e), loc(e), a(e, "argument")),
-                    ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("tk"), "is_some")),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "option.of: the argument must be a (tag, value) tuple",
-                            ),
-                        ),
-                    ),
-                    e.let("els", e.list_new(e.mb.types_cve())),
-                    e.foreach(
-                        e.fld(e.v("tk"), "value"),
-                        "er",
-                        e.push(e.v("els"), unwrap_cve_m(e, e.v("er"))),
+                    *tuple_elements_any(
+                        e, "option.of: the argument must be a (tag, value) tuple", a(e, "argument"), "els"
                     ),
                     count_let(e, "nels"),
                     count_loop(e, "nels", e.v("els")),
@@ -301,30 +289,17 @@ def _objs(e, x):
                             ),
                         ),
                     ),
-                    e.let(
-                        "tag",
-                        unwrap_cve_m(
-                            e,
-                            cast_value(
-                                e,
-                                xx(e),
-                                loc(e),
-                                in_(e, "i32"),
-                                e.call_m(e.v("els"), "get", e.int_of(0)),
-                            ),
+                    # the tag and the value cast: the errors of both together
+                    *deferred_m(
+                        e,
+                        cve_t(e),
+                        (
+                            "tag",
+                            cast_value(e, xx(e), loc(e), in_(e, "i32"), e.call_m(e.v("els"), "get", e.int_of(0))),
                         ),
-                    ),
-                    e.let(
-                        "ov",
-                        unwrap_cve_m(
-                            e,
-                            cast_value(
-                                e,
-                                xx(e),
-                                loc(e),
-                                in_(e, "elem"),
-                                e.call_m(e.v("els"), "get", e.int_of(1)),
-                            ),
+                        (
+                            "ov",
+                            cast_value(e, xx(e), loc(e), in_(e, "elem"), e.call_m(e.v("els"), "get", e.int_of(1))),
                         ),
                     ),
                     e.let("vs", retag_values(e, e.v("ov"), in_(e, "estore"))),
@@ -533,20 +508,23 @@ def _objs(e, x):
 
 def _type_parts(e, fail, ret_inner):
     """Host statements over `elem` (a constant element type) binding the option's types and constructors: `rt`
-    (`type`), `oown` (`own`), `view_t` (`raw`) and `<kind>_i`; `fail(msg)` leaves with the error `msg`.
+    (`type`), `oown` (`own`), `view_t` (`raw`) and `<kind>_i`; `fail` (a `Fail`) leaves with the errors.
     """
+    # the element type's drop and zero checks: the errors of both together
+    each = fail_collect(e, "__tc", e.seq())
     return [
         refuse_borrow_part(e, "option.type", e.s("the element type"), e.v("elem"), fail),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), ret_inner)),
         e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
         e.let("drops", has_b(e, xx(e), e.v("elem"), e.v("owned_m"))),
+        gather_let(e, "__tc"),
         e.if_only(
             and_b(
                 e,
                 e.not_(e.v("drops")),
                 has_b(e, xx(e), e.v("elem"), e.mb.eval_aspect_drop_dynamic()),
             ),
-            fail(
+            each(
                 e.cat(
                     e.s("option.type: element type "),
                     ty_desc(e, e.v("elem")),
@@ -578,7 +556,7 @@ def _type_parts(e, fail, ret_inner):
         ),
         e.if_only(
             e.not_(has_b(e, xx(e), e.v("estore"), e.lower(e.fld(e.v("values"), "zero_i")))),
-            fail(
+            each(
                 e.cat(
                     e.s("option.type: element type "),
                     ty_desc(e, e.v("elem")),
@@ -586,6 +564,7 @@ def _type_parts(e, fail, ret_inner):
                 )
             ),
         ),
+        fail_gathered(e, "__tc", fail),
         e.let("i32", e.lower(e.v("i32"))),
         e.let("unit", e.lower(e.v("unit"))),
         # The pair tuple type `(i32, estore)` the option is a view of.
@@ -710,6 +689,7 @@ def module(e, kind):
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -765,7 +745,7 @@ def module(e, kind):
         body(
             e,
             e.let("elem", a(e, "elem")),
-            *_type_parts(e, lambda msg: fail_err(e, loc(e), msg), None),
+            *_type_parts(e, Fail(lambda msg: fail_err(e, loc(e), msg), lambda errs: fail_errs(e, errs), True), None),
             e.ret(
                 e.rec(
                     p("type", e.v("rt")),

@@ -52,7 +52,6 @@ from ..target_mb import (
     as_er,
     ty,
     unwrap_cve_m,
-    must_ok,
     unwrap_m,
     xx,
     xx_t,
@@ -260,11 +259,20 @@ def module(e):
                 e.not_(e.fld(e.v("tk"), "is_some")),
                 fail_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
+            # every element's errors are the call's
+            tm.gather_let(e, "__hec"),
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                push(e, e.v("els"), must_ok(e, e.v("er"))),
+                e.match_of(
+                    e.v("er"),
+                    "__r",
+                    None,
+                    e.p("ok", push(e, e.v("els"), e.v("__r"))),
+                    e.p("errs", e.foreach(e.v("__r"), "__ce", e.push(e.v("__hec"), e.v("__ce")))),
+                ),
             ),
+            e.if_only(e.not_(e.eq(e.fld(e.v("__hec"), "len"), e.int_of(0))), tm.fail_errs(e, e.v("__hec"))),
             e.ret(e.v("els")),
         ),
     )
@@ -634,6 +642,8 @@ def module(e):
                     ),
                     e.let("out", e.list_new(cve_t(e))),
                     e.let("idxc", e.rec(e.p("v", e.int_of(0)))),
+                    # every component is set before any failure leaves: the errors of all of them are the set's
+                    tm.gather_let(e, "__usc"),
                     e.foreach(
                         e.v("elems"),
                         "ec",
@@ -644,21 +654,27 @@ def module(e):
                                 _place(e, a(e, "target"), in_(e, "kind"), elem_offset),
                             ),
                             e.let("et", _elem_type(e, in_(e, "kind"))),
-                            push(
-                                e,
-                                e.v("out"),
-                                unwrap_cve_m(
-                                    e,
-                                    bim(
+                            e.mb.labeled(
+                                "__usl",
+                                e.seq(
+                                    push(
                                         e,
-                                        e.mb.eval_aspect_set(),
-                                        "set",
-                                        lookup_v(e, xx(e), e.v("et"), e.mb.eval_aspect_set()),
-                                        e.rec(
-                                            e.p("xx", xx(e)),
-                                            e.p("loc", loc(e)),
-                                            e.p("target", e.v("pl")),
-                                            e.p("value", e.v("ec")),
+                                        e.v("out"),
+                                        tm.unwrap_or(
+                                            e,
+                                            bim(
+                                                e,
+                                                e.mb.eval_aspect_set(),
+                                                "set",
+                                                lookup_v(e, xx(e), e.v("et"), e.mb.eval_aspect_set()),
+                                                e.rec(
+                                                    e.p("xx", xx(e)),
+                                                    e.p("loc", loc(e)),
+                                                    e.p("target", e.v("pl")),
+                                                    e.p("value", e.v("ec")),
+                                                ),
+                                            ),
+                                            tm.fail_collect(e, "__usc", e.mb.return_label("__usl")),
                                         ),
                                     ),
                                 ),
@@ -666,6 +682,7 @@ def module(e):
                             e.incr(e.fld(e.v("idxc"), "v")),
                         ),
                     ),
+                    tm.fail_gathered(e, "__usc", tm.fail_ret(e)),
                     e.let("codes", e.list_new(code_t(e))),
                     e.foreach(e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))),
                     e.ret(

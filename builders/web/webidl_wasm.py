@@ -162,29 +162,32 @@ def _opt_str(e):
     return e.call(e.mb.types_option(), str_(e))
 
 
-def _opt_types(e, elem):
-    """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types)."""
-    return tm.lib_call_m(e, "option", "types", p("elem", elem))
+def _opt_types(e, elem, fail):
+    """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types); its errors
+    leave by `fail`."""
+    return tm.unwrap_or(
+        e, e.call(e.lower(e.fld(e.v("option"), "types")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem))), fail
+    )
 
 
-def _opt_param(e, out, ap, base):
+def _opt_param(e, out, ap, base, fail):
     """Host statements pushing to `out` the parameter type of the argument `ap`: `base` (the argument's own type),
     in an option when the argument is nullable, in another when it is optional (the import takes the pairs, the
-    optional's tag first)."""
+    optional's tag first); the options' errors leave by `fail`."""
     return e.seq(
         e.let("vt", e.rec(p("v", base))),
         e.if_only(
             e.call_m(ap, "nullable", e.tup()),
             e.mb.set(
                 e.fld(e.v("vt"), "v"),
-                e.fld(_opt_types(e, e.fld(e.v("vt"), "v")), "type"),
+                e.fld(_opt_types(e, e.fld(e.v("vt"), "v"), fail), "type"),
             ),
         ),
         e.if_only(
             e.call_m(ap, "optional", e.tup()),
             e.mb.set(
                 e.fld(e.v("vt"), "v"),
-                e.fld(_opt_types(e, e.fld(e.v("vt"), "v")), "type"),
+                e.fld(_opt_types(e, e.fld(e.v("vt"), "v"), fail), "type"),
             ),
         ),
         push(e, out, e.fld(e.v("vt"), "v")),
@@ -242,7 +245,7 @@ def _handle_result(e):
     and the raw handle's option with its constructors (`some` converting its argument as the boundary does).
     """
     return [
-        e.let("optr", _opt_types(e, e.v("raw"))),
+        e.let("optr", _opt_types(e, e.v("raw"), tm.fail_ret(e))),
         e.let(
             "some_w",
             lower_wrap(
@@ -576,6 +579,26 @@ def _raw_type(e, x):
     )
     handle_binding(e, x, "wi_raw_b", desc + " binding")
     handle_binds(e, x, "wi_raw", "under", "wi_raw_b", desc)
+
+
+def _hook_name(e, name, fail):
+    """Host statements binding `name` to the string of the binding hook argument's field `name` (`fields`); its
+    errors leave by `fail`."""
+    return [
+        e.let(name + "_cv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(name)), fail)),
+        e.let(
+            name,
+            tm.unwrap_or(
+                e,
+                as_er(
+                    e,
+                    hf_rec(e, "h_str", p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v(name + "_cv"))),
+                    str_(e),
+                ),
+                fail,
+            ),
+        ),
+    ]
 
 
 def module(e):
@@ -919,65 +942,23 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.let(
-                        "iface",
-                        unwrap_m(
-                            e,
-                            as_er(
-                                e,
-                                hf_rec(
-                                    e,
-                                    "h_str",
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p(
-                                        "cv",
-                                        unwrap_cve_m(
-                                            e,
-                                            e.call_m(e.v("fields"), "get", e.s("iface")),
-                                        ),
-                                    ),
-                                ),
-                                str_(e),
-                            ),
-                            cve_t(e),
-                        ),
-                    ),
+                    # the interface and the member are both read before any failure leaves: the errors of both
+                    # are the call's
+                    tm.gather_let(e, "__wpc"),
+                    tm.part_opt(e, "__wpc", "iface", str_(e), lambda fail: _hook_name(e, "iface", fail)),
                     e.let("mcell", e.rec(p("v", e.dstr("constructor")))),
                     e.if_only(
                         e.not_(or_b(e, _kind_is(e, "ctor"), _kind_is(e, "callback"))),
-                        e.seq(
-                            e.let(
-                                "mname",
-                                unwrap_m(
-                                    e,
-                                    as_er(
-                                        e,
-                                        hf_rec(
-                                            e,
-                                            "h_str",
-                                            p("xx", xx(e)),
-                                            p("loc", loc(e)),
-                                            p(
-                                                "cv",
-                                                unwrap_cve_m(
-                                                    e,
-                                                    e.call_m(
-                                                        e.v("fields"),
-                                                        "get",
-                                                        e.s("member"),
-                                                    ),
-                                                ),
-                                            ),
-                                        ),
-                                        str_(e),
-                                    ),
-                                    cve_t(e),
-                                ),
+                        e.mb.labeled(
+                            "__wpm",
+                            e.seq(
+                                *_hook_name(e, "member", tm.fail_collect(e, "__wpc", e.mb.return_label("__wpm"))),
+                                e.mb.set(e.fld(e.v("mcell"), "v"), e.v("member")),
                             ),
-                            e.mb.set(e.fld(e.v("mcell"), "v"), e.v("mname")),
                         ),
                     ),
+                    tm.fail_gathered(e, "__wpc", tm.fail_ret(e)),
+                    tm.part_value(e, "iface"),
                     e.let("member", e.fld(e.v("mcell"), "v")),
                     e.if_only(
                         _kind_is(e, "const"),
@@ -1067,51 +1048,55 @@ def module(e):
                         _kind_is(e, "callback"),
                         e.seq(
                             e.let("cparams", e.list_new(ty(e))),
-                            e.foreach(
-                                e.call_m(e.v("sig"), "cb_args", e.tup()),
-                                "cp",
+                            # the arguments (the first buffer one) and the result are checked before any failure
+                            # leaves: the errors of both are the hook's
+                            tm.gather_let(e, "__cbc"),
+                            e.mb.labeled(
+                                "__cba",
                                 e.seq(
-                                    e.if_only(
-                                        variant_is(
-                                            e,
-                                            e.call_m(e.v("cp"), "kind", e.tup()),
-                                            "buf",
-                                        ),
-                                        ret_m(
-                                            e,
-                                            err_cve(
-                                                e,
-                                                loc(e),
-                                                e.cat(
-                                                    e.s("webidl: buffer callback arguments are not supported: "),
-                                                    e.v("iface"),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                    _opt_param(
-                                        e,
-                                        e.v("cparams"),
-                                        e.v("cp"),
-                                        e.if_else(
-                                            variant_is(
-                                                e,
-                                                e.call_m(e.v("cp"), "kind", e.tup()),
-                                                "handle",
-                                                "str",
-                                            ),
-                                            e.fld(
-                                                _handle_types(
+                                    e.foreach(
+                                        e.call_m(e.v("sig"), "cb_args", e.tup()),
+                                        "cp",
+                                        e.seq(
+                                            e.if_only(
+                                                variant_is(
                                                     e,
-                                                    e.call_m(e.v("cp"), "iface", e.tup()),
+                                                    e.call_m(e.v("cp"), "kind", e.tup()),
+                                                    "buf",
                                                 ),
-                                                "type",
+                                                tm.fail_collect(e, "__cbc", e.mb.return_label("__cba"))(
+                                                    e.cat(
+                                                        e.s("webidl: buffer callback arguments are not supported: "),
+                                                        e.v("iface"),
+                                                    )
+                                                ),
                                             ),
-                                            _kind_type(
+                                            _opt_param(
                                                 e,
-                                                e.call_m(e.v("cp"), "kind", e.tup()),
-                                                WPARAM_TYPES,
-                                                "parameter",
+                                                e.v("cparams"),
+                                                e.v("cp"),
+                                                e.if_else(
+                                                    variant_is(
+                                                        e,
+                                                        e.call_m(e.v("cp"), "kind", e.tup()),
+                                                        "handle",
+                                                        "str",
+                                                    ),
+                                                    e.fld(
+                                                        _handle_types(
+                                                            e,
+                                                            e.call_m(e.v("cp"), "iface", e.tup()),
+                                                        ),
+                                                        "type",
+                                                    ),
+                                                    _kind_type(
+                                                        e,
+                                                        e.call_m(e.v("cp"), "kind", e.tup()),
+                                                        WPARAM_TYPES,
+                                                        "parameter",
+                                                    ),
+                                                ),
+                                                tm.fail_collect(e, "__cbc", e.mb.return_label("__cba")),
                                             ),
                                         ),
                                     ),
@@ -1120,20 +1105,16 @@ def module(e):
                             e.let("crk", e.call_m(e.v("sig"), "cb_ret", e.tup())),
                             e.if_only(
                                 variant_is(e, e.v("crk"), "handle", "str", "buf"),
-                                ret_m(
-                                    e,
-                                    err_cve(
-                                        e,
-                                        loc(e),
-                                        e.cat(
-                                            e.s("webidl: callback result of kind "),
-                                            kind_name(e, e.v("crk"), TKINDS),
-                                            e.s(" is not supported: "),
-                                            e.v("iface"),
-                                        ),
-                                    ),
+                                tm.fail_collect(e, "__cbc", e.seq())(
+                                    e.cat(
+                                        e.s("webidl: callback result of kind "),
+                                        kind_name(e, e.v("crk"), TKINDS),
+                                        e.s(" is not supported: "),
+                                        e.v("iface"),
+                                    )
                                 ),
                             ),
+                            tm.fail_gathered(e, "__cbc", tm.fail_ret(e)),
                             e.let("cret", _kind_type(e, e.v("crk"), WRET_TYPES, "result")),
                             count_let(e, "ncp"),
                             count_loop(e, "ncp", e.v("cparams")),
@@ -1179,6 +1160,9 @@ def module(e):
                             ),
                         ),
                     ),
+                    # every argument's parameter type is made before any failure leaves: the errors of all of them
+                    # are the hook's
+                    tm.gather_let(e, "__oac"),
                     e.if_only(
                         e.not_(_kind_is(e, "callback")),
                         e.foreach(
@@ -1202,25 +1186,31 @@ def module(e):
                                         push(e, e.v("params"), e.lower_v("t_pu8")),
                                         push(e, e.v("params"), e.lower_v("t_u32")),
                                     ),
-                                    _opt_param(
-                                        e,
-                                        e.v("params"),
-                                        e.v("ap"),
-                                        e.if_else(
-                                            e.v("abytes"),
-                                            e.mb.as_(e.lower_v("t_bytes"), ty(e)),
-                                            e.if_else(
-                                                variant_is(e, e.v("ak"), "handle"),
-                                                _raw_of(
-                                                    e,
-                                                    e.call_m(e.v("ap"), "iface", e.tup()),
+                                    e.mb.labeled(
+                                        "__oal",
+                                        e.seq(
+                                            _opt_param(
+                                                e,
+                                                e.v("params"),
+                                                e.v("ap"),
+                                                e.if_else(
+                                                    e.v("abytes"),
+                                                    e.mb.as_(e.lower_v("t_bytes"), ty(e)),
+                                                    e.if_else(
+                                                        variant_is(e, e.v("ak"), "handle"),
+                                                        _raw_of(
+                                                            e,
+                                                            e.call_m(e.v("ap"), "iface", e.tup()),
+                                                        ),
+                                                        _kind_type(
+                                                            e,
+                                                            e.v("ak"),
+                                                            WPARAM_TYPES,
+                                                            "parameter",
+                                                        ),
+                                                    ),
                                                 ),
-                                                _kind_type(
-                                                    e,
-                                                    e.v("ak"),
-                                                    WPARAM_TYPES,
-                                                    "parameter",
-                                                ),
+                                                tm.fail_collect(e, "__oac", e.mb.return_label("__oal")),
                                             ),
                                         ),
                                     ),
@@ -1228,6 +1218,7 @@ def module(e):
                             ),
                         ),
                     ),
+                    tm.fail_gathered(e, "__oac", tm.fail_ret(e)),
                     e.let("ret_out", e.call_m(e.v("sig"), "ret_out", e.tup())),
                     e.let("rkind", e.call_m(e.v("sig"), "ret_kind", e.tup())),
                     e.let("rhandle", variant_is(e, e.v("rkind"), "handle", "str")),

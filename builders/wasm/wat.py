@@ -134,6 +134,12 @@ from ..target_mb import (
     type_can_convert,
     unwrap_cve_m,
     unwrap_m,
+    unwrap_or,
+    gather_let,
+    fail_collect,
+    fail_gathered,
+    fail_ret,
+    fail_if_any,
     xx,
     xx_t,
 )
@@ -160,6 +166,15 @@ def _retag_wval(e, value, type_):
 def _unwrap_s(e, res):
     """The `ok` of `res` in a hook yielding `eresult(str)` (the function compile): its errors are the hook's result."""
     return unwrap_m(e, res, str_(e))
+
+
+def _fail_er(e, result_type, loc_):
+    """The `fail` of a method yielding `eresult(result_type)`: its error result (a message at `loc_`)."""
+    return tm.Fail(
+        lambda msg: ret_m(e, e.eresult_err(result_type, loc_, e.s(msg) if isinstance(msg, str) else msg)),
+        lambda errs: ret_m(e, e.eresult_errs(result_type, errs)),
+        True,
+    )
 
 
 def _wval_t(e):
@@ -1016,7 +1031,8 @@ def _wide(e, xx_, typ):
     return e.eq(acc(e, xx_, typ, "wint", "bits"), num(e, 64))
 
 
-def _if_branch_stmts(e, cv_var):
+def _if_branch_stmts(e, cv_var, fail):
+    """One arm's body `cv_var` emitted into `bo`; its errors leave the arm by `fail`."""
     valued = and_b(e, cve_has(e, e.v(cv_var)), _is_wasm(e, xx(e), e.v(cv_var)))
     return e.seq(
         e.if_only(
@@ -1029,7 +1045,7 @@ def _if_branch_stmts(e, cv_var):
                     e.not_(hf_rec(e, "h_is_unit", e.p("xx", xx(e)), e.p("cv", e.v(cv_var)))),
                 ),
             ),
-            ret_m(e, err_cve(e, loc(e), "if branches must yield wasm values")),
+            fail("if branches must yield wasm values"),
         ),
         tm.arms_branch(
             e,
@@ -1038,13 +1054,14 @@ def _if_branch_stmts(e, cv_var):
             [
                 e.let(
                     "bv",
-                    unwrap_cve_m(
+                    unwrap_or(
                         e,
                         as_er(
                             e,
                             tm.ssa(e, xx(e), loc(e), e.v("mod"), e.v(cv_var)),
                             cve_t(e),
                         ),
+                        fail,
                     ),
                 ),
                 tm.arms_first_valued(e, cve_type(e, e.v("bv"))),
@@ -1081,6 +1098,9 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
         count_let(e, "nc"),
         count_loop(e, "nc", branches),
         e.let("bi", e.rec(e.p("v", e.int_of(0)))),
+        # every arm's condition and body is converted before any failure leaves: the errors of all of them are the
+        # hook's
+        gather_let(e, "__arc"),
         e.foreach(
             branches,
             "br",
@@ -1088,48 +1108,65 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                 e.incr(e.fld(e.v("bi"), "v")),
                 e.if_only(
                     not_skipped("bi"),
-                    e.seq(
-                        *prelude("br"),
-                        e.let(
-                            "c",
-                            unwrap_cve_m(
-                                e,
-                                as_er(
-                                    e,
-                                    _operand(
-                                        e,
-                                        xx(e),
-                                        loc(e),
-                                        e.v("mod"),
-                                        e.v("i1"),
-                                        e.v("c0"),
+                    e.mb.labeled(
+                        "__arl",
+                        e.seq(
+                            *prelude("br"),
+                            e.let(
+                                "c_o",
+                                e.mb.labeled(
+                                    "__acl",
+                                    e.seq(
+                                        e.let(
+                                            "c",
+                                            unwrap_or(
+                                                e,
+                                                as_er(
+                                                    e,
+                                                    _operand(
+                                                        e,
+                                                        xx(e),
+                                                        loc(e),
+                                                        e.v("mod"),
+                                                        e.v("i1"),
+                                                        e.v("c0"),
+                                                    ),
+                                                    cve_t(e),
+                                                ),
+                                                fail_collect(
+                                                    e, "__arc", e.mb.return_to("__acl", e.opt_none(cve_t(e)))
+                                                ),
+                                            ),
+                                        ),
+                                        e.mb.return_to("__acl", e.opt_some(cve_t(e), e.v("c"))),
                                     ),
-                                    cve_t(e),
                                 ),
                             ),
-                        ),
-                        append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                        e.let("bo", _insts_new(e)),
-                        _if_branch_stmts(e, "b"),
-                        push(
-                            e,
-                            e.v("out"),
-                            _inst(
+                            e.let("bo", _insts_new(e)),
+                            _if_branch_stmts(e, "b", fail_collect(e, "__arc", e.mb.return_label("__arl"))),
+                            e.if_only(e.not_(e.fld(e.v("c_o"), "is_some")), e.mb.return_label("__arl")),
+                            e.let("c", e.fld(e.v("c_o"), "value")),
+                            append_code(e, e.v("out"), cve_code(e, e.v("c"))),
+                            push(
                                 e,
-                                loc(e),
-                                "if",
-                                e.p("cond", _wval_of(e, e.v("c"))),
-                                e.p("ty", e.fld(e.v("st"), "ty")),
+                                e.v("out"),
+                                _inst(
+                                    e,
+                                    loc(e),
+                                    "if",
+                                    e.p("cond", _wval_of(e, e.v("c"))),
+                                    e.p("ty", e.fld(e.v("st"), "ty")),
+                                ),
                             ),
-                        ),
-                        e.foreach(e.v("bo"), "i", push(e, e.v("out"), e.v("i"))),
-                        e.if_only(
-                            or_b(
-                                e,
-                                e.mb.operator_lt(e.fld(e.v("bi"), "v"), e.fld(e.v("nc"), "v")),
-                                else_is_some,
+                            e.foreach(e.v("bo"), "i", push(e, e.v("out"), e.v("i"))),
+                            e.if_only(
+                                or_b(
+                                    e,
+                                    e.mb.operator_lt(e.fld(e.v("bi"), "v"), e.fld(e.v("nc"), "v")),
+                                    else_is_some,
+                                ),
+                                push(e, e.v("out"), _inst0_bare(e, "else")),
                             ),
-                            push(e, e.v("out"), _inst0_bare(e, "else")),
                         ),
                     ),
                 ),
@@ -1137,13 +1174,17 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
         ),
         e.if_only(
             else_is_some,
-            e.seq(
-                e.let("bo", _insts_new(e)),
-                *else_prelude(),
-                _if_branch_stmts(e, "b"),
-                e.foreach(e.v("bo"), "i", push(e, e.v("out"), e.v("i"))),
+            e.mb.labeled(
+                "__are",
+                e.seq(
+                    e.let("bo", _insts_new(e)),
+                    *else_prelude(),
+                    _if_branch_stmts(e, "b", fail_collect(e, "__arc", e.mb.return_label("__are"))),
+                    e.foreach(e.v("bo"), "i", push(e, e.v("out"), e.v("i"))),
+                ),
             ),
         ),
+        fail_gathered(e, "__arc", fail_ret(e)),
         e.if_only(e.not_(else_is_some), tm.arms_no_else(e)),
         e.let("ei", e.rec(e.p("v", e.int_of(0)))),
         e.foreach(
@@ -1493,6 +1534,7 @@ def _tuple_type(e, x):
     )
     aggregate_layout_impls(e, x, "wt_tuple", in_(e, "elems"))
     # The zero tuple: its components' zeros (every component type must have one).
+    zero_fail = fail_collect(e, "__zc", e.mb.return_label("__zl"))
     x.append(
         e.impl_interface(
             e.v("wt_tuple"),
@@ -1502,26 +1544,27 @@ def _tuple_type(e, x):
                 body(
                     e,
                     e.let("parts", e.list_new(lt(e, "wval"))),
+                    # every component's zero is made before any failure leaves: the errors of all of them are the
+                    # tuple's
+                    gather_let(e, "__zc"),
                     e.foreach(
                         in_(e, "elems"),
                         "et",
-                        e.seq(
-                            e.let(
-                                "zk",
-                                lookup(
-                                    e,
-                                    a(e, "xx"),
-                                    e.v("et"),
-                                    e.lower(e.fld(e.v("values"), "zero_i")),
-                                ),
-                            ),
-                            e.if_only(
-                                e.not_(e.fld(e.v("zk"), "is_some")),
-                                ret_m(
-                                    e,
-                                    err_cve(
+                        e.mb.labeled(
+                            "__zl",
+                            e.seq(
+                                e.let(
+                                    "zk",
+                                    lookup(
                                         e,
-                                        a(e, "loc"),
+                                        a(e, "xx"),
+                                        e.v("et"),
+                                        e.lower(e.fld(e.v("values"), "zero_i")),
+                                    ),
+                                ),
+                                e.if_only(
+                                    e.not_(e.fld(e.v("zk"), "is_some")),
+                                    zero_fail(
                                         e.cat(
                                             e.s("tuple component "),
                                             bim0(e, ty(e), "desc", e.v("et")),
@@ -1529,29 +1572,31 @@ def _tuple_type(e, x):
                                         ),
                                     ),
                                 ),
-                            ),
-                            push(
-                                e,
-                                e.v("parts"),
-                                _wval_of(
+                                push(
                                     e,
-                                    unwrap_cve_m(
+                                    e.v("parts"),
+                                    _wval_of(
                                         e,
-                                        bim(
+                                        unwrap_or(
                                             e,
-                                            e.lower(e.fld(e.v("values"), "zero_i")),
-                                            "zero",
-                                            e.fld(e.v("zk"), "value"),
-                                            e.rec(
-                                                e.p("xx", a(e, "xx")),
-                                                e.p("loc", a(e, "loc")),
+                                            bim(
+                                                e,
+                                                e.lower(e.fld(e.v("values"), "zero_i")),
+                                                "zero",
+                                                e.fld(e.v("zk"), "value"),
+                                                e.rec(
+                                                    e.p("xx", a(e, "xx")),
+                                                    e.p("loc", a(e, "loc")),
+                                                ),
                                             ),
+                                            zero_fail,
                                         ),
                                     ),
                                 ),
                             ),
                         ),
                     ),
+                    fail_gathered(e, "__zc", fail_ret(e)),
                     e.ret(
                         ok_cve(
                             e,
@@ -1706,6 +1751,8 @@ def _tuple_type(e, x):
                         ),
                     ),
                     e.let("mcode", cve_code(e, e.v("mv"))),
+                    # every component is dropped before any failure leaves: the errors of all of them are the drop's
+                    gather_let(e, "__tdc"),
                     e.foreach(
                         e.match_of(
                             e.call_m(_wval_of(e, e.v("mv")), "source", e.tup()),
@@ -1714,25 +1761,33 @@ def _tuple_type(e, x):
                             e.p("multi", e.v("s")),
                         ),
                         "q",
-                        push(
-                            e,
-                            e.v("codes"),
-                            unwrap_m(
+                        e.mb.labeled(
+                            "__tdl",
+                            push(
                                 e,
-                                e.call(
-                                    e.mb.eval_drop_value(),
-                                    e.rec(
-                                        e.p("xx", xx(e)),
-                                        e.p("loc", loc(e)),
-                                        e.p(
-                                            "cv",
-                                            cv_of(e, code_none(e, loc(e)), e.v("q")),
+                                e.v("codes"),
+                                unwrap_or(
+                                    e,
+                                    e.call(
+                                        e.mb.eval_drop_value(),
+                                        e.rec(
+                                            e.p("xx", xx(e)),
+                                            e.p("loc", loc(e)),
+                                            e.p(
+                                                "cv",
+                                                cv_of(e, code_none(e, loc(e)), e.v("q")),
+                                            ),
                                         ),
                                     ),
+                                    fail_collect(e, "__tdc", e.mb.return_label("__tdl")),
                                 ),
-                                code_t(e),
                             ),
                         ),
+                    ),
+                    fail_gathered(
+                        e,
+                        "__tdc",
+                        _fail_er(e, code_t(e), loc(e)),
                     ),
                     *reversed_codes(e, e.v("codes")),
                     e.let("dcodes", e.list_new(code_t(e), e.v("mcode"))),
@@ -3346,7 +3401,7 @@ def _callee_symbol(e):
     ]
 
 
-def _fn_call_impl(e, x, obj, params, ret, make_inst, callee, boundary):
+def _fn_call_impl(e, x, obj, params, ret, make_inst, callee, boundary, callee_bind=()):
     """The `function` aspect of a callable wasm type (`target_mb.fn_call_impl`): `make_inst(res)` is the call
     instruction with the result locals `res`, over the callee `fnv` and the arguments `args`.
     """
@@ -3376,6 +3431,7 @@ def _fn_call_impl(e, x, obj, params, ret, make_inst, callee, boundary):
         is_void=lambda ty_: has(e, xx(e), ty_, "wvoid"),
         call_void=lambda: [push(e, e.v("out"), make_inst(e.list_new(str_(e))))],
         call_valued=call_valued,
+        callee_bind=callee_bind,
     )
 
 
@@ -3462,21 +3518,31 @@ def _fnref_type(e, x):
             e.p("args", e.v("args")),
         ),
         [
-            e.let(
+            # the callee's errors join the arguments' (`fn_call_impl`'s `__aec`)
+            tm.part_opt(
+                e,
+                "__aec",
                 "fcv",
-                unwrap_cve_m(
-                    e,
-                    as_er(
-                        e,
-                        _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")),
-                        cve_t(e),
+                cve_t(e),
+                lambda fail: [
+                    e.let(
+                        "fcv",
+                        unwrap_or(
+                            e,
+                            as_er(
+                                e,
+                                _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "function")),
+                                cve_t(e),
+                            ),
+                            fail,
+                        ),
                     ),
-                ),
+                    append_code(e, e.v("out"), cve_code(e, e.v("fcv"))),
+                ],
             ),
-            append_code(e, e.v("out"), cve_code(e, e.v("fcv"))),
-            e.let("fnv", _wval_of(e, e.v("fcv"))),
         ],
         False,
+        [tm.part_value(e, "fcv"), e.let("fnv", _wval_of(e, e.v("fcv")))],
     )
 
 
@@ -3805,33 +3871,51 @@ def _fn_ref_fn(e, x):
             e,
             e.let("mod", _xmod_must(e)),
             e.let("bytes", e.list_new(int_t(e))),
+            # every key is indexed before any failure leaves: the errors of all of them are the call's
+            e.let("__fkc", e.call(errs_fn(e, "collector"), e.tup())),
             e.foreach(
                 a(e, "keys"),
                 "k0",
                 e.seq(
+                    # the key's bytes pushed in a result boundary (the index stays a plain int; its value is unused)
                     e.let(
-                        "ix",
-                        hf_rec(
+                        "ix__r",
+                        as_er(
                             e,
-                            "h_key_index",
-                            e.p("xx", xx(e)),
-                            e.p("loc", loc(e)),
-                            e.p("key", e.v("k0")),
+                            e.mb.labeled(
+                                "__kb",
+                                e.seq(
+                                    e.let(
+                                        "ix",
+                                        hf_rec(
+                                            e,
+                                            "h_key_index",
+                                            e.p("xx", xx(e)),
+                                            e.p("loc", loc(e)),
+                                            e.p("key", e.v("k0")),
+                                        ),
+                                    ),
+                                    *[
+                                        push(
+                                            e,
+                                            e.v("bytes"),
+                                            e.mb.operator_and(
+                                                e.mb.operator_shr(e.v("ix"), e.int_of(8 * k)),
+                                                e.int_of(255),
+                                            ),
+                                        )
+                                        for k in range(4)
+                                    ],
+                                    e.mb.return_to("__kb", e.s("pushed")),
+                                ),
+                            ),
+                            str_(e),
                         ),
                     ),
-                    *[
-                        push(
-                            e,
-                            e.v("bytes"),
-                            e.mb.operator_and(
-                                e.mb.operator_shr(e.v("ix"), e.int_of(8 * k)),
-                                e.int_of(255),
-                            ),
-                        )
-                        for k in range(4)
-                    ],
+                    e.call(errs_fn(e, "add"), e.tup(e.v("__fkc"), e.v("ix__r"))),
                 ),
             ),
+            fail_if_any(e, e.v("__fkc")),
             e.let(
                 "ref",
                 e.call_m(
@@ -3922,6 +4006,9 @@ def _fn_ref_fn(e, x):
             ),
         ),
     )
+    name_fail = fail_collect(e, "__fdc", e.mb.return_to("__fdn", e.opt_none(str_(e))))
+    fns_fail = fail_collect(e, "__fdc", e.mb.return_label("__fdf"))
+    elem_fail = fail_collect(e, "__fdc", e.mb.return_label("__fde"))
     tm.const_fn(
         e,
         x,
@@ -3961,83 +4048,94 @@ def _fn_ref_fn(e, x):
                     ),
                 ),
             ),
-            e.let("namecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("name")))),
+            # the name and every function of `fns` are taken before any failure leaves: the errors of all of them
+            # are the call's
+            gather_let(e, "__fdc"),
             e.let(
-                "nsk",
-                lookup(
-                    e,
-                    xx(e),
-                    cve_type(e, e.v("namecv")),
-                    e.mb.eval_aspect_string_const(),
-                ),
-            ),
-            e.if_only(
-                e.not_(e.fld(e.v("nsk"), "is_some")),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "wasm.fnref_dep: name must be a constant string"),
-                ),
-            ),
-            e.let(
-                "name",
-                bim(
-                    e,
-                    e.mb.eval_aspect_string_const(),
-                    "get",
-                    e.fld(e.v("nsk"), "value"),
-                    cve_value(e, e.v("namecv")),
-                ),
-            ),
-            e.let("fnscv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("fns")))),
-            e.let("tk", tm.tuple_parts(e, xx(e), loc(e), e.v("fnscv"))),
-            e.if_only(
-                e.not_(e.fld(e.v("tk"), "is_some")),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        "wasm.fnref_dep: fns must be a tuple of functions (declarations)",
+                "name_o",
+                e.mb.labeled(
+                    "__fdn",
+                    e.seq(
+                        e.let(
+                            "namecv",
+                            unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("name")), name_fail),
+                        ),
+                        e.let(
+                            "nsk",
+                            lookup(
+                                e,
+                                xx(e),
+                                cve_type(e, e.v("namecv")),
+                                e.mb.eval_aspect_string_const(),
+                            ),
+                        ),
+                        e.if_only(
+                            e.not_(e.fld(e.v("nsk"), "is_some")),
+                            name_fail("wasm.fnref_dep: name must be a constant string"),
+                        ),
+                        e.mb.return_to(
+                            "__fdn",
+                            e.opt_some(
+                                str_(e),
+                                bim(
+                                    e,
+                                    e.mb.eval_aspect_string_const(),
+                                    "get",
+                                    e.fld(e.v("nsk"), "value"),
+                                    cve_value(e, e.v("namecv")),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             ),
             e.let("keys", e.list_new(lt(e, "wfkey"))),
-            e.foreach(
-                e.fld(e.v("tk"), "value"),
-                "er",
+            e.mb.labeled(
+                "__fdf",
                 e.seq(
-                    e.let("fcv", unwrap_cve_m(e, e.v("er"))),
+                    e.let("fnscv", unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("fns")), fns_fail)),
+                    e.let("tk", tm.tuple_parts(e, xx(e), loc(e), e.v("fnscv"))),
                     e.if_only(
-                        e.not_(tm.is_wrapper(e, xx(e), cve_value(e, e.v("fcv")))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "wasm.fnref_dep: fns must be a tuple of functions (declarations)",
-                            ),
-                        ),
+                        e.not_(e.fld(e.v("tk"), "is_some")),
+                        fns_fail("wasm.fnref_dep: fns must be a tuple of functions (declarations)"),
                     ),
-                    push(
-                        e,
-                        e.v("keys"),
-                        unwrap_cve_m(
-                            e,
-                            as_er(
-                                e,
-                                hf_rec(
-                                    e,
-                                    "h_fn_key",
-                                    e.p("xx", xx(e)),
-                                    e.p("loc", loc(e)),
-                                    e.p("ty", tm.wrap_type(e, cve_value(e, e.v("fcv")))),
+                    e.foreach(
+                        e.fld(e.v("tk"), "value"),
+                        "er",
+                        e.mb.labeled(
+                            "__fde",
+                            e.seq(
+                                e.let("fcv", unwrap_or(e, e.v("er"), elem_fail)),
+                                e.if_only(
+                                    e.not_(tm.is_wrapper(e, xx(e), cve_value(e, e.v("fcv")))),
+                                    elem_fail("wasm.fnref_dep: fns must be a tuple of functions (declarations)"),
                                 ),
-                                lt(e, "wfkey"),
+                                push(
+                                    e,
+                                    e.v("keys"),
+                                    unwrap_or(
+                                        e,
+                                        as_er(
+                                            e,
+                                            hf_rec(
+                                                e,
+                                                "h_fn_key",
+                                                e.p("xx", xx(e)),
+                                                e.p("loc", loc(e)),
+                                                e.p("ty", tm.wrap_type(e, cve_value(e, e.v("fcv")))),
+                                            ),
+                                            lt(e, "wfkey"),
+                                        ),
+                                        elem_fail,
+                                    ),
+                                ),
                             ),
                         ),
                     ),
                 ),
             ),
+            fail_gathered(e, "__fdc", fail_ret(e)),
+            e.let("name", e.fld(e.v("name_o"), "value")),
             e.let(
                 "dep",
                 tm.lower_wrap(
@@ -5807,11 +5905,16 @@ def module(e):
                     ),
                 ),
             ),
+            # the place and the value are checked before any failure leaves: the errors of both are the set's
+            gather_let(e, "__hsc"),
             e.if_only(
                 e.not_(_wv_is_mem(e, e.v("sl"))),
-                fail_err(e, loc(e), "value is not assignable"),
+                e.seq(*tm.err_push(e, "__hsc", "value is not assignable")),
             ),
-            e.let("v", _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "value"))),
+            e.let("v__r", as_er(e, _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "value")), cve_t(e))),
+            e.call(errs_fn(e, "add"), e.tup(e.v("__hsc"), e.v("v__r"))),
+            fail_if_any(e, e.v("__hsc")),
+            e.let("v", must_ok(e, e.v("v__r"))),
             e.let("out", _insts_new(e)),
             append_code(e, e.v("out"), cve_code(e, a(e, "self"))),
             append_code(e, e.v("out"), cve_code(e, e.v("v"))),
@@ -6441,6 +6544,8 @@ def module(e):
             e.let("min", acc(e, xx(e), a(e, "elem"), "wint", "min")),
             e.let("max", acc(e, xx(e), a(e, "elem"), "wint", "max")),
             e.let("bytes", e.list_new(int_t(e))),
+            # every value is checked before any failure leaves: the errors of all of them are the call's
+            gather_let(e, "__ddc"),
             e.foreach(
                 a(e, "values"),
                 "v",
@@ -6451,15 +6556,17 @@ def module(e):
                             e.mb.operator_lt(e.mb.as_(e.v("v"), e.types_double()), e.v("min")),
                             e.mb.operator_gt(e.mb.as_(e.v("v"), e.types_double()), e.v("max")),
                         ),
-                        fail_err(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s("wasm data_dep value "),
-                                to_str(e, e.v("v")),
-                                e.s(" is out of range for "),
-                                ty_desc(e, a(e, "elem")),
-                            ),
+                        e.seq(
+                            *tm.err_push(
+                                e,
+                                "__ddc",
+                                e.cat(
+                                    e.s("wasm data_dep value "),
+                                    to_str(e, e.v("v")),
+                                    e.s(" is out of range for "),
+                                    ty_desc(e, a(e, "elem")),
+                                ),
+                            )
                         ),
                     ),
                     e.if_only(
@@ -6604,6 +6711,7 @@ def module(e):
                     ),
                 ),
             ),
+            fail_if_any(e, e.v("__ddc")),
             e.let(
                 "ref",
                 e.call_m(
@@ -8286,6 +8394,9 @@ def module(e):
             e.let("pi", e.rec(e.p("i", e.int_of(0)))),
             e.let("sig", e.list_new(str_(e))),
             e.let("ak", e.rec(e.p("i", e.int_of(0)))),
+            # every parameter is bound, then the body's result cast and every parameter dropped, before any failure
+            # leaves: the errors of all of them are the compile's
+            gather_let(e, "__fac"),
             e.foreach(
                 e.v("ptypes"),
                 "pty",
@@ -8328,36 +8439,40 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.call_m(
-                        e.v("entries"),
-                        "put",
-                        e.tup(
-                            e.call_m(e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))),
-                            _unwrap_s(
-                                e,
-                                bim(
+                    e.mb.labeled(
+                        "__fab",
+                        e.call_m(
+                            e.v("entries"),
+                            "put",
+                            e.tup(
+                                e.call_m(e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))),
+                                unwrap_or(
                                     e,
-                                    e.mb.eval_aspect_initial_bind(),
-                                    "initial_bind",
-                                    lookup_v(
+                                    bim(
                                         e,
-                                        in_(e, "xx", "value"),
-                                        e.v("pty"),
                                         e.mb.eval_aspect_initial_bind(),
-                                    ),
-                                    e.rec(
-                                        e.p("xx", in_(e, "xx", "value")),
-                                        e.p("loc", e.v("loc")),
-                                        e.p(
-                                            "slot",
-                                            mk(
-                                                e,
-                                                "wparam",
-                                                e.p("ty", e.v("pty")),
-                                                e.p("slots", e.v("slots")),
+                                        "initial_bind",
+                                        lookup_v(
+                                            e,
+                                            in_(e, "xx", "value"),
+                                            e.v("pty"),
+                                            e.mb.eval_aspect_initial_bind(),
+                                        ),
+                                        e.rec(
+                                            e.p("xx", in_(e, "xx", "value")),
+                                            e.p("loc", e.v("loc")),
+                                            e.p(
+                                                "slot",
+                                                mk(
+                                                    e,
+                                                    "wparam",
+                                                    e.p("ty", e.v("pty")),
+                                                    e.p("slots", e.v("slots")),
+                                                ),
                                             ),
                                         ),
                                     ),
+                                    fail_collect(e, "__fac", e.mb.return_label("__fab")),
                                 ),
                             ),
                         ),
@@ -8365,6 +8480,7 @@ def module(e):
                     e.incr(e.fld(e.v("pi"), "i")),
                 ),
             ),
+            fail_gathered(e, "__fac", _fail_er(e, str_(e), e.v("loc"))),
             e.let("is_void", has(e, in_(e, "xx", "value"), e.v("fret"), "wvoid")),
             e.if_only(
                 e.not_(e.v("is_void")),
@@ -8459,36 +8575,46 @@ def module(e):
                 ),
             ),
             e.let(
-                "v",
-                _unwrap_s(
-                    e,
-                    e.if_else(
-                        e.v("need_cast"),
-                        as_er(
-                            e,
-                            _operand(
+                "v_o",
+                e.mb.labeled(
+                    "__fav",
+                    e.seq(
+                        e.let(
+                            "v",
+                            unwrap_or(
                                 e,
-                                e.v("ctx"),
-                                e.v("loc"),
-                                outer(e),
-                                e.v("fret"),
-                                e.v("r"),
+                                e.if_else(
+                                    e.v("need_cast"),
+                                    as_er(
+                                        e,
+                                        _operand(
+                                            e,
+                                            e.v("ctx"),
+                                            e.v("loc"),
+                                            outer(e),
+                                            e.v("fret"),
+                                            e.v("r"),
+                                        ),
+                                        cve_t(e),
+                                    ),
+                                    ok_cve(e, e.v("r")),
+                                ),
+                                fail_collect(e, "__fac", e.mb.return_to("__fav", e.opt_none(cve_t(e)))),
                             ),
-                            cve_t(e),
                         ),
-                        ok_cve(e, e.v("r")),
+                        e.mb.return_to("__fav", e.opt_some(cve_t(e), e.v("v"))),
                     ),
                 ),
             ),
-            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
             # The callee owns its parameters: when the body falls through, drop them, last first (an exit inside the
-            # body dropped them through its cleanup chain). The drops are collected by position and emitted in reverse.
+            # body dropped them through its cleanup chain). The drops are collected by position and emitted in reverse
+            # (after the result's code).
+            e.let("drops", e.map_new(str_(e), code_t(e))),
+            count_let(e, "pn"),
+            count_loop(e, "pn", e.v("entries")),
             e.if_only(
                 e.not_(e.v("ended")),
                 e.seq(
-                    e.let("drops", e.map_new(str_(e), code_t(e))),
-                    count_let(e, "pn"),
-                    count_loop(e, "pn", e.v("entries")),
                     # The bindings as they stand after the body (a parameter's setter may have replaced its
                     # binding: an owned parameter moved out is dropped as moved), read off the scope's levels by
                     # the parameters' names.
@@ -8521,26 +8647,30 @@ def module(e):
                         e.v("entries"),
                         "en",
                         e.seq(
-                            e.call_m(
-                                e.v("drops"),
-                                "put",
-                                e.tup(
-                                    to_str(e, e.fld(e.v("di"), "v")),
-                                    _unwrap_s(
-                                        e,
-                                        bim(
+                            e.mb.labeled(
+                                "__fad",
+                                e.call_m(
+                                    e.v("drops"),
+                                    "put",
+                                    e.tup(
+                                        to_str(e, e.fld(e.v("di"), "v")),
+                                        unwrap_or(
                                             e,
-                                            e.mb.eval_binding(),
-                                            "drop",
-                                            e.call_m(
-                                                e.v("cur"),
-                                                "get",
-                                                e.fld(e.v("en"), "key"),
+                                            bim(
+                                                e,
+                                                e.mb.eval_binding(),
+                                                "drop",
+                                                e.call_m(
+                                                    e.v("cur"),
+                                                    "get",
+                                                    e.fld(e.v("en"), "key"),
+                                                ),
+                                                e.rec(
+                                                    e.p("xx", e.v("ctx")),
+                                                    e.p("loc", e.v("loc")),
+                                                ),
                                             ),
-                                            e.rec(
-                                                e.p("xx", e.v("ctx")),
-                                                e.p("loc", e.v("loc")),
-                                            ),
+                                            fail_collect(e, "__fac", e.mb.return_label("__fad")),
                                         ),
                                     ),
                                 ),
@@ -8548,6 +8678,14 @@ def module(e):
                             e.incr(e.fld(e.v("di"), "v")),
                         ),
                     ),
+                ),
+            ),
+            fail_gathered(e, "__fac", _fail_er(e, str_(e), e.v("loc"))),
+            e.let("v", e.fld(e.v("v_o"), "value")),
+            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+            e.if_only(
+                e.not_(e.v("ended")),
+                e.seq(
                     e.let("dj", e.rec(e.p("v", e.int_of(0)))),
                     e.foreach(
                         e.v("entries"),
@@ -9463,14 +9601,29 @@ def module(e):
                 e.mb.labeled(
                     "m",
                     e.seq(
+                        # the pointer and the index are converted before any failure leaves: the errors of both are
+                        # the access's
+                        gather_let(e, "__apc"),
                         e.let(
-                            "pv",
-                            unwrap_cve_m(
-                                e,
-                                as_er(
-                                    e,
-                                    _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "value")),
-                                    cve_t(e),
+                            "pv_o",
+                            e.mb.labeled(
+                                "__apv",
+                                e.seq(
+                                    e.let(
+                                        "pv",
+                                        unwrap_or(
+                                            e,
+                                            as_er(
+                                                e,
+                                                _operand(e, xx(e), loc(e), _xmod(e), outer(e), a(e, "value")),
+                                                cve_t(e),
+                                            ),
+                                            fail_collect(
+                                                e, "__apc", e.mb.return_to("__apv", e.opt_none(cve_t(e)))
+                                            ),
+                                        ),
+                                    ),
+                                    e.mb.return_to("__apv", e.opt_some(cve_t(e), e.v("pv"))),
                                 ),
                             ),
                         ),
@@ -9504,15 +9657,10 @@ def module(e):
                                         ),
                                         e.mb.operator_lt(e.v("ki"), num(e, 0)),
                                     ),
-                                    ret_m(
-                                        e,
-                                        err_cve(
-                                            e,
-                                            loc(e),
-                                            "pointer index must be a non-negative integer",
-                                        ),
-                                    ),
+                                    e.seq(*tm.err_push(e, "__apc", "pointer index must be a non-negative integer")),
                                 ),
+                                fail_gathered(e, "__apc", fail_ret(e)),
+                                e.let("pv", e.fld(e.v("pv_o"), "value")),
                                 e.let(
                                     "pi",
                                     unwrap_cve_m(e, retag_cv(e, e.v("pv"), e.v("i32"), _xmod(e))),
@@ -9551,16 +9699,31 @@ def module(e):
                             ),
                         ),
                         e.let(
-                            "iv",
-                            unwrap_cve_m(
-                                e,
-                                as_er(
-                                    e,
-                                    _operand(e, xx(e), loc(e), _xmod(e), e.v("i32"), a(e, "key")),
-                                    cve_t(e),
+                            "iv_o",
+                            e.mb.labeled(
+                                "__aiv",
+                                e.seq(
+                                    e.let(
+                                        "iv",
+                                        unwrap_or(
+                                            e,
+                                            as_er(
+                                                e,
+                                                _operand(e, xx(e), loc(e), _xmod(e), e.v("i32"), a(e, "key")),
+                                                cve_t(e),
+                                            ),
+                                            fail_collect(
+                                                e, "__apc", e.mb.return_to("__aiv", e.opt_none(cve_t(e)))
+                                            ),
+                                        ),
+                                    ),
+                                    e.mb.return_to("__aiv", e.opt_some(cve_t(e), e.v("iv"))),
                                 ),
                             ),
                         ),
+                        fail_gathered(e, "__apc", fail_ret(e)),
+                        e.let("pv", e.fld(e.v("pv_o"), "value")),
+                        e.let("iv", e.fld(e.v("iv_o"), "value")),
                         e.let(
                             "scaled",
                             unwrap_cve_m(
@@ -10414,7 +10577,10 @@ def module(e):
         )
     )
 
-    def _i32_operand(cv):
+    mem_arg_fail = fail_collect(e, "__moc", e.mb.return_label("__mol"))
+
+    def _i32_operand(cv, fail):
+        """The operand `cv` as an i32 wasm value, its code appended to `out`; its errors leave by `fail`."""
         return e.seq(
             e.let("cty", cve_type(e, cv)),
             e.let(
@@ -10431,16 +10597,17 @@ def module(e):
             ),
             e.let(
                 "v",
-                unwrap_cve_m(
+                unwrap_or(
                     e,
                     as_er(
                         e,
                         _operand(e, xx(e), loc(e), e.v("mod"), e.v("oty"), cv),
                         cve_t(e),
                     ),
+                    fail,
                 ),
             ),
-            e.let("w", unwrap_cve_m(e, retag_cv(e, e.v("v"), _int_ty(e, "i32"), _xmod(e)))),
+            e.let("w", unwrap_or(e, retag_cv(e, e.v("v"), _int_ty(e, "i32"), _xmod(e)), fail)),
             append_code(e, e.v("out"), cve_code(e, e.v("w"))),
             e.ret(_wval_of(e, e.v("w"))),
         )
@@ -10455,7 +10622,7 @@ def module(e):
                     e,
                     e.let("mod", _xmod(e)),
                     e.let("out", _insts_new(e)),
-                    e.let("pages", _i32_operand(a(e, "argument"))),
+                    e.let("pages", _i32_operand(a(e, "argument"), fail_ret(e))),
                     e.let("r", _fresh(e, e.v("mod"), _int_ty(e, "i32"))),
                     push(
                         e,
@@ -10566,17 +10733,25 @@ def module(e):
                     ),
                     e.let("st", e.rec(e.p("i", e.int_of(0)))),
                     e.let("ops", e.map_new(str_(e), lt(e, "wval"))),
+                    # every argument is converted before any failure leaves: the errors of all of them, and of
+                    # their count, are the call's
+                    gather_let(e, "__moc"),
                     e.foreach(
                         e.fld(e.v("tk"), "value"),
                         "er",
                         e.seq(
-                            e.let("ec", unwrap_cve_m(e, e.v("er"))),
-                            e.call_m(
-                                e.v("ops"),
-                                "put",
-                                e.tup(
-                                    to_str(e, e.fld(e.v("st"), "i")),
-                                    _i32_operand(e.v("ec")),
+                            e.mb.labeled(
+                                "__mol",
+                                e.seq(
+                                    e.let("ec", unwrap_or(e, e.v("er"), mem_arg_fail)),
+                                    e.call_m(
+                                        e.v("ops"),
+                                        "put",
+                                        e.tup(
+                                            to_str(e, e.fld(e.v("st"), "i")),
+                                            _i32_operand(e.v("ec"), mem_arg_fail),
+                                        ),
+                                    ),
                                 ),
                             ),
                             e.incr(e.fld(e.v("st"), "i")),
@@ -10584,15 +10759,11 @@ def module(e):
                     ),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("st"), "i"), num(e, 3))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "memory.copy takes a tuple of destination, source and length",
-                            ),
+                        e.seq(
+                            *tm.err_push(e, "__moc", "memory.copy takes a tuple of destination, source and length")
                         ),
                     ),
+                    fail_gathered(e, "__moc", fail_ret(e)),
                     push(
                         e,
                         e.v("out"),
@@ -10644,17 +10815,25 @@ def module(e):
                     ),
                     e.let("st", e.rec(e.p("i", e.int_of(0)))),
                     e.let("ops", e.map_new(str_(e), lt(e, "wval"))),
+                    # every argument is converted before any failure leaves: the errors of all of them, and of
+                    # their count, are the call's
+                    gather_let(e, "__moc"),
                     e.foreach(
                         e.fld(e.v("tk"), "value"),
                         "er",
                         e.seq(
-                            e.let("ec", unwrap_cve_m(e, e.v("er"))),
-                            e.call_m(
-                                e.v("ops"),
-                                "put",
-                                e.tup(
-                                    to_str(e, e.fld(e.v("st"), "i")),
-                                    _i32_operand(e.v("ec")),
+                            e.mb.labeled(
+                                "__mol",
+                                e.seq(
+                                    e.let("ec", unwrap_or(e, e.v("er"), mem_arg_fail)),
+                                    e.call_m(
+                                        e.v("ops"),
+                                        "put",
+                                        e.tup(
+                                            to_str(e, e.fld(e.v("st"), "i")),
+                                            _i32_operand(e.v("ec"), mem_arg_fail),
+                                        ),
+                                    ),
                                 ),
                             ),
                             e.incr(e.fld(e.v("st"), "i")),
@@ -10662,15 +10841,11 @@ def module(e):
                     ),
                     e.if_only(
                         e.not_(e.eq(e.fld(e.v("st"), "i"), num(e, 3))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "memory.copy takes a tuple of destination, source and length",
-                            ),
+                        e.seq(
+                            *tm.err_push(e, "__moc", "memory.copy takes a tuple of destination, source and length")
                         ),
                     ),
+                    fail_gathered(e, "__moc", fail_ret(e)),
                     push(
                         e,
                         e.v("out"),
@@ -10888,6 +11063,9 @@ def module(e):
                 "stage",
                 body(
                     e,
+                    # every lowered and grafted value is checked before any failure leaves: the errors of all of
+                    # them are the stage's
+                    gather_let(e, "__sgc"),
                     e.foreach(
                         a(e, "lower_values"),
                         "__l",
@@ -10897,24 +11075,15 @@ def module(e):
                                 is_target_code(e, cve_code(e, e.v("__l"))),
                                 e.not_(cve_has(e, e.v("__l"))),
                             ),
-                            ret_m(
-                                e,
-                                err_cve(
-                                    e,
-                                    loc(e),
-                                    "wasm target: a nested stage may lower constants only",
-                                ),
-                            ),
+                            e.seq(*tm.err_push(e, "__sgc", "wasm target: a nested stage may lower constants only")),
                         ),
                     ),
                     e.foreach(
                         a(e, "graft_values"),
                         "__g",
-                        ret_m(
-                            e,
-                            err_cve(e, loc(e), "wasm target: a nested stage may not graft"),
-                        ),
+                        e.seq(*tm.err_push(e, "__sgc", "wasm target: a nested stage may not graft")),
                     ),
+                    fail_gathered(e, "__sgc", fail_ret(e)),
                     e.let("__ls", e.list_new(e.mb.eval_value())),
                     e.foreach(
                         a(e, "lower_values"),

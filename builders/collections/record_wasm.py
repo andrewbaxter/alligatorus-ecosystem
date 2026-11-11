@@ -33,7 +33,6 @@ from ..eco_mb import p
 from ..memory.destructor import (
     refuse_borrow_part,
     floor_none,
-    floor_join,
     levels_dispatch,
     levels_impl,
 )
@@ -100,8 +99,8 @@ from ..target_mb import (
     staged_in,
     t,
     ty,
-    unwrap_cve_m,
     unwrap_m,
+    unwrap_or,
     up,
     xx,
 )
@@ -124,22 +123,22 @@ def _field_access(e, c, name):
     return e.call_m(c, name, e.tup())
 
 
-def place_lets(e, bind, ptr_cv, c, pst, which):
+def place_lets(e, bind, ptr_cv, c, pst, which, fail):
     """Host statements binding `bind` to the place of the field `c` in the record at `ptr_cv` (a code value of the
     handle, a variable reference), viewed as `which` (`ty` the stored type, `ref` the read type): the struct's
     field through the pointer as its representation `pst` (`ptr(st)`), retagged to that type (the same
-    representation).
+    representation); an error leaves by `fail` (a `Fail`).
     """
     return [
         e.let(bind + "_v", retag_values(e, ptr_cv, pst)),
         # the record the pointer points at (its element 0), then the record's field
         e.let(
             bind + "_r",
-            unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(ptr_at(e, graft(e, e.v(bind + "_v")), e.n(0))))),
+            unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(ptr_at(e, graft(e, e.v(bind + "_v")), e.n(0)))), fail),
         ),
         e.let(
             bind + "_p",
-            unwrap_cve_m(
+            unwrap_or(
                 e,
                 bim(
                     e,
@@ -153,6 +152,7 @@ def place_lets(e, bind, ptr_cv, c, pst, which):
                         p("key", _field_access(e, c, "key")),
                     ),
                 ),
+                fail,
             ),
         ),
         e.let(bind, retag_values(e, e.v(bind + "_p"), _field_access(e, c, which))),
@@ -197,7 +197,9 @@ def rt(e, x, desc):
         e.if_only(
             e.fld(e.v("cf"), "is_some"),
             e.seq(
-                *place_lets(e, "__pl", a(e, "value"), e.fld(e.v("cf"), "value", "m"), in_(e, "pst"), "ref"),
+                *place_lets(
+                    e, "__pl", a(e, "value"), e.fld(e.v("cf"), "value", "m"), in_(e, "pst"), "ref", fail_ret(e)
+                ),
                 ret_m(e, ok_cve(e, e.v("__pl"))),
             ),
         ),
@@ -252,35 +254,29 @@ def alloc(e, size_expr):
     )
 
 
+def _staged_or(e, expr, fail):
+    """The code value of `expr` staged in (`staged_in`), its errors leaving by `fail` (a `Fail`)."""
+    return unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail)
+
+
 def store_parts(e, label):
     """The `store` constructor's call: `(p, {name: value, ...})`, each field's value cast to its declared type (an
     owned field takes the owned value: a temporary or a binding's `move()`, which the record owns from then on,
-    stored as its under) into its place."""
-    return [
-        e.let("els", composite_parts(e, a(e, "argument"), "record")),
-        e.let("pcv", unwrap_cve_m(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.int_of(0))))),
-        e.let("rcv", unwrap_cve_m(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.int_of(1))))),
-        e.if_only(
-            e.not_(has_b(e, xx(e), cve_type(e, e.v("rcv")), asp_iface(e, "record"))),
-            ret_m(e, err_cve(e, loc(e), label + ": new takes a record of the fields")),
-        ),
-        e.let("fields", composite_parts(e, e.v("rcv"), "record")),
-        e.let("codes", e.list_new(code_t(e))),
-        e.push(e.v("codes"), cve_code(e, e.v("pcv"))),
-        e.foreach(
+    stored as its under) into its place. The two elements, then every field, are taken before any failure leaves:
+    the errors of all of them are the call's."""
+
+    def fields_loop(part):
+        return e.foreach(
             acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
             "c",
-            e.seq(
+            part.block(
                 e.let(
                     "fcv",
-                    unwrap_cve_m(
-                        e,
-                        e.call_m(e.v("fields"), "get", _field_access(e, e.v("c"), "key")),
-                    ),
+                    unwrap_or(e, e.call_m(e.v("fields"), "get", _field_access(e, e.v("c"), "key")), part.fail),
                 ),
                 e.let(
                     "ocv",
-                    unwrap_cve_m(
+                    unwrap_or(
                         e,
                         cast_value(
                             e,
@@ -289,6 +285,7 @@ def store_parts(e, label):
                             _field_access(e, e.v("c"), "owned"),
                             e.v("fcv"),
                         ),
+                        part.fail,
                     ),
                 ),
                 e.let(
@@ -306,58 +303,95 @@ def store_parts(e, label):
                     e.v("c"),
                     acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
                     "ty",
+                    part.fail,
                 ),
                 e.let(
                     "scv",
-                    staged_in(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv")))),
+                    _staged_or(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv"))), part.fail),
                 ),
                 e.push(e.v("codes"), cve_code(e, e.v("scv"))),
             ),
+        )
+
+    return [
+        e.let("els", composite_parts(e, a(e, "argument"), "record")),
+        tm.gather_let(e, "sp_ec"),
+        *[
+            tm.part_opt(
+                e,
+                "sp_ec",
+                n,
+                cve_t(e),
+                lambda f, i=i, n=n: [
+                    e.let(n, unwrap_or(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.int_of(i))), f))
+                ],
+            )
+            for i, n in enumerate(["pcv", "rcv"])
+        ],
+        tm.fail_gathered(e, "sp_ec", fail_ret(e)),
+        tm.part_value(e, "pcv"),
+        tm.part_value(e, "rcv"),
+        e.if_only(
+            e.not_(has_b(e, xx(e), cve_type(e, e.v("rcv")), asp_iface(e, "record"))),
+            ret_m(e, err_cve(e, loc(e), label + ": new takes a record of the fields")),
         ),
+        e.let("fields", composite_parts(e, e.v("rcv"), "record")),
+        e.let("codes", e.list_new(code_t(e))),
+        e.push(e.v("codes"), cve_code(e, e.v("pcv"))),
+        *tm.parts_each(e, fail_ret(e), "sf", fields_loop),
         ret_m(e, ok_cve(e, cv_no(e, codes_seq(e, e.v("codes"))))),
     ]
 
 
 def drop_parts(e):
-    """The `drop` constructor's call: `(self)`, each owned field adopted into a binding whose drop destroys it."""
-    return [
-        e.let("codes", e.list_new(code_t(e))),
-        e.push(e.v("codes"), cve_code(e, a(e, "argument"))),
-        e.foreach(
+    """The `drop` constructor's call: `(self)`, each owned field adopted into a binding whose drop destroys it; every
+    field is staged before any failure leaves."""
+
+    def fields_loop(part):
+        return e.foreach(
             acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
             "c",
-            e.if_only(
-                _field_access(e, e.v("c"), "drops"),
-                e.seq(
-                    *place_lets(
-                        e,
-                        "pl",
-                        a(e, "argument"),
-                        e.v("c"),
-                        acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
-                        "ty",
-                    ),
-                    e.push(
-                        e.v("codes"),
-                        cve_code(
+            part.block(
+                e.if_only(
+                    _field_access(e, e.v("c"), "drops"),
+                    e.seq(
+                        *place_lets(
                             e,
-                            staged_in(
+                            "pl",
+                            a(e, "argument"),
+                            e.v("c"),
+                            acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
+                            "ty",
+                            part.fail,
+                        ),
+                        e.push(
+                            e.v("codes"),
+                            cve_code(
                                 e,
-                                e.seq(
-                                    e.let(
-                                        "__o",
-                                        e.mb.as_(
-                                            graft(e, e.v("pl")),
-                                            e.lower(_field_access(e, e.v("c"), "own")),
-                                        ),
-                                    )
+                                _staged_or(
+                                    e,
+                                    e.seq(
+                                        e.let(
+                                            "__o",
+                                            e.mb.as_(
+                                                graft(e, e.v("pl")),
+                                                e.lower(_field_access(e, e.v("c"), "own")),
+                                            ),
+                                        )
+                                    ),
+                                    part.fail,
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-        ),
+        )
+
+    return [
+        e.let("codes", e.list_new(code_t(e))),
+        e.push(e.v("codes"), cve_code(e, a(e, "argument"))),
+        *tm.parts_each(e, fail_ret(e), "df", fields_loop),
         ret_m(e, ok_cve(e, cv_no(e, codes_seq(e, e.v("codes"))))),
     ]
 
@@ -461,7 +495,7 @@ def rctor(e, x):
 
 def types_of_record_cv(e, label, cv, bind):
     """Host statements binding `bind` to the map of field key to declared type of the constant record of types
-    `cv`, else erroring out."""
+    `cv`, else erroring out (every field's type is taken before the errors of all of them leave)."""
     return [
         e.let(bind + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))),
         e.if_only(
@@ -469,43 +503,46 @@ def types_of_record_cv(e, label, cv, bind):
             ret_m(e, err_cve(e, loc(e), label + ": fields must be a record of types")),
         ),
         e.let(bind, e.map_new(e.mb.types_constkey(), ty(e))),
-        e.foreach(
-            bim(
-                e,
-                asp_iface(e, "record"),
-                "take_fields",
-                e.fld(e.v(bind + "_rk"), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
-            ),
-            bind + "_en",
-            e.seq(
-                *const_type_arg(
+        *tm.parts_each(
+            e,
+            fail_ret(e),
+            bind,
+            lambda part: e.foreach(
+                bim(
                     e,
-                    label,
-                    unwrap_cve_m(e, e.fld(e.v(bind + "_en"), "value")),
-                    bind + "_ty",
+                    asp_iface(e, "record"),
+                    "take_fields",
+                    e.fld(e.v(bind + "_rk"), "value"),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, cv))),
                 ),
-                e.call_m(
-                    e.v(bind),
-                    "put",
-                    e.tup(e.fld(e.v(bind + "_en"), "key"), e.v(bind + "_ty")),
+                bind + "_en",
+                part.block(
+                    *const_type_arg(
+                        e,
+                        label,
+                        unwrap_or(e, e.fld(e.v(bind + "_en"), "value"), part.fail),
+                        bind + "_ty",
+                        part.fail,
+                    ),
+                    e.call_m(
+                        e.v(bind),
+                        "put",
+                        e.tup(e.fld(e.v(bind + "_en"), "key"), e.v(bind + "_ty")),
+                    ),
                 ),
             ),
         ),
     ]
 
 
-def types_of_struct(e, label, st, bind):
+def types_of_struct(e, label, st, bind, fail):
     """Host statements binding `bind` to the map of field key to declared type of the struct type `st` (a
-    `wasm.record`), else erroring out."""
+    `wasm.record`), else leaving by `fail` (a `Fail`)."""
     return [
         e.let(bind + "_rk", lookup(e, xx(e), st, asp_iface(e, "record"))),
         e.if_only(
             e.not_(e.fld(e.v(bind + "_rk"), "is_some")),
-            ret_m(
-                e,
-                err_cve(e, loc(e), label + ": struct must be a record type (wasm.record)"),
-            ),
+            fail(label + ": struct must be a record type (wasm.record)"),
         ),
         e.let(bind, e.map_new(e.mb.types_constkey(), ty(e))),
         e.foreach(
@@ -528,20 +565,23 @@ def types_of_struct(e, label, st, bind):
     ]
 
 
-def fields_parts(e, label, tmap):
+def fields_parts(e, label, tmap, fail):
     """Host statements laying out the fields `tmap` (a map of field key to declared type): bind `caps` (the
     `rfield` list), `st` (the struct of the stored types, the layout), `size`, and `rtt` (the record handle type, a
-    type value)."""
+    type value). Every field is checked before the errors of all of them leave by `fail` (a `Fail`)."""
     parts = []
     parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
     parts.append(e.let("fl", e.rec(p("v", floor_none(e)))))
     parts.append(e.let("caps", e.list_new(lt(e, "rfield"))))
     parts.append(e.let("stored", e.map_new(e.mb.types_constkey(), ty(e))))
-    parts.append(
-        e.foreach(
+    parts += tm.parts_each(
+        e,
+        fail,
+        "fp",
+        lambda part: e.foreach(
             tmap,
             "cent",
-            e.seq(
+            part.block(
                 e.let("cname", e.fld(e.v("cent"), "key")),
                 e.let("cty", e.fld(e.v("cent"), "value")),
                 refuse_borrow_part(
@@ -549,11 +589,23 @@ def fields_parts(e, label, tmap):
                     label,
                     e.cat(e.s("field "), key_str(e, e.v("cname"))),
                     e.v("cty"),
-                    fail_ret(e),
+                    part.fail,
                 ),
                 e.mb.set(
                     e.fld(e.v("fl"), "v"),
-                    floor_join(e, e.fld(e.v("fl"), "v"), e.v("cty"), cve_t(e)),
+                    unwrap_or(
+                        e,
+                        e.call(
+                            e.lower(e.fld(e.v("destructor"), "floor_join")),
+                            e.rec(
+                                p("xx", xx(e)),
+                                p("loc", loc(e)),
+                                p("acc", e.fld(e.v("fl"), "v")),
+                                p("type", e.v("cty")),
+                            ),
+                        ),
+                        part.fail,
+                    ),
                 ),
                 # a level reference (`L<i>`) field is plain data: its level is the record's floor
                 e.let(
@@ -577,16 +629,11 @@ def fields_parts(e, label, tmap):
                         e.v("cdrops"),
                         e.not_(has_b(e, xx(e), e.v("cty"), e.v("owned_m"))),
                     ),
-                    ret_m(
-                        e,
-                        err_cve(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s(label + ": field "),
-                                key_str(e, e.v("cname")),
-                                e.s(" drops but is not an owned type"),
-                            ),
+                    part.fail(
+                        e.cat(
+                            e.s(label + ": field "),
+                            key_str(e, e.v("cname")),
+                            e.s(" drops but is not an owned type"),
                         ),
                     ),
                 ),
@@ -642,7 +689,7 @@ def fields_parts(e, label, tmap):
                     ),
                 ),
             ),
-        )
+        ),
     )
     # The layout is the struct of the stored types: the target's composite, laid out as C does.
     parts.append(e.let("st", e.call(e.lower(e.fld(e.v("lib"), "h_record")), e.v("stored"))))
@@ -754,7 +801,7 @@ def _type(e, x):
     parts += argument_fields(e, "record.type", "fields")
     parts += host_lets(e)
     parts += types_of_record_cv(e, "record.type", field(e, e.v("fields"), "fields"), "tmap")
-    parts += fields_parts(e, "record.type", e.v("tmap"))
+    parts += fields_parts(e, "record.type", e.v("tmap"), fail_ret(e))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor_new", [])))
     parts += _owned_result(e, destroy_body(e, e.v("dropt"), []))
@@ -780,8 +827,8 @@ def _over(e, x):
     parts = []
     parts += host_lets(e)
     parts += const_type_arg(e, "record.over", a(e, "argument"), "struct")
-    parts += types_of_struct(e, "record.over", e.v("struct"), "tmap")
-    parts += fields_parts(e, "record.over", e.v("tmap"))
+    parts += types_of_struct(e, "record.over", e.v("struct"), "tmap", fail_ret(e))
+    parts += fields_parts(e, "record.over", e.v("tmap"), fail_ret(e))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("storet", ctor(e, "rctor_store", [])))
     parts.append(e.let("destroy", e.mb.as_(destroy_body(e, e.v("dropt"), []), e.mb.types_expr())))
@@ -848,28 +895,36 @@ def _over(e, x):
 def _owning(e, x):
     """`record.owning({struct, drop})`: the owned type over the record of the struct `struct` (see `record.over`)
     whose destroy runs `drop` (a dependency over `over(struct).raw`) before the owned fields drop and the record is
-    freed."""
+    freed. `drop` and `struct` are independent: `drop` is checked first, its errors gathered, then the struct's
+    layout, a failure of which leaves with them too."""
     label = "record.owning"
     parts = []
     parts += argument_fields(e, label, "fields")
     parts += host_lets(e)
-    parts += const_type_arg(e, label, field(e, e.v("fields"), "struct"), "struct")
-    parts += types_of_struct(e, label, e.v("struct"), "tmap")
-    parts += fields_parts(e, label, e.v("tmap"))
-    parts += const_arg(e, label, field(e, e.v("fields"), "drop"), "wrapper", "drop")
-    parts.append(
-        e.if_only(
-            e.not_(has_b(e, xx(e), tm.wrap_type(e, e.v("drop")), asp_iface(e, "function"))),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    label + ": drop must be a dependency over the layout, lowered from an inner level",
-                ),
+    parts.append(tm.gather_let(e, "ow_ec"))
+    wrapper_t = tm.bound_type(e, "wrapper")
+
+    def drop_value(fail):
+        return [
+            *const_arg(
+                e, label, unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("drop")), fail), "wrapper", "drop", fail=fail
             ),
-        )
+            e.if_only(
+                e.not_(has_b(e, xx(e), tm.wrap_type(e, e.v("drop")), asp_iface(e, "function"))),
+                fail(label + ": drop must be a dependency over the layout, lowered from an inner level"),
+            ),
+        ]
+
+    parts.append(tm.part_opt(e, "ow_ec", "drop", wrapper_t, drop_value))
+    # the struct's failures leave with the drop's errors gathered so far
+    struct_fail = tm.fail_collect(e, "ow_ec", ret_m(e, e.eresult_errs(e.mb.types_cve(), e.v("ow_ec"))))
+    parts += const_type_arg(
+        e, label, unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("struct")), struct_fail), "struct", struct_fail
     )
+    parts += types_of_struct(e, label, e.v("struct"), "tmap", struct_fail)
+    parts += fields_parts(e, label, e.v("tmap"), struct_fail)
+    parts.append(tm.fail_gathered(e, "ow_ec", fail_ret(e)))
+    parts.append(tm.part_value(e, "drop"))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor_new", [])))
     parts += _owned_result(e, destroy_body(e, e.v("dropt"), [e.v("drop")]))

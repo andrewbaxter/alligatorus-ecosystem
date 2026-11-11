@@ -171,6 +171,26 @@ def _path_desc(e, path):
     ]
 
 
+def _err_add(e, c, loc_, msg):
+    """Statement: the compile error `msg` at `loc_` added to the expr_err list `c` (`tm.gather_let`)."""
+    return e.match_of(
+        e.eresult_err(e.mb.types_int_box(), loc_, msg),
+        "__x",
+        None,
+        p("ok", e.mb.panic(e.s("unreachable"))),
+        p("errs", e.foreach(e.v("__x"), "__ce", e.push(e.v(c), e.v("__ce")))),
+    )
+
+
+def _errs_leave(e, c):
+    """Statement: a lifetime set method (label `m`, an eresult of an int) leaves with the errors gathered in `c`,
+    if any."""
+    return e.if_only(
+        e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(0))),
+        e.mb.return_to("m", e.eresult_errs(e.mb.types_int_box(), e.v(c))),
+    )
+
+
 def _kind_desc(e, kind):
     return e.if_else(borrows.is_mut(e, kind), e.dstr("mutably"), e.dstr("shared"))
 
@@ -332,10 +352,10 @@ def _lset_borrows(e, x):
         return e.call_m(in_(e, "bpaths"), "get", to_str(e, id_))
 
     def conflict_check(path, kind, loc_, except_):
-        """A statement leaving the method (label `m`) with an error when a live borrow in `ids` other than `except_`
-        (the user's own reservation, an option) conflicts with a `kind` use of `path`.
+        """Statements leaving the method (label `m`) with an error for every live borrow in `ids` other than `except_`
+        (the user's own reservation, an option) that conflicts with a `kind` use of `path`.
         """
-        return e.foreach(
+        loop = e.foreach(
             e.v("ids"),
             "bid",
             e.if_only(
@@ -358,25 +378,24 @@ def _lset_borrows(e, x):
                         ),
                     ),
                 ),
-                e.mb.return_to(
-                    "m",
-                    e.eresult_err(
-                        e.mb.types_int_box(),
-                        loc_,
-                        e.cat(
-                            e.s("borrow: "),
-                            hf(e, "h_path_desc", path),
-                            e.s(" used "),
-                            _kind_desc(e, kind),
-                            e.s(" while "),
-                            hf(e, "h_path_desc", path_of(e.v("bid"))),
-                            e.s(" is borrowed "),
-                            _kind_desc(e, kind_of(e.v("bid"))),
-                        ),
+                _err_add(
+                    e,
+                    "__cc",
+                    loc_,
+                    e.cat(
+                        e.s("borrow: "),
+                        hf(e, "h_path_desc", path),
+                        e.s(" used "),
+                        _kind_desc(e, kind),
+                        e.s(" while "),
+                        hf(e, "h_path_desc", path_of(e.v("bid"))),
+                        e.s(" is borrowed "),
+                        _kind_desc(e, kind_of(e.v("bid"))),
                     ),
                 ),
             ),
         )
+        return [tm.gather_let(e, "__cc"), loop, _errs_leave(e, "__cc")]
 
     def note_gen(id_, gen):
         return e.seq(
@@ -431,7 +450,7 @@ def _lset_borrows(e, x):
             e.seq(
                 e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e))),
+                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e))),
                 *register(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id")),
                 count_let(e, "n"),
                 count_loop(e, "n", e.v("nids")),
@@ -461,7 +480,7 @@ def _lset_borrows(e, x):
             e.seq(
                 e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), a(e, "except")),
+                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), a(e, "except")),
                 e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
             ),
         ),
@@ -580,25 +599,26 @@ def _lset_borrows(e, x):
                     e.tup(_lkey(e, a(e, "gen"), a(e, "id")), e.int_of(1)),
                 ),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
+                # every live borrow is reported
+                tm.gather_let(e, "__rdc"),
                 e.foreach(
                     e.v("ids"),
                     "bid",
-                    e.mb.return_to(
-                        "m",
-                        e.eresult_err(
-                            e.mb.types_int_box(),
-                            a(e, "loc"),
-                            e.cat(
-                                e.s("borrow: the value is "),
-                                a(e, "what"),
-                                e.s(" while "),
-                                hf(e, "h_path_desc", path_of(e.v("bid"))),
-                                e.s(" is borrowed "),
-                                _kind_desc(e, kind_of(e.v("bid"))),
-                            ),
+                    _err_add(
+                        e,
+                        "__rdc",
+                        a(e, "loc"),
+                        e.cat(
+                            e.s("borrow: the value is "),
+                            a(e, "what"),
+                            e.s(" while "),
+                            hf(e, "h_path_desc", path_of(e.v("bid"))),
+                            e.s(" is borrowed "),
+                            _kind_desc(e, kind_of(e.v("bid"))),
                         ),
                     ),
                 ),
+                _errs_leave(e, "__rdc"),
                 e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
             ),
         ),
@@ -943,6 +963,8 @@ def _lset(e, x):
                     "put",
                     e.tup(_lkey(e, a(e, "gen"), a(e, "id")), e.int_of(1)),
                 ),
+                # every level still alive is reported
+                tm.gather_let(e, "__rlc"),
                 e.foreach(
                     in_(e, "live"),
                     "en",
@@ -962,25 +984,24 @@ def _lset(e, x):
                                     ),
                                 ),
                             ),
-                            e.mb.return_to(
-                                "m",
-                                e.eresult_err(
-                                    e.mb.types_int_box(),
-                                    a(e, "loc"),
-                                    e.cat(
-                                        e.s("lifetime "),
-                                        in_(e, "name"),
-                                        e.s(": an owner of level "),
-                                        to_str(e, a(e, "level")),
-                                        e.s(" is dropped while a value of level "),
-                                        to_str(e, e.fld(e.v("v"), "level")),
-                                        e.s(" is still alive"),
-                                    ),
+                            _err_add(
+                                e,
+                                "__rlc",
+                                a(e, "loc"),
+                                e.cat(
+                                    e.s("lifetime "),
+                                    in_(e, "name"),
+                                    e.s(": an owner of level "),
+                                    to_str(e, a(e, "level")),
+                                    e.s(" is dropped while a value of level "),
+                                    to_str(e, e.fld(e.v("v"), "level")),
+                                    e.s(" is still alive"),
                                 ),
                             ),
                         ),
                     ),
                 ),
+                _errs_leave(e, "__rlc"),
                 e.let("k", _lkey(e, a(e, "gen"), a(e, "level"))),
                 e.let(
                     "n",
@@ -1273,32 +1294,18 @@ def _lbinding_impl(e, x):
                 "merge",
                 body(
                     e,
-                    e.let("inners", e.list_new(binding_t(e))),
-                    e.foreach(
+                    # the branches' levels and the inner merge are independent: the errors of both (the first
+                    # disagreement of the levels) are the merge's
+                    tm.gather_let(e, "__lmc"),
+                    borrows.branch_check(
+                        e,
+                        "__lmc",
                         a(e, "others"),
-                        "o",
-                        e.seq(
-                            e.let("ob", reinterpret(e, e.v("o"), "lbinding")),
-                            e.if_only(
-                                e.not_(
-                                    _level_eq(
-                                        e,
-                                        e.call_m(e.v("ob"), "level", e.tup()),
-                                        in_(e, "level"),
-                                    )
-                                ),
-                                ret_m(
-                                    e,
-                                    e.eresult_err(
-                                        binding_t(e),
-                                        loc(e),
-                                        e.s("lifetime level assigned differently across branches"),
-                                    ),
-                                ),
-                            ),
-                            e.push(e.v("inners"), e.call_m(e.v("ob"), "inner", e.tup())),
-                        ),
+                        "lbinding",
+                        lambda ob: e.not_(_level_eq(e, e.call_m(ob, "level", e.tup()), in_(e, "level"))),
+                        "lifetime level assigned differently across branches",
                     ),
+                    *borrows.inners_let(e, a(e, "others"), "lbinding"),
                     *merge_gen(
                         e,
                         set_(),
@@ -1307,20 +1314,9 @@ def _lbinding_impl(e, x):
                         a(e, "others"),
                         "lbinding",
                     ),
-                    e.let(
-                        "m",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "merge",
-                                in_(e, "inner"),
-                                rec_xl(e, p("others", e.v("inners"))),
-                            ),
-                            binding_t(e),
-                        ),
-                    ),
+                    borrows.inner_merge(e, "__lmc"),
+                    tm.fail_gathered(e, "__lmc", borrows.fail_result(e, binding_t(e))),
+                    tm.part_value(e, "m"),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),

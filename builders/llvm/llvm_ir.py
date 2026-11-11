@@ -1356,7 +1356,9 @@ def _literal(e, ty_, ref):
     return hf_rec(e, "h_literal", e.p("loc", loc(e)), e.p("ty", ty_), e.p("ref", ref))
 
 
-def _if_branch_stmts(e, cv_var):
+def _if_branch_stmts(e, cv_var, fail):
+    """Statement: one arm's result `cv_var` into the arms' slot (`arms_branch`); its errors leave by `fail` (a
+    `fail_collect` of the hook's arm collector, so every arm is checked)."""
     valued = and_b(e, cve_has(e, e.v(cv_var)), _is_llvm(e, xx(e), e.v(cv_var)))
     return e.seq(
         e.if_only(
@@ -1369,7 +1371,7 @@ def _if_branch_stmts(e, cv_var):
                     e.not_(hf_rec(e, "h_is_unit", e.p("xx", xx(e)), e.p("cv", e.v(cv_var)))),
                 ),
             ),
-            ret_m(e, err_cve(e, loc(e), "if branches must yield llvm values")),
+            fail("if branches must yield llvm values"),
         ),
         target_mb.arms_branch(
             e,
@@ -1378,13 +1380,14 @@ def _if_branch_stmts(e, cv_var):
             [
                 e.let(
                     "bv",
-                    unwrap_cve_m(
+                    tm.unwrap_or(
                         e,
                         as_er(
                             e,
                             target_mb.ssa(e, xx(e), loc(e), e.v("mod"), e.v(cv_var)),
                             cve_t(e),
                         ),
+                        fail,
                     ),
                 ),
                 target_mb.arms_first_valued(
@@ -1413,7 +1416,9 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
     a value, when the arms yield one, goes through a slot loaded at `end`. `pre` runs once `out` exists;
     `prelude(br)` binds `c0` (the condition code value) and `b` (the body code value) of branch `br`; `else_prelude`
     binds `b` for the else arm, present when `else_is_some`; when `skip_last`, the last branch is not emitted (the
-    else arm stands for it)."""
+    else arm stands for it). Every arm's condition and body are checked before any failure leaves: the errors of all
+    of them are the hook's."""
+    arm_fail = tm.fail_collect(e, "__arc", e.mb.return_label("__arl"))
     return body(
         e,
         e.let("mod", _mod(e)),
@@ -1425,6 +1430,7 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
         count_let(e, "nc"),
         count_loop(e, "nc", branches),
         e.let("bi", e.rec(e.p("v", e.int_of(0)))),
+        tm.gather_let(e, "__arc"),
         e.foreach(
             branches,
             "br",
@@ -1438,49 +1444,78 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                             e.eq(e.fld(e.v("bi"), "v"), e.fld(e.v("nc"), "v")),
                         )
                     ),
-                    e.seq(
-                        *prelude("br"),
-                        e.let(
-                            "c",
-                            unwrap_cve_m(
+                    e.mb.labeled(
+                        "__arl",
+                        e.seq(
+                            *prelude("br"),
+                            # a failed condition is reported with the arm's body (its branch is never emitted)
+                            tm.part_opt(
                                 e,
-                                as_er(
+                                "__arc",
+                                "c",
+                                cve_t(e),
+                                lambda c_fail: [
+                                    e.let(
+                                        "c",
+                                        tm.unwrap_or(
+                                            e,
+                                            as_er(
+                                                e,
+                                                _operand(
+                                                    e,
+                                                    xx(e),
+                                                    loc(e),
+                                                    e.v("mod"),
+                                                    e.v("i1"),
+                                                    e.v("c0"),
+                                                ),
+                                                cve_t(e),
+                                            ),
+                                            c_fail,
+                                        ),
+                                    )
+                                ],
+                            ),
+                            e.if_only(
+                                e.fld(e.v("c_o"), "is_some"),
+                                append_code(e, e.v("out"), cve_code(e, e.fld(e.v("c_o"), "value"))),
+                            ),
+                            e.let("thn", _fresh_label(e, e.v("mod"))),
+                            e.let("nxt", _fresh_label(e, e.v("mod"))),
+                            e.if_only(
+                                e.fld(e.v("c_o"), "is_some"),
+                                push(
                                     e,
-                                    _operand(
+                                    e.v("out"),
+                                    _inst(
                                         e,
-                                        xx(e),
                                         loc(e),
-                                        e.v("mod"),
-                                        e.v("i1"),
-                                        e.v("c0"),
+                                        "condbr",
+                                        e.p("cond", _lval_of(e, e.fld(e.v("c_o"), "value"))),
+                                        e.p("t", e.v("thn")),
+                                        e.p("f", e.v("nxt")),
                                     ),
-                                    cve_t(e),
                                 ),
                             ),
+                            push(e, e.v("out"), _label_inst(e, e.v("thn"))),
+                            _if_branch_stmts(e, "b", arm_fail),
+                            push(e, e.v("out"), _label_inst(e, e.v("nxt"))),
                         ),
-                        append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                        e.let("thn", _fresh_label(e, e.v("mod"))),
-                        e.let("nxt", _fresh_label(e, e.v("mod"))),
-                        push(
-                            e,
-                            e.v("out"),
-                            _inst(
-                                e,
-                                loc(e),
-                                "condbr",
-                                e.p("cond", _lval_of(e, e.v("c"))),
-                                e.p("t", e.v("thn")),
-                                e.p("f", e.v("nxt")),
-                            ),
-                        ),
-                        push(e, e.v("out"), _label_inst(e, e.v("thn"))),
-                        _if_branch_stmts(e, "b"),
-                        push(e, e.v("out"), _label_inst(e, e.v("nxt"))),
                     ),
                 ),
             ),
         ),
-        e.if_only(else_is_some, e.seq(*else_prelude(), _if_branch_stmts(e, "b"))),
+        e.if_only(
+            else_is_some,
+            e.mb.labeled(
+                "__are",
+                e.seq(
+                    *else_prelude(),
+                    _if_branch_stmts(e, "b", tm.fail_collect(e, "__arc", e.mb.return_label("__are"))),
+                ),
+            ),
+        ),
+        tm.fail_gathered(e, "__arc", tm.fail_ret(e)),
         e.if_only(e.not_(else_is_some), target_mb.arms_no_else(e)),
         e.if_only(
             e.fld(e.v("st"), "ended"),
@@ -2427,6 +2462,8 @@ def _tuple_type(e, x):
             ),
         )
     )
+    # a tuple drop's element failures gather in `__tdc`
+    drop_fail = tm.fail_collect(e, "__tdc", e.mb.return_label("__tdl"))
     x.append(
         e.impl_interface(
             e.v("lt_tuple"),
@@ -2449,45 +2486,56 @@ def _tuple_type(e, x):
                     e.let("mcode", cve_code(e, e.v("mv"))),
                     e.let("v", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("mv")))),
                     e.let("ki", e.rec(e.p("v", e.int_of(0)))),
+                    # every element's drop is taken before any failure leaves
+                    tm.gather_let(e, "__tdc"),
                     e.foreach(
                         in_(e, "elems"),
                         "et",
                         e.seq(
-                            e.let(
-                                "c",
-                                unwrap_m(
-                                    e,
-                                    e.mb.labeled(
-                                        "m",
-                                        e.seq(
-                                            component(
-                                                e.v("v"),
-                                                e.fld(e.v("ki"), "v"),
-                                                e.v("et"),
-                                            )
+                            e.mb.labeled(
+                                "__tdl",
+                                e.seq(
+                                    e.let(
+                                        "c",
+                                        tm.unwrap_or(
+                                            e,
+                                            e.mb.labeled(
+                                                "m",
+                                                e.seq(
+                                                    component(
+                                                        e.v("v"),
+                                                        e.fld(e.v("ki"), "v"),
+                                                        e.v("et"),
+                                                    )
+                                                ),
+                                            ),
+                                            drop_fail,
                                         ),
                                     ),
-                                    code_t(e),
-                                ),
-                            ),
-                            push(
-                                e,
-                                e.v("codes"),
-                                unwrap_m(
-                                    e,
-                                    e.call(
-                                        e.mb.eval_drop_value(),
-                                        e.rec(
-                                            e.p("xx", xx(e)),
-                                            e.p("loc", loc(e)),
-                                            e.p("cv", e.v("c")),
+                                    push(
+                                        e,
+                                        e.v("codes"),
+                                        tm.unwrap_or(
+                                            e,
+                                            e.call(
+                                                e.mb.eval_drop_value(),
+                                                e.rec(
+                                                    e.p("xx", xx(e)),
+                                                    e.p("loc", loc(e)),
+                                                    e.p("cv", e.v("c")),
+                                                ),
+                                            ),
+                                            drop_fail,
                                         ),
                                     ),
-                                    code_t(e),
                                 ),
                             ),
                             e.incr(e.fld(e.v("ki"), "v")),
                         ),
+                    ),
+                    e.if_only(
+                        e.not_(e.eq(e.fld(e.v("__tdc"), "len"), e.int_of(0))),
+                        ret_m(e, e.eresult_errs(code_t(e), e.v("__tdc"))),
                     ),
                     *reversed_codes(e, e.v("codes")),
                     e.let("dcodes", e.list_new(code_t(e), e.v("mcode"))),
@@ -3204,6 +3252,10 @@ def _fn_method(e, x, is_coro):
     def _unwrap_r(e, res):
         return unwrap_m(e, res, rt)
 
+    def gathered_r(c):
+        """The statement returning the errors gathered in the expr_err list `c`, if any."""
+        return e.if_only(e.not_(e.eq(e.fld(e.v(c), "len"), e.int_of(0))), ret_m(e, e.eresult_errs(rt, e.v(c))))
+
     method(
         e,
         x,
@@ -3251,6 +3303,8 @@ def _fn_method(e, x, is_coro):
             e.let("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
             e.let("pi", e.rec(e.p("i", e.int_of(0)))),
             e.let("sig", e.list_new(str_(e))),
+            # every parameter is bound before any failure leaves
+            tm.gather_let(e, "__fpc"),
             e.foreach(
                 e.v("ptypes"),
                 "pty",
@@ -3263,36 +3317,40 @@ def _fn_method(e, x, is_coro):
                         e.v("pre" if is_coro else "out"),
                         _store_inst(e, e.v("loc"), _lval_new(e, e.v("pty"), e.v("an")), e.v("s")),
                     ),
-                    e.call_m(
-                        e.v("entries"),
-                        "put",
-                        e.tup(
-                            e.call_m(e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))),
-                            _unwrap_r(
-                                e,
-                                bim(
+                    e.mb.labeled(
+                        "__fpl",
+                        e.call_m(
+                            e.v("entries"),
+                            "put",
+                            e.tup(
+                                e.call_m(e.v("pnames"), "get", to_str(e, e.fld(e.v("pi"), "i"))),
+                                tm.unwrap_or(
                                     e,
-                                    e.mb.eval_aspect_initial_bind(),
-                                    "initial_bind",
-                                    lookup_v(
+                                    bim(
                                         e,
-                                        in_(e, "xx", "value"),
-                                        e.v("pty"),
                                         e.mb.eval_aspect_initial_bind(),
-                                    ),
-                                    e.rec(
-                                        e.p("xx", in_(e, "xx", "value")),
-                                        e.p("loc", e.v("loc")),
-                                        e.p(
-                                            "slot",
-                                            mk(
-                                                e,
-                                                "lparam",
-                                                e.p("ty", e.v("pty")),
-                                                e.p("ptr", e.v("s")),
+                                        "initial_bind",
+                                        lookup_v(
+                                            e,
+                                            in_(e, "xx", "value"),
+                                            e.v("pty"),
+                                            e.mb.eval_aspect_initial_bind(),
+                                        ),
+                                        e.rec(
+                                            e.p("xx", in_(e, "xx", "value")),
+                                            e.p("loc", e.v("loc")),
+                                            e.p(
+                                                "slot",
+                                                mk(
+                                                    e,
+                                                    "lparam",
+                                                    e.p("ty", e.v("pty")),
+                                                    e.p("ptr", e.v("s")),
+                                                ),
                                             ),
                                         ),
                                     ),
+                                    tm.fail_collect(e, "__fpc", e.mb.return_label("__fpl")),
                                 ),
                             ),
                         ),
@@ -3300,6 +3358,7 @@ def _fn_method(e, x, is_coro):
                     e.incr(e.fld(e.v("pi"), "i")),
                 ),
             ),
+            gathered_r("__fpc"),
             e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
             e.let(
                 "sc",
@@ -3376,47 +3435,68 @@ def _fn_method(e, x, is_coro):
                     ),
                 ),
             ),
-            e.let(
+            # The result's cast and the scope's drop are both taken before any failure leaves.
+            tm.gather_let(e, "__frc"),
+            tm.part_opt(
+                e,
+                "__frc",
                 "v",
-                _unwrap_r(
-                    e,
-                    e.if_else(
-                        e.v("need_cast"),
-                        as_er(
+                cve_t(e),
+                lambda v_fail: [
+                    e.let(
+                        "v",
+                        tm.unwrap_or(
                             e,
-                            _operand(
-                                e,
-                                e.v("ctx"),
-                                e.v("loc"),
-                                outer(e),
-                                e.v("fret"),
-                                e.v("r"),
+                            e.if_else(
+                                e.v("need_cast"),
+                                as_er(
+                                    e,
+                                    _operand(
+                                        e,
+                                        e.v("ctx"),
+                                        e.v("loc"),
+                                        outer(e),
+                                        e.v("fret"),
+                                        e.v("r"),
+                                    ),
+                                    cve_t(e),
+                                ),
+                                ok_cve(e, e.v("r")),
                             ),
-                            cve_t(e),
+                            v_fail,
                         ),
-                        ok_cve(e, e.v("r")),
-                    ),
-                ),
+                    )
+                ],
             ),
-            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
             # The callee owns its parameters: when the body falls through, drop what the scope holds (the bindings as
             # they stand after the body: a parameter's setter may have replaced its binding, so an owned parameter
             # moved out is dropped as moved), last first; an exit inside the body dropped them through its cleanup
-            # chain.
-            e.if_only(
-                e.not_(e.v("ended")),
-                append_code(
-                    e,
-                    e.v("out"),
-                    _unwrap_r(
-                        e,
-                        e.call(
-                            e.eval_builtin("drop_scope"),
-                            e.rec(e.p("xx", e.v("ctx")), e.p("loc", e.v("loc")), e.p("fork", e.b(False))),
+            # chain. None when the body ended.
+            e.let(
+                "dc_o",
+                e.mb.labeled(
+                    "__frd",
+                    e.seq(
+                        e.if_only(e.v("ended"), e.mb.return_to("__frd", e.opt_none(code_t(e)))),
+                        e.let(
+                            "dc",
+                            tm.unwrap_or(
+                                e,
+                                e.call(
+                                    e.eval_builtin("drop_scope"),
+                                    e.rec(e.p("xx", e.v("ctx")), e.p("loc", e.v("loc")), e.p("fork", e.b(False))),
+                                ),
+                                tm.fail_collect(e, "__frc", e.mb.return_to("__frd", e.opt_none(code_t(e)))),
+                            ),
                         ),
+                        e.mb.return_to("__frd", e.opt_some(code_t(e), e.v("dc"))),
                     ),
                 ),
             ),
+            gathered_r("__frc"),
+            tm.part_value(e, "v"),
+            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+            e.if_only(e.fld(e.v("dc_o"), "is_some"), append_code(e, e.v("out"), e.fld(e.v("dc_o"), "value"))),
             e.if_only(
                 and_b(e, e.not_(e.v("ended")), e.v("is_void")),
                 push(
@@ -4269,8 +4349,6 @@ def module(e):
             e.p("xx", xx_t(e)),
             e.p("loc", loc_t(e)),
             e.p("mod", _lmod_t(e)),
-            e.p("base", ty(e)),
-            e.p("ptr", str_(e)),
             e.p("key", cve_t(e)),
         ),
         cve_t(e),
@@ -4852,7 +4930,7 @@ def module(e):
         "h_gep_index",
         body(
             e,
-            e.let("out", _insts_new(e)),
+            # the key as a gep index: an integer ssa value
             e.let(
                 "k",
                 e.if_else(
@@ -4865,22 +4943,7 @@ def module(e):
                 e.not_(has(e, xx(e), cve_type(e, e.v("k")), "lint")),
                 fail_err(e, loc(e), "index must be an integer"),
             ),
-            append_code(e, e.v("out"), cve_code(e, e.v("k"))),
-            e.let(
-                "g",
-                hf_rec(
-                    e,
-                    "h_gep",
-                    e.p("loc", loc(e)),
-                    e.p("mod", a(e, "mod")),
-                    e.p("base", a(e, "base")),
-                    e.p("ptr", a(e, "ptr")),
-                    e.p("idx", e.list_new(lt(e, "lval"), _lval_of(e, e.v("k")))),
-                ),
-            ),
-            append_code(e, e.v("out"), cve_code(e, e.v("g"))),
-            e.let("r", _lv_ref(e, _lval_of(e, e.v("g")))),
-            e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_mem(e, a(e, "base"), e.v("r")))),
+            e.ret(e.v("k")),
         ),
     )
     fn_impl(
@@ -5673,6 +5736,8 @@ def module(e):
             e.let("max", acc(e, xx(e), a(e, "elem"), "lint", "max")),
             e.let("eir", e.call_m(e.v("mod"), "ir", a(e, "elem"))),
             e.let("parts", e.list_new(str_(e))),
+            # every out-of-range value is reported
+            e.let("__dvc", e.call(errs_fn(e, "collector"), e.tup())),
             e.foreach(
                 a(e, "values"),
                 "v",
@@ -5683,14 +5748,20 @@ def module(e):
                             e.mb.operator_lt(e.mb.as_(e.v("v"), e.types_double()), e.v("min")),
                             e.mb.operator_gt(e.mb.as_(e.v("v"), e.types_double()), e.v("max")),
                         ),
-                        fail_err(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s("llvm data_dep value "),
-                                to_str(e, e.v("v")),
-                                e.s(" is out of range for "),
-                                ty_desc(e, a(e, "elem")),
+                        e.call(
+                            errs_fn(e, "add"),
+                            e.tup(
+                                e.v("__dvc"),
+                                err_cve(
+                                    e,
+                                    loc(e),
+                                    e.cat(
+                                        e.s("llvm data_dep value "),
+                                        to_str(e, e.v("v")),
+                                        e.s(" is out of range for "),
+                                        ty_desc(e, a(e, "elem")),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -5701,6 +5772,7 @@ def module(e):
                     ),
                 ),
             ),
+            fail_if_any(e, e.v("__dvc")),
             count_let(e, "n"),
             count_loop(e, "n", a(e, "values")),
             e.let(
@@ -7618,28 +7690,24 @@ def module(e):
                 e.mb.labeled(
                     "m",
                     e.seq(
-                        e.if_only(
-                            has(e, xx(e), in_(e, "pointee"), "lvoid"),
-                            ret_m(e, err_cve(e, loc(e), "cannot index a void pointer")),
-                        ),
-                        e.let(
-                            "s",
-                            unwrap_cve_m(
-                                e,
-                                as_er(
-                                    e,
-                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "value")),
-                                    cve_t(e),
+                        # the pointee check, the pointer and the key are all taken before any failure leaves
+                        *tm.deferred_m(
+                            e,
+                            e.mb.types_cve(),
+                            (
+                                "s",
+                                e.if_else(
+                                    has(e, xx(e), in_(e, "pointee"), "lvoid"),
+                                    err_cve(e, loc(e), "cannot index a void pointer"),
+                                    as_er(
+                                        e,
+                                        target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "value")),
+                                        cve_t(e),
+                                    ),
                                 ),
                             ),
-                        ),
-                        e.let("out", _insts_new(e)),
-                        append_code(e, e.v("out"), cve_code(e, e.v("s"))),
-                        e.let("p", _lv_ref(e, _lval_of(e, e.v("s")))),
-                        e.let(
-                            "g",
-                            unwrap_cve_m(
-                                e,
+                            (
+                                "k",
                                 as_er(
                                     e,
                                     hf_rec(
@@ -7648,16 +7716,40 @@ def module(e):
                                         e.p("xx", xx(e)),
                                         e.p("loc", loc(e)),
                                         e.p("mod", _xmod(e)),
-                                        e.p("base", in_(e, "pointee")),
-                                        e.p("ptr", e.v("p")),
                                         e.p("key", a(e, "key")),
                                     ),
                                     cve_t(e),
                                 ),
                             ),
                         ),
+                        e.let("out", _insts_new(e)),
+                        append_code(e, e.v("out"), cve_code(e, e.v("s"))),
+                        append_code(e, e.v("out"), cve_code(e, e.v("k"))),
+                        e.let(
+                            "g",
+                            hf_rec(
+                                e,
+                                "h_gep",
+                                e.p("loc", loc(e)),
+                                e.p("mod", _xmod(e)),
+                                e.p("base", in_(e, "pointee")),
+                                e.p("ptr", _lv_ref(e, _lval_of(e, e.v("s")))),
+                                e.p("idx", e.list_new(lt(e, "lval"), _lval_of(e, e.v("k")))),
+                            ),
+                        ),
                         append_code(e, e.v("out"), cve_code(e, e.v("g"))),
-                        ret_m(e, ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _lval_of(e, e.v("g"))))),
+                        # the element place: in memory at the gep's address
+                        ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    _code_of(e, e.v("out")),
+                                    _lval_mem(e, in_(e, "pointee"), _lv_ref(e, _lval_of(e, e.v("g")))),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -7701,41 +7793,62 @@ def module(e):
                 "add",
                 body(
                     e,
-                    e.let(
-                        "p",
-                        unwrap_cve_m(
-                            e,
+                    # the base and the offset (with its integer check) are both taken before any failure leaves
+                    *tm.deferred_m(
+                        e,
+                        e.mb.types_cve(),
+                        (
+                            "p",
                             as_er(
                                 e,
                                 target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "base")),
                                 cve_t(e),
                             ),
                         ),
-                    ),
-                    e.let(
-                        "i",
-                        unwrap_cve_m(
-                            e,
-                            e.if_else(
-                                _is_llvm(e, xx(e), a(e, "reference")),
-                                as_er(
-                                    e,
-                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "reference")),
-                                    cve_t(e),
-                                ),
-                                cast_value(
-                                    e,
-                                    xx(e),
-                                    loc(e),
-                                    _int_ty(e, "i64"),
-                                    a(e, "reference"),
+                        (
+                            "i",
+                            e.mb.labeled(
+                                "__pai",
+                                e.seq(
+                                    e.let(
+                                        "i0",
+                                        e.match_of(
+                                            e.if_else(
+                                                _is_llvm(e, xx(e), a(e, "reference")),
+                                                as_er(
+                                                    e,
+                                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "reference")),
+                                                    cve_t(e),
+                                                ),
+                                                cast_value(
+                                                    e,
+                                                    xx(e),
+                                                    loc(e),
+                                                    _int_ty(e, "i64"),
+                                                    a(e, "reference"),
+                                                ),
+                                            ),
+                                            "__ir",
+                                            None,
+                                            e.p("ok", e.v("__ir")),
+                                            e.p(
+                                                "errs",
+                                                e.mb.return_to(
+                                                    "__pai", e.eresult_errs(e.mb.types_cve(), e.v("__ir"))
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                    e.if_only(
+                                        e.not_(has(e, xx(e), cve_type(e, e.v("i0")), "lint")),
+                                        e.mb.return_to(
+                                            "__pai", err_cve(e, loc(e), "pointer offset must be an integer")
+                                        ),
+                                    ),
+                                    e.mb.return_to("__pai", ok_cve(e, e.v("i0"))),
                                 ),
                             ),
                         ),
-                    ),
-                    e.if_only(
-                        e.not_(has(e, xx(e), cve_type(e, e.v("i")), "lint")),
-                        ret_m(e, err_cve(e, loc(e), "pointer offset must be an integer")),
                     ),
                     e.let("out", _insts_new(e)),
                     append_code(e, e.v("out"), cve_code(e, e.v("p"))),
@@ -7782,6 +7895,8 @@ def module(e):
     set_impl(e, x, "lt_ptr", _xmod(e))
     # `at(p, i)`: the `i`th element after `p`, a place.
     target_mb.ptr_at_method(e, x, "lt_ptr", "lptr", "llvm")
+    # an array initializer's element failures gather in `__aec`
+    arr_fail = tm.fail_collect(e, "__aec", e.mb.return_label("__ael"))
     self_type(
         e,
         x,
@@ -7825,52 +7940,58 @@ def module(e):
             ),
             e.let("parts", e.list_new(str_(e))),
             e.let("st2", e.rec(e.p("n", e.int_of(0)), e.p("bad", e.int_of(0)))),
+            # every element is converted, and the count checked, before any failure leaves
+            tm.gather_let(e, "__aec"),
             e.foreach(
                 e.v("elems"),
                 "er",
                 e.seq(
-                    e.let("ec", unwrap_cve_m(e, e.v("er"))),
-                    e.let(
-                        "v",
-                        unwrap_cve_m(
-                            e,
-                            as_er(
-                                e,
-                                _operand(
+                    e.mb.labeled(
+                        "__ael",
+                        e.seq(
+                            e.let("ec", tm.unwrap_or(e, e.v("er"), arr_fail)),
+                            e.let(
+                                "v",
+                                tm.unwrap_or(
                                     e,
-                                    xx(e),
-                                    loc(e),
-                                    _xmod(e),
-                                    in_(e, "elem"),
-                                    e.v("ec"),
+                                    as_er(
+                                        e,
+                                        _operand(
+                                            e,
+                                            xx(e),
+                                            loc(e),
+                                            _xmod(e),
+                                            in_(e, "elem"),
+                                            e.v("ec"),
+                                        ),
+                                        cve_t(e),
+                                    ),
+                                    arr_fail,
                                 ),
-                                cve_t(e),
+                            ),
+                            e.if_only(
+                                is_target_code(e, cve_code(e, e.v("v"))),
+                                e.mb.set(e.fld(e.v("st2"), "bad"), num(e, 1)),
+                            ),
+                            push(
+                                e,
+                                e.v("parts"),
+                                e.call_m(_xmod(e), "typed", _lval_of(e, e.v("v"))),
                             ),
                         ),
-                    ),
-                    e.if_only(
-                        is_target_code(e, cve_code(e, e.v("v"))),
-                        e.mb.set(e.fld(e.v("st2"), "bad"), num(e, 1)),
-                    ),
-                    push(
-                        e,
-                        e.v("parts"),
-                        e.call_m(_xmod(e), "typed", _lval_of(e, e.v("v"))),
                     ),
                     e.incr(e.fld(e.v("st2"), "n")),
                 ),
             ),
             e.if_only(
                 e.eq(e.fld(e.v("st2"), "bad"), num(e, 1)),
-                ret_m(e, err_cve(e, loc(e), "array initializer element is not a constant")),
+                tm.fail_collect(e, "__aec", e.seq())("array initializer element is not a constant"),
             ),
             e.if_only(
                 e.not_(e.eq(e.fld(e.v("st2"), "n"), in_(e, "count"))),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "array initializer has the wrong element count"),
-                ),
+                tm.fail_collect(e, "__aec", e.seq())("array initializer has the wrong element count"),
             ),
+            tm.fail_gathered(e, "__aec", tm.fail_ret(e)),
             e.ret(
                 ok_cve(
                     e,
@@ -7960,34 +8081,38 @@ def module(e):
                 body(
                     e,
                     e.let("av", cv_of(e, cve_code(e, a(e, "function")), cve_value(e, target_mb.recv_of(e)))),
-                    e.let("sl", _lval_of(e, e.v("av"))),
-                    e.if_only(
-                        e.not_(_lv_is_mem(e, e.v("sl"))),
-                        ret_m(e, err_cve(e, loc(e), "array value is not addressable")),
-                    ),
-                    e.let("p", _lv_mem(e, e.v("sl"))),
-                    e.let("out", _insts_new(e)),
-                    append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-                    e.let("i32", _int_ty(e, "i32")),
-                    e.let(
-                        "k",
-                        unwrap_cve_m(
-                            e,
+                    # the array's addressability and the index are both checked before any failure leaves
+                    *tm.deferred_m(
+                        e,
+                        e.mb.types_cve(),
+                        (
+                            "addr",
                             e.if_else(
-                                _is_llvm(e, xx(e), a(e, "argument")),
-                                as_er(
+                                _lv_is_mem(e, _lval_of(e, e.v("av"))),
+                                ok_cve(e, e.v("av")),
+                                err_cve(e, loc(e), "array value is not addressable"),
+                            ),
+                        ),
+                        (
+                            "k",
+                            as_er(
+                                e,
+                                hf_rec(
                                     e,
-                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "argument")),
-                                    cve_t(e),
+                                    "h_gep_index",
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("mod", _xmod(e)),
+                                    e.p("key", a(e, "argument")),
                                 ),
-                                cast_value(e, xx(e), loc(e), e.v("i32"), a(e, "argument")),
+                                cve_t(e),
                             ),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(has(e, xx(e), cve_type(e, e.v("k")), "lint")),
-                        ret_m(e, err_cve(e, loc(e), "index must be an integer")),
-                    ),
+                    e.let("p", _lv_mem(e, _lval_of(e, e.v("addr")))),
+                    e.let("out", _insts_new(e)),
+                    append_code(e, e.v("out"), cve_code(e, e.v("addr"))),
+                    e.let("i32", _int_ty(e, "i32")),
                     append_code(e, e.v("out"), cve_code(e, e.v("k"))),
                     e.let(
                         "g",
@@ -8039,6 +8164,8 @@ def module(e):
         )
     )
     target_mb.method_fields(e, x, "lt_arr", [("at", "lt_arr_at", [e.p("arr", outer(e))])])
+    # a struct initializer's field failures gather in `__sfc`
+    struct_fail = tm.fail_collect(e, "__sfc", e.mb.return_label("__sfl"))
     self_type(
         e,
         x,
@@ -8086,55 +8213,63 @@ def module(e):
             ),
             e.let("parts", e.list_new(str_(e))),
             e.let("bad", e.rec(e.p("v", e.int_of(0)))),
+            # every field is taken and converted before any failure leaves
+            tm.gather_let(e, "__sfc"),
             e.foreach(
                 in_(e, "fields"),
                 "f0",
-                e.seq(
-                    e.let("f", e.v("f0")),
-                    e.let(
-                        "ec",
-                        unwrap_cve_m(
-                            e,
-                            e.call_m(
-                                e.v("fields"),
-                                "get",
-                                e.call_m(e.v("f"), "key", e.tup()),
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "v",
-                        unwrap_cve_m(
-                            e,
-                            as_er(
+                e.mb.labeled(
+                    "__sfl",
+                    e.seq(
+                        e.let("f", e.v("f0")),
+                        e.let(
+                            "ec",
+                            tm.unwrap_or(
                                 e,
-                                _operand(
-                                    e,
-                                    xx(e),
-                                    loc(e),
-                                    _xmod(e),
-                                    e.call_m(e.v("f"), "ty", e.tup()),
-                                    e.v("ec"),
+                                e.call_m(
+                                    e.v("fields"),
+                                    "get",
+                                    e.call_m(e.v("f"), "key", e.tup()),
                                 ),
-                                cve_t(e),
+                                struct_fail,
                             ),
                         ),
-                    ),
-                    e.if_only(
-                        is_target_code(e, cve_code(e, e.v("v"))),
-                        e.mb.set(e.fld(e.v("bad"), "v"), num(e, 1)),
-                    ),
-                    push(
-                        e,
-                        e.v("parts"),
-                        e.call_m(_xmod(e), "typed", _lval_of(e, e.v("v"))),
+                        e.let(
+                            "v",
+                            tm.unwrap_or(
+                                e,
+                                as_er(
+                                    e,
+                                    _operand(
+                                        e,
+                                        xx(e),
+                                        loc(e),
+                                        _xmod(e),
+                                        e.call_m(e.v("f"), "ty", e.tup()),
+                                        e.v("ec"),
+                                    ),
+                                    cve_t(e),
+                                ),
+                                struct_fail,
+                            ),
+                        ),
+                        e.if_only(
+                            is_target_code(e, cve_code(e, e.v("v"))),
+                            e.mb.set(e.fld(e.v("bad"), "v"), num(e, 1)),
+                        ),
+                        push(
+                            e,
+                            e.v("parts"),
+                            e.call_m(_xmod(e), "typed", _lval_of(e, e.v("v"))),
+                        ),
                     ),
                 ),
             ),
             e.if_only(
                 e.eq(e.fld(e.v("bad"), "v"), num(e, 1)),
-                ret_m(e, err_cve(e, loc(e), "struct initializer field is not a constant")),
+                tm.fail_collect(e, "__sfc", e.seq())("struct initializer field is not a constant"),
             ),
+            tm.fail_gathered(e, "__sfc", tm.fail_ret(e)),
             e.ret(
                 ok_cve(
                     e,

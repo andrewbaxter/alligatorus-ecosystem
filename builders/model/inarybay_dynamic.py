@@ -25,6 +25,7 @@ their bytes; alignment pads to the next multiple of the alignment from the scope
 aligned); a zero-length dynamic byte run is empty.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
     errs_t,
@@ -33,8 +34,8 @@ from ..target_mb import (
     cast_value,
     code_none,
     code_t,
-    const_arg,
     const_eval_in,
+    cve_t,
     cv_no,
     cv_of,
     cve_code,
@@ -47,7 +48,6 @@ from ..target_mb import (
     set_func,
     staged_in,
     t,
-    tuple_elements,
     unwrap_cve_m,
     unwrap_m,
     xx,
@@ -238,16 +238,15 @@ def _args(e, label, specs):
     """Host statements binding the constant function's tuple argument: `specs` are (name, spec) pairs, a spec
     `None` taking the code value as it is (a run-time value), `"scope"`/`"node"` a schema scope or node by its
     key (looked up on the codec, bound as `codec` before), else a `const_arg` spec."""
-    out = tuple_elements(e, label + ": the argument has another shape", a(e, "argument"), "__t", len(specs))
-    for i, (name, spec) in enumerate(specs):
-        cv = e.call_m(e.v("__t"), "get", e.int_of(i))
-        if spec is None:
-            out.append(e.let(name, cv))
-        elif spec in ("scope", "node"):
-            out += const_arg(e, label, cv, "key", name + "_key", name)
+    out = themodel_dynamic.tuple_args(
+        e,
+        label,
+        label + ": the argument has another shape",
+        [(name + "_key", "key", name) if spec in ("scope", "node") else (name, spec, name) for name, spec in specs],
+    )
+    for name, spec in specs:
+        if spec in ("scope", "node"):
             out.append(e.let(name, e.call_m(e.v("codec"), spec + "_by", e.v(name + "_key"))))
-        else:
-            out += const_arg(e, label, cv, spec, name, name)
     return out
 
 
@@ -1213,11 +1212,14 @@ def _val(e, node):
     return unwrap_cve_m(e, e.call(e.v("nv"), _ctx_rec(e, e.v("scope"), node, e.v("st"))))
 
 
+def _setv_er(e, node, value_cv):
+    """Host: the code storing `value_cv` in `node`'s field, an eresult."""
+    return e.call(e.v("sv"), _ctx_rec(e, e.v("scope"), node, e.v("st"), codec=e.v("codec"), value=value_cv))
+
+
 def _setv(e, node, value_cv):
     """Host: the code storing `value_cv` in `node`'s field."""
-    return unwrap_cve_m(
-        e, e.call(e.v("sv"), _ctx_rec(e, e.v("scope"), node, e.v("st"), codec=e.v("codec"), value=value_cv))
-    )
+    return unwrap_cve_m(e, _setv_er(e, node, value_cv))
 
 
 def _set_in(e, st_var, id_var, type_var, value_expr):
@@ -1245,17 +1247,33 @@ def _node_type(e, node):
     )
 
 
-def _const_none(e, elem_type_var):
-    """Host: the cve of the `none` of the option over the type bound as `elem_type_var`. Every field of a state's
-    initial record is a constant like this one (and the offset the constant 0), so the cast to the state type
-    materializes them all as run-time values; a record mixing run-time and constant fields would keep the
-    constants held, and a read of one would fold at compile time."""
-    return staged_in(e, e.call_m(e.call(e.mb.types_option(), _lo(e, elem_type_var)), "none", e.tup()))
+def _staged_or(e, expr, fail):
+    """Host: the code value of the staged `expr` (in the caller's context); its errors leave by `fail`."""
+    return tm.unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail)
+
+
+def _const_none(e, elem_type_var, fail):
+    """Host: the cve of the `none` of the option over the type bound as `elem_type_var` (its errors leave by `fail`).
+    Every field of a state's initial record is a constant like this one (and the offset the constant 0), so the cast
+    to the state type materializes them all as run-time values; a record mixing run-time and constant fields would
+    keep the constants held, and a read of one would fold at compile time."""
+    return _staged_or(e, e.call_m(e.call(e.mb.types_option(), _lo(e, elem_type_var)), "none", e.tup()), fail)
 
 
 def _gen_state_init(e, top):
     """`gen_state_init((codec, scope))`: the code value of a fresh state of the scope: every node field none, the
-    offset 0, the parent none (a variant scope's arm sets it)."""
+    offset 0, the parent none (a variant scope's arm sets it). Every field is staged before any failure leaves, so
+    the errors of all of them are the call's."""
+
+    def put(label, key, value):
+        """The statement putting the field `key` of the code value `value(fail)` (its errors gathered, leaving the
+        block `label`)."""
+        fail = tm.fail_collect(e, "__sic", e.mb.return_label(label))
+        return e.mb.labeled(
+            label,
+            e.seq(e.call_m(e.v("fields"), "put", e.tup(key, e.eresult_ok(e.mb.types_cve(), value(fail))))),
+        )
+
     _cf_impl(
         e,
         top,
@@ -1264,11 +1282,8 @@ def _gen_state_init(e, top):
             e,
             *_args(e, "gen_state_init", [("codec", _codec_spec(e)), ("scope", "scope")]),
             e.let("fields", e.map_new(e.mb.types_constkey(), e.call(e.mb.types_eresult(), e.mb.types_cve()))),
-            e.call_m(
-                e.v("fields"),
-                "put",
-                e.tup(_key(e, e.s("offset")), e.eresult_ok(e.mb.types_cve(), staged_in(e, e.n(0)))),
-            ),
+            tm.gather_let(e, "__sic"),
+            put("__si_off", _key(e, e.s("offset")), lambda fail: _staged_or(e, e.n(0), fail)),
             e.match_of(
                 e.fld(e.v("scope"), "escape"),
                 "__esc",
@@ -1277,11 +1292,7 @@ def _gen_state_init(e, top):
                     "some",
                     e.seq(
                         e.let("pst", e.call_m(e.v("codec"), "state", e.fld(e.v("__esc"), "parent"))),
-                        e.call_m(
-                            e.v("fields"),
-                            "put",
-                            e.tup(_key(e, e.s("parent")), e.eresult_ok(e.mb.types_cve(), _const_none(e, "pst"))),
-                        ),
+                        put("__si_par", _key(e, e.s("parent")), lambda fail: _const_none(e, "pst", fail)),
                     ),
                 ),
                 p("none", e.seq()),
@@ -1296,13 +1307,7 @@ def _gen_state_init(e, top):
                         None,
                         p(
                             "some",
-                            e.call_m(
-                                e.v("fields"),
-                                "put",
-                                e.tup(
-                                    _key(e, e.fld(e.v("n"), "id")), e.eresult_ok(e.mb.types_cve(), _const_none(e, "ft"))
-                                ),
-                            ),
+                            put("__si_node", _key(e, e.fld(e.v("n"), "id")), lambda fail: _const_none(e, "ft", fail)),
                         ),
                         p("none", e.seq()),
                     ),
@@ -1317,13 +1322,10 @@ def _gen_state_init(e, top):
                                 e.mb.operator_gt(e.fld(e.fld(e.v("__ck"), "serials"), "len"), e.int_of(1)),
                                 e.seq(
                                     e.let("pt", _parts_type(e, e.fld(e.v("__ck"), "serials"))),
-                                    e.call_m(
-                                        e.v("fields"),
-                                        "put",
-                                        e.tup(
-                                            _key(e, e.cat(e.fld(e.v("n"), "id"), e.s("__parts"))),
-                                            e.eresult_ok(e.mb.types_cve(), _const_none(e, "pt")),
-                                        ),
+                                    put(
+                                        "__si_parts",
+                                        _key(e, e.cat(e.fld(e.v("n"), "id"), e.s("__parts"))),
+                                        lambda fail: _const_none(e, "pt", fail),
                                     ),
                                 ),
                             ),
@@ -1331,6 +1333,7 @@ def _gen_state_init(e, top):
                     ),
                 ),
             ),
+            tm.fail_gathered(e, "__sic", tm.fail_ret(e)),
             _ret_code(
                 e,
                 unwrap_cve_m(
@@ -1413,31 +1416,40 @@ def _gen_scopes(e, top):
                 *root_stmts,
                 e.let("codes", e.list_new(code_t(e))),
                 e.let("i", e.int_of(0)),
+                # every node's code is staged before any failure leaves: the errors of all of them are the scope's
+                tm.gather_let(e, "__gsc"),
                 e.foreach(
                     e.v("order"),
                     "n",
                     e.seq(
                         e.let("pre", e.call_m(e.v("pres"), "get", e.v("i"))),
-                        _push_code(
-                            e,
-                            "codes",
-                            staged_in(
-                                e,
-                                _gen(
+                        e.mb.labeled(
+                            "__gsn",
+                            e.seq(
+                                _push_code(
                                     e,
-                                    node_fn,
-                                    _lo(e, "codec"),
-                                    _lo_key(e, "scope"),
-                                    _lo_key(e, "n"),
-                                    graft(e, e.v(io)),
-                                    graft(e, e.v("st")),
-                                    *([_lo(e, "pre")] if roots == "write" else []),
+                                    "codes",
+                                    _staged_or(
+                                        e,
+                                        _gen(
+                                            e,
+                                            node_fn,
+                                            _lo(e, "codec"),
+                                            _lo_key(e, "scope"),
+                                            _lo_key(e, "n"),
+                                            graft(e, e.v(io)),
+                                            graft(e, e.v("st")),
+                                            *([_lo(e, "pre")] if roots == "write" else []),
+                                        ),
+                                        tm.fail_collect(e, "__gsc", e.mb.return_label("__gsn")),
+                                    ),
                                 ),
                             ),
                         ),
                         e.incr(e.v("i")),
                     ),
                 ),
+                tm.fail_gathered(e, "__gsc", tm.fail_ret(e)),
                 _ret_code(e, _seq_codes(e, e.v("codes"))),
             ),
         )
@@ -2015,6 +2027,68 @@ def _gen_write_node(e, top):
     def wrap(expr, type_bind):
         return e.call_m(expr, "wrap", _lo(e, type_bind))
 
+    def len_part(c):
+        """The length part (`__ln`, of the expr_err list `c`) of a dynamic write: the value's length stored in the
+        length node."""
+        return tm.part_opt(
+            e,
+            c,
+            "__ln",
+            cve_t(e),
+            lambda fail: [
+                e.let(
+                    "__ln",
+                    tm.unwrap_or(
+                        e,
+                        _setv_er(e, e.fld(k, "len"), _staged_or(e, wrap(e.fld(val(e.v("node")), "len"), "lt"), fail)),
+                        fail,
+                    ),
+                )
+            ],
+        )
+
+    # a dynamic array's bytes: each element written by its scope into a fresh element state (`init`)
+    array_bytes = e.mb.labeled(
+        "__arr",
+        e.seq(
+            e.let("__buf", e.list_new(_ubyte(e))),
+            e.foreach(
+                val(e.v("node")),
+                "__x",
+                e.seq(
+                    e.let("__st2", graft(e, e.v("init"))),
+                    e.mb.set(
+                        e.mb.field(e.v("__st2"), _lo(e, "erid")),
+                        e.call_m(
+                            e.call(e.mb.types_option(), _lo(e, "et")), "some", e.v("__x")
+                        ),
+                    ),
+                    e.let(
+                        "__w2",
+                        e.call(
+                            _up(e, e.fld(e.v("writer"), "new")),
+                            e.rec(p("out", e.list_new(_ubyte(e)))),
+                        ),
+                    ),
+                    _gen(
+                        e,
+                        "gen_write_scope",
+                        _lo(e, "codec"),
+                        _lo_key(e, "elem"),
+                        e.v("__w2"),
+                        e.v("__st2"),
+                    ),
+                    e.foreach(
+                        e.call_m0(e.v("__w2"), "bytes"),
+                        "__b",
+                        e.push(e.v("__buf"), e.v("__b")),
+                    ),
+                ),
+            ),
+            e.mb.return_to("__arr", e.v("__buf")),
+        ),
+    )
+
     align_pad = e.mb.operator_mod(
         e.mb.operator_sub(_lo(e, "al"), e.mb.operator_mod(e.mb.operator_add(offset, _lo(e, "sh")), _lo(e, "al"))),
         _lo(e, "al"),
@@ -2153,10 +2227,23 @@ def _gen_write_node(e, top):
                     "dynamic_bytes",
                     e.seq(
                         e.let("lt", _node_type(e, e.fld(k, "len"))),
-                        e.let(
-                            "__ln", _setv(e, e.fld(k, "len"), staged_in(e, wrap(e.fld(val(e.v("node")), "len"), "lt")))
+                        # the length and the segment are independent: the errors of both are the write's
+                        tm.gather_let(e, "__dbc"),
+                        len_part("__dbc"),
+                        tm.part_opt(
+                            e,
+                            "__dbc",
+                            "__seg",
+                            cve_t(e),
+                            lambda fail: [
+                                e.let(
+                                    "__seg", tm.unwrap_or(e, _setv_er(e, e.fld(k, "serial"), _val(e, e.v("node"))), fail)
+                                )
+                            ],
                         ),
-                        e.let("__seg", _setv(e, e.fld(k, "serial"), _val(e, e.v("node")))),
+                        tm.fail_gathered(e, "__dbc", tm.fail_ret(e)),
+                        tm.part_value(e, "__ln"),
+                        tm.part_value(e, "__seg"),
                         code(_codes2(e, e.v("__ln"), e.v("__seg"))),
                     ),
                 ),
@@ -2176,56 +2263,55 @@ def _gen_write_node(e, top):
                         e.let("eroot", _unwrap_host(e, e.fld(e.v("elem"), "root"), "an array's scope has no root")),
                         e.let("erid", e.fld(e.v("eroot"), "id")),
                         e.let("et", e.call_m(e.v("g"), "type_of", _node_ref(e, e.v("eroot")))),
-                        e.let("init", staged_in(e, _gen(e, "gen_state_init", _lo(e, "codec"), _lo_key(e, "elem")))),
-                        e.let(
-                            "__ln", _setv(e, e.fld(k, "len"), staged_in(e, wrap(e.fld(val(e.v("node")), "len"), "lt")))
+                        # the length and the segment (over the element state) are independent: the errors of both
+                        # are the write's
+                        tm.gather_let(e, "__dac"),
+                        tm.part_opt(
+                            e,
+                            "__dac",
+                            "init",
+                            cve_t(e),
+                            lambda fail: [
+                                e.let(
+                                    "init",
+                                    _staged_or(e, _gen(e, "gen_state_init", _lo(e, "codec"), _lo_key(e, "elem")), fail),
+                                )
+                            ],
                         ),
-                        e.let(
+                        len_part("__dac"),
+                        tm.part_opt(
+                            e,
+                            "__dac",
                             "__seg",
-                            setv_stmt(
-                                e.fld(k, "serial"),
-                                e.mb.labeled(
-                                    "__arr",
-                                    e.seq(
-                                        e.let("__buf", e.list_new(_ubyte(e))),
-                                        e.foreach(
-                                            val(e.v("node")),
-                                            "__x",
-                                            e.seq(
-                                                e.let("__st2", graft(e, e.v("init"))),
-                                                e.mb.set(
-                                                    e.mb.field(e.v("__st2"), _lo(e, "erid")),
-                                                    e.call_m(
-                                                        e.call(e.mb.types_option(), _lo(e, "et")), "some", e.v("__x")
-                                                    ),
-                                                ),
-                                                e.let(
-                                                    "__w2",
-                                                    e.call(
-                                                        _up(e, e.fld(e.v("writer"), "new")),
-                                                        e.rec(p("out", e.list_new(_ubyte(e)))),
-                                                    ),
-                                                ),
-                                                _gen(
-                                                    e,
-                                                    "gen_write_scope",
-                                                    _lo(e, "codec"),
-                                                    _lo_key(e, "elem"),
-                                                    e.v("__w2"),
-                                                    e.v("__st2"),
-                                                ),
-                                                e.foreach(
-                                                    e.call_m0(e.v("__w2"), "bytes"),
-                                                    "__b",
-                                                    e.push(e.v("__buf"), e.v("__b")),
-                                                ),
+                            cve_t(e),
+                            lambda fail: [
+                                # a failed element state is reported by its own part
+                                e.if_only(
+                                    e.not_(e.fld(e.v("init_o"), "is_some")),
+                                    fail.errs(e.list_new(e.mb.builtin("types", "expr_err"))),
+                                ),
+                                e.let("init", e.fld(e.v("init_o"), "value")),
+                                e.let(
+                                    "__seg",
+                                    tm.unwrap_or(
+                                        e,
+                                        _setv_er(
+                                            e,
+                                            e.fld(k, "serial"),
+                                            _staged_or(
+                                                e,
+                                                array_bytes,
+                                                fail,
                                             ),
                                         ),
-                                        e.mb.return_to("__arr", e.v("__buf")),
+                                        fail,
                                     ),
                                 ),
-                            ),
+                            ],
                         ),
+                        tm.fail_gathered(e, "__dac", tm.fail_ret(e)),
+                        tm.part_value(e, "__ln"),
+                        tm.part_value(e, "__seg"),
                         code(_codes2(e, e.v("__ln"), e.v("__seg"))),
                     ),
                 ),
@@ -2466,20 +2552,49 @@ def _root_type(e):
 def _write_custom(e):
     """Host statements returning a custom node's write code: `write` applied to the value; its result is one
     serial's value, or a tuple of them stored first in the node's parts field (`<id>__parts`), each serial then
-    taking its element."""
+    taking its element. The result and the state are staged before either's failure leaves, and every serial before
+    any of theirs, so the errors of all of them are the write's."""
     k = e.v("__k")
+    serial_fail = tm.fail_collect(e, "__wcs", e.mb.return_label("__wcl"))
     return [
         e.let("fn", cv_of(e, code_none(e, loc(e)), e.fld(k, "write"))),
         e.let("n", e.fld(e.fld(k, "serials"), "len")),
-        e.let("__res", staged_in(e, e.call(graft(e, e.v("fn")), graft(e, _val(e, e.v("node")))))),
+        tm.gather_let(e, "__wcc"),
+        tm.part_opt(
+            e,
+            "__wcc",
+            "__res",
+            cve_t(e),
+            lambda fail: [
+                e.let("__res", _staged_or(e, e.call(graft(e, e.v("fn")), graft(e, _val(e, e.v("node")))), fail))
+            ],
+        ),
         e.if_else(
             e.eq(e.v("n"), e.int_of(1)),
-            _ret_code(e, _setv(e, e.call_m(e.fld(k, "serials"), "get", e.int_of(0)), e.v("__res"))),
+            e.seq(
+                tm.fail_gathered(e, "__wcc", tm.fail_ret(e)),
+                tm.part_value(e, "__res"),
+                _ret_code(e, _setv(e, e.call_m(e.fld(k, "serials"), "get", e.int_of(0)), e.v("__res"))),
+            ),
             e.seq(
                 e.let("codes", e.list_new(code_t(e))),
                 e.let("pid", e.cat(e.fld(e.v("node"), "id"), e.s("__parts"))),
                 e.let("pt", _parts_type(e, e.fld(k, "serials"))),
-                e.let("__sc", unwrap_cve_m(e, e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), e.v("node"), e.v("st"))))),
+                tm.part_opt(
+                    e,
+                    "__wcc",
+                    "__sc",
+                    cve_t(e),
+                    lambda fail: [
+                        e.let(
+                            "__sc",
+                            tm.unwrap_or(e, e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), e.v("node"), e.v("st"))), fail),
+                        )
+                    ],
+                ),
+                tm.fail_gathered(e, "__wcc", tm.fail_ret(e)),
+                tm.part_value(e, "__res"),
+                tm.part_value(e, "__sc"),
                 _push_code(
                     e,
                     "codes",
@@ -2492,21 +2607,34 @@ def _write_custom(e):
                     ),
                 ),
                 e.let("__i", e.int_of(0)),
+                tm.gather_let(e, "__wcs"),
                 e.foreach(
                     e.fld(k, "serials"),
                     "__s",
                     e.seq(
-                        _push_code(
-                            e,
-                            "codes",
-                            _setv(
-                                e,
-                                e.v("__s"),
-                                staged_in(
+                        e.mb.labeled(
+                            "__wcl",
+                            e.seq(
+                                _push_code(
                                     e,
-                                    e.mb.field(
-                                        _unwrap_field(e, graft(e, e.v("__sc")), _lo(e, "pid"), _lo(e, "pid")),
-                                        _lo(e, "__i"),
+                                    "codes",
+                                    tm.unwrap_or(
+                                        e,
+                                        _setv_er(
+                                            e,
+                                            e.v("__s"),
+                                            _staged_or(
+                                                e,
+                                                e.mb.field(
+                                                    _unwrap_field(
+                                                        e, graft(e, e.v("__sc")), _lo(e, "pid"), _lo(e, "pid")
+                                                    ),
+                                                    _lo(e, "__i"),
+                                                ),
+                                                serial_fail,
+                                            ),
+                                        ),
+                                        serial_fail,
                                     ),
                                 ),
                             ),
@@ -2514,6 +2642,7 @@ def _write_custom(e):
                         e.incr(e.v("__i")),
                     ),
                 ),
+                tm.fail_gathered(e, "__wcs", tm.fail_ret(e)),
                 _ret_code(e, _seq_codes(e, e.v("codes"))),
             ),
         ),

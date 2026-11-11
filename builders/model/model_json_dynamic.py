@@ -32,8 +32,10 @@ The encoding, by `options` (`options({...})` makes a record of them all, `defaul
   a payload; the tag key comes first).
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
+    const_eval_in,
     errs_t,
     a,
     bim,
@@ -41,7 +43,6 @@ from ..target_mb import (
     cast_value,
     code_none,
     code_t,
-    const_arg,
     cv_no,
     cv_of,
     cve_code,
@@ -53,7 +54,6 @@ from ..target_mb import (
     set_func,
     staged_in,
     t,
-    tuple_elements,
     unwrap_cve_m,
     unwrap_m,
     variant_is,
@@ -253,14 +253,9 @@ def _expect(e, ev_expr, variant, what):
 def _args(e, label, specs):
     """Host statements binding the constant function's tuple argument: `specs` are (name, spec) pairs, a spec
     `None` taking the code value as it is (a run-time value), else a `const_arg` spec."""
-    out = tuple_elements(e, label + ": the argument has another shape", a(e, "argument"), "__t", len(specs))
-    for i, (name, spec) in enumerate(specs):
-        cv = e.call_m(e.v("__t"), "get", e.int_of(i))
-        if spec is None:
-            out.append(e.let(name, cv))
-        else:
-            out += const_arg(e, label, cv, spec, name, name)
-    return out
+    return themodel_dynamic.tuple_args(
+        e, label, label + ": the argument has another shape", [(name, spec, name) for name, spec in specs]
+    )
 
 
 def _codec_spec(e):
@@ -338,15 +333,24 @@ def _gen_write(e, top):
 
 
 def _write_record(e):
-    """Host statements pushing the record's field writes onto `codes`."""
-    field_value = staged_in(e, e.mb.field(graft(e, e.v("v")), _lo(e, "fname")))
+    """Host statements pushing the record's field writes onto `codes`: the braces and every field are staged before
+    any failure leaves, so the errors of all of them are the write's."""
+    fail = tm.fail_collect(e, "__wrc", e.mb.return_label("__wrf"))
+
+    def staged(expr, fail_=fail):
+        return tm.unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail_)
+
+    def brace(label, which):
+        fail_ = tm.fail_collect(e, "__wrc", e.mb.return_label(label))
+        return e.mb.labeled(label, e.seq(_push_code(e, "codes", staged(_wm(e, e.v("w"), which), fail_))))
+
+    field_value = staged(e.mb.field(graft(e, e.v("v")), _lo(e, "fname")))
     plain = e.seq(
-        _push_code(e, "codes", staged_in(e, _wm(e, e.v("w"), "key", _lo(e, "kb")))),
+        _push_code(e, "codes", staged(_wm(e, e.v("w"), "key", _lo(e, "kb")))),
         _push_code(
             e,
             "codes",
-            staged_in(
-                e,
+            staged(
                 _gen(
                     e,
                     "gen_write_ref",
@@ -363,8 +367,7 @@ def _write_record(e):
     omitted = _push_code(
         e,
         "codes",
-        staged_in(
-            e,
+        staged(
             e.match_of(
                 graft(e, e.v("fv")),
                 "__pl",
@@ -389,29 +392,34 @@ def _write_record(e):
         ),
     )
     return [
-        _push_code(e, "codes", staged_in(e, _wm(e, e.v("w"), "object_begin"))),
+        tm.gather_let(e, "__wrc"),
+        brace("__wrb", "object_begin"),
         e.foreach(
             e.call_m0(e.v("h"), "fields"),
             "f",
-            e.seq(
-                e.let("fname", e.call_m0(e.v("f"), "name")),
-                _key_bytes(e, "kb", e.v("fname")),
-                e.let("fref", e.call_m0(e.v("f"), "type")),
-                e.let("fv", field_value),
-                e.match_of(
-                    e.call_m0(e.v("fref"), "view"),
-                    "__r",
-                    plain,
-                    p(
-                        "option",
-                        e.if_else(
-                            _opt(e, "omit_none"), e.seq(e.let("elem", e.fld(e.v("__r"), "elem")), omitted), plain
+            e.mb.labeled(
+                "__wrf",
+                e.seq(
+                    e.let("fname", e.call_m0(e.v("f"), "name")),
+                    _key_bytes(e, "kb", e.v("fname")),
+                    e.let("fref", e.call_m0(e.v("f"), "type")),
+                    e.let("fv", field_value),
+                    e.match_of(
+                        e.call_m0(e.v("fref"), "view"),
+                        "__r",
+                        plain,
+                        p(
+                            "option",
+                            e.if_else(
+                                _opt(e, "omit_none"), e.seq(e.let("elem", e.fld(e.v("__r"), "elem")), omitted), plain
+                            ),
                         ),
                     ),
                 ),
             ),
         ),
-        _push_code(e, "codes", staged_in(e, _wm(e, e.v("w"), "object_end"))),
+        brace("__wre", "object_end"),
+        tm.fail_gathered(e, "__wrc", tm.fail_ret(e)),
     ]
 
 
@@ -750,24 +758,39 @@ def _read_record(e):
     return [
         e.let("partial_t", e.call_m(e.v("codec"), "partial", e.v("h"))),
         e.let("nones", e.map_new(e.mb.types_constkey(), e.call(e.mb.types_eresult(), e.mb.types_cve()))),
+        # every field's none is staged before any failure leaves: the errors of all of them are the read's
+        tm.gather_let(e, "__rnc"),
         e.foreach(
             e.call_m0(e.v("h"), "fields"),
             "f",
-            e.seq(
-                e.let("ft", e.call_m(_graph(e), "type_of", e.call_m0(e.v("f"), "type"))),
-                e.call_m(
-                    e.v("nones"),
-                    "put",
-                    e.tup(
-                        e.mb.as_(e.call_m0(e.v("f"), "name"), e.mb.types_constkey()),
-                        e.eresult_ok(
-                            e.mb.types_cve(),
-                            staged_in(e, e.call_m(e.call(e.mb.types_option(), _lo(e, "ft")), "none", e.tup())),
+            e.mb.labeled(
+                "__rnf",
+                e.seq(
+                    e.let("ft", e.call_m(_graph(e), "type_of", e.call_m0(e.v("f"), "type"))),
+                    e.call_m(
+                        e.v("nones"),
+                        "put",
+                        e.tup(
+                            e.mb.as_(e.call_m0(e.v("f"), "name"), e.mb.types_constkey()),
+                            e.eresult_ok(
+                                e.mb.types_cve(),
+                                tm.unwrap_or(
+                                    e,
+                                    const_eval_in(
+                                        e,
+                                        xx(e),
+                                        loc(e),
+                                        e.stage(e.call_m(e.call(e.mb.types_option(), _lo(e, "ft")), "none", e.tup())),
+                                    ),
+                                    tm.fail_collect(e, "__rnc", e.mb.return_label("__rnf")),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
         ),
+        tm.fail_gathered(e, "__rnc", tm.fail_ret(e)),
         e.let(
             "partial",
             unwrap_cve_m(
@@ -948,7 +971,13 @@ def _gen_read_key(e, top):
 
 def _gen_assemble(e, top):
     """`gen_assemble((codec, handle, part))`: the code value of the record made from its partial: a field left
-    none is an error, unless its type is an option (then none)."""
+    none is an error, unless its type is an option (then none). Every field is staged before any failure leaves,
+    so the errors of all of them are the call's."""
+    fail = tm.fail_collect(e, "__gac", e.mb.return_label("__gaf"))
+
+    def staged(expr):
+        return tm.unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail)
+
     field = e.mb.field(graft(e, e.v("part")), _lo(e, "fname"))
     required = e.match_of(
         field,
@@ -974,36 +1003,44 @@ def _gen_assemble(e, top):
             *_args(e, "gen_assemble", [("codec", _codec_spec(e)), ("h", _tm_spec(e, "handle")), ("part", None)]),
             e.let("fields", e.map_new(e.mb.types_constkey(), e.call(e.mb.types_eresult(), e.mb.types_cve()))),
             e.let("codes", e.list_new(code_t(e))),
+            tm.gather_let(e, "__gac"),
             e.foreach(
                 e.call_m0(e.v("h"), "fields"),
                 "f",
-                e.seq(
-                    e.let("fname", e.call_m0(e.v("f"), "name")),
-                    e.let(
-                        "fv",
-                        e.match_of(
-                            e.call_m0(e.call_m0(e.v("f"), "type"), "view"),
-                            "__r",
-                            staged_in(e, required),
-                            p(
-                                "option",
-                                e.mb.labeled(
-                                    "__o",
-                                    e.seq(
-                                        e.let("et", e.call_m(_graph(e), "type_of", e.fld(e.v("__r"), "elem"))),
-                                        e.mb.return_to("__o", staged_in(e, optional)),
+                e.mb.labeled(
+                    "__gaf",
+                    e.seq(
+                        e.let("fname", e.call_m0(e.v("f"), "name")),
+                        e.let(
+                            "fv",
+                            e.match_of(
+                                e.call_m0(e.call_m0(e.v("f"), "type"), "view"),
+                                "__r",
+                                staged(required),
+                                p(
+                                    "option",
+                                    e.mb.labeled(
+                                        "__o",
+                                        e.seq(
+                                            e.let("et", e.call_m(_graph(e), "type_of", e.fld(e.v("__r"), "elem"))),
+                                            e.mb.return_to("__o", staged(optional)),
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
-                    ),
-                    e.call_m(
-                        e.v("fields"),
-                        "put",
-                        e.tup(e.mb.as_(e.v("fname"), e.mb.types_constkey()), e.eresult_ok(e.mb.types_cve(), e.v("fv"))),
+                        e.call_m(
+                            e.v("fields"),
+                            "put",
+                            e.tup(
+                                e.mb.as_(e.v("fname"), e.mb.types_constkey()),
+                                e.eresult_ok(e.mb.types_cve(), e.v("fv")),
+                            ),
+                        ),
                     ),
                 ),
             ),
+            tm.fail_gathered(e, "__gac", tm.fail_ret(e)),
             _ret_code(
                 e,
                 unwrap_cve_m(

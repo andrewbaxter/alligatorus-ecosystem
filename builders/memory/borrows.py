@@ -558,23 +558,95 @@ def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
     )
 
 
-def root_drop_m(e, gen, id_, what, ret_inner):
-    """Statement value: the tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`)."""
-    return unwrap_m(
-        e,
-        e.call_m(
-            tr(e),
-            "root_drop",
-            e.rec(
-                p("loc", loc(e)),
-                p("gen", gen),
-                p("root", id_),
-                p("id", id_),
-                p("what", e.s(what)),
+def branch_check(e, c, others, obj, differs, msg):
+    """Statement of a binding's `merge` (the `others` being `obj` bindings): the first branch `o` (the other
+    binding) for which `differs(o)` adds the error `msg` to the expr_err list `c` (`tm.gather_let`)."""
+    label = c + "_bc"
+    return e.mb.labeled(
+        label,
+        e.seq(
+            e.foreach(
+                others,
+                "o",
+                e.if_only(
+                    differs(reinterpret(e, e.v("o"), obj)),
+                    tm.fail_collect(e, c, e.mb.return_label(label))(msg),
+                ),
             ),
         ),
-        ret_inner,
     )
+
+
+def inner_merge(e, c):
+    """The statement of a binding's `merge` merging its inner binding with `inners` (`inners_let`): `m`, a part of
+    the expr_err list `c` (`tm.part_opt`; read it by `tm.part_value` after `tm.fail_gathered`)."""
+    return tm.part_opt(
+        e,
+        c,
+        "m",
+        binding_t(e),
+        lambda fail: [
+            e.let(
+                "m",
+                tm.unwrap_or(
+                    e,
+                    bim(e, binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
+                    fail,
+                ),
+            )
+        ],
+    )
+
+
+def inners_let(e, others, obj):
+    """Statements binding `inners`, the inner bindings of the `others` (`obj` bindings) of a binding's `merge`."""
+    return [
+        e.let("inners", e.list_new(binding_t(e))),
+        e.foreach(others, "o", e.push(e.v("inners"), e.call_m(reinterpret(e, e.v("o"), obj), "inner", e.tup()))),
+    ]
+
+
+def field_stmts(e, label, name, read):
+    """The statements of a const function's argument field part (`tm.part_opt`): `<name>cv`, the field `name` of
+    `fields`, which must have a value, then `read(fail)`; `label` names the function in the errors."""
+
+    def stmts(fail):
+        return [
+            e.let(name + "cv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(name)), fail)),
+            e.if_only(e.not_(cve_has(e, e.v(name + "cv"))), fail(label + ": " + name + " has no value")),
+            *read(fail),
+        ]
+
+    return stmts
+
+
+def fail_result(e, ret_inner):
+    """The `fail` of a method body (label `m`) returning an eresult of `ret_inner`: its error result."""
+    return tm.Fail(
+        lambda msg: ret_m(e, e.eresult_err(ret_inner, loc(e), e.s(msg) if isinstance(msg, str) else msg)),
+        lambda errs: ret_m(e, e.eresult_errs(ret_inner, errs)),
+        True,
+    )
+
+
+def root_drop_er(e, gen, id_, what):
+    """The tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`), an eresult."""
+    return e.call_m(
+        tr(e),
+        "root_drop",
+        e.rec(
+            p("loc", loc(e)),
+            p("gen", gen),
+            p("root", id_),
+            p("id", id_),
+            p("what", e.s(what)),
+        ),
+    )
+
+
+def root_drop_m(e, gen, id_, what, ret_inner):
+    """Statement value: the tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`)."""
+    return unwrap_m(e, root_drop_er(e, gen, id_, what), ret_inner)
 
 
 def plain_refused(e, owned, under):

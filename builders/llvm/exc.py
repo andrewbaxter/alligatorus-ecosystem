@@ -54,7 +54,6 @@ from ..target_mb import (
     str_,
     as_er,
     ty,
-    unwrap_cve_m,
     unwrap_m,
     xx,
 )
@@ -380,29 +379,29 @@ def type_defs(e, x):
         None,
         "lebinding",
         [
-            e.let(
-                "exc_t",
-                e.match_of(
-                    e.fld(xx(e), "current_exception_type"),
-                    "__t",
-                    None,
-                    p("some", e.v("__t")),
-                    p(
-                        "none",
-                        ret_m(e, err_cve(e, loc(e), "llvm throw: the enclosing function declares no exception type")),
+            e.let("mod", li._xmod(e)),
+            # the argument's conversion (to the enclosing function's exception type) and the exception destination
+            # are both taken before any failure leaves
+            *target_mb.deferred_m(
+                e,
+                e.mb.types_cve(),
+                (
+                    "v",
+                    e.match_of(
+                        e.fld(xx(e), "current_exception_type"),
+                        "__t",
+                        None,
+                        p(
+                            "some",
+                            as_er(e, li._operand(e, xx(e), loc(e), e.v("mod"), e.v("__t"), a(e, "argument")), cve_t(e)),
+                        ),
+                        p(
+                            "none",
+                            err_cve(e, loc(e), "llvm throw: the enclosing function declares no exception type"),
+                        ),
                     ),
                 ),
-            ),
-            e.let("mod", li._xmod(e)),
-            e.let(
-                "v",
-                unwrap_cve_m(
-                    e, as_er(e, li._operand(e, xx(e), loc(e), e.v("mod"), e.v("exc_t"), a(e, "argument")), cve_t(e))
-                ),
-            ),
-            e.let(
-                "dest",
-                unwrap_cve_m(e, e.call(e.eval_builtin("exc_dest"), e.rec(p("xx", xx(e)), p("loc", loc(e))))),
+                ("dest", e.call(e.eval_builtin("exc_dest"), e.rec(p("xx", xx(e)), p("loc", loc(e))))),
             ),
             e.let("out", li._insts_new(e)),
             append_code(e, e.v("out"), cve_code(e, e.v("v"))),
@@ -525,8 +524,15 @@ def target_hooks(e):
                 e.let("out", li._insts_new(e)),
                 e.let("end", li._fresh_label(e, e.v("mod"))),
                 target_mb.arms_state(e, p("slot", e.dstr(""))),
-                e.let("b", a(e, "body")),
-                li._if_branch_stmts(e, "b"),
+                # the body's and the catch's results are both checked before any failure leaves
+                target_mb.gather_let(e, "__trc"),
+                e.mb.labeled(
+                    "__trb",
+                    e.seq(
+                        e.let("b", a(e, "body")),
+                        li._if_branch_stmts(e, "b", target_mb.fail_collect(e, "__trc", e.mb.return_label("__trb"))),
+                    ),
+                ),
                 e.match_of(
                     a(e, "catch"),
                     "c",
@@ -534,38 +540,45 @@ def target_hooks(e):
                     p("none", e.seq()),
                     p(
                         "some",
-                        e.seq(
-                            e.let("k", label_of(e.fld(a(e, "catch_handler"), "value"))),
-                            e.let("t", e.fld(e.v("c"), "exc_type")),
-                            push(e, e.v("out"), li._label_inst(e, e.v("k"))),
-                            e.let("r", li._fresh(e, e.v("mod"))),
-                            push(
-                                e,
-                                e.v("out"),
-                                li._load_inst(
-                                    e, loc(e), e.v("r"), e.v("t"), exc_slot(e, e.v("mod"), e.v("k"), e.v("t"))
-                                ),
-                            ),
-                            e.let(
-                                "bptr",
-                                e.call_m(
-                                    e.call(
-                                        e.mb.must_reinterpret(), e.tup(e.fld(e.v("c"), "binding"), lt(e, "lbinding"))
+                        e.mb.labeled(
+                            "__trk",
+                            e.seq(
+                                e.let("k", label_of(e.fld(a(e, "catch_handler"), "value"))),
+                                e.let("t", e.fld(e.v("c"), "exc_type")),
+                                push(e, e.v("out"), li._label_inst(e, e.v("k"))),
+                                e.let("r", li._fresh(e, e.v("mod"))),
+                                push(
+                                    e,
+                                    e.v("out"),
+                                    li._load_inst(
+                                        e, loc(e), e.v("r"), e.v("t"), exc_slot(e, e.v("mod"), e.v("k"), e.v("t"))
                                     ),
-                                    "ptr",
-                                    e.tup(),
+                                ),
+                                e.let(
+                                    "bptr",
+                                    e.call_m(
+                                        e.call(
+                                            e.mb.must_reinterpret(),
+                                            e.tup(e.fld(e.v("c"), "binding"), lt(e, "lbinding")),
+                                        ),
+                                        "ptr",
+                                        e.tup(),
+                                    ),
+                                ),
+                                push(
+                                    e,
+                                    e.v("out"),
+                                    li._store_inst(e, loc(e), li._lval_new(e, e.v("t"), e.v("r")), e.v("bptr")),
+                                ),
+                                e.let("b", e.fld(e.v("c"), "body")),
+                                li._if_branch_stmts(
+                                    e, "b", target_mb.fail_collect(e, "__trc", e.mb.return_label("__trk"))
                                 ),
                             ),
-                            push(
-                                e,
-                                e.v("out"),
-                                li._store_inst(e, loc(e), li._lval_new(e, e.v("t"), e.v("r")), e.v("bptr")),
-                            ),
-                            e.let("b", e.fld(e.v("c"), "body")),
-                            li._if_branch_stmts(e, "b"),
                         ),
                     ),
                 ),
+                target_mb.fail_gathered(e, "__trc", target_mb.fail_ret(e)),
                 e.if_only(
                     e.fld(e.v("st"), "ended"),
                     ret_m(e, ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), li._code_of(e, e.v("out"))))),

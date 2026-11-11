@@ -79,7 +79,6 @@ from ..target_mb import (
     ty,
     ty_desc,
     unique_t,
-    unwrap_cve_m,
     xx,
 )
 
@@ -283,88 +282,88 @@ def _declare(e, x):
     parts.append(e.let("mcv", field(e, e.v("fields"), "methods")))
     parts += record_fields(e, "iface.declare", e.v("mcv"), "mfields")
     parts.append(e.let("methods", e.list_new(lt(e, "imeth"))))
-    parts.append(
-        e.foreach(
-            e.v("mfields"),
-            "ment",
-            e.seq(
-                e.let("mname", e.fld(e.v("ment"), "key")),
-                e.let("sigcv", unwrap_cve_m(e, e.fld(e.v("ment"), "value"))),
-                *record_fields(e, "iface.declare", e.v("sigcv"), "sig"),
-                *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "arg"), "margt"),
-                *const_type_arg(e, "iface.declare", field(e, e.v("sig"), "ret"), "mrett"),
-                e.let("selfcv", field(e, e.v("sig"), "self")),
-                e.if_only(
-                    e.not_(
-                        has_b(
-                            e,
-                            xx(e),
-                            cve_type(e, e.v("selfcv")),
-                            e.mb.eval_aspect_string_const(),
-                        )
-                    ),
-                    ret_m(
-                        e,
-                        err_cve(
-                            e,
-                            loc(e),
-                            'iface.declare: a method\'s self must be "shared" or "mut"',
-                        ),
-                    ),
+
+    def sig_get(name, fail):
+        return tm.unwrap_or(e, e.call_m(e.v("sig"), "get", e.s(name)), fail)
+
+    def self_stmts(fail):
+        self_msg = 'iface.declare: a method\'s self must be "shared" or "mut"'
+        return [
+            e.let("selfcv", sig_get("self", fail)),
+            e.if_only(
+                e.not_(has_b(e, xx(e), cve_type(e, e.v("selfcv")), e.mb.eval_aspect_string_const())),
+                fail(self_msg),
+            ),
+            e.let(
+                "mself",
+                bim(
+                    e,
+                    e.mb.eval_aspect_string_const(),
+                    "get",
+                    lookup_v(e, xx(e), cve_type(e, e.v("selfcv")), e.mb.eval_aspect_string_const()),
+                    cve_value(e, e.v("selfcv")),
                 ),
-                e.let(
-                    "mself",
-                    bim(
+            ),
+            e.if_only(
+                e.not_(or_b(e, e.eq(e.v("mself"), e.s("shared")), e.eq(e.v("mself"), e.s("mut")))),
+                fail(self_msg),
+            ),
+        ]
+
+    # every method is checked before any failure leaves; within one, its arg, ret and self together (their errors
+    # go to the methods' collector `__dm_ec`, and a failed one leaves the method's block `__dm_pl`)
+    def method_part(part):
+        return part.block(
+            e.let("mname", e.fld(e.v("ment"), "key")),
+            e.let("sigcv", tm.unwrap_or(e, e.fld(e.v("ment"), "value"), part.fail)),
+            *tm.record_fields(e, "iface.declare", e.v("sigcv"), "sig", part.fail),
+            tm.part_opt(
+                e,
+                "__dm_ec",
+                "margt",
+                ty(e),
+                lambda fail: const_type_arg(e, "iface.declare", sig_get("arg", fail), "margt", fail),
+            ),
+            tm.part_opt(
+                e,
+                "__dm_ec",
+                "mrett",
+                ty(e),
+                lambda fail: const_type_arg(e, "iface.declare", sig_get("ret", fail), "mrett", fail),
+            ),
+            tm.part_opt(e, "__dm_ec", "mself", tm.str_(e), self_stmts),
+            e.if_only(
+                e.not_(
+                    tm.and_b(
                         e,
-                        e.mb.eval_aspect_string_const(),
-                        "get",
-                        lookup_v(
-                            e,
-                            xx(e),
-                            cve_type(e, e.v("selfcv")),
-                            e.mb.eval_aspect_string_const(),
-                        ),
-                        cve_value(e, e.v("selfcv")),
-                    ),
+                        e.fld(e.v("margt_o"), "is_some"),
+                        tm.and_b(e, e.fld(e.v("mrett_o"), "is_some"), e.fld(e.v("mself_o"), "is_some")),
+                    )
                 ),
-                e.if_only(
-                    e.not_(
-                        or_b(
-                            e,
-                            e.eq(e.v("mself"), e.s("shared")),
+                e.mb.return_label("__dm_pl"),
+            ),
+            *[tm.part_value(e, n) for n in ["margt", "mrett", "mself"]],
+            e.push(
+                e.v("methods"),
+                mk(
+                    e,
+                    "imeth",
+                    p("key", e.v("mname")),
+                    p("arg", e.v("margt")),
+                    p("ret", e.v("mrett")),
+                    p(
+                        "self",
+                        e.if_else(
                             e.eq(e.v("mself"), e.s("mut")),
-                        )
-                    ),
-                    ret_m(
-                        e,
-                        err_cve(
-                            e,
-                            loc(e),
-                            'iface.declare: a method\'s self must be "shared" or "mut"',
-                        ),
-                    ),
-                ),
-                e.push(
-                    e.v("methods"),
-                    mk(
-                        e,
-                        "imeth",
-                        p("key", e.v("mname")),
-                        p("arg", e.v("margt")),
-                        p("ret", e.v("mrett")),
-                        p(
-                            "self",
-                            e.if_else(
-                                e.eq(e.v("mself"), e.s("mut")),
-                                e.call(e.lower(e.fld(e.v("values"), "ms_mut")), e.rec()),
-                                e.call(e.lower(e.fld(e.v("values"), "ms_shared")), e.rec()),
-                            ),
+                            e.call(e.lower(e.fld(e.v("values"), "ms_mut")), e.rec()),
+                            e.call(e.lower(e.fld(e.v("values"), "ms_shared")), e.rec()),
                         ),
                     ),
                 ),
             ),
         )
-    )
+
+    parts += tm.parts_each(e, tm.fail_ret(e), "__dm", lambda part: e.foreach(e.v("mfields"), "ment", method_part(part)))
     parts.append(e.let("n", e.rec(p("v", e.int_of(0)))))
     parts.append(e.foreach(e.v("methods"), "_", e.incr(e.fld(e.v("n"), "v"))))
     parts.append(e.let("pv", e.lower(e.v("pv"))))
@@ -502,26 +501,48 @@ def _impl(e, x):
     )
     parts = []
     parts += argument_fields(e, "iface.impl", "fields")
-    parts += const_type_arg(e, "iface.impl", field(e, e.v("fields"), "iface"), "ifacet")
-    parts += const_type_arg(e, "iface.impl", field(e, e.v("fields"), "self"), "selft")
     parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
-    # the interface is given as its owned type (iface.declare's `type`); `raw` is its under, `own` its adopting type
+
+    # the interface and self types: the errors of both together
+    parts.append(tm.gather_let(e, "__ic"))
     parts.append(
-        e.if_only(
-            e.not_(has_b(e, xx(e), e.v("ifacet"), e.v("owned_m"))),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("iface.impl: iface must be the owned interface type, not "),
-                        ty_desc(e, e.v("ifacet")),
+        tm.part_opt(
+            e,
+            "__ic",
+            "ifacet",
+            ty(e),
+            lambda fail: [
+                *const_type_arg(
+                    e, "iface.impl", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("iface")), fail), "ifacet", fail
+                ),
+                # the interface is given as its owned type (iface.declare's `type`); `raw` is its under, `own` its
+                # adopting type
+                e.if_only(
+                    e.not_(has_b(e, xx(e), e.v("ifacet"), e.v("owned_m"))),
+                    fail(
+                        e.cat(
+                            e.s("iface.impl: iface must be the owned interface type, not "),
+                            ty_desc(e, e.v("ifacet")),
+                        )
                     ),
                 ),
+            ],
+        )
+    )
+    parts.append(
+        tm.part_opt(
+            e,
+            "__ic",
+            "selft",
+            ty(e),
+            lambda fail: const_type_arg(
+                e, "iface.impl", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("self")), fail), "selft", fail
             ),
         )
     )
+    parts.append(tm.fail_gathered(e, "__ic", tm.fail_ret(e)))
+    parts.append(tm.part_value(e, "ifacet"))
+    parts.append(tm.part_value(e, "selft"))
     parts.append(
         e.let(
             "raw",
@@ -615,31 +636,30 @@ def _impl(e, x):
     def key_fn(key):
         return e.call(e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", key)))
 
-    def check_fn(key, expected, what):
+    def check_fn(key, expected, what, fail):
         return e.if_only(
             e.not_(is_equal(e, xx(e), key_fn(key), expected)),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("iface.impl: "),
-                        what,
-                        e.s(" has type "),
-                        ty_desc(e, key_fn(key)),
-                        e.s(", not "),
-                        ty_desc(e, expected),
-                    ),
-                ),
+            fail(
+                e.cat(
+                    e.s("iface.impl: "),
+                    what,
+                    e.s(" has type "),
+                    ty_desc(e, key_fn(key)),
+                    e.s(", not "),
+                    ty_desc(e, expected),
+                )
             ),
         )
 
-    parts.append(
-        e.foreach(
+    # every method is checked before any failure leaves
+    parts += tm.parts_each(
+        e,
+        tm.fail_ret(e),
+        "__im",
+        lambda part: e.foreach(
             acc(e, xx(e), e.v("raw"), "it_m", "methods"),
             "m0",
-            e.seq(
+            part.block(
                 e.let("mname", e.call_m(e.v("m0"), "key", e.tup())),
                 e.let("margt", e.call_m(e.v("m0"), "arg", e.tup())),
                 e.let(
@@ -660,19 +680,13 @@ def _impl(e, x):
                         ),
                     ),
                 ),
-                *tm.const_arg(
-                    e,
-                    "iface.impl",
-                    field(e, e.v("mfields"), e.v("mname")),
-                    "wrapper",
-                    "fw",
-                    "method",
-                ),
+                e.let("fcv", tm.unwrap_or(e, e.call_m(e.v("mfields"), "get", e.v("mname")), part.fail)),
+                *tm.const_arg(e, "iface.impl", e.v("fcv"), "wrapper", "fw", "method", part.fail),
                 e.let("key", fn_key(e.v("fw"))),
-                check_fn(e.v("key"), e.v("expected"), e.cat(e.s("method "), tm.key_str(e, e.v("mname")))),
+                check_fn(e.v("key"), e.v("expected"), e.cat(e.s("method "), tm.key_str(e, e.v("mname"))), part.fail),
                 e.push(e.v("keys"), e.v("key")),
             ),
-        )
+        ),
     )
     parts.append(
         e.let(
