@@ -69,21 +69,134 @@ def header_words_to_options(m, scope, id_, words):
     return c.output()
 
 
-def transport(m, scope, protocol):
-    """The IP payload by protocol / next header number (built in both the IPv4 and the IPv6 payload scopes)."""
-    en = scope.serial().enum_("transport", "Transport")
-    m.connect(protocol, en.tag())
-    v, o = struct_variant(en, "var_udp", "Udp", 17)
+def _payload(m, scope, o, id_):
+    """The rest of the scope as the layer's payload: raw bytes for the next layer's parser."""
+    m.connect(scope.serial().remaining_bytes(id_).output(), o.field("payload"))
+
+
+def _sized_payload(m, scope, o, id_, ln):
+    """The next `ln` bytes as the layer's payload: raw bytes for the next layer's parser."""
+    data, ds = scope.serial().sized(id_)
+    m.connect(ln, data.len())
+    ds.rust_root(ds.serial().remaining_bytes(f"{id_}_bytes").output())
+    m.connect(data.output(), o.field("payload"))
+
+
+def _layer(m, prefix, type_name):
+    """A layer's own top level scope (its reader and writer named by `prefix`) and its object."""
+    scope = m.scope(prefix, prefix=prefix)
+    o = scope.object(f"{prefix}_obj", type_name)
+    scope.rust_root(o.output())
+    return scope, o
+
+
+def _ethernet(m):
+    """An Ethernet II frame: addresses, the ethertype naming the payload's protocol, the payload."""
+    scope, o = _layer(m, "ethernet", "EthernetFrame")
+    m.connect(scope.serial().fixed_range("dst", 6).port(), o.field("dst"))
+    m.connect(scope.serial().fixed_range("src", 6).port(), o.field("src"))
+    m.connect(uint(m, scope, "ethertype", 2), o.field("ethertype"))
+    _payload(m, scope, o, "payload")
+
+
+def _vlan(m):
+    """An 802.1Q / 802.1ad tag (ethertype 0x8100 / 0x88A8): its control fields, the ethertype of what it carries,
+    the payload."""
+    scope, o = _layer(m, "vlan", "VlanTag")
+    tci = scope.serial().fixed_range("tci", 2).msb_first()
+    m.connect(bits_u8(m, scope, "pcp", tci.sub(0, 3)), o.field("pcp"))
+    m.connect(flag(m, scope, "dei", tci.sub(0, 1)), o.field("dei"))
+    # 12 bits crossing the byte boundary
+    m.connect(bits_u8(m, scope, "vid", tci.sub(1, 4)), o.field("vid"))
+    m.connect(uint(m, scope, "ethertype", 2), o.field("ethertype"))
+    _payload(m, scope, o, "payload")
+
+
+def _ipv4(m):
+    """An IPv4 packet: the header (the protocol number naming the payload's protocol), the payload (the total length
+    less the header) and any bytes after it (link layer padding)."""
+    v, o = _layer(m, "ipv4", "Ipv4")
+    s = v.serial()
+    b0 = s.fixed_range("ip4_b0", 1).msb_first()
+    v.const_("ip4_version", bits_u8(m, v, "ip4_version_int", b0.sub(0, 4)), 4)
+    ihl = bits_u8(m, v, "ip4_ihl", b0.sub(0, 4))
+    b1 = s.fixed_range("ip4_b1", 1).msb_first()
+    m.connect(bits_u8(m, v, "ip4_dscp", b1.sub(0, 6)), o.field("dscp"))
+    m.connect(bits_u8(m, v, "ip4_ecn", b1.sub(0, 2)), o.field("ecn"))
+    total_len = uint(m, v, "ip4_total_len", 2)
+    m.connect(uint(m, v, "ip4_ident", 2), o.field("ident"))
+    ff = s.fixed_range("ip4_ff", 2).msb_first()
+    m.connect(flag(m, v, "ip4_evil", ff.sub(0, 1)), o.field("reserved_flag"))
+    m.connect(flag(m, v, "ip4_df", ff.sub(0, 1)), o.field("dont_fragment"))
+    m.connect(flag(m, v, "ip4_mf", ff.sub(0, 1)), o.field("more_fragments"))
+    m.connect(bits_u8(m, v, "ip4_frag", ff.sub(1, 5)), o.field("fragment_offset"))
+    m.connect(uint(m, v, "ip4_ttl", 1), o.field("ttl"))
+    m.connect(uint(m, v, "ip4_protocol", 1), o.field("protocol"))
+    m.connect(uint(m, v, "ip4_checksum", 2), o.field("checksum"))
+    m.connect(s.fixed_range("ip4_src", 4).port(), o.field("src"))
+    m.connect(s.fixed_range("ip4_dst", 4).port(), o.field("dst"))
+    opts_len = header_words_to_options(m, v, "ip4_opts_len", ihl)
+    options, os_ = s.sized("ip4_options")
+    m.connect(opts_len, options.len())
+    os_.rust_root(os_.serial().remaining_bytes("ip4_options_bytes").output())
+    m.connect(options.output(), o.field("options"))
+    # payload length = total length - header length
+    pl = v.custom("ip4_payload_len", "u16", "ip4_payload_len_read", "ip4_payload_len_write")
+    m.connect(total_len, pl.input("total_len"))
+    m.connect(ihl, pl.context("ihl"))
+    _sized_payload(m, v, o, "ip4_payload", pl.output())
+    m.connect(s.remaining_bytes("ip4_trailer").output(), o.field("trailer"))
+
+
+def _ipv6(m):
+    """An IPv6 packet: the fixed header (the next header number naming the payload's protocol), the payload and any
+    bytes after it."""
+    v, o = _layer(m, "ipv6", "Ipv6")
+    s = v.serial()
+    b = s.fixed_range("ip6_b", 4).msb_first()
+    v.const_("ip6_version", bits_u8(m, v, "ip6_version_int", b.sub(0, 4)), 6)
+    # 8 and 20 bit fields that don't start on byte boundaries
+    m.connect(bits_u8(m, v, "ip6_tc", b.sub(1, 0)), o.field("traffic_class"))
+    m.connect(bits_u8(m, v, "ip6_flow", b.sub(2, 4)), o.field("flow_label"))
+    plen = uint(m, v, "ip6_payload_len", 2)
+    m.connect(uint(m, v, "ip6_next_header", 1), o.field("next_header"))
+    m.connect(uint(m, v, "ip6_hop_limit", 1), o.field("hop_limit"))
+    m.connect(s.fixed_range("ip6_src", 16).port(), o.field("src"))
+    m.connect(s.fixed_range("ip6_dst", 16).port(), o.field("dst"))
+    _sized_payload(m, v, o, "ip6_payload", plen)
+    m.connect(s.remaining_bytes("ip6_trailer").output(), o.field("trailer"))
+
+
+def _arp(m):
+    """An ARP message (ethertype 0x0806) and any bytes after it."""
+    v, o = _layer(m, "arp", "Arp")
+    s = v.serial()
+    m.connect(uint(m, v, "arp_htype", 2), o.field("htype"))
+    m.connect(uint(m, v, "arp_ptype", 2), o.field("ptype"))
+    hlen = uint(m, v, "arp_hlen", 1)
+    plen = uint(m, v, "arp_plen", 1)
+    m.connect(uint(m, v, "arp_oper", 2), o.field("oper"))
+    # each length drives two address fields; when writing, the two must agree
+    for id_, ln in [("sender_hw", hlen), ("sender_proto", plen), ("target_hw", hlen), ("target_proto", plen)]:
+        b = s.dynamic_bytes(f"arp_{id_}")
+        m.connect(ln, b.len())
+        m.connect(b.output(), o.field(id_))
+    m.connect(s.remaining_bytes("arp_trailer").output(), o.field("trailer"))
+
+
+def _udp(m):
+    """A UDP datagram (IP protocol 17): ports, checksum, the payload (the length less the 8 byte header)."""
+    v, o = _layer(m, "udp", "Udp")
     m.connect(uint(m, v, "udp_src", 2), o.field("src_port"))
     m.connect(uint(m, v, "udp_dst", 2), o.field("dst_port"))
     ln = uint(m, v, "udp_len", 2)
     m.connect(uint(m, v, "udp_checksum", 2), o.field("checksum"))
-    data, ds = v.serial().sized("udp_data")
-    m.connect(minus8(m, v, "udp_data_len", ln), data.len())
-    ds.rust_root(ds.serial().remaining_bytes("udp_payload").output())
-    m.connect(data.output(), o.field("payload"))
+    _sized_payload(m, v, o, "udp_data", minus8(m, v, "udp_data_len", ln))
 
-    v, o = struct_variant(en, "var_tcp", "Tcp", 6)
+
+def _tcp(m):
+    """A TCP segment (IP protocol 6): the header, its options (sized by the data offset), the payload."""
+    v, o = _layer(m, "tcp", "Tcp")
     s = v.serial()
     m.connect(uint(m, v, "tcp_src", 2), o.field("src_port"))
     m.connect(uint(m, v, "tcp_dst", 2), o.field("dst_port"))
@@ -101,120 +214,27 @@ def transport(m, scope, protocol):
     m.connect(opts_len, options.len())
     os_.rust_root(os_.serial().remaining_bytes("tcp_options_bytes").output())
     m.connect(options.output(), o.field("options"))
-    m.connect(s.remaining_bytes("tcp_payload").output(), o.field("payload"))
+    _payload(m, v, o, "tcp_payload")
 
-    v, o = struct_variant(en, "var_icmp", "Icmp", 1)
+
+def _icmp(m):
+    """An ICMP message (IP protocol 1)."""
+    v, o = _layer(m, "icmp", "Icmp")
     m.connect(uint(m, v, "icmp_type", 1), o.field("icmp_type"))
     m.connect(uint(m, v, "icmp_code", 1), o.field("code"))
     m.connect(uint(m, v, "icmp_checksum", 2), o.field("checksum"))
     m.connect(v.serial().fixed_range("icmp_rest", 4).port(), o.field("rest_of_header"))
     m.connect(v.serial().remaining_bytes("icmp_data").output(), o.field("data"))
-    other_variant(m, en, "var_other_transport", "Other", "OtherTransport", "protocol")
-    return en.output()
-
-
-def _ipv4(m, v, o):
-    s = v.serial()
-    b0 = s.fixed_range("ip4_b0", 1).msb_first()
-    v.const_("ip4_version", bits_u8(m, v, "ip4_version_int", b0.sub(0, 4)), 4)
-    ihl = bits_u8(m, v, "ip4_ihl", b0.sub(0, 4))
-    b1 = s.fixed_range("ip4_b1", 1).msb_first()
-    m.connect(bits_u8(m, v, "ip4_dscp", b1.sub(0, 6)), o.field("dscp"))
-    m.connect(bits_u8(m, v, "ip4_ecn", b1.sub(0, 2)), o.field("ecn"))
-    total_len = uint(m, v, "ip4_total_len", 2)
-    m.connect(uint(m, v, "ip4_ident", 2), o.field("ident"))
-    ff = s.fixed_range("ip4_ff", 2).msb_first()
-    m.connect(flag(m, v, "ip4_evil", ff.sub(0, 1)), o.field("reserved_flag"))
-    m.connect(flag(m, v, "ip4_df", ff.sub(0, 1)), o.field("dont_fragment"))
-    m.connect(flag(m, v, "ip4_mf", ff.sub(0, 1)), o.field("more_fragments"))
-    m.connect(bits_u8(m, v, "ip4_frag", ff.sub(1, 5)), o.field("fragment_offset"))
-    m.connect(uint(m, v, "ip4_ttl", 1), o.field("ttl"))
-    protocol = uint(m, v, "ip4_protocol", 1)
-    m.connect(uint(m, v, "ip4_checksum", 2), o.field("checksum"))
-    m.connect(s.fixed_range("ip4_src", 4).port(), o.field("src"))
-    m.connect(s.fixed_range("ip4_dst", 4).port(), o.field("dst"))
-    opts_len = header_words_to_options(m, v, "ip4_opts_len", ihl)
-    options, os_ = s.sized("ip4_options")
-    m.connect(opts_len, options.len())
-    os_.rust_root(os_.serial().remaining_bytes("ip4_options_bytes").output())
-    m.connect(options.output(), o.field("options"))
-    # payload length = total length - header length
-    pl = v.custom("ip4_payload_len", "u16", "ip4_payload_len_read", "ip4_payload_len_write")
-    m.connect(total_len, pl.input("total_len"))
-    m.connect(ihl, pl.context("ihl"))
-    payload, ps = s.sized("ip4_payload")
-    m.connect(pl.output(), payload.len())
-    ps.rust_root(transport(m, ps, protocol))
-    m.connect(payload.output(), o.field("payload"))
-    m.connect(s.remaining_bytes("ip4_trailer").output(), o.field("trailer"))
-
-
-def _ipv6(m, v, o):
-    s = v.serial()
-    b = s.fixed_range("ip6_b", 4).msb_first()
-    v.const_("ip6_version", bits_u8(m, v, "ip6_version_int", b.sub(0, 4)), 6)
-    # 8 and 20 bit fields that don't start on byte boundaries
-    m.connect(bits_u8(m, v, "ip6_tc", b.sub(1, 0)), o.field("traffic_class"))
-    m.connect(bits_u8(m, v, "ip6_flow", b.sub(2, 4)), o.field("flow_label"))
-    plen = uint(m, v, "ip6_payload_len", 2)
-    next_header = uint(m, v, "ip6_next_header", 1)
-    m.connect(uint(m, v, "ip6_hop_limit", 1), o.field("hop_limit"))
-    m.connect(s.fixed_range("ip6_src", 16).port(), o.field("src"))
-    m.connect(s.fixed_range("ip6_dst", 16).port(), o.field("dst"))
-    payload, ps = s.sized("ip6_payload")
-    m.connect(plen, payload.len())
-    ps.rust_root(transport(m, ps, next_header))
-    m.connect(payload.output(), o.field("payload"))
-    m.connect(s.remaining_bytes("ip6_trailer").output(), o.field("trailer"))
-
-
-def _arp(m, v, o):
-    s = v.serial()
-    m.connect(uint(m, v, "arp_htype", 2), o.field("htype"))
-    m.connect(uint(m, v, "arp_ptype", 2), o.field("ptype"))
-    hlen = uint(m, v, "arp_hlen", 1)
-    plen = uint(m, v, "arp_plen", 1)
-    m.connect(uint(m, v, "arp_oper", 2), o.field("oper"))
-    # each length drives two address fields; when writing, the two must agree
-    for id_, ln in [("sender_hw", hlen), ("sender_proto", plen), ("target_hw", hlen), ("target_proto", plen)]:
-        b = s.dynamic_bytes(f"arp_{id_}")
-        m.connect(ln, b.len())
-        m.connect(b.output(), o.field(id_))
-    m.connect(s.remaining_bytes("arp_trailer").output(), o.field("trailer"))
 
 
 def ethernet(m):
-    """Ethernet II frames with any number of 802.1Q / 802.1ad VLAN tags (a recursive procedure), IPv4, IPv6, ARP and
-    UDP/TCP/ICMP."""
-    ep = m.procedure("ether_payload")
-    ethertype = uint(m, ep, "ethertype", 2)
-    en = ep.serial().enum_("payload", "EtherPayload")
-    m.connect(ethertype, en.tag())
-    ep.rust_root(en.output())
-    v, o = struct_variant(en, "var_ipv4", "Ipv4", 0x0800)
-    _ipv4(m, v, o)
-    v, o = struct_variant(en, "var_ipv6", "Ipv6", 0x86DD)
-    _ipv6(m, v, o)
-    v, o = struct_variant(en, "var_arp", "Arp", 0x0806)
-    _arp(m, v, o)
-    for id_, name, tag in [("var_vlan", "Vlan", 0x8100), ("var_svlan", "ServiceVlan", 0x88A8)]:
-        v = en.variant(id_, name, tag)
-        o = v.object(f"{id_}_obj", "VlanTag")
-        v.rust_root(o.output())
-        tci = v.serial().fixed_range("tci", 2).msb_first()
-        m.connect(bits_u8(m, v, "pcp", tci.sub(0, 3)), o.field("pcp"))
-        m.connect(flag(m, v, "dei", tci.sub(0, 1)), o.field("dei"))
-        # 12 bits crossing the byte boundary
-        m.connect(bits_u8(m, v, "vid", tci.sub(1, 4)), o.field("vid"))
-        inner = v.serial().call("inner", ep)
-        m.connect(inner.output(), o.field("inner"))
-    other_variant(m, en, "var_other_ether", "Other", "OtherEther", "ethertype")
-    scope = m.scope("root")
-    obj = scope.object("frame", "EthernetFrame")
-    scope.rust_root(obj.output())
-    m.connect(scope.serial().fixed_range("dst", 6).port(), obj.field("dst"))
-    m.connect(scope.serial().fixed_range("src", 6).port(), obj.field("src"))
-    m.connect(scope.serial().call("payload", ep).output(), obj.field("payload"))
+    """The link, network and transport layers, each its own top level scope (reader and writer named by its
+    prefix: ethernet, vlan, ipv4, ipv6, arp, udp, tcp, icmp). A layer parses its own header and keeps its payload as
+    raw bytes, with the number naming the payload's protocol (ethertype, protocol, next header) as a field: the
+    caller picks the next layer's parser. (The crate's test schema nests them all into one graph, the transport
+    layer duplicated under IPv4 and IPv6 and VLAN tags a recursive procedure.)"""
+    for layer in [_ethernet, _vlan, _ipv4, _ipv6, _arp, _udp, _tcp, _icmp]:
+        layer(m)
 
 
 def _dns_name_procedure(m):
@@ -720,10 +740,6 @@ def http_response(m):
     m.connect(headers, o.field("headers"))
     m.connect(_http_body(m, scope, headers, False), o.field("body"))
 
-
-# Schemas the compiler cannot build yet, left out of CASES (their tests are skipped with them): ethernet (its
-# generated `ether_payload` procedure reader exceeds the JVM's 64KB method limit: MethodTooLargeException).
-BLOCKED = {}
 
 CASES = {
     "ethernet": ethernet,

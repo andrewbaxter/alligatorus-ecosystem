@@ -930,11 +930,36 @@ class Checks:
         )
         c.expected.append(f"{c.label}: {a} == {b}: true")
 
-    def same_after_read(self, c, out, var):
+    def part(self, c, new, var, path):
+        """Binds `new` to the value at `path` of `var` (a layer's payload bytes, for the next layer's parser)."""
+        expr, t_ = self.at(c, var, path)
+        c.stmts.append(self.e.let(new, expr))
+        c.types[new] = t_
+
+    def layer(self, c, var, data_var, prefix):
+        """`var` read by the layer `prefix` from the bytes bound as `data_var`, which it writes again."""
+        e = self.e
+        c.read_var(var, data_var, prefix)
+        c.write_var(var + "__rt", var, prefix)
+        c._log(
+            e.cat(
+                e.s(prefix + " "),
+                e.if_else(
+                    e.eq(c._hex(e.v(var + "__rt")), c._hex(e.v(data_var))), e.dstr("rt same"), e.dstr("rt differs")
+                ),
+            )
+        )
+        c.expected.append(f"{c.label}: {prefix} rt same")
+
+    def wrap(self, c, new, var, path, inner):
+        """Binds `new` to `var` with the bytes at `path` (its payload) replaced by the bytes bound as `inner`."""
+        self.update(c, new, var, path, lambda expr, t_: self.e.v(inner))
+
+    def same_after_read(self, c, out, var, prefix=""):
         """The value read back from the bytes `out` (written from `var`) is `var`'s value: it writes `out` again."""
         back = var + "_back"
-        c.read_var(back, out)
-        c.write_var(back + "_out", back)
+        c.read_var(back, out, prefix)
+        c.write_var(back + "_out", back, prefix)
         self.same(c, back + "_out", out)
 
     def find(self, c, var, path, variant, sub, label, expected):
@@ -1262,79 +1287,111 @@ def shared(c, m, label):
 
 
 def network_cases(e, k, mirrors, x, case):
-    eth_ip4 = ["payload", ("var", "Ipv4")]
 
     if "ethernet" in mirrors:
+        # Each layer is its own reader: the crate's assertions on a frame, made layer by layer (each layer's payload
+        # bytes read by the next layer's reader, as the protocol number in its header names).
+
         # ethernet_ipv4_udp
         c = case("ethernet", "ethernet_ipv4_udp")
-        x.rt(c, "f", ETH_IPV4_UDP)
+        x.bytes_of(c, "raw", ETH_IPV4_UDP)
+        x.layer(c, "f", "raw", "ethernet")
         c.check("f", ["dst"], bytes([0xFF] * 6))
-        c.check("f", eth_ip4 + ["ttl"], 64)
-        c.check("f", eth_ip4 + ["dont_fragment"], True)
-        c.check("f", eth_ip4 + ["src"], bytes([192, 168, 1, 10]))
-        udp = eth_ip4 + ["payload", ("var", "Udp")]
-        c.check("f", udp + ["src_port"], 53000)
-        c.check("f", udp + ["dst_port"], 53)
-        c.check("f", udp + ["payload", "len"], 33)
-        c.check("f", eth_ip4 + ["trailer", "len"], 0)
-        # lengths are derived when writing: grow the UDP payload and both the UDP and IPv4 lengths follow
-        x.update(c, "big", "f", udp + ["payload"], x.rebuild(c, None, extra_after=[0] * 100))
-        c.write_var("out", "big")
+        c.check("f", ["ethertype"], 0x0800)
+        x.part(c, "f_p", "f", ["payload"])
+        x.layer(c, "ip", "f_p", "ipv4")
+        c.check("ip", ["ttl"], 64)
+        c.check("ip", ["dont_fragment"], True)
+        c.check("ip", ["src"], bytes([192, 168, 1, 10]))
+        c.check("ip", ["protocol"], 17)
+        c.check("ip", ["trailer", "len"], 0)
+        x.part(c, "ip_p", "ip", ["payload"])
+        x.layer(c, "udp", "ip_p", "udp")
+        c.check("udp", ["src_port"], 53000)
+        c.check("udp", ["dst_port"], 53)
+        c.check("udp", ["payload", "len"], 33)
+        # lengths are derived when writing: grow the UDP payload, write the layers back from the inside out, and both
+        # the UDP and IPv4 lengths follow
+        x.update(c, "udp2", "udp", ["payload"], x.rebuild(c, None, extra_after=[0] * 100))
+        c.write_var("udp2_out", "udp2", "udp")
+        x.wrap(c, "ip2", "ip", ["payload"], "udp2_out")
+        c.write_var("ip2_out", "ip2", "ipv4")
+        x.wrap(c, "f2", "f", ["payload"], "ip2_out")
+        c.write_var("out", "f2", "ethernet")
         for i, b in [(16, 0), (17, 20 + 8 + 133), (38, 0), (39, 8 + 133)]:
             c.check_bytes("out", i, b)
-        x.same_after_read(c, "out", "big")
+        x.same_after_read(c, "out", "f2", "ethernet")
 
         # ethernet_vlan_ipv6_tcp
         c = case("ethernet", "ethernet_vlan_ipv6_tcp")
-        x.rt(c, "f", ETH_VLAN_IPV6_TCP)
-        vlan = ["payload", ("var", "Vlan")]
-        c.check("f", vlan + ["pcp"], 5)
-        c.check("f", vlan + ["dei"], True)
-        c.check("f", vlan + ["vid"], 100)
-        ip6 = vlan + ["inner", ("var", "Ipv6")]
-        c.check("f", ip6 + ["traffic_class"], 0x2E)
-        c.check("f", ip6 + ["flow_label"], 0x12345)
-        c.check("f", ip6 + ["hop_limit"], 64)
-        tcp = ip6 + ["payload", ("var", "Tcp")]
-        c.check("f", tcp + ["src_port"], 443)
-        c.check("f", tcp + ["dst_port"], 51000)
-        c.check("f", tcp + ["flags"], 0x02)
-        c.check("f", tcp + ["options"], bytes([2, 4, 5, 0xB4]))
+        x.bytes_of(c, "raw", ETH_VLAN_IPV6_TCP)
+        x.layer(c, "f", "raw", "ethernet")
+        c.check("f", ["ethertype"], 0x8100)
+        x.part(c, "f_p", "f", ["payload"])
+        x.layer(c, "vl", "f_p", "vlan")
+        c.check("vl", ["pcp"], 5)
+        c.check("vl", ["dei"], True)
+        c.check("vl", ["vid"], 100)
+        c.check("vl", ["ethertype"], 0x86DD)
+        x.part(c, "vl_p", "vl", ["payload"])
+        x.layer(c, "ip6", "vl_p", "ipv6")
+        c.check("ip6", ["traffic_class"], 0x2E)
+        c.check("ip6", ["flow_label"], 0x12345)
+        c.check("ip6", ["hop_limit"], 64)
+        c.check("ip6", ["next_header"], 6)
         # an 82 byte frame: no minimum-size padding
-        c.check("f", ip6 + ["trailer", "len"], 0)
+        c.check("ip6", ["trailer", "len"], 0)
+        x.part(c, "ip6_p", "ip6", ["payload"])
+        x.layer(c, "tcp", "ip6_p", "tcp")
+        c.check("tcp", ["src_port"], 443)
+        c.check("tcp", ["dst_port"], 51000)
+        c.check("tcp", ["flags"], 0x02)
+        c.check("tcp", ["options"], bytes([2, 4, 5, 0xB4]))
         # a 20 bit flow label doesn't take 21 bits (the crate asserts `is_err`)
-        x.update(c, "bad", "f", ip6 + ["flow_label"], x.to(c, 1 << 20))
-        c.write_var_err("bad", "range", "ip6_flow")
+        x.update(c, "bad", "ip6", ["flow_label"], x.to(c, 1 << 20))
+        c.write_var_err("bad", "range", "ip6_flow", "ipv6")
 
         # ethernet_qinq_ipv4_icmp
         c = case("ethernet", "ethernet_qinq_ipv4_icmp")
-        x.rt(c, "f", ETH_QINQ_IPV4_ICMP)
-        outer = ["payload", ("var", "ServiceVlan")]
-        c.check("f", outer + ["pcp"], 3)
-        c.check("f", outer + ["vid"], 10)
-        inner = outer + ["inner", ("var", "Vlan")]
-        c.check("f", inner + ["vid"], 200)
-        ip = inner + ["inner", ("var", "Ipv4")]
-        c.check("f", ip + ["dont_fragment"], False)
-        icmp = ip + ["payload", ("var", "Icmp")]
-        c.check("f", icmp + ["icmp_type"], 8)
-        c.check("f", icmp + ["code"], 0)
-        c.check("f", icmp + ["rest_of_header"], bytes([0, 1, 0, 7]))
-        c.check("f", icmp + ["data"], b"abcdefghijklmnop")
+        x.bytes_of(c, "raw", ETH_QINQ_IPV4_ICMP)
+        x.layer(c, "f", "raw", "ethernet")
+        c.check("f", ["ethertype"], 0x88A8)
+        x.part(c, "f_p", "f", ["payload"])
+        x.layer(c, "outer", "f_p", "vlan")
+        c.check("outer", ["pcp"], 3)
+        c.check("outer", ["vid"], 10)
+        c.check("outer", ["ethertype"], 0x8100)
+        x.part(c, "outer_p", "outer", ["payload"])
+        x.layer(c, "inner", "outer_p", "vlan")
+        c.check("inner", ["vid"], 200)
+        c.check("inner", ["ethertype"], 0x0800)
+        x.part(c, "inner_p", "inner", ["payload"])
+        x.layer(c, "ip", "inner_p", "ipv4")
+        c.check("ip", ["dont_fragment"], False)
+        c.check("ip", ["protocol"], 1)
+        x.part(c, "ip_p", "ip", ["payload"])
+        x.layer(c, "icmp", "ip_p", "icmp")
+        c.check("icmp", ["icmp_type"], 8)
+        c.check("icmp", ["code"], 0)
+        c.check("icmp", ["rest_of_header"], bytes([0, 1, 0, 7]))
+        c.check("icmp", ["data"], b"abcdefghijklmnop")
 
         # ethernet_arp
         c = case("ethernet", "ethernet_arp")
-        x.rt(c, "f", ETH_ARP)
-        arp = ["payload", ("var", "Arp")]
-        c.check("f", arp + ["htype"], 1)
-        c.check("f", arp + ["ptype"], 0x0800)
-        c.check("f", arp + ["oper"], 1)
-        c.check("f", arp + ["sender_proto"], bytes([192, 168, 1, 10]))
-        c.check("f", arp + ["target_proto"], bytes([192, 168, 1, 1]))
-        c.check("f", arp + ["trailer", "len"], 18)
+        x.bytes_of(c, "raw", ETH_ARP)
+        x.layer(c, "f", "raw", "ethernet")
+        c.check("f", ["ethertype"], 0x0806)
+        x.part(c, "f_p", "f", ["payload"])
+        x.layer(c, "arp", "f_p", "arp")
+        c.check("arp", ["htype"], 1)
+        c.check("arp", ["ptype"], 0x0800)
+        c.check("arp", ["oper"], 1)
+        c.check("arp", ["sender_proto"], bytes([192, 168, 1, 10]))
+        c.check("arp", ["target_proto"], bytes([192, 168, 1, 1]))
+        c.check("arp", ["trailer", "len"], 18)
         # one length field drives both hardware addresses; inconsistent lengths can't be written
-        x.update(c, "bad", "f", arp + ["target_hw"], x.to(c, bytes(8)))
-        c.write_var_err("bad", "inconsistent", "arp_target_hw")
+        x.update(c, "bad", "arp", ["target_hw"], x.to(c, bytes(8)))
+        c.write_var_err("bad", "inconsistent", "arp_target_hw", "arp")
 
     if "dns_full" in mirrors and "dns_name" in mirrors:
         # dns_response
