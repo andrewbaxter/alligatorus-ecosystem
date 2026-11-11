@@ -11,6 +11,7 @@ and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases
 oracle.py). A body generator takes the body context (core.Ctx) and yields the function body: a sequence of
 statements that returns (`c.ret`, `c.fail`). Its cases form a test root per target (`area_of`, table.py)."""
 
+import sys
 from collections import namedtuple
 
 # The abstract prims every kit maps to a type of its target.
@@ -92,11 +93,28 @@ def enum_named(name):
     return n
 
 
+# {function name: the area registering it}
+AREA_OF = {}
+
+
+def _registering_area():
+    """The area module whose top level is running (the module importing as the function registers: a helper of
+    another area's module may make the registration)."""
+    frame = sys._getframe(1)
+    while frame is not None:
+        name = frame.f_globals.get("__name__", "")
+        if frame.f_code.co_name == "<module>" and name.startswith(__package__ + ".") and name != __name__:
+            return name.rsplit(".", 1)[1]
+        frame = frame.f_back
+    raise AssertionError("a function registered outside an area module's import")
+
+
 def repr_fn(name, params, ret, gens, calls=()):
     """Registers the function `name` with a body per i128 representation (`gens`: {repr: gen})."""
     assert sorted(gens) == sorted(REPRS), name
     assert all(f.name != name for f in FNS), name
     FNS.append(Fn(name, list(params), ret, False, list(calls), dict(gens)))
+    AREA_OF[name] = _registering_area()
 
 
 def gens_of(f):
@@ -110,6 +128,7 @@ def fn(name, params, ret, fallible=False, calls=()):
     def register(gen):
         assert all(f.name != name for f in FNS), name
         FNS.append(Fn(name, list(params), ret, fallible, list(calls), gen))
+        AREA_OF[name] = _registering_area()
         return gen
 
     return register
@@ -147,6 +166,9 @@ DELTA_SECONDS_MAX = _next_multiple_of(
     (UNIX_EPOCH_SECONDS_MAX - UNIX_EPOCH_SECONDS_MIN + 1) + OFFSET_TOTAL_SECONDS_MAX + SECS_PER_CIVIL_DAY,
     SECS_PER_CIVIL_DAY,
 )
+SPAN_MINUTES_MAX = DELTA_SECONDS_MAX // SECS_PER_MIN
+SPAN_HOURS_MAX = SPAN_MINUTES_MAX // 60
+SPAN_DAYS_MAX = SPAN_HOURS_MAX // 24
 UNIX_EPOCH_MILLIS_MIN = UNIX_EPOCH_SECONDS_MIN * MILLIS_PER_SEC
 UNIX_EPOCH_MILLIS_MAX = UNIX_EPOCH_SECONDS_MAX * MILLIS_PER_SEC
 
@@ -215,6 +237,19 @@ BOUNDS = [
     Bound("year", "i16", YEAR_MIN, YEAR_MAX, "year"),
     Bound("year_ce", "i16", 1, YEAR_MAX, "CE year"),
     Bound("year_bce", "i16", 1, YEAR_MAX + 1, "BCE year"),
+    # jiff's own bounds (util/b.rs) of a span's units, of its multiple and of a signed duration's seconds; a span's
+    # seconds are `delta_seconds`
+    Bound("span_years", "i16", -(2 * YEAR_MAX), 2 * YEAR_MAX, "years"),
+    Bound("span_months", "i32", -(2 * YEAR_MAX * 12), 2 * YEAR_MAX * 12, "months"),
+    Bound("span_weeks", "i32", -(SPAN_DAYS_MAX // 7), SPAN_DAYS_MAX // 7, "weeks"),
+    Bound("span_days", "i32", -SPAN_DAYS_MAX, SPAN_DAYS_MAX, "days"),
+    Bound("span_hours", "i32", -SPAN_HOURS_MAX, SPAN_HOURS_MAX, "hours"),
+    Bound("span_minutes", "i64", -SPAN_MINUTES_MAX, SPAN_MINUTES_MAX, "minutes"),
+    Bound("span_milliseconds", "i64", -DELTA_SECONDS_MAX * 1000, DELTA_SECONDS_MAX * 1000, "milliseconds"),
+    Bound("span_microseconds", "i64", -DELTA_SECONDS_MAX * 10**6, DELTA_SECONDS_MAX * 10**6, "microseconds"),
+    Bound("span_nanoseconds", "i64", I64_MIN + 1, I64_MAX, "nanoseconds"),
+    Bound("span_multiple", "i64", I64_MIN + 1, I64_MAX, "span multiple"),
+    Bound("signed_duration_seconds", "i64", I64_MIN, I64_MAX, "signed duration seconds"),
 ]
 
 BOUND = {b.name: b for b in BOUNDS}
@@ -262,9 +297,9 @@ def result_name(ty):
 
 
 def area_of(f):
-    """The area (its module's name: `civil`, `time`, ...) whose namespace exports the function `f`."""
-    gen = next(iter(gens_of(f).values()))
-    return gen.__module__.rsplit(".", 1)[1]
+    """The area (`civil`, `time`, ...) whose import registered the function `f`: its cases form that area's test
+    roots."""
+    return AREA_OF[f.name]
 
 
 def fn_named(name):
@@ -301,6 +336,10 @@ AREAS = [int128, civil, time, duration, offset, timestamp, round, span]
 from . import table  # noqa: E402
 
 assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
+# every part of an area's test roots within its size (the roots group cases by their function's area)
+for _name, _parts in table.PARTS.items():
+    _n = sum(1 for _a in AREAS for c in _a.CASES if AREA_OF[c.fn] == _name)
+    assert -(-_n // _parts) <= table.PART_CASES, (_name, _n, "cases: raise table.PARTS")
 
 types_used()
 # one export namespace: every struct, enum and function name (and the unions'), each once

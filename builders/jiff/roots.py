@@ -1,4 +1,5 @@
-"""jiff-<target>-test-<area>.atz: an area's cases (cases.py) on one target, checked against the oracle (checks.py).
+"""jiff-<target>-test-<area>-<part>.atz: a part of an area's cases (table.py, cases.py) on one target, checked
+against the oracle (checks.py).
 
 - dynamic: the checks run as the module compiles; a failed case panics with its index (`at build` fails).
 - wat: a wasi app whose `_start` runs the checks, exiting with the failed case's index through `proc_exit`.
@@ -7,7 +8,7 @@
 
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
-from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle
+from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
 
 # Cases per function of a staged test root (wat, llvm, js): a function's staged body is one item of the root's JVM
@@ -16,10 +17,18 @@ from .cases import CASES
 CHUNK = 25
 
 
-def _stmts(e, area, body):
-    """The checks of the area `area`'s cases (spec.AREAS: a root per target and area), numbered from 1."""
+def part_cases(area, part):
+    """(case, expected) of the part `part` of the area `area`'s cases (table.PARTS: the area's cases in order, split
+    into that many runs of nearly equal length)."""
     pairs = [(c, want) for c, want in zip(CASES, oracle.load()) if spec.area_of(spec.fn_named(c.fn)) == area]
-    return [checks.case_stmt(e, body, i, c, want) for i, (c, want) in enumerate(pairs, 1)]
+    parts = table.PARTS[area]
+    size = -(-len(pairs) // parts)
+    return pairs[part * size : (part + 1) * size]
+
+
+def _stmts(e, root, body):
+    """The checks of the root `root`'s cases ((area, part)), numbered from 1."""
+    return [checks.case_stmt(e, body, i, c, want) for i, (c, want) in enumerate(part_cases(*root), 1)]
 
 
 def _chunks(stmts):
@@ -231,9 +240,10 @@ def js(e, area):
     return x
 
 
-def module(e, target, area):
+def module(e, target, area, part):
+    root = (area, part)
     if target == "dynamic":
-        return dynamic(e, area)
+        return dynamic(e, root)
     if target == "js":
-        return js(e, area)
-    return native(e, target, area)
+        return js(e, root)
+    return native(e, target, root)

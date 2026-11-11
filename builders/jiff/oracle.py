@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 from . import spec
+from . import round as round_, span  # noqa: E402  (after spec, which imports the areas in order)
 from .cases import CASES
 
 EXPECTED = pathlib.Path(__file__).resolve().parent / "expected.json"
@@ -81,7 +82,8 @@ fn main() {
 def _rust_args(f, args):
     fields = {}
     for i, ((_, ty), arg) in enumerate(zip(f.params, args)):
-        fields["a" + str(i)] = arg
+        # a bool as Rust's literal
+        fields["a" + str(i)] = ("true" if arg else "false") if ty == "bool" else arg
         if ty in STRUCT_ARGS:
             prefix, template = STRUCT_ARGS[ty]
             fields[prefix + str(i)] = template(arg) if callable(template) else template.format(**arg)
@@ -126,7 +128,11 @@ def _offset_of(text):
 
 
 def error_of(text):
-    """The `[variant, payload]` of jiff's error text."""
+    """The `[variant, payload]` of jiff's error text (an area's own `oracle_error` first: round.py, span.py)."""
+    for area in [round_, span]:
+        found = area.oracle_error(text)
+        if found is not None:
+            return found
     m = _CONVERT_DT_RE.match(text)
     if m:
         return ["offset_convert_datetime_to_timestamp", _offset_of(m.group(1))]

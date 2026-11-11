@@ -12,7 +12,7 @@ A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op 
 
 from . import core, spec
 
-# names of the option payload bindings, unique per root
+# the number of payload bindings made in the current case (`_differs`)
 _N = 0
 
 
@@ -33,7 +33,7 @@ def const(e, body, ty, value):
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
     if ty == "f64":
-        return e.mb.as_(e.n(value), body.prim("f64"))
+        return e.mb.as_(e.n(float(value)), body.prim("f64"))
     if spec.is_prim(ty):
         return core.int_const(e, value, lambda: body.prim(ty))
     if spec.is_option(ty):
@@ -114,6 +114,9 @@ def _check_err(e, body, index, name, want):
 
 def case_stmt(e, body, index, case, expected):
     """The statement of the case `case` (index `index`), expecting the JSON value `expected`."""
+    global _N
+    # the payload bindings are numbered per case: a root's names depend on its cases alone
+    _N = 0
     f = spec.fn_named(case.fn)
     args = [const(e, body, ty, case.args[i]) for i, (_, ty) in enumerate(f.params)]
     call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
