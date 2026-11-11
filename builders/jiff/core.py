@@ -1,0 +1,297 @@
+"""jiff.atz: the logic of the jiff port, belonging to no target.
+
+Every export is a const function, one per function of the spec (spec.py), named as the function: called from
+inside a target function body with a record of ops (values of the caller's target), it stages the function's body
+in the caller's context. The ops (`ops(f)`):
+
+    t_<prim>        the target's type for each abstract prim (i8 i16 i32 i64 bool)
+    s_<struct>      each struct's type: a record literal cast to it constructs one
+    n_<enum>        each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
+    e               the error union: `{type, <variant>...}`, a constructor per variant (one without a payload
+                    takes `()`)
+    r_<ty>          each result union: `{type, ok, err}`
+    f_<callee>      each function the body calls (a fallible one returns its result union)
+    <param>         the function's parameters
+
+The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a
+return of the function's value: a fallible function's is its result union
+(`ok` with the value; `err` with an error, which a call of a fallible function also returns as soon as the callee
+yields one). Only the matrix's standard forms are used, so the staged code works on every target."""
+
+from ..json.json import take_argument
+from ..target_mb import body, const_eval_in, const_fn, graft, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..eco_mb import EcoMb
+from . import spec
+
+FILE = "jiff.atz"
+
+# The label of a body's block: a body's value is the function's, and a return leaves it.
+FN_LABEL = "fn"
+
+# Number literals are doubles: an int constant beyond this magnitude is built arithmetically (`int_const`).
+LITERAL_MAX = 2**53
+
+
+def int_const(e, value, ty):
+    """The int constant `value` as the target type `ty()` (a thunk making a fresh type expression). Beyond
+    `LITERAL_MAX` in magnitude it is `hi * 2^32 + lo` (`0 <= lo < 2^32`), which never overflows an i64 on the way."""
+    if abs(value) <= LITERAL_MAX:
+        return e.mb.as_(e.n(value), ty())
+    lo = value % 2**32
+    hi = (value - lo) // 2**32
+    scaled = e.mb.operator_mul(e.mb.as_(e.n(hi), ty()), e.mb.as_(e.n(2**32), ty()))
+    return e.mb.operator_add(scaled, e.mb.as_(e.n(lo), ty()))
+
+
+def _all_ops(f):
+    return (
+        ["t_" + prim for prim in spec.PRIMS]
+        + ["s_" + s.name for s in spec.STRUCTS]
+        + ["n_" + n.name for n in spec.ENUMS]
+        + ["e"]
+        + [spec.result_name(ty) for ty in spec.results()]
+        + ["f_" + callee for callee in f.calls]
+        + [name for name, _ in f.params]
+    )
+
+
+_OPS = {}
+
+
+def ops(f):
+    """The ops of the function `f`'s const function, in order: those its body uses (found by generating the body
+    once, in a builder of its own, recording the ops it reads), so a call passes and unpacks only those."""
+    if f.name not in _OPS:
+        c = Ctx(EcoMb("jiff"), f)
+        f.gen(c)
+        _OPS[f.name] = [name for name in _all_ops(f) if name in c.used]
+        unused = {"f_" + callee for callee in f.calls} - c.used
+        assert not unused, (f.name, "declares calls it doesn't make", sorted(unused))
+    return _OPS[f.name]
+
+
+class Ctx:
+    """What a body generator writes with: the function `f`'s ops and the matrix's standard forms. Every value is an
+    expression of the staged code."""
+
+    def __init__(self, e, f):
+        self.e = e
+        self.mb = e.mb
+        self.f = f
+        self._n = 0
+        # the ops the body has read
+        self.used = set()
+
+    def fresh(self, prefix):
+        self._n += 1
+        return "__" + prefix + str(self._n)
+
+    def op(self, name):
+        self.used.add(name)
+        return graft(self.e, self.e.v("op_" + name))
+
+    # --- types and values ---
+
+    def ty(self, ty):
+        """The target type of the type reference `ty`."""
+        if spec.is_enum(ty):
+            return self.e.fld(self.op("n_" + ty), "type")
+        return self.op(("t_" if spec.is_prim(ty) else "s_") + ty)
+
+    def enum(self, name, variant):
+        """The enum `name`'s value `variant`."""
+        assert variant in spec.enum_named(name).variants, (name, variant)
+        n = self.op("n_" + name)
+        return self.mb.as_(self.e.call(self.e.fld(n, variant), self.e.tup()), self.e.fld(n, "type"))
+
+    def match(self, value, arms, bind=None):
+        """`match value`: `arms` is (variant, expression) pairs, every variant's; `bind` names the payload."""
+        return self.e.match_of(value, bind or self.fresh("m"), None, *[self.e.p(v, x) for v, x in arms])
+
+    def k(self, value, prim):
+        """The constant `value` as the prim `prim` (a bool constant for "bool")."""
+        if prim == "bool":
+            return self.mb.as_(self.e.b(value), self.ty("bool"))
+        return int_const(self.e, value, lambda: self.ty(prim))
+
+    def p(self, name):
+        """The parameter `name`."""
+        assert name in [n for n, _ in self.f.params], (self.f.name, name)
+        return self.op(name)
+
+    def v(self, name):
+        return self.e.v(name)
+
+    def let(self, name, value):
+        return self.e.let(name, value)
+
+    def set(self, place, value):
+        return self.mb.set(place, value)
+
+    def seq(self, *stmts):
+        return self.e.seq(*stmts)
+
+    def new(self, struct, **fields):
+        """A value of the struct `struct` from its fields."""
+        s = spec.struct_named(struct)
+        assert sorted(fields) == sorted(n for n, _ in s.fields), (struct, sorted(fields))
+        return self.mb.as_(self.e.rec(*[self.e.p(n, fields[n]) for n, _ in s.fields]), self.ty(struct))
+
+    def get(self, value, *fields):
+        return self.e.fld(value, *fields)
+
+    def wrap(self, value, prim):
+        """`value` (an int) as the int prim `prim`, wrapping (identity where the target has one int type)."""
+        return self.e.call_m(value, "wrap", self.ty(prim))
+
+    # --- operators ---
+
+    def add(self, a, b):
+        return self.mb.operator_add(a, b)
+
+    def sub(self, a, b):
+        return self.mb.operator_sub(a, b)
+
+    def mul(self, a, b):
+        return self.mb.operator_mul(a, b)
+
+    def div(self, a, b):
+        """Integer division truncating toward zero (Rust's `/`)."""
+        return self.mb.operator_div(a, b)
+
+    def rem(self, a, b):
+        """The remainder of truncating division (Rust's `%`)."""
+        return self.mb.operator_mod(a, b)
+
+    def neg(self, a):
+        return self.mb.operator_neg(a)
+
+    def eq(self, a, b):
+        return self.e.eq(a, b)
+
+    def ne(self, a, b):
+        return self.mb.operator_ne(a, b)
+
+    def lt(self, a, b):
+        return self.mb.operator_lt(a, b)
+
+    def le(self, a, b):
+        return self.mb.operator_le(a, b)
+
+    def gt(self, a, b):
+        return self.mb.operator_gt(a, b)
+
+    def ge(self, a, b):
+        return self.mb.operator_ge(a, b)
+
+    def and_(self, a, b):
+        return self.mb.operator_and(a, b)
+
+    def or_(self, a, b):
+        return self.mb.operator_or(a, b)
+
+    def not_(self, a):
+        return self.e.not_(a)
+
+    def xor(self, a, b):
+        return self.mb.operator_xor(a, b)
+
+    def shr(self, a, b):
+        return self.mb.operator_shr(a, b)
+
+    def shl(self, a, b):
+        return self.mb.operator_shl(a, b)
+
+    # --- control ---
+
+    def if_(self, cond, then, else_=None):
+        if else_ is None:
+            return self.e.if_only(cond, then)
+        return self.e.if_else(cond, then, else_)
+
+    def loop(self, label, *stmts):
+        return self.mb.labeled(label, self.mb.loop(self.e.seq(*stmts)))
+
+    def brk(self, label):
+        return self.mb.return_label(label)
+
+    def block(self, label, *stmts):
+        """A labeled block whose statements yield its value with `yield_(label, value)`."""
+        return self.mb.labeled(label, self.e.seq(*stmts))
+
+    def yield_(self, label, value):
+        return self.mb.return_to(label, value)
+
+    # --- functions ---
+
+    def call(self, name, *args):
+        """A call of the function `name` (one of `f.calls`): a fallible one's error is returned at once, its value
+        is the call's."""
+        assert name in self.f.calls, (self.f.name, name)
+        callee = spec.fn_named(name)
+        assert len(args) == len(callee.params), (name, len(args))
+        call = self.e.call(self.op("f_" + name), args[0] if len(args) == 1 else self.e.tup(*args))
+        if not callee.fallible:
+            return call
+        assert self.f.fallible, (self.f.name, "calls the fallible", name)
+        v = self.fresh("r")
+        return self.e.match_of(
+            call,
+            v,
+            None,
+            self.e.p("ok", self.e.v(v)),
+            self.e.p("err", self._leave(self._result("err", self.e.v(v)))),
+        )
+
+    def _result(self, variant, value):
+        r = self.op(spec.result_name(self.f.ret))
+        return self.mb.as_(self.e.call(self.e.fld(r, variant), value), self.e.fld(r, "type"))
+
+    def _leave(self, value):
+        """Leaves the body (the block labeled `fn`) with the function's value `value`."""
+        return self.mb.return_to(FN_LABEL, value)
+
+    def ret(self, value):
+        """Returns the function's value (`ok` of it for a fallible function)."""
+        if self.f.fallible:
+            return self._leave(self._result("ok", value))
+        return self._leave(value)
+
+    def error(self, variant, payload=None):
+        """An error value of the variant `variant`."""
+        (v,) = [v for v in spec.ERROR if v.name == variant]
+        assert (payload is None) == (v.payload is None), variant
+        err = self.op("e")
+        made = self.e.call(self.e.fld(err, variant), self.e.tup() if payload is None else payload)
+        return self.mb.as_(made, self.e.fld(err, "type"))
+
+    def fail(self, variant, payload=None):
+        """Returns the error of the variant `variant` (the function is fallible)."""
+        assert self.f.fallible, self.f.name
+        return self._leave(self._result("err", self.error(variant, payload)))
+
+    def fail_bounds(self, bound):
+        return self.fail("bounds", self.k(spec.bound_id(bound), "i8"))
+
+    def in_bounds(self, value, bound):
+        """`value()` (a thunk making an expression without effects, an i64) lies within the bound `bound`."""
+        b = spec.BOUND[bound]
+        return self.and_(self.ge(value(), self.k(b.min, "i64")), self.le(value(), self.k(b.max, "i64")))
+
+    def check(self, name, bound):
+        """Fails with the bound `bound` unless the i64 local `name` lies within it."""
+        return self.if_(self.not_(self.in_bounds(lambda: self.v(name), bound)), self.fail_bounds(bound))
+
+
+def module(e):
+    top = [e.let("d", e.define()), e.option_type_let()]
+    for f in spec.FNS:
+        prelude = []
+        take_argument(e, prelude, ops(f))
+        staged = const_eval_in(e, xx(e), loc(e), e.stage(e.mb.labeled(FN_LABEL, f.gen(Ctx(e, f)))))
+        const_fn(
+            e, top, f.name + "_b", "jiff." + f.name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged))))
+        )
+    top.append(e.finish(e.v("d")))
+    top.append(e.ret(e.rec(*[e.p(f.name, e.fld(e.v(f.name + "_b"), "func")) for f in spec.FNS])))
+    return top

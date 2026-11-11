@@ -1,0 +1,251 @@
+"""The jiff port's declarations, belonging to no target: its value types (structs of the abstract prims), its error
+union, the result unions of its fallible functions, and its functions (signature, failure, callees, body). The core
+(core.py, jiff.atz) and every kit derive from these.
+
+A type reference (`ty`) is a prim name (`PRIMS`), a struct name or an enum name. A fallible function returns its
+result union `r_<ret>`: `ok` with the value, `err` with an `error`.
+
+Bodies live in the area modules (`AREAS`, imported in definition order), which register their structs, enums, errors
+and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases and oracle templates (cases.py,
+oracle.py). A body generator takes the body context (core.Ctx) and yields the function body: a sequence of
+statements that returns (`c.ret`, `c.fail`). Its cases form a test root per target (`area_of`, table.py)."""
+
+from collections import namedtuple
+
+# The abstract prims every kit maps to a type of its target.
+PRIMS = ["i8", "i16", "i32", "i64", "bool"]
+
+Struct = namedtuple("Struct", ["name", "fields"])
+# `payload`: a type reference, or None (no payload).
+Variant = namedtuple("Variant", ["name", "payload"])
+# `params`: (name, ty); `ret`: ty; `fallible`: returns `r_<ret>`; `calls`: callee names; `gen(c)`: the body.
+Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
+# A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
+# struct's fields).
+Case = namedtuple("Case", ["fn", "args"])
+
+STRUCTS = []
+# (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
+Enum = namedtuple("Enum", ["name", "variants"])
+ENUMS = []
+FNS = []
+
+
+def struct(name, *fields):
+    STRUCTS.append(Struct(name, list(fields)))
+    return name
+
+
+def enum(name, *variants):
+    ENUMS.append(Enum(name, list(variants)))
+    return name
+
+
+def is_enum(ty):
+    return ty in [n.name for n in ENUMS]
+
+
+def enum_named(name):
+    (n,) = [n for n in ENUMS if n.name == name]
+    return n
+
+
+def fn(name, params, ret, fallible=False, calls=()):
+    """Registers the decorated body generator as the function `name`."""
+
+    def register(gen):
+        assert all(f.name != name for f in FNS), name
+        FNS.append(Fn(name, list(params), ret, fallible, list(calls), gen))
+        return gen
+
+    return register
+
+
+# --- bounds: jiff-core's `define_bounds!` table (bounds.rs), (name, prim, min, max) ---
+
+NANOS_PER_SEC = 1_000_000_000
+SECS_PER_MIN = 60
+SECS_PER_HOUR = 3600
+SECS_PER_CIVIL_DAY = 86400
+SECS_PER_CIVIL_WEEK = 7 * SECS_PER_CIVIL_DAY
+NANOS_PER_CIVIL_DAY = SECS_PER_CIVIL_DAY * NANOS_PER_SEC
+NANOS_PER_MICRO = 1000
+MICROS_PER_MILLI = 1000
+MILLIS_PER_SEC = 1000
+
+I32_MIN = -(2**31)
+I32_MAX = 2**31 - 1
+I64_MIN = -(2**63)
+I64_MAX = 2**63 - 1
+
+YEAR_MIN = -9999
+YEAR_MAX = 9999
+OFFSET_TOTAL_SECONDS_MAX = 25 * SECS_PER_HOUR + 59 * 60 + 59
+UNIX_EPOCH_SECONDS_MIN = -377705116800 + OFFSET_TOTAL_SECONDS_MAX
+UNIX_EPOCH_SECONDS_MAX = 253402300799 - OFFSET_TOTAL_SECONDS_MAX
+
+
+def _next_multiple_of(n, m):
+    return -(-n // m) * m
+
+
+DELTA_SECONDS_MAX = _next_multiple_of(
+    (UNIX_EPOCH_SECONDS_MAX - UNIX_EPOCH_SECONDS_MIN + 1) + OFFSET_TOTAL_SECONDS_MAX + SECS_PER_CIVIL_DAY,
+    SECS_PER_CIVIL_DAY,
+)
+UNIX_EPOCH_MILLIS_MIN = UNIX_EPOCH_SECONDS_MIN * MILLIS_PER_SEC
+UNIX_EPOCH_MILLIS_MAX = UNIX_EPOCH_SECONDS_MAX * MILLIS_PER_SEC
+
+# `what`: the quantity as jiff's error messages name it.
+Bound = namedtuple("Bound", ["name", "prim", "min", "max", "what"])
+
+BOUNDS = [
+    Bound("civil_day_nanosecond", "i64", 0, NANOS_PER_CIVIL_DAY - 1, "nanoseconds (in one civil day)"),
+    Bound("civil_day_second", "i32", 0, SECS_PER_CIVIL_DAY - 1, "seconds (in one civil day)"),
+    Bound("day", "i8", 1, 31, "day"),
+    Bound("day_of_year", "i16", 1, 366, "day-of-year"),
+    Bound("day_of_year_no_leap", "i16", 1, 365, "day-of-year (skipping Feb 29)"),
+    Bound("delta_seconds", "i64", -DELTA_SECONDS_MAX, DELTA_SECONDS_MAX, "seconds"),
+    Bound("hour", "i8", 0, 23, "hour"),
+    Bound("iso_week", "i8", 1, 53, "iso-week"),
+    Bound("iso_year", "i16", YEAR_MIN, YEAR_MAX, "iso-year"),
+    Bound("microsecond", "i16", 0, 999, "microsecond"),
+    Bound("millisecond", "i16", 0, 999, "millisecond"),
+    Bound("minute", "i8", 0, 59, "minute"),
+    Bound("month", "i8", 1, 12, "month"),
+    Bound("nanosecond", "i16", 0, 999, "nanosecond"),
+    Bound(
+        "nth_weekday",
+        "i32",
+        -(DELTA_SECONDS_MAX // SECS_PER_CIVIL_WEEK),
+        DELTA_SECONDS_MAX // SECS_PER_CIVIL_WEEK,
+        "nth weekday",
+    ),
+    Bound("nth_weekday_of_month", "i8", -5, 5, "nth weekday of month"),
+    Bound("offset_hours", "i8", -25, 25, "time zone offset hours"),
+    Bound("offset_minutes", "i8", -59, 59, "time zone offset minutes"),
+    Bound("offset_seconds", "i8", -59, 59, "time zone offset seconds"),
+    Bound(
+        "offset_total_seconds",
+        "i32",
+        -OFFSET_TOTAL_SECONDS_MAX,
+        OFFSET_TOTAL_SECONDS_MAX,
+        "time zone offset total seconds",
+    ),
+    Bound("second", "i8", 0, 59, "second"),
+    Bound("subsec_nanosecond", "i32", 0, NANOS_PER_SEC - 1, "subsecond nanosecond"),
+    Bound("signed_subsec_nanosecond", "i32", -(NANOS_PER_SEC - 1), NANOS_PER_SEC - 1, "subsecond nanosecond"),
+    Bound("timestamp_arithmetic_nanosecond", "i32", I32_MIN, I32_MAX, "nanosecond"),
+    Bound(
+        "unix_epoch_days",
+        "i32",
+        (UNIX_EPOCH_SECONDS_MIN - OFFSET_TOTAL_SECONDS_MAX) // SECS_PER_CIVIL_DAY,
+        (UNIX_EPOCH_SECONDS_MAX + OFFSET_TOTAL_SECONDS_MAX) // SECS_PER_CIVIL_DAY,
+        "Unix epoch days",
+    ),
+    Bound(
+        "unix_epoch_milliseconds", "i64", UNIX_EPOCH_MILLIS_MIN, UNIX_EPOCH_MILLIS_MAX, "Unix timestamp milliseconds"
+    ),
+    Bound(
+        "unix_epoch_microseconds",
+        "i64",
+        UNIX_EPOCH_MILLIS_MIN * MICROS_PER_MILLI,
+        UNIX_EPOCH_MILLIS_MAX * MICROS_PER_MILLI,
+        "Unix timestamp microseconds",
+    ),
+    Bound("unix_epoch_seconds", "i64", UNIX_EPOCH_SECONDS_MIN, UNIX_EPOCH_SECONDS_MAX, "Unix timestamp seconds"),
+    Bound("weekday_monday_zero", "i8", 0, 6, "weekday (Monday 0-indexed)"),
+    Bound("weekday_monday_one", "i8", 1, 7, "weekday (Monday 1-indexed)"),
+    Bound("weekday_sunday_zero", "i8", 0, 6, "weekday (Sunday 0-indexed)"),
+    Bound("weekday_sunday_one", "i8", 1, 7, "weekday (Sunday 1-indexed)"),
+    Bound("year", "i16", YEAR_MIN, YEAR_MAX, "year"),
+    Bound("year_ce", "i16", 1, YEAR_MAX, "CE year"),
+    Bound("year_bce", "i16", 1, YEAR_MAX + 1, "BCE year"),
+]
+
+BOUND = {b.name: b for b in BOUNDS}
+
+
+def bound_id(name):
+    """The `bounds` error's payload naming the bound `name`: its index in `BOUNDS`."""
+    return [b.name for b in BOUNDS].index(name)
+
+
+# --- the error union ---
+
+struct("date_ym", ("year", "i16"), ("month", "i8"))
+
+ERROR = []
+
+
+def error(name, payload=None):
+    """Registers the error union's variant `name` (an area module's own errors, in definition order)."""
+    assert all(v.name != name for v in ERROR), name
+    ERROR.append(Variant(name, payload))
+
+
+# a quantity outside its bound; the payload is the bound (`bound_id`)
+error("bounds", "i8")
+# a day past the end of the month
+error("date_invalid_day", "date_ym")
+# a day of year past the end of the year (the year)
+error("date_invalid_day_of_year", "i16")
+# Unix timestamp nanoseconds out of range
+error("unix_epoch_nanoseconds")
+
+
+def results():
+    """The result unions' value types: one per distinct return type of a fallible function, in definition order."""
+    out = []
+    for f in FNS:
+        if f.fallible and f.ret not in out:
+            out.append(f.ret)
+    return out
+
+
+def result_name(ty):
+    return "r_" + ty
+
+
+def area_of(f):
+    """The area (its module's name: `civil`, `time`, ...) whose namespace exports the function `f`."""
+    return f.gen.__module__.rsplit(".", 1)[1]
+
+
+def fn_named(name):
+    (f,) = [f for f in FNS if f.name == name]
+    return f
+
+
+def is_prim(ty):
+    return ty in PRIMS
+
+
+def struct_named(name):
+    (s,) = [s for s in STRUCTS if s.name == name]
+    return s
+
+
+def types_used():
+    """Every type reference a declaration uses, checked against the declared structs."""
+    refs = [ty for s in STRUCTS for _, ty in s.fields]
+    refs += [v.payload for v in ERROR if v.payload is not None]
+    refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
+    for ty in refs:
+        assert is_prim(ty) or is_enum(ty) or ty in [s.name for s in STRUCTS], ty
+    return refs
+
+
+# The area modules, in definition order (each registers its declarations when imported).
+from . import civil, time, duration, offset, timestamp  # noqa: E402
+
+AREAS = [civil, time, duration, offset, timestamp]
+
+from . import table  # noqa: E402
+
+assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
+
+types_used()
+for _f in FNS:
+    for _callee in _f.calls:
+        fn_named(_callee)

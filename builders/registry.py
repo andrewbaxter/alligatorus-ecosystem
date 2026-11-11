@@ -2,6 +2,7 @@
 Every entry is (module file, builder module, extra builder args); `project_of` finds a file's project, so a module
 importing another names only the file."""
 
+from .jiff import table as jiff_table
 from .matrix import table as matrix_table
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
@@ -275,6 +276,14 @@ PROJECTS = {
             "inarybay_unit",
             ("procedure_captures_outer_value",),
         ),
+    ],
+    "jiff": [
+        ("jiff.atz", "core", ()),
+        ("jiff-dynamic.atz", "kit_dynamic", ()),
+        ("jiff-wasm.atz", "kit_native", ("wasm",)),
+        ("jiff-llvm.atz", "kit_native", ("llvm",)),
+        ("jiff-js.atz", "kit_js", ()),
+        *jiff_table.entries(),
     ],
     "json": [
         ("json.atz", "json", ()),

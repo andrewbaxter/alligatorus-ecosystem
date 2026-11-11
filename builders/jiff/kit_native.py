@@ -1,0 +1,167 @@
+"""jiff-wasm.atz and jiff-llvm.atz: the jiff port on the wat and llvm targets, one module per target from this
+builder. Data is by value: a struct is the target's named record (`lib.record_declare`, given its fields by
+`lib.record_impl`; a record literal cast to it constructs one), a union a union-<target>.atz union.
+
+Exports, by the spec's names (spec.py):
+- every function, a function dependency (declared, then implemented, so bodies call each
+  other in any order): a module gets it when its code first calls it; it takes its parameters as a tuple (one as
+  itself); a fallible one returns its result union;
+- every struct's type (`date`, ...);
+- every enum (`weekday`, ...): `{type, <variant>...}`, a union of payload-less variants (a constructor takes `()`);
+- `e`, the error union, and `r_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
+  variant;
+- `fn_t_<name>`, every function's type.
+
+The abstract prims are the target's `i8 i16 i32 i64` and `i1` (bool)."""
+
+from ..eco_mb import p
+from . import core, kit, spec
+
+FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
+LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
+UNIONS = {"wasm": "union-wasm.atz", "llvm": "union-llvm.atz"}
+
+PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "bool": "i1"}
+
+
+class Body:
+    """Op values in a function body: the module's bindings one stage up."""
+
+    def __init__(self, e):
+        self.e = e
+
+    def _lo(self, name):
+        return self.e.lower(self.e.v(name))
+
+    def prim(self, prim):
+        return self._lo("t_" + PRIMS[prim])
+
+    def struct(self, name):
+        return self._lo("s_" + name)
+
+    def union(self, name):
+        return self._lo("u_" + name)
+
+    def enum_type(self, name):
+        return self.e.lower(self.e.fld(self.e.v("u_n_" + name), "type"))
+
+    def fn(self, name):
+        return self._lo("fn_" + name)
+
+    def param(self, name):
+        return self.e.v(name)
+
+    def core(self):
+        return self._lo("jiff")
+
+
+class SetupBody:
+    """The setup block's own bindings, where the types are made."""
+
+    def __init__(self, e):
+        self.e = e
+
+    def prim(self, prim):
+        return self.e.v("t_" + PRIMS[prim])
+
+    def struct(self, name):
+        return self.e.v("s_" + name)
+
+    def enum_type(self, name):
+        return self.e.v("ut_n_" + name)
+
+
+def _fn_t(e, params, ret):
+    return e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+
+
+def _ret_t(sb, f):
+    if f.fallible:
+        return sb.e.v("ut_" + spec.result_name(f.ret))
+    return kit.ty_of(sb, f.ret)
+
+
+def _union(e, out, sb, name, variants):
+    """The union-<target>.atz union `name`: `ut_<name>` its type, `u_<name>` its op value."""
+    tags = [variant for variant, _ in variants]
+    out.append(e.let("ud_" + name, e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(t) for t in tags]))))
+    payloads = []
+    for variant, payload in variants:
+        if payload is None:
+            ty = e.fld(e.v("lib"), "unit")
+        elif payload == "e":
+            ty = e.v("ut_e")
+        else:
+            ty = kit.ty_of(sb, payload)
+        payloads.append(p(variant, ty))
+    out.append(
+        e.let(
+            "ui_" + name,
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(p("union", e.fld(e.v("ud_" + name), "raw")), p("payloads", e.rec(*payloads))),
+            ),
+        )
+    )
+    out.append(e.let("ut_" + name, e.fld(e.v("ui_" + name), "type")))
+    ctors = [p(t, e.call_m(e.fld(e.v("ui_" + name), "make"), "get", e.s(t))) for t in tags]
+    out.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
+
+
+def module(e, kind):
+    sb = SetupBody(e)
+    setup = [e.let("lib", e.import_local("lib", LIBS[kind])), e.let("union", e.import_local("union", UNIONS[kind]))]
+    prims = sorted(set(PRIMS.values()))
+    for prim in prims:
+        setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
+    for s in spec.STRUCTS:
+        setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
+    for name, variants in kit.enums():
+        _union(e, setup, sb, name, variants)
+    for s in spec.STRUCTS:
+        fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in s.fields])
+        setup.append(e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
+    for name, variants in kit.unions():
+        _union(e, setup, sb, name, variants)
+    for f in spec.FNS:
+        setup.append(e.let("fn_t_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], _ret_t(sb, f))))
+    exported = ["t_" + prim for prim in prims]
+    exported += ["s_" + s.name for s in spec.STRUCTS]
+    exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
+    exported += ["fn_t_" + f.name for f in spec.FNS]
+    setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
+
+    x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("lib", e.import_local("lib", LIBS[kind]))]
+    x.append(e.let("k", e.lower(e.mb.seq(setup))))
+    for n in exported:
+        x.append(e.let(n, e.fld(e.v("k"), n)))
+    for f in spec.FNS:
+        x.append(
+            e.let(
+                "fn_" + f.name,
+                e.call(
+                    e.fld(e.v("lib"), "func_declare"),
+                    e.rec(
+                        p("name", e.s("jiff_" + f.name)),
+                        p("params", e.tup(*[e.s(n) for n, _ in f.params])),
+                        p("ty", e.v("fn_t_" + f.name)),
+                    ),
+                ),
+            )
+        )
+    body = Body(e)
+    for f in spec.FNS:
+        code = e.seq(e.ret(kit.core_call(e, body, f)))
+        x.append(
+            e.let(
+                "fn_" + f.name,
+                e.call(e.fld(e.v("lib"), "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
+            )
+        )
+    exports = [e.p(f.name, e.v("fn_" + f.name)) for f in spec.FNS]
+    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.STRUCTS]
+    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
+    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
+    exports += [p("fn_t_" + f.name, e.v("fn_t_" + f.name)) for f in spec.FNS]
+    x.append(e.ret(e.rec(*exports)))
+    return x

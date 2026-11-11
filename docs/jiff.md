@@ -1,0 +1,129 @@
+# jiff
+
+A port of the Rust datetime library [jiff](https://github.com/BurntSushi/jiff), pinned at **jiff 0.2.38** with
+**jiff-core 0.1.2** (the sources in the cargo registry: `~/.cargo/registry/src/*/jiff-0.2.38`,
+`.../jiff-core-0.1.2`; 0.2.39's `jiff-static` is not in the local registry, so the oracle can't build 0.2.39).
+
+Builders in `builders/jiff/`, modules in `code/jiff/`, tests in `tests/jiff/`.
+
+## Shape: one logic core, one kit per target
+
+Like `json.atz` and the target matrix (`matrix.atz` + `kit_*.py`), the datetime logic is written once and every
+target gives it a representation.
+
+- `jiff.atz` is the core: one const function per jiff function (`jiff.<name>`). Called from inside a target
+  function body with a record of ops (values of the caller's target), it stages the function's body in the caller's
+  context, so the code belongs to whatever target the caller builds for. The bodies use only the standard forms
+  of the target matrix (operators, `as` from constants, `x.wrap(T)`, `if`, `loop`/`labeled`, `match`, struct fields,
+  calls): code written that way works on every target.
+- `builders/jiff/spec.py` declares the library: its structs (a jiff value type: `Date {year, month, day}`, ...),
+  its error union, and its functions (name, parameters, return type, whether it fails, the functions it calls, and
+  its body generator). Everything else derives from the spec: `jiff.atz`'s exports, every kit's declarations and
+  definitions, the tests.
+- A kit (`jiff-<target>.atz`, `builders/jiff/kit_<target>.py`) defines the spec's structs and error union as its
+  target's declarations and each function as a target function whose body is the core's const function call.
+  Apps import the kit and call the functions; on the library targets (wat, llvm, js) the functions are function
+  dependencies, so an app gets only those it uses.
+
+### Ops a body is staged over
+
+- `t_<prim>`: the target's type for each abstract prim of the spec (`i8 i16 i32 i64 bool`).
+- `s_<struct>`: each struct's type (a record literal cast to it constructs one).
+- `n_<enum>`: each enum (a Rust enum without payloads: `weekday`, ...), a union of payload-less variants.
+- `e`: the error union; `r_<ty>`: the result union of each fallible function's return type, `ok(T) | err(e)`.
+- `f_<fn>`: each function the body calls.
+- the function's parameters by name.
+
+A body is a block labeled `fn` whose value is the function's (in the language a `return` leaves the innermost block,
+so a body leaves through the label). A call of a fallible function matches its result and returns an `err` at
+once (Rust's `?`).
+
+### Per-target base functionality
+
+| | ints | bool | struct | union (enum, error, result) |
+|---|---|---|---|---|
+| dynamic | `byte short int long` | `bool` | declared record | definition-set union |
+| wat | `i8 i16 i32 i64` | `i1` | named `wasm.record` (by value) | union-wasm.atz |
+| llvm | `i8 i16 i32 i64` | `i1` | named `llvm.record` (by value) | union-llvm.atz |
+| js | `bigint` for every int (js's exact integer; `/` truncates as Rust's does) | `bool` | `js.record` | `js.tagged` |
+
+Errors are values on every target: a fallible function returns its result union, as Rust's `Result` (wat 2.0 has
+no exceptions, and one error channel keeps the core free of per-target code).
+
+Conversions between int widths are `x.wrap(T)` (identity on js). Rust's checked arithmetic (jiff returns errors on
+overflow rather than wrapping) is written as range checks before the operation, which hold whether the target wraps
+(native) or is unbounded (js bigint). jiff's `i128` nanosecond arithmetic is done in (seconds, nanoseconds) pairs.
+
+### Errors
+
+jiff's `Error` is a chain of messages; the port keeps the error *kinds* as the `error` union (a range error names the
+bounded quantity and its value and bounds; special bounds errors name their inputs; parse errors name the format
+and position), so callers match on them (`bounds` carries the bound's index in `spec.BOUNDS`, jiff-core's table, with its
+`what` text and range). Error text (the messages jiff prints) comes with the formatting phase. Tests check kinds,
+never text.
+
+## Testing: oracle values
+
+Test cases are data, in each area module (`CASES`): a function and its arguments. The oracle (`python3 -m
+builders.jiff.oracle DIR`) writes a Rust program over the real crates (each area's `ORACLE` templates) that
+evaluates every case and prints the result (a value, or the error's text, mapped to the error variant by
+`oracle.error_of`); the results are checked in as `builders/jiff/expected.json`. Each kit
+has a test root (`jiff-<target>-test.atz`) that calls every case and compares the result with the expected one,
+exiting (or panicking, on dynamic) with the failing case's index, as the target matrix does; `tests/jiff/*.att`
+run them.
+
+## Scope
+
+Ported, in phases:
+
+1. civil: `Date`, `Time`, `DateTime`, `Weekday`, `ISOWeekDate`, eras; `Timestamp`, `SignedDuration`, `Offset`
+   (jiff-core's primitives and their jiff wrappers)
+2. `Span`, units, rounding, calendar arithmetic (`checked_add`, `until`/`since`, `round`, `total`)
+3. time zones: fixed offsets, POSIX TZ strings, TZif data, the zoneinfo database (read from the filesystem where
+   the target has one; embedded at compile time by a const function where it doesn't), ambiguity resolution,
+   transitions; `Zoned`
+4. formatting and parsing: Temporal / RFC 9557 / ISO 8601, RFC 2822, `strftime`/`strptime`, the friendly duration
+   format
+
+Not ported: serde, `std::time` interop, Windows/Android system time zone discovery, `jiff-static`'s proc macros
+(the compile-time database embedding replaces them), logging.
+
+## Compiler changes
+
+None in this branch. The one the port needed (dynamic records over 255 JVM parameter slots failed with
+`ClassFormatError`: a record's class now has a no-argument constructor and its fields are set after) landed on
+master in 98621952.
+
+## Compiler limits worked around (to review)
+
+- one staged body can't exceed what a root method chunk holds ("method body cannot be split: no chunk boundary
+  within 32000 bytes"): test cases are staged 25 per function (`roots.CHUNK`);
+- a module's root class can't exceed the JVM class size (`ClassTooLargeException`): one test root per target and
+  area (`table.py`);
+- on wasm (wasi `proc_exit`) a failing case index above 125 shows as an invalid exit status (still a failure).
+
+## Status
+
+2026-11-10: civil (Date, Weekday, ISOWeekDate, Era, Date/Time/DateTime `with` builders), Time, DateTime,
+SignedDuration, Offset, Timestamp: 227 functions, 1974 oracle cases, all green on dynamic, wat, llvm and js. Not yet:
+i128/f64 methods, `Option`-returning methods are ported as fallible (an error variant per `None`), Span, rounding,
+time zones, Zoned, formatting/parsing.
+
+## Layout
+
+`builders/jiff/`: `spec.py` (declarations, bounds table), `core.py` (jiff.atz, `Ctx`), `kit.py` + `kit_dynamic.py`,
+`kit_native.py` (wat, llvm), `kit_js.py`, `checks.py` + `roots.py` + `table.py` (test roots), `cases.py` +
+`oracle.py`; the areas
+(`spec.AREAS`, in definition order): `civil.py`, `time.py`, `duration.py`, `offset.py`, `timestamp.py`.
+
+## Decisions (user, 2026-11-11)
+
+- `f64` is a prim (it exists on every target: dynamic `double`, wat/llvm `f64`, js `number`).
+- `i128` is target-specific: each target's own 128-bit integer where it has one (llvm `i128`, js `bigint`), the
+  target's own representation where it has none.
+- `Option` returns use the targets' real options (`types.option`, option-wasm/option-llvm, js some/none tagged).
+- Methods that panic in jiff return an error instead.
+- Text formats take and return the target's string type (not json.atz's byte reader/writer ops: json is a binary
+  format, text formats are not).
+- The time zone database is imported (`import_git` of the IANA tz source, as webidl imports webref) and compiled to
+  TZif by the module itself: jiff's `zic` (src/tz/zic.rs) is ported.

@@ -1,0 +1,55 @@
+"""What every jiff kit shares: the record of ops a function body's const function call takes (core.ops), built from
+a kit's `Body`, which gives each op's value where the body is staged:
+
+    prim(prim)          the target type of an abstract prim
+    struct(name)        a struct's type
+    union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
+                        `e` or a result union `r_<ty>`)
+    fn(name)            a function's value
+    param(name)         a parameter of the function the body belongs to
+    core()              jiff.atz, the core"""
+
+from . import core, spec
+
+
+def ty_of(body, ty):
+    """The target type of the type reference `ty`."""
+    if spec.is_prim(ty):
+        return body.prim(ty)
+    if spec.is_enum(ty):
+        return body.enum_type(ty)
+    return body.struct(ty)
+
+
+def op_value(e, body, f, name):
+    if name.startswith("t_"):
+        return body.prim(name[2:])
+    if name.startswith("s_"):
+        return body.struct(name[2:])
+    if name == "e" or name.startswith("r_") or name.startswith("n_"):
+        return body.union(name)
+    if name.startswith("f_"):
+        return body.fn(name[2:])
+    assert name in [n for n, _ in f.params], (f.name, name)
+    return body.param(name)
+
+
+def core_call(e, body, f):
+    """The call of `f`'s const function in jiff.atz: the function's body, staged here."""
+    ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f)]
+    return e.call(e.fld(body.core(), f.name), e.rec(*ops))
+
+
+def enums():
+    """(name, [(variant, None)]) of every enum's union (`n_<enum>`): made before any struct is given its fields."""
+    return [("n_" + n.name, [(v, None) for v in n.variants]) for n in spec.ENUMS]
+
+
+def unions():
+    """(name, [(variant, payload ty or None)]) of the unions made after the structs: the error union `e`, then the
+    result unions."""
+    out = [("e", [(v.name, v.payload) for v in spec.ERROR])]
+    for ty in spec.results():
+        out.append((spec.result_name(ty), [("ok", ty), ("err", "e")]))
+    return out
+
