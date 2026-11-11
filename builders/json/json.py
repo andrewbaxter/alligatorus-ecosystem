@@ -180,6 +180,24 @@ def take_argument(e, out, names):
     take_fields(e, out, e.v("argv"), names, "op_")
 
 
+def ops_module(e, qual, entries):
+    """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
+    jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `op_<op>` to its
+    argument's fields and stages `code()` in the caller's context. The module yields them by name."""
+    top = [e.let("d", e.define()), e.option_type_let()]
+    for name, ops, code in entries:
+        prelude = []
+        take_argument(e, prelude, ops)
+        staged_code = code()
+        staged = const_eval_in(e, xx(e), loc(e), e.stage(staged_code))
+        const_fn(
+            e, top, name + "_b", qual + "." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged))))
+        )
+    top.append(e.finish(e.v("d")))
+    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _ in entries])))
+    return top
+
+
 def _const_func(e, top, name, ops, gen, extra=()):
     """The json const function `name` taking the record of ops `ops`, staging `gen` in the caller's context."""
     prelude = []

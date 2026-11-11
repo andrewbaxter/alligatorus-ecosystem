@@ -113,6 +113,8 @@ _CONTEXT_ERRORS = [
     ("unsigned duration exceeds Jiff's limits", "duration_range_unsigned"),
     ("adding signed duration to time zone offset overflowed", "offset_overflow_add_signed_duration"),
     ("signed duration overflows time zone offset", "offset_overflow_signed_duration"),
+    ("could not convert non-finite floating point seconds", "signed_duration_convert_non_finite"),
+    ("parameter 'floating point seconds' is not in the required range", "signed_duration_float_out_of_range"),
 ]
 
 

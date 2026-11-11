@@ -1,7 +1,9 @@
 """Signed durations (jiff signed_duration.rs).
 
 jiff's `Option`-returning operations (`checked_*`, `try_from_*`) return an option (`OSD`); the operations jiff panics
-in on overflow (`new`, `abs`) are fallible, failing with `signed_duration_overflow`.
+in on overflow (`new`, `abs`, `from_<unit>_i128`) are fallible, failing with `signed_duration_overflow`; those
+panicking on a bad float (`from_secs_f64`, `mul_f64`, `div_f64`) fail with the error of `try_from_secs_f64` they
+unwrap. The i128 totals and constructors use int128.py's functions. jiff's f32 methods aren't ported (no f32 prim).
 
 The statement helpers here (`sd_add`, `balance`, `add_overflows`, ...) are shared with offset.py and timestamp.py,
 which do signed duration arithmetic inside their own bodies (with their own errors)."""
@@ -401,6 +403,172 @@ def signed_duration_checked_div(c):
     )
 
 
+# --- i128 totals and constructors ---
+
+I128_TOTALS = ["i128_from_i64", "i128_mul", "i128_add"]
+
+
+def i128_total(c, secs, sub, per_sec):
+    """`secs * per_sec + sub` as an i128 (`secs()`, `sub()` thunks of i64 values): jiff's `as_<unit>` totals, which
+    never overflow an i128."""
+    wide = lambda x: c.call("i128_from_i64", x)  # noqa: E731
+    return c.call("i128_add", c.call("i128_mul", wide(secs()), wide(k64(c, per_sec))), wide(sub()))
+
+
+def _as_total(c, per_sec):
+    d = _d(c)
+    sub = lambda: c.wrap(c.div(c.get(d(), "nanos"), k32(c, NANOS_PER_SEC // per_sec)), "i64")  # noqa: E731
+    return c.ret(i128_total(c, lambda: c.get(d(), "secs"), sub, per_sec))
+
+
+@fn("signed_duration_as_millis", [("duration", SD)], "i128", calls=I128_TOTALS)
+def signed_duration_as_millis(c):
+    return _as_total(c, 1000)
+
+
+@fn("signed_duration_as_micros", [("duration", SD)], "i128", calls=I128_TOTALS)
+def signed_duration_as_micros(c):
+    return _as_total(c, 1_000_000)
+
+
+@fn("signed_duration_as_nanos", [("duration", SD)], "i128", calls=I128_TOTALS)
+def signed_duration_as_nanos(c):
+    return _as_total(c, NANOS_PER_SEC)
+
+
+I128_SPLIT = ["i128_from_i64", "i128_div", "i128_rem", "i128_to_i64", "i128_as_i64"]
+
+
+def i128_split(c, name, per_sec, out_of_range, done):
+    """Splits the i128 parameter `name` of a unit `per_sec` to the second into whole seconds and the remainder:
+    `out_of_range()` leaves when the seconds don't fit an i64, else `done(secs, rem)` (expressions: i64 seconds, i64
+    remainder, `|rem| < per_sec`)."""
+    per = lambda: c.call("i128_from_i64", k64(c, per_sec))  # noqa: E731
+    rem = c.call("i128_as_i64", c.call("i128_rem", c.p(name), per()))
+    return c.match(
+        c.call("i128_to_i64", c.call("i128_div", c.p(name), per())),
+        [("some", c.seq(c.let("rem", rem), done(c.v("secs"), c.v("rem")))), ("none", out_of_range())],
+        bind="secs",
+    )
+
+
+def _try_from_i128(c, name, per_sec, out_of_range, done):
+    """`SignedDuration::try_from_<unit>_i128` of the i128 parameter `name`: `done(v)` with the duration."""
+    nanos = lambda rem: c.mul(c.wrap(rem, "i32"), k32(c, NANOS_PER_SEC // per_sec))  # noqa: E731
+    return i128_split(c, name, per_sec, out_of_range, lambda secs, rem: done(sd_value(c, secs, nanos(rem))))
+
+
+# (unit, the parameter's name, the unit's count per second)
+I128_UNITS = [("millis", "millis", 1000), ("micros", "micros", 1_000_000), ("nanos", "nanos", NANOS_PER_SEC)]
+
+
+def _i128_constructors(unit, name, per_sec):
+    @fn("signed_duration_try_from_" + unit + "_i128", [(name, "i128")], OSD, calls=I128_SPLIT)
+    def try_from(c):
+        return _try_from_i128(c, name, per_sec, lambda: _none(c), lambda v: _some(c, v))
+
+    # jiff panics when the seconds overflow an i64
+    @fn("signed_duration_from_" + unit + "_i128", [(name, "i128")], SD, fallible=True, calls=I128_SPLIT)
+    def from_(c):
+        return _try_from_i128(c, name, per_sec, lambda: _overflow(c), c.ret)
+
+
+for _unit, _name, _per in I128_UNITS:
+    _i128_constructors(_unit, _name, _per)
+
+
+# --- f64 conversions ---
+
+
+def f64k(c, x):
+    return c.k(float(x), "f64")
+
+
+def _f64_i64_bound(c):
+    """`i64::MIN as f64` (-2^63, exact), built from an i64 constant."""
+    return c.to_float(k64(c, I64_MIN))
+
+
+def _as_f64(c, d, secs_scale, nanos_per):
+    """`(secs as f64) * secs_scale + (nanos as f64) / nanos_per` of the signed duration `d()` (no scaling of the
+    seconds when `secs_scale` is None)."""
+    secs = c.to_float(c.get(d(), "secs"))
+    if secs_scale is not None:
+        secs = c.mul(secs, f64k(c, secs_scale))
+    return c.add(secs, c.div(c.to_float(c.get(d(), "nanos")), f64k(c, nanos_per)))
+
+
+@fn("signed_duration_as_secs_f64", [("duration", SD)], "f64")
+def signed_duration_as_secs_f64(c):
+    return c.ret(_as_f64(c, _d(c), None, NANOS_PER_SEC))
+
+
+@fn("signed_duration_as_millis_f64", [("duration", SD)], "f64")
+def signed_duration_as_millis_f64(c):
+    return c.ret(_as_f64(c, _d(c), 1000, 1_000_000))
+
+
+# a non-finite f64 converted to a signed duration
+error("signed_duration_convert_non_finite")
+# an f64 of seconds outside `i64::MIN as f64 ..= i64::MAX as f64`
+error("signed_duration_float_out_of_range")
+
+
+@fn("signed_duration_try_from_secs_f64", [("secs", "f64")], SD, fallible=True)
+def signed_duration_try_from_secs_f64(c):
+    """jiff's `try_from_secs_f64`. Rust's `as i64` saturates: the one value in range that doesn't fit is
+    `i64::MAX as f64` (2^63), which saturates to `i64::MAX`. `fract` is `secs - trunc(secs)`, with the truncation
+    the converted seconds (exact: below 2^52 in magnitude a truncated double converts exactly, above it every double
+    is an integer); `round` is half away from zero over the exact difference to the truncation. A rounded nanosecond
+    of 10^9 needs a fraction, so seconds below 2^52 in magnitude: the carry into the seconds never overflows (jiff's
+    `checked_add` there can't fail)."""
+    x, s, n = (lambda: c.v("x")), (lambda: c.v("s")), (lambda: c.v("n"))
+    y, t, r = (lambda: c.v("y")), (lambda: c.v("t")), (lambda: c.v("r"))
+    return c.seq(
+        c.let("x", c.p("secs")),
+        c.if_(c.not_(c.eq(c.sub(x(), x()), f64k(c, 0))), c.fail("signed_duration_convert_non_finite")),
+        c.if_(
+            c.not_(c.and_(c.le(_f64_i64_bound(c), x()), c.le(x(), c.neg(_f64_i64_bound(c))))),
+            c.fail("signed_duration_float_out_of_range"),
+        ),
+        c.let("s", c.if_(c.ge(x(), c.neg(_f64_i64_bound(c))), k64(c, I64_MAX), c.trunc(x(), "i64"))),
+        c.let("y", c.mul(c.sub(x(), c.to_float(s())), f64k(c, NANOS_PER_SEC))),
+        c.let("t", c.trunc(y(), "i64")),
+        c.let("r", c.sub(y(), c.to_float(t()))),
+        c.if_(c.ge(r(), f64k(c, 0.5)), c.set(t(), c.add(t(), k64(c, 1)))),
+        c.if_(c.le(r(), f64k(c, -0.5)), c.set(t(), c.sub(t(), k64(c, 1)))),
+        c.let("n", c.wrap(t(), "i32")),
+        c.if_(c.eq(n(), k32(c, NANOS_PER_SEC)), c.seq(c.set(s(), c.add(s(), k64(c, 1))), c.set(n(), k32(c, 0)))),
+        c.if_(c.eq(n(), k32(c, -NANOS_PER_SEC)), c.seq(c.set(s(), c.sub(s(), k64(c, 1))), c.set(n(), k32(c, 0)))),
+        c.ret(sd_value(c, s(), n())),
+    )
+
+
+# jiff panics where `try_from_secs_f64` fails: these fail with its error
+FROM_F64 = "signed_duration_try_from_secs_f64"
+
+
+@fn("signed_duration_from_secs_f64", [("secs", "f64")], SD, fallible=True, calls=[FROM_F64])
+def signed_duration_from_secs_f64(c):
+    return c.ret(c.call(FROM_F64, c.p("secs")))
+
+
+@fn("signed_duration_mul_f64", [("duration", SD), ("rhs", "f64")], SD, fallible=True, calls=[FROM_F64])
+def signed_duration_mul_f64(c):
+    return c.ret(c.call(FROM_F64, c.mul(c.p("rhs"), _as_f64(c, _d(c), None, NANOS_PER_SEC))))
+
+
+@fn("signed_duration_div_f64", [("duration", SD), ("rhs", "f64")], SD, fallible=True, calls=[FROM_F64])
+def signed_duration_div_f64(c):
+    return c.ret(c.call(FROM_F64, c.div(_as_f64(c, _d(c), None, NANOS_PER_SEC), c.p("rhs"))))
+
+
+@fn("signed_duration_div_duration_f64", [("lhs", SD), ("rhs", SD)], "f64")
+def signed_duration_div_duration_f64(c):
+    a, b = _lhs_rhs(c)
+    return c.ret(c.div(_as_f64(c, a, NANOS_PER_SEC, 1), _as_f64(c, b, NANOS_PER_SEC, 1)))
+
+
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
 
 CASES = []
@@ -511,6 +679,95 @@ for d, f in [
 for d, f in [(sd(I64_MIN), -1), (sd(I64_MIN + 1), -1), (sd(-10, -1), 3), (sd(4_294_967_299), -(2**31)), (SD_MIN, 2)]:
     case("signed_duration_checked_div", d, f)
 
+# i128 totals
+for d in [sd(12, 123_456_789), sd(-12, -123_456_789), SD_MAX, SD_MIN, sd(0, -999_999), sd(0)]:
+    for name in ["as_millis", "as_micros", "as_nanos"]:
+        case("signed_duration_" + name, d)
+# i128 constructors: around zero, past i64, at and past the seconds' i64 bounds
+for unit, _, per in I128_UNITS:
+    for x in [
+        0,
+        12_456,
+        -12_456,
+        per - 1,
+        -(per + 1),
+        1_208_925_819_614_629_174_706_176 // (NANOS_PER_SEC // per),
+        I64_MAX * per + per - 1,
+        I64_MAX * per + per,
+        I64_MIN * per - (per - 1),
+        I64_MIN * per - per,
+        2**127 - 1,
+        -(2**127) + 1,
+    ]:
+        case("signed_duration_try_from_" + unit + "_i128", x)
+        case("signed_duration_from_" + unit + "_i128", x)
+
+# f64: exact and rounded fractions, halves, the f64 bounds of i64 seconds
+F64_DURATIONS = [sd(12, 123_456_789), sd(-12, -123_456_789), sd(0, 1), SD_MAX, SD_MIN, sd(2**53 + 1, 999_999_999)]
+for d in F64_DURATIONS:
+    case("signed_duration_as_secs_f64", d)
+    case("signed_duration_as_millis_f64", d)
+SECS_F64 = [
+    0.0,
+    -0.0,
+    12.123456789,
+    -12.123456789,
+    1.5,
+    -1.5,
+    0.0000000005,
+    -0.0000000005,
+    0.0000000015,
+    0.4999999999999999,
+    0.9999999999999999,
+    -0.9999999999999999,
+    1.9999999999,
+    1e-300,
+    4503599627370495.5,
+    -4503599627370495.5,
+    4503599627370497.0,
+    9007199254740993.0,
+    9.223372036854775e18,
+    float(2**63),
+    -float(2**63),
+    float(2**63) * (1 + 2**-52),
+    -float(2**63) * (1 + 2**-52),
+    1e300,
+    -1e300,
+]
+for x in SECS_F64:
+    case("signed_duration_try_from_secs_f64", x)
+for x in [12.123456789, -0.5, float(2**63), 1e19]:
+    case("signed_duration_from_secs_f64", x)
+for d, f in [
+    (sd(12, 123_456_789), 2.5),
+    (sd(-12, -123_456_789), -0.1),
+    (sd(1), 1e-10),
+    (sd(1), 0.0),
+    (sd(-1), 0.0),
+    (SD_MAX, 2.0),
+    (SD_MAX, 1e300),
+    (sd(3, 333_333_333), 3.0),
+]:
+    case("signed_duration_mul_f64", d, f)
+for d, f in [
+    (sd(12, 123_456_789), 2.5),
+    (sd(-12, -123_456_789), -0.1),
+    (sd(1), 3.0),
+    (sd(1), 0.0),
+    (sd(0), 0.0),
+    (SD_MAX, 0.5),
+    (sd(1), 1e-300),
+]:
+    case("signed_duration_div_f64", d, f)
+for a, b in [
+    (sd(12, 600_000_000), sd(6, 300_000_000)),
+    (sd(-1), sd(3)),
+    (SD_MAX, sd(0, 1)),
+    (SD_MIN, SD_MAX),
+    (sd(0, 1), sd(-7, -1)),
+]:
+    case("signed_duration_div_duration_f64", a, b)
+
 
 # --- the oracle (oracle.py) ---
 
@@ -537,6 +794,16 @@ for _name in ["saturating_add", "saturating_sub"]:
 ORACLE["signed_duration_checked_mul"] = "{S0}.checked_mul({a1})"
 ORACLE["signed_duration_checked_div"] = "{S0}.checked_div({a1})"
 ORACLE["signed_duration_saturating_mul"] = "{S0}.saturating_mul({a1})"
+for _name in ["as_millis", "as_micros", "as_nanos", "as_secs_f64", "as_millis_f64"]:
+    ORACLE["signed_duration_" + _name] = "{S0}." + _name + "()"
+for _unit, _, _ in I128_UNITS:
+    ORACLE["signed_duration_try_from_" + _unit + "_i128"] = SDT + "::try_from_" + _unit + "_i128({a0}i128)"
+    ORACLE["signed_duration_from_" + _unit + "_i128"] = "sd_catch(|| " + SDT + "::from_" + _unit + "_i128({a0}i128))"
+ORACLE["signed_duration_try_from_secs_f64"] = SDT + "::try_from_secs_f64({a0}f64)"
+ORACLE["signed_duration_from_secs_f64"] = "sd_expect(|| " + SDT + "::from_secs_f64({a0}f64))"
+ORACLE["signed_duration_mul_f64"] = "sd_expect(|| {S0}.mul_f64({a1}f64))"
+ORACLE["signed_duration_div_f64"] = "sd_expect(|| {S0}.div_f64({a1}f64))"
+ORACLE["signed_duration_div_duration_f64"] = "{S0}.div_duration_f64({S1})"
 
 ORACLE_ARGS = {
     SD: ("S", SDT + "::new({secs}, {nanos})"),
@@ -544,7 +811,8 @@ ORACLE_ARGS = {
 
 ORACLE_ENUM_ARGS = {}
 
-# `sd_catch`: a panic as the `signed_duration_overflow` error (oracle.error_of).
+# `sd_catch`: a panic as the `signed_duration_overflow` error (oracle.error_of); `sd_expect`: a panic of
+# `from_secs_f64` (`mul_f64`, `div_f64`) as the error of `try_from_secs_f64` it unwrapped.
 ORACLE_OUT = """
 impl Out for jiff::SignedDuration {
     fn out(&self) -> String {
@@ -557,6 +825,17 @@ const SD_OVERFLOW: &str = "jiff-port: signed duration overflow";
 fn sd_catch<T>(f: impl FnOnce() -> T + std::panic::UnwindSafe) -> Result<T, &'static str> {
     std::panic::set_hook(Box::new(|_| {}));
     let r = std::panic::catch_unwind(f).map_err(|_| SD_OVERFLOW);
+    let _ = std::panic::take_hook();
+    r
+}
+
+// jiff's `.expect("finite and in-bounds f64")` panics: the error it unwrapped, as its text.
+fn sd_expect<T>(f: impl FnOnce() -> T + std::panic::UnwindSafe) -> Result<T, String> {
+    std::panic::set_hook(Box::new(|_| {}));
+    let r = std::panic::catch_unwind(f).map_err(|p| {
+        let text = p.downcast_ref::<String>().unwrap();
+        text.strip_prefix("finite and in-bounds f64: ").unwrap().to_string()
+    });
     let _ = std::panic::take_hook();
     r
 }

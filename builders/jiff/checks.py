@@ -2,8 +2,9 @@
 with constant arguments and compares the result with the oracle's expected one (expected.json), reporting the
 case's index (1-based) through the root's `fail` when they differ.
 
-An expected value is a JSON value of the function's return type (an int, a float, a bool, an enum's variant name, an
-object of a struct's fields, an option's `{"some": value}` or `{"none": null}`);
+An expected value is a JSON value of the function's return type (an int, a float, a bool, an enum's variant name or
+`{variant: payload}` for a variant carrying one, an object of a struct's fields, an option's `{"some": value}` or
+`{"none": null}`);
 a fallible function's is `{"ok": value}` or `{"err": [variant, payload]}` (payload null without one).
 
 A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py) and
@@ -31,6 +32,8 @@ def const(e, body, ty, value):
         return _i128(e, body, value)
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
+    if ty == "f64":
+        return e.mb.as_(e.n(value), body.prim("f64"))
     if spec.is_prim(ty):
         return core.int_const(e, value, lambda: body.prim(ty))
     if spec.is_option(ty):
@@ -39,23 +42,35 @@ def const(e, body, ty, value):
             return e.call(e.fld(o, "some"), const(e, body, spec.option_inner(ty), value["some"]))
         return e.call(e.fld(o, "none"), e.tup())
     if spec.is_enum(ty):
-        n = body.union(ty)
-        return e.mb.as_(e.call(e.fld(n, value), e.tup()), e.fld(body.union(ty), "type"))
+        # a payload-less variant is its name; one with a payload `{variant: payload}`
+        variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
+        payload_ty = spec.enum_named(ty).payloads[variant]
+        arg = e.tup() if payload_ty is None else const(e, body, payload_ty, payload)
+        return e.mb.as_(e.call(e.fld(body.union(ty), variant), arg), e.fld(body.union(ty), "type"))
     s = spec.struct_named(ty)
     return e.mb.as_(e.rec(*[e.p(n, const(e, body, fty, value[n])) for n, fty in s.fields]), body.struct(ty))
 
 
 def _differs(e, body, ty, got, value):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`."""
+    global _N
     if ty == "i128":
         return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
     if spec.is_prim(ty):
         return e.mb.operator_ne(got(), const(e, body, ty, value))
     if spec.is_enum(ty):
-        arms = [e.p(v, e.mb.as_(e.b(v != value), body.prim("bool"))) for v in spec.enum_named(ty).variants]
-        return e.match_of(got(), "__n", None, *arms)
+        _N += 1
+        name = "__n" + str(_N)
+        n = spec.enum_named(ty)
+        variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
+        arms = []
+        for v in n.variants:
+            if v == variant and n.payloads[v] is not None:
+                arms.append(e.p(v, _differs(e, body, n.payloads[v], lambda: e.v(name), payload)))
+            else:
+                arms.append(e.p(v, e.mb.as_(e.b(v != variant), body.prim("bool"))))
+        return e.match_of(got(), name, None, *arms)
     if spec.is_option(ty):
-        global _N
         _N += 1
         name = "__o" + str(_N)
         if "some" in value:

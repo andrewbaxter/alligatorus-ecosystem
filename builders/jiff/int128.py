@@ -141,6 +141,18 @@ def _to_i64_limbs(c):
 repr_fn("i128_to_i64", [("x", "i128")], OI64, {"native": _to_i64_native, "limbs": _to_i64_limbs})
 
 
+def _as_i64_native(c):
+    return c.ret(c.wrap(c.p("x"), "i64"))
+
+
+def _as_i64_limbs(c):
+    return c.ret(c.get(c.p("x"), "lo"))
+
+
+# Rust's `x as i64` of an `x` that fits (like the operators, the result must fit: js's bigint doesn't wrap).
+repr_fn("i128_as_i64", [("x", "i128")], "i64", {"native": _as_i64_native, "limbs": _as_i64_limbs})
+
+
 def _from_parts_native(c):
     """`hi * 2^64 + lo` with `lo` unsigned, by shifts of run-time values (no 128-bit constant)."""
 
@@ -167,14 +179,17 @@ repr_fn(
 # --- arithmetic ---
 
 
-def _binary(name, native_op, limbs_body):
+def _binary(name, native_op, limbs_body, ret="i128"):
+    """The function `i128_<name>(a, b)`: the native operator `native_op`, or the statements `limbs_body(c)` over the
+    limbs `a_hi`, `a_lo`, `b_hi`, `b_lo`."""
+
     def native(c):
         return c.ret(native_op(c, c.p("a"), c.p("b")))
 
     def limbs(c):
         return c.seq(*_parts(c, "a", lambda: c.p("a")), *_parts(c, "b", lambda: c.p("b")), *limbs_body(c))
 
-    repr_fn("i128_" + name, [("a", "i128"), ("b", "i128")], "i128", {"native": native, "limbs": limbs})
+    repr_fn("i128_" + name, [("a", "i128"), ("b", "i128")], ret, {"native": native, "limbs": limbs})
 
 
 def _add_limbs(c):
@@ -296,25 +311,15 @@ repr_fn("i128_neg", [("x", "i128")], "i128", {"native": _neg_native, "limbs": _n
 # --- comparisons ---
 
 
-def _compare(name, native_op, limbs_value):
-    def native(c):
-        return c.ret(native_op(c, c.p("a"), c.p("b")))
-
-    def limbs(c):
-        return c.seq(*_parts(c, "a", lambda: c.p("a")), *_parts(c, "b", lambda: c.p("b")), c.ret(limbs_value(c)))
-
-    repr_fn("i128_" + name, [("a", "i128"), ("b", "i128")], "bool", {"native": native, "limbs": limbs})
-
-
 def _eq_limbs(c):
     ahi, alo = _hl(c, "a")
     bhi, blo = _hl(c, "b")
     return c.and_(c.eq(ahi(), bhi()), c.eq(alo(), blo()))
 
 
-_compare("eq", lambda c, a, b: c.eq(a, b), _eq_limbs)
-_compare("lt", lambda c, a, b: c.lt(a, b), lambda c: _lt(c, "a", "b"))
-_compare("le", lambda c, a, b: c.le(a, b), lambda c: c.not_(_lt(c, "b", "a")))
+_binary("eq", lambda c, a, b: c.eq(a, b), lambda c: [c.ret(_eq_limbs(c))], "bool")
+_binary("lt", lambda c, a, b: c.lt(a, b), lambda c: [c.ret(_lt(c, "a", "b"))], "bool")
+_binary("le", lambda c, a, b: c.le(a, b), lambda c: [c.ret(c.not_(_lt(c, "b", "a")))], "bool")
 
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
@@ -329,6 +334,8 @@ def case(fn, *args):
 I64S = [0, 1, -1, 7, -7, I64_MAX, I64_MIN, 2**53 + 1, -(2**53) - 1]
 for x in I64S:
     case("i128_from_i64", x)
+for x in I64S:
+    case("i128_as_i64", x)
 for hi, lo in [(0, 0), (0, -1), (-1, -1), (-1, 0), (1, 0), (I64_MAX, -1), (I64_MIN, 0), (12345, -98765), (-3, 5)]:
     case("i128_from_parts", hi, lo)
 
@@ -380,6 +387,7 @@ for a, b in [(2**120, 7), (10**30, 1000), (-(10**30), 1000), (2**126, -2), (1234
 ORACLE = {
     "i128_from_i64": "({a0}i64) as i128",
     "i128_to_i64": "i64::try_from({a0}i128).ok()",
+    "i128_as_i64": "({a0}i128) as i64",
     "i128_from_parts": "((({a0}i64) as i128) << 64) + ((({a1}i64) as u64) as i128)",
     "i128_add": "({a0}i128) + ({a1}i128)",
     "i128_sub": "({a0}i128) - ({a1}i128)",

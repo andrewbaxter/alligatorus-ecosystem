@@ -97,6 +97,51 @@ class SetupBody:
         return self.e.fld(self.e.v("o_" + ty), "type")
 
 
+def _by_value_order(structs):
+    """The structs' fields, the enums and the options in an order where each comes after every type it holds by
+    value (data is by value here: a struct, a union's payload and an option's element must be complete where they
+    are held): (`"struct"`, struct), (`"enum"`, name) or (`"option"`, element type reference)."""
+    by_name = {s.name: s for s in structs}
+    out, done = [], set()
+
+    def held(ty):
+        """The item the type reference `ty` names, if it is one that must be complete first."""
+        if spec.is_option(ty):
+            return ("option", spec.option_inner(ty))
+        if spec.is_enum(ty):
+            return ("enum", ty)
+        if ty in by_name:
+            return ("struct", ty)
+        if ty == "i128" and I128_LIMBS in by_name:
+            return ("struct", I128_LIMBS)
+        return None
+
+    def visit(key):
+        if key in done:
+            return
+        done.add(key)
+        kind_, name = key
+        if kind_ == "struct":
+            deps = [ty for _, ty in by_name[name].fields]
+        elif kind_ == "enum":
+            deps = [ty for ty in spec.enum_named(name).payloads.values() if ty is not None]
+        else:
+            deps = [name]
+        for ty in deps:
+            dep = held(ty)
+            if dep is not None:
+                visit(dep)
+        out.append((kind_, by_name[name] if kind_ == "struct" else name))
+
+    for n in spec.ENUMS:
+        visit(("enum", n.name))
+    for ty in spec.OPTIONS:
+        visit(("option", ty))
+    for st in structs:
+        visit(("struct", st.name))
+    return out
+
+
 def _fn_t(e, params, ret):
     return e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
 
@@ -144,22 +189,16 @@ def module(e, kind):
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
     for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
-    for name, variants in kit.enums():
-        _union(e, setup, sb, name, variants)
-    # an option's element must be complete (option.atz needs its zero): options of prims and enums are made before
-    # the structs are given their fields (so a struct may hold one), options of structs after (no struct holds one)
-    struct_names = {s.name for s in structs}
-    early = [ty for ty in spec.OPTIONS if ty not in struct_names]
-    assert not any(
-        spec.is_option(ty) and spec.option_inner(ty) in struct_names for s in structs for _, ty in s.fields
-    ), "a struct holds an option of a struct"
-    for ty in early:
-        setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
-    for s in structs:
-        fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in s.fields])
-        setup.append(e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
-    for ty in [ty for ty in spec.OPTIONS if ty in struct_names]:
-        setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
+    for kind_, item in _by_value_order(structs):
+        if kind_ == "enum":
+            _union(e, setup, sb, "n_" + item, kit.enums_by_name()[item])
+        elif kind_ == "option":
+            setup.append(e.let("o_" + item, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, item))))
+        else:
+            fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in item.fields])
+            setup.append(
+                e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + item.name)), p("fields", fields)))
+            )
     for name, variants in kit.unions():
         _union(e, setup, sb, name, variants)
     for f in spec.FNS:

@@ -34,7 +34,9 @@ Case = namedtuple("Case", ["fn", "args"])
 
 STRUCTS = []
 # (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
-Enum = namedtuple("Enum", ["name", "variants"])
+# `variants`: the variant names in order; `payloads`: {variant: payload ty or None} (a Rust enum's variants may carry
+# a value: a union with payloads).
+Enum = namedtuple("Enum", ["name", "variants", "payloads"])
 ENUMS = []
 FNS = []
 
@@ -51,7 +53,10 @@ def structs_for(repr):
 
 
 def enum(name, *variants):
-    ENUMS.append(Enum(name, list(variants)))
+    """Registers the enum `name`: each variant a name, or (name, payload ty) for one carrying a value."""
+    names = [v if isinstance(v, str) else v[0] for v in variants]
+    payloads = {v if isinstance(v, str) else v[0]: None if isinstance(v, str) else v[1] for v in variants}
+    ENUMS.append(Enum(name, names, payloads))
     return name
 
 
@@ -280,6 +285,7 @@ def types_used():
     """Every type reference a declaration uses, checked against the declared structs."""
     refs = [ty for s in STRUCTS for _, ty in s.fields]
     refs += [v.payload for v in ERROR if v.payload is not None]
+    refs += [ty for n in ENUMS for ty in n.payloads.values() if ty is not None]
     refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
     for ty in refs:
         inner = option_inner(ty) if is_option(ty) else ty

@@ -7,8 +7,8 @@ the check's block). A function body (`<case>_<fn>_body`) is staged over the func
 functions: an expression body is the function's return value, a block body returns with `return` itself. A
 negative case's rejected forms are exported as `<name>_bad`."""
 
-from ..json.json import take_argument
-from ..target_mb import body, const_eval_in, const_fn, graft, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..json.json import ops_module
+from ..target_mb import graft
 from . import keys, spec
 
 FILE = "matrix.atz"
@@ -783,13 +783,7 @@ assert sorted(name for name, _, _ in exports()) == sorted(GENS), set(GENS) ^ {na
 
 
 def module(e):
-    top = [e.let("d", e.define()), e.option_type_let()]
-    for name, ops, is_block in exports():
-        prelude = []
-        take_argument(e, prelude, ops)
-        code = e.mb.labeled(LABEL, GENS[name](e)) if is_block else GENS[name](e)
-        staged = const_eval_in(e, xx(e), loc(e), e.stage(code))
-        const_fn(e, top, name + "_b", "matrix." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged)))))
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _ in exports()])))
-    return top
+    def code(name, is_block):
+        return lambda: e.mb.labeled(LABEL, GENS[name](e)) if is_block else GENS[name](e)
+
+    return ops_module(e, "matrix", [(name, ops, code(name, is_block)) for name, ops, is_block in exports()])

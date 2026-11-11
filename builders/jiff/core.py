@@ -21,8 +21,8 @@ return of the function's value: a fallible function's is its result union
 (`ok` with the value; `err` with an error, which a call of a fallible function also returns as soon as the callee
 yields one). Only the matrix's standard forms are used, so the staged code works on every target."""
 
-from ..json.json import take_argument
-from ..target_mb import body, const_eval_in, const_fn, graft, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..json.json import ops_module
+from ..target_mb import graft
 from ..eco_mb import EcoMb
 from . import spec
 
@@ -124,11 +124,14 @@ class Ctx:
             return self.e.fld(self.op("n_" + ty), "type")
         return self.op(("t_" if spec.is_prim(ty) else "s_") + ty)
 
-    def enum(self, name, variant):
-        """The enum `name`'s value `variant`."""
-        assert variant in spec.enum_named(name).variants, (name, variant)
-        n = self.op("n_" + name)
-        return self.mb.as_(self.e.call(self.e.fld(n, variant), self.e.tup()), self.e.fld(n, "type"))
+    def enum(self, name, variant, payload=None):
+        """The enum `name`'s value `variant` (carrying `payload` when the variant has one)."""
+        n = spec.enum_named(name)
+        assert variant in n.variants, (name, variant)
+        assert (payload is None) == (n.payloads[variant] is None), (name, variant)
+        op = self.op("n_" + name)
+        made = self.e.call(self.e.fld(op, variant), self.e.tup() if payload is None else payload)
+        return self.mb.as_(made, self.e.fld(self.op("n_" + name), "type"))
 
     def some(self, ty, value):
         """The option `ty` (`spec.option`'s reference) holding `value`."""
@@ -179,6 +182,15 @@ class Ctx:
     def wrap(self, value, prim):
         """`value` (an int) as the int prim `prim`, wrapping (identity where the target has one int type)."""
         return self.e.call_m(value, "wrap", self.ty(prim))
+
+    def to_float(self, value, prim="f64"):
+        """`value` (an int) as the float prim `prim`, rounded to the nearest (Rust's `as f64`)."""
+        return self.e.call_m(value, "to_float", self.ty(prim))
+
+    def trunc(self, value, prim):
+        """The f64 `value` truncated toward zero as the int prim `prim`. The truncated value must fit `prim` (the
+        targets differ outside it: Rust's saturating `as` is written as range checks before the conversion)."""
+        return self.e.call_m(value, "trunc", self.ty(prim))
 
     # --- operators ---
 
@@ -320,12 +332,7 @@ class Ctx:
 
 
 def module(e):
-    top = [e.let("d", e.define()), e.option_type_let()]
-    for name, f, repr, gen in exports():
-        prelude = []
-        take_argument(e, prelude, ops(f, repr))
-        staged = const_eval_in(e, xx(e), loc(e), e.stage(e.mb.labeled(FN_LABEL, gen(Ctx(e, f)))))
-        const_fn(e, top, name + "_b", "jiff." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged)))))
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _, _ in exports()])))
-    return top
+    def code(f, gen):
+        return lambda: e.mb.labeled(FN_LABEL, gen(Ctx(e, f)))
+
+    return ops_module(e, "jiff", [(name, ops(f, repr), code(f, gen)) for name, f, repr, gen in exports()])

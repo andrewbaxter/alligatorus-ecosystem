@@ -47,8 +47,13 @@ def core_call(e, body, f, repr):
 
 
 def enums():
-    """(name, [(variant, None)]) of every enum's union (`n_<enum>`): made before any struct is given its fields."""
-    return [("n_" + n.name, [(v, None) for v in n.variants]) for n in spec.ENUMS]
+    """(name, [(variant, payload ty or None)]) of every enum's union (`n_<enum>`)."""
+    return [("n_" + n.name, [(v, n.payloads[v]) for v in n.variants]) for n in spec.ENUMS]
+
+
+def enums_by_name():
+    """{enum name: [(variant, payload ty or None)]}."""
+    return {n.name: [(v, n.payloads[v]) for v in n.variants] for n in spec.ENUMS}
 
 
 def unions():

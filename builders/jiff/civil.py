@@ -5,9 +5,10 @@ Rust's unsigned wrapping arithmetic in the Neri-Schneider conversions is done in
 jiff's range fits, so the results are the same without wrapping. A Unix epoch day (jiff-core's `UnixEpochDay`) is
 its `i32` day.
 
-`DateWith` (jiff's `Date::with()` builder) is the struct `date_with_builder`: every `Option` field of jiff's is a
-kind (`date_with_year_kind`, `date_with_day_kind`; `original` where jiff's is `None`) or a `_set` flag next to its
-value; a value whose kind is `original` (or whose flag is false) is 0 (an era `ce`)."""
+`DateWith` (jiff's `Date::with()` builder) is the struct `date_with_builder`: jiff's `month: Option<i8>` is an option;
+its `year` and `day` (options of enums with payloads, which the spec's enums don't have) are an option of their
+variant (`date_with_year_kind`, `date_with_day_kind`) next to the variant's payload fields (`year` and `era`, `day`),
+which are 0 (an era `ce`) while the kind is `none`."""
 
 from .spec import Case, enum, fn, option, struct, struct_named
 
@@ -25,17 +26,17 @@ ERA = enum("era", "bce", "ce")
 ERA_YEAR = struct("era_year", ("year", "i16"), ("era", ERA))
 ISO_WEEK_DATE = struct("iso_week_date", ("year", "i16"), ("week", "i8"), ("weekday", WEEKDAY))
 
-DATE_WITH_YEAR_KIND = enum("date_with_year_kind", "original", "jiff", "era_year")
-DATE_WITH_DAY_KIND = enum("date_with_day_kind", "original", "of_month", "of_year", "of_year_no_leap")
+DATE_WITH_YEAR_KIND = enum("date_with_year_kind", "jiff", "era_year")
+DATE_WITH_DAY_KIND = enum("date_with_day_kind", "of_month", "of_year", "of_year_no_leap")
+O_YEAR_KIND, O_DAY_KIND, O_I8 = option(DATE_WITH_YEAR_KIND), option(DATE_WITH_DAY_KIND), option("i8")
 DATE_WITH = struct(
     "date_with_builder",
     ("original", DATE),
-    ("year_kind", DATE_WITH_YEAR_KIND),
+    ("year_kind", O_YEAR_KIND),
     ("year", "i16"),
     ("era", ERA),
-    ("month_set", "bool"),
-    ("month", "i8"),
-    ("day_kind", DATE_WITH_DAY_KIND),
+    ("month", O_I8),
+    ("day_kind", O_DAY_KIND),
     ("day", "i16"),
 )
 
@@ -949,12 +950,11 @@ def iso_week_date_yesterday(c):
 def _date_with_builder(c, original, **fields):
     """A `date_with_builder` from `original` (an expression) with fields given (expressions) or reset."""
     out = {
-        "year_kind": lambda: c.enum(DATE_WITH_YEAR_KIND, "original"),
+        "year_kind": lambda: c.none(O_YEAR_KIND),
         "year": lambda: c.k(0, "i16"),
         "era": lambda: c.enum(ERA, "ce"),
-        "month_set": lambda: c.k(False, "bool"),
-        "month": lambda: c.k(0, "i8"),
-        "day_kind": lambda: c.enum(DATE_WITH_DAY_KIND, "original"),
+        "month": lambda: c.none(O_I8),
+        "day_kind": lambda: c.none(O_DAY_KIND),
         "day": lambda: c.k(0, "i16"),
     }
     values = {name: fields[name] if name in fields else make() for name, make in out.items()}
@@ -972,13 +972,17 @@ def date_with(c):
     return c.ret(_date_with_builder(c, c.p("date")))
 
 
+def _day_kind(c, kind):
+    return c.some(O_DAY_KIND, c.enum(DATE_WITH_DAY_KIND, kind))
+
+
 # (setter name, its parameters (name, ty), the builder's fields it sets from them (field: thunk over c))
 DATE_WITH_SETTERS = [
     (
         "year",
         [("year", "i16")],
         {
-            "year_kind": lambda c: c.enum(DATE_WITH_YEAR_KIND, "jiff"),
+            "year_kind": lambda c: c.some(O_YEAR_KIND, c.enum(DATE_WITH_YEAR_KIND, "jiff")),
             "year": lambda c: c.p("year"),
             "era": lambda c: c.enum(ERA, "ce"),
         },
@@ -987,26 +991,22 @@ DATE_WITH_SETTERS = [
         "era_year",
         [("year", "i16"), ("era", ERA)],
         {
-            "year_kind": lambda c: c.enum(DATE_WITH_YEAR_KIND, "era_year"),
+            "year_kind": lambda c: c.some(O_YEAR_KIND, c.enum(DATE_WITH_YEAR_KIND, "era_year")),
             "year": lambda c: c.p("year"),
             "era": lambda c: c.p("era"),
         },
     ),
-    ("month", [("month", "i8")], {"month_set": lambda c: c.k(True, "bool"), "month": lambda c: c.p("month")}),
+    ("month", [("month", "i8")], {"month": lambda c: c.some(O_I8, c.p("month"))}),
     (
         "day",
         [("day", "i8")],
-        {"day_kind": lambda c: c.enum(DATE_WITH_DAY_KIND, "of_month"), "day": lambda c: c.wrap(c.p("day"), "i16")},
+        {"day_kind": lambda c: _day_kind(c, "of_month"), "day": lambda c: c.wrap(c.p("day"), "i16")},
     ),
-    (
-        "day_of_year",
-        [("day", "i16")],
-        {"day_kind": lambda c: c.enum(DATE_WITH_DAY_KIND, "of_year"), "day": lambda c: c.p("day")},
-    ),
+    ("day_of_year", [("day", "i16")], {"day_kind": lambda c: _day_kind(c, "of_year"), "day": lambda c: c.p("day")}),
     (
         "day_of_year_no_leap",
         [("day", "i16")],
-        {"day_kind": lambda c: c.enum(DATE_WITH_DAY_KIND, "of_year_no_leap"), "day": lambda c: c.p("day")},
+        {"day_kind": lambda c: _day_kind(c, "of_year_no_leap"), "day": lambda c: c.p("day")},
     ),
 ]
 
@@ -1048,22 +1048,42 @@ def date_with_build(c):
     return c.seq(
         c.let("year", o("year")),
         c.let("y", i64_of(c, w("year"))),
-        c.match(w("year_kind"), [("original", c.seq()), ("jiff", checked("year")), ("era_year", era)]),
+        c.match(
+            w("year_kind"),
+            [("some", c.match(c.v("yk"), [("jiff", checked("year")), ("era_year", era)])), ("none", c.seq())],
+            bind="yk",
+        ),
         c.let("month", o("month")),
-        c.if_(
-            w("month_set"),
-            c.seq(c.let("m", i64_of(c, w("month"))), c.check("m", "month"), c.set(c.v("month"), w("month"))),
+        c.match(
+            w("month"),
+            [
+                (
+                    "some",
+                    c.seq(c.let("m", i64_of(c, c.v("mo"))), c.check("m", "month"), c.set(c.v("month"), c.v("mo"))),
+                ),
+                ("none", c.seq()),
+            ],
+            bind="mo",
         ),
         c.let("day", o("day")),
         c.let("d", i64_of(c, w("day"))),
         c.match(
             w("day_kind"),
             [
-                ("original", c.seq()),
-                ("of_month", c.seq(c.check("d", "day"), c.set(c.v("day"), c.wrap(w("day"), "i8")))),
-                ("of_year", day_of_year("date_from_day_of_year")),
-                ("of_year_no_leap", day_of_year("date_from_day_of_year_no_leap")),
+                (
+                    "some",
+                    c.match(
+                        c.v("dk"),
+                        [
+                            ("of_month", c.seq(c.check("d", "day"), c.set(c.v("day"), c.wrap(w("day"), "i8")))),
+                            ("of_year", day_of_year("date_from_day_of_year")),
+                            ("of_year_no_leap", day_of_year("date_from_day_of_year_no_leap")),
+                        ],
+                    ),
+                ),
+                ("none", c.seq()),
             ],
+            bind="dk",
         ),
         c.ret(c.call("date_new", c.v("year"), c.v("month"), c.v("day"))),
     )
@@ -1086,20 +1106,24 @@ def iso(y, w, wd):
     return {"year": y, "week": w, "weekday": wd}
 
 
+# an option's JSON value `None`
+NONE = {"none": None}
+
+
 def date_with_value(original, **set_):
     """A `date_with_builder` JSON value: `original` with the setters `set_` applied (`year`, `era_year` (year,
     era), `month`, `day`, `day_of_year`, `day_of_year_no_leap`)."""
-    out = {"original": original, "year_kind": "original", "year": 0, "era": "ce", "month_set": False, "month": 0}
-    out.update({"day_kind": "original", "day": 0})
+    out = {"original": original, "year_kind": NONE, "year": 0, "era": "ce", "month": NONE}
+    out.update({"day_kind": NONE, "day": 0})
     if "year" in set_:
-        out.update(year_kind="jiff", year=set_["year"])
+        out.update(year_kind={"some": "jiff"}, year=set_["year"])
     if "era_year" in set_:
-        out.update(year_kind="era_year", year=set_["era_year"][0], era=set_["era_year"][1])
+        out.update(year_kind={"some": "era_year"}, year=set_["era_year"][0], era=set_["era_year"][1])
     if "month" in set_:
-        out.update(month_set=True, month=set_["month"])
+        out.update(month={"some": set_["month"]})
     for kind in ["day", "day_of_year", "day_of_year_no_leap"]:
         if kind in set_:
-            out.update(day_kind={"day": "of_month"}.get(kind, kind[4:]), day=set_[kind])
+            out.update(day_kind={"some": {"day": "of_month"}.get(kind, kind[4:])}, day=set_[kind])
     return out
 
 
@@ -1386,14 +1410,15 @@ def _era(era):
 def date_with_setters(w):
     """The Rust `DateWith` setter calls of the `date_with_builder` JSON value `w`."""
     out = ""
-    if w["year_kind"] == "jiff":
+    year_kind, day_kind = w["year_kind"].get("some"), w["day_kind"].get("some")
+    if year_kind == "jiff":
         out += ".year({})".format(w["year"])
-    if w["year_kind"] == "era_year":
+    if year_kind == "era_year":
         out += ".era_year({}, {})".format(w["year"], _era(w["era"]))
-    if w["month_set"]:
-        out += ".month({})".format(w["month"])
-    if w["day_kind"] != "original":
-        out += "." + {"of_month": "day"}.get(w["day_kind"], "day_" + w["day_kind"]) + "({})".format(w["day"])
+    if "some" in w["month"]:
+        out += ".month({})".format(w["month"]["some"])
+    if day_kind is not None:
+        out += "." + {"of_month": "day"}.get(day_kind, "day_" + day_kind) + "({})".format(w["day"])
     return out
 
 
@@ -1534,35 +1559,47 @@ fn dbg_tagged(v: &str) -> (&str, &str) {
     (tag, &rest[..rest.len() - 1])
 }
 
+const NONE: &str = "{\\"none\\":null}";
+
+// the option JSON `{"some": "<variant>"}` of an enum's variant
+fn some_str(variant: &str) -> String {
+    format!("{{\\"some\\":\\"{}\\"}}", variant)
+}
+
+// a `Debug` `Option` of an int as its option JSON
+fn dbg_option(v: &str) -> String {
+    match dbg_some(v) {
+        None => NONE.to_string(),
+        Some(n) => format!("{{\\"some\\":{}}}", n),
+    }
+}
+
 fn date_with_json(s: &str) -> String {
     let original: jiff::civil::Date = dbg_field(s, "original").parse().unwrap();
     let (year_kind, year, era) = match dbg_some(dbg_field(s, "year")) {
-        None => ("original", "0".to_string(), "ce"),
+        None => (NONE.to_string(), "0".to_string(), "ce"),
         Some(v) => match dbg_tagged(v) {
-            ("Jiff", n) => ("jiff", n.to_string(), "ce"),
+            ("Jiff", n) => (some_str("jiff"), n.to_string(), "ce"),
             ("EraYear", n) => {
                 let (n, e) = n.split_once(", ").unwrap();
-                ("era_year", n.to_string(), if e == "CE" { "ce" } else { "bce" })
+                (some_str("era_year"), n.to_string(), if e == "CE" { "ce" } else { "bce" })
             }
             other => panic!("DateWith year {:?}", other),
         },
     };
-    let (month_set, month) = match dbg_some(dbg_field(s, "month")) {
-        None => (false, "0"),
-        Some(n) => (true, n),
-    };
+    let month = dbg_option(dbg_field(s, "month"));
     let (day_kind, day) = match dbg_some(dbg_field(s, "day")) {
-        None => ("original", "0"),
+        None => (NONE.to_string(), "0"),
         Some(v) => match dbg_tagged(v) {
-            ("OfMonth", n) => ("of_month", n),
-            ("OfYear", n) => ("of_year", n),
-            ("OfYearNoLeap", n) => ("of_year_no_leap", n),
+            ("OfMonth", n) => (some_str("of_month"), n),
+            ("OfYear", n) => (some_str("of_year"), n),
+            ("OfYearNoLeap", n) => (some_str("of_year_no_leap"), n),
             other => panic!("DateWith day {:?}", other),
         },
     };
     format!(
-        "{{\\"original\\":{},\\"year_kind\\":\\"{}\\",\\"year\\":{},\\"era\\":\\"{}\\",\\"month_set\\":{},\\"month\\":{},\\"day_kind\\":\\"{}\\",\\"day\\":{}}}",
-        original.out(), year_kind, year, era, month_set, month, day_kind, day
+        "{{\\"original\\":{},\\"year_kind\\":{},\\"year\\":{},\\"era\\":\\"{}\\",\\"month\\":{},\\"day_kind\\":{},\\"day\\":{}}}",
+        original.out(), year_kind, year, era, month, day_kind, day
     )
 }
 

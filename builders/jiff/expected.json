@@ -9,6 +9,15 @@
 9007199254740993,
 -9007199254740993,
 0,
+1,
+-1,
+7,
+-7,
+9223372036854775807,
+-9223372036854775808,
+9007199254740993,
+-9007199254740993,
+0,
 18446744073709551615,
 -1,
 -18446744073709551616,
@@ -4636,12 +4645,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4650,12 +4664,17 @@ true,
 "month": 1,
 "day": 1
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4664,12 +4683,17 @@ true,
 "month": 2,
 "day": 28
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4678,12 +4702,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "jiff",
+"year_kind": {
+"some": "jiff"
+},
 "year": 2023,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4692,12 +4721,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "era_year",
+"year_kind": {
+"some": "era_year"
+},
 "year": 5,
 "era": "bce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4706,12 +4740,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "era_year",
+"year_kind": {
+"some": "era_year"
+},
 "year": 2000,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4720,12 +4759,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": true,
-"month": 2,
-"day_kind": "original",
+"month": {
+"some": 2
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4734,12 +4778,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_month",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_month"
+},
 "day": 31
 },
 {
@@ -4748,12 +4797,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_year",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_year"
+},
 "day": 100
 },
 {
@@ -4762,12 +4816,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_year_no_leap",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_year_no_leap"
+},
 "day": 100
 },
 {
@@ -4776,12 +4835,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "jiff",
+"year_kind": {
+"some": "jiff"
+},
 "year": 7,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 {
@@ -4790,12 +4854,17 @@ true,
 "month": 3,
 "day": 15
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_month",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_month"
+},
 "day": 7
 },
 {
@@ -5103,20 +5172,27 @@ true,
 "second": 0,
 "subsec_nanosecond": 0
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 999,
 999,
@@ -5130,20 +5206,27 @@ true,
 "second": 59,
 "subsec_nanosecond": 999999999
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 123,
 456,
@@ -5157,20 +5240,27 @@ true,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 0,
 0,
@@ -5184,20 +5274,27 @@ true,
 "second": 3,
 "subsec_nanosecond": 4
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "ok": {
@@ -6072,12 +6169,17 @@ true,
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -6087,20 +6189,27 @@ true,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -6430,12 +6539,17 @@ false,
 "month": 12,
 "day": 31
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -6445,20 +6559,27 @@ false,
 "second": 59,
 "subsec_nanosecond": 999999999
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -6749,12 +6870,17 @@ false,
 "month": 1,
 "day": 1
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -6764,20 +6890,27 @@ false,
 "second": 0,
 "subsec_nanosecond": 0
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7089,12 +7222,17 @@ false,
 "month": 12,
 "day": 31
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7104,20 +7242,27 @@ false,
 "second": 3,
 "subsec_nanosecond": 4
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7334,20 +7479,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": true,
-"hour": 7,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"some": 7
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7356,20 +7508,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": true,
-"minute": 7,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"some": 7
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7378,20 +7537,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": true,
-"second": 7,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"some": 7
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7400,20 +7566,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": true,
-"millisecond": 7,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"some": 7
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7422,20 +7595,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": true,
-"microsecond": 7,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"some": 7
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7444,20 +7624,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": true,
-"nanosecond": 7,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"some": 7
+},
+"subsec_nanosecond": {
+"none": null
+}
 },
 {
 "original": {
@@ -7466,20 +7653,27 @@ false,
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": true,
-"subsec_nanosecond": 7
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"some": 7
+}
 },
 {
 "ok": {
@@ -7582,12 +7776,17 @@ null
 "month": 1,
 "day": 1
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7597,20 +7796,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7620,12 +7826,17 @@ null
 "month": 1,
 "day": 1
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7635,20 +7846,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7658,12 +7876,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7673,20 +7896,27 @@ null
 "second": 3,
 "subsec_nanosecond": 4
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7696,12 +7926,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "jiff",
+"year_kind": {
+"some": "jiff"
+},
 "year": 7,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7711,20 +7946,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7734,12 +7976,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "era_year",
+"year_kind": {
+"some": "era_year"
+},
 "year": 7,
 "era": "bce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7749,20 +7996,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7772,12 +8026,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": true,
-"month": 7,
-"day_kind": "original",
+"month": {
+"some": 7
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7787,20 +8046,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7810,12 +8076,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_month",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_month"
+},
 "day": 7
 },
 "time_with": {
@@ -7825,20 +8096,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7848,12 +8126,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_year",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_year"
+},
 "day": 7
 },
 "time_with": {
@@ -7863,20 +8146,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7886,12 +8176,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "of_year_no_leap",
+"month": {
+"none": null
+},
+"day_kind": {
+"some": "of_year_no_leap"
+},
 "day": 7
 },
 "time_with": {
@@ -7901,20 +8196,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7924,12 +8226,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7939,20 +8246,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": true,
-"hour": 7,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"some": 7
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -7962,12 +8276,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -7977,20 +8296,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": true,
-"minute": 7,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"some": 7
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -8000,12 +8326,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -8015,20 +8346,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": true,
-"second": 7,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"some": 7
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -8038,12 +8376,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -8053,20 +8396,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": true,
-"millisecond": 7,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"some": 7
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -8076,12 +8426,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -8091,20 +8446,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": true,
-"microsecond": 7,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"some": 7
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -8114,12 +8476,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -8129,20 +8496,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": true,
-"nanosecond": 7,
-"subsec_nanosecond_set": false,
-"subsec_nanosecond": 0
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"some": 7
+},
+"subsec_nanosecond": {
+"none": null
+}
 }
 },
 {
@@ -8152,12 +8526,17 @@ null
 "month": 2,
 "day": 29
 },
-"year_kind": "original",
+"year_kind": {
+"none": null
+},
 "year": 0,
 "era": "ce",
-"month_set": false,
-"month": 0,
-"day_kind": "original",
+"month": {
+"none": null
+},
+"day_kind": {
+"none": null
+},
 "day": 0
 },
 "time_with": {
@@ -8167,20 +8546,27 @@ null
 "second": 45,
 "subsec_nanosecond": 123456789
 },
-"hour_set": false,
-"hour": 0,
-"minute_set": false,
-"minute": 0,
-"second_set": false,
-"second": 0,
-"millisecond_set": false,
-"millisecond": 0,
-"microsecond_set": false,
-"microsecond": 0,
-"nanosecond_set": false,
-"nanosecond": 0,
-"subsec_nanosecond_set": true,
-"subsec_nanosecond": 7
+"hour": {
+"none": null
+},
+"minute": {
+"none": null
+},
+"second": {
+"none": null
+},
+"millisecond": {
+"none": null
+},
+"microsecond": {
+"none": null
+},
+"nanosecond": {
+"none": null
+},
+"subsec_nanosecond": {
+"some": 7
+}
 }
 },
 {
@@ -9183,6 +9569,701 @@ null
 "nanos": -499999999
 }
 },
+12123,
+12123456,
+12123456789,
+-12123,
+-12123456,
+-12123456789,
+9223372036854775807999,
+9223372036854775807999999,
+9223372036854775807999999999,
+-9223372036854775808999,
+-9223372036854775808999999,
+-9223372036854775808999999999,
+0,
+-999,
+-999999,
+0,
+0,
+0,
+{
+"some": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"some": {
+"secs": 12,
+"nanos": 456000000
+}
+},
+{
+"ok": {
+"secs": 12,
+"nanos": 456000000
+}
+},
+{
+"some": {
+"secs": -12,
+"nanos": -456000000
+}
+},
+{
+"ok": {
+"secs": -12,
+"nanos": -456000000
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": 999000000
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 999000000
+}
+},
+{
+"some": {
+"secs": -1,
+"nanos": -1000000
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": -1000000
+}
+},
+{
+"some": {
+"secs": 1208925819614629,
+"nanos": 174000000
+}
+},
+{
+"ok": {
+"secs": 1208925819614629,
+"nanos": 174000000
+}
+},
+{
+"some": {
+"secs": 9223372036854775807,
+"nanos": 999000000
+}
+},
+{
+"ok": {
+"secs": 9223372036854775807,
+"nanos": 999000000
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"some": {
+"secs": -9223372036854775808,
+"nanos": -999000000
+}
+},
+{
+"ok": {
+"secs": -9223372036854775808,
+"nanos": -999000000
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"some": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": 12456000
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 12456000
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": -12456000
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": -12456000
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": 999999000
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 999999000
+}
+},
+{
+"some": {
+"secs": -1,
+"nanos": -1000
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": -1000
+}
+},
+{
+"some": {
+"secs": 1208925819614629,
+"nanos": 174706000
+}
+},
+{
+"ok": {
+"secs": 1208925819614629,
+"nanos": 174706000
+}
+},
+{
+"some": {
+"secs": 9223372036854775807,
+"nanos": 999999000
+}
+},
+{
+"ok": {
+"secs": 9223372036854775807,
+"nanos": 999999000
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"some": {
+"secs": -9223372036854775808,
+"nanos": -999999000
+}
+},
+{
+"ok": {
+"secs": -9223372036854775808,
+"nanos": -999999000
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"some": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": 12456
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 12456
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": -12456
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": -12456
+}
+},
+{
+"some": {
+"secs": 0,
+"nanos": 999999999
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 999999999
+}
+},
+{
+"some": {
+"secs": -1,
+"nanos": -1
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": -1
+}
+},
+{
+"some": {
+"secs": 1208925819614629,
+"nanos": 174706176
+}
+},
+{
+"ok": {
+"secs": 1208925819614629,
+"nanos": 174706176
+}
+},
+{
+"some": {
+"secs": 9223372036854775807,
+"nanos": 999999999
+}
+},
+{
+"ok": {
+"secs": 9223372036854775807,
+"nanos": 999999999
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"some": {
+"secs": -9223372036854775808,
+"nanos": -999999999
+}
+},
+{
+"ok": {
+"secs": -9223372036854775808,
+"nanos": -999999999
+}
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"none": null
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+12.123456789,
+12123.456789,
+-12.123456789,
+-12123.456789,
+1e-09,
+1e-06,
+9.223372036854776e+18,
+9.223372036854776e+21,
+-9.223372036854776e+18,
+-9.223372036854776e+21,
+9007199254740992.0,
+9.007199254740993e+18,
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 12,
+"nanos": 123456789
+}
+},
+{
+"ok": {
+"secs": -12,
+"nanos": -123456789
+}
+},
+{
+"ok": {
+"secs": 1,
+"nanos": 500000000
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": -500000000
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 1
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": -1
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 2
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 500000000
+}
+},
+{
+"ok": {
+"secs": 1,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -1,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 2,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 4503599627370495,
+"nanos": 500000000
+}
+},
+{
+"ok": {
+"secs": -4503599627370495,
+"nanos": -500000000
+}
+},
+{
+"ok": {
+"secs": 4503599627370497,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 9007199254740992,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 9223372036854774784,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 9223372036854775807,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -9223372036854775808,
+"nanos": 0
+}
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"ok": {
+"secs": 12,
+"nanos": 123456789
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": -500000000
+}
+},
+{
+"ok": {
+"secs": 9223372036854775807,
+"nanos": 0
+}
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"ok": {
+"secs": 30,
+"nanos": 308641973
+}
+},
+{
+"ok": {
+"secs": 1,
+"nanos": 212345679
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"err": [
+"signed_duration_convert_non_finite",
+null
+]
+},
+{
+"ok": {
+"secs": 9,
+"nanos": 999999999
+}
+},
+{
+"ok": {
+"secs": 4,
+"nanos": 849382716
+}
+},
+{
+"ok": {
+"secs": 121,
+"nanos": 234567890
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 333333333
+}
+},
+{
+"err": [
+"signed_duration_convert_non_finite",
+null
+]
+},
+{
+"err": [
+"signed_duration_convert_non_finite",
+null
+]
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+{
+"err": [
+"signed_duration_float_out_of_range",
+null
+]
+},
+2.0,
+-0.3333333333333333,
+9.223372036854776e+27,
+-1.0,
+-1.428571428367347e-10,
 {
 "ok": {
 "seconds": -1
@@ -9858,6 +10939,84 @@ null
 },
 {
 "ok": {
+"second": 0,
+"nanosecond": 0
+}
+},
+{
+"ok": {
+"second": 0,
+"nanosecond": -1
+}
+},
+{
+"ok": {
+"second": 1700000000,
+"nanosecond": 123456789
+}
+},
+{
+"ok": {
+"second": -1234,
+"nanosecond": -567890123
+}
+},
+{
+"ok": {
+"second": -377705023201,
+"nanosecond": 0
+}
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"ok": {
+"second": 253402207200,
+"nanosecond": 999999999
+}
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"err": [
+"unix_epoch_nanoseconds",
+null
+]
+},
+{
+"err": [
+"unix_epoch_nanoseconds",
+null
+]
+},
+{
+"err": [
+"unix_epoch_nanoseconds",
+null
+]
+},
+{
+"err": [
+"unix_epoch_nanoseconds",
+null
+]
+},
+{
+"ok": {
 "second": -5,
 "nanosecond": -5
 }
@@ -9877,12 +11036,15 @@ null
 -1234567,
 -1234567890,
 -1234567890123,
+-1234567890123456,
 -377705023201,
 -377705023201000,
 -377705023201000000,
+-377705023201000000000,
 253402207200,
 253402207200999,
 253402207200999999,
+253402207200999999999,
 123456789,
 123456,
 123,

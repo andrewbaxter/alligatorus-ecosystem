@@ -1,8 +1,8 @@
 """Civil times and datetimes (jiff-core civil/time.rs, civil/datetime.rs; jiff civil/time.rs, civil/datetime.rs).
 
 jiff-core's `TimeSecond` and `TimeNanosecond` are their ints (`i32` seconds, `i64` nanoseconds of a civil day). The
-builders `TimeWith` and `DateTimeWith` are `time_with_builder` (a `_set` flag next to each of jiff's `Option` fields;
-an unset value is 0) and `datetime_with_builder` (a `date_with_builder` and a `time_with_builder`, as jiff's).
+builders `TimeWith` and `DateTimeWith` are `time_with_builder` (jiff's `Option` fields as options) and
+`datetime_with_builder` (a `date_with_builder` and a `time_with_builder`, as jiff's).
 
 `Date::at` and `Time::on` panic in jiff on an invalid time or date (they use `Time::constant`/`Date::constant`):
 here they fail with the error of `time_new`/`date_new` instead. jiff-core's `Time::with_subsec_parts` and
@@ -18,6 +18,7 @@ from .civil import (
     TIME,
     WEEKDAY,
     K,
+    NONE,
     builder_keep,
     builder_setter,
     date,
@@ -47,9 +48,7 @@ TIME_WITH_FIELDS = [
     ("nanosecond", "i16"),
     ("subsec_nanosecond", "i32"),
 ]
-TIME_WITH = struct(
-    "time_with_builder", ("original", TIME), *[x for n, ty in TIME_WITH_FIELDS for x in [(n + "_set", "bool"), (n, ty)]]
-)
+TIME_WITH = struct("time_with_builder", ("original", TIME), *[(n, option(ty)) for n, ty in TIME_WITH_FIELDS])
 DATETIME_WITH = struct("datetime_with_builder", ("date_with", DATE_WITH), ("time_with", TIME_WITH))
 
 SUBSEC_PARTS = [("millisecond", 1_000_000, 1000), ("microsecond", 1000, 1000), ("nanosecond", 1, 1000)]
@@ -362,9 +361,7 @@ def datetime_checked_add_seconds(c):
 
 
 def _time_with_builder(c, original):
-    unset = {n: c.k(0, ty) for n, ty in TIME_WITH_FIELDS}
-    unset.update({n + "_set": c.k(False, "bool") for n, _ in TIME_WITH_FIELDS})
-    return c.new(TIME_WITH, original=original, **unset)
+    return c.new(TIME_WITH, original=original, **{n: c.none(option(ty)) for n, ty in TIME_WITH_FIELDS})
 
 
 @fn("time_with", [("time", TIME)], TIME_WITH)
@@ -377,7 +374,7 @@ for _n, _ty in TIME_WITH_FIELDS:
         "time_with_" + _n,
         TIME_WITH,
         [(_n, _ty)],
-        {_n + "_set": lambda c: c.k(True, "bool"), _n: lambda c, n=_n: c.p(n)},
+        {_n: lambda c, n=_n, ty=_ty: c.some(option(ty), c.p(n))},
     )
 
 
@@ -392,19 +389,17 @@ def time_with_build(c):
     w = lambda f: c.get(c.p("builder"), f)  # noqa: E731
 
     def value(n, original):
-        return c.let(n, c.if_(w(n + "_set"), w(n), original))
+        return c.let(n, c.match(w(n), [("some", c.v(n + "_v")), ("none", original)], bind=n + "_v"))
 
     hms = ["hour", "minute", "second"]
     values = [value(n, c.get(w("original"), n)) for n in hms]
     values += [value(n, c.call("time_" + n, w("original"))) for n, _, _ in SUBSEC_PARTS]
-    illegal = [c.if_(w(n + "_set"), c.fail("time_with_" + n)) for n, _, _ in SUBSEC_PARTS]
+    illegal = [c.match(w(n), [("some", c.fail("time_with_" + n)), ("none", c.seq())]) for n, _, _ in SUBSEC_PARTS]
     whole = c.call("time_new", *[c.v(n) for n in hms], c.k(0, "i32"))
+    subsec = c.seq(*illegal, c.ret(c.call("time_new", *[c.v(n) for n in hms], c.v("subsec"))))
     return c.seq(
         *values,
-        c.if_(
-            w("subsec_nanosecond_set"),
-            c.seq(*illegal, c.ret(c.call("time_new", *[c.v(n) for n in hms], w("subsec_nanosecond")))),
-        ),
+        c.match(w("subsec_nanosecond"), [("some", subsec), ("none", c.seq())], bind="subsec"),
         c.ret(c.call("time_replace_subsec_parts", whole, *[c.v(n) for n, _, _ in SUBSEC_PARTS])),
     )
 
@@ -472,7 +467,7 @@ def dt(d, t):
 def time_with_value(original, **set_):
     out = {"original": original}
     for n, _ in TIME_WITH_FIELDS:
-        out.update({n + "_set": n in set_, n: set_.get(n, 0)})
+        out[n] = {"some": set_[n]} if n in set_ else NONE
     return out
 
 
@@ -623,7 +618,7 @@ def _jiff_datetime(a):
 
 
 def _time_with_setters(w):
-    return "".join(".{}({})".format(n, w[n]) for n, _ in TIME_WITH_FIELDS if w[n + "_set"])
+    return "".join(".{}({})".format(n, w[n]["some"]) for n, _ in TIME_WITH_FIELDS if "some" in w[n])
 
 
 def _jiff_datetime_with(w):
@@ -715,11 +710,7 @@ fn time_with_json(s: &str) -> String {
     let original: jiff::civil::Time = dbg_field(s, "original").parse().unwrap();
     let mut out = format!("{{\\"original\\":{}", original.out());
     for name in ["hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "subsec_nanosecond"] {
-        let (set, value) = match dbg_some(dbg_field(s, name)) {
-            None => (false, "0"),
-            Some(n) => (true, n),
-        };
-        out += &format!(",\\"{0}_set\\":{1},\\"{0}\\":{2}", name, set, value);
+        out += &format!(",\\"{}\\":{}", name, dbg_option(dbg_field(s, name)));
     }
     out + "}"
 }

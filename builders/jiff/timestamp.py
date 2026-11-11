@@ -8,6 +8,7 @@ from . import duration as d
 from .civil import DATETIME, TIME
 from .offset import OFFSET
 from .spec import (
+    I64_MAX,
     I64_MIN,
     NANOS_PER_SEC,
     OFFSET_TOTAL_SECONDS_MAX,
@@ -235,6 +236,22 @@ def timestamp_from_microsecond(c):
     return _from_units(c, "microsecond", "unix_epoch_microseconds", 1_000_000)
 
 
+@fn("timestamp_from_nanosecond", [("nanosecond", "i128")], TS, fallible=True, calls=d.I128_SPLIT)
+def timestamp_from_nanosecond(c):
+    def done(secs, rem):
+        return c.seq(
+            c.let("s", secs),
+            c.check("s", "unix_epoch_seconds"),
+            c.let("n", c.wrap(rem, "i32")),
+            c.if_(
+                c.and_(c.eq(c.v("s"), d.k64(c, UNIX_EPOCH_SECONDS_MIN)), c.lt(c.v("n"), d.k32(c, 0))), _fail_seconds(c)
+            ),
+            c.ret(ts_value(c, c.v("s"), c.v("n"))),
+        )
+
+    return d.i128_split(c, "nanosecond", NANOS_PER_SEC, lambda: c.fail("unix_epoch_nanoseconds"), done)
+
+
 @fn("timestamp_from_duration", [("duration", d.SD)], TS, fallible=True, calls=["timestamp_new"])
 def timestamp_from_duration(c):
     return c.ret(c.call("timestamp_new", c.get(c.p("duration"), "secs"), c.get(c.p("duration"), "nanos")))
@@ -262,6 +279,13 @@ def timestamp_as_millisecond(c):
 @fn("timestamp_as_microsecond", [("timestamp", TS)], "i64")
 def timestamp_as_microsecond(c):
     return _as_units(c, 1_000_000)
+
+
+@fn("timestamp_as_nanosecond", [("timestamp", TS)], "i128", calls=d.I128_TOTALS)
+def timestamp_as_nanosecond(c):
+    t = _ts(c)
+    sub = lambda: c.wrap(c.get(t(), "nanosecond"), "i64")  # noqa: E731
+    return c.ret(d.i128_total(c, lambda: c.get(t(), "second"), sub, NANOS_PER_SEC))
 
 
 @fn("timestamp_subsec_nanosecond", [("timestamp", TS)], "i32")
@@ -418,6 +442,23 @@ for ms in [-1999, SMIN * 1000, SMAX * 1000 + 1, I64_MIN]:
     case("timestamp_from_millisecond", ms)
 for us in [-1_999_999, SMAX * 10**6, SMIN * 10**6 - 1]:
     case("timestamp_from_microsecond", us)
+TS_NANOS_MIN, TS_NANOS_MAX = SMIN * NANOS_PER_SEC, SMAX * NANOS_PER_SEC + NANOS_PER_SEC - 1
+for ns in [
+    0,
+    -1,
+    1_700_000_000_123_456_789,
+    -1_234_567_890_123,
+    TS_NANOS_MIN,
+    TS_NANOS_MIN - 1,
+    TS_NANOS_MAX,
+    TS_NANOS_MAX + 1,
+    I64_MAX * NANOS_PER_SEC,
+    (I64_MAX + 1) * NANOS_PER_SEC,
+    I64_MIN * NANOS_PER_SEC - NANOS_PER_SEC,
+    2**127 - 1,
+    -(2**127) + 1,
+]:
+    case("timestamp_from_nanosecond", ns)
 for sdur in [d.sd(-5, -5), d.sd(SMIN, -1), d.SD_MAX]:
     case("timestamp_from_duration", sdur)
 
@@ -425,6 +466,7 @@ UNARY = [
     "as_second",
     "as_millisecond",
     "as_microsecond",
+    "as_nanosecond",
     "subsec_nanosecond",
     "subsec_microsecond",
     "subsec_millisecond",
@@ -433,9 +475,9 @@ UNARY = [
     "is_zero",
 ]
 for names, stamps in [
-    (UNARY[0:3], [ts(-1_234_567, -890_123_456), TS_MIN, TS_MAX]),
-    (UNARY[3:6], [ts(1_700_000_000, 123_456_789), ts(-1, -1)]),
-    (UNARY[6:9], [ts(0), ts(0, -1), TS_MAX]),
+    (UNARY[0:4], [ts(-1_234_567, -890_123_456), TS_MIN, TS_MAX]),
+    (UNARY[4:7], [ts(1_700_000_000, 123_456_789), ts(-1, -1)]),
+    (UNARY[7:10], [ts(0), ts(0, -1), TS_MAX]),
 ]:
     for t in stamps:
         for name in names:
@@ -500,6 +542,7 @@ ORACLE = {
     "timestamp_min": TST + "::MIN",
     "timestamp_max": TST + "::MAX",
     "timestamp_from_duration": TST + "::from_duration({S0})",
+    "timestamp_from_nanosecond": TST + "::from_nanosecond({a0}i128)",
 }
 for _name in ["from_second", "from_millisecond", "from_microsecond"]:
     ORACLE["timestamp_" + _name] = TST + "::" + _name + "({a0})"
