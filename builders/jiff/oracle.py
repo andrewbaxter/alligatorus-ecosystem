@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from . import spec
-from . import relative, round as round_, span  # noqa: E402  (after spec, which imports the areas in order)
+from . import posix, relative, round as round_, span  # noqa: E402  (after spec, which imports the areas in order)
 from .cases import CASES
 
 EXPECTED = pathlib.Path(__file__).resolve().parent / "expected.json"
@@ -150,8 +150,8 @@ def _offset_of(text):
 
 def error_of(text):
     """The `[variant, payload]` of jiff's error text (an area's own `oracle_error` first: relative.py, whose context
-    chains wrap errors round.py's and span.py's patterns match, then round.py, span.py)."""
-    for area in [relative, round_, span]:
+    chains wrap errors round.py's and span.py's patterns match, then round.py, span.py, posix.py)."""
+    for area in [relative, round_, span, posix]:
         found = area.oracle_error(text)
         if found is not None:
             return found
