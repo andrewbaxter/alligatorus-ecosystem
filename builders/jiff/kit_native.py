@@ -20,8 +20,9 @@ from . import core, kit, spec
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
 UNIONS = {"wasm": "union-wasm.atz", "llvm": "union-llvm.atz"}
+OPTIONS = {"wasm": "option-wasm.atz", "llvm": "option-llvm.atz"}
 
-PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "bool": "i1"}
+PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "f64": "f64", "bool": "i1"}
 
 
 class Body:
@@ -44,6 +45,12 @@ class Body:
 
     def enum_type(self, name):
         return self.e.lower(self.e.fld(self.e.v("u_n_" + name), "type"))
+
+    def option(self, ty):
+        return self._lo("o_" + ty)
+
+    def option_type(self, ty):
+        return self.e.lower(self.e.fld(self.e.v("o_" + ty), "type"))
 
     def fn(self, name):
         return self._lo("fn_" + name)
@@ -69,6 +76,9 @@ class SetupBody:
 
     def enum_type(self, name):
         return self.e.v("ut_n_" + name)
+
+    def option_type(self, ty):
+        return self.e.fld(self.e.v("o_" + ty), "type")
 
 
 def _fn_t(e, params, ret):
@@ -111,6 +121,7 @@ def _union(e, out, sb, name, variants):
 def module(e, kind):
     sb = SetupBody(e)
     setup = [e.let("lib", e.import_local("lib", LIBS[kind])), e.let("union", e.import_local("union", UNIONS[kind]))]
+    setup.append(e.let("option", e.import_local("option", OPTIONS[kind])))
     prims = sorted(set(PRIMS.values()))
     for prim in prims:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
@@ -121,6 +132,11 @@ def module(e, kind):
     for s in spec.STRUCTS:
         fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in s.fields])
         setup.append(e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
+    # an option's element is complete (option.atz needs its zero): after every struct has its fields; no struct
+    # holds an option
+    assert not any(spec.is_option(ty) for s in spec.STRUCTS for _, ty in s.fields)
+    for ty in spec.OPTIONS:
+        setup.append(e.let("o_" + ty, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, ty))))
     for name, variants in kit.unions():
         _union(e, setup, sb, name, variants)
     for f in spec.FNS:
@@ -128,6 +144,7 @@ def module(e, kind):
     exported = ["t_" + prim for prim in prims]
     exported += ["s_" + s.name for s in spec.STRUCTS]
     exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
+    exported += ["o_" + ty for ty in spec.OPTIONS]
     exported += ["fn_t_" + f.name for f in spec.FNS]
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
@@ -162,6 +179,7 @@ def module(e, kind):
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.STRUCTS]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
+    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.OPTIONS]
     exports += [p("fn_t_" + f.name, e.v("fn_t_" + f.name)) for f in spec.FNS]
     x.append(e.ret(e.rec(*exports)))
     return x

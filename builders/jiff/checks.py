@@ -2,14 +2,17 @@
 with constant arguments and compares the result with the oracle's expected one (expected.json), reporting the
 case's index (1-based) through the root's `fail` when they differ.
 
-An expected value is a JSON value of the function's return type (an int, a bool, an enum's variant name, an object
-of a struct's fields);
+An expected value is a JSON value of the function's return type (an int, a float, a bool, an enum's variant name, an
+object of a struct's fields, an option's `{"some": value}` or `{"none": null}`);
 a fallible function's is `{"ok": value}` or `{"err": [variant, payload]}` (payload null without one).
 
 A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py) and
 `fail(index)` (a statement ending the run)."""
 
 from . import core, spec
+
+# names of the option payload bindings, unique per root
+_N = 0
 
 
 def const(e, body, ty, value):
@@ -18,6 +21,11 @@ def const(e, body, ty, value):
         return e.mb.as_(e.b(value), body.prim("bool"))
     if spec.is_prim(ty):
         return core.int_const(e, value, lambda: body.prim(ty))
+    if spec.is_option(ty):
+        o = body.option(spec.option_inner(ty))
+        if "some" in value:
+            return e.call(e.fld(o, "some"), const(e, body, spec.option_inner(ty), value["some"]))
+        return e.call(e.fld(o, "none"), e.tup())
     if spec.is_enum(ty):
         n = body.union(ty)
         return e.mb.as_(e.call(e.fld(n, value), e.tup()), e.fld(body.union(ty), "type"))
@@ -32,6 +40,17 @@ def _differs(e, body, ty, got, value):
     if spec.is_enum(ty):
         arms = [e.p(v, e.mb.as_(e.b(v != value), body.prim("bool"))) for v in spec.enum_named(ty).variants]
         return e.match_of(got(), "__n", None, *arms)
+    if spec.is_option(ty):
+        global _N
+        _N += 1
+        name = "__o" + str(_N)
+        if "some" in value:
+            some = _differs(e, body, spec.option_inner(ty), lambda: e.v(name), value["some"])
+            none = e.mb.as_(e.b(True), body.prim("bool"))
+        else:
+            some = e.mb.as_(e.b(True), body.prim("bool"))
+            none = e.mb.as_(e.b(False), body.prim("bool"))
+        return e.match_of(got(), name, None, e.p("some", some), e.p("none", none))
     s = spec.struct_named(ty)
     out = None
     for n, fty in s.fields:

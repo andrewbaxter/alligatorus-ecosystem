@@ -27,7 +27,7 @@ from .civil import (
     i64_of,
     rem_euclid,
 )
-from .spec import NANOS_PER_CIVIL_DAY, SECS_PER_CIVIL_DAY, Case, error, fn, struct
+from .spec import Case, NANOS_PER_CIVIL_DAY, SECS_PER_CIVIL_DAY, error, fn, option, struct
 
 # setting `TimeWith::subsec_nanosecond` with one of the subsecond parts
 error("time_with_millisecond")
@@ -301,6 +301,7 @@ for _name, _ret in [
     ("era_year", ERA_YEAR),
     ("weekday", WEEKDAY),
     ("day_of_year", "i16"),
+    ("day_of_year_no_leap", option("i16")),
     ("days_in_month", "i8"),
     ("days_in_year", "i16"),
     ("in_leap_year", "bool"),
@@ -546,6 +547,7 @@ DATETIME_UNARY = [
     "era_year",
     "weekday",
     "day_of_year",
+    "day_of_year_no_leap",
     "days_in_month",
     "days_in_year",
     "in_leap_year",

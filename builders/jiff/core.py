@@ -7,6 +7,8 @@ in the caller's context. The ops (`ops(f)`):
     t_<prim>        the target's type for each abstract prim (i8 i16 i32 i64 bool)
     s_<struct>      each struct's type: a record literal cast to it constructs one
     n_<enum>        each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
+    o_<ty>          each option (`spec.option`): the target's option of `ty`, with the constructors `some(v)` and
+                    `none(())`; read with `match` on `some` and `none`
     e               the error union: `{type, <variant>...}`, a constructor per variant (one without a payload
                     takes `()`)
     r_<ty>          each result union: `{type, ok, err}`
@@ -48,6 +50,7 @@ def _all_ops(f):
         ["t_" + prim for prim in spec.PRIMS]
         + ["s_" + s.name for s in spec.STRUCTS]
         + ["n_" + n.name for n in spec.ENUMS]
+        + ["o_" + ty for ty in spec.OPTIONS]
         + ["e"]
         + [spec.result_name(ty) for ty in spec.results()]
         + ["f_" + callee for callee in f.calls]
@@ -93,7 +96,9 @@ class Ctx:
     # --- types and values ---
 
     def ty(self, ty):
-        """The target type of the type reference `ty`."""
+        """The target type of the type reference `ty` (not an option: an option is made by its constructors and
+        never cast to)."""
+        assert not spec.is_option(ty), ty
         if spec.is_enum(ty):
             return self.e.fld(self.op("n_" + ty), "type")
         return self.op(("t_" if spec.is_prim(ty) else "s_") + ty)
@@ -104,6 +109,14 @@ class Ctx:
         n = self.op("n_" + name)
         return self.mb.as_(self.e.call(self.e.fld(n, variant), self.e.tup()), self.e.fld(n, "type"))
 
+    def some(self, ty, value):
+        """The option `ty` (`spec.option`'s reference) holding `value`."""
+        return self.e.call(self.e.fld(self.op("o_" + spec.option_inner(ty)), "some"), value)
+
+    def none(self, ty):
+        """The empty option `ty`."""
+        return self.e.call(self.e.fld(self.op("o_" + spec.option_inner(ty)), "none"), self.e.tup())
+
     def match(self, value, arms, bind=None):
         """`match value`: `arms` is (variant, expression) pairs, every variant's; `bind` names the payload."""
         return self.e.match_of(value, bind or self.fresh("m"), None, *[self.e.p(v, x) for v, x in arms])
@@ -112,6 +125,8 @@ class Ctx:
         """The constant `value` as the prim `prim` (a bool constant for "bool")."""
         if prim == "bool":
             return self.mb.as_(self.e.b(value), self.ty("bool"))
+        if prim == "f64":
+            return self.mb.as_(self.e.n(value), self.ty("f64"))
         return int_const(self.e, value, lambda: self.ty(prim))
 
     def p(self, name):

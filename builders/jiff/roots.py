@@ -7,7 +7,7 @@
 
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
-from . import spec, checks, kit_dynamic, kit_js, kit_native, oracle
+from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle
 from .cases import CASES
 
 # Cases per function of a staged test root (wat, llvm, js): a function's staged body is one item of the root's JVM
@@ -54,6 +54,12 @@ class DynamicBody:
     def union(self, name):
         return self.e.fld(self.e.v("jiff"), name)
 
+    def enum_type(self, name):
+        return self.e.fld(self.e.v("jiff"), name, "type")
+
+    def option(self, ty):
+        return self.e.call(self.e.mb.types_option(), kit.ty_of(self, ty))
+
     def fn(self, name):
         return self.e.fld(self.e.v("jiff"), name)
 
@@ -83,6 +89,9 @@ class NativeBody:
 
     def union(self, name):
         return self._jl(name)
+
+    def option(self, ty):
+        return self._jl("o_" + ty)
 
     def fn(self, name):
         return self.e.lower(self.e.fld(self.e.v("jiff"), name))
@@ -180,6 +189,9 @@ class JsBody:
 
     def union(self, name):
         return self._jl(name)
+
+    def option(self, ty):
+        return self._jl("o_" + ty)
 
     def fn(self, name):
         return self.e.lower(self.e.fld(self.e.v("jiff"), name))

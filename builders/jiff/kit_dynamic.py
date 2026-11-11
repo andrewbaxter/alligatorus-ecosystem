@@ -15,7 +15,7 @@ from . import core, kit, spec
 
 FILE = "jiff-dynamic.atz"
 
-PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long"}
+PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long", "f64": "double"}
 
 
 class Body:
@@ -42,6 +42,13 @@ class Body:
     def enum_type(self, name):
         return self.e.lower(self.e.fld(self.e.v("ub_n_" + name), "type"))
 
+    def option(self, ty):
+        """`types.option` of `ty`, made where it's used (an option type doesn't leave the block making it)."""
+        return self.e.call(self.e.mb.types_option(), kit.ty_of(self, ty))
+
+    def option_type(self, ty):
+        return self.option(ty)
+
     def fn(self, name):
         return self._lo("fn_" + name)
 
@@ -63,6 +70,9 @@ class TopBody(Body):
 
     def enum_type(self, name):
         return self.e.fld(self.e.v("ub_n_" + name), "type")
+
+    def option_type(self, ty):
+        return self.e.call(self.e.mb.types_option(), kit.ty_of(self, ty))
 
 
 def _payload(e, top, payload):

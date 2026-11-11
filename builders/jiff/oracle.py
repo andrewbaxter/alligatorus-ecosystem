@@ -47,6 +47,21 @@ macro_rules! out_int {
 }
 out_int!(i8, i16, i32, i64, bool);
 
+impl Out for f64 {
+    fn out(&self) -> String {
+        format!("{:?}", self)
+    }
+}
+
+impl<T: Out> Out for Option<T> {
+    fn out(&self) -> String {
+        match self {
+            Some(v) => format!("{{\\"some\\":{}}}", v.out()),
+            None => "{\\"none\\":null}".to_string(),
+        }
+    }
+}
+
 {OUTS}
 fn value<T: Out>(v: T) {
     println!("v {}", v.out());

@@ -1,16 +1,17 @@
 """Signed durations (jiff signed_duration.rs).
 
-jiff's `Option`-returning operations (`checked_*`, `try_from_*`) are fallible functions failing with
-`signed_duration_overflow`; so are the operations jiff panics in on overflow (`new`, `abs`): their checked forms.
+jiff's `Option`-returning operations (`checked_*`, `try_from_*`) return an option (`OSD`); the operations jiff panics
+in on overflow (`new`, `abs`) are fallible, failing with `signed_duration_overflow`.
 
 The statement helpers here (`sd_add`, `balance`, `add_overflows`, ...) are shared with offset.py and timestamp.py,
 which do signed duration arithmetic inside their own bodies (with their own errors)."""
 
-from .spec import I64_MAX, I64_MIN, NANOS_PER_SEC, Case, error, fn, struct
+from .spec import I64_MAX, I64_MIN, NANOS_PER_SEC, Case, error, fn, option, struct
 
 SD = struct("signed_duration", ("secs", "i64"), ("nanos", "i32"))
+OSD = option(SD)
 
-# a signed duration operation overflowed (jiff returns `None`, or panics in `new` and `abs`)
+# a signed duration operation overflowed where jiff panics (`new`, `abs`)
 error("signed_duration_overflow")
 
 SUBSEC_MAX = NANOS_PER_SEC - 1
@@ -119,6 +120,15 @@ def _overflow(c):
     return c.fail("signed_duration_overflow")
 
 
+def _none(c):
+    """Returns `None` (an option-returning operation overflowed)."""
+    return c.ret(c.none(OSD))
+
+
+def _some(c, value):
+    return c.ret(c.some(OSD, value))
+
+
 def _d(c, name="duration"):
     return lambda: c.p(name)
 
@@ -197,17 +207,17 @@ def _try_from(c, name, per):
     lo, hi = -((-I64_MIN) // per), I64_MAX // per
     x = lambda: c.p(name)  # noqa: E731
     return c.seq(
-        c.if_(c.or_(c.lt(x(), k64(c, lo)), c.gt(x(), k64(c, hi))), _overflow(c)),
-        c.ret(sd_value(c, c.mul(x(), k64(c, per)), k32(c, 0))),
+        c.if_(c.or_(c.lt(x(), k64(c, lo)), c.gt(x(), k64(c, hi))), _none(c)),
+        _some(c, sd_value(c, c.mul(x(), k64(c, per)), k32(c, 0))),
     )
 
 
-@fn("signed_duration_try_from_hours", [("hours", "i64")], SD, fallible=True)
+@fn("signed_duration_try_from_hours", [("hours", "i64")], OSD)
 def signed_duration_try_from_hours(c):
     return _try_from(c, "hours", 3600)
 
 
-@fn("signed_duration_try_from_mins", [("mins", "i64")], SD, fallible=True)
+@fn("signed_duration_try_from_mins", [("mins", "i64")], OSD)
 def signed_duration_try_from_mins(c):
     return _try_from(c, "mins", 60)
 
@@ -277,9 +287,9 @@ def signed_duration_subsec_millis(c):
 # --- arithmetic ---
 
 
-@fn("signed_duration_checked_neg", [("duration", SD)], SD, fallible=True)
+@fn("signed_duration_checked_neg", [("duration", SD)], OSD)
 def signed_duration_checked_neg(c):
-    return c.seq(c.if_(secs_is_min(c, _d(c)), _overflow(c)), c.ret(sd_neg(c, _d(c))))
+    return c.seq(c.if_(secs_is_min(c, _d(c)), _none(c)), _some(c, sd_neg(c, _d(c))))
 
 
 @fn("signed_duration_abs", [("duration", SD)], SD, fallible=True)
@@ -296,10 +306,10 @@ def _lhs_rhs(c):
     return (lambda: c.p("lhs")), (lambda: c.p("rhs"))
 
 
-@fn("signed_duration_checked_add", [("lhs", SD), ("rhs", SD)], SD, fallible=True)
+@fn("signed_duration_checked_add", [("lhs", SD), ("rhs", SD)], OSD)
 def signed_duration_checked_add(c):
     a, b = _lhs_rhs(c)
-    return sd_add(c, a, b, lambda: _overflow(c), lambda: c.ret(sd_sum(c)))
+    return sd_add(c, a, b, lambda: _none(c), lambda: _some(c, sd_sum(c)))
 
 
 def _saturated(c, negative):
@@ -313,12 +323,12 @@ def signed_duration_saturating_add(c):
     return sd_add(c, a, b, lambda: _saturated(c, is_negative(c, b)), lambda: c.ret(sd_sum(c)))
 
 
-@fn("signed_duration_checked_sub", [("lhs", SD), ("rhs", SD)], SD, fallible=True)
+@fn("signed_duration_checked_sub", [("lhs", SD), ("rhs", SD)], OSD)
 def signed_duration_checked_sub(c):
     a, b = _lhs_rhs(c)
     return c.seq(
-        c.if_(secs_is_min(c, b), _overflow(c)),
-        sd_add(c, a, lambda: sd_neg(c, b), lambda: _overflow(c), lambda: c.ret(sd_sum(c))),
+        c.if_(secs_is_min(c, b), _none(c)),
+        sd_add(c, a, lambda: sd_neg(c, b), lambda: _none(c), lambda: _some(c, sd_sum(c))),
     )
 
 
@@ -331,8 +341,9 @@ def signed_duration_saturating_sub(c):
     )
 
 
-def _mul(c, overflow):
-    """`checked_mul` of the parameters `duration` and `rhs` (i32), `overflow()` leaving on overflow."""
+def _mul(c, overflow, done):
+    """`checked_mul` of the parameters `duration` and `rhs` (i32), `overflow()` leaving on overflow, `done(v)` with
+    the product `v`."""
     d = _d(c)
     r, secs, add = (lambda: c.v("r")), (lambda: c.get(d(), "secs")), (lambda: c.v("addsecs"))
     nps = lambda: k64(c, NANOS_PER_SEC)  # noqa: E731
@@ -356,29 +367,29 @@ def _mul(c, overflow):
         ),
         c.let("product", c.mul(secs(), r())),
         c.if_(add_overflows(c, lambda: c.v("product"), add), overflow()),
-        c.ret(sd_value(c, c.add(c.v("product"), add()), c.v("nanos"))),
+        done(sd_value(c, c.add(c.v("product"), add()), c.v("nanos"))),
     )
 
 
-@fn("signed_duration_checked_mul", [("duration", SD), ("rhs", "i32")], SD, fallible=True)
+@fn("signed_duration_checked_mul", [("duration", SD), ("rhs", "i32")], OSD)
 def signed_duration_checked_mul(c):
-    return _mul(c, lambda: _overflow(c))
+    return _mul(c, lambda: _none(c), lambda v: _some(c, v))
 
 
 @fn("signed_duration_saturating_mul", [("duration", SD), ("rhs", "i32")], SD)
 def signed_duration_saturating_mul(c):
     rhs_neg = lambda: c.lt(c.p("rhs"), k32(c, 0))  # noqa: E731
     negative = lambda: c.if_(is_negative(c, _d(c)), c.not_(rhs_neg()), rhs_neg())  # noqa: E731
-    return _mul(c, lambda: _saturated(c, negative()))
+    return _mul(c, lambda: _saturated(c, negative()), c.ret)
 
 
-@fn("signed_duration_checked_div", [("duration", SD), ("rhs", "i32")], SD, fallible=True)
+@fn("signed_duration_checked_div", [("duration", SD), ("rhs", "i32")], OSD)
 def signed_duration_checked_div(c):
     d = _d(c)
     r = lambda: c.v("r")  # noqa: E731
     return c.seq(
-        c.if_(c.eq(c.p("rhs"), k32(c, 0)), _overflow(c)),
-        c.if_(c.and_(secs_is_min(c, d), c.eq(c.p("rhs"), k32(c, -1))), _overflow(c)),
+        c.if_(c.eq(c.p("rhs"), k32(c, 0)), _none(c)),
+        c.if_(c.and_(secs_is_min(c, d), c.eq(c.p("rhs"), k32(c, -1))), _none(c)),
         c.let("r", c.wrap(c.p("rhs"), "i64")),
         c.let("secs", c.div(c.get(d(), "secs"), r())),
         c.let("addsecs", c.rem(c.get(d(), "secs"), r())),
@@ -386,7 +397,7 @@ def signed_duration_checked_div(c):
         c.let("addnanos", c.rem(c.get(d(), "nanos"), c.p("rhs"))),
         c.let("left", c.add(c.mul(c.v("addsecs"), k64(c, NANOS_PER_SEC)), c.wrap(c.v("addnanos"), "i64"))),
         c.set(c.v("nanos"), c.add(c.v("nanos"), c.wrap(c.div(c.v("left"), r()), "i32"))),
-        c.ret(sd_value(c, c.v("secs"), c.v("nanos"))),
+        _some(c, sd_value(c, c.v("secs"), c.v("nanos"))),
     )
 
 
@@ -510,21 +521,21 @@ ORACLE = {
     "signed_duration_zero": SDT + "::ZERO",
     "signed_duration_min": SDT + "::MIN",
     "signed_duration_max": SDT + "::MAX",
-    "signed_duration_try_from_hours": "sd_opt(" + SDT + "::try_from_hours({a0}))",
-    "signed_duration_try_from_mins": "sd_opt(" + SDT + "::try_from_mins({a0}))",
+    "signed_duration_try_from_hours": SDT + "::try_from_hours({a0})",
+    "signed_duration_try_from_mins": SDT + "::try_from_mins({a0})",
     "signed_duration_abs": "sd_catch(|| {S0}.abs())",
-    "signed_duration_checked_neg": "sd_opt({S0}.checked_neg())",
+    "signed_duration_checked_neg": "{S0}.checked_neg()",
 }
 for _name in ["from_secs", "from_millis", "from_micros", "from_nanos"]:
     ORACLE["signed_duration_" + _name] = SDT + "::" + _name + "({a0})"
 for _name in UNARY:
     ORACLE.setdefault("signed_duration_" + _name, "{S0}." + _name + "()")
 for _name in ["checked_add", "checked_sub"]:
-    ORACLE["signed_duration_" + _name] = "sd_opt({S0}." + _name + "({S1}))"
+    ORACLE["signed_duration_" + _name] = "{S0}." + _name + "({S1})"
 for _name in ["saturating_add", "saturating_sub"]:
     ORACLE["signed_duration_" + _name] = "{S0}." + _name + "({S1})"
-ORACLE["signed_duration_checked_mul"] = "sd_opt({S0}.checked_mul({a1}))"
-ORACLE["signed_duration_checked_div"] = "sd_opt({S0}.checked_div({a1}))"
+ORACLE["signed_duration_checked_mul"] = "{S0}.checked_mul({a1})"
+ORACLE["signed_duration_checked_div"] = "{S0}.checked_div({a1})"
 ORACLE["signed_duration_saturating_mul"] = "{S0}.saturating_mul({a1})"
 
 ORACLE_ARGS = {
@@ -533,7 +544,7 @@ ORACLE_ARGS = {
 
 ORACLE_ENUM_ARGS = {}
 
-# `sd_opt`: jiff's `None` as the `signed_duration_overflow` error (oracle.error_of); `sd_catch`: a panic as it.
+# `sd_catch`: a panic as the `signed_duration_overflow` error (oracle.error_of).
 ORACLE_OUT = """
 impl Out for jiff::SignedDuration {
     fn out(&self) -> String {
@@ -542,10 +553,6 @@ impl Out for jiff::SignedDuration {
 }
 
 const SD_OVERFLOW: &str = "jiff-port: signed duration overflow";
-
-fn sd_opt<T>(o: Option<T>) -> Result<T, &'static str> {
-    o.ok_or(SD_OVERFLOW)
-}
 
 fn sd_catch<T>(f: impl FnOnce() -> T + std::panic::UnwindSafe) -> Result<T, &'static str> {
     std::panic::set_hook(Box::new(|_| {}));

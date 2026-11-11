@@ -3,6 +3,7 @@ a kit's `Body`, which gives each op's value where the body is staged:
 
     prim(prim)          the target type of an abstract prim
     struct(name)        a struct's type
+    option(ty)          the option of `ty`'s op value (its `some` and `none` constructors); option_type(ty) its type
     union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
                         `e` or a result union `r_<ty>`)
     fn(name)            a function's value
@@ -16,6 +17,8 @@ def ty_of(body, ty):
     """The target type of the type reference `ty`."""
     if spec.is_prim(ty):
         return body.prim(ty)
+    if spec.is_option(ty):
+        return body.option_type(spec.option_inner(ty))
     if spec.is_enum(ty):
         return body.enum_type(ty)
     return body.struct(ty)
@@ -28,6 +31,8 @@ def op_value(e, body, f, name):
         return body.struct(name[2:])
     if name == "e" or name.startswith("r_") or name.startswith("n_"):
         return body.union(name)
+    if name.startswith("o_"):
+        return body.option(name[2:])
     if name.startswith("f_"):
         return body.fn(name[2:])
     assert name in [n for n, _ in f.params], (f.name, name)
@@ -52,4 +57,3 @@ def unions():
     for ty in spec.results():
         out.append((spec.result_name(ty), [("ok", ty), ("err", "e")]))
     return out
-

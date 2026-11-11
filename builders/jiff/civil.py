@@ -9,7 +9,7 @@ its `i32` day.
 kind (`date_with_year_kind`, `date_with_day_kind`; `original` where jiff's is `None`) or a `_set` flag next to its
 value; a value whose kind is `original` (or whose flag is false) is 0 (an era `ce`)."""
 
-from .spec import Case, enum, fn, struct, struct_named
+from .spec import Case, enum, fn, option, struct, struct_named
 
 DATE = struct("date", ("year", "i16"), ("month", "i8"), ("day", "i8"))
 
@@ -481,6 +481,23 @@ def date_last_of_year(c):
 @fn("date_days_in_year", [("date", DATE)], "i16", calls=["days_in_year"])
 def date_days_in_year(c):
     return c.ret(c.call("days_in_year", c.get(c.p("date"), "year")))
+
+
+@fn("date_day_of_year_no_leap", [("date", DATE)], option("i16"), calls=["date_day_of_year", "date_in_leap_year"])
+def date_day_of_year_no_leap(c):
+    """The day of the year counting no Feb 29 (none on Feb 29 itself)."""
+    o = option("i16")
+    return c.seq(
+        c.let("days", c.call("date_day_of_year", c.p("date"))),
+        c.if_(
+            c.call("date_in_leap_year", c.p("date")),
+            c.seq(
+                c.if_(c.eq(c.v("days"), c.k(60, "i16")), c.ret(c.none(o))),
+                c.if_(c.gt(c.v("days"), c.k(60, "i16")), c.set(c.v("days"), c.sub(c.v("days"), c.k(1, "i16")))),
+            ),
+        ),
+        c.ret(c.some(o, c.v("days"))),
+    )
 
 
 @fn("date_in_leap_year", [("date", DATE)], "bool", calls=["is_leap_year"])
@@ -1157,6 +1174,7 @@ for d in DATES + EDGE_DATES:
     for f in [
         "date_era_year",
         "date_day_of_year",
+        "date_day_of_year_no_leap",
         "date_first_of_month",
         "date_last_of_month",
         "date_days_in_month",
@@ -1404,6 +1422,7 @@ ORACLE = {
     "date_from_day_of_year_no_leap": "jiff::civil::Date::MIN.with().year({a0}).day_of_year_no_leap({a1}).build()",
     "date_era_year": "{D0}.era_year()",
     "date_day_of_year": "{D0}.day_of_year()",
+    "date_day_of_year_no_leap": "{D0}.day_of_year_no_leap()",
     "date_first_of_month": "{D0}.first_of_month()",
     "date_last_of_month": "{D0}.last_of_month()",
     "date_days_in_month": "{D0}.days_in_month()",

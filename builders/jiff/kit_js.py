@@ -19,7 +19,8 @@ def _js(e, name):
 
 
 def prim_name(prim):
-    return "bool" if prim == "bool" else "bigint"
+    """js's type of an abstract prim: its bool, `number` for the float, `bigint` for every int."""
+    return {"bool": "bool", "f64": "number"}.get(prim, "bigint")
 
 
 class Body:
@@ -44,6 +45,12 @@ class Body:
     def enum_type(self, name):
         return self._lo("ut_n_" + name)
 
+    def option(self, ty):
+        return self._lo("u_o_" + ty)
+
+    def option_type(self, ty):
+        return self._lo("ut_o_" + ty)
+
     def fn(self, name):
         return self._lo("fn_" + name)
 
@@ -66,6 +73,9 @@ class TopBody:
 
     def enum_type(self, name):
         return self.e.v("ut_n_" + name)
+
+    def option_type(self, ty):
+        return self.e.v("ut_o_" + ty)
 
 
 def _fn_t(e, params, ret):
@@ -98,6 +108,9 @@ def module(e):
         x.append(e.let("s_" + s.name, e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_" + s.name))))))
     for name, variants in kit.enums():
         _union(e, x, tb, name, variants)
+    # an option is the js.tagged union of `some` and `none`
+    for ty in spec.OPTIONS:
+        _union(e, x, tb, "o_" + ty, [("some", ty), ("none", None)])
     for s in spec.STRUCTS:
         fields = e.rec(*[p(n, kit.ty_of(tb, ty)) for n, ty in s.fields])
         x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
@@ -130,5 +143,6 @@ def module(e):
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.STRUCTS]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
+    exports += [p("o_" + ty, e.v("u_o_" + ty)) for ty in spec.OPTIONS]
     x.append(e.ret(e.rec(*exports)))
     return x

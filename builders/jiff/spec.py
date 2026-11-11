@@ -2,8 +2,9 @@
 union, the result unions of its fallible functions, and its functions (signature, failure, callees, body). The core
 (core.py, jiff.atz) and every kit derive from these.
 
-A type reference (`ty`) is a prim name (`PRIMS`), a struct name or an enum name. A fallible function returns its
-result union `r_<ret>`: `ok` with the value, `err` with an `error`.
+A type reference (`ty`) is a prim name (`PRIMS`), a struct name, an enum name or an option of one
+(`option(ty)`). A fallible function returns its result union `r_<ret>`: `ok` with the value, `err` with an
+`error`.
 
 Bodies live in the area modules (`AREAS`, imported in definition order), which register their structs, enums, errors
 and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases and oracle templates (cases.py,
@@ -13,7 +14,7 @@ statements that returns (`c.ret`, `c.fail`). Its cases form a test root per targ
 from collections import namedtuple
 
 # The abstract prims every kit maps to a type of its target.
-PRIMS = ["i8", "i16", "i32", "i64", "bool"]
+PRIMS = ["i8", "i16", "i32", "i64", "f64", "bool"]
 
 Struct = namedtuple("Struct", ["name", "fields"])
 # `payload`: a type reference, or None (no payload).
@@ -39,6 +40,29 @@ def struct(name, *fields):
 def enum(name, *variants):
     ENUMS.append(Enum(name, list(variants)))
     return name
+
+
+# The value types of the option types (`option(ty)`: the type reference `option_<ty>`), the targets' own options.
+OPTIONS = []
+
+OPTION_PREFIX = "option_"
+
+
+def option(ty):
+    """The type reference of an option of `ty` (a prim, struct or enum), registered on first use."""
+    assert not is_option(ty), ty
+    if ty not in OPTIONS:
+        OPTIONS.append(ty)
+    return OPTION_PREFIX + ty
+
+
+def is_option(ty):
+    return ty.startswith(OPTION_PREFIX) and ty[len(OPTION_PREFIX) :] in OPTIONS
+
+
+def option_inner(ty):
+    assert is_option(ty), ty
+    return ty[len(OPTION_PREFIX) :]
 
 
 def is_enum(ty):
@@ -232,7 +256,8 @@ def types_used():
     refs += [v.payload for v in ERROR if v.payload is not None]
     refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
     for ty in refs:
-        assert is_prim(ty) or is_enum(ty) or ty in [s.name for s in STRUCTS], ty
+        inner = option_inner(ty) if is_option(ty) else ty
+        assert is_prim(inner) or is_enum(inner) or inner in [s.name for s in STRUCTS], ty
     return refs
 
 
