@@ -24,6 +24,7 @@ one); the result is typed by the variant's union.
 
 from ..eco_mb import p
 from ..target_mb import (
+    errs_t,
     a,
     asp_iface,
     bim,
@@ -78,9 +79,10 @@ def _method(e, out, obj, name, arg_type, ret, body_):
     out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.stage(body_)))
 
 
-def _func(e, out, name, arg_type, ret, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
-    set_func(e, out, "themodel_dynamic", name, arg_type, ret, body_)
+def _func(e, out, name, arg_type, ret, body_, exc=None):
+    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing,
+    `exc` its exception type."""
+    set_func(e, out, "themodel_dynamic", name, arg_type, ret, body_, exc)
 
 
 def _tm(e, *path):
@@ -401,6 +403,8 @@ def _build(e, top):
             e.finish(e.v("d2")),
             e.ret(e.v("g")),
         ),
+        # a definition function (its set's `finish` throws the set's compile errors to module code)
+        exc=errs_t(e),
     )
 
 

@@ -76,7 +76,6 @@ from ..target_mb import (
     ret_m,
     staged_in,
     t,
-    as_er,
     ty,
     ty_desc,
     unique_t,
@@ -611,17 +610,7 @@ def _impl(e, x):
     def fn_key(wrapper):
         """The key of the function `wrapper` (a lowering wrapper: the method as the implementation's host code holds
         it)."""
-        return unwrap_cve_m(
-            e,
-            e.call(
-                e.lower(e.fld(e.v("lib"), "fn_key")),
-                e.rec(
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("ty", tm.wrap_type(e, wrapper)),
-                ),
-            ),
-        )
+        return tm.lib_call_m(e, "lib", "fn_key", p("ty", tm.wrap_type(e, wrapper)))
 
     def key_fn(key):
         return e.call(e.lower(e.fld(e.v("lib"), "key_fn")), e.rec(p("xx", xx(e)), p("key", key)))

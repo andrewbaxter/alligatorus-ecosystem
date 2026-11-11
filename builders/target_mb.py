@@ -1,6 +1,7 @@
 """Helpers shared by the target ecosystem modules (llvm, wat, wasi, js, glsl, webidl, ...)."""
 
 from . import fails
+from . import fails as fails_mod
 from collections import namedtuple
 
 from .eco_mb import p
@@ -630,21 +631,28 @@ def fail_err(e, loc_, msg):
     return _err_out(e, loc_, msg, lambda errs: fail_errs(e, errs))
 
 
-def leave_err(e, loc_, msg):
-    """Like `fail_err` where no error channel exists: the error leaves by `compile_errs`."""
-    return _err_out(e, loc_, msg, lambda errs: compile_errs(e, errs))
+def module_fail(e, loc_, msg):
+    """Throws the compile error `msg` (expr or plain string) from module-level code: the module's top level, and the
+    definition functions it calls (`fn_module_throws`), declare `list(expr_err)`; the module's evaluation reports
+    what reaches it as its compile errors."""
+    return _err_out(e, loc_, msg, e.mb.throw_)
 
 
-def compile_errs(e, errs):
-    """Host code with no error channel (a hook whose compiler contract yields a plain value, a nested stage, module
-    code at its runtime) leaves with the compile errors `errs` as they are: `eval.compile_errors` ends control and
-    the stage boundary reports them structurally, located where they arose."""
-    return e.call(e.eval_builtin("compile_errors"), errs)
+def module_must(e, res):
+    """The `ok` of the eresult `res` in module-level code (see `module_fail`); its errors are thrown."""
+    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", e.mb.throw_(e.v("__r"))))
 
 
-def must_v(e, res):
-    """The `ok` of the eresult `res` where no error channel exists; its errors leave by `compile_errs`."""
-    return e.match_of(res, "__r", None, p("ok", e.v("__r")), p("errs", compile_errs(e, e.v("__r"))))
+def lib_call_m(e, lib, fn, *fields):
+    """In a method body returning an eresult(cve): the value of the failing host function `fn` of the imported module
+    bound as `lib`, called with `{xx, loc, fields...}`; its errors return from the method."""
+    return unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(lib), fn)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields)))
+
+
+def fn_module_throws(e, name):
+    """The host function `name` is a definition function called by module-level code: it throws `list(expr_err)`
+    (`module_fail`, `module_must`) to the module's top level."""
+    e.fn_sigs[name][2] = e.option_type_some(errs_t(e))
 
 
 def xx(e):
@@ -1344,15 +1352,14 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                 ),
                 e.let("__v", graft(e, a(e, "argument"))),
                 # The runtime argument as a constant: lifted by a stage of its own.
-                # Errors here are the host's own at its runtime (module code declares no exception): they leave
-                # structurally by `compile_errs`.
+                # Errors here are the host's own at its runtime (module-level code): they are thrown to its top level.
                 e.let(
                     "__acv",
-                    must_v(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__v"))))),
+                    module_must(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__v"))))),
                 ),
                 e.let(
                     "__cv",
-                    must_v(
+                    module_must(
                         e,
                         e.call(
                             up(e, e.v(twin), 2),
@@ -1364,7 +1371,7 @@ def const_fn(e, out, bind, name, body_, d="d", result=None, arg=None):
                         ),
                     ),
                 ),
-                *const_arg(e, name, e.v("__cv"), result, "__o", fail=fail_compile(e)),
+                *const_arg(e, name, e.v("__cv"), result, "__o", fail=fail_module(e)),
                 e.mb.return_to("r", e.v("__o")),
             ),
         )
@@ -1738,10 +1745,15 @@ def variant_is(e, value, *names):
     )
 
 
-def set_func(e, out, qual, name, arg_type, ret, body_, exc=None, declare=True):
+def set_func(e, out, qual, name, arg_type, ret, body_, exc=None, declare=True, fails=False):
     """A function of the definition set `d` declared (as `name_b`, named `qual.name`) and implemented in one step,
     its value bound as `name`; `ret` is None for one yielding nothing, `exc` its exception type (None: it does not
-    throw). `declare` false: `name_b` and `name` are bound already (declared ahead of their bodies)."""
+    throw). `declare` false: `name_b` and `name` are bound already (declared ahead of their bodies). `fails`: it
+    returns `eresult(ret)`, its body written in the failing style (`fn_fails`)."""
+    if fails:
+        e.fail_types[name] = (ret, None)
+        body_ = e.mb._node(fails_mod.FAILING_FN, {"body": body_, "result_type": e.lower(ret), "value_type": None})
+        ret = e.call(e.mb.types_eresult(), ret)
     ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
     exc_type = e.mb.opt_some_type(exc) if exc is not None else e.option_type_none()
     if declare:
@@ -2609,6 +2621,7 @@ def dep_declare_impl(e, x, obj, target):
         e.rec(p("dep", e.mb.eval_value()), p("body", e.mb.types_expr())),
         e.mb.eval_value(),
     )
+    fn_module_throws(e, "c_func_impl")
     not_dep = target + ": c_func_impl: dep must be a function dependency (c_func_declare)"
     dep_steps = [
         e.let(
@@ -2618,7 +2631,7 @@ def dep_declare_impl(e, x, obj, target):
                 "__s",
                 None,
                 p("ok", e.v("__s")),
-                p("errs", leave_err(e, e.v("dloc"), not_dep)),
+                p("errs", module_fail(e, e.v("dloc"), not_dep)),
             ),
         )
         for name, value, type_ in [
@@ -2638,7 +2651,7 @@ def dep_declare_impl(e, x, obj, target):
             *dep_steps,
             e.if_only(
                 e.fld(bim0(e, e.lower(t(e, obj + "_m")), "body", e.v("d")), "is_some"),
-                leave_err(
+                module_fail(
                     e,
                     e.v("dloc"),
                     e.cat(
@@ -3562,12 +3575,12 @@ def fail_ret(e):
     )
 
 
-def fail_compile(e):
-    """The `fail` of host code that cannot leave with an error result (module code at runtime): a misuse message is
-    a panic, captured compile errors leave by `compile_errs`."""
+def fail_module(e):
+    """The `fail` of module-level code (see `module_fail`): a misuse message is a panic, captured compile errors are
+    thrown."""
     return Fail(
         lambda msg: e.mb.panic(e.s(msg) if isinstance(msg, str) else msg),
-        lambda errs: compile_errs(e, errs),
+        e.mb.throw_,
     )
 
 

@@ -4,6 +4,8 @@ a declared object type referring to itself through a `Point | null` union field,
 unions, and js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`).
 """
 
+from .. import target_mb as tm
+
 
 def _bytes_t(e):
     return e.call(e.mb.types_array(), e.mb.types_byte())
@@ -174,7 +176,7 @@ def module(e):
         got("zz"),
         _log(e, "size", _num(e, e.fld(e.v("mp"), "size"))),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",

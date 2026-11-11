@@ -5,11 +5,10 @@ result, and the code returns them together once all have run.
 
 - `collector(())` makes a collector: a `list(expr_err)`.
 - `add((c, res))` (a const function) adds the errors of the result `res` (an `eresult(T)`) to `c` when it failed.
-- `leave(c)` (a const function), for module-level code (no error channel), leaves with `c`'s errors by
-  `eval.compile_errors` when it holds any.
 
 Host functions return the collected errors with `target_mb.fail_if_any` (in a failing host function or `as_er`) or
-as `eresult(T).errs(c)`; `target_mb.deferred`/`deferred_m` bind independent results that way.
+as `eresult(T).errs(c)`; `target_mb.deferred`/`deferred_m` bind independent results that way. Module-level code
+throws them (its top level declares `list(expr_err)`).
 """
 
 from ..eco_mb import p
@@ -19,7 +18,6 @@ from ..target_mb import (
     asp_iface,
     body,
     cast_value,
-    compile_errs,
     const_eval_in,
     const_fn,
     cve_has,
@@ -128,34 +126,6 @@ def _pair_arg(e, name):
     ]
 
 
-def _leave(e, x):
-    """`leave(c)`: where no error channel exists (module-level code at its runtime), `c`'s errors leave by
-    `eval.compile_errors` when it holds any; staged in the caller."""
-    const_fn(
-        e,
-        x,
-        "leave_b",
-        "errs.leave",
-        body(
-            e,
-            e.let("ccv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), errs_t(e), a(e, "argument")))),
-            e.ret(
-                const_eval_in(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.stage(
-                        e.seq(
-                            e.let("__c", e.mb.graft(e.v("ccv"))),
-                            e.if_only(e.not_(e.eq(e.fld(e.v("__c"), "len"), e.int_of(0))), compile_errs(e, e.v("__c"))),
-                        )
-                    ),
-                )
-            ),
-        ),
-    )
-
-
 def _add(e, x):
     """`add((c, res))`: the failure `res`'s errors go into the collector `c`, staged in the caller; no value."""
     const_fn(
@@ -197,14 +167,12 @@ def module(e):
     fn_def(e, x, TARGET, "collector", e.tup(), errs_t(e))
     fn_impl(e, x, "collector", body(e, e.ret(e.list_new(e.mb.builtin("types", "expr_err")))))
     _add(e, x)
-    _leave(e, x)
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
             e.rec(
                 p("collector", e.v("collector")),
                 p("add", e.fld(e.v("add_b"), "func")),
-                p("leave", e.fld(e.v("leave_b"), "func")),
             )
         )
     )

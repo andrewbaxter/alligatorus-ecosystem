@@ -34,6 +34,7 @@ The encoding, by `options` (`options({...})` makes a record of them all, `defaul
 
 from ..eco_mb import p
 from ..target_mb import (
+    errs_t,
     a,
     bim,
     body,
@@ -134,9 +135,19 @@ def _method(e, out, obj, name, arg_type, ret, body_):
     out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.stage(body_)))
 
 
-def _func(e, out, name, arg_type, ret, body_, throws=False):
-    """A runtime function of the set; `throws`: it declares `error.type`."""
-    set_func(e, out, "model_json_dynamic", name, arg_type, ret, body_, e.v("err_t") if throws else None)
+def _func(e, out, name, arg_type, ret, body_, throws=False, definition=False):
+    """A runtime function of the set; `throws`: it declares `error.type`; `definition`: a definition function called
+    by module-level code, throwing its compile errors there (`list(expr_err)`)."""
+    set_func(
+        e,
+        out,
+        "model_json_dynamic",
+        name,
+        arg_type,
+        ret,
+        body_,
+        e.v("err_t") if throws else errs_t(e) if definition else None,
+    )
 
 
 # The constant functions, declared together before any body (a body captures the bindings it lowers when it is
@@ -2041,6 +2052,7 @@ def _build(e, top):
             e.finish(e.v("dc")),
             e.ret(e.v("c")),
         ),
+        definition=True,
     )
 
 

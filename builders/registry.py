@@ -123,7 +123,7 @@ PROJECTS = {
         ("values.atz", "values", ()),
         ("errs.atz", "errs", ()),
         ("errs-test.atz", "errs_test", ()),
-        ("errs-test-err-leave.atz", "errs_test", ("err_leave",)),
+        ("errs-test-err-throw.atz", "errs_test", ("err_throw",)),
         ("values-test.atz", "values_test", ("llvm",)),
         ("values-test-ir.atz", "values_test", ("llvm", IR)),
         ("values-test-wasm.atz", "values_test", ("wasm",)),

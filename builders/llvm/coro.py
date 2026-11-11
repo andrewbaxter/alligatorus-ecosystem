@@ -63,7 +63,8 @@ from ..target_mb import (
     mapped,
     mk,
     mk_arg,
-    must_v,
+    fn_module_throws,
+    module_must,
     ok_cve,
     outer,
     p_,
@@ -1348,6 +1349,7 @@ def y_defs(e, y, exported, mod_t):
             p("await", e.mb.eval_value()),
         ),
     )
+    fn_module_throws(e, "coro_fn")
     exported.append("coro_fn")
     m = e.v("m")
 
@@ -1367,7 +1369,7 @@ def y_defs(e, y, exported, mod_t):
             e.let("m", e.call_m(a(e, "mod"), "m", e.tup())),
             e.let(
                 "r",
-                must_v(
+                module_must(
                     e,
                     e.call_m(
                         m,

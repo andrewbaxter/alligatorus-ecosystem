@@ -1,15 +1,14 @@
-"""errs-test.atz / errs-test-err-leave.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
+"""errs-test.atz / errs-test-err-throw.atz: errs.atz on the dynamic target, checked as the module compiles (a failed
 check panics, failing the build).
 
 - `add` gathers the errors of failures only: two failures and a success leave two errors in the collector; a
   result with several errors adds all of them; results kept in a list add the same way.
-- `leave` over a collector holding nothing passes.
 
-The err module `leave`s a collector holding a failure, which must fail to compile."""
+The err module throws, from its top level, a collector holding a failure, which must fail the build."""
 
 from ..eco_mb import p
 
-ERR_LEAVE = "err_leave"
+ERR_THROW = "err_throw"
 
 
 def _box(e):
@@ -43,11 +42,12 @@ def module(e, mode=None):
     def ok(value):
         return e.eresult_ok(_box(e), e.mb.as_(e.mb.as_(e.n(value), e.mb.types_int()), _box(e)))
 
-    if mode == ERR_LEAVE:
+    if mode == ERR_THROW:
+        # Module-level code throws the collected errors: its top level declares them.
         x += [
             e.let("c", _collector(e)),
             _add(e, "c", err("seven")),
-            e.call(e.fld(e.v("errs"), "leave"), e.v("c")),
+            e.if_only(e.not_(e.eq(e.fld(e.v("c"), "len"), e.int_of(0))), e.mb.throw_(e.v("c"))),
         ]
         return x
     assert mode is None, mode
@@ -73,8 +73,5 @@ def module(e, mode=None):
         e.let("rs", e.list_new(e.call(e.mb.types_eresult(), _box(e)), err("five"), ok(1))),
         e.foreach(e.v("rs"), "r", _add(e, "c2", e.v("r"))),
         _expect_len(e, "c2", 3),
-        e.let("c0", _collector(e)),
-        _add(e, "c0", ok(1)),
-        e.call(e.fld(e.v("errs"), "leave"), e.v("c0")),
     ]
     return x

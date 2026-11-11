@@ -8,6 +8,7 @@ parameters carry their struct pointer types where the C API fixes them (`pw_stre
 
 from collections import namedtuple
 
+from .. import target_mb as tm
 from ..memory import destructor
 from . import spa_pod
 from ..llvm.extern import Extern, bind_types, llvm_top
@@ -565,7 +566,9 @@ def module(e):
             e.v("pw_builder"),
             e.fld(e.v("llvm"), "mod_t"),
             e.option_type_some(e.fld(e.v("pw_o"), "type")),
-            e.mb.opt_none_type(),
+            # a definition function: the types it builds (destructor's factories) throw their compile errors to the
+            # module's top level
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(e.mb.seq(body)),
         )
     )

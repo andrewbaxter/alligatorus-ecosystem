@@ -275,19 +275,22 @@ def _runtime(e):
         return e.lower(e.v(name))
 
     rt.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(
-                e.seq(
-                    e.mb.set(L("handles"), e.call(L("Anys"), e.tup())),
-                    e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
-                    # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
-                    # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
-                    e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
-                    e.mb.set(L("decoder"), e.call(L("TextDecoder"), e.tup())),
-                    e.mb.set(L("encoder"), e.call(L("TextEncoder"), e.tup())),
-                )
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(
+                    e.seq(
+                        e.mb.set(L("handles"), e.call(L("Anys"), e.tup())),
+                        e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
+                        # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
+                        # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
+                        e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
+                        e.mb.set(L("decoder"), e.call(L("TextDecoder"), e.tup())),
+                        e.mb.set(L("encoder"), e.call(L("TextEncoder"), e.tup())),
+                    )
+                ),
             ),
         )
     )
@@ -1802,7 +1805,8 @@ def module(e):
             e.v("runtime_b"),
             e.rec(e.p("mod", e.fld(e.v("js"), "mod_t"))),
             e.option_type_some(_rt_t(e)),
-            e.mb.opt_none_type(),
+            # a definition function: its statements' compile errors are thrown to the module's top level
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(e.mb.seq(_runtime(e))),
         )
     )
@@ -1816,7 +1820,8 @@ def module(e):
                 e.p("rt", _rt_t(e)),
             ),
             e.option_type_some(e.mb.eval_value()),
-            e.mb.opt_none_type(),
+            # a definition function: the member functions it compiles throw their compile errors to module code
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(body(e, *_define(e))),
         )
     )

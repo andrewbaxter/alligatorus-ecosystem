@@ -23,6 +23,7 @@ hand a level back through `on_level(ptr, len, redo)`, after which the host reads
 the file from outside arrives as another `on_doc`.
 """
 
+from .. import target_mb as tm
 from ..wasm.wat import bind_types
 
 FILE = "merman-editor.atz"
@@ -99,7 +100,8 @@ def module(e):
                 e.p("frames", e.mb.types_string()),
             ),
             e.option_type_some(e.fld(e.v("editor_o"), "type")),
-            e.mb.opt_none_type(),
+            # a definition function: the web module it builds throws its compile errors to the module's top level
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(e.mb.seq(body)),
         )
     )

@@ -48,7 +48,7 @@ from ..core import errs, srcmap, values
 from ..target_mb import (
     er_cve_t,
     er_str_t,
-    must_v,
+    module_must,
     indent_of,
     bind_fresh_impl,
     a,
@@ -5410,6 +5410,7 @@ def _declaration_fns(e, y):
         ),
         e.mb.eval_value(),
     )
+    tm.fn_module_throws(e, "func_fn")
     tm.fn_impl(
         e,
         y,
@@ -5418,7 +5419,7 @@ def _declaration_fns(e, y):
             e,
             e.let(
                 "sym",
-                must_v(
+                module_must(
                     e,
                     e.call_m(
                         e.call_m(a(e, "mod"), "m", e.tup()),
@@ -5485,6 +5486,7 @@ def _declaration_fns(e, y):
         ),
         e.mb.eval_value(),
     )
+    tm.fn_module_throws(e, "gen_fn")
     tm.fn_impl(
         e,
         y,
@@ -5493,7 +5495,7 @@ def _declaration_fns(e, y):
             e,
             e.let(
                 "sym",
-                must_v(
+                module_must(
                     e,
                     e.call_m(
                         e.call_m(a(e, "mod"), "m", e.tup()),
@@ -6759,12 +6761,14 @@ def module(e):
             e.v("jmod"),
             "run",
             e.mb.types_expr(),
-            e.option_type_none(),
+            e.option_type_some(er_cve_t(e)),
+            # The body's lowering, its statements appended to the module's; its errors are the result's.
             e.stage(
-                e.seq(
+                body(
+                    e,
                     e.let(
                         "r",
-                        must_v(
+                        unwrap_cve_m(
                             e,
                             e.call_m(
                                 outer(e),
@@ -6780,6 +6784,7 @@ def module(e):
                     e.let("out", _insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("r"))),
                     _lines(e, e.v("out"), in_(e, "stmts"), ""),
+                    e.ret(ok_cve(e, e.v("r"))),
                 )
             ),
         )
@@ -7299,7 +7304,7 @@ def module(e):
             e.v("mod_o"),
             "run",
             e.mb.types_expr(),
-            e.option_type_none(),
+            e.option_type_some(er_cve_t(e)),
             e.stage(e.call_m(in_(e, "m"), "run", e.v("arg"))),
         )
     )

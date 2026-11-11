@@ -147,7 +147,7 @@ def module(e):
     x.append(e.let("values", e.import_local("values", values.FILE)))
     for t_ in ["f32", "i32", "u32", "void"]:
         x.append(e.let("t_" + t_, e.fld(e.v("wasm"), t_)))
-    x.append(e.let("c_ptr", e.fld(e.v("wasm"), "ptr")))
+    x.append(e.let("c_ptr", e.fld(e.v("wasm"), "h_ptr")))
     x.append(e.let("c_ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())

@@ -3027,6 +3027,7 @@ def _declaration_fns(e, y):
             ),
             e.mb.eval_value(),
         )
+        target_mb.fn_module_throws(e, name)
         target_mb.fn_impl(
             e,
             y,
@@ -3035,7 +3036,7 @@ def _declaration_fns(e, y):
                 e,
                 e.let(
                     "sym",
-                    tm.must_v(
+                    tm.module_must(
                         e,
                         e.call_m(
                             e.call_m(a(e, "mod"), "m", e.tup()),

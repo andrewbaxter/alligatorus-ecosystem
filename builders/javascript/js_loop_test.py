@@ -3,6 +3,8 @@ enclosing block, a valued return out of a loop, two returns of one block sharing
 the outer block, and a function returning from inside a loop (tests/javascript/js-loop-test.att runs it under node). The
 loops count in the module variables `cnt` and `o`."""
 
+from .. import target_mb as tm
+
 
 def _bytes_t(e):
     return e.call(e.mb.types_array(), e.mb.types_byte())
@@ -99,90 +101,93 @@ def module(e):
     )
     string_s = e.lower(string)
     top.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(
-                e.seq(
-                    e.mb.set(e.lower(e.v("cnt")), e.n(0)),
-                    e.mb.labeled(
-                        "count",
-                        e.mb.loop(
-                            e.seq(
-                                _incr(e, "cnt"),
-                                e.if_only(_is(e, "cnt", 3), e.mb.return_label("count")),
-                            )
-                        ),
-                    ),
-                    _log(e, "count", e.lower(e.v("cnt"))),
-                    e.let(
-                        "found",
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(
+                    e.seq(
+                        e.mb.set(e.lower(e.v("cnt")), e.n(0)),
                         e.mb.labeled(
-                            "found",
+                            "count",
                             e.mb.loop(
                                 e.seq(
                                     _incr(e, "cnt"),
+                                    e.if_only(_is(e, "cnt", 3), e.mb.return_label("count")),
+                                )
+                            ),
+                        ),
+                        _log(e, "count", e.lower(e.v("cnt"))),
+                        e.let(
+                            "found",
+                            e.mb.labeled(
+                                "found",
+                                e.mb.loop(
+                                    e.seq(
+                                        _incr(e, "cnt"),
+                                        e.if_only(
+                                            _is(e, "cnt", 5),
+                                            e.mb.return_to("found", e.lower(e.v("cnt"))),
+                                        ),
+                                    )
+                                ),
+                            ),
+                        ),
+                        _log(e, "found", e.v("found")),
+                        e.let(
+                            "pick",
+                            e.mb.labeled(
+                                "pick",
+                                e.seq(
                                     e.if_only(
-                                        _is(e, "cnt", 5),
-                                        e.mb.return_to("found", e.lower(e.v("cnt"))),
+                                        _is(e, "cnt", 4),
+                                        e.mb.return_to("pick", e.mb.as_(e.s("four"), string_s)),
+                                    ),
+                                    e.mb.return_to("pick", e.mb.as_(e.s("five"), string_s)),
+                                ),
+                            ),
+                        ),
+                        e.call(
+                            e.lower(e.v("log")),
+                            e.mb.operator_add(e.mb.as_(e.s("pick "), string_s), e.v("pick")),
+                        ),
+                        e.mb.set(e.lower(e.v("o")), e.n(0)),
+                        e.mb.labeled(
+                            "outer",
+                            e.mb.loop(
+                                e.seq(
+                                    _incr(e, "o"),
+                                    e.mb.labeled(
+                                        "inner",
+                                        e.mb.loop(
+                                            e.seq(
+                                                _incr(e, "cnt"),
+                                                e.if_only(
+                                                    _is(e, "cnt", 7),
+                                                    e.mb.return_label("inner"),
+                                                ),
+                                                e.if_only(
+                                                    _is(e, "cnt", 9),
+                                                    e.mb.return_label("outer"),
+                                                ),
+                                            )
+                                        ),
                                     ),
                                 )
                             ),
                         ),
-                    ),
-                    _log(e, "found", e.v("found")),
-                    e.let(
-                        "pick",
-                        e.mb.labeled(
-                            "pick",
-                            e.seq(
-                                e.if_only(
-                                    _is(e, "cnt", 4),
-                                    e.mb.return_to("pick", e.mb.as_(e.s("four"), string_s)),
-                                ),
-                                e.mb.return_to("pick", e.mb.as_(e.s("five"), string_s)),
+                        _log(
+                            e,
+                            "nested",
+                            e.mb.operator_add(
+                                e.mb.operator_mul(e.lower(e.v("o")), e.n(10)),
+                                e.lower(e.v("cnt")),
                             ),
                         ),
-                    ),
-                    e.call(
-                        e.lower(e.v("log")),
-                        e.mb.operator_add(e.mb.as_(e.s("pick "), string_s), e.v("pick")),
-                    ),
-                    e.mb.set(e.lower(e.v("o")), e.n(0)),
-                    e.mb.labeled(
-                        "outer",
-                        e.mb.loop(
-                            e.seq(
-                                _incr(e, "o"),
-                                e.mb.labeled(
-                                    "inner",
-                                    e.mb.loop(
-                                        e.seq(
-                                            _incr(e, "cnt"),
-                                            e.if_only(
-                                                _is(e, "cnt", 7),
-                                                e.mb.return_label("inner"),
-                                            ),
-                                            e.if_only(
-                                                _is(e, "cnt", 9),
-                                                e.mb.return_label("outer"),
-                                            ),
-                                        )
-                                    ),
-                                ),
-                            )
-                        ),
-                    ),
-                    _log(
-                        e,
-                        "nested",
-                        e.mb.operator_add(
-                            e.mb.operator_mul(e.lower(e.v("o")), e.n(10)),
-                            e.lower(e.v("cnt")),
-                        ),
-                    ),
-                    _log(e, "drain", e.call(e.lower(e.v("drain")), e.n(12))),
-                )
+                        _log(e, "drain", e.call(e.lower(e.v("drain")), e.n(12))),
+                    )
+                ),
             ),
         )
     )

@@ -3697,6 +3697,7 @@ def _definition_fns(e, x):
             ),
             e.mb.eval_value(),
         )
+        tm.fn_module_throws(e, "c_" + kind)
         fn_impl(
             e,
             x,
@@ -3731,7 +3732,7 @@ def _definition_fns(e, x):
                 ),
                 e.let(
                     "sym",
-                    tm.must_v(
+                    tm.module_must(
                         e,
                         e.call_m(
                             a(e, "mod"),
@@ -3798,6 +3799,9 @@ def _declaration_fns(e, y):
             e.rec(*[e.p(n, t_) for n, t_ in fields]),
             e.mb.eval_value(),
         )
+        if kind in ("func_fn", "export_fn"):
+            # Their bodies compile at the call: the errors are thrown to the module's top level.
+            tm.fn_module_throws(e, kind)
         args = [e.p(n, e.call_m(a(e, n), "m", e.tup()) if n == "mod" else a(e, n)) for n, _ in fields]
         tm.fn_impl(
             e,

@@ -27,6 +27,7 @@ aligned); a zero-length dynamic byte run is empty.
 
 from ..eco_mb import p
 from ..target_mb import (
+    errs_t,
     a,
     body,
     cast_value,
@@ -40,7 +41,7 @@ from ..target_mb import (
     graft,
     loc,
     lt,
-    must_v,
+    must_ok,
     ok_cve,
     ret_m,
     set_func,
@@ -156,10 +157,21 @@ def _method(e, out, obj, name, arg_type, ret, body_, throws=False):
 DECLARED = ["visit_read", "visit_write", "state_for", "node_value", "set_node", "collect_states", "build"]
 
 
-def _func(e, out, name, arg_type, ret, body_, throws=False):
-    """A runtime function of the set (declared ahead when in `DECLARED`); `throws`: it declares `error.type`."""
+def _func(e, out, name, arg_type, ret, body_, throws=False, fails=False, definition=False):
+    """A runtime function of the set (declared ahead when in `DECLARED`); `throws`: it declares `error.type` (a
+    data error of the generated code's runtime); `fails`: it returns its compile errors (`set_func`); `definition`:
+    a definition function called by module-level code, throwing its compile errors there (`list(expr_err)`)."""
     set_func(
-        e, out, "inarybay_dynamic", name, arg_type, ret, body_, e.v("err_t") if throws else None, name not in DECLARED
+        e,
+        out,
+        "inarybay_dynamic",
+        name,
+        arg_type,
+        ret,
+        body_,
+        e.v("err_t") if throws else errs_t(e) if definition else None,
+        name not in DECLARED,
+        fails=fails,
     )
 
 
@@ -1041,8 +1053,8 @@ def _traversals(e, top):
 
 
 def _host_staged(e, expr):
-    """`staged_in` for a runtime helper yielding a plain code value: compile errors leave by `compile_errors`."""
-    return must_v(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
+    """`staged_in` for a failing runtime helper (`_func(..., fails=True)`): its compile errors leave the helper."""
+    return must_ok(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
 
 
 def _state_access(e, top):
@@ -1120,6 +1132,7 @@ def _state_access(e, top):
             ),
             e.ret(e.call_m(e.v("__cvs"), "get", e.int_of(0))),
         ),
+        fails=True,
     )
     _func(
         e,
@@ -1132,6 +1145,7 @@ def _state_access(e, top):
             e.let("__id", e.fld(arg("node"), "id")),
             e.ret(_host_staged(e, _unwrap_field(e, graft(e, e.v("__sc")), _lo(e, "__id"), _lo(e, "__id")))),
         ),
+        fails=True,
     )
     _func(
         e,
@@ -1167,6 +1181,7 @@ def _state_access(e, top):
                 )
             ),
         ),
+        fails=True,
     )
 
 
@@ -1195,12 +1210,14 @@ def _helpers(e):
 
 def _val(e, node):
     """Host: the cve of `node`'s value in the current scope (`scope`, `st` bound)."""
-    return e.call(e.v("nv"), _ctx_rec(e, e.v("scope"), node, e.v("st")))
+    return unwrap_cve_m(e, e.call(e.v("nv"), _ctx_rec(e, e.v("scope"), node, e.v("st"))))
 
 
 def _setv(e, node, value_cv):
     """Host: the code storing `value_cv` in `node`'s field."""
-    return e.call(e.v("sv"), _ctx_rec(e, e.v("scope"), node, e.v("st"), codec=e.v("codec"), value=value_cv))
+    return unwrap_cve_m(
+        e, e.call(e.v("sv"), _ctx_rec(e, e.v("scope"), node, e.v("st"), codec=e.v("codec"), value=value_cv))
+    )
 
 
 def _set_in(e, st_var, id_var, type_var, value_expr):
@@ -1214,7 +1231,7 @@ def _set_in(e, st_var, id_var, type_var, value_expr):
 
 def _state_cv(e, node):
     """Host: the cve of the state holding `node`'s field, from the current scope's `st`."""
-    return e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), node, e.v("st")))
+    return unwrap_cve_m(e, e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), node, e.v("st"))))
 
 
 def _node_type(e, node):
@@ -2462,7 +2479,7 @@ def _write_custom(e):
                 e.let("codes", e.list_new(code_t(e))),
                 e.let("pid", e.cat(e.fld(e.v("node"), "id"), e.s("__parts"))),
                 e.let("pt", _parts_type(e, e.fld(k, "serials"))),
-                e.let("__sc", e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), e.v("node"), e.v("st")))),
+                e.let("__sc", unwrap_cve_m(e, e.call(e.v("sf"), _ctx_rec(e, e.v("scope"), e.v("node"), e.v("st"))))),
                 _push_code(
                     e,
                     "codes",
@@ -2906,6 +2923,7 @@ def _build(e, top):
             e.finish(e.v("dc")),
             e.ret(e.v("c")),
         ),
+        definition=True,
     )
 
 

@@ -21,6 +21,7 @@ behind the object pointer (its optional or nullable arguments options likewise),
 callback's name.
 """
 
+from .. import target_mb as tm
 from ..core import values
 from ..memory import destructor
 from ..eco_mb import p
@@ -56,7 +57,6 @@ from ..target_mb import (
     def_obj,
     dfalse,
     err_cve,
-    errs_t,
     fn_def,
     fn_impl,
     fn_fails,
@@ -164,14 +164,7 @@ def _opt_str(e):
 
 def _opt_types(e, elem):
     """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types)."""
-    return unwrap_m(
-        e,
-        e.call(
-            e.lower(e.fld(e.v("option"), "types")),
-            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem)),
-        ),
-        cve_t(e),
-    )
+    return tm.lib_call_m(e, "option", "types", p("elem", elem))
 
 
 def _opt_param(e, out, ap, base):

@@ -3,6 +3,8 @@ message): an undeclared member, a wrong argument type, a union whose members sha
 condition, an undeclared global's type, a `throw` in a function declaring no exception type.
 """
 
+from .. import target_mb as tm
+
 
 def _jsf(e, name):
     return e.fld(e.v("js"), name)
@@ -60,7 +62,7 @@ def module(e, case):
         staged = e.seq()
     else:
         staged = e.call(e.lower(_jsf(e, "throw")), e.mb.as_(e.s("x"), e.lower(string)))
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",
