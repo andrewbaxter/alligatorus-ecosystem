@@ -7,9 +7,11 @@ its scope's end, `.move()` consumes, an unmatched union destroys its payload whe
 variant destroys nothing, a match without `.move()` reads the payload in place. The wasm app exits with the number
 of failed checks; the llvm app prints `pass` or `fail` per check."""
 
+from .. import target_mb as tm
+from ..apps import typed_func_dep
 from .option_test import app_module, owned_checks
 
-CHECKS = 26
+CHECKS = 28
 
 
 def _checks(e, lo, check, bump):
@@ -87,7 +89,19 @@ def _bump_body(e, lo):
 
 
 def _owned(e, lo, check, malloc):
-    return owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty")
+    def cell():
+        return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+
+    return owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty") + [
+        # a bound value matched through a shared borrow in a function (`ou_tag`): read in place, nothing moves or
+        # drops; the value drops with its scope
+        e.seq(
+            e.let("o6", e.call(lo("ou_blk"), e.mb.as_(malloc(), lo("blk_own")))),
+            check(e.eq(e.call(lo("ou_tag"), e.v("o6")), e.n(1))),
+            check(e.eq(cell(), e.n(6))),
+        ),
+        check(e.eq(cell(), e.n(7))),
+    ]
 
 
 def _union(e, top, bind, names, payloads):
@@ -142,6 +156,27 @@ def _owned_union_lets(e, top, lib):
         "ou",
         ("empty", "blk"),
         [("empty", e.fld(e.v(lib), "unit")), ("blk", e.v("blk_type"))],
+    )
+    top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
+    # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
+    top.append(
+        typed_func_dep(
+            e,
+            e.v(lib),
+            "ou_tag",
+            ["s"],
+            ["ou_ref"],
+            "t_i32",
+            e.seq(
+                e.match_of(
+                    e.v("s"),
+                    "x",
+                    None,
+                    e.p("blk", e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32"))))),
+                    e.p("empty", e.ret(e.mb.as_(e.n(0), e.lower(e.v("t_i32"))))),
+                )
+            ),
+        )
     )
 
 

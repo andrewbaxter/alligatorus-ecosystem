@@ -6,12 +6,14 @@ values.atz's `size` aspect): `raw` is the record handle type (the struct's point
 representation), `type` its owned
 form (destructor.atz) and `own` the adopting type. `new({name: value, ...})` (a constant callable: its lowering
 wrapper, the function value where lowered) allocates the record (wasm-alloc.atz) and stores every field; `new(...)
-as own` owns it. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field of an owned
-type (destructor.atz) is stored as its under value: `new` takes that value (`v.forget()`: the record owns it from
-then on), `r.name` reads it as a borrow (lifetimes.mut: assigning an owned value through it destroys the old one),
-and the record's destroy destroys it. Dropping an owned record destroys its owned fields, then frees the record.
+as own` owns it. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field whose type
+drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new` puts the
+value (moving it: the record owns it from then on), `r.name` is its in-place use (an owned type's is a mutable
+borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
+and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the
+record. A level reference field (`L<i>`) is plain data.
 
-The fields are laid out by the struct of their stored types (`wasm.record({name: stored type})`, `rt.st`): each at
+The fields are laid out by the struct of their types (`wasm.record({name: type})`, `rt.st`): each at
 its C offset in canonical key order, the size the struct's; a record without fields has no storage (a null pointer,
 which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(st)`.
 
@@ -40,6 +42,10 @@ from ..memory.destructor import (
 from ..core import values
 from ..memory import destructor, lifetimes
 from ..target_mb import (
+    bind_value_aspects,
+    code_none,
+    cv_of,
+    drop_i,
     composite_parts,
     argument_fields,
     field,
@@ -124,6 +130,12 @@ def _field_access(e, c, name):
     return e.call_m(c, name, e.tup())
 
 
+def _elem_fn(e, name, *fields):
+    """values.atz's element operation host function `name` (`elem_use_fn`, `elem_put_fn`, `elem_take_fn`) on
+    `fields`: an eresult(cve)."""
+    return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
+
+
 def place_lets(e, bind, ptr_cv, c, pst, which):
     """Host statements binding `bind` to the place of the field `c` in the record at `ptr_cv` (a code value of the
     handle, a variable reference), viewed as `which` (`ty` the stored type, `ref` the read type): the struct's
@@ -160,16 +172,12 @@ def place_lets(e, bind, ptr_cv, c, pst, which):
 
 
 def rfield(e, x):
-    """A field: its key, stored type (`ty`, an owned type's under), read type (`ref`, a borrow of an owned type),
-    adopting type (`own`) and the declared type (`owned`: the owned type when the field drops, else `ty`); its
+    """A field: its key, type (`ty`) and whether it drops (`drops`: handled through its type's element aspect); its
     offset is the struct's (`rt.st`)."""
     fields = [
         ("key", e.mb.types_constkey()),
         ("ty", ty(e)),
-        ("ref", ty(e)),
-        ("own", ty(e)),
         ("drops", bool_t(e)),
-        ("owned", ty(e)),
     ]
     def_obj(e, x, "rfield", "record field", e.rec(*[p(f, ft) for f, ft in fields]))
     for f, ft in fields:
@@ -197,8 +205,11 @@ def rt(e, x, desc):
         e.if_only(
             e.fld(e.v("cf"), "is_some"),
             e.seq(
-                *place_lets(e, "__pl", a(e, "value"), e.fld(e.v("cf"), "value", "m"), in_(e, "pst"), "ref"),
-                ret_m(e, ok_cve(e, e.v("__pl"))),
+                *place_lets(e, "__pl", a(e, "value"), e.fld(e.v("cf"), "value", "m"), in_(e, "pst"), "ty"),
+                e.if_only(
+                    e.not_(_field_access(e, e.fld(e.v("cf"), "value", "m"), "drops")), ret_m(e, ok_cve(e, e.v("__pl")))
+                ),
+                ret_m(e, _elem_fn(e, "elem_use_fn", p("cv", e.v("__pl")))),
             ),
         ),
         e.ret(err_cve(e, loc(e), e.cat(e.s(desc + " has no field "), key_str(e, a(e, "key"))))),
@@ -253,9 +264,9 @@ def alloc(e, size_expr):
 
 
 def store_parts(e, label):
-    """The `store` constructor's call: `(p, {name: value, ...})`, each field's value cast to its declared type (an
-    owned field takes the owned value: a temporary or a binding's `move()`, which the record owns from then on,
-    stored as its under) into its place."""
+    """The `store` constructor's call: `(p, {name: value, ...})`, each field's value cast to its type into its place
+    (a field that drops: put through its type's element aspect, moving the value: the record owns it from then
+    on)."""
     return [
         e.let("els", composite_parts(e, a(e, "argument"), "record")),
         e.let("pcv", unwrap_cve_m(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.int_of(0))))),
@@ -279,24 +290,16 @@ def store_parts(e, label):
                     ),
                 ),
                 e.let(
-                    "ocv",
+                    "vcv",
                     unwrap_cve_m(
                         e,
                         cast_value(
                             e,
                             xx(e),
                             loc(e),
-                            _field_access(e, e.v("c"), "owned"),
+                            _field_access(e, e.v("c"), "ty"),
                             e.v("fcv"),
                         ),
-                    ),
-                ),
-                e.let(
-                    "vcv",
-                    e.if_else(
-                        _field_access(e, e.v("c"), "drops"),
-                        retag_values(e, e.v("ocv"), _field_access(e, e.v("c"), "ty")),
-                        e.v("ocv"),
                     ),
                 ),
                 *place_lets(
@@ -309,7 +312,11 @@ def store_parts(e, label):
                 ),
                 e.let(
                     "scv",
-                    staged_in(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv")))),
+                    e.if_else(
+                        _field_access(e, e.v("c"), "drops"),
+                        unwrap_cve_m(e, _elem_fn(e, "elem_put_fn", p("place", e.v("pl")), p("cv", e.v("vcv")))),
+                        staged_in(e, e.mb.set(graft(e, e.v("pl")), graft(e, e.v("vcv")))),
+                    ),
                 ),
                 e.push(e.v("codes"), cve_code(e, e.v("scv"))),
             ),
@@ -319,7 +326,8 @@ def store_parts(e, label):
 
 
 def drop_parts(e):
-    """The `drop` constructor's call: `(self)`, each owned field adopted into a binding whose drop destroys it."""
+    """The `drop` constructor's call: `(self)`, each field that drops taken out of its place (its type's element
+    aspect) and dropped."""
     return [
         e.let("codes", e.list_new(code_t(e))),
         e.push(e.v("codes"), cve_code(e, a(e, "argument"))),
@@ -337,22 +345,21 @@ def drop_parts(e):
                         acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
                         "ty",
                     ),
+                    e.let("tcv", unwrap_cve_m(e, _elem_fn(e, "elem_take_fn", p("cv", e.v("pl"))))),
+                    e.push(e.v("codes"), cve_code(e, e.v("tcv"))),
                     e.push(
                         e.v("codes"),
-                        cve_code(
+                        unwrap_m(
                             e,
-                            staged_in(
-                                e,
-                                e.seq(
-                                    e.let(
-                                        "__o",
-                                        e.mb.as_(
-                                            graft(e, e.v("pl")),
-                                            e.lower(_field_access(e, e.v("c"), "own")),
-                                        ),
-                                    )
+                            e.call(
+                                e.mb.eval_drop_value(),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("tcv")))),
                                 ),
                             ),
+                            e.mb.types_cve(),
                         ),
                     ),
                 ),
@@ -533,7 +540,6 @@ def fields_parts(e, label, tmap):
     `rfield` list), `st` (the struct of the stored types, the layout), `size`, and `rtt` (the record handle type, a
     type value)."""
     parts = []
-    parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
     parts.append(e.let("fl", e.rec(p("v", floor_none(e)))))
     parts.append(e.let("caps", e.list_new(lt(e, "rfield"))))
     parts.append(e.let("stored", e.map_new(e.mb.types_constkey(), ty(e))))
@@ -560,7 +566,7 @@ def fields_parts(e, label, tmap):
                     "cdrops",
                     and_b(
                         e,
-                        has_b(e, xx(e), e.v("cty"), e.mb.eval_aspect_drop_dynamic()),
+                        has_b(e, xx(e), e.v("cty"), drop_i(e)),
                         e.not_(
                             has_b(
                                 e,
@@ -571,80 +577,15 @@ def fields_parts(e, label, tmap):
                         ),
                     ),
                 ),
-                e.if_only(
-                    and_b(
-                        e,
-                        e.v("cdrops"),
-                        e.not_(has_b(e, xx(e), e.v("cty"), e.v("owned_m"))),
-                    ),
-                    ret_m(
-                        e,
-                        err_cve(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s(label + ": field "),
-                                key_str(e, e.v("cname")),
-                                e.s(" drops but is not an owned type"),
-                            ),
-                        ),
-                    ),
-                ),
-                e.let(
-                    "craw",
-                    e.if_else(
-                        e.v("cdrops"),
-                        bim0(
-                            e,
-                            e.v("owned_m"),
-                            "under",
-                            e.fld(lookup(e, xx(e), e.v("cty"), e.v("owned_m")), "value"),
-                        ),
-                        e.v("cty"),
-                    ),
-                ),
-                e.call_m(e.v("stored"), "put", e.tup(e.v("cname"), e.v("craw"))),
+                e.call_m(e.v("stored"), "put", e.tup(e.v("cname"), e.v("cty"))),
                 e.push(
                     e.v("caps"),
-                    mk(
-                        e,
-                        "rfield",
-                        p("key", e.v("cname")),
-                        p("ty", e.v("craw")),
-                        p(
-                            "ref",
-                            e.if_else(
-                                e.v("cdrops"),
-                                e.call(
-                                    e.lower(e.fld(e.v("lifetimes"), "mut")),
-                                    e.rec(
-                                        p("xx", xx(e)),
-                                        p("loc", loc(e)),
-                                        p("type", e.v("cty")),
-                                    ),
-                                ),
-                                e.v("cty"),
-                            ),
-                        ),
-                        p(
-                            "own",
-                            e.if_else(
-                                e.v("cdrops"),
-                                e.call(
-                                    e.lower(e.fld(e.v("destructor"), "adopt")),
-                                    e.v("cty"),
-                                ),
-                                e.v("cty"),
-                            ),
-                        ),
-                        p("drops", e.v("cdrops")),
-                        p("owned", e.v("cty")),
-                    ),
+                    mk(e, "rfield", p("key", e.v("cname")), p("ty", e.v("cty")), p("drops", e.v("cdrops"))),
                 ),
             ),
         )
     )
-    # The layout is the struct of the stored types: the target's composite, laid out as C does.
+    # The layout is the struct of the field types: the target's composite, laid out as C does.
     parts.append(e.let("st", e.call(e.lower(e.fld(e.v("lib"), "h_record")), e.v("stored"))))
     parts.append(e.let("pst", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("st"))))
     parts += size_of(e, label, e.v("st"), "size")
@@ -711,6 +652,7 @@ def module_lets(e, x):
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("void", e.fld(e.v("lib"), "void")))

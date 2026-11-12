@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/orec-test-err-lfbad.atz",
+  "mode": "build_fail"
+}

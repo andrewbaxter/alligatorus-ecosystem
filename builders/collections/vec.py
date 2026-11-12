@@ -5,19 +5,20 @@
 - a vec is a pointer to a 16-byte header: data pointer at 0, length (i32) at 8, capacity (i32) at 12;
 - `new()` yields an empty vec; `new() as own` makes it an owned value (destructor.atz, `own` its adopting type)
   whose drop frees the data and the header; `raw` is the unowned handle type (what `type` wraps);
-- on a vec value: `len`, `cap`, `data` (ptr(elem)) are read-only places (readonly.atz: assigning one is a compile
-  error, so the header cannot be desynchronized from the heap); `at(i)` is the element place (bounds-checked through
-  slice.atz's `slice_idx`: an index out of range traps); `push(x)`, `clear()` are methods; `pop()` is `some` of the
+- on a vec value: `len`, `cap`, `data` (ptr(elem): the raw storage, whose places are plain places of the element
+  type, so reading an element that drops through it is the unsafe path) are read-only places (readonly.atz:
+  assigning one is a compile error, so the header cannot be desynchronized from the heap); `at(i)` is the element's
+  in-place use (bounds-checked through slice.atz's `slice_idx`: an index out of range traps); `push(x)`, `clear()` are methods; `pop()` is `some` of the
   last element taken off the vec, or `none` when the vec is empty (option.atz); `slice()` is the slice (slice.atz)
   of the current elements; `insert(i, x)` puts `x` at `i` (0 to the length; the elements from `i` shift up) and
   `remove(i)` takes element `i` out (the elements after it shift down) and yields it; `extend(s)` pushes the
   elements of the slice `s` in order (elements without a destructor only: a slice's elements are not taken).
-- elements with a destructor (destructor.atz owned types): `push(x)` takes the value (an owned temporary or a
-  `move()`), `at(i)` and the slice's elements are borrows (lifetimes.mut: usable as the under type, assignable
-  with an owned value, which destroys the old one, never bindable), `pop()` yields an owned option owning the
-  element (option.atz: matching a temporary moves it out), and `clear()` and the owned vec's drop destroy every
-  element. `data` is the raw under
-  pointer: reading an element through it is the unsafe path.
+- the elements are stored as themselves and handled through their type's element aspect (values.atz's `elem_i`:
+  a type without it is a plain place): `at(i)` and the slice's elements are the element's in-place use (an owned
+  type's is a mutable borrow: usable as the under type, assignable with an owned value, which destroys the old one,
+  never bindable), `push`/`insert` put the value (moving it: an owned temporary or binding), `pop`/`remove` take
+  the element out (`pop` as an option owning it), shifting moves elements by take and put, and `clear()` and the
+  owned vec's drop drop every element that drops (each taken out, then dropped).
 `zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).
 The methods and the helpers (`vec_<elem>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
@@ -28,7 +29,7 @@ stands in for a growable string.
 
 from .. import target_mb as tm
 
-from ..memory import destructor, lifetimes, readonly
+from ..memory import destructor, readonly
 from ..core import values
 from ..eco_mb import p
 from ..memory.destructor import (
@@ -39,11 +40,12 @@ from ..memory.destructor import (
     levels_impl,
 )
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
     TargetKind,
     layout_of,
     owned_result,
     a,
-    bim0,
     body,
     bool_t,
     const_fn,
@@ -63,12 +65,13 @@ from ..target_mb import (
     ident_of,
     in_,
     loc,
-    lookup,
     ret_m,
     self_v,
     tuple_elements,
     ty,
     ty_desc,
+    staged_in,
+    unwrap_cve_m,
     up,
     xx,
 )
@@ -274,8 +277,8 @@ def _dep_fn(e, name, *args, dh=BODY_HOST):
 
 
 def _at_body(e, tg, dm, dh):
-    """at(v, i) -> ptr(elem_ref): the address of element `i` (its place is a borrow when the elements have a
-    destructor); slice_idx traps when it is out of range."""
+    """at(v, i) -> ptr(elem): the address of element `i` (the `at` method uses its place through the element
+    aspect); slice_idx traps when it is out of range."""
     return e.seq(
         e.ret(
             conv(
@@ -292,50 +295,50 @@ def _at_body(e, tg, dm, dh):
                         dh=dh,
                     ),
                 ),
-                up(e, e.v("pref"), dh),
+                up(e, e.v("pelem"), dh),
             )
         )
     )
 
 
-def _push_body(e, tg):
-    """push(v, x): grow when full, store at the length, count it. An element with a destructor is taken out of its
-    parameter (`forget` marks the binding moved: the vec owns it now) and stored as its under value.
-    """
-    d = BODY_MOD
+def _elem_op(e, op, arg, d):
+    """In a dependency body staged `d` below the module: values.atz's element operation `op` (`elem_put`,
+    `elem_take`) on `arg`."""
+    return e.call(up(e, e.fld(e.v("values"), op), d), arg)
 
-    def body(stored):
-        return e.seq(
-            e.if_only(
-                e.eq(_cell(e, e.v("v"), LEN_CELL, d), _cell(e, e.v("v"), CAP_CELL, d)),
-                _dep_fn(
-                    e,
-                    "grow",
-                    e.v("v"),
-                    e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1)),
-                ),
-            ),
-            e.mb.set(tm.ptr_at(e, _data(e, e.v("v")), _cell(e, e.v("v"), LEN_CELL, d)), stored),
-            e.mb.set(
-                _cell(e, e.v("v"), LEN_CELL, d),
+
+def _put(e, place, x, d=BODY_MOD):
+    return _elem_op(e, "elem_put", e.tup(place, x), d)
+
+
+def _take(e, place, d=BODY_MOD):
+    return _elem_op(e, "elem_take", place, d)
+
+
+def _push_body(e, tg):
+    """push(v, x): grow when full, put `x` at the length (moving it into the vec), count it."""
+    d = BODY_MOD
+    return e.seq(
+        e.if_only(
+            e.eq(_cell(e, e.v("v"), LEN_CELL, d), _cell(e, e.v("v"), CAP_CELL, d)),
+            _dep_fn(
+                e,
+                "grow",
+                e.v("v"),
                 e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1)),
             ),
-        )
-
-    # The variant is chosen inside the staged body by the constant condition (one staged body).
-    return e.stage(
-        e.if_else(
-            up(e, e.v("elem_drops"), BODY_HOST),
-            body(e.call(e.fld(e.v("x"), "forget"), e.tup())),
-            body(e.v("x")),
-        )
+        ),
+        _put(e, tm.ptr_at(e, _data(e, e.v("v")), _cell(e, e.v("v"), LEN_CELL, d)), e.v("x")),
+        e.mb.set(
+            _cell(e, e.v("v"), LEN_CELL, d),
+            e.mb.operator_add(_cell(e, e.v("v"), LEN_CELL, d), e.n(1)),
+        ),
     )
 
 
 def _pop_body(e, tg, dm, dh):
-    """pop(v) -> option: `some` of the last element (taken off the vec; an element with a destructor is adopted
-    back into an owned value, which the option then owns), or `none` of an empty vec. A block yields a value only
-    through a return."""
+    """pop(v) -> option: `some` of the last element (taken off the vec: the option owns it), or `none` of an empty
+    vec. A block yields a value only through a return."""
     last = e.mb.labeled(
         "pop",
         e.seq(
@@ -354,16 +357,10 @@ def _pop_body(e, tg, dm, dh):
             e.if_else(
                 e.eq(_cell(e, e.v("v"), LEN_CELL, dm), e.n(0)),
                 _dep_fn(e, "opt_none", e.tup(), dh=dh),
-                _dep_fn(e, "opt_some", e.mb.as_(last, up(e, e.v("elem_own"), dh)), dh=dh),
+                _dep_fn(e, "opt_some", _take(e, last, dm), dh=dh),
             )
         )
     )
-
-
-def _stored(e, x):
-    """The value stored for the parameter `x`: an element with a destructor is taken out of its parameter (`forget`
-    marks the binding moved: the vec owns it now) and stored as its under value."""
-    return e.if_else(up(e, e.v("elem_drops"), BODY_HOST), e.call(e.fld(x, "forget"), e.tup()), x)
 
 
 def _shift(e, tg, d, label, start, stop, step):
@@ -385,7 +382,7 @@ def _shift(e, tg, d, label, start, stop, step):
 
 
 def _insert_body(e, tg):
-    """insert(v, i, x): `i` past the length traps; grow when full, shift the elements from `i` up, store at `i`."""
+    """insert(v, i, x): `i` past the length traps; grow when full, move the elements from `i` up, put `x` at `i`."""
     d = BODY_MOD
     len_ = _cell(e, e.v("v"), LEN_CELL, d)
 
@@ -407,18 +404,19 @@ def _insert_body(e, tg):
             len_,
             lambda j: e.not_(e.mb.operator_gt(j, e.v("i"))),
             lambda j: e.seq(
-                e.mb.set(at(j), at(e.mb.operator_sub(j, e.n(1)))),
+                _put(e, at(j), _take(e, at(e.mb.operator_sub(j, e.n(1))))),
                 e.mb.set(j, e.mb.operator_sub(j, e.n(1))),
             ),
         ),
-        e.mb.set(at(e.v("i")), _stored(e, e.v("x"))),
+        _put(e, at(e.v("i")), e.v("x")),
         e.mb.set(len_, e.mb.operator_add(len_, e.n(1))),
     )
 
 
 def _remove_body(e, tg):
-    """remove(v, i) -> elem: `i` out of range traps; the element taken out (an element with a destructor adopted
-    back into an owned value), the elements after it shifted down."""
+    """remove(v, i) -> elem: `i` out of range traps; the element taken out, the elements after it moved down. The
+    taken element is put back into the last slot (the one the move down vacated) and returned taken from there: a
+    taken value, not a binding of one (a function returns an owned binding only through `move()`)."""
     d = BODY_MOD
     len_ = _cell(e, e.v("v"), LEN_CELL, d)
 
@@ -428,7 +426,7 @@ def _remove_body(e, tg):
     return e.seq(
         e.if_only(e.mb.operator_lt(e.v("i"), e.n(0)), tg.trap(e, d)),
         e.if_only(e.not_(e.mb.operator_lt(e.v("i"), len_)), tg.trap(e, d)),
-        e.let("__t", at(e.v("i"))),
+        e.let("__t", _take(e, at(e.v("i")))),
         _shift(
             e,
             tg,
@@ -437,18 +435,13 @@ def _remove_body(e, tg):
             e.v("i"),
             lambda j: e.not_(e.mb.operator_lt(j, e.mb.operator_sub(len_, e.n(1)))),
             lambda j: e.seq(
-                e.mb.set(at(j), at(e.mb.operator_add(j, e.n(1)))),
+                _put(e, at(j), _take(e, at(e.mb.operator_add(j, e.n(1))))),
                 e.mb.set(j, e.mb.operator_add(j, e.n(1))),
             ),
         ),
         e.mb.set(len_, e.mb.operator_sub(len_, e.n(1))),
-        e.ret(
-            e.if_else(
-                up(e, e.v("elem_drops"), BODY_HOST),
-                e.mb.as_(e.v("__t"), up(e, e.v("elem_own"), BODY_HOST)),
-                e.v("__t"),
-            )
-        ),
+        _put(e, at(len_), e.v("__t")),
+        e.ret(_take(e, at(len_))),
     )
 
 
@@ -469,8 +462,8 @@ def _extend_body(e, tg, dm, dh):
 
 
 def _drop_elems(e, tg, d, dh):
-    """A statement dropping every element (elements with a destructor): each is taken as an owned value into a
-    binding whose drop destroys it."""
+    """A statement dropping every element (elements that drop): each is taken out into a binding whose drop drops
+    it."""
     return e.seq(
         e.let("__i", e.mb.as_(e.n(0), up(e, e.v("i32"), dh))),
         e.mb.labeled(
@@ -483,15 +476,7 @@ def _drop_elems(e, tg, d, dh):
                         e.not_(e.mb.operator_lt(e.v("__i"), _cell(e, e.v("v"), LEN_CELL, d))),
                         e.mb.return_label("dr"),
                     ),
-                    e.seq(
-                        e.let(
-                            "__o",
-                            e.mb.as_(
-                                tm.ptr_at(e, _data(e, e.v("v"), d, dh), e.v("__i")),
-                                up(e, e.v("elem_own"), dh),
-                            ),
-                        )
-                    ),
+                    e.seq(e.let("__o", _take(e, tm.ptr_at(e, _data(e, e.v("v"), d, dh), e.v("__i")), d))),
                     e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), e.n(1))),
                 ),
             ),
@@ -500,7 +485,7 @@ def _drop_elems(e, tg, d, dh):
 
 
 def _clear_body(e, tg):
-    """clear(v): drops the elements (when they have a destructor) and empties the vec."""
+    """clear(v): drops the elements (when they drop) and empties the vec."""
     d = BODY_MOD
     emptied = e.mb.set(_cell(e, e.v("v"), LEN_CELL, d), e.n(0))
     return e.stage(
@@ -513,7 +498,7 @@ def _clear_body(e, tg):
 
 
 def _slice_body(e, tg, dm, dh):
-    """slice(v) -> slice: the (data, len) tuple as the slice type (over the reference element type)."""
+    """slice(v) -> slice: the (data, len) tuple as the slice type over the elements."""
     return e.seq(
         e.ret(
             e.mb.as_(
@@ -522,7 +507,7 @@ def _slice_body(e, tg, dm, dh):
                         e,
                         up(e, e.v("ptr_cast"), dh),
                         _data(e, e.v("v"), dm, dh),
-                        up(e, e.v("pref"), dh),
+                        up(e, e.v("pelem"), dh),
                     ),
                     _cell(e, e.v("v"), LEN_CELL, dm),
                 ),
@@ -545,7 +530,7 @@ HOST_DEPS = [
     ("m_zeroed", "zeroed", "grow_t", ("v", "n"), _zeroed_body),
     ("free_vec", "free", "free_t", ("v",), _free_body),
 ]
-STAGED = {"m_push", "m_clear"}
+STAGED = {"m_clear"}
 # The dependencies defined in the setup (staged in the caller's context), whose bodies or types need the slice and
 # option types of the elements (constants only there): (setup local, suffix, parameter names, body maker, type maker).
 SETUP_DEPS = [
@@ -554,7 +539,7 @@ SETUP_DEPS = [
         "at",
         ("v", "i"),
         _at_body,
-        lambda e, fn_t: fn_t([e.v("pv"), e.v("i32")], e.v("pref")),
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("i32")], e.v("pelem")),
     ),
     (
         "m_pop",
@@ -594,7 +579,6 @@ FIELDS = [
     "ro_i32",
     "ro_pelem",
     "elem_drops",
-    "elem_own",
     "m_at",
     "m_push",
     "m_pop",
@@ -634,50 +618,10 @@ def _host_types(e, out):
         out.append(e.let(name, e.lower(e.v(name))))
     # The largest capacity whose byte size the 32-bit size arithmetic handles.
     out.append(e.let("max_cap", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("elem_size"))))
-    # Elements with a destructor are stored as their under type (`elem_raw`); `at` and `slice` hand out borrows
-    # (`elem_ref`), and `pop` adopts a stored value back into an owned one (`elem_own`) that its option owns.
-    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), e.mb.eval_aspect_drop_dynamic())))
-    out.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
-    out.append(
-        e.let(
-            "elem_raw",
-            e.if_else(
-                e.v("elem_drops"),
-                bim0(
-                    e,
-                    e.v("owned_m"),
-                    "under",
-                    e.fld(lookup(e, xx(e), e.v("elem"), e.v("owned_m")), "value"),
-                ),
-                e.v("elem"),
-            ),
-        )
-    )
-    out.append(
-        e.let(
-            "elem_ref",
-            e.if_else(
-                e.v("elem_drops"),
-                e.call(
-                    e.lower(e.fld(e.v("lifetimes"), "mut")),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
-                ),
-                e.v("elem"),
-            ),
-        )
-    )
-    out.append(
-        e.let(
-            "elem_own",
-            e.if_else(
-                e.v("elem_drops"),
-                e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("elem")),
-                e.v("elem"),
-            ),
-        )
-    )
-    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_raw"))))
-    out.append(e.let("pref", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem_ref"))))
+    # Elements are stored as themselves; their type's element aspect does what a plain place would not
+    # (values.atz's elem_i).
+    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
+    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
     for name, params, ret in [
         ("push_t", [e.lower(e.v("pv")), e.v("elem")], e.lower(e.v("void"))),
         (
@@ -701,14 +645,14 @@ def _setup(e, tg, out):
         e,
         label,
         e.fld(e.v("slice"), "type"),
-        e.lower(e.v("elem_ref")),
+        e.lower(e.v("elem")),
         "sl",
         ["type", "of"],
         ["idx"],
     )
     for name, f in [("slice_t", "type"), ("slice_of", "of"), ("slice_idx", "idx")]:
         out.append(e.let(name, e.v("sl_" + f)))
-    # The option `pop` yields: an owned option (owning the popped element) when the elements have a destructor.
+    # The option `pop` yields (owning the popped element).
     out += tm.macro_types(
         e,
         label,
@@ -723,7 +667,7 @@ def _setup(e, tg, out):
     for name, under in [
         ("ro_i32", "i32"),
         ("ro_pelem", "pelem"),
-    ]:  # pelem: the raw (under) element pointer
+    ]:
         out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name)
 
     def fn_t(params, ret):
@@ -836,7 +780,24 @@ def _vt(e, x):
 
     def method_body(kind):
         if kind == "at":
-            return tm.ptr_at(e, e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument")))), e.n(0))
+            # the element's place, used through its type's element aspect (host: the code value itself)
+            return unwrap_cve_m(
+                e,
+                e.call(
+                    e.lower(e.fld(e.v("values"), "elem_use_fn")),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p(
+                            "cv",
+                            staged_in(
+                                e,
+                                tm.ptr_at(e, e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument")))), e.n(0)),
+                            ),
+                        ),
+                    ),
+                ),
+            )
         if kind in ("push", "extend", "zeroed"):
             return e.call(dep(kind), e.tup(self_v(e), graft(e, a(e, "argument"))))
         if kind == "insert":
@@ -860,6 +821,7 @@ def _vt(e, x):
         fields,
         METHODS,
         method_body,
+        host=("at",),
         method_prelude={
             "insert": tuple_elements(e, "vec: insert takes (index, value)", a(e, "argument"), "__ins", 2),
             "extend": [
@@ -897,9 +859,9 @@ def module(e, kind):
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))

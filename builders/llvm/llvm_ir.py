@@ -31,10 +31,14 @@ from .. import target_mb as tm
 
 from collections import namedtuple
 
-from ..core import meta, srcmap, values
+from ..core import elem_view, meta, srcmap, values
 from .. import target_mb
 from . import coro, exc
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
+    drop_id,
+    elem_id,
     INT_SPECS,
     er_str_t,
     composite_shape_impls,
@@ -167,9 +171,9 @@ def _fn_def(e, out, name, arg_type, ret):
 RANGE_METHODS = target_mb.ITERATOR_METHODS
 
 
-def _sip_hash(e, *args):
+def _sip_hash(e, *args, **kw):
     """`target_mb.sip_hash` over the llvm function dependency (its `siphash13_u64` is not strict)."""
-    return sip_hash(e, *args, dep_fields=(e.p("strict", e.b(False)),))
+    return sip_hash(e, *args, dep_fields=(e.p("strict", e.b(False)),), **kw)
 
 
 def _unwrap_s(e, res):
@@ -1082,15 +1086,29 @@ def _int_hash_body(e):
 
 
 def _ptr_hash_body(e):
-    """values.hash for pointers: the address as i64, SipHashed."""
-    return e.seq(
+    """values.hash for pointers: the address as i64 (`ptrtoint`, on the host: the named conversion is bound after
+    the pointer type), SipHashed."""
+    return body(
+        e,
         e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
         e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
         e.let("pi64", mk(e, "lt_ptr", e.p("pointee", e.v("sh_i64")))),
+        e.let(
+            "pcv",
+            unwrap_cve_m(
+                e,
+                tm.loaded_as(
+                    e,
+                    cve_type(e, a(e, "cv")),
+                    a(e, "cv"),
+                    lambda v: _conv(e, e.s("ptrtoint"), v, e.v("sh_i64")),
+                ),
+            ),
+        ),
         e.ret(
             _sip_hash(
                 e,
-                lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
+                lambda x: x,
                 e.p(
                     "ty",
                     mk(
@@ -1114,6 +1132,7 @@ def _ptr_hash_body(e):
                 _xmod_must(e),
                 [],
                 e.v("keyp"),
+                cv=e.v("pcv"),
             )
         ),
     )
@@ -2065,6 +2084,37 @@ def _composite_impls(e, x):
                         e.call_m(e.v("cem"), "get", to_str(e, e.fld(e.v("rank"), "v"))),
                     ),
                     push(e, e.v("acc"), cv_of(e, code_none(e, a(e, "loc")), e.v("cp"))),
+                    # a register composite is a temporary: the components not read drop (last first)
+                    e.if_only(
+                        e.not_(_lv_is_mem(e, e.v("lv"))),
+                        e.seq(
+                            e.let("others", e.list_new(cve_t(e))),
+                            count_let(e, "oi"),
+                            e.foreach(
+                                a(e, "elems"),
+                                "oet",
+                                e.seq(
+                                    e.if_only(
+                                        e.not_(e.eq(e.fld(e.v("oi"), "v"), e.fld(e.v("rank"), "v"))),
+                                        e.seq(
+                                            *_component_of(
+                                                e,
+                                                a(e, "loc"),
+                                                a(e, "mod"),
+                                                a(e, "ty"),
+                                                e.v("lv"),
+                                                e.fld(e.v("oi"), "v"),
+                                                e.v("oet"),
+                                            ),
+                                            push(e, e.v("others"), cv_of(e, code_none(e, a(e, "loc")), e.v("cp"))),
+                                        ),
+                                    ),
+                                    e.incr(e.fld(e.v("oi"), "v")),
+                                ),
+                            ),
+                            *drop_reversed(e, a(e, "xx"), a(e, "loc"), e.v("others")),
+                        ),
+                    ),
                 ),
                 e.p("comps", _field_of_components(e)),
             ),
@@ -2285,7 +2335,15 @@ def _tuple_type(e, x):
         e.mb.if_of(
             [
                 (
-                    e.eq(a(e, "key"), e.mb.eval_aspect_drop_dynamic_id()),
+                    e.eq(a(e, "key"), drop_id(e)),
+                    e.if_else(
+                        any_elem_drops(e),
+                        e.opt_some(e.mb.types_aspect(), outer(e)),
+                        e.opt_none(e.mb.types_aspect()),
+                    ),
+                ),
+                (
+                    e.eq(a(e, "key"), elem_id(e)),
                     e.if_else(
                         any_elem_drops(e),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
@@ -2494,20 +2552,261 @@ def _tuple_type(e, x):
             ),
         )
     )
-    _initial_bind_impl(e, x, "lt_tuple")
-    bind_impl(
-        e,
-        x,
-        "lt_tuple",
-        lambda rt: _xmod_in(e, rt),
-        lambda r: mk(
-            e,
-            "lbinding",
-            e.p("ty", _lv_ty(e, _lval_of(e, r))),
-            e.p("ptr", _lv_mem(e, _lval_of(e, r))),
-        ),
+    # A parameter whose components drop binds part by part over its component slots (h_param_slot).
+    x.append(
+        e.impl_interface(
+            e.v("lt_tuple"),
+            e.mb.eval_aspect_initial_bind(),
+            e.p(
+                "initial_bind",
+                body(
+                    e,
+                    e.let("ps", e.call(e.mb.must_reinterpret(), e.tup(a(e, "slot"), lt(e, "lparam")))),
+                    e.let("pps", e.call_m(e.v("ps"), "parts", e.tup())),
+                    e.if_only(
+                        e.eq(e.fld(e.v("pps"), "len"), e.int_of(0)),
+                        ret_m(
+                            e,
+                            e.eresult_ok(
+                                e.mb.eval_binding(),
+                                mk(
+                                    e,
+                                    "lbinding",
+                                    e.p("ty", e.call_m(e.v("ps"), "ty", e.tup())),
+                                    e.p("ptr", e.call_m(e.v("ps"), "ptr", e.tup())),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let("ibs", e.list_new(e.mb.eval_binding())),
+                    count_let(e, "ibi"),
+                    e.foreach(
+                        e.v("pps"),
+                        "ipp",
+                        e.seq(
+                            e.let("iet", e.call_m(in_(e, "elems"), "get", e.fld(e.v("ibi"), "v"))),
+                            push(
+                                e,
+                                e.v("ibs"),
+                                unwrap_m(
+                                    e,
+                                    bim(
+                                        e,
+                                        e.mb.eval_aspect_initial_bind(),
+                                        "initial_bind",
+                                        e.fld(lookup(e, xx(e), e.v("iet"), e.mb.eval_aspect_initial_bind()), "value"),
+                                        e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("slot", e.v("ipp"))),
+                                    ),
+                                    e.mb.eval_binding(),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("ibi"), "v")),
+                        ),
+                    ),
+                    e.ret(
+                        e.eresult_ok(
+                            e.mb.eval_binding(),
+                            mk(e, "lcbinding", e.p("ty", outer(e)), e.p("parts", e.v("ibs"))),
+                        )
+                    ),
+                ),
+            ),
+        )
     )
-    set_impl(e, x, "lt_tuple", _xmod(e))
+    # A composite whose components drop binds part by part (target_mb.composite_binding), so an owned component tracks
+    # its own moves; any other binds whole into one slot.
+    br_t = e.mb.types_bind_result()
+    x.append(
+        e.impl_interface(
+            e.v("lt_tuple"),
+            e.mb.eval_aspect_bind(),
+            e.p(
+                "bind",
+                body(
+                    e,
+                    e.if_only(
+                        any_elem_drops(e),
+                        e.seq(
+                            *_component_cvs(
+                                e, loc(e), _xmod_in(e, br_t), outer(e), in_(e, "elems"), _lval_of(e, a(e, "cv"))
+                            ),
+                            *target_mb.composite_part_bind(e, br_t, e.v("qcs"), in_(e, "elems")),
+                            e.let("pall", e.list_new(code_t(e), cve_code(e, a(e, "cv")))),
+                            e.foreach(e.v("pcodes"), "pc", push(e, e.v("pall"), e.v("pc"))),
+                            ret_m(
+                                e,
+                                e.eresult_ok(
+                                    br_t,
+                                    e.call(
+                                        e.mb.eval_bind_result(),
+                                        e.rec(
+                                            e.p(
+                                                "code",
+                                                unwrap_m(
+                                                    e,
+                                                    bim(
+                                                        e,
+                                                        e.mb.eval_target(),
+                                                        "seq",
+                                                        e.fld(xx(e), "target"),
+                                                        e.rec(e.p("loc", loc(e)), e.p("entries", e.v("pall"))),
+                                                    ),
+                                                    br_t,
+                                                ),
+                                            ),
+                                            e.p(
+                                                "binding",
+                                                mk(e, "lcbinding", e.p("ty", outer(e)), e.p("parts", e.v("pbinds"))),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "r",
+                        unwrap_m(
+                            e,
+                            try_er(
+                                e,
+                                hf_rec(
+                                    e,
+                                    "h_store_new",
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("mod", _xmod_in(e, br_t)),
+                                    e.p("cv", a(e, "cv")),
+                                ),
+                                cve_t(e),
+                            ),
+                            br_t,
+                        ),
+                    ),
+                    e.ret(
+                        e.eresult_ok(
+                            br_t,
+                            e.call(
+                                e.mb.eval_bind_result(),
+                                e.rec(
+                                    e.p("code", cve_code(e, e.v("r"))),
+                                    e.p(
+                                        "binding",
+                                        mk(
+                                            e,
+                                            "lbinding",
+                                            e.p("ty", _lv_ty(e, _lval_of(e, e.v("r")))),
+                                            e.p("ptr", _lv_mem(e, _lval_of(e, e.v("r")))),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    # Assigning a composite: to a composite binding's use (component code values: the parts' own places), part by
+    # part through each part's set aspect (an owned part destroys its old value); else stored whole.
+    x.append(
+        e.impl_interface(
+            e.v("lt_tuple"),
+            e.mb.eval_aspect_set(),
+            e.p(
+                "set",
+                body(
+                    e,
+                    e.match_of(
+                        e.call_m(_lval_of(e, a(e, "target")), "source", e.tup()),
+                        "ts",
+                        e.seq(),
+                        e.p(
+                            "comps",
+                            e.seq(
+                                *_component_cvs(
+                                    e, loc(e), _xmod(e), outer(e), in_(e, "elems"), _lval_of(e, a(e, "value"))
+                                ),
+                                e.let(
+                                    "scodes",
+                                    e.list_new(code_t(e), cve_code(e, a(e, "target")), cve_code(e, a(e, "value"))),
+                                ),
+                                count_let(e, "sti"),
+                                e.foreach(
+                                    e.v("ts"),
+                                    "tpc",
+                                    e.seq(
+                                        e.let("sk", e.fld(e.v("sti"), "v")),
+                                        e.let(
+                                            "sv",
+                                            unwrap_m(
+                                                e,
+                                                cast_value(
+                                                    e,
+                                                    xx(e),
+                                                    loc(e),
+                                                    e.call_m(in_(e, "elems"), "get", e.v("sk")),
+                                                    e.call_m(e.v("qcs"), "get", e.v("sk")),
+                                                ),
+                                                cve_t(e),
+                                            ),
+                                        ),
+                                        e.let(
+                                            "sr",
+                                            unwrap_m(
+                                                e,
+                                                bim(
+                                                    e,
+                                                    e.mb.eval_aspect_set(),
+                                                    "set",
+                                                    e.fld(
+                                                        lookup(
+                                                            e, xx(e), cve_type(e, e.v("tpc")), e.mb.eval_aspect_set()
+                                                        ),
+                                                        "value",
+                                                    ),
+                                                    e.rec(
+                                                        e.p("xx", xx(e)),
+                                                        e.p("loc", loc(e)),
+                                                        e.p("target", e.v("tpc")),
+                                                        e.p("value", e.v("sv")),
+                                                    ),
+                                                ),
+                                                cve_t(e),
+                                            ),
+                                        ),
+                                        push(e, e.v("scodes"), cve_code(e, e.v("sr"))),
+                                        e.incr(e.fld(e.v("sti"), "v")),
+                                    ),
+                                ),
+                                ret_m(
+                                    e,
+                                    ok_cve(
+                                        e,
+                                        cv_no(
+                                            e,
+                                            unwrap_m(
+                                                e,
+                                                bim(
+                                                    e,
+                                                    e.mb.eval_target(),
+                                                    "seq",
+                                                    e.fld(xx(e), "target"),
+                                                    e.rec(e.p("loc", loc(e)), e.p("entries", e.v("scodes"))),
+                                                ),
+                                                cve_t(e),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    *tm.composite_store_whole(e, _xmod(e)),
+                ),
+            ),
+        )
+    )
     x.append(
         e.impl_interface(
             e.v("lt_tuple"),
@@ -2577,11 +2876,14 @@ def _tuple_type(e, x):
     x.append(
         e.impl_interface(
             e.v("lt_tuple"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             e.p(
                 "drop",
                 body(
                     e,
+                    # A composite of component code values (a literal, or a use of a composite binding) drops its
+                    # components as they are: a part read through its binding drops as that part's use does.
+                    *target_mb.comps_drop(e, _lval_of(e, a(e, "cv"))),
                     e.let("codes", e.list_new(code_t(e))),
                     e.let(
                         "mv",
@@ -3786,11 +4088,15 @@ def _fn_method(e, x, is_coro):
                                         e.p("loc", e.v("loc")),
                                         e.p(
                                             "slot",
-                                            mk(
+                                            hf_rec(
                                                 e,
-                                                "lparam",
+                                                "h_param_slot",
+                                                e.p("xx", in_(e, "xx", "value")),
+                                                e.p("loc", e.v("loc")),
+                                                e.p("mod", outer(e)),
                                                 e.p("ty", e.v("pty")),
                                                 e.p("ptr", e.v("s")),
+                                                e.p("out", e.v("pre" if is_coro else "out")),
                                             ),
                                         ),
                                     ),
@@ -3809,7 +4115,10 @@ def _fn_method(e, x, is_coro):
                     e.rec(e.p("vx", e.v("vx")), e.p("entries", e.v("entries"))),
                 ),
             ),
-            e.let("tgt", mk(e, "ltarget", e.p("mod", outer(e)))),
+            e.let(
+                "tgt",
+                mk(e, "ltarget", e.p("mod", outer(e)), e.p("fret", e.opt_some(e.mb.eval_type(), e.v("fret")))),
+            ),
             e.let(
                 "ctx",
                 e.call(
@@ -3966,9 +4275,26 @@ def _fn_method(e, x, is_coro):
 
 
 def module(e):
+    def _return_body(e, cv):
+        """The `return` hooks' statements for the value `cv` (target_mb's `return_body`): the slot an llvm value is
+        stored in, as an lval over the slot type."""
+        return target_mb.return_body(
+            e,
+            cv,
+            lambda v: _is_llvm(e, xx(e), v),
+            _mod(e),
+            lambda r: _lval_of(e, r),
+            "lgtype_m",
+            lambda lv, base: _lval_mem(
+                e, mk(e, "lt_slot", e.p("base", base), e.p("ptr", _lv_mem(e, lv))), _lv_mem(e, lv)
+            ),
+        )
+
     x = []
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
+    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
     for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
@@ -4365,7 +4691,14 @@ def module(e):
             e.p("strict", bool_t(e)),
         ),
     )
-    def_obj(e, x, "ltarget", "llvm target", e.rec(e.p("mod", _lmod_t(e))))
+    # `fret`: the declared result type of the function whose body is compiled with it (none for module code).
+    def_obj(
+        e,
+        x,
+        "ltarget",
+        "llvm target",
+        e.rec(e.p("mod", _lmod_t(e)), e.p("fret", e.call(e.mb.types_option(), e.mb.eval_type()))),
+    )
     def_obj(
         e,
         x,
@@ -4399,8 +4732,17 @@ def module(e):
         )
     )
     def_obj(e, x, "lbinding", "llvm binding", e.rec(e.p("ty", ty(e)), e.p("ptr", str_(e))))
+    target_mb.composite_binding(e, x, "l", lambda ty_, uses: _lval_comps(e, ty_, uses))
     # A parameter's slot, handed to the parameter type's `initial_bind` to make the binding over it.
-    def_obj(e, x, "lparam", "llvm slot", e.rec(e.p("ty", ty(e)), e.p("ptr", str_(e))))
+    # `parts`: the slots of the components of a composite whose components drop (geps into `ptr`, made in the
+    # prologue), which its `initial_bind` binds part by part; empty otherwise.
+    def_obj(
+        e,
+        x,
+        "lparam",
+        "llvm slot",
+        e.rec(e.p("ty", ty(e)), e.p("ptr", str_(e)), e.p("parts", e.list_type(t(e, "lparam")))),
+    )
     x.append(e.impl_interface(e.v("lparam"), e.mb.eval_binding_slot()))
     x.append(
         e.impl_interface(
@@ -4408,7 +4750,7 @@ def module(e):
             e.fld(e.v("values"), "retag_slot"),
             e.p(
                 "retag_slot",
-                mk(e, "lparam", e.p("ty", e.v("arg")), e.p("ptr", in_(e, "ptr"))),
+                mk(e, "lparam", e.p("ty", e.v("arg")), e.p("ptr", in_(e, "ptr")), e.p("parts", in_(e, "parts"))),
             ),
         )
     )
@@ -4625,6 +4967,22 @@ def module(e):
         e.rec(e.p("loc", loc_t(e)), e.p("mod", _lmod_t(e)), e.p("cv", cve_t(e))),
         cve_t(e),
     )
+    _fn_def(e, x, "h_settle", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
+    _fn_def(
+        e,
+        x,
+        "h_param_slot",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("mod", _lmod_t(e)),
+            e.p("ty", ty(e)),
+            e.p("ptr", str_(e)),
+            e.p("out", e.list_type(t(e, "linst"))),
+        ),
+        t(e, "lparam"),
+    )
+    fn_throws(e, "h_settle", errs_t(e))
     _fn_def(
         e,
         x,
@@ -4894,8 +5252,12 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 throw_err(e, loc(e), "expression has no value"),
             ),
+            e.let(
+                "scv",
+                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))),
+            ),
             e.if_only(
-                has(e, xx(e), cve_type(e, a(e, "cv")), "lgtype_m"),
+                has(e, xx(e), cve_type(e, e.v("scv")), "lgtype_m"),
                 ret_m(
                     e,
                     hf_rec(
@@ -4915,18 +5277,18 @@ def module(e):
                                     acc(
                                         e,
                                         xx(e),
-                                        cve_type(e, a(e, "cv")),
+                                        cve_type(e, e.v("scv")),
                                         "lgtype_m",
                                         "base",
                                     ),
-                                    a(e, "cv"),
+                                    e.v("scv"),
                                 ),
                             ),
                         ),
                     ),
                 ),
             ),
-            e.let("lk", lookup(e, xx(e), cve_type(e, a(e, "cv")), lt(e, "ltype"))),
+            e.let("lk", lookup(e, xx(e), cve_type(e, e.v("scv")), lt(e, "ltype"))),
             e.if_only(
                 e.not_(e.fld(e.v("lk"), "is_some")),
                 throw_err(e, loc(e), "not an llvm value"),
@@ -4934,7 +5296,7 @@ def module(e):
             e.let("st", im0(e, "ltype", "ssa", e.fld(e.v("lk"), "value"))),
             # The value viewed as its ssa type: the target's own view, not a conversion (an owned value refuses to be
             # cast to its pointer, and keeps its ownership here: it comes back typed as itself).
-            e.let("c", retag_values(e, a(e, "cv"), e.v("st"))),
+            e.let("c", retag_values(e, e.v("scv"), e.v("st"))),
             # The materialized value keeps the value's own type (a handle over the ssa type comes back a handle),
             # less the slot wrappers of the bindings it was read through.
             e.let(
@@ -4960,7 +5322,7 @@ def module(e):
                             e,
                             "h_ssa_type",
                             e.p("xx", xx(e)),
-                            e.p("ty", cve_type(e, a(e, "cv"))),
+                            e.p("ty", cve_type(e, e.v("scv"))),
                         ),
                     ),
                 )
@@ -5052,6 +5414,86 @@ def module(e):
             ),
         ),
     )
+    # A composite of component code values made by a composite binding's use holds its parts as they were read (an
+    # owned part's reference): settled, each is cast to its component type (an owned reference moves out of its
+    # binding) and settled in turn, so the composite materializes from llvm values.
+    # A parameter's slot (the stored argument at `ptr`): a composite whose components drop gets a slot per component,
+    # a gep pushed on `out` (the prologue) for each, recursively.
+    fn_impl(
+        e,
+        x,
+        "h_param_slot",
+        body(
+            e,
+            e.let("pparts", e.list_new(lt(e, "lparam"))),
+            e.if_only(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "ty"), "ltuple"),
+                    e.fld(lookup(e, xx(e), a(e, "ty"), drop_i(e)), "is_some"),
+                ),
+                e.seq(
+                    count_let(e, "ppi"),
+                    e.foreach(
+                        acc(e, xx(e), a(e, "ty"), "ltuple", "elems"),
+                        "pet",
+                        e.seq(
+                            e.let("pr", _fresh(e, a(e, "mod"))),
+                            push(
+                                e,
+                                a(e, "out"),
+                                _inst(
+                                    e,
+                                    loc(e),
+                                    "gep",
+                                    e.p("res", _lval_new(e, mk(e, "lt_ptr", e.p("pointee", e.v("pet"))), e.v("pr"))),
+                                    e.p("base", a(e, "ty")),
+                                    e.p("ptr", a(e, "ptr")),
+                                    e.p(
+                                        "idx",
+                                        e.list_new(
+                                            lt(e, "lval"),
+                                            _lval_new(e, _int_ty(e, "i32"), e.dstr("0")),
+                                            _lval_new(e, _int_ty(e, "i32"), to_str(e, e.fld(e.v("ppi"), "v"))),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            push(
+                                e,
+                                e.v("pparts"),
+                                hf_rec(
+                                    e,
+                                    "h_param_slot",
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("mod", a(e, "mod")),
+                                    e.p("ty", e.v("pet")),
+                                    e.p("ptr", e.v("pr")),
+                                    e.p("out", a(e, "out")),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("ppi"), "v")),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(mk(e, "lparam", e.p("ty", a(e, "ty")), e.p("ptr", a(e, "ptr")), e.p("parts", e.v("pparts")))),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_settle",
+        target_mb.settle_body(
+            e,
+            lambda cv: _is_llvm(e, xx(e), cv),
+            lambda cv: _lval_of(e, cv),
+            lambda v: _lv_ty(e, v),
+            lambda ty_, parts: _lval_comps(e, ty_, parts),
+            "ltuple",
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -5063,8 +5505,12 @@ def module(e):
                 throw_err(e, loc(e), "operand has no value"),
             ),
             e.let(
+                "scv",
+                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))),
+            ),
+            e.let(
                 "c",
-                unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv"))),
+                unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), e.v("scv"))),
             ),
             e.ret(
                 hf_rec(
@@ -8913,6 +9359,7 @@ def module(e):
         )
     )
     _tuple_type(e, x)
+    tm.composite_elem(e, x, "lt_tuple")
     self_type(
         e,
         x,
@@ -9708,62 +10155,51 @@ def module(e):
                 ),
             ),
             e.p("drop", target_drop_body(e)),
+            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
+            # A function-level return: the value converted to the function's declared result type now, while the
+            # bindings it came from are live (an owned binding moves out), then stored as a `return` is.
             e.p(
-                "return",
+                "return_function",
                 body(
                     e,
+                    e.if_only(cve_ended(e, a(e, "cv")), ret_m(e, ok_cve(e, a(e, "cv")))),
                     e.if_only(
-                        e.not_(_is_llvm(e, xx(e), a(e, "cv"))),
-                        ret_m(e, ok_cve(e, a(e, "cv"))),
+                        e.not_(e.fld(in_(e, "fret"), "is_some")),
+                        e.mb.panic(e.s("function-level return outside a function compile")),
+                    ),
+                    e.let("ft", e.fld(in_(e, "fret"), "value")),
+                    e.if_only(
+                        has(e, xx(e), e.v("ft"), "lvoid"),
+                        e.seq(
+                            e.if_only(
+                                _is_llvm(e, xx(e), a(e, "cv")),
+                                ret_m(e, err_cve(e, loc(e), "void function returns a value")),
+                            ),
+                            ret_m(e, ok_cve(e, a(e, "cv"))),
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(cve_has(e, a(e, "cv"))),
+                        ret_m(
+                            e,
+                            err_cve(
+                                e,
+                                loc(e),
+                                e.cat(
+                                    e.s("return without a value but the function returns "),
+                                    bim0(e, e.mb.eval_type(), "desc", e.v("ft")),
+                                ),
+                            ),
+                        ),
                     ),
                     e.let(
-                        "r",
+                        "fv",
                         unwrap_cve_m(
                             e,
-                            try_er(
-                                e,
-                                hf_rec(
-                                    e,
-                                    "h_store_new",
-                                    e.p("xx", xx(e)),
-                                    e.p("loc", loc(e)),
-                                    e.p("mod", _mod(e)),
-                                    e.p("cv", a(e, "cv")),
-                                ),
-                                cve_t(e),
-                            ),
+                            try_er(e, _operand(e, xx(e), loc(e), _mod(e), e.v("ft"), a(e, "cv")), cve_t(e)),
                         ),
                     ),
-                    e.let("lv", _lval_of(e, e.v("r"))),
-                    # The slot keeps the value's declared type (a type over an llvm value stays that type).
-                    e.let("t0", cve_type(e, a(e, "cv"))),
-                    e.let(
-                        "base",
-                        e.if_else(
-                            has(e, xx(e), e.v("t0"), "lgtype_m"),
-                            acc(e, xx(e), e.v("t0"), "lgtype_m", "base"),
-                            e.v("t0"),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                cve_code(e, e.v("r")),
-                                _lval_mem(
-                                    e,
-                                    mk(
-                                        e,
-                                        "lt_slot",
-                                        e.p("base", e.v("base")),
-                                        e.p("ptr", _lv_mem(e, e.v("lv"))),
-                                    ),
-                                    _lv_mem(e, e.v("lv")),
-                                ),
-                            ),
-                        )
-                    ),
+                    *_return_body(e, e.v("fv")),
                 ),
             ),
             e.p(
@@ -9890,7 +10326,7 @@ def module(e):
                             e.p("strict", e.b(False)),
                         ),
                     ),
-                    e.let("tgt", mk(e, "ltarget", e.p("mod", e.v("m")))),
+                    e.let("tgt", mk(e, "ltarget", e.p("mod", e.v("m")), e.p("fret", e.opt_none(e.mb.eval_type())))),
                     e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
                     e.let(
                         "sc",
@@ -9926,6 +10362,7 @@ def module(e):
     _data_defs(e, x)
     accessor(e, x, "lparam", "ty", ty(e))
     accessor(e, x, "lparam", "ptr", str_(e))
+    accessor(e, x, "lparam", "parts", e.list_type(t(e, "lparam")))
     _initial_bind_impl(e, x, "lt_int")
     _initial_bind_impl(e, x, "lt_float")
     _initial_bind_impl(e, x, "lt_ptr")

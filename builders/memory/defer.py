@@ -10,6 +10,8 @@ from ..core import values
 from ..eco_mb import p
 from .borrows import rec_xl
 from ..target_mb import (
+    bind_value_aspects,
+    drop_id,
     a,
     asp_id,
     body,
@@ -47,6 +49,7 @@ FILE = "defer.atz"
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_obj(e, x, "dfr", "deferred body", e.rec(p("body", e.mb.types_expr())))
@@ -68,7 +71,7 @@ def module(e):
         x,
         "dfr",
         e.s("deferred body"),
-        e.aspect_dispatch(e.mb.eval_aspect_drop_dynamic_id(), asp_id(e, "bind")),
+        e.aspect_dispatch(drop_id(e), asp_id(e, "bind")),
         no,
         cast_to_panic(e),
         no,
@@ -99,7 +102,7 @@ def module(e):
     x.append(
         e.impl_interface(
             e.v("dfr"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p(
                 "drop",
                 body(

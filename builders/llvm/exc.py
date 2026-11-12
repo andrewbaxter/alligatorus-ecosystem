@@ -131,7 +131,10 @@ def _initial_bind(e, xx_, loc_, type_, slot):
         e.rec(
             p("xx", xx_),
             p("loc", loc_),
-            p("slot", mk(e, "lparam", p("ty", type_), p("ptr", slot))),
+            p(
+                "slot",
+                mk(e, "lparam", p("ty", type_), p("ptr", slot), p("parts", e.list_new(target_mb.lt(e, "lparam")))),
+            ),
         ),
     )
 

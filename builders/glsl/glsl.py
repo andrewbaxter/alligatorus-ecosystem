@@ -11,6 +11,7 @@ from .. import target_mb as tm
 
 from ..core import values
 from ..target_mb import (
+    bind_value_aspects,
     er_str_t,
     bind_fresh_impl,
     lty,
@@ -2925,6 +2926,35 @@ def _push_all(e, insts):
     return e.foreach(insts, "i0", push(e, e.v("out"), e.v("i0")))
 
 
+def _return_body(e, cv):
+    """The `return` hook's statements for the value `cv`; a function-level return (`return_function`) is the same:
+    the function compile converts the body's result at its end (no binding moves out on this target)."""
+    return [
+        e.if_only(
+            e.not_(_is_glsl(e, xx(e), cv)),
+            ret_m(e, ok_cve(e, cv)),
+        ),
+        e.let("rt", cve_type(e, cv)),
+        e.ret(
+            try_er(
+                e,
+                _operand(
+                    e,
+                    xx(e),
+                    loc(e),
+                    e.if_else(
+                        has(e, xx(e), e.v("rt"), "ggtype_m"),
+                        acc(e, xx(e), e.v("rt"), "ggtype_m", "base"),
+                        e.v("rt"),
+                    ),
+                    cv,
+                ),
+                cve_t(e),
+            )
+        ),
+    ]
+
+
 def _def_target(e, x):
     x.append(
         e.impl_interface(
@@ -3083,34 +3113,8 @@ def _def_target(e, x):
             ),
             e.p("drop", target_drop_body(e)),
             # A returned glsl value is its held type's value (a global is the value it holds); the exit stores it.
-            e.p(
-                "return",
-                body(
-                    e,
-                    e.if_only(
-                        e.not_(_is_glsl(e, xx(e), a(e, "cv"))),
-                        ret_m(e, ok_cve(e, a(e, "cv"))),
-                    ),
-                    e.let("rt", cve_type(e, a(e, "cv"))),
-                    e.ret(
-                        try_er(
-                            e,
-                            _operand(
-                                e,
-                                xx(e),
-                                loc(e),
-                                e.if_else(
-                                    has(e, xx(e), e.v("rt"), "ggtype_m"),
-                                    acc(e, xx(e), e.v("rt"), "ggtype_m", "base"),
-                                    e.v("rt"),
-                                ),
-                                a(e, "cv"),
-                            ),
-                            cve_t(e),
-                        )
-                    ),
-                ),
-            ),
+            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
+            e.p("return_function", body(e, *_return_body(e, a(e, "cv")))),
             e.p(
                 "stage",
                 err_cve(e, loc(e), "glsl target: nested staging is not supported"),
@@ -4186,6 +4190,7 @@ def _def_builtins(e, x):
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     # A builtin call argument's descriptor: a glsl type's descriptor, or a numeric constant (any non-bool scalar).
     x.append(e.let("gargd_u", e.call_m0(e.v("d"), "union")))

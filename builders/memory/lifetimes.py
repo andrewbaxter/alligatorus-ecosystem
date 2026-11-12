@@ -51,7 +51,7 @@ cannot drop, move or reassign while they live). An owned binding takes a level w
 
 from .. import target_mb as tm
 
-from ..core import values
+from ..core import elem_view, values
 from . import borrows
 from .borrows import (
     merge_gen,
@@ -63,11 +63,15 @@ from .borrows import (
     rec_xl,
     retag_m,
     retag_v,
+    setter_get_inner,
     setter_set,
+    setter_set_inner,
     setter_t,
 )
 from ..eco_mb import p
 from ..target_mb import (
+    bind_value_aspects,
+    drop_id,
     unique_t,
     fresh_unique,
     a,
@@ -1071,7 +1075,7 @@ def _lown(e, x):
             [
                 asp_id(e, "bind"),
                 asp_id(e, "initial_bind"),
-                e.mb.eval_aspect_drop_dynamic_id(),
+                drop_id(e),
                 lv(e, "lown_m_id"),
             ],
             type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
@@ -1161,7 +1165,7 @@ def _lown(e, x):
     x.append(
         e.impl_interface(
             e.v("lown"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p(
                 "drop",
                 body(
@@ -1343,16 +1347,19 @@ def _lbinding_impl(e, x):
         e.impl_interface(
             e.v("lsetter"),
             setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), "lbinding")),
+            # the binding as it is now keeps its level (released or acquired since the reference was taken)
             p(
                 "set",
-                setter_set(
+                setter_set_inner(
                     e,
                     in_(e, "setter"),
-                    _lbinding(
+                    "lbinding",
+                    lambda cur: _lbinding(
                         e,
                         a(e, "new_binding"),
                         in_(e, "lown"),
-                        in_(e, "level"),
+                        e.call_m(cur, "level", e.tup()),
                         in_(e, "gen"),
                         in_(e, "id"),
                         in_(e, "set"),
@@ -1403,7 +1410,7 @@ def _luref(e, x):
             e,
             [
                 asp_id(e, "field"),
-                e.mb.eval_aspect_drop_dynamic_id(),
+                drop_id(e),
                 asp_id(e, "bind"),
                 lv(e, "luref_m_id"),
             ],
@@ -1537,7 +1544,7 @@ def _luref(e, x):
     x.append(
         e.impl_interface(
             e.v("luref"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
@@ -1569,7 +1576,7 @@ def _lat(e, x):
                 asp_id(e, "field"),
                 asp_id(e, "bind"),
                 asp_id(e, "initial_bind"),
-                e.mb.eval_aspect_drop_dynamic_id(),
+                drop_id(e),
                 lv(e, "lat_m_id"),
             ],
             type_aspect(e, xx(e), under(), a(e, "key")),
@@ -1662,7 +1669,7 @@ def _lat(e, x):
     x.append(
         e.impl_interface(
             e.v("lat"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p(
                 "drop",
                 body(
@@ -1797,6 +1804,7 @@ def _lat(e, x):
         e.impl_interface(
             e.v("latsetter"),
             setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), "latb")),
             p(
                 "set",
                 setter_set(
@@ -1820,6 +1828,8 @@ def _lat(e, x):
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_obj(
@@ -2057,6 +2067,8 @@ def module(e):
     # are defined over it.
     x2 = []
     x2.append(e.let("values", e.import_local("values", values.FILE)))
+    x2.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(e, x2)
     x2.append(e.let("k1", e.lower(e.mb.seq(x))))
     for n in ["set", "lat_m", "lat_m_id", "lset", "at", "own", "h_set"]:
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
@@ -2070,6 +2082,7 @@ def module(e):
     x2.append(e.option_type_let())
     borrows.defs(e, x2)
     borrows.build(e, x2)
+    borrows.func_builder(e, x2)
     x2.append(e.finish(e.v("d")))
     # The level API: the level types' interface (its id for dispatch tables) and the set type a level names.
     level_exports = [
@@ -2085,6 +2098,9 @@ def module(e):
                 p("set", e.v("set")),
                 p("ref", e.v("c_ref")),
                 p("mut", e.v("c_mut")),
+                p("input", e.fld(e.v("input_b"), "func")),
+                p("output", e.fld(e.v("output_b"), "func")),
+                p("call_of", e.fld(e.v("call_of_b"), "func")),
                 *[p(n, e.v(local)) for n, local in level_exports],
                 *borrows.exports(e),
             )

@@ -21,11 +21,18 @@ container), it hands the payload out as its under value (the raw form an owned t
 the option as it is.
 """
 
-from ..core import values
-from ..memory import destructor
+from .. import target_mb as tm
+from . import tagged
+from ..core import elem_view, values
+from ..memory import destructor, lifetimes
+from ..memory.borrows import bind_exports
 from ..memory.destructor import refuse_borrow_part, floor_none, floor_join, levels_impl
 from ..eco_mb import p
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
+    drop_id,
+    elem_id,
     tuple_parts,
     callable_type,
     view_result,
@@ -37,14 +44,10 @@ from ..target_mb import (
     acc,
     and_b,
     asp_id,
-    bind_empty,
     def_empty_binding,
     bim,
-    bim0,
     body,
     bool_t,
-    no_cast_from,
-    cast_from_panic,
     cast_to_panic,
     cast_value,
     code_none,
@@ -70,7 +73,6 @@ from ..target_mb import (
     graft,
     has,
     has_b,
-    ident_of,
     in_,
     is_equal,
     loc,
@@ -162,6 +164,56 @@ def _setup(e):
     return e.mb.seq(out)
 
 
+def _tag_test(e, tag_cv, ot, index, ret_t):
+    """The staged test of the tag code value `tag_cv` against the variant `index` (a host int: `some` is 0, `none`
+    1): `some` holds when the tag is not zero."""
+
+    def staged(expr):
+        return unwrap_m(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), ret_t)
+
+    zero = e.mb.as_(e.n(0), e.lower(acc(e, xx(e), ot, "ot_m", "i32")))
+    return e.if_else(
+        e.eq(index, e.int_of(SOME)),
+        staged(e.not_(e.eq(graft(e, tag_cv), zero))),
+        staged(e.eq(graft(e, tag_cv), zero)),
+    )
+
+
+def _field(e, read, field):
+    """An option type's variant info as the union-shaped field `field` (`tagged.Shape`), over `read(name)`, its own
+    fields: the variants `some` (the element, component 0) and `none` (the unit, no component)."""
+    names = {
+        "names": lambda: e.list_new(
+            e.mb.types_constkey(),
+            e.mb.as_(e.s("some"), e.mb.types_constkey()),
+            e.mb.as_(e.s("none"), e.mb.types_constkey()),
+        ),
+        "comps": lambda: e.list_new(
+            e.call(e.mb.types_option(), tm.int_t(e)), e.opt_some(tm.int_t(e), e.int_of(0)), e.opt_none(tm.int_t(e))
+        ),
+        "drops": lambda: e.list_new(bool_t(e), read("drops"), e.mb.as_(e.b(False), bool_t(e))),
+        "estores": lambda: e.list_new(ty(e), read("estore"), read("unit")),
+        "elems": lambda: e.list_new(ty(e), read("elem"), read("unit")),
+    }
+    if field in names:
+        return names[field]()
+    return read(field)
+
+
+# An option's variants, for the bound-tagged-value machinery (tagged.py).
+_SHAPE = tagged.Shape(
+    "ot",
+    lambda e, ot, field: _field(e, lambda f: acc(e, xx(e), ot, "ot_m", f), field),
+    lambda e, ot, field: _field(
+        e,
+        lambda f: tm.im0(e, "ot_m", f, e.call(e.mb.must_reinterpret(), e.tup(ot, e.lower(t(e, "ot"))))),
+        field,
+    ),
+    _tag_test,
+    lambda e: in_(e, "pt"),
+)
+
+
 def _objs(e, x):
     base_fields = [p(f, ty(e)) for f in BASE_TYPES] + [
         p("drops", bool_t(e)),
@@ -169,6 +221,7 @@ def _objs(e, x):
     ]
     def_iface(e, x, "ot_m", *base_fields)
     def_obj(e, x, "ot", "option type", e.rec(*base_fields))
+    tagged.bound(e, _SHAPE, x)
     no = no_cast_to(e)
 
     # ---- the constructors `some(v)`, `none(())`, `of((tag, v))`: constant callables that modules bind and export,
@@ -200,15 +253,7 @@ def _objs(e, x):
                 "c",
                 unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument"))),
             ),
-            # an owned payload is stored as its under value (the option owns it now)
-            e.let(
-                "cs",
-                e.if_else(
-                    in_(e, "drops"),
-                    retag_values(e, e.v("c"), in_(e, "estore")),
-                    e.v("c"),
-                ),
-            ),
+            e.let("cs", e.v("c")),
             result(
                 _staged(
                     e,
@@ -346,6 +391,9 @@ def _objs(e, x):
     # ---- the option type: the pair tuple's aspects, except that it has no components and matches as a union ----
     x.append(e.impl_interface(e.v("ot"), t(e, "ot_m"), *[p(f, in_(e, f)) for f in BASE]))
     levels_impl(e, x, "ot")
+    x.append(e.impl_interface(e.v("ot"), e.fld(e.v("destructor"), "owner_m"), p("under", in_(e, "pt"))))
+    tagged.bound_type(e, _SHAPE, x)
+    tagged.elem_impl(e, _SHAPE, x)
     self_type(
         e,
         x,
@@ -365,10 +413,42 @@ def _objs(e, x):
                     e.eq(a(e, "key"), e.lower(e.fld(e.v("destructor"), "levels_m_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
+                # an option whose element drops is an owner over its pair (lifetimes' `owner_m`): a borrow of it
+                # reads as the pair, matched through this type's union aspect
+                (
+                    e.eq(a(e, "key"), e.lower(e.fld(e.v("destructor"), "owner_m_id"))),
+                    e.if_else(
+                        in_(e, "drops"), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
                 (
                     e.eq(a(e, "key"), asp_id(e, "field")),
                     e.opt_none(e.mb.types_aspect()),
                 ),
+                # an option whose element drops drops, binds and takes parameters per variant (`tagged.py`)
+                (
+                    e.eq(a(e, "key"), drop_id(e)),
+                    e.if_else(
+                        in_(e, "drops"), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
+                (
+                    e.eq(a(e, "key"), elem_id(e)),
+                    e.if_else(
+                        in_(e, "drops"), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
+                *[
+                    (
+                        e.eq(a(e, "key"), asp_id(e, k)),
+                        e.if_else(
+                            in_(e, "drops"),
+                            e.opt_some(e.mb.types_aspect(), outer(e)),
+                            type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
+                        ),
+                    )
+                    for k in ["bind", "initial_bind"]
+                ],
             ],
             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
         ),
@@ -436,34 +516,8 @@ def _objs(e, x):
                 "test",
                 body(
                     e,
-                    e.let("pair", _as_pair(e, a(e, "base"))),
-                    e.if_only(
-                        e.eq(a(e, "variant_index"), e.int_of(SOME)),
-                        ret_m(
-                            e,
-                            e.eresult_ok(
-                                cve_t(e),
-                                _staged(
-                                    e,
-                                    e.not_(
-                                        e.eq(
-                                            e.mb.field(graft(e, e.v("pair")), e.n(0)),
-                                            e.n(0),
-                                        )
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
-                            _staged(
-                                e,
-                                e.eq(e.mb.field(graft(e, e.v("pair")), e.n(0)), e.n(0)),
-                            ),
-                        )
-                    ),
+                    e.let("ptag", tagged.component(e, _as_pair(e, a(e, "base")), e.int_of(0))),
+                    e.ret(e.eresult_ok(cve_t(e), _tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e)))),
                 ),
             ),
             p(
@@ -474,38 +528,9 @@ def _objs(e, x):
                     e.if_only(
                         e.eq(a(e, "variant_index"), e.int_of(SOME)),
                         e.seq(
-                            e.let(
-                                "payload",
-                                _staged(e, e.mb.field(graft(e, e.v("pair")), e.n(1))),
-                            ),
-                            # An owned payload moves out of the option the match consumes: an owned temporary or
-                            # the view itself; a bound owned option is matched through its `.move()`.
-                            e.let(
-                                "consuming",
-                                or_b(
-                                    e,
-                                    has_b(
-                                        e,
-                                        xx(e),
-                                        cve_type(e, a(e, "base")),
-                                        e.lower(e.fld(e.v("destructor"), "owned_m")),
-                                    ),
-                                    is_equal(e, xx(e), outer(e), cve_type(e, a(e, "base"))),
-                                ),
-                            ),
-                            # Read in place (a bound owned option, or one held in a record or container), the
-                            # payload is handed out as its under value (the raw, untracked form an owned type's
-                            # borrow converts to), left in the option.
-                            e.if_only(
-                                and_b(e, in_(e, "drops"), e.not_(e.v("consuming"))),
-                                ret_m(
-                                    e,
-                                    e.eresult_ok(
-                                        cve_t(e),
-                                        retag_values(e, e.v("payload"), in_(e, "estore")),
-                                    ),
-                                ),
-                            ),
+                            # an option value (a temporary: a bound one whose element drops is matched through
+                            # its binding's reference) gives its payload up: the case takes it
+                            e.let("payload", tagged.component(e, e.v("pair"), e.int_of(1))),
                             ret_m(
                                 e,
                                 e.eresult_ok(
@@ -538,44 +563,9 @@ def _type_parts(e, fail, ret_inner):
     return [
         refuse_borrow_part(e, "option.type", e.s("the element type"), e.v("elem"), fail),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), ret_inner)),
-        e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
-        e.let("drops", has_b(e, xx(e), e.v("elem"), e.v("owned_m"))),
-        e.if_only(
-            and_b(
-                e,
-                e.not_(e.v("drops")),
-                has_b(e, xx(e), e.v("elem"), e.mb.eval_aspect_drop_dynamic()),
-            ),
-            fail(
-                e.cat(
-                    e.s("option.type: element type "),
-                    ty_desc(e, e.v("elem")),
-                    e.s(" drops but is not an owned type"),
-                )
-            ),
-        ),
-        # An owned element is stored as its under value, read through a borrow and given back as the owned value.
-        e.let(
-            "estore",
-            e.if_else(
-                e.v("drops"),
-                bim0(
-                    e,
-                    e.v("owned_m"),
-                    "under",
-                    e.fld(lookup(e, xx(e), e.v("elem"), e.v("owned_m")), "value"),
-                ),
-                e.v("elem"),
-            ),
-        ),
-        e.let(
-            "eown",
-            e.if_else(
-                e.v("drops"),
-                e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("elem")),
-                e.v("elem"),
-            ),
-        ),
+        # The element is stored as itself; one that drops makes the option drop (when some, `tagged.py`).
+        e.let("drops", has_b(e, xx(e), e.v("elem"), drop_i(e))),
+        e.let("estore", e.v("elem")),
         e.if_only(
             e.not_(has_b(e, xx(e), e.v("estore"), e.lower(e.fld(e.v("values"), "zero_i")))),
             fail(
@@ -596,86 +586,24 @@ def _type_parts(e, fail, ret_inner):
                 e.list_new(e.mb.eval_type(), e.v("i32"), e.v("estore")),
             ),
         ),
-        # The owned option type's destroy (a dependency of the caller's module; a plain element's goes unused): it
-        # destroys the payload when the tag is set, by adopting it into an owned binding that drops at once.
-        e.let(
-            "odestroy",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.rec(
-                    p(
-                        "name",
-                        e.cat(e.s("option_destroy_"), ident_of(e, ty_desc(e, e.v("elem")))),
-                    ),
-                    p("params", e.list_new(e.mb.types_string(), e.s("o"))),
-                    p(
-                        "ty",
-                        e.call(
-                            e.lower(e.fld(e.v("lib"), "h_fn")),
-                            e.rec(
-                                p("params", e.list_new(e.mb.eval_type(), e.v("pt"))),
-                                p("ret", e.lower(e.v("void"))),
-                            ),
-                        ),
-                    ),
-                    p(
-                        "body",
-                        e.stage(
-                            e.if_only(
-                                e.not_(e.eq(e.mb.field(e.v("o"), e.n(0)), e.n(0))),
-                                e.seq(
-                                    e.let(
-                                        "__p",
-                                        e.mb.as_(
-                                            e.mb.field(e.v("o"), e.n(1)),
-                                            e.lower(e.v("eown")),
-                                        ),
-                                    )
-                                ),
-                            )
-                        ),
-                    ),
-                ),
-            ),
-        ),
         e.let("ot_i", mk(e, "ot", *[p(f, e.v(f)) for f in BASE])),
         e.let("view_t", e.mb.as_(e.v("ot_i"), e.mb.eval_type())),
-        # The owned option type over the view (destructor.owned_of: made here, so the constructors, lowered into the
-        # setup as constants, carry it); a plain element's option is the view itself.
+        # The option is its own type: what it holds is owned through the element's own type (`tagged.py`).
         e.let(
             "oo",
-            e.if_else(
-                e.v("drops"),
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owned_of")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("under", e.v("view_t")),
-                        p(
-                            "destroy",
-                            e.stage(e.call(e.lower(e.v("odestroy")), e.v("self"))),
+            e.rec(
+                p("type", e.v("view_t")),
+                p("own", e.v("view_t")),
+                *[
+                    p(
+                        kname,
+                        e.call(
+                            e.lower(e.fld(e.v("destructor"), kname)),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("view_t"))),
                         ),
-                    ),
-                ),
-                e.rec(
-                    p("type", e.v("view_t")),
-                    p("own", e.v("view_t")),
-                    *[
-                        p(
-                            kname,
-                            e.call(
-                                e.lower(e.fld(e.v("destructor"), kname)),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("type", e.v("view_t")),
-                                ),
-                            ),
-                        )
-                        for kname in ["ref", "mut"]
-                    ],
-                ),
+                    )
+                    for kname in ["ref", "mut"]
+                ],
             ),
         ),
         e.let("rt", e.fld(e.v("oo"), "type")),
@@ -710,7 +638,16 @@ def module(e, kind):
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
+    # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    bind_exports(e, x, e.v("lifetimes"))
+    for n in ["ref", "mut"]:
+        x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
+    x.append(e.let("oref_m", e.rec(p("type", e.fld(e.v("destructor"), "oref_m")))))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))

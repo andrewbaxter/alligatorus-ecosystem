@@ -9,8 +9,10 @@ import, an extern) or a function dependency (its callable type), kept as the fun
 ownership is explicit and named: `v as own` converts an `under` value into an owned value (`own` is the adopting type;
 the cast's result is the owned type), and nothing else coerces into the owned type, so a raw value never becomes owned
 by passing where an owned value is expected. Binding an owned value tracks a moved flag on the binding: loading the
-binding yields a reference that acts as `under` everywhere, except that `.move()` yields the owned value again and
-marks the binding moved, `.forget()` yields the plain `under` value and marks the binding moved (ownership leaves the
+binding yields a reference that acts as `under` everywhere. Moving is the default: where the owned value itself is
+taken (binding the reference, an owned parameter, a return, a store into an owned place) the reference converts to
+the owned value and marks the binding moved, as `.move()` does explicitly; a use after that is a compile error.
+`.forget()` yields the plain `under` value and marks the binding moved (ownership leaves the
 tracked bindings, as for a value parked in a global), and assigning an owned value to it destroys the previous one
 first. When the binding is dropped unmoved, `destroy(value)` is emitted. A binding moved in some branches but not
 others is a compile error.
@@ -20,7 +22,7 @@ accessors, methods and `match` carry the root (lifetimes' `h_wrap`), that casts 
 (`ref`/`mut`, the ones `destructor.type` returns beside the owned type) but not to the under itself (a plain value
 could outlive the binding; a host import's argument gets it through values.atz's `plain_i`, and an explicit
 `.raw()` call does: for a field, capture or global typed as the raw pointer whose holder keeps the binding alive),
-and that is refused as a binding (borrow it, or `move()` it). Dropping, moving or reassigning the binding while a
+and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place is the owned type's
 assignment: the old value is destroyed first. The owned type is an owner type (lifetimes' `owner_m`: its `under`).
 
@@ -30,9 +32,12 @@ of one.
 """
 
 from .. import target_mb as tm
-from ..core import values
+from ..core import elem_view, values
 from ..eco_mb import p
 from ..target_mb import (
+    bind_value_aspects,
+    drop_id,
+    elem_id,
     a,
     acc,
     and_b,
@@ -119,6 +124,7 @@ from .borrows import (
     drop_value,
     empty_path,
     is_lb_over,
+    is_owner_over,
     lb,
     lb_acc,
     lunion_dispatch,
@@ -133,7 +139,10 @@ from .borrows import (
     retag_v,
     root_drop_m,
     same_set,
+    consume_through_cell,
+    setter_get_inner,
     setter_set,
+    setter_set_inner,
     setter_t,
     slot_retagged,
     tr,
@@ -252,6 +261,8 @@ def _host_fns(e, x):
                     e.v("c1"),
                 ),
             ),
+            # `self` is dropped as the body left it in the scope (a part the body moved out is dropped as moved),
+            # not as it was bound
             e.ret(
                 hf_rec(
                     e,
@@ -263,12 +274,9 @@ def _host_fns(e, x):
                         "second",
                         must(
                             e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "drop",
-                                e.fld(e.v("br"), "binding"),
-                                rec_xl(e),
+                            e.call(
+                                e.eval_builtin("drop_scope"),
+                                e.rec(p("xx", e.v("ctx")), p("loc", loc(e)), p("fork", e.b(False))),
                             ),
                         ),
                     ),
@@ -825,16 +833,16 @@ def _obinding_impl(e, x):
                         root_drop_m(e, gen(), in_(e, "id"), "dropped", code_t(e)),
                     ),
                     _lvl_release(e, in_(e, "lvl"), in_(e, "id"), code_t(e)),
-                    e.let(
-                        "cv",
-                        binding_use(e, in_(e, "inner"), consumed(e), code_none(e, loc(e))),
-                    ),
+                    # the inner is consumed by the destroy through a handle of this drop's own: what the destroy
+                    # moves out of it (an owned part into the destroy body) is dropped as moved after
+                    e.let("hold", mk(e, "bcell", p("v", in_(e, "inner")))),
+                    e.let("cv", consume_through_cell(e, in_(e, "inner"), e.v("hold"))),
                     e.let("c1", _destroy_m(e, in_(e, "owned"), e.v("cv"), code_t(e))),
                     e.let(
                         "c2",
                         unwrap_m(
                             e,
-                            bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e)),
+                            bim(e, binding_t(e), "drop", e.call_m(e.v("hold"), "get", e.tup()), rec_xl(e)),
                             code_t(e),
                         ),
                     ),
@@ -920,19 +928,22 @@ def _obinding_impl(e, x):
         e.impl_interface(
             e.v("osetter"),
             setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), "obinding")),
+            # the binding as it is now keeps its moved flag and level (a part set after the whole moved stays moved)
             p(
                 "set",
-                setter_set(
+                setter_set_inner(
                     e,
                     in_(e, "setter"),
-                    _obinding(
+                    "obinding",
+                    lambda cur: _obinding(
                         e,
                         a(e, "new_binding"),
                         in_(e, "owned"),
-                        in_(e, "moved"),
+                        e.call_m(cur, "moved", e.tup()),
                         in_(e, "gen"),
                         in_(e, "id"),
-                        in_(e, "lvl"),
+                        e.call_m(cur, "lvl", e.tup()),
                     ),
                     a(e, "drop_modified"),
                 ),
@@ -963,7 +974,8 @@ def _owned(e, x):
                 asp_id(e, "initial_bind"),
                 asp_id(e, "field"),
                 asp_id(e, "set"),
-                e.mb.eval_aspect_drop_dynamic_id(),
+                drop_id(e),
+                elem_id(e),
                 e.mb.eval_aspect_element_use_dynamic_id(),
                 lv(e, "owned_m_id"),
                 lv(e, "owner_m_id"),
@@ -1106,9 +1118,63 @@ def _owned(e, x):
                             e.cat(
                                 e.s("owned value ("),
                                 ty_desc(e, in_(e, "under")),
-                                e.s(") as an element of a compiler container: no owner to borrow it from; hold"
-                                    " owned values in an ecosystem container (vec, map, set)"),
+                                e.s(
+                                    ") as an element of a compiler container: no owner to borrow it from; hold"
+                                    " owned values in an ecosystem container (vec, map, set)"
+                                ),
                             ),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    # An owned value as the element of an ecosystem container (values.atz's element aspect): the container stores
+    # the under value. Used in place it is a mutable borrow of its place (usable as the under, assignable with an
+    # owned value, which destroys the old one, never bound: the container's accessor gives it the container's
+    # provenance); put, the owned value (moved: a temporary or a binding's reference) is stored as its under value;
+    # taken, the stored under value is adopted back into an owned value the caller owns.
+    x.append(
+        e.impl_interface(
+            e.v("owned"),
+            e.v("elem_i"),
+            p(
+                "use",
+                body(
+                    e,
+                    e.let("mt", hf_rec(e, "c_mut", p("xx", xx(e)), p("loc", loc(e)), p("type", outer(e)))),
+                    e.ret(ok_cve(e, retag_m(e, a(e, "cv"), e.v("mt"), cve_t(e)))),
+                ),
+            ),
+            p(
+                "put",
+                body(
+                    e,
+                    e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e))),
+                    e.let("uv", retag_m(e, e.v("ov"), in_(e, "under"), cve_t(e))),
+                    e.let("up", retag_m(e, a(e, "place"), in_(e, "under"), cve_t(e))),
+                    e.ret(
+                        const_eval_in(
+                            e,
+                            xx(e),
+                            loc(e),
+                            e.stage(e.mb.set(graft(e, e.v("up")), graft(e, e.v("uv")))),
+                        )
+                    ),
+                ),
+            ),
+            p(
+                "take",
+                body(
+                    e,
+                    e.let("uv", retag_m(e, a(e, "cv"), in_(e, "under"), cve_t(e))),
+                    e.ret(
+                        cast_value(
+                            e,
+                            xx(e),
+                            loc(e),
+                            e.mb.as_(mk(e, "oadopt", p("owned", outer(e))), e.mb.eval_type()),
+                            e.v("uv"),
                         )
                     ),
                 ),
@@ -1119,7 +1185,7 @@ def _owned(e, x):
     x.append(
         e.impl_interface(
             e.v("owned"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p(
                 "drop",
                 body(
@@ -1312,7 +1378,7 @@ def _oref(e, x):
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 (
-                    e.eq(a(e, "key"), e.mb.eval_aspect_drop_dynamic_id()),
+                    e.eq(a(e, "key"), drop_id(e)),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 (
@@ -1321,6 +1387,10 @@ def _oref(e, x):
                 ),
                 (
                     e.eq(a(e, "key"), lv(e, "oref_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), lv(e, "owner_ref_m_id")),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 *[
@@ -1350,25 +1420,43 @@ def _oref(e, x):
         # A reference to an owned value casts to a borrow type over its under (a shared or mutable borrow of the
         # binding), to a level type `L<i>` over it (lifetimes' sets: the binding takes level i, once) and nothing
         # else: as the plain under it could outlive the binding.
-        e.if_else(
-            in_(e, "moved"),
-            e.mb.as_(e.b(False), bool_t(e)),
-            or_b(e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))),
+        or_b(
+            e,
+            is_equal(e, xx(e), in_(e, "owned"), a(e, "dest_type")),
+            e.if_else(
+                in_(e, "moved"),
+                e.mb.as_(e.b(False), bool_t(e)),
+                or_b(e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))),
+            ),
         ),
         body(
             e,
+            # Where the owned value itself is taken (an owned parameter, a return, a store), it moves out of the
+            # binding (the default move).
+            e.if_only(
+                is_equal(e, xx(e), in_(e, "owned"), a(e, "dest_type")),
+                e.seq(
+                    *_moving(e, lambda f: in_(e, f), a(e, "cv"), in_(e, "owned"), cve_t(e)),
+                    ret_m(e, ok_cve(e, e.v("moved_v"))),
+                ),
+            ),
             e.if_only(
                 _borrow_dest(e, a(e, "dest_type")),
                 e.seq(
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
-                    # over the under itself, or over a type it converts to (an upcast), the binding as the root
+                    # over the under itself or what it reads as (an owner's under), or over a type it converts to (an
+                    # upcast), the binding as the root
                     e.let(
                         "uc",
                         e.if_else(
-                            is_equal(e, xx(e), _ref_under(e), e.v("du")),
-                            retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e)),
+                            or_b(
+                                e,
+                                is_equal(e, xx(e), _ref_under(e), e.v("du")),
+                                is_owner_over(e, _ref_under(e), e.v("du")),
+                            ),
+                            retag_m(e, a(e, "cv"), e.v("du"), cve_t(e)),
                             unwrap_cve_m(
                                 e,
                                 cast_value(
@@ -1492,8 +1580,11 @@ def _oref(e, x):
             ),
         ),
     )
+    # the owner this reference refers to (lifetimes' `owner_ref_m`: reached from a root, it is a borrow of it)
+    x.append(e.impl_interface(e.v("oref"), t(e, "owner_ref_m"), p("owner", in_(e, "owned"))))
     # Fields: `.raw()` (lifetimes' `braw`: the plain under, unchecked), `.move()`, `.forget()` and `.drop()` first;
-    # every other field is the under type's, given this reference's provenance.
+    # every other field is the under type's, given this reference's provenance (an owned part's reference becomes a
+    # borrow of it at this root: `h_wrap`).
     delegate_field(
         e,
         x,
@@ -1624,12 +1715,29 @@ def _oref(e, x):
         e.impl_interface(
             e.v("oref"),
             e.mb.eval_aspect_bind(),
+            # Binding a reference moves the owned value into the new binding (the default move).
             p(
                 "bind",
-                e.eresult_err(
-                    br_t,
-                    loc(e),
-                    e.s("a reference to an owned value cannot be bound; borrow it (as ref/mut) or move() it"),
+                body(
+                    e,
+                    *_moving(
+                        e,
+                        lambda f: in_(e, f),
+                        a(e, "cv"),
+                        in_(e, "owned"),
+                        br_t,
+                        lambda msg: ret_m(e, e.eresult_err(br_t, loc(e), e.s(msg))),
+                    ),
+                    e.let("ob", lookup(e, xx(e), in_(e, "owned"), e.mb.eval_aspect_bind())),
+                    e.ret(
+                        bim(
+                            e,
+                            e.mb.eval_aspect_bind(),
+                            "bind",
+                            e.fld(e.v("ob"), "value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("moved_v"))),
+                        )
+                    ),
                 ),
             ),
         )
@@ -1637,7 +1745,7 @@ def _oref(e, x):
     x.append(
         e.impl_interface(
             e.v("oref"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
@@ -1650,6 +1758,33 @@ def _oref(e, x):
         ("odrop", "owned drop", e.v("owned"), True),
     ]:
         _move_like(e, x, obj, desc, result, no, drop)
+
+
+def _moving(e, field, cv, result, ret_t, fail=None):
+    """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields,
+    `cv` is the value moved; the binding is marked moved (refused while borrowed; its level released) and
+    `moved_v` is `cv` retagged to `result` (`ret_t` the method's result type, for the errors; `fail(message)` the
+    error leaving it, a code-value error by default)."""
+    fail = fail or (lambda msg: ret_m(e, err_cve(e, loc(e), msg)))
+    return [
+        e.if_only(field("moved"), fail("owned value already moved")),
+        e.let("owned", field("owned")),
+        e.let("gen", field("gen")),
+        e.let("id", field("id")),
+        e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", ret_t)),
+        e.let("lvl", field("lvl")),
+        _lvl_release(e, e.v("lvl"), e.v("id"), ret_t),
+        e.let(
+            "__moved",
+            setter_set(
+                e,
+                field("setter"),
+                _obinding(e, field("inner"), e.v("owned"), e.b(True), e.v("gen"), e.v("id"), _lvl_none(e)),
+                e.b(True),
+            ),
+        ),
+        e.let("moved_v", retag_m(e, cv, result, ret_t)),
+    ]
 
 
 def _move_like(e, x, obj, desc, result, no, drop):
@@ -1674,34 +1809,13 @@ def _move_like(e, x, obj, desc, result, no, drop):
                 body(
                     e,
                     e.let("r", in_(e, "ref")),
-                    e.if_only(
-                        acc(e, xx(e), e.v("r"), "oref_m", "moved"),
-                        ret_m(e, err_cve(e, loc(e), "owned value already moved")),
+                    *_moving(
+                        e,
+                        lambda f: acc(e, xx(e), e.v("r"), "oref_m", f),
+                        in_(e, "self"),
+                        result,
+                        cve_t(e),
                     ),
-                    e.let("owned", acc(e, xx(e), e.v("r"), "oref_m", "owned")),
-                    e.let("gen", acc(e, xx(e), e.v("r"), "oref_m", "gen")),
-                    e.let("id", acc(e, xx(e), e.v("r"), "oref_m", "id")),
-                    e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", cve_t(e))),
-                    e.let("lvl", acc(e, xx(e), e.v("r"), "oref_m", "lvl")),
-                    _lvl_release(e, e.v("lvl"), e.v("id"), cve_t(e)),
-                    e.let(
-                        "__moved",
-                        setter_set(
-                            e,
-                            acc(e, xx(e), e.v("r"), "oref_m", "setter"),
-                            _obinding(
-                                e,
-                                acc(e, xx(e), e.v("r"), "oref_m", "inner"),
-                                e.v("owned"),
-                                e.b(True),
-                                e.v("gen"),
-                                e.v("id"),
-                                _lvl_none(e),
-                            ),
-                            e.b(True),
-                        ),
-                    ),
-                    e.let("moved_v", retag_m(e, in_(e, "self"), result, cve_t(e))),
                     (
                         e.ret(
                             ok_cve(
@@ -2384,6 +2498,8 @@ def _octor(e, x):
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
+    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     # The borrow machinery is lifetimes.atz's: its tracker, hooks, borrow objects and interfaces are bound here under
     # the names the shared builders (borrows.py) use.
@@ -2508,6 +2624,9 @@ def module(e):
                 p("owning_of", e.v("c_owning_of")),
                 p("owning", e.fld(e.v("owning_b"), "func")),
                 p("owned_m", t(e, "owned_m")),
+                p("owner_m", t(e, "owner_m")),
+                p("owner_m_id", e.v("owner_m_id")),
+                p("oref_m", t(e, "oref_m")),
                 p("leveled", e.fld(e.v("leveled_b"), "func")),
                 p("lb_m", t(e, "lb_m")),
                 p("lat_m", t(e, "lat_m")),

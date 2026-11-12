@@ -48,6 +48,7 @@ from .. import target_mb as tm
 from .. import target_mb
 from ..core import srcmap, values
 from ..target_mb import (
+    bind_value_aspects,
     er_cve_t,
     er_str_t,
     must_v,
@@ -5878,6 +5879,63 @@ def _declaration_fns(e, y):
     )
 
 
+def _return_body(e, cv):
+    """The `return` hook's statements for the value `cv`; a function-level return (`return_function`) is the same:
+    the function compile converts the body's result at its end (no binding moves out on this target)."""
+    return [
+        e.if_only(
+            e.not_(_is_js(e, xx(e), cv)),
+            ret_m(e, ok_cve(e, cv)),
+        ),
+        # A stand-in (a slot, a global) answers `base` with the type it holds.
+        e.let(
+            "base",
+            acc(e, xx(e), cve_type(e, cv), "jtype_m", "base"),
+        ),
+        e.let(
+            "v",
+            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("base"), cv)),
+        ),
+        e.let("r", _fresh(e, in_(e, "mod"))),
+        e.let("out", _insts_new(e)),
+        _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+        push(
+            e,
+            e.v("out"),
+            _inst(
+                e,
+                e.cat(
+                    e.s("var "),
+                    e.v("r"),
+                    e.s(" = "),
+                    _jv_expr(e, e.v("v")),
+                    e.s(";"),
+                ),
+                loc(e),
+            ),
+        ),
+        e.ret(
+            ok_cve(
+                e,
+                cv_of(
+                    e,
+                    _code_of(e, e.v("out")),
+                    _jval(
+                        e,
+                        mk(
+                            e,
+                            "jt_slot",
+                            e.p("name", e.v("r")),
+                            e.p("base", e.v("base")),
+                        ),
+                        e.v("r"),
+                    ),
+                ),
+            )
+        ),
+    ]
+
+
 def module(e):
     x = []
     entries = []
@@ -5900,6 +5958,7 @@ def module(e):
         entries.append(e.p(str(b if b < 128 else b - 256), e.s(text)))
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -7282,62 +7341,8 @@ def module(e):
             ),
             e.p("drop", target_drop_body(e)),
             # A runtime value goes into a fresh slot; the block's later returns convert into the first one's.
-            e.p(
-                "return",
-                body(
-                    e,
-                    e.if_only(
-                        e.not_(_is_js(e, xx(e), a(e, "cv"))),
-                        ret_m(e, ok_cve(e, a(e, "cv"))),
-                    ),
-                    # A stand-in (a slot, a global) answers `base` with the type it holds.
-                    e.let(
-                        "base",
-                        acc(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m", "base"),
-                    ),
-                    e.let(
-                        "v",
-                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("base"), a(e, "cv"))),
-                    ),
-                    e.let("r", _fresh(e, in_(e, "mod"))),
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    push(
-                        e,
-                        e.v("out"),
-                        _inst(
-                            e,
-                            e.cat(
-                                e.s("var "),
-                                e.v("r"),
-                                e.s(" = "),
-                                _jv_expr(e, e.v("v")),
-                                e.s(";"),
-                            ),
-                            loc(e),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                _code_of(e, e.v("out")),
-                                _jval(
-                                    e,
-                                    mk(
-                                        e,
-                                        "jt_slot",
-                                        e.p("name", e.v("r")),
-                                        e.p("base", e.v("base")),
-                                    ),
-                                    e.v("r"),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
-            ),
+            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
+            e.p("return_function", body(e, *_return_body(e, a(e, "cv")))),
             e.p(
                 "stage",
                 body(

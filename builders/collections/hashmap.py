@@ -9,12 +9,16 @@ A table is a pointer to a header: keys pointer, values pointer (maps), states po
 rehashes to twice its capacity when full plus removed slots reach three quarters.
 
 On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i1, `remove(k)` → i1 (whether it was
-present), `clear()`; values with a destructor (destructor.atz owned types) are taken by `put` (an owned
-temporary or a `move()`), handed out by `get` as mutable borrows (lifetimes.mut) and destroyed by `remove`, by an
-overwriting `put`, by `clear` and by the owned table's drop; keys are plain values (a key type with a destructor is
-refused);
-maps also have `get(k)` → option(ptr(value)) (option.atz; `some` of the value's place) and `put(k, v)`; sets have
-`add(k)`. Each method is a call of its own function (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`)
+present), `clear()`; values are stored as themselves and handled through their type's element aspect (values.atz's
+`elem_i`: a type without it is a plain place): `put` puts the value (moving it: an owned temporary or binding),
+`get`'s pointer gives the value's in-place use (an owned type's is a mutable borrow), and `remove`, an overwriting
+`put`, `clear` and the owned table's drop take a value that drops out and drop it. A key that drops is stored as itself
+the same way: `add` and `put` move it in (`put` over a present key drops the key passed), the lookups (`has`, `get`,
+`remove`) take a shared borrow of the key type (`ref(key)`, destructor.atz; a plain key is taken as itself), the
+hash and equality read the stored keys through borrows (values.atz's `plain_i`), and `remove`, `clear`, a rehash's
+moves and the owned table's drop take the key out and drop it;
+maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
+`at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`)
 over the `<name>_find`, `_insert`, `_remove`, `_rehash`, `_free` and `_new` functions; all are dependencies
 (`func_dep`): a module gets each when its code first uses it. Memory comes from wasm-alloc.atz (wasm) or libc (llvm);
 an allocation that fails traps, as does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
@@ -22,7 +26,7 @@ an allocation that fails traps, as does a capacity whose array byte size no long
 
 from .. import target_mb as tm
 
-from ..memory import destructor, lifetimes, readonly
+from ..memory import destructor, readonly
 from ..core import values
 from ..eco_mb import p
 from ..memory.destructor import (
@@ -33,13 +37,18 @@ from ..memory.destructor import (
     levels_impl,
 )
 from ..target_mb import (
+    bool_t,
+    bind_value_aspects,
+    mk,
+    staged_in,
+    unwrap_cve_m,
+    drop_i,
     TargetKind,
     tuple_elements,
     owned_result,
     fn_type_of,
     func_dep,
     a,
-    bim0,
     body,
     const_fn,
     conv,
@@ -55,7 +64,6 @@ from ..target_mb import (
     in_,
     int_t,
     loc,
-    lookup,
     ret_m,
     self_v,
     ty,
@@ -239,8 +247,10 @@ def _probe(e, tg, lay, h, key, depth, on_found, on_empty, label=None):
     )
 
 
-def _insert_body(e, tg, lay, h, key, depth):
-    """Inserts `key` (fresh in the table) at the first empty or removed slot; yields its index."""
+def _insert_body(e, tg, lay, h, key, depth, key_drops):
+    """Inserts `key` (fresh in the table; a key that drops moves in) at the first empty or removed slot; yields its
+    index. The slot is found first (the probe loop yields it), then the key is stored once: a key that drops moves
+    on every path."""
     return e.mb.labeled(
         "ins",
         e.seq(
@@ -248,36 +258,46 @@ def _insert_body(e, tg, lay, h, key, depth):
             e.let("idx", e.mb.operator_and(_hash(e, key, depth), e.v("mask"))),
             e.let("keys", _typed(e, _ptr_cell(e, h, lay.keys), "pkey")),
             e.let("states", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
-            e.foreach(
-                tg.loop(e, depth),
-                "_",
-                e.seq(
-                    e.let("st", tm.ptr_at(e, e.v("states"), e.v("idx"))),
-                    e.if_only(
-                        e.not_(e.eq(e.v("st"), e.n(FULL))),
-                        e.seq(
-                            e.if_only(
-                                e.eq(e.v("st"), e.n(REMOVED)),
+            e.let(
+                "slot",
+                e.mb.labeled(
+                    "slot",
+                    e.seq(
+                        e.foreach(
+                            tg.loop(e, depth),
+                            "_",
+                            e.seq(
+                                e.let("st", tm.ptr_at(e, e.v("states"), e.v("idx"))),
+                                e.if_only(
+                                    e.not_(e.eq(e.v("st"), e.n(FULL))),
+                                    e.seq(
+                                        e.if_only(
+                                            e.eq(e.v("st"), e.n(REMOVED)),
+                                            e.mb.set(
+                                                _i32_cell(e, h, lay.tombs),
+                                                e.mb.operator_sub(_i32_cell(e, h, lay.tombs), e.n(1)),
+                                            ),
+                                        ),
+                                        e.mb.return_to("slot", e.v("idx")),
+                                    ),
+                                ),
                                 e.mb.set(
-                                    _i32_cell(e, h, lay.tombs),
-                                    e.mb.operator_sub(_i32_cell(e, h, lay.tombs), e.n(1)),
+                                    e.v("idx"),
+                                    e.mb.operator_and(e.mb.operator_add(e.v("idx"), e.n(1)), e.v("mask")),
                                 ),
                             ),
-                            e.mb.set(tm.ptr_at(e, e.v("states"), e.v("idx")), e.n(FULL)),
-                            e.mb.set(tm.ptr_at(e, e.v("keys"), e.v("idx")), key),
-                            e.mb.set(
-                                _i32_cell(e, h, lay.len),
-                                e.mb.operator_add(_i32_cell(e, h, lay.len), e.n(1)),
-                            ),
-                            e.mb.return_to("ins", e.v("idx")),
-                        ),
-                    ),
-                    e.mb.set(
-                        e.v("idx"),
-                        e.mb.operator_and(e.mb.operator_add(e.v("idx"), e.n(1)), e.v("mask")),
+                        )
                     ),
                 ),
             ),
+            e.mb.set(tm.ptr_at(e, e.v("states"), e.v("slot")), e.n(FULL)),
+            (
+                _put(e, tm.ptr_at(e, e.v("keys"), e.v("slot")), key)
+                if key_drops
+                else e.mb.set(tm.ptr_at(e, e.v("keys"), e.v("slot")), key)
+            ),
+            e.mb.set(_i32_cell(e, h, lay.len), e.mb.operator_add(_i32_cell(e, h, lay.len), e.n(1))),
+            e.mb.return_to("ins", e.v("slot")),
         ),
     )
 
@@ -324,16 +344,39 @@ def _free_arrays(e, tg, lay, with_values, h):
     return e.seq(*out)
 
 
+def _put(e, place, value):
+    """In a dependency body: values.atz's `elem_put((place, value))`, the value moved into the empty `place`."""
+    return e.call(up(e, e.fld(e.v("values"), "elem_put"), BODY_MOD), e.tup(place, value))
+
+
+def _take(e, place):
+    """In a dependency body: values.atz's `elem_take(place)`, the value moved out of `place`."""
+    return e.call(up(e, e.fld(e.v("values"), "elem_take"), BODY_MOD), place)
+
+
 def _rehash_body(e, tg, lay, with_values):
-    """rehash(t): moves every full slot into arrays of twice the capacity."""
+    """rehash(t): moves every full slot into arrays of twice the capacity (the staged body chosen by whether the
+    keys drop: a key that drops is taken out of the old array into a binding and moved into its new slot)."""
+    return e.stage(
+        e.if_else(
+            up(e, e.v("key_drops"), BODY_HOST),
+            _rehash_variant(e, tg, lay, with_values, True),
+            _rehash_variant(e, tg, lay, with_values, False),
+        )
+    )
+
+
+def _rehash_variant(e, tg, lay, with_values, key_drops):
     d = BODY_MOD
     h = e.v("t")
     copy_value = []
     if with_values:
+        # the value moves to its new slot (taken out of the old array, put into the new one's empty slot)
         copy_value = [
-            e.mb.set(
+            _put(
+                e,
                 tm.ptr_at(e, _typed(e, _ptr_cell(e, h, lay.vals), "pvalue"), e.v("ni")),
-                tm.ptr_at(e, e.v("ovals"), e.v("i")),
+                _take(e, tm.ptr_at(e, e.v("ovals"), e.v("i"))),
             )
         ]
     return e.seq(
@@ -361,9 +404,18 @@ def _rehash_body(e, tg, lay, with_values):
                     e.if_only(
                         e.eq(tm.ptr_at(e, e.v("ostates"), e.v("i")), e.n(FULL)),
                         e.seq(
+                            *([e.let("mk", _take(e, tm.ptr_at(e, e.v("okeys"), e.v("i"))))] if key_drops else []),
                             e.let(
                                 "ni",
-                                _insert_body(e, tg, lay, h, tm.ptr_at(e, e.v("okeys"), e.v("i")), d),
+                                _insert_body(
+                                    e,
+                                    tg,
+                                    lay,
+                                    h,
+                                    e.v("mk") if key_drops else tm.ptr_at(e, e.v("okeys"), e.v("i")),
+                                    d,
+                                    key_drops,
+                                ),
                             ),
                             *copy_value,
                         ),
@@ -423,6 +475,16 @@ def _find_body(e, tg, lay):
 
 def _insert_fn_body(e, tg, lay):
     """insert(t, key): inserts `key` (known absent), growing first when needed; yields its index."""
+    return e.stage(
+        e.if_else(
+            up(e, e.v("key_drops"), BODY_HOST),
+            _insert_fn_variant(e, tg, lay, True),
+            _insert_fn_variant(e, tg, lay, False),
+        )
+    )
+
+
+def _insert_fn_variant(e, tg, lay, key_drops):
     h = e.v("t")
 
     def rehash():
@@ -445,17 +507,28 @@ def _insert_fn_body(e, tg, lay):
                 ),
                 rehash(),
             ),
-            e.mb.return_to("i", _insert_body(e, tg, lay, h, e.v("key"), BODY_MOD)),
+            e.mb.return_to("i", _insert_body(e, tg, lay, h, e.v("key"), BODY_MOD, key_drops)),
         ),
     )
 
 
+def _variants(e, body):
+    """The staged body chosen by whether the values and the keys drop: `body(value_drops, key_drops)`."""
+    return e.stage(
+        e.if_else(
+            up(e, e.v("value_drops"), BODY_HOST),
+            e.if_else(up(e, e.v("key_drops"), BODY_HOST), body(True, True), body(True, False)),
+            e.if_else(up(e, e.v("key_drops"), BODY_HOST), body(False, True), body(False, False)),
+        )
+    )
+
+
 def _remove_body(e, tg, lay, with_values):
-    """remove(t, key) -> i1: removes `key` (destroying its value when values have a destructor); whether it was
-    present."""
+    """remove(t, key) -> i1: removes `key` (dropping its value when values drop, and the stored key when keys do);
+    whether it was present."""
     h = e.v("t")
 
-    def body(drops):
+    def body(drops, key_drops):
         return e.mb.labeled(
             "r",
             e.seq(
@@ -472,6 +545,7 @@ def _remove_body(e, tg, lay, with_values):
                     BODY_MOD,
                     lambda idx: e.seq(
                         _drop_value_at(e, lay, h, idx) if drops else e.seq(),
+                        _drop_key_at(e, lay, h, idx) if key_drops else e.seq(),
                         e.mb.set(
                             tm.ptr_at(e, _typed(e, _ptr_cell(e, h, lay.states), "pu8"), idx),
                             e.n(REMOVED),
@@ -491,16 +565,14 @@ def _remove_body(e, tg, lay, with_values):
             ),
         )
 
-    if not with_values:
-        return e.stage(body(False))
-    return e.stage(e.if_else(up(e, e.v("value_drops"), BODY_HOST), body(True), body(False)))
+    return _variants(e, body)
 
 
 def _clear_body(e, tg, lay, with_values):
-    """clear(t): empties the table, destroying the values when they have a destructor."""
+    """clear(t): empties the table, dropping the values and the keys when they drop."""
     h = e.v("t")
 
-    def drop_all():
+    def drop_all(drops, key_drops):
         return e.seq(
             e.let("__i", _i32(e, 0)),
             e.let("states", _typed(e, _ptr_cell(e, h, lay.states), "pu8")),
@@ -516,7 +588,10 @@ def _clear_body(e, tg, lay, with_values):
                         ),
                         e.if_only(
                             e.eq(tm.ptr_at(e, e.v("states"), e.v("__i")), e.n(FULL)),
-                            _drop_value_at(e, lay, h, e.v("__i")),
+                            e.seq(
+                                _drop_value_at(e, lay, h, e.v("__i")) if drops else e.seq(),
+                                _drop_key_at(e, lay, h, e.v("__i")) if key_drops else e.seq(),
+                            ),
                         ),
                         e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), e.n(1))),
                     ),
@@ -524,20 +599,18 @@ def _clear_body(e, tg, lay, with_values):
             ),
         )
 
-    def body(drops):
+    def body(drops, key_drops):
         return e.if_only(
             e.not_(e.eq(_i32_cell(e, h, lay.cap), e.n(0))),
             e.seq(
-                drop_all() if drops else e.seq(),
+                drop_all(drops, key_drops) if drops or key_drops else e.seq(),
                 tg.mem_fill(e, _ptr_cell(e, h, lay.states), _i32_cell(e, h, lay.cap), BODY_MOD),
                 e.mb.set(_i32_cell(e, h, lay.len), e.n(0)),
                 e.mb.set(_i32_cell(e, h, lay.tombs), e.n(0)),
             ),
         )
 
-    if not with_values:
-        return e.stage(body(False))
-    return e.stage(e.if_else(up(e, e.v("value_drops"), BODY_HOST), body(True), body(False)))
+    return _variants(e, body)
 
 
 def _free_body(e, tg, lay, with_values):
@@ -574,54 +647,69 @@ def _has_body(e, tg, lay):
 
 
 def _put_body(e, tg, lay):
-    """put(t, key, value): stores `value` under `key`, inserting it when absent. A value with a destructor is taken
-    out of its parameter (`forget` marks the binding moved: the table owns it now) and the value it replaces is
-    destroyed."""
+    """put(t, key, value): puts `value` under `key` (moving it: the table owns it now), inserting the key when absent;
+    a value that drops it replaces is dropped first."""
 
-    def body(drops):
+    def body(drops, key_drops):
+        # a present key keeps the stored one: a key that drops is dropped (moved into a binding that is left); an
+        # absent one moves in
+        present = e.v("p")
+        if key_drops:
+            present = e.mb.labeled(
+                "pk",
+                e.seq(
+                    e.let("__k", e.call(e.fld(e.v("key"), "move"), e.tup())),
+                    e.mb.return_to("pk", e.v("p")),
+                ),
+            )
         return e.seq(
-            e.let("fx", _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key"))),
+            e.let("fx", _dep_call(e, "find", BODY_HOST, e.v("t"), _key_ref(e))),
             e.let(
                 "idx",
                 e.match_of(
                     e.v("fx"),
                     "p",
                     None,
-                    e.p("some", e.v("p")),
+                    e.p("some", present),
                     e.p("none", _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key"))),
                 ),
             ),
             (e.if_only(_found(e, e.v("fx")), _drop_value_at(e, lay, e.v("t"), e.v("idx"))) if drops else e.seq()),
-            e.mb.set(
-                tm.ptr_at(e, _typed(e, _ptr_cell(e, e.v("t"), lay.vals), "pvalue"), e.v("idx")),
-                (e.call(e.fld(e.v("value"), "forget"), e.tup()) if drops else e.v("value")),
-            ),
+            _put(e, tm.ptr_at(e, _typed(e, _ptr_cell(e, e.v("t"), lay.vals), "pvalue"), e.v("idx")), e.v("value")),
         )
 
-    # The variant is chosen inside the staged body by the constant condition (one staged body).
-    return e.stage(e.if_else(up(e, e.v("value_drops"), BODY_HOST), body(True), body(False)))
+    return _variants(e, body)
 
 
 def _drop_value_at(e, lay, h, idx):
-    """A statement destroying the value in slot `idx` (values with a destructor): taken as an owned value into a
-    binding whose drop destroys it."""
-    return e.seq(
-        e.let(
-            "__o",
-            e.mb.as_(
-                tm.ptr_at(e, _typed(e, _ptr_cell(e, h, lay.vals), "pvalue"), idx),
-                up(e, e.v("value_own"), BODY_HOST),
-            ),
-        )
-    )
+    """A statement dropping the value in slot `idx` (values that drop): taken out into a binding whose drop drops
+    it."""
+    return e.seq(e.let("__o", _take(e, tm.ptr_at(e, _typed(e, _ptr_cell(e, h, lay.vals), "pvalue"), idx))))
+
+
+def _drop_key_at(e, lay, h, idx):
+    """A statement dropping the key in slot `idx` (keys that drop), as `_drop_value_at`."""
+    return e.seq(e.let("__k", _take(e, tm.ptr_at(e, _typed(e, _ptr_cell(e, h, lay.keys), "pkey"), idx))))
+
+
+def _key_ref(e):
+    """In a method body taking the key by value: the key as the lookups take it (its borrow type when it drops,
+    itself otherwise: `kref`)."""
+    return e.mb.as_(e.v("key"), up(e, e.v("kref"), BODY_HOST))
 
 
 def _add_body(e, tg, lay):
-    """add(t, key): inserts `key` when absent."""
-    return e.if_only(
-        e.not_(_found(e, _dep_call(e, "find", BODY_HOST, e.v("t"), e.v("key")))),
-        e.seq(e.let("__i", _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key")))),
-    )
+    """add(t, key): inserts `key` when absent; a present one keeps the stored key, and a key passed that drops is
+    dropped (moved into a binding that is left)."""
+
+    def body(key_drops):
+        absent = e.not_(_found(e, _dep_call(e, "find", BODY_HOST, e.v("t"), _key_ref(e))))
+        insert = e.seq(e.let("__i", _dep_call(e, "insert", BODY_HOST, e.v("t"), e.v("key"))))
+        if not key_drops:
+            return e.if_only(absent, insert)
+        return e.if_else(absent, insert, e.seq(e.let("__k", e.call(e.fld(e.v("key"), "move"), e.tup()))))
+
+    return e.stage(e.if_else(up(e, e.v("key_drops"), BODY_HOST), body(True), body(False)))
 
 
 def _remove_key_body(e, tg, lay):
@@ -630,7 +718,8 @@ def _remove_key_body(e, tg, lay):
 
 
 def _get_body(e, tg, lay, dm, dh):
-    """get(t, key) -> option: `some` of the value's place (a borrow when values have a destructor), or `none`.
+    """get(t, key) -> option: `some` of the value's pointer (its handle `vp`: `at(0)` is the value's in-place use), or
+    `none`.
     Staged `dm` below the module and `dh` below the setup's locals, where the option type and constructor exist.
     """
 
@@ -647,16 +736,19 @@ def _get_body(e, tg, lay, dm, dh):
                     "some",
                     opt(
                         1,
-                        conv(
-                            e,
-                            up(e, e.v("ptr_cast"), dh),
-                            tg.elem_ptr(
+                        e.mb.as_(
+                            conv(
                                 e,
-                                _ptr_cell(e, e.v("t"), lay.vals),
-                                e.v("p"),
-                                up(e, e.v("pvalue"), dh),
+                                up(e, e.v("ptr_cast"), dh),
+                                tg.elem_ptr(
+                                    e,
+                                    _ptr_cell(e, e.v("t"), lay.vals),
+                                    e.v("p"),
+                                    up(e, e.v("pvalue"), dh),
+                                ),
+                                up(e, e.v("pv"), dh),
                             ),
-                            up(e, e.v("pvref"), dh),
+                            up(e, e.v("vptr_t"), dh),
                         ),
                     ),
                 ),
@@ -664,12 +756,7 @@ def _get_body(e, tg, lay, dm, dh):
                     "none",
                     opt(
                         0,
-                        conv(
-                            e,
-                            up(e, e.v("ptr_cast"), dh),
-                            tg.null(e, dm),
-                            up(e, e.v("pvref"), dh),
-                        ),
+                        e.mb.as_(tg.null(e, dm), up(e, e.v("vptr_t"), dh)),
                     ),
                 ),
             )
@@ -678,7 +765,7 @@ def _get_body(e, tg, lay, dm, dh):
 
 
 # The dependencies whose body maker makes the staged body itself (choosing between variants on the host).
-STAGED = {"remove", "clear", "m_put"}
+STAGED = {"rehash", "insert", "remove", "clear", "m_put", "m_add"}
 
 
 # The function types made in the const function's host body (over the key and value types); the others are module
@@ -762,7 +849,7 @@ def _setup(e, tg, lay, with_values, out):
             e,
             label,
             e.fld(e.v("option"), "type"),
-            e.lower(e.v("pvref")),
+            e.lower(e.v("vptr_t")),
             "opt",
             ["type"],
             ["of"],
@@ -776,7 +863,7 @@ def _setup(e, tg, lay, with_values, out):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_get")),
                     ("t", "key"),
-                    fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("key")], e.v("opt_t")),
+                    fn_type_of(e, e.lower(e.v("lib")), [e.v("pv"), e.v("kref")], e.v("opt_t")),
                     e.stage(_get_body(e, tg, lay, BODY_MOD, BODY_HOST)),
                 ),
             )
@@ -889,6 +976,54 @@ def _ht(e, x, tg, lay, with_values):
     handle_methods(e, x, "ht", "ht_m", fields, methods, method_body, method_prelude=method_prelude)
 
 
+def _vp(e, x):
+    """The value pointer handle type `vp` (`get`'s): the pointer to a stored value (`pvalue`; by representation the
+    void pointer `pv`) whose one member `at(i)` is the value's in-place use (values.atz's `elem_use_fn` of the
+    place)."""
+    fields = [p("value", ty(e)), p("pvalue", ty(e)), p("pv", ty(e))]
+    handle_type(
+        e,
+        x,
+        "vp",
+        "vp_m",
+        "map value pointer",
+        fields,
+        {},
+        ["at"],
+        under="pv",
+        desc_expr=e.cat(e.s("ptr("), ty_desc(e, in_(e, "value")), e.s(")")),
+        identity="value",
+        ptr_cast=e.lower(e.v("ptr_cast")),
+        kinds={"at": ("inherit", "borrow")},
+    )
+
+    def method_body(kind):
+        place = tm.ptr_at(
+            e,
+            conv(e, e.lower(e.v("ptr_cast")), self_v(e), e.lower(e.v("pvalue"))),
+            graft(e, a(e, "argument")),
+        )
+        return unwrap_cve_m(
+            e,
+            e.call(
+                e.lower(e.fld(e.v("values"), "elem_use_fn")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", staged_in(e, place))),
+            ),
+        )
+
+    handle_methods(
+        e,
+        x,
+        "vp",
+        "vp_m",
+        fields,
+        ["at"],
+        method_body,
+        host=("at",),
+        prelude=lambda: [e.let("ptr_cast", e.lower(e.fld(e.v("lib"), "ptr_cast")))],
+    )
+
+
 def module(e, kind, with_values):
     tg = _Target(kind)
     lay = _Layout(tg)
@@ -896,9 +1031,9 @@ def module(e, kind, with_values):
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
@@ -940,6 +1075,8 @@ def module(e, kind, with_values):
             )
         )
     _ht(e, x, tg, lay, with_values)
+    if with_values:
+        _vp(e, x)
     full = label + ".type"
     parts = [
         e.let("argv", a(e, "argument")),
@@ -964,75 +1101,29 @@ def module(e, kind, with_values):
                 ),
             )
         )
-        # Values with a destructor are stored as their under type (`value_raw`); `get` hands out borrows
-        # (`value_ref`); `remove`, `put` and `clear` destroy them through the adopting type (`value_own`).
-        parts.append(
-            e.let(
-                "value_drops",
-                has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic()),
-            )
-        )
-        parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
-        parts.append(
-            e.let(
-                "value_raw",
-                e.if_else(
-                    e.v("value_drops"),
-                    bim0(
-                        e,
-                        e.v("owned_m"),
-                        "under",
-                        e.fld(lookup(e, xx(e), e.v("value"), e.v("owned_m")), "value"),
-                    ),
-                    e.v("value"),
-                ),
-            )
-        )
-        parts.append(
-            e.let(
-                "value_ref",
-                e.if_else(
-                    e.v("value_drops"),
-                    e.call(
-                        e.lower(e.fld(e.v("lifetimes"), "mut")),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("value"))),
-                    ),
-                    e.v("value"),
-                ),
-            )
-        )
-        parts.append(
-            e.let(
-                "value_own",
-                e.if_else(
-                    e.v("value_drops"),
-                    e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("value")),
-                    e.v("value"),
-                ),
-            )
-        )
+        # Values are stored as themselves (their type's element aspect does what a plain place would not).
+        parts.append(e.let("value_drops", has_b(e, xx(e), e.v("value"), drop_i(e))))
         parts.extend(size_of(e, full, e.v("value"), "value_size"))
         parts.append(e.let("max_cap_v", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("value_size"))))
     else:
         parts.extend(const_type_arg(e, full, e.v("argv"), "key"))
         parts.append(e.let("floor", floor_join(e, floor_none(e), e.v("key"), cve_t(e))))
         parts.append(e.let("value_size", e.int_of(0)))
+        parts.append(e.let("value_drops", e.mb.as_(e.b(False), bool_t(e))))
     parts.append(refuse_borrow_part(e, full, e.s("the key type"), e.v("key"), fail_ret(e)))
     parts.extend(size_of(e, full, e.v("key"), "key_size"))
+    # A key that drops is stored as itself and borrowed for the lookups (`kref`, its shared borrow type).
+    parts.append(e.let("key_drops", has_b(e, xx(e), e.v("key"), drop_i(e))))
     parts.append(
-        e.if_only(
-            has_b(e, xx(e), e.v("key"), e.mb.eval_aspect_drop_dynamic()),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s(full + ": key type "),
-                        ty_desc(e, e.v("key")),
-                        e.s(" has a destructor; keys are plain"),
-                    ),
+        e.let(
+            "kref",
+            e.if_else(
+                e.v("key_drops"),
+                e.call(
+                    e.lower(e.fld(e.v("destructor"), "ref")),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("key"))),
                 ),
+                e.v("key"),
             ),
         )
     )
@@ -1075,8 +1166,16 @@ def module(e, kind, with_values):
         parts.append(e.let(tname, e.lower(e.v(tname))))
     parts.append(e.let("pkey", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("key"))))
     if with_values:
-        parts.append(e.let("pvalue", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("value_raw"))))
-        parts.append(e.let("pvref", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("value_ref"))))
+        parts.append(e.let("pvalue", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("value"))))
+        parts.append(
+            e.let(
+                "vptr_t",
+                e.mb.as_(
+                    mk(e, "vp", p("value", e.v("value")), p("pvalue", e.v("pvalue")), p("pv", e.v("pv"))),
+                    e.mb.eval_type(),
+                ),
+            )
+        )
     else:
         parts.append(e.let("pvalue", e.v("pv")))
 
@@ -1096,9 +1195,9 @@ def module(e, kind, with_values):
         ["type"],
         ["some", "none"],
     )
-    parts.append(e.let("find_t", fn_t([e.v("pv"), e.v("key")], e.v("idx_type"))))
+    parts.append(e.let("find_t", fn_t([e.v("pv"), e.v("kref")], e.v("idx_type"))))
     parts.append(e.let("index_t", fn_t([e.v("pv"), e.v("key")], e.v("i32"))))
-    parts.append(e.let("has_t", fn_t([e.v("pv"), e.v("key")], e.v("i1"))))
+    parts.append(e.let("has_t", fn_t([e.v("pv"), e.v("kref")], e.v("i1"))))
     if with_values:
         parts.append(e.let("put_t", fn_t([e.v("pv"), e.v("key"), e.v("value")], e.v("void"))))
     else:

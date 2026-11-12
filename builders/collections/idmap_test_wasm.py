@@ -2,7 +2,7 @@
 exit status is the number of failed checks."""
 
 from .. import target_mb as tm
-from ..apps import fails_check, wasi_finish, wasi_setup, wasi_top
+from ..apps import fails_check, opt_ptr_value, wasi_finish, wasi_setup, wasi_top
 
 
 def module(e):
@@ -40,13 +40,7 @@ def module(e):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def got(v, id_):
-        return e.match_of(
-            method(v, "get", e.n(id_)),
-            "p",
-            None,
-            e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
-            e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
-        )
+        return opt_ptr_value(e, lo, method(v, "get", e.n(id_)))
 
     def got_len(v, id_):
         return e.match_of(
