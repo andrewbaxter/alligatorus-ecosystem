@@ -8,7 +8,8 @@ implemented, taking its parameters as a tuple, one as itself; a fallible one ret
 struct's type, every enum (`{type, <variant>...}`, payload-less variants), `e` and the result unions `r_<ty>`
 (`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string).
 
-Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`) and a `sink` the object
+Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`; binary data, `bytes`, is a
+`Uint8Array` too, taken as itself by the exported functions) and a `sink` the object
 `JiffSink`, a growable byte buffer (`items`, a `Uint8Array` doubling when full, and `n`, the bytes used). The exported
 form of a function taking or returning a `text` takes and returns js strings instead (a `TextEncoder` encodes, a
 `TextDecoder` decodes); that of a printer has no sink parameter and returns the string it printed. A `text` inside a
@@ -139,6 +140,8 @@ def _text_decls(e, x):
     `dec_new`) and the `Uint8Array` constructor `u8_new`."""
     x.append(e.let("t_text", e.fld(_js(e, "uint8array"), "type")))
     x.append(e.let("u8_new", e.fld(_js(e, "uint8array"), "new")))
+    # binary data (spec.KIT_TYPES `bytes`) is a `Uint8Array` too
+    x.append(e.let("t_bytes", e.fld(_js(e, "uint8array"), "type")))
     _object(e, x, "enc_t", "TextEncoder", [], [p("encode", _fn_t(e, [_js(e, "string")], e.v("t_text")))])
     _object(e, x, "dec_t", "TextDecoder", [], [p("decode", _fn_t(e, [e.v("t_text")], _js(e, "string")))])
     for bind, name, ty in [("enc_new", "TextEncoder", "enc_t"), ("dec_new", "TextDecoder", "dec_t")]:
@@ -217,12 +220,22 @@ def _kit_body(e, f):
             ),
         )
 
+    def length(t):
+        return [e.ret(_to_bigint(e, e.fld(v(t), "length")))]
+
+    def byte(t):
+        return [e.ret(_to_bigint(e, e.call_m(v(t), "at", _to_number(e, v("i")))))]
+
+    def sub(t):
+        return [e.ret(e.call_m(v(t), "subarray", e.tup(_to_number(e, v("start")), _to_number(e, v("end")))))]
+
     bodies = {
-        "text_len": lambda: [e.ret(_to_bigint(e, e.fld(v("t"), "length")))],
-        "text_byte": lambda: [e.ret(_to_bigint(e, e.call_m(v("t"), "at", _to_number(e, v("i")))))],
-        "text_sub": lambda: [
-            e.ret(e.call_m(v("t"), "subarray", e.tup(_to_number(e, v("start")), _to_number(e, v("end")))))
-        ],
+        "text_len": lambda: length("t"),
+        "text_byte": lambda: byte("t"),
+        "text_sub": lambda: sub("t"),
+        "bytes_len": lambda: length("b"),
+        "bytes_byte": lambda: byte("b"),
+        "bytes_text": lambda: sub("b"),
         "sink_push": lambda: [
             grow(),
             mb.set(e.call_m(items, "at", e.fld(v("w"), "n")), _to_number(e, v("b"))),

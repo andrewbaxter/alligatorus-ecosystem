@@ -12,7 +12,8 @@ Exports, by the spec's names (spec.py):
 The abstract prims are `byte short int long` (i8 to i64), `double` (f64) and `bool`; an i128 is the struct
 `i128_limbs` (two i64 limbs: the JVM has no 128-bit integer).
 
-Text (spec.KIT_TYPES): a `text` is a `list(byte)` of UTF-8 bytes (`eval.str_utf8` yields a fixed array, which no
+Text (spec.KIT_TYPES): a `text` (and `bytes`, binary data, taken as itself by the exported functions too) is a
+`list(byte)` of UTF-8 bytes (`eval.str_utf8` yields a fixed array, which no
 code can make, so its bytes are copied into a list) and a `sink` the object `jiff sink` over a `list(byte)` (`push`,
 `len`, `text`). The exported form of a function taking or returning a `text` takes and returns strings instead;
 that of a printer has no sink parameter and returns the string it printed. A `text` inside a struct stays a
@@ -55,7 +56,7 @@ class Body:
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
-        if prim == "text":
+        if prim in ("text", "bytes"):
             return _text_t(self.e)
         if prim == "sink":
             return self.sink()
@@ -201,18 +202,24 @@ def _kit_body(e, body, f):
     def long_(x):
         return e.call_m(x, "wrap", mb.types_long())
 
-    def sub():
+    def sub(t):
         return e.seq(
             e.let("out", e.list_new(mb.types_byte())),
             e.let("i", a("start")),
-            _bytes_loop(e, "sub", "i", lambda: a("end"), e.push(e.v("out"), e.call_m(a("t"), "get", int_(e.v("i"))))),
+            _bytes_loop(e, "sub", "i", lambda: a("end"), e.push(e.v("out"), e.call_m(a(t), "get", int_(e.v("i"))))),
             e.ret(e.v("out")),
         )
 
+    def byte(t):
+        return mb.operator_and(int_(e.call_m(a(t), "get", int_(a("i")))), e.int_of(255))
+
     bodies = {
         "text_len": lambda: long_(e.fld(a("t"), "len")),
-        "text_byte": lambda: mb.operator_and(int_(e.call_m(a("t"), "get", int_(a("i")))), e.int_of(255)),
-        "text_sub": sub,
+        "text_byte": lambda: byte("t"),
+        "text_sub": lambda: sub("t"),
+        "bytes_len": lambda: long_(e.fld(a("b"), "len")),
+        "bytes_byte": lambda: byte("b"),
+        "bytes_text": lambda: sub("b"),
         "sink_push": lambda: e.seq(e.call_m(a("w"), "push", a("b")), e.ret(e.call_m0(a("w"), "len"))),
         "sink_len": lambda: e.call_m0(a("w"), "len"),
     }

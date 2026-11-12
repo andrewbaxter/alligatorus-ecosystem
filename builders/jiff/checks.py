@@ -38,6 +38,9 @@ def const(e, body, ty, value):
         return _i128(e, body, value)
     if ty == "text":
         return body.text(value)
+    if ty == "bytes":
+        # a fixture's name (spec.FIXTURES): the root binds each fixture it uses once
+        return body.fixture(value)
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
     if ty == "f64":
@@ -75,13 +78,12 @@ def _differs(e, body, ty, got, value, public=False):
         name = "__n" + str(_N)
         n = spec.enum_named(ty)
         variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
-        arms = []
-        for v in n.variants:
-            if v == variant and n.payloads[v] is not None:
-                arms.append(e.p(v, _differs(e, body, n.payloads[v], lambda: e.v(name), payload)))
-            else:
-                arms.append(e.p(v, e.mb.as_(e.b(v != variant), body.prim("bool"))))
-        return e.match_of(got(), name, None, *arms)
+        if n.payloads[variant] is not None:
+            arm = _differs(e, body, n.payloads[variant], lambda: e.v(name), payload)
+        else:
+            arm = e.mb.as_(e.b(False), body.prim("bool"))
+        # every other variant differs: the fallback
+        return e.match_of(got(), name, e.mb.as_(e.b(True), body.prim("bool")), e.p(variant, arm))
     if spec.is_option(ty):
         _N += 1
         name = "__o" + str(_N)
@@ -106,22 +108,16 @@ def _payload_ty(variant):
 
 
 def _check_err(e, body, index, name, want):
-    """Statements checking the error local `name` against the expected `[variant, payload]`."""
+    """Statements checking the error local `name` against the expected `[variant, payload]`: the expected variant's
+    arm checks the payload, any other variant fails (the match's fallback, so a check's size doesn't grow with the
+    error union)."""
     variant, payload = want
-    arms = []
-    for v in spec.ERROR:
-        if v.name != variant:
-            arms.append(e.p(v.name, body.fail(index)))
-        elif v.payload is None:
-            arms.append(e.p(v.name, e.seq()))
-        else:
-            arms.append(
-                e.p(
-                    v.name,
-                    e.if_only(_differs(e, body, v.payload, lambda: e.v(name + "_p"), payload), body.fail(index)),
-                )
-            )
-    return e.match_of(e.v(name), name + "_p", None, *arms)
+    (v,) = [v for v in spec.ERROR if v.name == variant]
+    if v.payload is None:
+        arm = e.seq()
+    else:
+        arm = e.if_only(_differs(e, body, v.payload, lambda: e.v(name + "_p"), payload), body.fail(index))
+    return e.match_of(e.v(name), name + "_p", body.fail(index), e.p(v.name, arm))
 
 
 def case_stmt(e, body, index, case, expected):

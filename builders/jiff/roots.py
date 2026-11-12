@@ -61,8 +61,17 @@ def _chunk_fns(e, x, func, ty, bodies):
 
 
 class DynamicBody:
+    """The module's top level, where the checks run. A fixture (spec.FIXTURES) is a `list(byte)` bound once at the
+    top (`fixtures`: the names used, in order)."""
+
     def __init__(self, e):
         self.e = e
+        self.fixtures = []
+
+    def fixture(self, name):
+        if name not in self.fixtures:
+            self.fixtures.append(name)
+        return self.e.v("fx_" + name)
 
     def prim(self, prim):
         if prim == "bool":
@@ -100,8 +109,38 @@ class DynamicBody:
         return None
 
 
+def _dynamic_fixture(e, name):
+    """The statements binding the fixture `name` as `fx_<name>`, a `list(byte)` decoded from its lowercase hex
+    digits (a fixture's bytes need not be UTF-8, so no string holds them)."""
+    mb = e.mb
+    fx, hi = "fx_" + name, "fx_" + name + "_hi"
+    digit = e.call_m(e.v("ch"), "wrap", mb.types_int())
+    value = e.if_else(
+        mb.operator_lt(digit, e.int_of(58)),
+        mb.operator_sub(e.call_m(e.v("ch"), "wrap", mb.types_int()), e.int_of(48)),
+        mb.operator_sub(e.call_m(e.v("ch"), "wrap", mb.types_int()), e.int_of(87)),
+    )
+    pair = mb.operator_add(mb.operator_mul(e.v(hi), e.int_of(16)), e.v("d"))
+    step = e.seq(
+        e.let("d", value),
+        e.if_else(
+            mb.operator_lt(e.v(hi), e.int_of(0)),
+            mb.set(e.v(hi), e.v("d")),
+            e.seq(e.push(e.v(fx), e.call_m(pair, "wrap", mb.types_byte())), mb.set(e.v(hi), e.int_of(-1))),
+        ),
+    )
+    return [
+        e.let(fx, e.list_new(mb.types_byte())),
+        e.let(hi, e.int_of(-1)),
+        e.foreach(e.call(mb.eval_str_utf8(), e.s(spec.FIXTURES[name].hex())), "ch", step),
+    ]
+
+
 def dynamic(e, area):
-    return [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)), *_stmts(e, area, DynamicBody(e))]
+    body = DynamicBody(e)
+    stmts = _stmts(e, area, body)
+    fixtures = [s for name in body.fixtures for s in _dynamic_fixture(e, name)]
+    return [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)), *fixtures, *stmts]
 
 
 class NativeBody:
@@ -112,6 +151,16 @@ class NativeBody:
         self.e = e
         self.kind = kind
         self.texts = {}
+        self.fixtures = []
+
+    def fixture(self, name):
+        """The fixture `name` (spec.FIXTURES) as a `str` over its `data_dep` (`fx_<name>`, bound at the module
+        level)."""
+        if name not in self.fixtures:
+            self.fixtures.append(name)
+        e = self.e
+        n = e.mb.as_(e.n(len(spec.FIXTURES[name])), self.prim("i32"))
+        return e.mb.as_(e.tup(e.call(e.lower(e.v("fx_" + name)), e.tup()), n), self._jl("str_of"))
 
     def string(self, value):
         if value not in self.texts:
@@ -195,6 +244,10 @@ def native(e, kind, area):
     for value, name in body.texts.items():
         dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(value)))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
+    for name in body.fixtures:
+        values = e.tup(*[e.n(b) for b in spec.FIXTURES[name]])
+        dep = e.rec(p("name", e.s("jiff_fx_" + name)), p("elem", e.fld(e.v("lib"), "u8")), p("values", values))
+        x.append(e.let("fx_" + name, e.call(e.fld(e.v("lib"), "data_dep"), dep)))
     if any(spec.is_printer(spec.fn_named(c.fn)) for c, _ in part_cases(*area)):
         # the buffer the printers append to, owned by each chunk function
         def out():
@@ -235,6 +288,13 @@ class JsBody:
 
     def __init__(self, e):
         self.e = e
+        self.fixtures = []
+
+    def fixture(self, name):
+        """The fixture `name` (spec.FIXTURES): the chunk function's binding `fx_<name>` (`_js_fixture`)."""
+        if name not in self.fixtures:
+            self.fixtures.append(name)
+        return self.e.v("fx_" + name)
 
     def _jl(self, name):
         return self.e.lower(self.e.fld(self.e.v("jiff"), name))
@@ -283,7 +343,35 @@ def js(e, area):
     )
     chunk_t = e.call(e.fld(e.v("js"), "fn"), e.rec(p("params", e.tup()), p("ret", e.fld(e.v("js"), "void"))))
     x.append(e.let("chunk_t", chunk_t))
-    bodies = [e.seq(*c) for c in _chunks(_stmts(e, area, JsBody(e)))]
+    body = JsBody(e)
+    # each case's statement with the fixtures it uses: a chunk function binds those of its cases
+    stmts = []
+    for i, (c, want) in enumerate(part_cases(*area), 1):
+        stmts.append((checks.case_stmt(e, body, i, c, want), list(body.fixtures)))
+        body.fixtures.clear()
+    if any(names for _, names in stmts):
+        # Node's `Buffer.from(hex, "hex")`: a fixture's bytes (spec.FIXTURES; a `Buffer` is a `Uint8Array`)
+        from_t = e.call(
+            e.fld(e.v("js"), "fn"),
+            e.rec(
+                p("params", e.tup(e.fld(e.v("js"), "string"), e.fld(e.v("js"), "string"))),
+                p("ret", e.fld(e.fld(e.v("js"), "uint8array"), "type")),
+            ),
+        )
+        buffer_from = e.call(e.fld(e.v("js"), "global_fn"), e.rec(p("name", e.s("Buffer.from")), p("ty", from_t)))
+        x.append(e.let("buffer_from", buffer_from))
+
+    def fixture(name):
+        hex_ = body.string(spec.FIXTURES[name].hex())
+        return e.let("fx_" + name, e.call(e.lower(e.v("buffer_from")), e.tup(hex_, body.string("hex"))))
+
+    bodies = []
+    for chunk in _chunks([s for s, _ in stmts]):
+        used = []
+        for s, names in stmts:
+            if any(s is c for c in chunk):
+                used += [n for n in names if n not in used]
+        bodies.append(e.seq(*[fixture(n) for n in used], *chunk))
     names = _chunk_fns(e, x, lambda f: e.fld(e.v("js"), f), lambda: e.v("chunk_t"), bodies)
     x.append(e.call_m(e.v("m"), "run", e.stage(e.seq(*[e.call(e.lower(e.v(n)), e.tup()) for n in names]))))
     x.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))

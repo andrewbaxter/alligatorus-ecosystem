@@ -17,7 +17,8 @@ Exports, by the spec's names (spec.py):
 The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`, and on
 wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs).
 
-Text (spec.KIT_TYPES): a `text` is a `str`, read directly, and a `sink` is a `bytes_mut`, the caller's buffer
+Text (spec.KIT_TYPES): a `text` is a `str`, read directly (binary data, `bytes`, is a `str` too, taken as itself
+by the exported functions), and a `sink` is a `bytes_mut`, the caller's buffer
 (text-wasm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
 appended (it points into the buffer: read it before the buffer grows again); the kit's sink functions are not
 exported."""
@@ -207,6 +208,8 @@ def _text_setup(e, kind, out):
     out.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
     out.append(e.let("t_text", e.fld(e.v("str_r"), "type")))
     out.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
+    # binary data (spec.KIT_TYPES `bytes`) is a `str` too
+    out.append(e.let("t_bytes", e.fld(e.v("str_r"), "type")))
     out.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
     for name, field in [("bytes_t", "type"), ("bytes_own", "own"), ("t_sink", "mut"), ("bytes_new", "new")]:
         out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
@@ -225,10 +228,19 @@ def _kit_body(e, body, f):
     def length(name):
         return wrap(e.fld(v(name), "len"), "i64")
 
+    def byte(t):
+        return [e.ret(e.mb.as_(e.call_m(v(t), "at", index("i")), body.prim("i32")))]
+
+    def sub(t):
+        return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
+
     bodies = {
         "text_len": lambda: [e.ret(length("t"))],
-        "text_byte": lambda: [e.ret(e.mb.as_(e.call_m(v("t"), "at", index("i")), body.prim("i32")))],
-        "text_sub": lambda: [e.ret(e.call_m(v("t"), "sub", e.tup(index("start"), index("end"))))],
+        "text_byte": lambda: byte("t"),
+        "text_sub": lambda: sub("t"),
+        "bytes_len": lambda: [e.ret(length("b"))],
+        "bytes_byte": lambda: byte("b"),
+        "bytes_text": lambda: sub("b"),
         "sink_push": lambda: [
             e.call_m(v("w"), "push", e.call_m(v("b"), "wrap", e.lower(v("t_u8")))),
             e.ret(length("w")),
@@ -285,7 +297,7 @@ def module(e, kind):
         if spec.is_printer(f) and _exported(f):
             setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], e.v("t_text"))))
     printers = [f for f in spec.FNS if spec.is_printer(f) and _exported(f)]
-    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS
+    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"]
     exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
     exported += ["o_" + ty for ty in spec.OPTIONS]

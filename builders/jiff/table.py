@@ -14,9 +14,9 @@ PARTS = {
     "timestamp": 1,
     "round": 2,
     "span": 2,
-    "relative": 2,
+    "relative": 3,
     "posix": 3,
-    "tzif": 1,
+    "tzif": 3,
     "zic": 2,
 }
 

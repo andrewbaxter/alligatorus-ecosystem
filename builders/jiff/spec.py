@@ -18,11 +18,13 @@ from collections import namedtuple
 PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 
 # The kit types (docs/jiff.md, Text): opaque to the core, each kit's own. `text` is a run of UTF-8 bytes the core
-# reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`).
+# reads (`text_len`, `text_byte`, `text_sub`); `sink` is a byte output the core appends to (`sink_push`, `sink_len`);
+# `bytes` is a run of binary data the core reads (`bytes_len`, `bytes_byte`, `bytes_text`: tzif.py), the target's own
+# byte array in the public API too (no conversion: wat/llvm `str`, js `Uint8Array`, dynamic `list(byte)`).
 # A kit's public API takes and returns its target's string type where a function's own parameter or result is a
 # `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
 # printer) returns the text it printed.
-KIT_TYPES = ["text", "sink"]
+KIT_TYPES = ["text", "sink", "bytes"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
@@ -40,6 +42,18 @@ Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
 # A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
 # struct's fields).
 Case = namedtuple("Case", ["fn", "args"])
+
+# The test fixtures, {name: bytes}: a case's argument of a `bytes` parameter names one (checks.py), and a test root
+# makes each fixture it uses once (roots.py), so data kilobytes long isn't repeated per case.
+FIXTURES = {}
+
+
+def fixture(name, data):
+    """Registers the fixture `name` (an identifier) holding the bytes `data` (at least one byte)."""
+    assert name not in FIXTURES and name.isidentifier() and len(data) > 0, name
+    FIXTURES[name] = bytes(data)
+    return name
+
 
 STRUCTS = []
 # (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
@@ -357,7 +371,21 @@ def types_used():
 
 
 # The area modules, in definition order (each registers its declarations when imported).
-from . import int128, text, civil, time, duration, offset, timestamp, round, span, relative, posix, tzif, zic  # noqa: E402
+from . import (  # noqa: E402
+    int128,
+    text,
+    civil,
+    time,
+    duration,
+    offset,
+    timestamp,
+    round,
+    span,
+    relative,
+    posix,
+    tzif,
+    zic,
+)
 
 AREAS = [int128, text, civil, time, duration, offset, timestamp, round, span, relative, posix, tzif, zic]
 
