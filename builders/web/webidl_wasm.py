@@ -166,7 +166,9 @@ def _opt_types(e, elem, fail):
     """In a hook's host code: option-wasm.atz's types record over the element type `elem` (option.types); its errors
     leave by `fail`."""
     return tm.unwrap_or(
-        e, e.call(e.lower(e.fld(e.v("option"), "types")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem))), fail
+        e,
+        e.call(e.lower(e.fld(e.v("option"), "types")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("elem", elem))),
+        fail,
     )
 
 

@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/orec-test-wasm.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

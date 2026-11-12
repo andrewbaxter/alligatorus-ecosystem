@@ -48,6 +48,7 @@ from .. import target_mb as tm
 from .. import target_mb
 from ..core import errs, srcmap, values
 from ..target_mb import (
+    bind_value_aspects,
     er_cve_t,
     er_str_t,
     module_must,
@@ -418,9 +419,7 @@ def _arm_stmts(e, cv_var, fail):
                 ),
                 e.let(
                     "bv",
-                    tm.unwrap_or(
-                        e, cast_value(e, xx(e), loc(e), e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail
-                    ),
+                    tm.unwrap_or(e, cast_value(e, xx(e), loc(e), e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail),
                 ),
                 _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
                 push(
@@ -906,7 +905,9 @@ def _set_impl(e, x, obj):
                                         ),
                                         e.if_only(
                                             e.not_(e.call_m(_jv(e, e.v("__t0")), "place", e.tup())),
-                                            tm.fail_err(e, loc(e), "js: this value is not a variable, field or element"),
+                                            tm.fail_err(
+                                                e, loc(e), "js: this value is not a variable, field or element"
+                                            ),
                                         ),
                                         e.mb.return_to("__tpl", e.v("__t0")),
                                     ),
@@ -2491,29 +2492,34 @@ def _obj_exporter(e, x):
                     ),
                     e.let(
                         "bex",
-                        e.match_er(e.call(
+                        e.match_er(
+                            e.call(
                                 e.mb.reinterpret(),
                                 e.tup(
                                     loc(e),
                                     e.v("sa"),
                                     e.mb.builtin("types", "artifact_inline"),
                                 ),
-                            ), "__i", e.call(
-                                    e.eval_builtin("artifact_body_exporter_body"),
-                                    e.fld(e.v("__i"), "body"),
-                                ), e.call(
-                                    e.eval_builtin("artifact_body_exporter_source_ref"),
-                                    e.fld(
-                                        e.call(
-                                            e.mb.must_reinterpret(),
-                                            e.tup(
-                                                e.v("sa"),
-                                                e.mb.builtin("types", "artifact_ref"),
-                                            ),
+                            ),
+                            "__i",
+                            e.call(
+                                e.eval_builtin("artifact_body_exporter_body"),
+                                e.fld(e.v("__i"), "body"),
+                            ),
+                            e.call(
+                                e.eval_builtin("artifact_body_exporter_source_ref"),
+                                e.fld(
+                                    e.call(
+                                        e.mb.must_reinterpret(),
+                                        e.tup(
+                                            e.v("sa"),
+                                            e.mb.builtin("types", "artifact_ref"),
                                         ),
-                                        "id",
                                     ),
-                                )),
+                                    "id",
+                                ),
+                            ),
+                        ),
                     ),
                     bim(
                         e,
@@ -4232,7 +4238,9 @@ def _mref_type(e, x):
                                 "av",
                                 tm.unwrap_or(
                                     e,
-                                    cast_value(e, xx(e), loc(e), e.v("pt"), e.call_m(e.v("elems"), "get", _cv(e, "ai"))),
+                                    cast_value(
+                                        e, xx(e), loc(e), e.v("pt"), e.call_m(e.v("elems"), "get", _cv(e, "ai"))
+                                    ),
                                     tm.fail_collect(e, "__mrc", e.mb.return_label("__mal")),
                                 ),
                             ),
@@ -4679,7 +4687,8 @@ def _exc_hooks(e):
                 push(e, e.v("out"), _label_inst(e, e.v("k"), loc(e))),
                 e.let(
                     "v",
-                    e.match_er(cast_value(
+                    e.match_er(
+                        cast_value(
                             e,
                             xx(e),
                             loc(e),
@@ -4689,7 +4698,11 @@ def _exc_hooks(e):
                                 code_none(e, loc(e)),
                                 _jval(e, a(e, "callee_exc"), _cat(e, e.v("k"), "x")),
                             ),
-                        ), "__r", e.v("__r"), ret_m(e, e.eresult_errs(opt_code_t, e.v("__r")))),
+                        ),
+                        "__r",
+                        e.v("__r"),
+                        ret_m(e, e.eresult_errs(opt_code_t, e.v("__r"))),
+                    ),
                 ),
                 # A conversion without code only changes the static type (the js value is the same): no block, so
                 # the core guards the call straight to `next`, or not at all when there is no `next`.
@@ -5642,9 +5655,7 @@ def _definition_fn(e, x, kind):
                         "xm",
                         e.if_only(
                             tm.key_eq(e, _member_key(e, e.v("xm")), "at"),
-                            *tm.err_push(
-                                e, "__ixc", e.cat(e.s("js index: "), ty_desc(e, e.v("ot")), e.s(" " + what))
-                            ),
+                            *tm.err_push(e, "__ixc", e.cat(e.s("js index: "), ty_desc(e, e.v("ot")), e.s(" " + what))),
                         ),
                     )
                     for kind, what in [
@@ -5670,9 +5681,7 @@ def _definition_fn(e, x, kind):
                 # the name and the object are checked before any failure leaves: their errors together
                 tm.gather_let(e, "__mrc"),
                 _part_bound(e, "__mrc", "__mrn", [("name", str_(e))], lambda f: _definition_name(e, f)),
-                _part_bound(
-                    e, "__mrc", "__mro", [("ot", ty(e))], lambda f: _definition_object(e, "js method_ref", f)
-                ),
+                _part_bound(e, "__mrc", "__mro", [("ot", ty(e))], lambda f: _definition_object(e, "js method_ref", f)),
                 tm.fail_gathered(e, "__mrc", tm.fail_ret(e)),
                 *_part_read(e, "__mrn", [("name", str_(e))]),
                 *_part_read(e, "__mro", [("ot", ty(e))]),
@@ -6117,6 +6126,63 @@ def _declaration_fns(e, y):
     )
 
 
+def _return_body(e, cv):
+    """The `return` hook's statements for the value `cv`; a function-level return (`return_function`) is the same:
+    the function compile converts the body's result at its end (no binding moves out on this target)."""
+    return [
+        e.if_only(
+            e.not_(_is_js(e, xx(e), cv)),
+            ret_m(e, ok_cve(e, cv)),
+        ),
+        # A stand-in (a slot, a global) answers `base` with the type it holds.
+        e.let(
+            "base",
+            acc(e, xx(e), cve_type(e, cv), "jtype_m", "base"),
+        ),
+        e.let(
+            "v",
+            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("base"), cv)),
+        ),
+        e.let("r", _fresh(e, in_(e, "mod"))),
+        e.let("out", _insts_new(e)),
+        _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+        push(
+            e,
+            e.v("out"),
+            _inst(
+                e,
+                e.cat(
+                    e.s("var "),
+                    e.v("r"),
+                    e.s(" = "),
+                    _jv_expr(e, e.v("v")),
+                    e.s(";"),
+                ),
+                loc(e),
+            ),
+        ),
+        e.ret(
+            ok_cve(
+                e,
+                cv_of(
+                    e,
+                    _code_of(e, e.v("out")),
+                    _jval(
+                        e,
+                        mk(
+                            e,
+                            "jt_slot",
+                            e.p("name", e.v("r")),
+                            e.p("base", e.v("base")),
+                        ),
+                        e.v("r"),
+                    ),
+                ),
+            )
+        ),
+    ]
+
+
 def module(e):
     x = []
     entries = []
@@ -6139,6 +6205,7 @@ def module(e):
         entries.append(e.p(str(b if b < 128 else b - 256), e.s(text)))
     escape_table = e.map_new(str_(e), str_(e), *entries)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
     x.append(e.let("d", e.define()))
@@ -6448,7 +6515,12 @@ def module(e):
                     e.p("none", _insts_new(e)),
                     e.p(
                         "target",
-                        e.match_er(e.call_m(e.v("c"), "cast", lt(e, "jcode")), "r", e.call_m(e.v("r"), "insts", e.tup()), e.mb.panic(e.s("js: code belongs to another target"))),
+                        e.match_er(
+                            e.call_m(e.v("c"), "cast", lt(e, "jcode")),
+                            "r",
+                            e.call_m(e.v("r"), "insts", e.tup()),
+                            e.mb.panic(e.s("js: code belongs to another target")),
+                        ),
                     ),
                 )
             ),
@@ -6595,7 +6667,12 @@ def module(e):
                     e.foreach(
                         e.fld(e.v("tk"), "value"),
                         "er",
-                        e.match_er(e.v("er"), "__r", push(e, e.v("elems"), e.v("__r")), e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
+                        e.match_er(
+                            e.v("er"),
+                            "__r",
+                            push(e, e.v("elems"), e.v("__r")),
+                            e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e"))),
+                        ),
                     ),
                 ),
             ),
@@ -6628,16 +6705,21 @@ def module(e):
                 a(e, "params"),
                 "pt",
                 e.seq(
-                    e.match_er(cast_value(
+                    e.match_er(
+                        cast_value(
                             e,
                             xx(e),
                             loc(e),
                             e.v("pt"),
                             e.call_m(e.v("elems"), "get", e.fld(e.v("i"), "v")),
-                        ), "__r", e.seq(
-                                _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
-                                push(e, e.v("exprs"), _jv_expr(e, e.v("__r"))),
-                            ), e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e")))),
+                        ),
+                        "__r",
+                        e.seq(
+                            _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
+                            push(e, e.v("exprs"), _jv_expr(e, e.v("__r"))),
+                        ),
+                        e.foreach(e.v("__r"), "__e", push(e, e.v("__ec"), e.v("__e"))),
+                    ),
                     e.incr(e.fld(e.v("i"), "v")),
                 ),
             ),
@@ -7258,22 +7340,27 @@ def module(e):
             ),
             e.if_only(
                 e.v("returns"),
-                e.match_er(cast_value(e, e.v("mxx"), e.v("floc"), e.v("ret"), e.v("r")), "__r", e.seq(
-                            _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
-                            push(
+                e.match_er(
+                    cast_value(e, e.v("mxx"), e.v("floc"), e.v("ret"), e.v("r")),
+                    "__r",
+                    e.seq(
+                        _append_code(e, e.v("out"), cve_code(e, e.v("__r"))),
+                        push(
+                            e,
+                            e.v("out"),
+                            _inst(
                                 e,
-                                e.v("out"),
-                                _inst(
-                                    e,
-                                    e.cat(
-                                        e.s("return "),
-                                        _jv_expr(e, e.v("__r")),
-                                        e.s(";"),
-                                    ),
-                                    e.v("floc"),
+                                e.cat(
+                                    e.s("return "),
+                                    _jv_expr(e, e.v("__r")),
+                                    e.s(";"),
                                 ),
+                                e.v("floc"),
                             ),
-                        ), ret_m(e, e.eresult_errs(str_(e), e.v("__r")))),
+                        ),
+                    ),
+                    ret_m(e, e.eresult_errs(str_(e), e.v("__r"))),
+                ),
             ),
             e.let("ff", e.opt_some(int_t(e), _frame(e, e.v("floc")))),
             push(
@@ -7501,62 +7588,8 @@ def module(e):
             ),
             e.p("drop", target_drop_body(e)),
             # A runtime value goes into a fresh slot; the block's later returns convert into the first one's.
-            e.p(
-                "return",
-                body(
-                    e,
-                    e.if_only(
-                        e.not_(_is_js(e, xx(e), a(e, "cv"))),
-                        ret_m(e, ok_cve(e, a(e, "cv"))),
-                    ),
-                    # A stand-in (a slot, a global) answers `base` with the type it holds.
-                    e.let(
-                        "base",
-                        acc(e, xx(e), cve_type(e, a(e, "cv")), "jtype_m", "base"),
-                    ),
-                    e.let(
-                        "v",
-                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("base"), a(e, "cv"))),
-                    ),
-                    e.let("r", _fresh(e, in_(e, "mod"))),
-                    e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    push(
-                        e,
-                        e.v("out"),
-                        _inst(
-                            e,
-                            e.cat(
-                                e.s("var "),
-                                e.v("r"),
-                                e.s(" = "),
-                                _jv_expr(e, e.v("v")),
-                                e.s(";"),
-                            ),
-                            loc(e),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_of(
-                                e,
-                                _code_of(e, e.v("out")),
-                                _jval(
-                                    e,
-                                    mk(
-                                        e,
-                                        "jt_slot",
-                                        e.p("name", e.v("r")),
-                                        e.p("base", e.v("base")),
-                                    ),
-                                    e.v("r"),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
-            ),
+            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
+            e.p("return_function", body(e, *_return_body(e, a(e, "cv")))),
             e.p(
                 "stage",
                 body(

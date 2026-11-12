@@ -138,7 +138,12 @@ def _add(e, x):
                     e.stage(
                         e.seq(
                             e.let("__c", e.mb.graft(e.v("ccv"))),
-                            e.match_er(e.mb.graft(e.v("rcv")), "__x", e.seq(), e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e")))),
+                            e.match_er(
+                                e.mb.graft(e.v("rcv")),
+                                "__x",
+                                e.seq(),
+                                e.foreach(e.v("__x"), "__e", e.push(e.v("__c"), e.v("__e"))),
+                            ),
                         )
                     ),
                 )

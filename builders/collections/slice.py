@@ -6,7 +6,9 @@ aspect). A slice is the target's tuple `(ptr(elem), i32)` (the data pointer and 
 so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes one (`of` is the
 constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces into a slice.
 On a slice value:
-`len` and `data` are its parts (places); `at(i)` is the element place; `sub((from, to))` is the sub-slice. Both trap
+`len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
+that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
+values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
 (wasm `unreachable`, llvm `llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
 `slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `idx` is the
 `slice_idx` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
@@ -47,6 +49,7 @@ from ..target_mb import (
     ret_m,
     retag_values,
     self_type,
+    staged_in,
     t,
     ty,
     ty_desc,
@@ -233,10 +236,27 @@ def _objs(e, x, tg):
 
     def method_body(kind):
         if kind == "at":
-            return tm.ptr_at(
+            # the element's place, used through its type's element aspect (host: the code value itself)
+            return unwrap_cve_m(
                 e,
-                data(),
-                e.call(e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())),
+                e.call(
+                    e.lower(e.fld(e.v("values"), "elem_use_fn")),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p(
+                            "cv",
+                            staged_in(
+                                e,
+                                tm.ptr_at(
+                                    e,
+                                    data(),
+                                    e.call(e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
             )
         if kind == "sub":
             # sub((from, to)): the arguments run once each; the range check traps before the pointer moves.
@@ -274,6 +294,7 @@ def _objs(e, x, tg):
         fields,
         METHODS,
         method_body,
+        host=("at",),
         prelude=lambda: [
             e.let("tv", retag_values(e, e.v("recv"), e.v("pt"))),
             e.let("slof_t", e.mb.as_(mk(e, "slof", p("sl", in_(e, "ht"))), ty(e))),

@@ -129,7 +129,12 @@ def ib_call(e, name, *args):
 def host_staged(e, expr):
     """`staged_in` for a host helper yielding a plain code value: `expr` reads the generator's own state layout, so
     a compile error is a bug of the generator (a panic), never the module's."""
-    return e.match_er(const_eval_in(e, xx(e), loc(e), e.stage(expr)), "__r", e.v("__r"), e.mb.panic(e.s("inarybay-dynamic: reading the generated state layout failed")))
+    return e.match_er(
+        const_eval_in(e, xx(e), loc(e), e.stage(expr)),
+        "__r",
+        e.v("__r"),
+        e.mb.panic(e.s("inarybay-dynamic: reading the generated state layout failed")),
+    )
 
 
 def throw(e, L, kind, fields=(), offset=None):

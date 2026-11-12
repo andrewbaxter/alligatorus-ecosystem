@@ -7,6 +7,7 @@ pointers made from them (`ptr_of`)."""
 from .. import target_mb as tm
 
 from ..eco_mb import p
+from ..apps import lifetime_func_deps
 from ..target_mb import conv, is_const_expr
 from .wat import bind_types
 from ..target_mb import fn_const_type, lib_func_dep
@@ -61,6 +62,17 @@ class Kit:
         """A dependency `name` (bound under that name in `out`): a function defined in the module that uses it."""
         e = self.e
         lib_func_dep(e, out, "wasm", name, params, self.fn_t(param_types, ret), as_seq(e, body_))
+
+    def ldep(self, out, name, params, param_types, ret, body_):
+        """A dependency `name` whose borrows have lifetimes (lifetimes.atz, imported as `lifetimes`): each borrow
+        parameter type an input at its own level, a borrow result type its output (the level after them), which the
+        body can only reach from a borrowed parameter; a call's result keeps the borrowed arguments borrowed while it
+        is held. Binds `<name>_p<i>`, `<name>_ret` (the types) and `<name>_dep` (the function) beside `name` (the
+        callable): `apps.lifetime_func_deps`."""
+        e = self.e
+        out.extend(
+            lifetime_func_deps(e, e.v("wasm"), e.v("lifetimes"), name, params, param_types, ret, as_seq(e, body_))
+        )
 
     def _data_dep(self, out, name, kind, field):
         """A data dependency of the `kind` (`alloc_dep`, `cstr_dep`) bound under `name`, with its one `field`."""

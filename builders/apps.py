@@ -6,6 +6,7 @@ A WASI app exits with its count of failed checks (`fails_check`); an llvm app pr
 (`llvm_check`) and exits 0. Both are two-level modules: `setup` (lowered into `k`) binds the target, the module
 and the types, `top` the dependencies and the body."""
 
+from . import target_mb as tm
 from .eco_mb import p
 from .root_mode import APP, root_mode_finish
 from .wasm.wat import bind_types
@@ -162,6 +163,72 @@ def llvm_entry(e, top, body):
     """The `main` export running `body`, then the app."""
     top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", body, "export_fn"))
     top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+
+
+def typed_func_dep(e, lib, name, params, param_types, ret, body_):
+    """A function dependency `name` of the target `lib` (an expression) over the parameter names `params`, the
+    parameter type bindings `param_types` and the result type binding `ret`, with the staged body `body_`."""
+    return e.let(
+        name,
+        e.call(
+            e.fld(lib, "func_dep"),
+            e.rec(
+                e.p("name", e.s(name)),
+                e.p("params", e.tup(*[e.s(pn) for pn in params])),
+                e.p(
+                    "ty",
+                    e.call(
+                        e.fld(lib, "fn"),
+                        e.rec(e.p("params", e.tup(*[e.v(t_) for t_ in param_types])), e.p("ret", e.v(ret))),
+                    ),
+                ),
+                e.p("body", e.stage(body_)),
+            ),
+        ),
+    )
+
+
+def opt_ptr_value(e, lo, opt):
+    """In a test body: the value a container's `get` result `opt` points at (`some` of a pointer handle: its
+    `at(0)`), or -1 as `t_i32` for `none`."""
+    return e.match_of(
+        opt,
+        "p",
+        None,
+        e.p("some", tm.ptr_at(e, e.v("p"), e.n(0))),
+        e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
+    )
+
+
+def lifetime_func_deps(e, lib, lifetimes, name, params, param_types, ret, body_):
+    """Statements declaring the lifetime function `name` (lifetimes.atz, imported as the expression `lifetimes`)
+    over the target `lib` (an expression): each parameter type binding in `param_types` becomes an input at its own
+    level (`<name>_p<i>`), the result type binding `ret` the output at the level after them (`<name>_ret`), the
+    function dependency `<name>_dep` is declared over them with the staged body `body_`, and `name` is its callable
+    (`lifetimes.call_of`): a call's result keeps the borrowed arguments borrowed while it is held, and the body can
+    only reach the result from a borrowed parameter."""
+
+    def leveled(kind, level, type_name):
+        return e.call(e.fld(lifetimes, kind), e.rec(e.p("level", e.n(level)), e.p("type", e.v(type_name))))
+
+    pts = ["%s_p%d" % (name, i) for i in range(len(param_types))]
+    out = [e.let(pt, leveled("input", i, t_)) for i, (pt, t_) in enumerate(zip(pts, param_types))]
+    out.append(e.let(name + "_ret", leveled("output", len(param_types), ret)))
+    out.append(typed_func_dep(e, lib, name + "_dep", params, pts, name + "_ret", body_))
+    out.append(
+        e.let(
+            name,
+            e.call(
+                e.fld(lifetimes, "call_of"),
+                e.rec(
+                    e.p("dep", e.v(name + "_dep")),
+                    e.p("params", e.tup(*[e.v(t_) for t_ in pts])),
+                    e.p("ret", e.v(name + "_ret")),
+                ),
+            ),
+        )
+    )
+    return out
 
 
 class AppTest:

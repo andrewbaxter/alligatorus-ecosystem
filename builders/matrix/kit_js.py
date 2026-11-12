@@ -175,6 +175,7 @@ def _decl(e, out, decl, tb):
 
 def program(e, matrix_file, decls, fns, stmts):
     from .. import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+
     top = []
     top.append(e.let("matrix", e.import_local("matrix", matrix_file)))
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))

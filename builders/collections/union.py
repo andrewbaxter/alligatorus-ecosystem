@@ -1,21 +1,21 @@
 """union-wasm.atz / union-llvm.atz: a tagged union, a value that is one of a fixed set of named variants each with a
 payload, one module per target from this builder.
 
-`union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of
-constant keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a pointer or an owned handle; `union.impl({union: raw,
-payloads: {idle: unit, painting: paint_t, ...}})` gives it its payloads (a map from each name to its type; the
-target's unit for a variant without one) and yields `{type, own, ref, mut, raw, make}`: the types and `make`, a map
-from each name to its constructor, `make.get("painting")(v)` the value of that variant over `v` (a function value, as
-option.atz's `some`). Both take the function at the caller's compile time for constant arguments and its host-runtime
-twin for types made at runtime, as every library factory. A union is the target's tuple `(i32, p1, ..., pn)` (the
-tag: the variant's index in the declared order; then one component per variant with a payload, in that order, each
-holding the payload when its variant is active and the component type's zero otherwise: values.atz's `zero_i`,
-required of every payload) viewed as its own type (`raw`): it binds, is assigned, passed and returned exactly like
-that tuple, but exposes no components. It is read with `match`: the type implements `eval.aspect_union` (one
-variant per name with its payload, the unit for a variant without one), whose `test` compares the tag and whose
-`extract` yields the active component. A payload that reaches a union still being implemented (itself, or another
-declared one, through records and tuples) would make it infinite: `impl` refuses it; such a payload sits behind a
-pointer or an owned handle.
+`union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of constant
+keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a
+pointer or an owned handle; `union.impl({union: raw, payloads: {idle: unit, painting: paint_t, ...}})` gives it its
+payloads (a map from each name to its type; the target's unit for a variant without one) and yields `{type, own, ref,
+mut, raw, make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of
+that variant over `v` (a function value, as option.atz's `some`). Both take the function at the caller's compile time
+for constant arguments and its host-runtime twin for types made at runtime, as every library factory. A union is the
+target's tuple `(i32, p1, ..., pn)` (the tag: the variant's index in the declared order; then one component per variant
+with a payload, in that order, each holding the payload when its variant is active and the component type's zero
+otherwise: values.atz's `zero_i`, required of every payload) viewed as its own type (`raw`): it binds, is assigned,
+passed and returned exactly like that tuple, but exposes no components. It is read with `match`: the type implements
+`eval.aspect_union` (one variant per name with its payload, the unit for a variant without one), whose `test` compares
+the tag and whose `extract` yields the active component. A payload that reaches a union still being implemented (itself,
+or another declared one, through records and tuples) would make it infinite: `impl` refuses it; such a payload sits
+behind a pointer or an owned handle.
 
 A payload type with a destructor (destructor.atz) is stored as its under type, and `type` is then an owned type over
 the view (`own` its adopting type; with no owned payload `type` and `own` are the view itself): the constructors take
@@ -26,25 +26,17 @@ value (the raw form an owned type's borrow converts to), leaving the union as it
 """
 
 from .. import target_mb as tm
-from ..core import values
-from ..memory import destructor
-from ..memory.destructor import refuse_borrow_part, floor_none, levels_impl
+from ..core import elem_view, values
 from ..eco_mb import p
+from ..memory import destructor, lifetimes
+from ..memory.borrows import bind_exports
+from ..memory.destructor import floor_none, levels_impl, refuse_borrow_part
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
+    drop_id,
+    elem_id,
     TargetKind,
-    callable_type,
-    wrapper_data,
-    const_arg,
-    const_result,
-    fn_def,
-    fn_impl,
-    fresh_unique,
-    hf_rec,
-    lower_wrap,
-    owned_result,
-    retag_values,
-    unique_t,
-    view_result,
     a,
     acc,
     and_b,
@@ -54,13 +46,14 @@ from ..target_mb import (
     bim0,
     body,
     bool_t,
+    callable_type,
     cast_value,
     code_none,
     code_seq,
-    code_t,
-    cv_no,
+    const_arg,
     const_eval_in,
     const_fn,
+    const_result,
     count_let,
     count_loop,
     cv_of,
@@ -73,32 +66,42 @@ from ..target_mb import (
     def_obj,
     err_cve,
     fail_ret,
+    fn_def,
+    fn_impl,
+    fresh_unique,
     graft,
     has,
     has_b,
-    ident_of,
+    hf_rec,
     in_,
     int_t,
     is_equal,
     loc,
     lookup,
+    lower_wrap,
     lv,
     mk,
     no_cast_to,
     ok_cve,
     or_b,
     outer,
+    owned_result,
     ret_m,
+    retag_values,
     self_type,
     t,
     ty,
     ty_desc,
     type_aspect,
+    unique_t,
     unwrap_cve_m,
     unwrap_m,
+    view_result,
+    wrapper_data,
     xx,
     xx_t,
 )
+from . import tagged
 
 WASM = "wasm"
 LLVM = "llvm"
@@ -176,17 +179,12 @@ def _as_pair(e, cv):
     return retag_values(e, cv, _pair_of(e))
 
 
-def _component(e, pair_cv, index_expr, fail):
-    """The component `index_expr` (a host int: a component index plus one, after the tag) of the tuple `pair_cv`,
-    its errors leaving by `fail` (a `Fail`)."""
-    return _staged(e, e.mb.field(graft(e, pair_cv), e.lower(index_expr)), fail)
-
-
 def _objs(e, x):
     base_fields = [p(f, ft(e)) for f, ft in BASE_TYPES] + [p("floor", e.fld(e.v("destructor"), "floor_t"))]
     def_iface(e, x, "ut_m", *base_fields)
     def_obj(e, x, "ut", "union type", e.rec(*base_fields))
     def_empty_binding(e, x, "uebinding", "union constructor binding")
+    tagged.bound(e, _SHAPE, x)
 
     # ---- the constructors, one callable object type `uc` (the union type, the variant's index, the result type):
     # `make.get("painting")(v)` is the tuple with the tag and `v` in its component, zeros elsewhere, viewed as the
@@ -243,18 +241,7 @@ def _objs(e, x):
                             _leave(
                                 e,
                                 "__pay",
-                                e.opt_some(
-                                    cve_t(e),
-                                    e.if_else(
-                                        e.call_m(_u(e, "drops"), "get", in_(e, "index")),
-                                        retag_values(
-                                            e,
-                                            e.v("c"),
-                                            e.call_m(_u(e, "estores"), "get", in_(e, "index")),
-                                        ),
-                                        e.v("c"),
-                                    ),
-                                ),
+                                e.opt_some(cve_t(e), e.v("c")),
                             ),
                         ),
                     ),
@@ -295,16 +282,23 @@ def _objs(e, x):
                                                         e.mb.panic(e.s("union: a component without a payload")),
                                                     ),
                                                 ),
-                                                tm.unwrap_or(
+                                                # an inactive variant's component: its type's zero, viewed as the
+                                                # stored type (an owned payload's zero is its under's: never
+                                                # destroyed, as the tag never selects it)
+                                                retag_values(
                                                     e,
-                                                    bim(
+                                                    tm.unwrap_or(
                                                         e,
-                                                        zero_i,
-                                                        "zero",
-                                                        e.fld(lookup(e, xx(e), e.v("zst"), zero_i), "value"),
-                                                        e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                                        bim(
+                                                            e,
+                                                            zero_i,
+                                                            "zero",
+                                                            e.fld(lookup(e, xx(e), e.v("zst"), zero_i), "value"),
+                                                            e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                                        ),
+                                                        part.fail,
                                                     ),
-                                                    part.fail,
+                                                    e.v("zst"),
                                                 ),
                                             ),
                                         ),
@@ -363,122 +357,12 @@ def _objs(e, x):
         ],
     )
 
-    # ---- the destroyer `ud` (the union type): its call takes the tuple and yields the drop code: for every variant
-    # whose payload drops, when the tag is its index, the component adopted into an owned binding that drops at
-    # once ----
-    callable_type(
-        e,
-        x,
-        "ud",
-        e.cat(e.s("union destroy "), ty_desc(e, in_(e, "ut"))),
-        [p("ut", ty(e))],
-        lambda other: is_equal(e, xx(e), in_(e, "ut"), acc(e, xx(e), other, "ud_m", "ut")),
-        "uebinding",
-        [
-            e.let("o", a(e, "argument")),
-            e.let("codes", e.list_new(code_t(e), cve_code(e, a(e, "function")))),
-            e.let("di", e.rec(p("v", e.int_of(0)))),
-            # every dropping component is staged before any failure leaves: the errors of all of them are the call's
-            *tm.parts_each(
-                e,
-                fail_ret(e),
-                "ux",
-                lambda part: e.foreach(
-                    _u(e, "comps"),
-                    "dc",
-                    e.seq(
-                        part.block(
-                            e.match_of(
-                                e.v("dc"),
-                                "__dc",
-                                None,
-                                p("none", e.seq()),
-                                p(
-                                    "some",
-                                    e.if_only(
-                                        e.call_m(_u(e, "drops"), "get", e.fld(e.v("di"), "v")),
-                                        e.seq(
-                                            e.let(
-                                                "comp",
-                                                _component(
-                                                    e,
-                                                    e.v("o"),
-                                                    e.mb.operator_add(e.v("__dc"), e.int_of(1)),
-                                                    part.fail,
-                                                ),
-                                            ),
-                                            e.let(
-                                                "eown",
-                                                e.call(
-                                                    e.lower(e.fld(e.v("destructor"), "adopt")),
-                                                    e.call_m(
-                                                        _u(e, "elems"),
-                                                        "get",
-                                                        e.fld(e.v("di"), "v"),
-                                                    ),
-                                                ),
-                                            ),
-                                            e.let(
-                                                "stmt",
-                                                _staged(
-                                                    e,
-                                                    e.if_only(
-                                                        e.eq(
-                                                            e.mb.field(graft(e, e.v("o")), e.n(0)),
-                                                            e.mb.as_(
-                                                                e.lower(e.fld(e.v("di"), "v")),
-                                                                e.lower(_u(e, "i32")),
-                                                            ),
-                                                        ),
-                                                        e.seq(
-                                                            e.let(
-                                                                "__p",
-                                                                e.mb.as_(
-                                                                    graft(e, e.v("comp")),
-                                                                    e.lower(e.v("eown")),
-                                                                ),
-                                                            )
-                                                        ),
-                                                    ),
-                                                    part.fail,
-                                                ),
-                                            ),
-                                            e.push(e.v("codes"), cve_code(e, e.v("stmt"))),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        ),
-                        e.incr(e.fld(e.v("di"), "v")),
-                    ),
-                ),
-            ),
-            ret_m(
-                e,
-                ok_cve(
-                    e,
-                    cv_no(
-                        e,
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                e.mb.eval_target(),
-                                "seq",
-                                e.fld(xx(e), "target"),
-                                e.rec(p("loc", loc(e)), p("entries", e.v("codes"))),
-                            ),
-                            e.mb.types_cve(),
-                        ),
-                    ),
-                ),
-            ),
-        ],
-    )
-
     # ---- the union type: the tuple's aspects, except that it has no components and matches as a union ----
     x.append(e.impl_interface(e.v("ut"), t(e, "ut_m"), *[p(f, in_(e, f)) for f in BASE]))
     levels_impl(e, x, "ut")
+    x.append(e.impl_interface(e.v("ut"), e.fld(e.v("destructor"), "owner_m"), p("under", _pair_of(e))))
+    tagged.bound_type(e, _SHAPE, x)
+    tagged.elem_impl(e, _SHAPE, x)
     # `impl` gives a declared union its payloads, once.
     x.append(
         e.method_impl(
@@ -526,10 +410,42 @@ def _objs(e, x):
                     e.eq(a(e, "key"), e.lower(e.fld(e.v("destructor"), "levels_m_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
+                # a union whose payloads drop is an owner over its tuple (lifetimes' `owner_m`): a borrow of it
+                # reads as the tuple, matched through this type's union aspect
+                (
+                    e.eq(a(e, "key"), e.lower(e.fld(e.v("destructor"), "owner_m_id"))),
+                    e.if_else(
+                        _any_drops(e), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
                 (
                     e.eq(a(e, "key"), asp_id(e, "field")),
                     e.opt_none(e.mb.types_aspect()),
                 ),
+                # a union whose payloads drop drops, binds and takes parameters per variant (`_bound`)
+                (
+                    e.eq(a(e, "key"), drop_id(e)),
+                    e.if_else(
+                        _any_drops(e), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
+                (
+                    e.eq(a(e, "key"), elem_id(e)),
+                    e.if_else(
+                        _any_drops(e), e.opt_some(e.mb.types_aspect(), outer(e)), e.opt_none(e.mb.types_aspect())
+                    ),
+                ),
+                *[
+                    (
+                        e.eq(a(e, "key"), asp_id(e, k)),
+                        e.if_else(
+                            _any_drops(e),
+                            e.opt_some(e.mb.types_aspect(), outer(e)),
+                            type_aspect(e, xx(e), _pair_of(e), a(e, "key")),
+                        ),
+                    )
+                    for k in ["bind", "initial_bind"]
+                ],
             ],
             type_aspect(e, xx(e), _pair_of(e), a(e, "key")),
         ),
@@ -576,60 +492,16 @@ def _objs(e, x):
         e.impl_interface(
             e.v("ut"),
             e.eval_builtin("aspect_union"),
-            p(
-                "variants",
-                e.seq(
-                    e.let("vs", e.list_new(e.mb.builtin("types", "aspect_union_variant"))),
-                    e.let("vi", e.rec(p("v", e.int_of(0)))),
-                    e.foreach(
-                        in_(e, "names"),
-                        "n",
-                        e.seq(
-                            e.push(
-                                e.v("vs"),
-                                e.call(
-                                    e.eval_builtin("aspect_union_variant"),
-                                    e.rec(
-                                        p(
-                                            "key",
-                                            e.v("n"),
-                                        ),
-                                        p(
-                                            "type",
-                                            e.call_m(
-                                                in_(e, "elems"),
-                                                "get",
-                                                e.fld(e.v("vi"), "v"),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.incr(e.fld(e.v("vi"), "v")),
-                        ),
-                    ),
-                    e.ret(e.v("vs")),
-                ),
-            ),
+            p("variants", tagged.variants(e, in_(e, "names"), in_(e, "elems"))),
             p(
                 "test",
                 body(
                     e,
                     e.let("pair", _as_pair(e, a(e, "base"))),
+                    e.let("ptag", tagged.component(e, e.v("pair"), e.int_of(0))),
                     e.ret(
                         e.eresult_ok(
-                            cve_t(e),
-                            _staged(
-                                e,
-                                e.eq(
-                                    e.mb.field(graft(e, e.v("pair")), e.n(0)),
-                                    e.mb.as_(
-                                        e.lower(a(e, "variant_index")),
-                                        e.lower(in_(e, "i32")),
-                                    ),
-                                ),
-                                fail_ret(e),
-                            ),
+                            cve_t(e), _SHAPE.tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e))
                         )
                     ),
                 ),
@@ -666,7 +538,7 @@ def _objs(e, x):
                                     "__ex",
                                     e.let(
                                         "payload",
-                                        _component(
+                                        tagged.component(
                                             e,
                                             e.v("pair"),
                                             e.mb.operator_add(e.v("__c"), e.int_of(1)),
@@ -677,52 +549,8 @@ def _objs(e, x):
                                         "elem",
                                         e.call_m(in_(e, "elems"), "get", e.v("vix")),
                                     ),
-                                    # An owned payload moves out of the union the match consumes: an owned temporary
-                                    # or the view itself; a bound owned union is matched through its `.move()`.
-                                    e.let(
-                                        "consuming",
-                                        or_b(
-                                            e,
-                                            has_b(
-                                                e,
-                                                xx(e),
-                                                cve_type(e, a(e, "base")),
-                                                e.lower(e.fld(e.v("destructor"), "owned_m")),
-                                            ),
-                                            is_equal(
-                                                e,
-                                                xx(e),
-                                                outer(e),
-                                                cve_type(e, a(e, "base")),
-                                            ),
-                                        ),
-                                    ),
-                                    # Read in place (a bound owned union, or one held in a record), the payload is
-                                    # handed out as its under value (the raw, untracked form an owned type's borrow
-                                    # converts to), left in the union.
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            e.call_m(in_(e, "drops"), "get", e.v("vix")),
-                                            e.not_(e.v("consuming")),
-                                        ),
-                                        _leave(
-                                            e,
-                                            "__ex",
-                                            e.eresult_ok(
-                                                cve_t(e),
-                                                retag_values(
-                                                    e,
-                                                    e.v("payload"),
-                                                    e.call_m(
-                                                        in_(e, "estores"),
-                                                        "get",
-                                                        e.v("vix"),
-                                                    ),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
+                                    # A union value (a temporary: a bound one whose payloads drop is matched
+                                    # through its binding's reference) gives its payload up: the case takes it.
                                     _leave(
                                         e,
                                         "__ex",
@@ -845,7 +673,6 @@ def _impl_parts(e, fail):
                 )
             ),
         ),
-        e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
         e.let("i32", e.lower(e.v("i32"))),
         e.let("unit", e.lower(e.v("unit"))),
         e.let("elems", e.list_new(ty(e))),
@@ -902,38 +729,9 @@ def _impl_parts(e, fail):
                             variant_fail,
                         ),
                     ),
-                    e.let("d", has_b(e, xx(e), e.v("pl"), e.v("owned_m"))),
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.not_(e.v("d")),
-                            has_b(e, xx(e), e.v("pl"), e.mb.eval_aspect_drop_dynamic()),
-                        ),
-                        variant_fail(
-                            e.cat(
-                                e.s("union.impl: the payload of "),
-                                tm.key_str(e, e.v("name")),
-                                e.s(", "),
-                                ty_desc(e, e.v("pl")),
-                                e.s(", drops but is not an owned type"),
-                            )
-                        ),
-                    ),
-                    # An owned payload is stored as its under value, read through a borrow and given back as the owned
-                    # value.
-                    e.let(
-                        "estore",
-                        e.if_else(
-                            e.v("d"),
-                            bim0(
-                                e,
-                                e.v("owned_m"),
-                                "under",
-                                e.fld(lookup(e, xx(e), e.v("pl"), e.v("owned_m")), "value"),
-                            ),
-                            e.v("pl"),
-                        ),
-                    ),
+                    # A payload is stored as itself; one that drops makes the union drop (by its tag).
+                    e.let("d", has_b(e, xx(e), e.v("pl"), drop_i(e))),
+                    e.let("estore", e.v("pl")),
                     e.if_only(e.v("d"), e.incr(e.fld(e.v("nd"), "v"))),
                     e.push(e.v("elems"), e.v("pl")),
                     e.push(e.v("estores"), e.v("estore")),
@@ -966,37 +764,6 @@ def _impl_parts(e, fail):
         tm.fail_gathered(e, "ui_ec", fail),
         # The tuple type `(i32, p1, ..., pn)` the union is a view of.
         e.let("pt", e.call(e.lower(e.fld(e.v("lib"), "h_tuple")), e.v("ctypes"))),
-        # The owned union type's destroy (a dependency of the caller's module; unused without an owned payload): the
-        # drop code the destroyer `ud` builds for the tuple, adopting the active payload (when its variant drops)
-        # into an owned binding that drops at once.
-        e.let("ud_w", lower_wrap(e, mk(e, "ud", p("ut", e.v("view_t"))))),
-        e.let(
-            "udestroy",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.rec(
-                    p(
-                        "name",
-                        e.cat(
-                            e.s("union_destroy_"),
-                            ident_of(e, tm.keys_joined(e, e.v("names"), "_")),
-                        ),
-                    ),
-                    p("params", e.list_new(e.mb.types_string(), e.s("o"))),
-                    p(
-                        "ty",
-                        e.call(
-                            e.lower(e.fld(e.v("lib"), "h_fn")),
-                            e.rec(
-                                p("params", e.list_new(e.mb.eval_type(), e.v("pt"))),
-                                p("ret", e.lower(e.v("void"))),
-                            ),
-                        ),
-                    ),
-                    p("body", e.stage(e.call(e.lower(e.v("ud_w")), e.v("o")))),
-                ),
-            ),
-        ),
         # the declared type gets its payloads
         e.call_m(
             e.call(e.mb.must_reinterpret(), e.tup(e.v("view_t"), lt_ut(e))),
@@ -1010,42 +777,22 @@ def _impl_parts(e, fail):
                 p("floor", e.fld(e.v("fl"), "v")),
             ),
         ),
-        # The owned union type over the view (destructor.owned_of: made here, so the constructors carry it); with
-        # no owned payload the union is the view itself.
+        # The union is its own type: what it holds is owned through the payloads' own types (`_bound`).
         e.let(
             "oo",
-            e.if_else(
-                e.mb.operator_gt(e.fld(e.v("nd"), "v"), e.int_of(0)),
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owned_of")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("under", e.v("view_t")),
-                        p(
-                            "destroy",
-                            e.stage(e.call(e.lower(e.v("udestroy")), e.v("self"))),
+            e.rec(
+                p("type", e.v("view_t")),
+                p("own", e.v("view_t")),
+                *[
+                    p(
+                        kname,
+                        e.call(
+                            e.lower(e.fld(e.v("destructor"), kname)),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("view_t"))),
                         ),
-                    ),
-                ),
-                e.rec(
-                    p("type", e.v("view_t")),
-                    p("own", e.v("view_t")),
-                    *[
-                        p(
-                            kname,
-                            e.call(
-                                e.lower(e.fld(e.v("destructor"), kname)),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("type", e.v("view_t")),
-                                ),
-                            ),
-                        )
-                        for kname in ["ref", "mut"]
-                    ],
-                ),
+                    )
+                    for kname in ["ref", "mut"]
+                ],
             ),
         ),
         e.let("rt", e.fld(e.v("oo"), "type")),
@@ -1089,12 +836,46 @@ def lt_ut(e):
     return e.lower(t(e, "ut"))
 
 
+def _tag_test(e, tag_cv, ut, index, ret_t):
+    """The staged test of the tag code value `tag_cv` against the variant `index` (a host int) of the union type
+    `ut`: the tag is the variant's index."""
+    return unwrap_m(
+        e,
+        const_eval_in(
+            e,
+            xx(e),
+            loc(e),
+            e.stage(e.eq(graft(e, tag_cv), e.mb.as_(e.lower(index), e.lower(acc(e, xx(e), ut, "ut_m", "i32"))))),
+        ),
+        ret_t,
+    )
+
+
+# A union's variants, for the bound-union machinery (tagged.py).
+_SHAPE = tagged.Shape(
+    "ut",
+    lambda e, ut, field: acc(e, xx(e), ut, "ut_m", field),
+    lambda e, ut, field: tm.im0(e, "ut_m", field, e.call(e.mb.must_reinterpret(), e.tup(ut, lt_ut(e)))),
+    _tag_test,
+    lambda e: _pair_of(e),
+)
+
+
 def module(e, kind):
     tg = TargetKind(kind)
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
+    # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    bind_exports(e, x, e.v("lifetimes"))
+    for n in ["ref", "mut"]:
+        x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
+    x.append(e.let("oref_m", e.rec(p("type", e.fld(e.v("destructor"), "oref_m")))))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
@@ -1167,3 +948,18 @@ def module(e, kind):
         )
     )
     return x
+
+
+def _any_drops(e):
+    """Inside a union type method: whether a payload drops."""
+    return e.mb.labeled(
+        "ad",
+        e.seq(
+            e.foreach(
+                in_(e, "drops"),
+                "dq",
+                e.if_only(e.v("dq"), e.mb.return_to("ad", e.mb.as_(e.b(True), bool_t(e)))),
+            ),
+            e.mb.return_to("ad", e.mb.as_(e.b(False), bool_t(e))),
+        ),
+    )

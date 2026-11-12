@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/orec-test-err-lfrefmut.atz",
+  "mode": "build_fail"
+}

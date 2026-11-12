@@ -9,12 +9,12 @@ signature is a value of the same type.
 callable whose call `make({name: value, ...})` allocates the record (wasm-alloc.atz) holding the captures and yields
 the owned callable value over it (`callable` is the owned callable type). `body` is the `call` method's body: it sees
 `self`, the record as a handle whose fields are the captures (`self.name` reads and assigns the capture's place; a
-capture of an owned type (destructor.atz) is stored as its under value, given to `make` as an owned value (a
-temporary or `v.move()`), read as a borrow and destroyed with the closure), and `arg` (absent for a `void`
-argument). The body cannot see the enclosing
-function's locals: a capture is a value copied (or moved) into the record. Dropping the owned callable value runs the
-closure's destroy: the owned captures' destroys, then the record's `free`. A closure without captures has no record
-(a null object pointer).
+capture whose type drops is held through its type's element aspect (values.atz's `elem_i`, as record-wasm.atz holds
+its fields): `make` moves it in (a temporary, or a binding: the default move), `self.name` is its in-place use (an
+owned type's is a mutable borrow) and the closure's destroy drops it), and `arg` (absent for a `void` argument). The
+body cannot see the enclosing function's locals: a capture is a value copied (or moved) into the record. Dropping the
+owned callable value runs the closure's destroy: the dropping captures' drops, then the record's `free`. A closure
+without captures has no record (a null object pointer).
 
 `closure.of({callable, fn})` yields `{make}` for a plain function `fn` (a dependency, given as its type) of type
 `fn([ptr(void), arg], ret)`

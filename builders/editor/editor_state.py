@@ -417,7 +417,7 @@ def module(e):
                                     e.rec(
                                         p("sec", v("sec")),
                                         p("id", v("id")),
-                                        p("before", k.m(v("old"), "move", e.tup())),
+                                        p("before", v("old")),
                                         p("after", k.call("opt_bytes_none")),
                                     ),
                                 ),

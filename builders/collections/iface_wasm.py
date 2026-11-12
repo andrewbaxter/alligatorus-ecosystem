@@ -10,12 +10,14 @@ pointer first; dropping an owned interface value destroys the object through the
 
 `iface.impl({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
-(`fn([under], ret)` for a `void` arg) yields `{upcast}`: `upcast(u)` (a function dependency) is the owned interface
-value over the under value `u`. An owned handle type `self` (destructor.atz: its `owned_m` gives the under type and
-the destroy function) hands its object to the interface value, which destroys it when dropped: `upcast(v.forget())`
-for an owned `v`. A plain `self` (its own under; a pointer, or a value that casts to one) makes interface values that
-own nothing: their drop does nothing, and the object must outlive them (a stateless implementation's self is the null
-pointer). The vtable is one data segment per implementation and module (`fnref_dep`).
+(`fn([under], ret)` for a `void` arg), `under` what `self` reads as (an owner type's under, lifetimes' `owner_m`;
+else `self` itself) yields `{upcast}`: `upcast(u)` (a function dependency) is the owned interface value over the
+under value `u`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) hands its object to the
+interface value, which drops it when dropped: the vtable's destroy takes the object as a `self` value, which its
+parameter drops (`upcast(v.forget())` for an owned `v`). A `self` that does not drop (a pointer, or a value that
+casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive them (a
+stateless implementation's self is the null pointer). The vtable is one data segment per implementation and module
+(`fnref_dep`).
 
 Method arguments and results are scalars (an i32 handle, a pointer, a number); tuples are not taken.
 
@@ -29,12 +31,11 @@ from ..eco_mb import p
 from ..core import values
 from ..memory import destructor
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
     argument_fields,
     field,
     record_fields,
-    fn_def,
-    fn_impl,
-    hf_rec,
     fn_type_of,
     up,
     a,
@@ -490,15 +491,6 @@ def _impl(e, x):
     """`iface.impl`: checks the implementation's functions against the declaration, makes the vtable segment and
     the upcast dependency (`upcast(under)` yields the OWNED interface value, like every constructor).
     """
-    # the destroy body of an implementation over a plain self: nothing (a host function, so the body is a value of
-    # the host's run like an owned type's destroy body is)
-    fn_def(e, x, "iface", "noop_destroy", e.rec(), e.mb.types_expr())
-    fn_impl(
-        e,
-        x,
-        "noop_destroy",
-        body(e, e.ret(e.mb.as_(e.stage(e.seq()), e.mb.types_expr()))),
-    )
     parts = []
     parts += argument_fields(e, "iface.impl", "fields")
     parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
@@ -571,40 +563,23 @@ def _impl(e, x):
             ),
         )
     )
-    # `self` is an owned type (the interface value owns the object: the vtable's destroy is the owned type's) or a
-    # plain type (the interface value owns nothing: its destroy does nothing, and the object must outlive it)
-    parts.append(e.let("plain", e.not_(has_b(e, xx(e), e.v("selft"), e.v("owned_m")))))
+    # `self` drops (the interface value owns the object: the vtable's destroy takes it as a `self` value, which its
+    # parameter drops) or does not (the interface value owns nothing: its destroy takes the value and does nothing,
+    # and the object must outlive it); it reads as `under`: an owner type's under (lifetimes' `owner_m`), else itself
+    parts.append(e.let("plain", e.not_(has_b(e, xx(e), e.v("selft"), drop_i(e)))))
+    parts.append(e.let("owner_m", e.lower(e.fld(e.v("lifetimes"), "owner_m"))))
     parts.append(
         e.let(
             "under",
             e.if_else(
-                e.v("plain"),
+                has_b(e, xx(e), e.v("selft"), e.v("owner_m")),
+                bim0(e, e.v("owner_m"), "under", e.fld(lookup(e, xx(e), e.v("selft"), e.v("owner_m")), "value")),
                 e.v("selft"),
-                bim0(
-                    e,
-                    e.v("owned_m"),
-                    "under",
-                    e.fld(lookup(e, xx(e), e.v("selft"), e.v("owned_m")), "value"),
-                ),
             ),
         )
     )
-    parts.append(
-        e.let(
-            "dbody",
-            e.if_else(
-                e.v("plain"),
-                hf_rec(e, "noop_destroy"),
-                bim0(
-                    e,
-                    e.v("owned_m"),
-                    "destroy",
-                    e.fld(lookup(e, xx(e), e.v("selft"), e.v("owned_m")), "value"),
-                ),
-            ),
-        )
-    )
-    # the destroy function: a dependency over the under type running the destroy body (`self` its value)
+    # the destroy function: a dependency taking the object as a `self` value (the same wasm type as the object
+    # pointer the vtable call passes), whose empty body leaves the parameter to drop
     parts.append(
         e.let(
             "ddep",
@@ -613,11 +588,8 @@ def _impl(e, x):
                 e.rec(
                     p("name", e.s("impl_destroy")),
                     p("params", e.list_new(e.mb.types_string(), e.s("self"))),
-                    p(
-                        "ty",
-                        fn_type_of(e, e.lower(e.v("lib")), [e.v("under")], e.lower(e.v("void"))),
-                    ),
-                    p("body", e.v("dbody")),
+                    p("ty", fn_type_of(e, e.lower(e.v("lib")), [e.v("selft")], e.lower(e.v("void")))),
+                    p("body", e.mb.as_(e.stage(e.seq()), e.mb.types_expr())),
                 ),
             ),
         )
@@ -778,7 +750,9 @@ def module(e):
     x = []
     x.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("size_id", e.fld(e.v("values"), "size_id")))
     x.append(e.let("align_id", e.fld(e.v("values"), "align_id")))
     x.append(e.let("d", e.define()))

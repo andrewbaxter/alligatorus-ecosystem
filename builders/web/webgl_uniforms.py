@@ -264,7 +264,12 @@ def module(e):
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                e.match_er(e.v("er"), "__r", push(e, e.v("els"), e.v("__r")), e.foreach(e.v("__r"), "__ce", e.push(e.v("__hec"), e.v("__ce")))),
+                e.match_er(
+                    e.v("er"),
+                    "__r",
+                    push(e, e.v("els"), e.v("__r")),
+                    e.foreach(e.v("__r"), "__ce", e.push(e.v("__hec"), e.v("__ce"))),
+                ),
             ),
             e.if_only(e.not_(e.eq(e.fld(e.v("__hec"), "len"), e.int_of(0))), tm.fail_errs(e, e.v("__hec"))),
             e.ret(e.v("els")),

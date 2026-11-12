@@ -15,6 +15,10 @@ from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
+    has_b,
+    drop_id,
     a,
     acc,
     and_b,
@@ -68,7 +72,9 @@ from .borrows import (
     rec_xl,
     retag_m,
     retag_use,
+    setter_get_inner,
     setter_set,
+    setter_set_inner,
     setter_t,
 )
 
@@ -148,12 +154,26 @@ def _wrapper_casts(e, under):
     ]
 
 
+def _drops_dispatch(e, under):
+    """The rest of a wrapper's aspect dispatch: the drop aspect (`_under_drop`) when the under type drops (a wrapper
+    over a type that does not drop does not either), every other aspect the under type's."""
+    return e.mb.if_of(
+        [
+            (
+                and_b(e, e.eq(a(e, "key"), drop_id(e)), has_b(e, xx(e), under(), drop_i(e))),
+                e.opt_some(e.mb.types_aspect(), outer(e)),
+            )
+        ],
+        type_aspect(e, xx(e), under(), a(e, "key")),
+    )
+
+
 def _under_drop(e, x, obj):
     """Dropping a wrapped value outside a binding drops the `under` value."""
     x.append(
         e.impl_interface(
             e.v(obj),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p(
                 "drop",
                 body(
@@ -228,6 +248,7 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
         e.impl_interface(
             e.v(setter_obj),
             setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), obj)),
             p(
                 "set",
                 setter_set(
@@ -261,10 +282,9 @@ def _ro(e, x):
                 asp_id(e, "field"),
                 asp_id(e, "bind"),
                 asp_id(e, "initial_bind"),
-                e.mb.eval_aspect_drop_dynamic_id(),
                 lv(e, "ro_m_id"),
             ],
-            type_aspect(e, xx(e), under(), a(e, "key")),
+            _drops_dispatch(e, under),
         ),
         *_wrapper_casts(e, under),
         body(
@@ -338,10 +358,9 @@ def _sealed(e, x):
             [
                 asp_id(e, "bind"),
                 asp_id(e, "initial_bind"),
-                e.mb.eval_aspect_drop_dynamic_id(),
                 lv(e, "sealed_m_id"),
             ],
-            type_aspect(e, xx(e), under(), a(e, "key")),
+            _drops_dispatch(e, under),
         ),
         *_wrapper_casts(e, under),
         body(
@@ -443,12 +462,15 @@ def _sealed(e, x):
         e.impl_interface(
             e.v("sbsetter"),
             setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), "sb")),
+            # the binding as it is now keeps its sealed flag (sealed since the reference was taken)
             p(
                 "set",
-                setter_set(
+                setter_set_inner(
                     e,
                     in_(e, "setter"),
-                    _sb(e, a(e, "new_binding"), in_(e, "sealed"), in_(e, "done")),
+                    "sb",
+                    lambda cur: _sb(e, a(e, "new_binding"), in_(e, "sealed"), e.call_m(cur, "done", e.tup())),
                     a(e, "drop_modified"),
                 ),
             ),
@@ -479,7 +501,7 @@ def _sealed(e, x):
             [
                 asp_id(e, "set"),
                 asp_id(e, "field"),
-                e.mb.eval_aspect_drop_dynamic_id(),
+                drop_id(e),
                 asp_id(e, "bind"),
                 lv(e, "sref_m_id"),
             ],
@@ -609,7 +631,9 @@ def _sealed(e, x):
                         lambda fail: [
                             e.let(
                                 "sv",
-                                tm.unwrap_or(e, tm.as_er(e, borrows.retag(e, a(e, "target"), runder()), cve_t(e)), fail),
+                                tm.unwrap_or(
+                                    e, tm.as_er(e, borrows.retag(e, a(e, "target"), runder()), cve_t(e)), fail
+                                ),
                             )
                         ],
                     ),
@@ -646,7 +670,7 @@ def _sealed(e, x):
     x.append(
         e.impl_interface(
             e.v("sref"),
-            e.mb.eval_aspect_drop_dynamic(),
+            e.v("drop_i"),
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
@@ -698,6 +722,7 @@ def _sealed(e, x):
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_iface(e, x, "ro_m", p("under", ty(e)))

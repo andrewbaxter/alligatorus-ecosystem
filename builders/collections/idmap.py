@@ -25,6 +25,8 @@ from ..memory.destructor import (
 )
 from ..memory import destructor, readonly
 from ..target_mb import (
+    bind_value_aspects,
+    drop_i,
     header_cell,
     func_dep,
     owned_result,
@@ -428,6 +430,7 @@ def module(e):
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    bind_value_aspects(e, x)
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -451,7 +454,7 @@ def module(e):
         refuse_borrow_part(e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)),
         e.let("floor", floor_join(e, floor_none(e), e.v("value"), cve_t(e))),
         e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
-        e.let("drops", has_b(e, xx(e), e.v("value"), e.mb.eval_aspect_drop_dynamic())),
+        e.let("drops", has_b(e, xx(e), e.v("value"), drop_i(e))),
     ]
     _setup(e, parts)
     const_fn(

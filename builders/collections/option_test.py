@@ -147,10 +147,11 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
         # a bound value destroys its payload at the end of its scope
         e.seq(e.let("o", osome(block())), check(e.eq(cell(), e.n(1)))),
         check(e.eq(cell(), e.n(2))),
-        # `.move()` consumes the binding: destroyed once, in the match
+        # matching a bound value moves its payload into the case binding (the default move): destroyed once, in the
+        # match; the binding then holds nothing
         e.seq(
             e.let("o2", osome(block())),
-            check(e.eq(tag_of(e.call(e.fld(e.v("o2"), "move"), e.tup())), e.n(1))),
+            check(e.eq(tag_of(e.v("o2")), e.n(1))),
             check(e.eq(cell(), e.n(3))),
         ),
         check(e.eq(cell(), e.n(3))),
@@ -166,11 +167,10 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
             check(e.eq(cell(), e.n(5))),
         ),
         check(e.eq(cell(), e.n(5))),
-        # read in place (no `.move()`): the payload is handed out as the raw block and stays held, destroyed at the
-        # scope's end
+        # a bound value bound to another (the default move): destroyed once, with the binding it moved into
         e.seq(
             e.let("o4", osome(block())),
-            check(e.eq(tag_of(e.v("o4")), e.n(1))),
+            e.let("o5", e.v("o4")),
             check(e.eq(cell(), e.n(5))),
         ),
         check(e.eq(cell(), e.n(6))),

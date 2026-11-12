@@ -2,9 +2,25 @@
 implement so generic libraries (collections) can work with any element type.
 
 Interfaces on values: `retag(type) -> value`, the same runtime value (same place or register) viewed as `type`;
-`retag_slot(type) -> binding_slot`, a target's parameter slot viewed as a slot of `type`.
+`retag_slot(type) -> binding_slot`, a target's parameter slot viewed as a slot of `type`. On bindings:
+`binding_parts(()) -> list(binding)`, the part bindings of a target's composite binding (a composite whose components
+drop binds them part by part, in component order), for a type that keeps its own binding over those parts (a union).
 
 Aspects on types (looked up through the type's aspect dispatch):
+- `drop_i`: `drop({xx, loc, cv}) -> eresult(code)`, answered by a type whose values drop (an owned type, a composite
+  or container holding one): stages the drop of the value `cv`. Every ecosystem target's `drop` asks it, and a
+  container asks it of its element type (whether the element drops, and to drop one).
+- `elem_i`: the element aspect, answered by a type whose values a container (a vec, map, record or other
+  aggregate in memory) cannot handle as plain places: an owned type, a composite or union holding one. Its methods
+  take the element's place `cv`/`place` (a runtime place of the type, as the container's storage gives it):
+  `use({xx, loc, cv}) -> eresult(cve)` is an access of the element where it is (what `v.at(i)` or a field read
+  yields: an owned type's mutable borrow of the place, a composite's place whose parts are reached through their own
+  element aspects), `put({xx, loc, place, cv}) -> eresult(cve)` moves the value `cv` into the place, which holds no
+  value (nothing is dropped; `cv` is consumed), and `take({xx, loc, cv}) -> eresult(cve)` moves the element out of
+  its place (the result is the type's own value, which the caller owns; the place holds no value after it). A type
+  without the aspect is a plain place: used as it is, put by assignment, taken by reading it; one whose values drop
+  must have it (the functions below refuse a dropping type without it). A container drops a stored element by
+  dropping what `take` yields.
 - `size_i`: `size(xx) -> int`, the byte size of a stored value of the type, padded to its alignment (as C's sizeof).
 - `align_i`: `align(xx) -> int`, the alignment of a stored value of the type.
 - `hash_i`: `hash({xx, loc, cv}) -> eresult(cve)`, stages a 32-bit integer hash of the value `cv`.
@@ -31,18 +47,23 @@ Aspects on types (looked up through the type's aspect dispatch):
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
 
-Host functions: `retag_value({xx, loc, cv, type}) -> cve`, the runtime value of `cv` viewed as `type`, the dynamic
+Host functions: `elem_use_fn({xx, loc, cv})`, `elem_put_fn({xx, loc, place, cv})` and `elem_take_fn({xx, loc,
+cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a plain place's operation for a
+type without it; `retag_value({xx, loc, cv, type}) -> cve`, the runtime value of `cv` viewed as `type`, the dynamic
 target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
 `is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value.
 
-Callables for use in target code: `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
-`zero(type)`; each errors when the type lacks the aspect. The aspect ids (`size_id`, `align_id`, `hash_id`, `eq_id`,
-`zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`) are exported for type dispatch tables.
+Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
+operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
+`zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`) are exported for type
+dispatch tables.
 """
 
 from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
+    unwrap_cve_m,
     tuple_parts,
     def_iface,
     fn_impl,
@@ -53,6 +74,7 @@ from ..target_mb import (
     const_fn,
     const_type_arg,
     cve_has,
+    code_t,
     cve_t,
     cve_type,
     cve_value,
@@ -62,6 +84,7 @@ from ..target_mb import (
     loc,
     loc_t,
     lookup,
+    ok_cve,
     ret_m,
     ty_desc,
     unique_t,
@@ -108,6 +131,167 @@ def _need(e, label, typ, iface, what):
 def _impl(e):
     """The implementation `_need` found (an interface value cannot be bound, so it is read where it is used)."""
     return e.fld(e.v("ik"), "value")
+
+
+def _plain(e, var, out):
+    """Statements binding `out` to the code value `var` read as a plain value: an element place of a type with the
+    element aspect is used in place first (`elem_i`: an owned element's use is a borrow of it), then a value whose
+    type answers `plain_i` (a borrow of an owned thing, a reference to an owned binding) is read as its plain under:
+    a hash or a comparison reads the value and keeps nothing, as a host import's argument does."""
+    pi = e.lower(e.fld(e.v("plain_i"), "type"))
+    ei = e.lower(e.fld(e.v("elem_i"), "type"))
+    return [
+        e.let(out + "_ek", lookup(e, xx(e), cve_type(e, e.v(var)), ei)),
+        e.let(
+            out + "_u",
+            e.if_else(
+                e.fld(e.v(out + "_ek"), "is_some"),
+                unwrap_cve_m(
+                    e,
+                    bim(
+                        e,
+                        ei,
+                        "use",
+                        e.fld(e.v(out + "_ek"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v(var))),
+                    ),
+                ),
+                e.v(var),
+            ),
+        ),
+        e.let(out + "_pl", lookup(e, xx(e), cve_type(e, e.v(out + "_u")), pi)),
+        e.let(
+            out,
+            e.if_else(
+                e.fld(e.v(out + "_pl"), "is_some"),
+                unwrap_cve_m(
+                    e,
+                    bim(
+                        e,
+                        pi,
+                        "plain",
+                        e.fld(e.v(out + "_pl"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v(out + "_u"))),
+                    ),
+                ),
+                e.v(out + "_u"),
+            ),
+        ),
+    ]
+
+
+def _elem_ops(e, top):
+    """The element aspect's host functions (`elem_use_fn`, `elem_put_fn`, `elem_take_fn`) and their const function
+    twins for target code (`elem_use`, `elem_put`, `elem_take`)."""
+    iface = e.lower(e.fld(e.v("elem_i"), "type"))
+
+    def dispatch(label, method, arg_rec, plain):
+        """The host body: the method `method` of the element aspect of the place's type (`a.place` for `put`, `a.cv`
+        otherwise) on `arg_rec`; a type without it is a plain place (`plain`), unless its values drop."""
+        place = a(e, "place") if method == "put" else a(e, "cv")
+        return body(
+            e,
+            e.let("pt", cve_type(e, place)),
+            e.let("ek", lookup(e, xx(e), e.v("pt"), iface)),
+            e.if_only(
+                e.fld(e.v("ek"), "is_some"),
+                ret_m(e, bim(e, iface, method, e.fld(e.v("ek"), "value"), arg_rec)),
+            ),
+            e.if_only(
+                e.fld(lookup(e, xx(e), e.v("pt"), e.lower(e.fld(e.v("drop_i"), "type"))), "is_some"),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": the element type "),
+                            ty_desc(e, e.v("pt")),
+                            e.s(" drops but has no element aspect (values.elem_i)"),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(plain),
+        )
+
+    one = e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e)))
+    pair = e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("place", cve_t(e)), p("cv", cve_t(e)))
+    for name, arg_t in [("elem_use_fn", one), ("elem_put_fn", pair), ("elem_take_fn", one)]:
+        fn_def(e, top, "values", name, arg_t, _eres_cve_t(e))
+    one_rec = e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", a(e, "cv")))
+    # A plain place is used and taken as it is (reading it is the use's business), and put by assignment.
+    fn_impl(e, top, "elem_use_fn", dispatch("values.elem_use", "use", one_rec, ok_cve(e, a(e, "cv"))))
+    fn_impl(e, top, "elem_take_fn", dispatch("values.elem_take", "take", one_rec, ok_cve(e, a(e, "cv"))))
+    fn_impl(
+        e,
+        top,
+        "elem_put_fn",
+        dispatch(
+            "values.elem_put",
+            "put",
+            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("place", a(e, "place")), p("cv", a(e, "cv"))),
+            const_eval_in(
+                e,
+                xx(e),
+                loc(e),
+                e.stage(e.mb.set(e.mb.graft(a(e, "place")), e.mb.graft(a(e, "cv")))),
+            ),
+        ),
+    )
+    for name, fn in [("elem_use", "elem_use_fn"), ("elem_take", "elem_take_fn")]:
+        const_fn(
+            e,
+            top,
+            name + "_b",
+            "values." + name,
+            body(
+                e,
+                *_arg_cve(e, "values." + name),
+                e.ret(
+                    e.call(
+                        e.lower(e.v(fn)),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("argv"))),
+                    )
+                ),
+            ),
+        )
+    const_fn(
+        e,
+        top,
+        "elem_put_b",
+        "values.elem_put",
+        body(
+            e,
+            *_arg_cve(e, "values.elem_put"),
+            e.let("tk", tuple_parts(e, xx(e), loc(e), e.v("argv"))),
+            e.if_only(
+                e.not_(e.fld(e.v("tk"), "is_some")),
+                ret_m(e, err_cve(e, loc(e), "values.elem_put: argument must be a tuple (place, value)")),
+            ),
+            e.let("parts", e.list_new(cve_t(e))),
+            e.foreach(
+                e.fld(e.v("tk"), "value"),
+                "er",
+                e.call_m(e.v("parts"), "push", unwrap_cve_m(e, e.v("er"))),
+            ),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("parts"), "len"), e.int_of(2))),
+                ret_m(e, err_cve(e, loc(e), "values.elem_put: argument must be a tuple of two values")),
+            ),
+            e.ret(
+                e.call(
+                    e.lower(e.v("elem_put_fn")),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("place", e.call_m(e.v("parts"), "get", e.int_of(0))),
+                        p("cv", e.call_m(e.v("parts"), "get", e.int_of(1))),
+                    ),
+                )
+            ),
+        ),
+    )
 
 
 def module(e):
@@ -165,6 +349,43 @@ def module(e):
                 e.p("ret", e.option_type_some(e.mb.eval_binding_slot())),
             ),
         )
+    )
+    top.append(e.let("binding_parts", e.call_m0(e.v("d"), "interface")))
+    top.append(e.interface_impl(e.v("binding_parts"), False))
+    top.append(
+        e.call_m(
+            e.v("binding_parts"),
+            "func",
+            e.rec(
+                e.p("name", e.s("binding_parts")),
+                e.p("arg", e.tup()),
+                e.p("ret", e.option_type_some(e.list_type(e.mb.eval_binding()))),
+            ),
+        )
+    )
+    def_iface(
+        e,
+        top,
+        "drop_i",
+        (
+            "drop",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            e.call(e.mb.types_eresult(), code_t(e)),
+        ),
+        id_name="drop_id",
+    )
+    def_iface(
+        e,
+        top,
+        "elem_i",
+        ("use", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        (
+            "put",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("place", cve_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
+        ("take", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        id_name="elem_id",
     )
     def_iface(e, top, "size_i", ("size", xx_t(e), int_t(e)), id_name="size_id")
     def_iface(e, top, "align_i", ("align", xx_t(e), int_t(e)), id_name="align_id")
@@ -243,14 +464,15 @@ def module(e):
         body(
             e,
             *_arg_cve(e, "values.hash"),
-            *_need(e, "values.hash", cve_type(e, e.v("argv")), "hash_i", "hash"),
+            *_plain(e, "argv", "argp"),
+            *_need(e, "values.hash", cve_type(e, e.v("argp")), "hash_i", "hash"),
             e.ret(
                 bim(
                     e,
                     e.lower(e.fld(e.v("hash_i"), "type")),
                     "hash",
                     _impl(e),
-                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("argv"))),
+                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("argp"))),
                 )
             ),
         ),
@@ -292,7 +514,9 @@ def module(e):
             tm.fail_gathered(e, "__eqc", tm.fail_ret(e)),
             e.let("av", e.call_m(e.v("parts"), "get", e.int_of(0))),
             e.let("bv", e.call_m(e.v("parts"), "get", e.int_of(1))),
-            *_need(e, "values.eq", cve_type(e, e.v("av")), "eq_i", "eq"),
+            *_plain(e, "av", "ap"),
+            *_plain(e, "bv", "bp"),
+            *_need(e, "values.eq", cve_type(e, e.v("ap")), "eq_i", "eq"),
             e.ret(
                 bim(
                     e,
@@ -302,8 +526,8 @@ def module(e):
                     e.rec(
                         p("xx", xx(e)),
                         p("loc", loc(e)),
-                        p("a", e.v("av")),
-                        p("b", e.v("bv")),
+                        p("a", e.v("ap")),
+                        p("b", e.v("bp")),
                     ),
                 )
             ),
@@ -343,6 +567,7 @@ def module(e):
             e.ret(const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("n"))))),
         ),
     )
+    _elem_ops(e, top)
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -363,14 +588,19 @@ def module(e):
         body(
             e,
             e.ret(
-                e.match_er(e.call(
+                e.match_er(
+                    e.call(
                         e.mb.reinterpret(),
                         e.tup(
                             loc(e),
                             cve_value(e, a(e, "cv")),
                             e.lower(e.fld(e.v("retag"), "type")),
                         ),
-                    ), "__t", e.mb.as_(e.b(True), e.mb.types_bool()), e.mb.as_(e.b(False), e.mb.types_bool()))
+                    ),
+                    "__t",
+                    e.mb.as_(e.b(True), e.mb.types_bool()),
+                    e.mb.as_(e.b(False), e.mb.types_bool()),
+                )
             ),
         ),
     )
@@ -394,32 +624,37 @@ def module(e):
         body(
             e,
             # A register (a dynamic value: the value reinterprets as one) keeps its source under the new type.
-            e.match_er(e.call(
+            e.match_er(
+                e.call(
                     e.mb.reinterpret(),
                     e.tup(
                         loc(e),
                         cve_value(e, a(e, "cv")),
                         e.mb.builtin("types", "value_dynamic"),
                     ),
-                ), "__d", ret_m(
-                        e,
-                        e.call(
-                            e.mb.eval_codevalue(),
-                            e.rec(
-                                p("code", e.fld(a(e, "cv"), "code")),
-                                p(
-                                    "value",
-                                    e.call(
-                                        e.eval_builtin("value_dynamic"),
-                                        e.rec(
-                                            p("source", e.fld(e.v("__d"), "source")),
-                                            p("type", a(e, "type")),
-                                        ),
+                ),
+                "__d",
+                ret_m(
+                    e,
+                    e.call(
+                        e.mb.eval_codevalue(),
+                        e.rec(
+                            p("code", e.fld(a(e, "cv"), "code")),
+                            p(
+                                "value",
+                                e.call(
+                                    e.eval_builtin("value_dynamic"),
+                                    e.rec(
+                                        p("source", e.fld(e.v("__d"), "source")),
+                                        p("type", a(e, "type")),
                                     ),
                                 ),
                             ),
                         ),
-                    ), e.seq()),
+                    ),
+                ),
+                e.seq(),
+            ),
             e.ret(
                 e.call(
                     e.mb.eval_codevalue(),
@@ -471,6 +706,9 @@ def module(e):
     exported = [
         p("retag", e.fld(e.v("retag"), "type")),
         p("retag_slot", e.fld(e.v("retag_slot"), "type")),
+        p("binding_parts", e.fld(e.v("binding_parts"), "type")),
+        p("drop_i", e.fld(e.v("drop_i"), "type")),
+        p("elem_i", e.fld(e.v("elem_i"), "type")),
         p("size_i", e.fld(e.v("size_i"), "type")),
         p("align_i", e.fld(e.v("align_i"), "type")),
         p("hash_i", e.fld(e.v("hash_i"), "type")),
@@ -491,6 +729,8 @@ def module(e):
         p("mresult_t", e.fld(e.v("mresult_u"), "type")),
         p("mr_value", e.v("mr_value")),
         p("mr_borrow", e.v("mr_borrow")),
+        p("drop_id", e.v("drop_id")),
+        p("elem_id", e.v("elem_id")),
         p("size_id", e.v("size_id")),
         p("align_id", e.v("align_id")),
         p("hash_id", e.v("hash_id")),
@@ -506,6 +746,12 @@ def module(e):
         p("hash", e.fld(e.v("hash_b"), "func")),
         p("eq", e.fld(e.v("eq_b"), "func")),
         p("zero", e.fld(e.v("zero_b"), "func")),
+        p("elem_use", e.fld(e.v("elem_use_b"), "func")),
+        p("elem_put", e.fld(e.v("elem_put_b"), "func")),
+        p("elem_take", e.fld(e.v("elem_take_b"), "func")),
+        p("elem_use_fn", e.v("elem_use_fn")),
+        p("elem_put_fn", e.v("elem_put_fn")),
+        p("elem_take_fn", e.v("elem_take_fn")),
         p("retag_value", e.v("retag_value")),
         p("is_runtime_value", e.v("is_runtime_value")),
     ]

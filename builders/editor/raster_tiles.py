@@ -65,6 +65,7 @@ def module(e):
         ("option", "option-wasm.atz"),
         ("types", editor_types.FILE),
         ("color", raster_color.FILE),
+        ("lifetimes", "lifetimes.atz"),
     )
     use(e, x, "types", editor_types.EXPORTS)
     for name, elem in [("rect_t", "t_f64"), ("drect_t", "t_i32")]:
@@ -250,7 +251,8 @@ def module(e):
     )
     k.dep(x, "rt_used", ["img"], ["img_ref"], "t_i32", e.ret(g("used")))
     # Tile `i`'s pixels, allocated zeroed (unpainted) when absent.
-    k.dep(
+    # its result borrows the image (lifetimes.atz's `func`: reached from `img`, held as long as the caller holds it)
+    k.ldep(
         x,
         "rt_data",
         ["img", "i"],
