@@ -39,7 +39,7 @@ from ..apps import func as func_fn
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
 from ..memory import destructor
-from ..target_mb import LLVM, TargetKind, alloc_or_trap, conv, lib_func_dep, ptr_at, up
+from ..target_mb import LLVM, TargetKind, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, up
 from . import sqlite, sqlite_raw
 
 FILE = "sqlite-rarray-3.51.atz"
@@ -677,7 +677,8 @@ def _module_fn(e, x, llvm):
             e.v("module_b"),
             llvm("mod_t"),
             e.option_type_some(e.rec(p("register", e.mb.eval_value()), p("bind_array", e.mb.eval_value()))),
-            e.mb.opt_none_type(),
+            # a definition function: module code calls it, and the functions it defines throw their errors there
+            e.mb.opt_some_type(errs_t(e)),
             e.stage(e.mb.seq(body)),
         )
     )

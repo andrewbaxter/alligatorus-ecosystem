@@ -9,7 +9,7 @@ spells it (`gmod.ir`); a record with exactly its fields converts to it.
 
 from .. import target_mb as tm
 
-from ..core import values
+from ..core import errs, values
 from ..target_mb import (
     bind_value_aspects,
     er_str_t,
@@ -48,9 +48,8 @@ from ..target_mb import (
     dfalse,
     dtrue,
     err_cve,
-    errs_t,
     fn_impl,
-    fn_throws,
+    fn_fails,
     has,
     has_b,
     hf,
@@ -88,17 +87,22 @@ from ..target_mb import (
     structural_exits,
     t,
     target_drop_body,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_can_cast_from,
     unwrap_cve_m,
-    unwrap_cve_t,
+    must_ok,
     unwrap_m,
     xx,
     xx_t,
+    deferred,
+    deferred_m,
+    errs_fn,
+    fail_if_any,
+    er_cve_t,
 )
 
 from .glsl_flow import (
@@ -275,8 +279,12 @@ def _operand(e, xx_, loc_, ty_, cv):
     return hf_rec(e, "h_operand", e.p("xx", xx_), e.p("loc", loc_), e.p("ty", ty_), e.p("cv", cv))
 
 
+def _operand_er(e, ty_, cv):
+    return as_er(e, _operand(e, xx(e), loc(e), ty_, cv), cve_t(e))
+
+
 def _operand_m(e, ty_, cv):
-    return unwrap_cve_m(e, try_er(e, _operand(e, xx(e), loc(e), ty_, cv), cve_t(e)))
+    return unwrap_cve_m(e, _operand_er(e, ty_, cv))
 
 
 def _is_glsl(e, xx_, cv):
@@ -325,7 +333,7 @@ def _elements(e, argv):
 
 
 def _elements_m(e, argv):
-    return unwrap_m(e, try_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e))
+    return unwrap_m(e, as_er(e, _elements(e, argv), e.list_type(e.mb.types_cve())), cve_t(e))
 
 
 def _def_arith(e, x):
@@ -336,12 +344,10 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
-            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             e.let("ad", _desc_of(e, xx(e), a(e, "self"))),
             e.if_only(
                 e.not_(cve_has(e, a(e, "b"))),
-                throw_err(e, loc(e), "operand has no value"),
+                fail_err(e, loc(e), "operand has no value"),
             ),
             e.let("bt0", cve_type(e, a(e, "b"))),
             e.let(
@@ -356,12 +362,17 @@ def _def_arith(e, x):
                     e.mb.as_(_scalar_t(e, e.fld(e.v("ad"), "kind")), ty(e)),
                 ),
             ),
-            e.let("bv", _operand(e, xx(e), loc(e), e.v("bt"), a(e, "b"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), e.v("bt"), a(e, "b")), cve_t(e)),
+            ),
+            _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.let("bd", _desc_of(e, xx(e), e.v("bt"))),
             e.if_only(
                 e.not_(e.eq(e.fld(e.v("ad"), "kind"), e.fld(e.v("bd"), "kind"))),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -421,7 +432,7 @@ def _def_arith(e, x):
             ),
             e.if_only(
                 e.not_(e.fld(e.v("rc"), "v", "is_some")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -464,9 +475,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             e.if_only(
                 e.not_(is_target_code(e, cve_code(e, e.v("bv")))),
                 ret_m(
@@ -532,9 +546,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.ret(
                 hf_rec(
@@ -564,9 +581,12 @@ def _def_arith(e, x):
         body(
             e,
             e.let("out", insts_new(e)),
-            e.let("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a"))),
+            *deferred(
+                e,
+                ("av", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "a")), cve_t(e)),
+                ("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b")), cve_t(e)),
+            ),
             _append_code(e, e.v("out"), cve_code(e, e.v("av"))),
-            e.let("bv", _operand(e, xx(e), loc(e), a(e, "self"), a(e, "b"))),
             _append_code(e, e.v("out"), cve_code(e, e.v("bv"))),
             e.ret(
                 hf_rec(
@@ -629,46 +649,78 @@ def _def_arith(e, x):
                     e.p("mat", e.int_of(0)),
                 ),
             ),
+            e.let("__ec", e.call(errs_fn(e, "collector"), e.tup())),
+            e.let("__cr", e.map_new(str_(e), er_cve_t(e))),
+            e.let("__ct", e.map_new(str_(e), ty(e))),
+            e.let("ci", e.rec(e.p("v", e.int_of(0)))),
+            # Every argument checked and converted first; its errors, and the others', thrown together.
             e.foreach(
                 e.v("elems"),
                 "ec",
                 e.seq(
-                    e.if_only(
+                    e.if_else(
                         e.not_(cve_has(e, e.v("ec"))),
-                        throw_err(e, loc(e), "argument has no value"),
-                    ),
-                    e.let("et0", cve_type(e, e.v("ec"))),
-                    e.let(
-                        "et",
-                        e.if_else(
-                            has(e, xx(e), e.v("et0"), "gtype"),
-                            e.if_else(
-                                has(e, xx(e), e.v("et0"), "ggtype_m"),
-                                acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
-                                e.v("et0"),
+                        e.call(
+                            errs_fn(e, "add"),
+                            e.tup(e.v("__ec"), err_cve(e, loc(e), "argument has no value")),
+                        ),
+                        e.seq(
+                            e.let("et0", cve_type(e, e.v("ec"))),
+                            e.let(
+                                "et",
+                                e.if_else(
+                                    has(e, xx(e), e.v("et0"), "gtype"),
+                                    e.if_else(
+                                        has(e, xx(e), e.v("et0"), "ggtype_m"),
+                                        acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
+                                        e.v("et0"),
+                                    ),
+                                    e.mb.as_(_scalar_t(e, e.fld(e.v("td"), "kind")), ty(e)),
+                                ),
                             ),
-                            e.mb.as_(_scalar_t(e, e.fld(e.v("td"), "kind")), ty(e)),
+                            e.let("r", as_er(e, _operand(e, xx(e), loc(e), e.v("et"), e.v("ec")), cve_t(e))),
+                            e.call(errs_fn(e, "add"), e.tup(e.v("__ec"), e.v("r"))),
+                            e.let("ed", _desc_of(e, xx(e), e.v("et"))),
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))),
+                                e.call(
+                                    errs_fn(e, "add"),
+                                    e.tup(
+                                        e.v("__ec"),
+                                        err_cve(
+                                            e,
+                                            loc(e),
+                                            e.cat(
+                                                e.s("glsl: "),
+                                                ty_desc(e, a(e, "ty")),
+                                                e.s(" constructs from "),
+                                                e.fld(e.v("td"), "kind"),
+                                                e.s(" components, not "),
+                                                ty_desc(e, e.v("et")),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            e.call_m(e.v("__cr"), "put", e.tup(to_str(e, e.fld(e.v("ci"), "v")), e.v("r"))),
+                            e.call_m(e.v("__ct"), "put", e.tup(to_str(e, e.fld(e.v("ci"), "v")), e.v("et"))),
                         ),
                     ),
-                    e.let("ev", _operand(e, xx(e), loc(e), e.v("et"), e.v("ec"))),
+                    e.incr(e.fld(e.v("ci"), "v")),
+                ),
+            ),
+            fail_if_any(e, e.v("__ec")),
+            e.let("cj", e.rec(e.p("v", e.int_of(0)))),
+            e.foreach(
+                e.v("elems"),
+                "_",
+                e.seq(
+                    e.let("ck", to_str(e, e.fld(e.v("cj"), "v"))),
+                    e.let("ev", must_ok(e, e.call_m(e.v("__cr"), "get", e.v("ck")))),
+                    e.let("et", e.call_m(e.v("__ct"), "get", e.v("ck"))),
+                    e.let("ed", _desc_of(e, xx(e), e.v("et"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("ev"))),
                     push(e, e.v("exprs"), _gv_expr(e, e.v("ev"))),
-                    e.let("ed", _desc_of(e, xx(e), e.v("et"))),
-                    e.if_only(
-                        e.not_(e.eq(e.fld(e.v("ed"), "kind"), e.fld(e.v("td"), "kind"))),
-                        throw_err(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s("glsl: "),
-                                ty_desc(e, a(e, "ty")),
-                                e.s(" constructs from "),
-                                e.fld(e.v("td"), "kind"),
-                                e.s(" components, not "),
-                                ty_desc(e, e.v("et")),
-                            ),
-                        ),
-                    ),
                     e.if_only(
                         e.fld(e.v("ed"), "mat"),
                         e.mb.set(e.fld(e.v("st"), "mat"), e.int_of(1)),
@@ -686,6 +738,7 @@ def _def_arith(e, x):
                         ),
                     ),
                     e.incr(e.fld(e.v("st"), "n")),
+                    e.incr(e.fld(e.v("cj"), "v")),
                 ),
             ),
             e.let(
@@ -716,7 +769,7 @@ def _def_arith(e, x):
             ),
             e.if_only(
                 e.not_(e.v("ok")),
-                throw_err(
+                fail_err(
                     e,
                     loc(e),
                     e.cat(
@@ -758,7 +811,7 @@ def _bind_impl(e, x, obj):
         obj,
         lambda br_t: unwrap_m(
             e,
-            try_er(e, _operand(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e)),
+            as_er(e, _operand(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e)),
             br_t,
         ),
         insts_new,
@@ -806,8 +859,12 @@ def _set_impl(e, x, obj):
                 "set",
                 body(
                     e,
-                    e.let("t", _operand_m(e, outer(e), a(e, "target"))),
-                    e.let("v", _operand_m(e, outer(e), a(e, "value"))),
+                    *deferred_m(
+                        e,
+                        cve_t(e),
+                        ("t", _operand_er(e, outer(e), a(e, "target"))),
+                        ("v", _operand_er(e, outer(e), a(e, "value"))),
+                    ),
                     e.let("out", insts_new(e)),
                     _append_code(e, e.v("out"), cve_code(e, e.v("t"))),
                     _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
@@ -1016,6 +1073,82 @@ def _vec_ir(e, kind, n):
         e.s("vec"),
         to_str(e, n),
     )
+
+
+def _swizzle_stmts(e, fail):
+    """Statements binding `sw` to the swizzle the field key names (its letters counted in `st.len`), else leaving
+    by `fail(message)`."""
+    return [
+        e.let(
+            "sw",
+            tm.key_name(
+                e,
+                a(e, "key"),
+                fail,
+                "glsl: a swizzle is a string of component letters",
+            ),
+        ),
+        e.let(
+            "sets",
+            e.list_new(str_(e), e.s("xyzw"), e.s("rgba"), e.s("stpq")),
+        ),
+        e.foreach(
+            e.call(e.mb.eval_str_utf8(), e.v("sw")),
+            "b",
+            e.seq(
+                e.incr(e.fld(e.v("st"), "len")),
+                e.let("hit", e.rec(e.p("v", e.int_of(0)))),
+                e.foreach(
+                    e.v("sets"),
+                    "set",
+                    e.seq(
+                        e.let("i", e.rec(e.p("v", e.int_of(0)))),
+                        e.foreach(
+                            e.call(e.mb.eval_str_utf8(), e.v("set")),
+                            "c",
+                            e.seq(
+                                e.if_only(
+                                    and_b(
+                                        e,
+                                        e.eq(e.v("c"), e.v("b")),
+                                        e.mb.operator_lt(
+                                            e.fld(e.v("i"), "v"),
+                                            in_(e, "n"),
+                                        ),
+                                    ),
+                                    e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
+                                ),
+                                e.incr(e.fld(e.v("i"), "v")),
+                            ),
+                        ),
+                    ),
+                ),
+                e.if_only(
+                    e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
+                    e.mb.set(e.fld(e.v("st"), "bad"), e.int_of(1)),
+                ),
+            ),
+        ),
+        e.if_only(
+            or_b(
+                e,
+                e.eq(e.fld(e.v("st"), "bad"), num(e, 1)),
+                or_b(
+                    e,
+                    e.eq(e.fld(e.v("st"), "len"), num(e, 0)),
+                    e.mb.operator_gt(e.fld(e.v("st"), "len"), num(e, 4)),
+                ),
+            ),
+            fail(
+                e.cat(
+                    e.s("glsl: invalid swizzle ."),
+                    e.v("sw"),
+                    e.s(" on "),
+                    ty_desc(e, outer(e)),
+                ),
+            ),
+        ),
+    ]
 
 
 def _def_types(e, x):
@@ -1284,7 +1417,7 @@ def _def_types(e, x):
             e.if_else(
                 e.eq(in_(e, "kind"), e.s("uint")),
                 _binop(e, "h_arith", ">>"),
-                try_er(
+                as_er(
                     e,
                     hf_rec(
                         e,
@@ -1463,82 +1596,19 @@ def _def_types(e, x):
                 "field",
                 body(
                     e,
-                    e.let("s", _operand_m(e, outer(e), a(e, "value"))),
-                    e.let(
-                        "sw",
-                        tm.key_name(
-                            e,
-                            a(e, "key"),
-                            lambda msg: ret_m(e, err_cve(e, loc(e), msg)),
-                            "glsl: a swizzle is a string of component letters",
-                        ),
-                    ),
-                    e.let(
-                        "sets",
-                        e.list_new(str_(e), e.s("xyzw"), e.s("rgba"), e.s("stpq")),
+                    tm.gather_let(e, "__fc"),
+                    tm.part_opt(
+                        e,
+                        "__fc",
+                        "s",
+                        cve_t(e),
+                        lambda fail: [e.let("s", tm.unwrap_or(e, _operand_er(e, outer(e), a(e, "value")), fail))],
                     ),
                     e.let("st", e.rec(e.p("len", e.int_of(0)), e.p("bad", e.int_of(0)))),
-                    e.foreach(
-                        e.call(e.mb.eval_str_utf8(), e.v("sw")),
-                        "b",
-                        e.seq(
-                            e.incr(e.fld(e.v("st"), "len")),
-                            e.let("hit", e.rec(e.p("v", e.int_of(0)))),
-                            e.foreach(
-                                e.v("sets"),
-                                "set",
-                                e.seq(
-                                    e.let("i", e.rec(e.p("v", e.int_of(0)))),
-                                    e.foreach(
-                                        e.call(e.mb.eval_str_utf8(), e.v("set")),
-                                        "c",
-                                        e.seq(
-                                            e.if_only(
-                                                and_b(
-                                                    e,
-                                                    e.eq(e.v("c"), e.v("b")),
-                                                    e.mb.operator_lt(
-                                                        e.fld(e.v("i"), "v"),
-                                                        in_(e, "n"),
-                                                    ),
-                                                ),
-                                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
-                                            ),
-                                            e.incr(e.fld(e.v("i"), "v")),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            e.if_only(
-                                e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
-                                e.mb.set(e.fld(e.v("st"), "bad"), e.int_of(1)),
-                            ),
-                        ),
-                    ),
-                    e.if_only(
-                        or_b(
-                            e,
-                            e.eq(e.fld(e.v("st"), "bad"), num(e, 1)),
-                            or_b(
-                                e,
-                                e.eq(e.fld(e.v("st"), "len"), num(e, 0)),
-                                e.mb.operator_gt(e.fld(e.v("st"), "len"), num(e, 4)),
-                            ),
-                        ),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(
-                                    e.s("glsl: invalid swizzle ."),
-                                    e.v("sw"),
-                                    e.s(" on "),
-                                    ty_desc(e, outer(e)),
-                                ),
-                            ),
-                        ),
-                    ),
+                    tm.part_opt(e, "__fc", "sw", str_(e), lambda fail: _swizzle_stmts(e, fail)),
+                    tm.fail_gathered(e, "__fc", tm.fail_ret(e)),
+                    tm.part_value(e, "s"),
+                    tm.part_value(e, "sw"),
                     e.let(
                         "rty",
                         e.if_else(
@@ -1773,23 +1843,35 @@ def _def_struct(e, x):
             e.let("out", insts_new(e)),
             _append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
             e.let("exprs", e.list_new(str_(e))),
-            tm.zip_lists(
+            # every field is converted before any failure leaves: the errors of all of them are the cast's
+            *tm.parts_each(
                 e,
-                in_(e, "keys"),
-                in_(e, "elems"),
-                "fk",
-                "fty",
-                ty(e),
-                e.let(
-                    "fv",
-                    _operand_m(
-                        e,
-                        e.v("fty"),
-                        unwrap_cve_m(e, e.call_m(e.v("rf"), "get", e.v("fk"))),
+                tm.fail_ret(e),
+                "sf",
+                lambda part: tm.zip_lists(
+                    e,
+                    in_(e, "keys"),
+                    in_(e, "elems"),
+                    "fk",
+                    "fty",
+                    ty(e),
+                    part.block(
+                        e.let(
+                            "fv",
+                            tm.unwrap_or(
+                                e,
+                                _operand_er(
+                                    e,
+                                    e.v("fty"),
+                                    tm.unwrap_or(e, e.call_m(e.v("rf"), "get", e.v("fk")), part.fail),
+                                ),
+                                part.fail,
+                            ),
+                        ),
+                        _append_code(e, e.v("out"), cve_code(e, e.v("fv"))),
+                        push(e, e.v("exprs"), _gv_expr(e, e.v("fv"))),
                     ),
                 ),
-                _append_code(e, e.v("out"), cve_code(e, e.v("fv"))),
-                push(e, e.v("exprs"), _gv_expr(e, e.v("fv"))),
             ),
             e.ret(
                 ok_cve(
@@ -1857,40 +1939,54 @@ def _def_struct(e, x):
                 "field",
                 body(
                     e,
-                    e.let("s", _operand_m(e, outer(e), a(e, "value"))),
                     e.let("key", a(e, "key")),
-                    e.let("ft", tm.member_type(e, in_(e, "keys"), in_(e, "elems"), e.v("key"))),
-                    e.if_only(
-                        e.fld(e.v("ft"), "is_some"),
-                        ret_m(
-                            e,
-                            ok_cve(
-                                e,
-                                cv_of(
-                                    e,
-                                    cve_code(e, e.v("s")),
-                                    _gval_new(
-                                        e,
-                                        e.fld(e.v("ft"), "value"),
-                                        e.cat(
-                                            _gv_expr(e, e.v("s")),
-                                            e.s("."),
-                                            _member_ident(e, in_(e, "keys"), e.v("key")),
-                                        ),
-                                    ),
+                    tm.gather_let(e, "__fc"),
+                    tm.part_opt(
+                        e,
+                        "__fc",
+                        "s",
+                        cve_t(e),
+                        lambda fail: [e.let("s", tm.unwrap_or(e, _operand_er(e, outer(e), a(e, "value")), fail))],
+                    ),
+                    tm.part_opt(
+                        e,
+                        "__fc",
+                        "ft",
+                        ty(e),
+                        lambda fail: [
+                            e.let("ft0", tm.member_type(e, in_(e, "keys"), in_(e, "elems"), e.v("key"))),
+                            e.if_only(
+                                e.not_(e.fld(e.v("ft0"), "is_some")),
+                                fail(
+                                    e.cat(
+                                        e.s("glsl: "),
+                                        in_(e, "name"),
+                                        e.s(" has no field "),
+                                        tm.key_str(e, e.v("key")),
+                                    )
                                 ),
                             ),
-                        ),
+                            e.let("ft", e.fld(e.v("ft0"), "value")),
+                        ],
                     ),
+                    tm.fail_gathered(e, "__fc", tm.fail_ret(e)),
+                    tm.part_value(e, "s"),
+                    tm.part_value(e, "ft"),
                     e.ret(
-                        err_cve(
+                        ok_cve(
                             e,
-                            loc(e),
-                            e.cat(
-                                e.s("glsl: "),
-                                in_(e, "name"),
-                                e.s(" has no field "),
-                                tm.key_str(e, e.v("key")),
+                            cv_of(
+                                e,
+                                cve_code(e, e.v("s")),
+                                _gval_new(
+                                    e,
+                                    e.v("ft"),
+                                    e.cat(
+                                        _gv_expr(e, e.v("s")),
+                                        e.s("."),
+                                        _member_ident(e, in_(e, "keys"), e.v("key")),
+                                    ),
+                                ),
                             ),
                         )
                     ),
@@ -1998,74 +2094,101 @@ def _def_refs(e, x):
                 body(
                     e,
                     e.let("out", insts_new(e)),
-                    e.let("f", _operand_m(e, outer(e), a(e, "function"))),
-                    _append_code(e, e.v("out"), cve_code(e, e.v("f"))),
-                    count_let(e, "np"),
-                    count_loop(e, "np", in_(e, "params")),
-                    # one parameter takes the argument itself (a tuple-viewed value too); more take its elements
-                    e.let(
-                        "elems",
-                        e.if_else(
-                            e.eq(e.fld(e.v("np"), "v"), num(e, 1)),
-                            e.list_new(e.mb.types_cve(), a(e, "argument")),
-                            _elements_m(e, a(e, "argument")),
-                        ),
-                    ),
-                    count_let(e, "ne"),
-                    count_loop(e, "ne", e.v("elems")),
-                    e.if_only(
-                        e.not_(e.eq(e.fld(e.v("ne"), "v"), e.fld(e.v("np"), "v"))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                e.cat(
-                                    e.s("glsl: call has "),
-                                    to_str(e, e.fld(e.v("ne"), "v")),
-                                    e.s(" arguments but the function takes "),
-                                    to_str(e, e.fld(e.v("np"), "v")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let("pmap", e.map_new(str_(e), ty(e))),
-                    e.let("pn", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        in_(e, "params"),
-                        "p",
-                        e.seq(
-                            e.call_m(
-                                e.v("pmap"),
-                                "put",
-                                e.tup(to_str(e, e.fld(e.v("pn"), "v")), e.v("p")),
-                            ),
-                            e.incr(e.fld(e.v("pn"), "v")),
-                        ),
+                    # the callee, the argument count and every argument are converted before any failure
+                    # leaves: the errors of all of them are the call's
+                    tm.gather_let(e, "__gc"),
+                    tm.part_opt(
+                        e,
+                        "__gc",
+                        "f",
+                        cve_t(e),
+                        lambda fail: [
+                            e.let("f", tm.unwrap_or(e, _operand_er(e, outer(e), a(e, "function")), fail)),
+                            _append_code(e, e.v("out"), cve_code(e, e.v("f"))),
+                        ],
                     ),
                     e.let("exprs", e.list_new(str_(e))),
-                    e.let("i", e.rec(e.p("v", e.int_of(0)))),
-                    e.foreach(
-                        e.v("elems"),
-                        "ec",
+                    e.mb.labeled(
+                        "__gas",
                         e.seq(
+                            count_let(e, "np"),
+                            count_loop(e, "np", in_(e, "params")),
+                            # one parameter takes the argument itself (a tuple-viewed value too); more take its
+                            # elements
                             e.let(
-                                "v",
-                                _operand_m(
-                                    e,
-                                    e.call_m(
-                                        e.v("pmap"),
-                                        "get",
-                                        to_str(e, e.fld(e.v("i"), "v")),
+                                "elems",
+                                e.if_else(
+                                    e.eq(e.fld(e.v("np"), "v"), num(e, 1)),
+                                    e.list_new(e.mb.types_cve(), a(e, "argument")),
+                                    tm.unwrap_or(
+                                        e,
+                                        as_er(e, _elements(e, a(e, "argument")), e.list_type(e.mb.types_cve())),
+                                        tm.fail_collect(e, "__gc", e.mb.return_label("__gas")),
                                     ),
-                                    e.v("ec"),
                                 ),
                             ),
-                            _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                            push(e, e.v("exprs"), _gv_expr(e, e.v("v"))),
-                            e.incr(e.fld(e.v("i"), "v")),
+                            count_let(e, "ne"),
+                            count_loop(e, "ne", e.v("elems")),
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("ne"), "v"), e.fld(e.v("np"), "v"))),
+                                tm.fail_collect(e, "__gc", e.mb.return_label("__gas"))(
+                                    e.cat(
+                                        e.s("glsl: call has "),
+                                        to_str(e, e.fld(e.v("ne"), "v")),
+                                        e.s(" arguments but the function takes "),
+                                        to_str(e, e.fld(e.v("np"), "v")),
+                                    ),
+                                ),
+                            ),
+                            e.let("pmap", e.map_new(str_(e), ty(e))),
+                            e.let("pn", e.rec(e.p("v", e.int_of(0)))),
+                            e.foreach(
+                                in_(e, "params"),
+                                "p",
+                                e.seq(
+                                    e.call_m(
+                                        e.v("pmap"),
+                                        "put",
+                                        e.tup(to_str(e, e.fld(e.v("pn"), "v")), e.v("p")),
+                                    ),
+                                    e.incr(e.fld(e.v("pn"), "v")),
+                                ),
+                            ),
+                            e.let("i", e.rec(e.p("v", e.int_of(0)))),
+                            e.foreach(
+                                e.v("elems"),
+                                "ec",
+                                e.seq(
+                                    e.mb.labeled(
+                                        "__gal",
+                                        e.seq(
+                                            e.let(
+                                                "v",
+                                                tm.unwrap_or(
+                                                    e,
+                                                    _operand_er(
+                                                        e,
+                                                        e.call_m(
+                                                            e.v("pmap"),
+                                                            "get",
+                                                            to_str(e, e.fld(e.v("i"), "v")),
+                                                        ),
+                                                        e.v("ec"),
+                                                    ),
+                                                    tm.fail_collect(e, "__gc", e.mb.return_label("__gal")),
+                                                ),
+                                            ),
+                                            _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                                            push(e, e.v("exprs"), _gv_expr(e, e.v("v"))),
+                                        ),
+                                    ),
+                                    e.incr(e.fld(e.v("i"), "v")),
+                                ),
+                            ),
                         ),
                     ),
+                    tm.fail_gathered(e, "__gc", tm.fail_ret(e)),
+                    tm.part_value(e, "f"),
                     e.let(
                         "call",
                         e.cat(
@@ -2792,7 +2915,7 @@ def _def_module(e, x):
                         "v",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 _operand(
                                     e,
@@ -2886,38 +3009,44 @@ def _def_module(e, x):
     )
 
 
-def _if_branch_stmts(e, cv_var):
+def _if_branch_stmts(e, cv_var, c, label):
+    """An `if` arm's accounting over its result `cv_var`, a block labeled `label`: its errors are added to the
+    expr_err list `c` and leave the block."""
+    fail = tm.fail_collect(e, c, e.mb.return_label(label))
     valued = and_b(e, cve_has(e, e.v(cv_var)), _is_glsl(e, xx(e), e.v(cv_var)))
-    return e.seq(
-        e.if_only(
-            and_b(e, cve_has(e, e.v(cv_var)), e.not_(_is_glsl(e, xx(e), e.v(cv_var)))),
-            ret_m(e, err_cve(e, loc(e), "if branches must yield glsl values")),
-        ),
-        tm.arms_branch(
-            e,
-            cv_var,
-            valued,
-            [
-                tm.arms_first_valued(e, cve_type(e, e.v(cv_var))),
-                e.let("bv", _operand_m(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var))),
-                _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
-                push(
-                    e,
-                    e.v("bo"),
-                    inst_writes(
+    return e.mb.labeled(
+        label,
+        e.seq(
+            e.if_only(
+                and_b(e, cve_has(e, e.v(cv_var)), e.not_(_is_glsl(e, xx(e), e.v(cv_var)))),
+                fail("if branches must yield glsl values"),
+            ),
+            tm.arms_branch(
+                e,
+                cv_var,
+                valued,
+                [
+                    tm.arms_first_valued(e, cve_type(e, e.v(cv_var))),
+                    e.let("bv", tm.unwrap_or(e, _operand_er(e, e.fld(e.v("st"), "ty", "value"), e.v(cv_var)), fail)),
+                    _append_code(e, e.v("bo"), cve_code(e, e.v("bv"))),
+                    push(
                         e,
-                        e.cat(
-                            e.fld(e.v("st"), "res"),
-                            e.s(" = "),
-                            _gv_expr(e, e.v("bv")),
-                            e.s(";"),
+                        e.v("bo"),
+                        inst_writes(
+                            e,
+                            e.cat(
+                                e.fld(e.v("st"), "res"),
+                                e.s(" = "),
+                                _gv_expr(e, e.v("bv")),
+                                e.s(";"),
+                            ),
+                            e.list_new(str_(e), e.fld(e.v("st"), "res")),
                         ),
-                        e.list_new(str_(e), e.fld(e.v("st"), "res")),
                     ),
-                ),
-            ],
-            [_append_code(e, e.v("bo"), cve_code(e, e.v(cv_var)))],
-            [],
+                ],
+                [_append_code(e, e.v("bo"), cve_code(e, e.v(cv_var)))],
+                [],
+            ),
         ),
     )
 
@@ -2936,7 +3065,7 @@ def _return_body(e, cv):
         ),
         e.let("rt", cve_type(e, cv)),
         e.ret(
-            try_er(
+            as_er(
                 e,
                 _operand(
                     e,
@@ -3130,27 +3259,39 @@ def _def_target(e, x):
                     count_loop(e, "nc", a(e, "conditions")),
                     e.let("ci", e.rec(e.p("v", e.int_of(0)))),
                     e.let("boolt", e.mb.as_(_scalar_t(e, "bool"), ty(e))),
+                    # every arm's condition and value are converted before any failure leaves: the errors of all
+                    # of them are the if's
+                    tm.gather_let(e, "__ic"),
                     e.foreach(
                         a(e, "conditions"),
                         "br",
                         e.seq(
-                            e.let(
-                                "c",
-                                _operand_m(e, e.v("boolt"), e.fld(e.v("br"), "condition")),
-                            ),
-                            _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                            push(
-                                e,
-                                e.v("out"),
-                                ctl_inst(
-                                    e,
-                                    "if",
-                                    e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")),
+                            e.mb.labeled(
+                                "__icl",
+                                e.seq(
+                                    e.let(
+                                        "c",
+                                        tm.unwrap_or(
+                                            e,
+                                            _operand_er(e, e.v("boolt"), e.fld(e.v("br"), "condition")),
+                                            tm.fail_collect(e, "__ic", e.mb.return_label("__icl")),
+                                        ),
+                                    ),
+                                    _append_code(e, e.v("out"), cve_code(e, e.v("c"))),
+                                    push(
+                                        e,
+                                        e.v("out"),
+                                        ctl_inst(
+                                            e,
+                                            "if",
+                                            e.cat(e.s("if ("), _gv_expr(e, e.v("c")), e.s(") {")),
+                                        ),
+                                    ),
                                 ),
                             ),
                             e.let("bo", insts_new(e)),
                             e.let("b", e.fld(e.v("br"), "body")),
-                            _if_branch_stmts(e, "b"),
+                            _if_branch_stmts(e, "b", "__ic", "__ibl"),
                             _push_all(e, e.v("bo")),
                             e.incr(e.fld(e.v("ci"), "v")),
                             e.if_else(
@@ -3169,11 +3310,12 @@ def _def_target(e, x):
                         e.seq(
                             e.let("bo", insts_new(e)),
                             e.let("b", e.fld(a(e, "else"), "value")),
-                            _if_branch_stmts(e, "b"),
+                            _if_branch_stmts(e, "b", "__ic", "__iel"),
                             _push_all(e, e.v("bo")),
                             push(e, e.v("out"), ctl_inst(e, "close", "}")),
                         ),
                     ),
+                    tm.fail_gathered(e, "__ic", tm.fail_ret(e)),
                     e.if_only(e.not_(e.fld(a(e, "else"), "is_some")), tm.arms_no_else(e)),
                     e.let(
                         "depth",
@@ -3256,6 +3398,16 @@ def _want_list(e, *keys):
     return e.list_new(str_(e), *items)
 
 
+def _fail_fn(e):
+    """The `fail` of a failing host function (`fn_fails`): its errors leave it."""
+    return tm.Fail(lambda msg: fail_err(e, loc(e), msg), lambda errs: tm.fail_errs(e, errs), True)
+
+
+def _field_fail(e, label):
+    """The `fail` of one part of `h_fields`: its errors are added to `__hfc` and it leaves the block `label`."""
+    return tm.fail_collect(e, "__hfc", e.mb.return_label(label))
+
+
 def _def_hooks(e, x):
     _fn_def(e, x, "h_var_code", str_(e), str_(e))
     _fn_def(
@@ -3265,7 +3417,7 @@ def _def_hooks(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(t(e, "gfield")),
     )
-    fn_throws(e, "h_fields", errs_t(e))
+    fn_fails(e, "h_fields")
     fn_impl(
         e,
         x,
@@ -3325,108 +3477,129 @@ def _def_hooks(e, x):
             e,
             e.let("fields", e.list_new(lt(e, "gfield"))),
             e.let("pairs", _elements(e, a(e, "cv"))),
+            # every field is checked before any failure leaves: the errors of all of them are the block's
+            tm.gather_let(e, "__hfc"),
             e.foreach(
                 e.v("pairs"),
                 "pc",
-                e.seq(
-                    e.let("pair", _elements(e, e.v("pc"))),
-                    count_let(e, "n2"),
-                    count_loop(e, "n2", e.v("pair")),
-                    e.if_only(
-                        e.not_(e.eq(e.fld(e.v("n2"), "v"), num(e, 2))),
-                        throw_err(e, loc(e), "glsl: a block field is a (key, type) tuple"),
-                    ),
-                    e.let("i", e.rec(e.p("v", e.int_of(0)))),
-                    e.let("fkey", e.rec(e.p("v", e.opt_none(e.mb.types_constkey())))),
-                    e.foreach(
-                        e.v("pair"),
-                        "pe",
-                        e.seq(
-                            e.if_only(
-                                e.eq(e.fld(e.v("i"), "v"), num(e, 0)),
-                                e.seq(
-                                    e.mb.set(
-                                        e.fld(e.v("fkey"), "v"),
-                                        e.call(
-                                            e.eval_builtin("constkey_extract"),
-                                            e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, e.v("pe")))),
-                                        ),
-                                    ),
-                                    e.if_only(
-                                        e.not_(e.fld(e.fld(e.v("fkey"), "v"), "is_some")),
-                                        throw_err(e, loc(e), "glsl: a block field's key must be a constant key"),
-                                    ),
-                                ),
+                e.mb.labeled(
+                    "__hfl",
+                    e.seq(
+                        e.let(
+                            "pair",
+                            tm.unwrap_or(
+                                e,
+                                as_er(e, _elements(e, e.v("pc")), e.list_type(e.mb.types_cve())),
+                                _field_fail(e, "__hfl"),
                             ),
-                            e.if_only(
-                                e.eq(e.fld(e.v("i"), "v"), num(e, 1)),
-                                e.seq(
-                                    e.let("ptycv", e.v("pe")),
-                                    e.let(
-                                        "tk",
-                                        lookup(
-                                            e,
-                                            xx(e),
-                                            cve_type(e, e.v("ptycv")),
-                                            asp_iface(e, "type"),
-                                        ),
-                                    ),
-                                    e.if_only(
-                                        e.not_(e.fld(e.v("tk"), "is_some")),
-                                        throw_err(
-                                            e,
-                                            loc(e),
-                                            "glsl: block field type must be a constant type",
-                                        ),
-                                    ),
-                                    e.let(
-                                        "fty",
-                                        bim(
-                                            e,
-                                            asp_iface(e, "type"),
-                                            "type",
-                                            e.fld(e.v("tk"), "value"),
-                                            cve_value(e, e.v("ptycv")),
-                                        ),
-                                    ),
-                                    e.if_only(
-                                        e.not_(
-                                            or_b(
-                                                e,
-                                                has(e, xx(e), e.v("fty"), "gscalar"),
-                                                or_b(
-                                                    e,
-                                                    has(e, xx(e), e.v("fty"), "gvec"),
-                                                    has(e, xx(e), e.v("fty"), "gmat"),
+                        ),
+                        count_let(e, "n2"),
+                        count_loop(e, "n2", e.v("pair")),
+                        e.if_only(
+                            e.not_(e.eq(e.fld(e.v("n2"), "v"), num(e, 2))),
+                            _field_fail(e, "__hfl")("glsl: a block field is a (key, type) tuple"),
+                        ),
+                        e.let("i", e.rec(e.p("v", e.int_of(0)))),
+                        e.let("fkey", e.rec(e.p("v", e.opt_none(e.mb.types_constkey())))),
+                        e.foreach(
+                            e.v("pair"),
+                            "pe",
+                            e.seq(
+                                e.if_only(
+                                    e.eq(e.fld(e.v("i"), "v"), num(e, 0)),
+                                    e.mb.labeled(
+                                        "__hfk",
+                                        e.seq(
+                                            e.mb.set(
+                                                e.fld(e.v("fkey"), "v"),
+                                                e.call(
+                                                    e.eval_builtin("constkey_extract"),
+                                                    e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, e.v("pe")))),
                                                 ),
-                                            )
-                                        ),
-                                        throw_err(
-                                            e,
-                                            loc(e),
-                                            e.cat(
-                                                e.s("glsl: a block field cannot have type "),
-                                                ty_desc(e, e.v("fty")),
+                                            ),
+                                            e.if_only(
+                                                e.not_(e.fld(e.fld(e.v("fkey"), "v"), "is_some")),
+                                                _field_fail(e, "__hfk")(
+                                                    "glsl: a block field's key must be a constant key"
+                                                ),
                                             ),
                                         ),
                                     ),
-                                    push(
-                                        e,
-                                        e.v("fields"),
-                                        mk(
-                                            e,
-                                            "gfield",
-                                            e.p("key", e.fld(e.fld(e.v("fkey"), "v"), "value")),
-                                            e.p("ty", e.v("fty")),
+                                ),
+                                e.if_only(
+                                    e.eq(e.fld(e.v("i"), "v"), num(e, 1)),
+                                    e.mb.labeled(
+                                        "__hft",
+                                        e.seq(
+                                            e.let("ptycv", e.v("pe")),
+                                            e.let(
+                                                "tk",
+                                                lookup(
+                                                    e,
+                                                    xx(e),
+                                                    cve_type(e, e.v("ptycv")),
+                                                    asp_iface(e, "type"),
+                                                ),
+                                            ),
+                                            e.if_only(
+                                                e.not_(e.fld(e.v("tk"), "is_some")),
+                                                _field_fail(e, "__hft")(
+                                                    "glsl: block field type must be a constant type"
+                                                ),
+                                            ),
+                                            e.let(
+                                                "fty",
+                                                bim(
+                                                    e,
+                                                    asp_iface(e, "type"),
+                                                    "type",
+                                                    e.fld(e.v("tk"), "value"),
+                                                    cve_value(e, e.v("ptycv")),
+                                                ),
+                                            ),
+                                            e.if_only(
+                                                e.not_(
+                                                    or_b(
+                                                        e,
+                                                        has(e, xx(e), e.v("fty"), "gscalar"),
+                                                        or_b(
+                                                            e,
+                                                            has(e, xx(e), e.v("fty"), "gvec"),
+                                                            has(e, xx(e), e.v("fty"), "gmat"),
+                                                        ),
+                                                    )
+                                                ),
+                                                _field_fail(e, "__hft")(
+                                                    e.cat(
+                                                        e.s("glsl: a block field cannot have type "),
+                                                        ty_desc(e, e.v("fty")),
+                                                    ),
+                                                ),
+                                            ),
+                                            # a field whose key failed is left out (its errors leave the function)
+                                            e.if_only(
+                                                e.fld(e.fld(e.v("fkey"), "v"), "is_some"),
+                                                push(
+                                                    e,
+                                                    e.v("fields"),
+                                                    mk(
+                                                        e,
+                                                        "gfield",
+                                                        e.p("key", e.fld(e.fld(e.v("fkey"), "v"), "value")),
+                                                        e.p("ty", e.v("fty")),
+                                                    ),
+                                                ),
+                                            ),
                                         ),
                                     ),
                                 ),
+                                e.incr(e.fld(e.v("i"), "v")),
                             ),
-                            e.incr(e.fld(e.v("i"), "v")),
                         ),
                     ),
                 ),
             ),
+            tm.fail_gathered(e, "__hfc", _fail_fn(e)),
             e.ret(e.v("fields")),
         ),
     )
@@ -3628,6 +3801,7 @@ def _definition_fns(e, x):
             ),
             e.mb.eval_value(),
         )
+        tm.fn_module_throws(e, "c_" + kind)
         fn_impl(
             e,
             x,
@@ -3662,7 +3836,7 @@ def _definition_fns(e, x):
                 ),
                 e.let(
                     "sym",
-                    tm.must_v(
+                    tm.module_must(
                         e,
                         e.call_m(
                             a(e, "mod"),
@@ -3729,6 +3903,9 @@ def _declaration_fns(e, y):
             e.rec(*[e.p(n, t_) for n, t_ in fields]),
             e.mb.eval_value(),
         )
+        if kind in ("func_fn", "export_fn"):
+            # Their bodies compile at the call: the errors are thrown to the module's top level.
+            tm.fn_module_throws(e, kind)
         args = [e.p(n, e.call_m(a(e, n), "m", e.tup()) if n == "mod" else a(e, n)) for n, _ in fields]
         tm.fn_impl(
             e,
@@ -3917,70 +4094,71 @@ def _def_builtins(e, x):
                     e.let("mod", _xmod(e)),
                     e.let("elems", _elements_m(e, a(e, "argument"))),
                     e.let("descs", e.list_new(lt(e, "gargd_u"))),
-                    e.foreach(
-                        e.v("elems"),
-                        "ec",
-                        e.seq(
-                            e.if_only(
-                                e.not_(cve_has(e, e.v("ec"))),
-                                ret_m(e, err_cve(e, loc(e), "argument has no value")),
-                            ),
-                            e.let("et0", cve_type(e, e.v("ec"))),
-                            e.if_else(
-                                or_b(
-                                    e,
-                                    has(e, xx(e), e.v("et0"), "gtype"),
-                                    has(e, xx(e), e.v("et0"), "ggtype_m"),
+                    # every argument is checked before any failure leaves: the errors of all of them are the call's
+                    *tm.parts_each(
+                        e,
+                        tm.fail_ret(e),
+                        "bd",
+                        lambda part: e.foreach(
+                            e.v("elems"),
+                            "ec",
+                            part.block(
+                                e.if_only(
+                                    e.not_(cve_has(e, e.v("ec"))),
+                                    part.fail("argument has no value"),
                                 ),
-                                e.seq(
-                                    e.let(
-                                        "et",
-                                        e.if_else(
-                                            has(e, xx(e), e.v("et0"), "ggtype_m"),
-                                            acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
-                                            e.v("et0"),
-                                        ),
-                                    ),
-                                    push(
-                                        e,
-                                        e.v("descs"),
-                                        e.call(
-                                            e.lower_v("gad_typed"),
-                                            _desc_of(e, xx(e), e.v("et")),
-                                        ),
-                                    ),
-                                ),
+                                e.let("et0", cve_type(e, e.v("ec"))),
                                 e.if_else(
-                                    has_b(
+                                    or_b(
                                         e,
-                                        xx(e),
-                                        e.v("et0"),
-                                        e.eval_builtin("aspect_bool_const"),
+                                        has(e, xx(e), e.v("et0"), "gtype"),
+                                        has(e, xx(e), e.v("et0"), "ggtype_m"),
                                     ),
-                                    push(
-                                        e,
-                                        e.v("descs"),
-                                        e.call(
-                                            e.lower_v("gad_typed"),
-                                            e.rec(
-                                                e.p("kind", e.dstr("bool")),
-                                                e.p("n", e.int_of(1)),
-                                                e.p("mat", dfalse(e)),
+                                    e.seq(
+                                        e.let(
+                                            "et",
+                                            e.if_else(
+                                                has(e, xx(e), e.v("et0"), "ggtype_m"),
+                                                acc(e, xx(e), e.v("et0"), "ggtype_m", "base"),
+                                                e.v("et0"),
+                                            ),
+                                        ),
+                                        push(
+                                            e,
+                                            e.v("descs"),
+                                            e.call(
+                                                e.lower_v("gad_typed"),
+                                                _desc_of(e, xx(e), e.v("et")),
                                             ),
                                         ),
                                     ),
                                     e.if_else(
-                                        is_const(e, xx(e), e.v("et0")),
+                                        has_b(
+                                            e,
+                                            xx(e),
+                                            e.v("et0"),
+                                            e.eval_builtin("aspect_bool_const"),
+                                        ),
                                         push(
                                             e,
                                             e.v("descs"),
-                                            e.call(e.lower_v("gad_num"), e.tup()),
+                                            e.call(
+                                                e.lower_v("gad_typed"),
+                                                e.rec(
+                                                    e.p("kind", e.dstr("bool")),
+                                                    e.p("n", e.int_of(1)),
+                                                    e.p("mat", dfalse(e)),
+                                                ),
+                                            ),
                                         ),
-                                        ret_m(
-                                            e,
-                                            err_cve(
+                                        e.if_else(
+                                            is_const(e, xx(e), e.v("et0")),
+                                            push(
                                                 e,
-                                                loc(e),
+                                                e.v("descs"),
+                                                e.call(e.lower_v("gad_num"), e.tup()),
+                                            ),
+                                            part.fail(
                                                 e.cat(
                                                     e.s("glsl: "),
                                                     ty_desc(e, e.v("et0")),
@@ -4109,54 +4287,64 @@ def _def_builtins(e, x):
                     e.let("exprs", e.list_new(str_(e))),
                     e.let("i", e.rec(e.p("v", e.int_of(0)))),
                     e.let("rty", e.rec(e.p("v", e.option_type_lowered_none()))),
-                    e.foreach(
-                        e.v("parts"),
-                        "pd",
-                        e.seq(
-                            e.let("pty", _type_of(e, hf(e, "h_parse_desc", e.v("pd")))),
-                            e.if_only(
-                                e.eq(e.fld(e.v("i"), "v"), num(e, 0)),
-                                e.mb.set(
-                                    e.fld(e.v("rty"), "v"),
-                                    e.option_type_lowered_some(e.v("pty")),
+                    # every argument is converted before any failure leaves: the errors of all of them are the call's
+                    *tm.parts_each(
+                        e,
+                        tm.fail_ret(e),
+                        "bo",
+                        lambda part: e.foreach(
+                            e.v("parts"),
+                            "pd",
+                            e.seq(
+                                e.let("pty", _type_of(e, hf(e, "h_parse_desc", e.v("pd")))),
+                                e.if_only(
+                                    e.eq(e.fld(e.v("i"), "v"), num(e, 0)),
+                                    e.mb.set(
+                                        e.fld(e.v("rty"), "v"),
+                                        e.option_type_lowered_some(e.v("pty")),
+                                    ),
                                 ),
-                            ),
-                            e.if_only(
-                                e.mb.operator_gt(e.fld(e.v("i"), "v"), num(e, 0)),
-                                e.seq(
-                                    e.let("j", e.rec(e.p("v", e.int_of(1)))),
-                                    e.foreach(
-                                        e.v("elems"),
-                                        "ec",
-                                        e.seq(
-                                            e.if_only(
-                                                e.eq(
-                                                    e.fld(e.v("j"), "v"),
-                                                    e.fld(e.v("i"), "v"),
+                                e.if_only(
+                                    e.mb.operator_gt(e.fld(e.v("i"), "v"), num(e, 0)),
+                                    e.seq(
+                                        e.let("j", e.rec(e.p("v", e.int_of(1)))),
+                                        e.foreach(
+                                            e.v("elems"),
+                                            "ec",
+                                            e.seq(
+                                                e.if_only(
+                                                    e.eq(
+                                                        e.fld(e.v("j"), "v"),
+                                                        e.fld(e.v("i"), "v"),
+                                                    ),
+                                                    part.block(
+                                                        e.let(
+                                                            "ev",
+                                                            tm.unwrap_or(
+                                                                e,
+                                                                _operand_er(e, e.v("pty"), e.v("ec")),
+                                                                part.fail,
+                                                            ),
+                                                        ),
+                                                        _append_code(
+                                                            e,
+                                                            e.v("out"),
+                                                            cve_code(e, e.v("ev")),
+                                                        ),
+                                                        push(
+                                                            e,
+                                                            e.v("exprs"),
+                                                            _gv_expr(e, e.v("ev")),
+                                                        ),
+                                                    ),
                                                 ),
-                                                e.seq(
-                                                    e.let(
-                                                        "ev",
-                                                        _operand_m(e, e.v("pty"), e.v("ec")),
-                                                    ),
-                                                    _append_code(
-                                                        e,
-                                                        e.v("out"),
-                                                        cve_code(e, e.v("ev")),
-                                                    ),
-                                                    push(
-                                                        e,
-                                                        e.v("exprs"),
-                                                        _gv_expr(e, e.v("ev")),
-                                                    ),
-                                                ),
+                                                e.incr(e.fld(e.v("j"), "v")),
                                             ),
-                                            e.incr(e.fld(e.v("j"), "v")),
                                         ),
                                     ),
                                 ),
+                                e.incr(e.fld(e.v("i"), "v")),
                             ),
-                            e.incr(e.fld(e.v("i"), "v")),
                         ),
                     ),
                     e.ret(
@@ -4191,6 +4379,7 @@ def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     # A builtin call argument's descriptor: a glsl type's descriptor, or a numeric constant (any non-bool scalar).
     x.append(e.let("gargd_u", e.call_m0(e.v("d"), "union")))
@@ -4589,7 +4778,7 @@ def _def_data(e, x):
             e.mb.eval_binding(),
             e.p(
                 "use",
-                cv_of(e, a(e, "code"), _gval_new(e, in_(e, "ty"), in_(e, "name"))),
+                ok_cve(e, cv_of(e, a(e, "code"), _gval_new(e, in_(e, "ty"), in_(e, "name")))),
             ),
             e.p("drop", binding_drop_body(e)),
             e.p("fork", outer(e)),
@@ -4681,7 +4870,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_operand", errs_t(e))
+    fn_fails(e, "h_operand")
     _fn_def(e, x, "h_const_str", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), str_(e))
     _fn_def(
         e,
@@ -4710,7 +4899,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_arith", errs_t(e))
+    fn_fails(e, "h_arith")
     _fn_def(
         e,
         x,
@@ -4725,7 +4914,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_ushr", errs_t(e))
+    fn_fails(e, "h_ushr")
     _fn_def(
         e,
         x,
@@ -4741,7 +4930,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_logic", errs_t(e))
+    fn_fails(e, "h_logic")
     _fn_def(
         e,
         x,
@@ -4757,7 +4946,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_cmp", errs_t(e))
+    fn_fails(e, "h_cmp")
     _fn_def(
         e,
         x,
@@ -4772,7 +4961,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_unop", errs_t(e))
+    fn_fails(e, "h_unop")
     _fn_def(e, x, "h_gval", e.rec(e.p("xx", xx_t(e)), e.p("cv", cve_t(e))), cve_t(e))
     _fn_def(
         e,
@@ -4787,7 +4976,7 @@ def _def_helpers(e, x):
         ),
         cve_t(e),
     )
-    fn_throws(e, "h_construct", errs_t(e))
+    fn_fails(e, "h_construct")
     _fn_def(e, x, "h_components", e.rec(e.p("xx", xx_t(e)), e.p("ty", ty(e))), int_t(e))
     _fn_def(
         e,
@@ -4796,7 +4985,7 @@ def _def_helpers(e, x):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(e.mb.types_cve()),
     )
-    fn_throws(e, "h_elements", errs_t(e))
+    fn_fails(e, "h_elements")
     fn_impl(
         e,
         x,
@@ -4806,15 +4995,23 @@ def _def_helpers(e, x):
             e.let("els", e.list_new(e.mb.types_cve())),
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "argument has no value"),
+                fail_err(e, loc(e), "argument has no value"),
             ),
             e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_else(
                 e.fld(e.v("tk"), "is_some"),
-                e.foreach(
-                    e.fld(e.v("tk"), "value"),
-                    "er",
-                    push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
+                # every element is taken before any failure leaves: the errors of all of them are the tuple's
+                e.seq(
+                    *tm.parts_each(
+                        e,
+                        _fail_fn(e),
+                        "he",
+                        lambda part: e.foreach(
+                            e.fld(e.v("tk"), "value"),
+                            "er",
+                            part.block(push(e, e.v("els"), tm.unwrap_or(e, e.v("er"), part.fail))),
+                        ),
+                    ),
                 ),
                 push(e, e.v("els"), a(e, "cv")),
             ),
@@ -4836,15 +5033,11 @@ def _def_helpers(e, x):
                     e.p("none", insts_new(e)),
                     e.p(
                         "target",
-                        e.match_of(
+                        e.match_er(
                             e.call_m(e.v("c"), "cast", lt(e, "gcode")),
                             "r",
-                            None,
-                            e.p("ok", e.call_m(e.v("r"), "insts", e.tup())),
-                            e.p(
-                                "errs",
-                                e.mb.panic(e.s("glsl: code belongs to another target")),
-                            ),
+                            e.call_m(e.v("r"), "insts", e.tup()),
+                            e.mb.panic(e.s("glsl: code belongs to another target")),
                         ),
                     ),
                 )
@@ -5129,9 +5322,9 @@ def _def_helpers(e, x):
             e,
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "operand has no value"),
+                fail_err(e, loc(e), "operand has no value"),
             ),
-            e.ret(unwrap_cve_t(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))),
+            e.ret(must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv")))),
         ),
     )
     fn_impl(

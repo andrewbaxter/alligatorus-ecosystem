@@ -27,7 +27,7 @@ an allocation that fails traps, as does a capacity whose array byte size no long
 from .. import target_mb as tm
 
 from ..memory import destructor, readonly
-from ..core import values
+from ..core import errs, values
 from ..eco_mb import p
 from ..memory.destructor import (
     refuse_borrow_part,
@@ -843,17 +843,13 @@ def _setup(e, tg, lay, with_values, out):
     """
     label = "map.type" if with_values else "set.type"
     # The places' type: read-only, so a user cannot desynchronize the length and capacity.
-    out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32")
+    out += tm.macros_deferred(
+        e,
+        label,
+        (e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32", None, ()),
+        *([(e.fld(e.v("option"), "type"), e.lower(e.v("vptr_t")), "opt", ["type"], ["of"])] if with_values else []),
+    )
     if with_values:
-        out += tm.macro_types(
-            e,
-            label,
-            e.fld(e.v("option"), "type"),
-            e.lower(e.v("vptr_t")),
-            "opt",
-            ["type"],
-            ["of"],
-        )
         out.append(e.let("opt_t", e.v("opt_type")))
         out.append(
             e.let(
@@ -1034,6 +1030,7 @@ def module(e, kind, with_values):
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
@@ -1087,9 +1084,32 @@ def module(e, kind, with_values):
     ]
     if with_values:
         parts.extend(tuple_elements(e, full + ": argument must be a tuple of 2", e.v("argv"), "parts", 2))
-        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(0)), "key"))
-        parts.extend(const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(1)), "value"))
-        parts.append(refuse_borrow_part(e, full, e.s("the value type"), e.v("value"), fail_ret(e)))
+        # the key and value types, each with its checks: the errors of both together
+        parts.append(tm.gather_let(e, "__kvc"))
+        parts.append(
+            tm.part_opt(
+                e,
+                "__kvc",
+                "key",
+                ty(e),
+                lambda fail: const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(0)), "key", fail),
+            )
+        )
+        parts.append(
+            tm.part_opt(
+                e,
+                "__kvc",
+                "value",
+                ty(e),
+                lambda fail: [
+                    *const_type_arg(e, full, e.call_m(e.v("parts"), "get", e.int_of(1)), "value", fail),
+                    refuse_borrow_part(e, full, e.s("the value type"), e.v("value"), fail),
+                ],
+            )
+        )
+        parts.append(tm.fail_gathered(e, "__kvc", fail_ret(e)))
+        parts.append(tm.part_value(e, "key"))
+        parts.append(tm.part_value(e, "value"))
         parts.append(
             e.let(
                 "floor",
@@ -1110,8 +1130,13 @@ def module(e, kind, with_values):
         parts.append(e.let("floor", floor_join(e, floor_none(e), e.v("key"), cve_t(e))))
         parts.append(e.let("value_size", e.int_of(0)))
         parts.append(e.let("value_drops", e.mb.as_(e.b(False), bool_t(e))))
-    parts.append(refuse_borrow_part(e, full, e.s("the key type"), e.v("key"), fail_ret(e)))
-    parts.extend(size_of(e, full, e.v("key"), "key_size"))
+    # the key type's checks: all their errors together
+    key_fail = tm.fail_collect(e, "__kc", e.seq())
+    parts.append(tm.gather_let(e, "__kc"))
+    parts.append(refuse_borrow_part(e, full, e.s("the key type"), e.v("key"), key_fail))
+    parts.append(
+        tm.part_opt(e, "__kc", "key_size", tm.int_t(e), lambda fail: size_of(e, full, e.v("key"), "key_size", fail))
+    )
     # A key that drops is stored as itself and borrowed for the lookups (`kref`, its shared borrow type).
     parts.append(e.let("key_drops", has_b(e, xx(e), e.v("key"), drop_i(e))))
     parts.append(
@@ -1127,26 +1152,23 @@ def module(e, kind, with_values):
             ),
         )
     )
-    # The largest capacities whose array byte sizes the 32-bit size arithmetic handles.
-    parts.append(e.let("max_cap_k", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("key_size"))))
     for iface, what in [("hash_i", "hash"), ("eq_i", "eq")]:
         parts.append(
             e.if_only(
                 e.not_(has_b(e, xx(e), e.v("key"), e.lower(e.fld(e.v("values"), iface)))),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s(full + ": key type "),
-                            ty_desc(e, e.v("key")),
-                            e.s(" has no " + what + " aspect"),
-                        ),
-                    ),
+                key_fail(
+                    e.cat(
+                        e.s(full + ": key type "),
+                        ty_desc(e, e.v("key")),
+                        e.s(" has no " + what + " aspect"),
+                    )
                 ),
             )
         )
+    parts.append(tm.fail_gathered(e, "__kc", fail_ret(e)))
+    parts.append(tm.part_value(e, "key_size"))
+    # The largest capacities whose array byte sizes the 32-bit size arithmetic handles.
+    parts.append(e.let("max_cap_k", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("key_size"))))
     name_parts = [e.s(label + "_"), ident_of(e, ty_desc(e, e.v("key")))]
     if with_values:
         name_parts += [e.s("_"), ident_of(e, ty_desc(e, e.v("value")))]

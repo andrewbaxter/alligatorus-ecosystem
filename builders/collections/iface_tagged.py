@@ -211,7 +211,7 @@ def _objs(e, x):
                 ),
             ),
             e.let("icell", mk(e, "bcell", p("v", e.fld(e.v("ibr"), "binding")))),
-            e.let("iu", consume_through_cell(e, e.fld(e.v("ibr"), "binding"), e.v("icell"))),
+            e.let("iu", unwrap_cve_m(e, consume_through_cell(e, e.fld(e.v("ibr"), "binding"), e.v("icell")))),
             e.let("recv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("pt"), e.v("iu")))),
             e.let("icall", staged_in(e, e.call(e.lower(in_(e, "fn")), graft(e, e.v("recv"))))),
             e.let(
@@ -391,7 +391,9 @@ def _objs(e, x):
 
 
 def _declare_parts(e):
-    """Host statements of `iface.declare` over `__a` (`{methods, impls}`), ending in its constant result."""
+    """Host statements of `iface.declare` over `__a` (`{methods, impls}`), ending in its constant result. Every
+    implementation's checks run, their errors (and the implementation count's) gathered in `id_ec`, before they leave
+    together."""
     fail = fail_ret(e)
     label = "iface.declare"
     expr_t = e.mb.types_expr()
@@ -403,6 +405,12 @@ def _declare_parts(e):
         """A name (a string key, checked as the implementations are read) as a staged constant string."""
         return e.stage(e.lower(e.fld(e.call(e.eval_builtin("constkey_str"), key), "value")))
 
+    # an independent check: its error is gathered and the checks go on
+    check_fail = tm.fail_collect(e, "id_ec", e.seq())
+    # the duplicate check: one error for the implementation, leaving the scan of the earlier ones
+    dup_fail = tm.fail_collect(e, "id_ec", e.mb.return_label("id_dl"))
+    # in a dispatch body: the implementation's function `fw` on its component `ci` of the tuple `s`, returned
+    ret_call = e.ret(e.call(e.lower(e.v("fw")), e.mb.field(e.v("s"), e.lower(e.v("ci")))))
     return [
         e.let("mets", e.fld(e.v("__a"), "methods")),
         e.let("ims", e.fld(e.v("__a"), "impls")),
@@ -413,6 +421,7 @@ def _declare_parts(e):
         e.let("payload_entries", e.list_new(e.mb.builtin("types", "expr_record_entry"))),
         count_let(e, "nm"),
         count_loop(e, "nm", e.v("mets")),
+        tm.gather_let(e, "id_ec"),
         e.foreach(
             e.v("ims"),
             "ie",
@@ -424,16 +433,38 @@ def _declare_parts(e):
                 ),
                 e.let("sel", e.fld(e.fld(e.v("ie"), "value"), "self")),
                 e.let("ims_m", e.fld(e.fld(e.v("ie"), "value"), "methods")),
-                e.foreach(
-                    e.v("selves"),
-                    "__o",
-                    e.if_only(
-                        is_equal(e, xx(e), e.v("__o"), e.v("sel")),
-                        fail(
-                            e.cat(
-                                e.s("iface.declare: two implementations are of the type "),
-                                ty_desc(e, e.v("sel")),
-                            )
+                e.if_only(
+                    e.not_(
+                        has_b(
+                            e,
+                            xx(e),
+                            e.v("sel"),
+                            e.lower(e.fld(e.v("values"), "zero_i")),
+                        )
+                    ),
+                    check_fail(
+                        e.cat(
+                            e.s("iface.declare: the type of "),
+                            tm.key_str(e, e.v("iname")),
+                            e.s(", "),
+                            ty_desc(e, e.v("sel")),
+                            e.s(", has no zero (values.zero_i)"),
+                        )
+                    ),
+                ),
+                e.mb.labeled(
+                    "id_dl",
+                    e.foreach(
+                        e.v("selves"),
+                        "__o",
+                        e.if_only(
+                            is_equal(e, xx(e), e.v("__o"), e.v("sel")),
+                            dup_fail(
+                                e.cat(
+                                    e.s("iface.declare: two implementations are of the type "),
+                                    ty_desc(e, e.v("sel")),
+                                )
+                            ),
                         ),
                     ),
                 ),
@@ -441,7 +472,7 @@ def _declare_parts(e):
                 count_loop(e, "nf", e.v("ims_m")),
                 e.if_only(
                     e.not_(e.eq(e.fld(e.v("nf"), "v"), e.fld(e.v("nm"), "v"))),
-                    fail(
+                    check_fail(
                         e.cat(
                             e.s("iface.declare: "),
                             tm.key_str(e, e.v("iname")),
@@ -454,7 +485,7 @@ def _declare_parts(e):
                     "__m",
                     e.if_only(
                         e.not_(e.call_m(e.v("ims_m"), "has", e.fld(e.v("__m"), "key"))),
-                        fail(
+                        check_fail(
                             e.cat(
                                 e.s("iface.declare: "),
                                 tm.key_str(e, e.v("iname")),
@@ -484,8 +515,9 @@ def _declare_parts(e):
         count_loop(e, "ni", e.v("names")),
         e.if_only(
             e.eq(e.fld(e.v("ni"), "v"), e.int_of(0)),
-            fail("iface.declare: an interface needs an implementation"),
+            check_fail("iface.declare: an interface needs an implementation"),
         ),
+        tm.fail_gathered(e, "id_ec", fail),
         # The union over the implementations (union.declare over the names, union.impl with each self as its
         # variant's payload: both in the caller's context, as the kits call them) and the interface type over it.
         e.let(

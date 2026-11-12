@@ -4,6 +4,8 @@ node and compares its lines and exit): a language `throw` out of a function decl
 `SyntaxError`); an owned value (destructor.atz) dropped while the exception unwinds; a valued `try`; and a `panic`,
 which no catch takes."""
 
+from .. import target_mb as tm
+
 from .js import fn_t
 
 
@@ -171,7 +173,7 @@ def module(e):
             _log(e, e.mb.operator_add(_s(e, "caught "), e.v("err"))),
         ),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",

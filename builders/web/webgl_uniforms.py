@@ -26,7 +26,7 @@ from ..target_mb import (
     err_cve,
     errs_t,
     fn_impl,
-    fn_throws,
+    fn_fails,
     graft,
     has,
     hf_rec,
@@ -47,12 +47,11 @@ from ..target_mb import (
     self_type,
     str_,
     t,
-    throw_err,
+    fail_err,
     to_str,
-    try_er,
+    as_er,
     ty,
     unwrap_cve_m,
-    unwrap_cve_t,
     unwrap_m,
     xx,
     xx_t,
@@ -147,7 +146,7 @@ def module(e):
     x.append(e.let("values", e.import_local("values", values.FILE)))
     for t_ in ["f32", "i32", "u32", "void"]:
         x.append(e.let("t_" + t_, e.fld(e.v("wasm"), t_)))
-    x.append(e.let("c_ptr", e.fld(e.v("wasm"), "ptr")))
+    x.append(e.let("c_ptr", e.fld(e.v("wasm"), "h_ptr")))
     x.append(e.let("c_ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -225,7 +224,7 @@ def module(e):
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))),
         e.list_type(cve_t(e)),
     )
-    fn_throws(e, "h_elements", errs_t(e))
+    fn_fails(e, "h_elements")
     _fn_def(e, x, "h_align", e.rec(e.p("v", int_t(e)), e.p("a", int_t(e))), int_t(e))
     fn_impl(
         e,
@@ -253,18 +252,26 @@ def module(e):
             e.let("els", e.list_new(e.mb.types_cve())),
             e.if_only(
                 e.not_(cve_has(e, a(e, "cv"))),
-                throw_err(e, loc(e), "argument has no value"),
+                fail_err(e, loc(e), "argument has no value"),
             ),
             e.let("tk", tm.tuple_parts(e, xx(e), loc(e), a(e, "cv"))),
             e.if_only(
                 e.not_(e.fld(e.v("tk"), "is_some")),
-                throw_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
+                fail_err(e, loc(e), "uniforms: fields must be a tuple of (key, type) tuples"),
             ),
+            # every element's errors are the call's
+            tm.gather_let(e, "__hec"),
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                push(e, e.v("els"), unwrap_cve_t(e, e.v("er"))),
+                e.match_er(
+                    e.v("er"),
+                    "__r",
+                    push(e, e.v("els"), e.v("__r")),
+                    e.foreach(e.v("__r"), "__ce", e.push(e.v("__hec"), e.v("__ce"))),
+                ),
             ),
+            e.if_only(e.not_(e.eq(e.fld(e.v("__hec"), "len"), e.int_of(0))), tm.fail_errs(e, e.v("__hec"))),
             e.ret(e.v("els")),
         ),
     )
@@ -601,7 +608,7 @@ def module(e):
                         "elems",
                         unwrap_m(
                             e,
-                            try_er(
+                            as_er(
                                 e,
                                 hf_rec(
                                     e,
@@ -634,6 +641,8 @@ def module(e):
                     ),
                     e.let("out", e.list_new(cve_t(e))),
                     e.let("idxc", e.rec(e.p("v", e.int_of(0)))),
+                    # every component is set before any failure leaves: the errors of all of them are the set's
+                    tm.gather_let(e, "__usc"),
                     e.foreach(
                         e.v("elems"),
                         "ec",
@@ -644,21 +653,27 @@ def module(e):
                                 _place(e, a(e, "target"), in_(e, "kind"), elem_offset),
                             ),
                             e.let("et", _elem_type(e, in_(e, "kind"))),
-                            push(
-                                e,
-                                e.v("out"),
-                                unwrap_cve_m(
-                                    e,
-                                    bim(
+                            e.mb.labeled(
+                                "__usl",
+                                e.seq(
+                                    push(
                                         e,
-                                        e.mb.eval_aspect_set(),
-                                        "set",
-                                        lookup_v(e, xx(e), e.v("et"), e.mb.eval_aspect_set()),
-                                        e.rec(
-                                            e.p("xx", xx(e)),
-                                            e.p("loc", loc(e)),
-                                            e.p("target", e.v("pl")),
-                                            e.p("value", e.v("ec")),
+                                        e.v("out"),
+                                        tm.unwrap_or(
+                                            e,
+                                            bim(
+                                                e,
+                                                e.mb.eval_aspect_set(),
+                                                "set",
+                                                lookup_v(e, xx(e), e.v("et"), e.mb.eval_aspect_set()),
+                                                e.rec(
+                                                    e.p("xx", xx(e)),
+                                                    e.p("loc", loc(e)),
+                                                    e.p("target", e.v("pl")),
+                                                    e.p("value", e.v("ec")),
+                                                ),
+                                            ),
+                                            tm.fail_collect(e, "__usc", e.mb.return_label("__usl")),
                                         ),
                                     ),
                                 ),
@@ -666,6 +681,7 @@ def module(e):
                             e.incr(e.fld(e.v("idxc"), "v")),
                         ),
                     ),
+                    tm.fail_gathered(e, "__usc", tm.fail_ret(e)),
                     e.let("codes", e.list_new(code_t(e))),
                     e.foreach(e.v("out"), "c", push(e, e.v("codes"), cve_code(e, e.v("c")))),
                     e.ret(

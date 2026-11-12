@@ -21,13 +21,12 @@ The functions are dependencies (`func_dep`): a module gets them when its code fi
 
 from .. import target_mb as tm
 
-from . import destructor
+from . import borrows, destructor
 from ..core import values
 from ..collections import record_wasm
 from ..eco_mb import p
 from ..target_mb import (
     argument_fields,
-    field,
     owned_result,
     const_arg,
     fn_type_of,
@@ -56,7 +55,6 @@ from ..target_mb import (
     ret_m,
     staged_in,
     ty_desc,
-    unwrap_cve_m,
     xx,
 )
 from ..collections.vec import align_of, const_type_arg
@@ -246,8 +244,36 @@ def _wasm_module(e):
     _wasm_ctor(e, x)
     parts = []
     parts += argument_fields(e, label, "fields")
-    parts += const_type_arg(e, label, field(e, e.v("fields"), "struct"), "struct")
-    parts += const_arg(e, label, field(e, e.v("fields"), "destroy"), "expr", "destroy")
+    # the struct and the destroy body are both read before any failure leaves: the errors of both are the call's
+    parts += [
+        tm.gather_let(e, "__sec"),
+        tm.part_opt(
+            e,
+            "__sec",
+            "struct",
+            tm.ty(e),
+            lambda fail: const_type_arg(
+                e, label, tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("struct")), fail), "struct", fail
+            ),
+        ),
+        tm.part_opt(
+            e,
+            "__sec",
+            "destroy",
+            e.mb.types_expr(),
+            lambda fail: const_arg(
+                e,
+                label,
+                tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("destroy")), fail),
+                "expr",
+                "destroy",
+                fail=fail,
+            ),
+        ),
+        tm.fail_gathered(e, "__sec", tm.fail_ret(e)),
+        tm.part_value(e, "struct"),
+        tm.part_value(e, "destroy"),
+    ]
     for tname in ["pv", "pi32", "pu8", "i32", "ptr_cast", "ptr_to_int"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))
     # The record over the struct: its handle, store and fields-only drop; the block is the count then the record,
@@ -429,18 +455,36 @@ def _llvm_module(e):
             ),
         ),
     ]
-    for name in ["under", "destroy"]:
-        parts.append(e.let(name + "cv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s(name)))))
-        parts.append(
-            e.if_only(
-                e.not_(cve_has(e, e.v(name + "cv"))),
-                ret_m(e, err_cve(e, loc(e), "shared.type: " + name + " has no value")),
-            )
-        )
-    parts.extend(const_type_arg(e, "shared.type", e.v("undercv"), "under"))
     # The destroy function is called from the release dependency, so it must be a constant callable (a dependency
-    # or an extern): a lowering wrapper.
-    parts.extend(const_arg(e, "shared.type", e.v("destroycv"), "wrapper", "destroy"))
+    # or an extern): a lowering wrapper. Both fields are read before any failure leaves: the errors of both are the
+    # call's.
+    parts += [
+        tm.gather_let(e, "__sec"),
+        tm.part_opt(
+            e,
+            "__sec",
+            "under",
+            tm.ty(e),
+            borrows.field_stmts(
+                e, "shared.type", "under", lambda fail: const_type_arg(e, "shared.type", e.v("undercv"), "under", fail)
+            ),
+        ),
+        tm.part_opt(
+            e,
+            "__sec",
+            "destroy",
+            tm.bound_type(e, "wrapper"),
+            borrows.field_stmts(
+                e,
+                "shared.type",
+                "destroy",
+                lambda fail: const_arg(e, "shared.type", e.v("destroycv"), "wrapper", "destroy", fail=fail),
+            ),
+        ),
+        tm.fail_gathered(e, "__sec", tm.fail_ret(e)),
+        tm.part_value(e, "under"),
+        tm.part_value(e, "destroy"),
+    ]
     parts.append(e.let("name", e.cat(e.s("shared_"), ident_of(e, ty_desc(e, e.v("under"))))))
     for tname in ["pv", "pi32", "ptr_cast"]:
         parts.append(e.let(tname, e.lower(e.v(tname))))

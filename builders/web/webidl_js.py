@@ -19,9 +19,10 @@ plain function without the glue needing closures.
 
 from .. import target_mb as tm
 
-from ..core import values
+from ..core import errs, values
 from ..eco_mb import p
 from ..target_mb import (
+    const_eval_in,
     a,
     and_b,
     body,
@@ -267,19 +268,22 @@ def _runtime(e):
         return e.lower(e.v(name))
 
     rt.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(
-                e.seq(
-                    e.mb.set(L("handles"), e.call(L("Anys"), e.tup())),
-                    e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
-                    # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
-                    # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
-                    e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
-                    e.mb.set(L("decoder"), e.call(L("TextDecoder"), e.tup())),
-                    e.mb.set(L("encoder"), e.call(L("TextEncoder"), e.tup())),
-                )
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(
+                    e.seq(
+                        e.mb.set(L("handles"), e.call(L("Anys"), e.tup())),
+                        e.mb.set(L("free_handles"), e.call(L("Numbers"), e.tup())),
+                        # The marker a freed slot holds (distinct from every value a handle can hold, `undefined`
+                        # included), so a use or a second free of a freed handle throws instead of reading a stale slot.
+                        e.mb.set(L("freed"), e.mb.as_(e.call(L("Marker"), e.tup()), L("any_t"))),
+                        e.mb.set(L("decoder"), e.call(L("TextDecoder"), e.tup())),
+                        e.mb.set(L("encoder"), e.call(L("TextEncoder"), e.tup())),
+                    )
+                ),
             ),
         )
     )
@@ -521,10 +525,11 @@ def _block(e, stmts, value):
     return e.mb.labeled(label, e.seq(*stmts, e.mb.return_to(label, value)))
 
 
-def _take(e, var):
-    """Host statements binding `var` to the next parameter code value (`els`, at `pi`)."""
+def _take(e, var, fail):
+    """Host statements binding `var` to the next parameter code value (`els`, at `pi`); its errors leave by
+    `fail`."""
     return [
-        e.let(var, unwrap_cve_m(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v"))))),
+        e.let(var, tm.unwrap_or(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v"))), fail)),
         e.incr(e.fld(e.v("pi"), "v")),
     ]
 
@@ -634,8 +639,37 @@ def _arg_conversions(e, args_list, items):
     """Host statements converting the hook's argument parameters (the signature's `args_list`) to the JS argument
     values, each pushed to `items` (eresult(cve)s of `any`): a handle to its object, a string or buffer from its
     pointer and length, a bool from its flag, a bigint to a number; an optional or nullable one from its presence
-    flag and the value, `undefined`/`null` when absent."""
+    flag and the value, `undefined`/`null` when absent. Every argument is converted before any failure leaves, so
+    the errors of all of them are the hook's: a failed one skips the rest of its parameters (`pi` past all of
+    them)."""
+
+    def flag(cond):
+        return e.if_else(cond, e.int_of(1), e.int_of(0))
+
+    # the failed argument's parameters are skipped: the presence flags, then two for a string or buffer, else one
+    fail = tm.fail_collect(
+        e,
+        "__acc",
+        e.seq(
+            e.mb.set(
+                e.fld(e.v("pi"), "v"),
+                e.mb.operator_add(
+                    e.v("pi0"),
+                    e.mb.operator_add(
+                        e.mb.operator_add(flag(e.v("optional")), flag(e.v("nullable"))),
+                        e.if_else(variant_is(e, e.v("ak"), "str", "buf"), e.int_of(2), e.int_of(1)),
+                    ),
+                ),
+            ),
+            e.mb.return_label("__acl"),
+        ),
+    )
+
+    def staged(expr):
+        return tm.unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail)
+
     return [
+        tm.gather_let(e, "__acc"),
         e.foreach(
             args_list,
             "ap",
@@ -643,142 +677,143 @@ def _arg_conversions(e, args_list, items):
                 e.let("ak", e.call_m(e.v("ap"), "kind", e.tup())),
                 e.let("optional", e.call_m(e.v("ap"), "optional", e.tup())),
                 e.let("nullable", e.call_m(e.v("ap"), "nullable", e.tup())),
-                e.let("of", e.rec(p("v", e.opt_none(e.mb.types_cve())))),
-                e.let("nf", e.rec(p("v", e.opt_none(e.mb.types_cve())))),
-                e.if_only(
-                    e.v("optional"),
+                e.let("pi0", e.fld(e.v("pi"), "v")),
+                e.mb.labeled(
+                    "__acl",
                     e.seq(
-                        *_take(e, "o"),
-                        e.mb.set(
-                            e.fld(e.v("of"), "v"),
-                            e.opt_some(e.mb.types_cve(), e.v("o")),
-                        ),
-                    ),
-                ),
-                e.if_only(
-                    e.v("nullable"),
-                    e.seq(
-                        *_take(e, "n"),
-                        e.mb.set(
-                            e.fld(e.v("nf"), "v"),
-                            e.opt_some(e.mb.types_cve(), e.v("n")),
-                        ),
-                    ),
-                ),
-                e.let(
-                    "x",
-                    e.if_else(
-                        variant_is(e, e.v("ak"), "str", "buf"),
-                        _block(
-                            e,
-                            [*_take(e, "ap_"), *_take(e, "al")],
-                            e.if_else(
-                                variant_is(e, e.v("ak"), "str"),
-                                staged_in(
-                                    e,
-                                    _as_any(
-                                        e,
-                                        e.call(
-                                            _R(e, "str"),
-                                            e.tup(
-                                                graft(e, e.v("ap_")),
-                                                graft(e, e.v("al")),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                                staged_in(
-                                    e,
-                                    _as_any(
-                                        e,
-                                        e.call(
-                                            _R(e, "bytes"),
-                                            e.tup(
-                                                graft(e, e.v("ap_")),
-                                                graft(e, e.v("al")),
-                                            ),
-                                        ),
-                                    ),
+                        e.let("of", e.rec(p("v", e.opt_none(e.mb.types_cve())))),
+                        e.let("nf", e.rec(p("v", e.opt_none(e.mb.types_cve())))),
+                        e.if_only(
+                            e.v("optional"),
+                            e.seq(
+                                *_take(e, "o", fail),
+                                e.mb.set(
+                                    e.fld(e.v("of"), "v"),
+                                    e.opt_some(e.mb.types_cve(), e.v("o")),
                                 ),
                             ),
                         ),
-                        _block(
-                            e,
-                            _take(e, "av"),
+                        e.if_only(
+                            e.v("nullable"),
+                            e.seq(
+                                *_take(e, "n", fail),
+                                e.mb.set(
+                                    e.fld(e.v("nf"), "v"),
+                                    e.opt_some(e.mb.types_cve(), e.v("n")),
+                                ),
+                            ),
+                        ),
+                        e.let(
+                            "x",
                             e.if_else(
-                                variant_is(e, e.v("ak"), "handle"),
-                                staged_in(e, e.call(_R(e, "h_get"), graft(e, e.v("av")))),
-                                e.if_else(
-                                    variant_is(e, e.v("ak"), "bool"),
-                                    staged_in(
-                                        e,
-                                        _as_any(
-                                            e,
-                                            e.mb.operator_ne(graft(e, e.v("av")), e.n(0)),
-                                        ),
-                                    ),
+                                variant_is(e, e.v("ak"), "str", "buf"),
+                                _block(
+                                    e,
+                                    [*_take(e, "ap_", fail), *_take(e, "al", fail)],
                                     e.if_else(
-                                        variant_is(e, e.v("ak"), "i64", "u64"),
-                                        staged_in(
-                                            e,
+                                        variant_is(e, e.v("ak"), "str"),
+                                        staged(
                                             _as_any(
                                                 e,
                                                 e.call(
-                                                    e.fld(graft(e, e.v("av")), "to_float"),
-                                                    _T(e, "number"),
+                                                    _R(e, "str"),
+                                                    e.tup(
+                                                        graft(e, e.v("ap_")),
+                                                        graft(e, e.v("al")),
+                                                    ),
                                                 ),
                                             ),
                                         ),
-                                        staged_in(e, _as_any(e, graft(e, e.v("av")))),
+                                        staged(
+                                            _as_any(
+                                                e,
+                                                e.call(
+                                                    _R(e, "bytes"),
+                                                    e.tup(
+                                                        graft(e, e.v("ap_")),
+                                                        graft(e, e.v("al")),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                _block(
+                                    e,
+                                    _take(e, "av", fail),
+                                    e.if_else(
+                                        variant_is(e, e.v("ak"), "handle"),
+                                        staged(e.call(_R(e, "h_get"), graft(e, e.v("av")))),
+                                        e.if_else(
+                                            variant_is(e, e.v("ak"), "bool"),
+                                            staged(
+                                                _as_any(
+                                                    e,
+                                                    e.mb.operator_ne(graft(e, e.v("av")), e.n(0)),
+                                                ),
+                                            ),
+                                            e.if_else(
+                                                variant_is(e, e.v("ak"), "i64", "u64"),
+                                                staged(
+                                                    _as_any(
+                                                        e,
+                                                        e.call(
+                                                            e.fld(graft(e, e.v("av")), "to_float"),
+                                                            _T(e, "number"),
+                                                        ),
+                                                    ),
+                                                ),
+                                                staged(_as_any(e, graft(e, e.v("av")))),
+                                            ),
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
-                    ),
-                ),
-                e.let(
-                    "xn",
-                    e.match_of(
-                        e.fld(e.v("nf"), "v"),
-                        "n",
-                        None,
-                        p("none", e.v("x")),
-                        p(
-                            "some",
-                            staged_in(
-                                e,
-                                e.if_else(
-                                    e.mb.operator_ne(graft(e, e.v("n")), e.n(0)),
-                                    graft(e, e.v("x")),
-                                    _nullish(e, "null"),
+                        e.let(
+                            "xn",
+                            e.match_of(
+                                e.fld(e.v("nf"), "v"),
+                                "n",
+                                None,
+                                p("none", e.v("x")),
+                                p(
+                                    "some",
+                                    staged(
+                                        e.if_else(
+                                            e.mb.operator_ne(graft(e, e.v("n")), e.n(0)),
+                                            graft(e, e.v("x")),
+                                            _nullish(e, "null"),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
-                    ),
-                ),
-                e.let(
-                    "xo",
-                    e.match_of(
-                        e.fld(e.v("of"), "v"),
-                        "o",
-                        None,
-                        p("none", e.v("xn")),
-                        p(
-                            "some",
-                            staged_in(
-                                e,
-                                e.if_else(
-                                    e.mb.operator_ne(graft(e, e.v("o")), e.n(0)),
-                                    graft(e, e.v("xn")),
-                                    _nullish(e, "undefined"),
+                        e.let(
+                            "xo",
+                            e.match_of(
+                                e.fld(e.v("of"), "v"),
+                                "o",
+                                None,
+                                p("none", e.v("xn")),
+                                p(
+                                    "some",
+                                    staged(
+                                        e.if_else(
+                                            e.mb.operator_ne(graft(e, e.v("o")), e.n(0)),
+                                            graft(e, e.v("xn")),
+                                            _nullish(e, "undefined"),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
+                        push(e, items, ok_cve(e, e.v("xo"))),
                     ),
                 ),
-                push(e, items, ok_cve(e, e.v("xo"))),
             ),
-        )
+        ),
+        tm.fail_gathered(e, "__acc", tm.fail_ret(e)),
     ]
 
 
@@ -959,7 +994,7 @@ def _hook_gen(e, x):
                     S("self"),
                     _block(
                         e,
-                        _take(e, "self_"),
+                        _take(e, "self_", tm.fail_ret(e)),
                         staged_in(e, e.call(_R(e, "h_get"), graft(e, e.v("self_")))),
                     ),
                     e.if_else(
@@ -1113,8 +1148,12 @@ def _cb_hook_gen(e, x):
         "wjebinding",
         [
             *_gen_lets(e),
-            *_take(e, "a0"),
-            *_take(e, "a1"),
+            # both parameters are taken before either's failure leaves: the errors of both are the hook's
+            e.let("a0_p", e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v")))),
+            e.incr(e.fld(e.v("pi"), "v")),
+            e.let("a1_p", e.call_m(e.v("els"), "get", tm.index_key(e, e.fld(e.v("pi"), "v")))),
+            e.incr(e.fld(e.v("pi"), "v")),
+            *tm.deferred_m(e, tm.cve_t(e), ("a0", e.v("a0_p")), ("a1", e.v("a1_p")), c="__cbh"),
             e.let(
                 "cb",
                 staged_in(
@@ -1211,8 +1250,8 @@ def _tramp_gen(e, x):
         "wjebinding",
         [
             *_gen_lets(e),
-            *_take(e, "f"),
-            *_take(e, "obj"),
+            *_take(e, "f", tm.fail_ret(e)),
+            *_take(e, "obj", tm.fail_ret(e)),
             e.let("items", e.list_new(e.call(e.mb.types_eresult(), e.mb.types_cve()))),
             push(
                 e,
@@ -1227,7 +1266,7 @@ def _tramp_gen(e, x):
                     e.let("optional", e.call_m(e.v("cp"), "optional", e.tup())),
                     e.let("nullable", e.call_m(e.v("cp"), "nullable", e.tup())),
                     e.let("absent_able", or_b(e, e.v("optional"), e.v("nullable"))),
-                    *_take(e, "c"),
+                    *_take(e, "c", tm.fail_ret(e)),
                     # the presence flags: by the nullish member the value holds
                     e.if_only(
                         e.v("optional"),
@@ -1781,6 +1820,7 @@ def module(e):
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
+    top.append(e.let("errs", e.import_local("errs", errs.FILE)))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     def_empty_binding(e, top, "wjebinding", "webidl-js generator binding")
@@ -1794,7 +1834,8 @@ def module(e):
             e.v("runtime_b"),
             e.rec(e.p("mod", e.fld(e.v("js"), "mod_t"))),
             e.option_type_some(_rt_t(e)),
-            e.mb.opt_none_type(),
+            # a definition function: its statements' compile errors are thrown to the module's top level
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(e.mb.seq(_runtime(e))),
         )
     )
@@ -1808,7 +1849,8 @@ def module(e):
                 e.p("rt", _rt_t(e)),
             ),
             e.option_type_some(e.mb.eval_value()),
-            e.mb.opt_none_type(),
+            # a definition function: the member functions it compiles throw their compile errors to module code
+            e.mb.opt_some_type(tm.errs_t(e)),
             e.stage(body(e, *_define(e))),
         )
     )

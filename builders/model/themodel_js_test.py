@@ -4,6 +4,7 @@ referential through options, mutually recursive), an option made with its constr
 `set`, `get`), bytes (a `Uint8Array`, indexed), 64-bit ints as bigints, and union values made with the graph's
 constructors and with `make`, read with `match`."""
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from . import fixture, themodel, themodel_js
 
@@ -222,7 +223,7 @@ def module(e):
         shape_text(e.v("s2")),
         shape_text(e.v("s3")),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))
     top.append(
         e.ret(

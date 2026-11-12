@@ -20,7 +20,6 @@ from ..target_mb import (
     graft,
     loc,
     lt,
-    must_v,
     ok_cve,
     ret_m,
     staged_in,
@@ -128,8 +127,14 @@ def ib_call(e, name, *args):
 
 
 def host_staged(e, expr):
-    """`staged_in` for a host helper yielding a plain code value: compile errors leave by `compile_errors`."""
-    return must_v(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
+    """`staged_in` for a host helper yielding a plain code value: `expr` reads the generator's own state layout, so
+    a compile error is a bug of the generator (a panic), never the module's."""
+    return e.match_er(
+        const_eval_in(e, xx(e), loc(e), e.stage(expr)),
+        "__r",
+        e.v("__r"),
+        e.mb.panic(e.s("inarybay-dynamic: reading the generated state layout failed")),
+    )
 
 
 def throw(e, L, kind, fields=(), offset=None):

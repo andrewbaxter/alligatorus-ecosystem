@@ -30,7 +30,7 @@ from ..core import elem_view, values
 from ..eco_mb import p
 from ..memory import destructor, lifetimes
 from ..memory.borrows import bind_exports
-from ..memory.destructor import floor_join, floor_none, levels_impl, refuse_borrow_part
+from ..memory.destructor import floor_none, levels_impl, refuse_borrow_part
 from ..target_mb import (
     bind_value_aspects,
     drop_i,
@@ -42,6 +42,7 @@ from ..target_mb import (
     and_b,
     asp_id,
     asp_iface,
+    bim,
     bim0,
     body,
     bool_t,
@@ -99,7 +100,6 @@ from ..target_mb import (
     wrapper_data,
     xx,
     xx_t,
-    zero_of,
 )
 from . import tagged
 
@@ -140,8 +140,9 @@ def _leave(e, label, value):
     return e.mb.return_to(label, value)
 
 
-def _staged(e, expr):
-    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
+def _staged(e, expr, fail):
+    """The code value of `expr` staged in, its errors leaving by `fail` (a `Fail`)."""
+    return tm.unwrap_or(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)), fail)
 
 
 def _codes(e, *codes):
@@ -190,6 +191,8 @@ def _objs(e, x):
     # union ----
     def cell(expr):
         return e.stage(expr)
+
+    zero_i = e.lower(e.fld(e.v("values"), "zero_i"))
 
     callable_type(
         e,
@@ -244,56 +247,68 @@ def _objs(e, x):
                     ),
                 ),
             ),
-            # every component in order: the payload in the variant's own, the zero elsewhere
+            # every component in order: the payload in the variant's own, the zero elsewhere; every zero is made
+            # before any failure leaves (the errors of all of them are the call's)
             e.let("j", e.rec(p("v", e.int_of(0)))),
-            e.foreach(
-                _u(e, "comps"),
-                "cj",
-                e.seq(
-                    e.match_of(
-                        e.v("cj"),
-                        "__cj",
-                        None,
-                        p("none", e.seq()),
-                        p(
-                            "some",
-                            e.seq(
-                                e.let(
-                                    "part",
-                                    e.if_else(
-                                        e.eq(e.fld(e.v("j"), "v"), in_(e, "index")),
-                                        e.match_of(
-                                            e.v("pay"),
-                                            "__p",
-                                            None,
-                                            p("some", e.v("__p")),
-                                            p(
-                                                "none",
-                                                e.mb.panic(e.s("union: a component without a payload")),
-                                            ),
-                                        ),
-                                        # an inactive variant's component: its type's zero, viewed as the
-                                        # stored type (an owned payload's zero is its under's: never destroyed, as
-                                        # the tag never selects it)
-                                        retag_values(
-                                            e,
-                                            zero_of(
-                                                e,
-                                                e.call_m(
-                                                    _u(e, "estores"),
-                                                    "get",
-                                                    e.fld(e.v("j"), "v"),
+            *tm.parts_each(
+                e,
+                fail_ret(e),
+                "uz",
+                lambda part: e.foreach(
+                    _u(e, "comps"),
+                    "cj",
+                    e.seq(
+                        part.block(
+                            e.match_of(
+                                e.v("cj"),
+                                "__cj",
+                                None,
+                                p("none", e.seq()),
+                                p(
+                                    "some",
+                                    e.seq(
+                                        e.let("zst", e.call_m(_u(e, "estores"), "get", e.fld(e.v("j"), "v"))),
+                                        e.let(
+                                            "part",
+                                            e.if_else(
+                                                e.eq(e.fld(e.v("j"), "v"), in_(e, "index")),
+                                                e.match_of(
+                                                    e.v("pay"),
+                                                    "__p",
+                                                    None,
+                                                    p("some", e.v("__p")),
+                                                    p(
+                                                        "none",
+                                                        e.mb.panic(e.s("union: a component without a payload")),
+                                                    ),
+                                                ),
+                                                # an inactive variant's component: its type's zero, viewed as the
+                                                # stored type (an owned payload's zero is its under's: never
+                                                # destroyed, as the tag never selects it)
+                                                retag_values(
+                                                    e,
+                                                    tm.unwrap_or(
+                                                        e,
+                                                        bim(
+                                                            e,
+                                                            zero_i,
+                                                            "zero",
+                                                            e.fld(lookup(e, xx(e), e.v("zst"), zero_i), "value"),
+                                                            e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                                        ),
+                                                        part.fail,
+                                                    ),
+                                                    e.v("zst"),
                                                 ),
                                             ),
-                                            e.call_m(_u(e, "estores"), "get", e.fld(e.v("j"), "v")),
                                         ),
+                                        e.push(e.v("cells"), cell(graft(e, e.v("part")))),
                                     ),
                                 ),
-                                e.push(e.v("cells"), cell(graft(e, e.v("part")))),
                             ),
                         ),
+                        e.incr(e.fld(e.v("j"), "v")),
                     ),
-                    e.incr(e.fld(e.v("j"), "v")),
                 ),
             ),
             e.let(
@@ -527,6 +542,7 @@ def _objs(e, x):
                                             e,
                                             e.v("pair"),
                                             e.mb.operator_add(e.v("__c"), e.int_of(1)),
+                                            fail_ret(e),
                                         ),
                                     ),
                                     e.let(
@@ -613,8 +629,13 @@ def _reaches_unimplemented(e, x):
 def _impl_parts(e, fail):
     """Host statements of `union.impl` over `__a` (`{union, payloads}`): the payloads in the declared order, the
     tuple type, the destroy dependency, the owned type and the constructors; binds `rt`, `uown`, `uref`, `umut`,
-    `view_t` and `make`."""
+    `view_t` and `make`. Past the union's own check, every error (implemented twice, the payload count, each
+    variant's payload) is gathered in `ui_ec` and they leave by `fail` together."""
     zero_i = e.lower(e.fld(e.v("values"), "zero_i"))
+    # an independent check: its error is gathered and the checks go on
+    check_fail = tm.fail_collect(e, "ui_ec", e.seq())
+    # a variant's checks: its first error is gathered and the variant left
+    variant_fail = tm.fail_collect(e, "ui_ec", e.mb.return_label("ui_pl"))
     return [
         e.let("view_t", e.fld(e.v("__a"), "union")),
         e.let("pays", e.fld(e.v("__a"), "payloads")),
@@ -628,9 +649,10 @@ def _impl_parts(e, fail):
             ),
         ),
         e.let("names", acc(e, xx(e), e.v("view_t"), "ut_m", "names")),
+        tm.gather_let(e, "ui_ec"),
         e.if_only(
             acc(e, xx(e), e.v("view_t"), "ut_m", "impl"),
-            fail(
+            check_fail(
                 e.cat(
                     e.s("union.impl: "),
                     ty_desc(e, e.v("view_t")),
@@ -644,7 +666,7 @@ def _impl_parts(e, fail):
         count_loop(e, "np", e.v("pays")),
         e.if_only(
             e.not_(e.eq(e.fld(e.v("nn"), "v"), e.fld(e.v("np"), "v"))),
-            fail(
+            check_fail(
                 e.cat(
                     e.s("union.impl: the payloads must name exactly the variants of "),
                     ty_desc(e, e.v("view_t")),
@@ -664,66 +686,82 @@ def _impl_parts(e, fail):
         e.foreach(
             e.v("names"),
             "name",
-            e.seq(
-                e.if_only(
-                    e.not_(e.call_m(e.v("pays"), "has", e.v("name"))),
-                    fail(e.cat(e.s("union.impl: no payload for the variant "), tm.key_str(e, e.v("name")))),
-                ),
-                e.let("pl", e.call_m(e.v("pays"), "get", e.v("name"))),
-                e.if_only(
-                    hf_rec(e, "h_reaches_unimplemented", p("xx", xx(e)), p("ty", e.v("pl"))),
-                    fail(
-                        e.cat(
-                            e.s("union.impl: the payload of "),
-                            tm.key_str(e, e.v("name")),
-                            e.s(", "),
-                            ty_desc(e, e.v("pl")),
-                            e.s(", holds a union being implemented: an infinite union (put it behind a pointer)"),
-                        )
+            e.mb.labeled(
+                "ui_pl",
+                e.seq(
+                    e.if_only(
+                        e.not_(e.call_m(e.v("pays"), "has", e.v("name"))),
+                        variant_fail(e.cat(e.s("union.impl: no payload for the variant "), tm.key_str(e, e.v("name")))),
                     ),
-                ),
-                refuse_borrow_part(
-                    e,
-                    "union.impl",
-                    e.cat(e.s("the payload of "), tm.key_str(e, e.v("name"))),
-                    e.v("pl"),
-                    fail,
-                ),
-                e.mb.set(
-                    e.fld(e.v("fl"), "v"),
-                    floor_join(e, e.fld(e.v("fl"), "v"), e.v("pl"), cve_t(e)),
-                ),
-                # A payload is stored as itself; one that drops makes the union drop (by its tag).
-                e.let("d", has_b(e, xx(e), e.v("pl"), drop_i(e))),
-                e.let("estore", e.v("pl")),
-                e.if_only(e.v("d"), e.incr(e.fld(e.v("nd"), "v"))),
-                e.push(e.v("elems"), e.v("pl")),
-                e.push(e.v("estores"), e.v("estore")),
-                e.push(e.v("drops"), e.v("d")),
-                # a unit payload has no component; any other needs a zero
-                e.if_else(
-                    is_equal(e, xx(e), e.v("pl"), e.v("unit")),
-                    e.push(e.v("comps"), e.opt_none(int_t(e))),
-                    e.seq(
-                        e.if_only(
-                            e.not_(has_b(e, xx(e), e.v("estore"), zero_i)),
-                            fail(
-                                e.cat(
-                                    e.s("union.impl: the payload of "),
-                                    tm.key_str(e, e.v("name")),
-                                    e.s(", "),
-                                    ty_desc(e, e.v("pl")),
-                                    e.s(", has no zero (values.zero_i)"),
-                                )
-                            ),
+                    e.let("pl", e.call_m(e.v("pays"), "get", e.v("name"))),
+                    e.if_only(
+                        hf_rec(e, "h_reaches_unimplemented", p("xx", xx(e)), p("ty", e.v("pl"))),
+                        variant_fail(
+                            e.cat(
+                                e.s("union.impl: the payload of "),
+                                tm.key_str(e, e.v("name")),
+                                e.s(", "),
+                                ty_desc(e, e.v("pl")),
+                                e.s(", holds a union being implemented: an infinite union (put it behind a pointer)"),
+                            )
                         ),
-                        e.push(e.v("comps"), e.opt_some(int_t(e), e.fld(e.v("nc"), "v"))),
-                        e.push(e.v("ctypes"), e.v("estore")),
-                        e.incr(e.fld(e.v("nc"), "v")),
+                    ),
+                    refuse_borrow_part(
+                        e,
+                        "union.impl",
+                        e.cat(e.s("the payload of "), tm.key_str(e, e.v("name"))),
+                        e.v("pl"),
+                        variant_fail,
+                    ),
+                    e.mb.set(
+                        e.fld(e.v("fl"), "v"),
+                        tm.unwrap_or(
+                            e,
+                            e.call(
+                                e.lower(e.fld(e.v("destructor"), "floor_join")),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("acc", e.fld(e.v("fl"), "v")),
+                                    p("type", e.v("pl")),
+                                ),
+                            ),
+                            variant_fail,
+                        ),
+                    ),
+                    # A payload is stored as itself; one that drops makes the union drop (by its tag).
+                    e.let("d", has_b(e, xx(e), e.v("pl"), drop_i(e))),
+                    e.let("estore", e.v("pl")),
+                    e.if_only(e.v("d"), e.incr(e.fld(e.v("nd"), "v"))),
+                    e.push(e.v("elems"), e.v("pl")),
+                    e.push(e.v("estores"), e.v("estore")),
+                    e.push(e.v("drops"), e.v("d")),
+                    # a unit payload has no component; any other needs a zero
+                    e.if_else(
+                        is_equal(e, xx(e), e.v("pl"), e.v("unit")),
+                        e.push(e.v("comps"), e.opt_none(int_t(e))),
+                        e.seq(
+                            e.if_only(
+                                e.not_(has_b(e, xx(e), e.v("estore"), zero_i)),
+                                variant_fail(
+                                    e.cat(
+                                        e.s("union.impl: the payload of "),
+                                        tm.key_str(e, e.v("name")),
+                                        e.s(", "),
+                                        ty_desc(e, e.v("pl")),
+                                        e.s(", has no zero (values.zero_i)"),
+                                    )
+                                ),
+                            ),
+                            e.push(e.v("comps"), e.opt_some(int_t(e), e.fld(e.v("nc"), "v"))),
+                            e.push(e.v("ctypes"), e.v("estore")),
+                            e.incr(e.fld(e.v("nc"), "v")),
+                        ),
                     ),
                 ),
             ),
         ),
+        tm.fail_gathered(e, "ui_ec", fail),
         # The tuple type `(i32, p1, ..., pn)` the union is a view of.
         e.let("pt", e.call(e.lower(e.fld(e.v("lib"), "h_tuple")), e.v("ctypes"))),
         # the declared type gets its payloads

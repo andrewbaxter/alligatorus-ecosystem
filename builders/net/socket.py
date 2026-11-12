@@ -67,9 +67,7 @@ def _cast(e, value, ty):
 def _at(e, base, offset, ty):
     """The place of type `ty` (a pointer type binding) at byte `offset` of the block `base` (a `ptr(void)`)."""
     return e.call(
-        e.fld(
-            _cast(e, e.mb.operator_add(_cast(e, base, "t_pu8"), e.n(offset)), ty), "at"
-        ),
+        e.fld(_cast(e, e.mb.operator_add(_cast(e, base, "t_pu8"), e.n(offset)), ty), "at"),
         e.n(0),
     )
 
@@ -118,9 +116,7 @@ def _retrying(e, label, call_, result, *on_ok):
             e.mb.operator_lt(e.v(result), _i64(e, 0)),
             e.seq(
                 e.let("err", _errno(e)),
-                e.if_only(
-                    e.not_(e.eq(e.v("err"), _k(e, "eintr"))), _throw(e, e.v("err"))
-                ),
+                e.if_only(e.not_(e.eq(e.v("err"), _k(e, "eintr"))), _throw(e, e.v("err"))),
             ),
             e.seq(*on_ok),
         ),
@@ -202,9 +198,7 @@ def _fns(e):
                 e.seq(
                     e.let(
                         "crc",
-                        _x(
-                            e, "connect", e.v("fd"), e.v("addr"), at("ai", 16, "t_pu32")
-                        ),
+                        _x(e, "connect", e.v("fd"), e.v("addr"), at("ai", 16, "t_pu32")),
                     ),
                     e.if_only(
                         e.eq(e.v("crc"), _i32(e, 0)),
@@ -308,9 +302,7 @@ def _fns(e):
         _loop(
             e,
             "all",
-            e.if_only(
-                e.mb.operator_ge(e.v("done"), e.v("len")), e.mb.return_label("all")
-            ),
+            e.if_only(e.mb.operator_ge(e.v("done"), e.v("len")), e.mb.return_label("all")),
             _retrying(
                 e,
                 "reading",
@@ -424,9 +416,7 @@ def module(e):
                 name + "_r",
                 e.call(
                     e.fld(e.v("destructor"), "type"),
-                    e.rec(
-                        p("under", e.v(under)), p("destroy", e.stage(e.seq(destroy())))
-                    ),
+                    e.rec(p("under", e.v(under)), p("destroy", e.stage(e.seq(destroy())))),
                 ),
             )
         )
@@ -458,8 +448,6 @@ def module(e):
         "write_all",
         "shutdown_write",
     ]
-    fields = [p(m, e.v(m)) for m in members] + [
-        p(c, e.fld(e.v("raw"), c)) for c in ["eintr", "enametoolong"]
-    ]
+    fields = [p(m, e.v(m)) for m in members] + [p(c, e.fld(e.v("raw"), c)) for c in ["eintr", "enametoolong"]]
     x.append(e.ret(e.rec(*fields)))
     return x

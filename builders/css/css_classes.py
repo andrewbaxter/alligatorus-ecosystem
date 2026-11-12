@@ -15,7 +15,7 @@ from ..target_mb import (
     a,
     accessor,
     body,
-    compile_errs,
+    errs_t,
     const_eval_in,
     const_fn,
     def_obj,
@@ -35,12 +35,11 @@ FILE = "css-classes.atz"
 
 
 def _fail(e, loc_, msg):
-    return e.match_of(
+    return e.match_er(
         e.eresult_err(str_(e), loc_, msg),
         "__x",
-        None,
-        p("ok", e.mb.panic(e.s("css-classes: an error result held no error"))),
-        p("errs", compile_errs(e, e.v("__x"))),
+        e.mb.panic(e.s("css-classes: an error result held no error")),
+        e.mb.throw_(e.v("__x")),
     )
 
 
@@ -81,7 +80,7 @@ def _upper(e):
             e.v("classes_loc_b"),
             e.rec(p("sheet", css_t("node_t")), p("prefix", str_(e)), p("loc", e.types_loc())),
             e.option_type_some(t(e, "maker")),
-            e.option_type_none(),
+            e.mb.opt_some_type(errs_t(e)),
             e.stage(
                 e.seq(
                     e.if_only(
@@ -103,7 +102,7 @@ def _upper(e):
             e.v("class_loc_b"),
             e.rec(p("maker", t(e, "maker")), p("decls", e.list_type(css_t("decl_t"))), p("loc", e.types_loc())),
             e.option_type_some(str_(e)),
-            e.option_type_none(),
+            e.mb.opt_some_type(errs_t(e)),
             e.stage(
                 e.seq(
                     e.let("name", e.call_m(a(e, "maker"), "next", e.tup())),

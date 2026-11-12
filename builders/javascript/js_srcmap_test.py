@@ -2,6 +2,8 @@
 must chain each expanded statement to the call that produced it (tests/javascript/js-srcmap-test.att checks the map).
 """
 
+from .. import target_mb as tm
+
 from ..target_mb import body, const_eval_in, const_fn, loc, xx
 
 
@@ -62,16 +64,19 @@ def module(e):
         )
     )
     top.append(
-        e.call_m(
-            e.v("m"),
-            "run",
-            e.stage(
-                e.seq(
-                    # the declaration lowered: the place `twice`'s expansion calls as `f`
-                    e.let("f", e.lower(e.v("f"))),
-                    e.call(e.v("f"), e.s("direct")),
-                    e.call(e.lower(e.v("twice")), e.tup()),
-                )
+        tm.module_must(
+            e,
+            e.call_m(
+                e.v("m"),
+                "run",
+                e.stage(
+                    e.seq(
+                        # the declaration lowered: the place `twice`'s expansion calls as `f`
+                        e.let("f", e.lower(e.v("f"))),
+                        e.call(e.v("f"), e.s("direct")),
+                        e.call(e.lower(e.v("twice")), e.tup()),
+                    )
+                ),
             ),
         )
     )

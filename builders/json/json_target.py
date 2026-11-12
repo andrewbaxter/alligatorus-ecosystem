@@ -782,6 +782,44 @@ def _handle_places(e, slots, cells, vec_slots=()):
     return places
 
 
+def _callback_fields(e, label, callback):
+    """Statements of a json const function reading its argument's `fields`: `callback` (a lowering wrapper: the reader
+    or the sink) and `namecv` (a constant string), both read before any failure leaves, so the errors of both are
+    the call's."""
+    c = "__jec"
+
+    def callback_stmts(fail):
+        return [
+            e.let(callback + "cv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(callback)), fail)),
+            *const_arg(e, label, e.v(callback + "cv"), "wrapper", callback, fail=fail),
+        ]
+
+    def name_stmts(fail):
+        return [
+            e.let("namecv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("name")), fail)),
+            e.if_only(
+                e.not_(
+                    has_b(
+                        e,
+                        xx(e),
+                        cve_type(e, e.v("namecv")),
+                        e.mb.eval_aspect_string_const(),
+                    )
+                ),
+                fail(label + ": name must be a constant string"),
+            ),
+        ]
+
+    return [
+        tm.gather_let(e, c),
+        tm.part_opt(e, c, callback, tm.bound_type(e, "wrapper"), callback_stmts),
+        tm.part_opt(e, c, "namecv", cve_t(e), name_stmts),
+        tm.fail_gathered(e, c, tm.fail_ret(e)),
+        tm.part_value(e, callback),
+        tm.part_value(e, "namecv"),
+    ]
+
+
 def _parser_const_fn(e, x, tg):
     # `next` (the reader dependency) is a lowering wrapper.
     fields = [p(f, e.mb.eval_value() if f == "next" else ty(e)) for f in PARSER_FIELDS]
@@ -834,26 +872,9 @@ def _parser_const_fn(e, x, tg):
                 ),
             ),
         ),
-        e.let("readcv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("read")))),
-        e.if_only(
-            e.not_(cve_has(e, e.v("readcv"))),
-            ret_m(e, err_cve(e, loc(e), "json.parser: read has no value")),
-        ),
-        e.let("namecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("name")))),
-        e.if_only(
-            e.not_(
-                has_b(
-                    e,
-                    xx(e),
-                    cve_type(e, e.v("namecv")),
-                    e.mb.eval_aspect_string_const(),
-                )
-            ),
-            ret_m(e, err_cve(e, loc(e), "json.parser: name must be a constant string")),
-        ),
         # The reader is called from the next dependency, so it must be a constant callable (a dependency, a function
         # or an import): a lowering wrapper.
-        *const_arg(e, "json.parser", e.v("readcv"), "wrapper", "read"),
+        *_callback_fields(e, "json.parser", "read"),
         e.let(
             "name",
             e.cat(
@@ -1112,24 +1133,7 @@ def _writer_const_fn(e, x, tg):
                 ),
             ),
         ),
-        e.let("writecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("write")))),
-        e.if_only(
-            e.not_(cve_has(e, e.v("writecv"))),
-            ret_m(e, err_cve(e, loc(e), "json.writer: write has no value")),
-        ),
-        e.let("namecv", unwrap_cve_m(e, e.call_m(e.v("fields"), "get", e.s("name")))),
-        e.if_only(
-            e.not_(
-                has_b(
-                    e,
-                    xx(e),
-                    cve_type(e, e.v("namecv")),
-                    e.mb.eval_aspect_string_const(),
-                )
-            ),
-            ret_m(e, err_cve(e, loc(e), "json.writer: name must be a constant string")),
-        ),
-        *const_arg(e, "json.writer", e.v("writecv"), "wrapper", "write"),
+        *_callback_fields(e, "json.writer", "write"),
         e.let(
             "name",
             e.cat(

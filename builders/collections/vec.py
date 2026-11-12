@@ -30,7 +30,7 @@ stands in for a growable string.
 from .. import target_mb as tm
 
 from ..memory import destructor, readonly
-from ..core import values
+from ..core import errs, values
 from ..eco_mb import p
 from ..memory.destructor import (
     refuse_borrow_part,
@@ -120,9 +120,10 @@ BODY_MOD = 2
 BODY_HOST = 1
 
 
-def size_of(e, label, type_expr, bind):
-    """Binds `bind` to the byte size of `type_expr` from values.atz's size aspect, else errors out."""
-    return layout_of(e, label, type_expr, bind, "size_i", "size", "size")
+def size_of(e, label, type_expr, bind, fail=None):
+    """Binds `bind` to the byte size of `type_expr` from values.atz's size aspect, else leaves by `fail(message)`
+    (the error result by default)."""
+    return layout_of(e, label, type_expr, bind, "size_i", "size", "size", fail)
 
 
 def align_of(e, label, type_expr, bind):
@@ -641,34 +642,21 @@ def _setup(e, tg, out):
     label = "vec.type"
     for name in ["pv", "pi32", "ppv", "void"]:
         out.append(e.let(name, e.lower(e.v(name))))
-    out += tm.macro_types(
+    out += tm.macros_deferred(
         e,
         label,
-        e.fld(e.v("slice"), "type"),
-        e.lower(e.v("elem")),
-        "sl",
-        ["type", "of"],
-        ["idx"],
+        (e.fld(e.v("slice"), "type"), e.lower(e.v("elem")), "sl", ["type", "of"], ["idx"]),
+        # The option `pop` yields (owning the popped element).
+        (e.fld(e.v("option"), "type"), e.lower(e.v("elem")), "opt", ["type"], ["some", "none"]),
+        # The places' types: read-only, so a user cannot desynchronize the length, capacity and data.
+        *[
+            (e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name, None, ())
+            for name, under in [("ro_i32", "i32"), ("ro_pelem", "pelem")]
+        ],
     )
     for name, f in [("slice_t", "type"), ("slice_of", "of"), ("slice_idx", "idx")]:
         out.append(e.let(name, e.v("sl_" + f)))
-    # The option `pop` yields (owning the popped element).
-    out += tm.macro_types(
-        e,
-        label,
-        e.fld(e.v("option"), "type"),
-        e.lower(e.v("elem")),
-        "opt",
-        ["type"],
-        ["some", "none"],
-    )
     out.append(e.let("opt_t", e.v("opt_type")))
-    # The places' types: read-only, so a user cannot desynchronize the length, capacity and data.
-    for name, under in [
-        ("ro_i32", "i32"),
-        ("ro_pelem", "pelem"),
-    ]:
-        out += tm.macro_type(e, label, e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name)
 
     def fn_t(params, ret):
         return fn_type_of(e, e.lower(e.v("lib")), params, ret)
@@ -862,6 +850,7 @@ def module(e, kind):
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
+    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
@@ -897,9 +886,19 @@ def module(e, kind):
             ret_m(e, err_cve(e, loc(e), "vec.type: argument has no value")),
         ),
         *const_type_arg(e, "vec.type", e.v("argv"), "elem"),
-        refuse_borrow_part(e, "vec.type", e.s("the element type"), e.v("elem"), fail_ret(e)),
+        # the element type's borrow and size checks: both errors together
+        tm.gather_let(e, "__tc"),
+        refuse_borrow_part(e, "vec.type", e.s("the element type"), e.v("elem"), tm.fail_collect(e, "__tc", e.seq())),
+        tm.part_opt(
+            e,
+            "__tc",
+            "elem_size",
+            tm.int_t(e),
+            lambda fail: size_of(e, "vec.type", e.v("elem"), "elem_size", fail),
+        ),
+        tm.fail_gathered(e, "__tc", fail_ret(e)),
+        tm.part_value(e, "elem_size"),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
-        *size_of(e, "vec.type", e.v("elem"), "elem_size"),
         e.let("name", e.cat(e.s("vec_"), ident_of(e, ty_desc(e, e.v("elem"))))),
     ]
     tg.host_lets(e, parts)

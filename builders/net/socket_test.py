@@ -25,12 +25,8 @@ def module(e, mode=APP):
     llvm_setup(e, top)
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
     top.append(e.let("raw", e.import_local("raw", socket_raw.FILE)))
-    top.append(
-        e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8")))
-    )
-    top.append(
-        e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void")))
-    )
+    top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
+    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
     top.append(e.let("t_u64", e.fld(e.v("llvm"), "u64")))
     top.append(e.let("t_pi32", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_i32"))))
     top.append(
@@ -75,9 +71,7 @@ def module(e, mode=APP):
         """`name` bound to the code `body_` throws, or -1 when it throws none."""
         return e.let(
             name,
-            e.mb.try_catch_finally(
-                e.seq(body_, e.ret(i32(-1))), ("err", lo("t_i32"), e.v("err")), None
-            ),
+            e.mb.try_catch_finally(e.seq(body_, e.ret(i32(-1))), ("err", lo("t_i32"), e.v("err")), None),
         )
 
     def conv(value, ty):
@@ -97,9 +91,7 @@ def module(e, mode=APP):
         e.let(
             "pair",
             conv(
-                e.call(
-                    e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(8), lo("t_u64"))
-                ),
+                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(8), lo("t_u64"))),
                 lo("t_pi32"),
             ),
         ),
@@ -116,18 +108,12 @@ def module(e, mode=APP):
             ),
         ),
         check(e.eq(e.v("rc"), e.n(0))),
-        e.let(
-            "a", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(0)), sk("own_socket"))
-        ),
-        e.let(
-            "b", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(1)), sk("own_socket"))
-        ),
+        e.let("a", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(0)), sk("own_socket"))),
+        e.let("b", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(1)), sk("own_socket"))),
         e.let(
             "buf",
             conv(
-                e.call(
-                    e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(16), lo("t_u64"))
-                ),
+                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(16), lo("t_u64"))),
                 lo("t_pu8"),
             ),
         ),

@@ -6,6 +6,8 @@ unions, js's `Map` declared as an object type with a constructor and methods (`g
 containing itself through an array (`js.tagged_declare` then `js.tagged_impl`), read with `match`.
 """
 
+from .. import target_mb as tm
+
 
 def _bytes_t(e):
     return e.call(e.mb.types_array(), e.mb.types_byte())
@@ -243,7 +245,7 @@ def module(e):
         ),
         _log(e, "expr", _num(e, total)),
     )
-    top.append(e.call_m(e.v("m"), "run", e.stage(staged)))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",

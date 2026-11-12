@@ -58,7 +58,7 @@ from ..target_mb import (
     self_type,
     str_,
     t,
-    try_er,
+    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -273,7 +273,7 @@ def _objs(e, x):
             x,
             "ht",
             op_,
-            try_er(
+            as_er(
                 e,
                 e.seq(
                     e.let(

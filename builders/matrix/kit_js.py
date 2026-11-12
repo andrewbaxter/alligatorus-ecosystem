@@ -174,6 +174,8 @@ def _decl(e, out, decl, tb):
 
 
 def program(e, matrix_file, decls, fns, stmts):
+    from .. import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+
     top = []
     top.append(e.let("matrix", e.import_local("matrix", matrix_file)))
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
@@ -230,7 +232,7 @@ def program(e, matrix_file, decls, fns, stmts):
                 ),
             )
         )
-    top.append(e.call_m(e.v("m"), "run", e.stage(e.seq(*stmts(Body(e))))))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*stmts(Body(e)))))))
     top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
     top.append(
         e.ret(

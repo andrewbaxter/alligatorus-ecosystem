@@ -34,7 +34,6 @@ from ..eco_mb import p
 from ..target_mb import (
     func_dep,
     argument_fields,
-    field,
     cve_has,
     a,
     bim0,
@@ -126,78 +125,83 @@ def _cctor(e, x):
     record_wasm.ctor_type(e, x, "cctor_of", "closure constructor of", of, extra)
 
 
-def _callable_parts(e, label):
-    """Host statements binding `raw` (the callable interface type of the argument's `callable`, which is the owned
-    callable type), `cown` (its adopting type), `margt`, `mret`, `noarg` and the target types.
-    """
+CALLABLE_TYPES = ["ct0", "raw", "margt", "mret", "pt"]
+
+
+def _callable_lets(e):
+    """Host statements binding the target types the constructors take and the owned and interface aspects
+    (`owned_m`, `it_m`) `_callable_part` reads."""
     return [
-        *const_type_arg(e, label, field(e, e.v("fields"), "callable"), "ct0"),
         *record_wasm.host_lets(e),
         e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
         e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))),
-        e.if_only(
-            e.not_(has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))),
-            ret_m(
-                e,
-                err_cve(
+    ]
+
+
+def _callable_part(e, label, c):
+    """The statement binding `cl_o` to an option (none when it failed, its errors added to the expr_err list `c`) of
+    the record of `CALLABLE_TYPES`: `ct0` (the argument's `callable`, the owned callable type), `raw` (its callable
+    interface type), the method's `margt` and `mret`, and `pt`."""
+
+    def stmts(fail):
+        return [
+            *const_type_arg(
+                e, label, tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("callable")), fail), "ct0", fail
+            ),
+            e.if_only(
+                e.not_(has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))),
+                fail(e.cat(e.s(label + ": callable must be the owned callable type, not "), ty_desc(e, e.v("ct0")))),
+            ),
+            e.let(
+                "raw",
+                bim0(
                     e,
-                    loc(e),
-                    e.cat(
-                        e.s(label + ": callable must be the owned callable type, not "),
-                        ty_desc(e, e.v("ct0")),
-                    ),
+                    e.v("owned_m"),
+                    "under",
+                    e.fld(lookup(e, xx(e), e.v("ct0"), e.v("owned_m")), "value"),
                 ),
             ),
-        ),
-        e.let(
-            "raw",
-            bim0(
-                e,
-                e.v("owned_m"),
-                "under",
-                e.fld(lookup(e, xx(e), e.v("ct0"), e.v("owned_m")), "value"),
+            e.if_only(
+                e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))),
+                fail(e.cat(e.s(label + ": callable is not an interface: "), ty_desc(e, e.v("raw")))),
             ),
-        ),
+            e.let(
+                "methods",
+                bim0(e, e.v("it_m"), "methods", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
+            ),
+            e.let("n", e.rec(p("v", e.int_of(0)))),
+            e.foreach(e.v("methods"), "_", e.incr(e.fld(e.v("n"), "v"))),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("n"), "v"), e.int_of(1))),
+                fail(label + ": callable must have exactly one method, call"),
+            ),
+            e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))),
+            e.if_only(
+                e.not_(tm.key_eq(e, e.call_m(e.v("m"), "key", e.tup()), "call")),
+                fail(label + ": callable's method must be call"),
+            ),
+            e.let(
+                "cl",
+                e.rec(
+                    p("ct0", e.v("ct0")),
+                    p("raw", e.v("raw")),
+                    p("margt", e.call_m(e.v("m"), "arg", e.tup())),
+                    p("mret", e.call_m(e.v("m"), "ret", e.tup())),
+                    p("pt", bim0(e, e.v("it_m"), "pt", lookup_v(e, xx(e), e.v("raw"), e.v("it_m")))),
+                ),
+            ),
+        ]
+
+    return tm.part_opt(e, c, "cl", e.rec(*[p(n, ty(e)) for n in CALLABLE_TYPES]), stmts)
+
+
+def _callable_bind(e):
+    """Host statements after `_callable_part` passed: `CALLABLE_TYPES` bound, `cown` (the callable's adopting type)
+    and `noarg`."""
+    return [
+        *[e.let(n, e.fld(e.fld(e.v("cl_o"), "value"), n)) for n in CALLABLE_TYPES],
         e.let("cown", e.call(e.lower(e.fld(e.v("destructor"), "adopt")), e.v("ct0"))),
-        e.if_only(
-            e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s(label + ": callable is not an interface: "),
-                        ty_desc(e, e.v("raw")),
-                    ),
-                ),
-            ),
-        ),
-        e.let(
-            "methods",
-            bim0(e, e.v("it_m"), "methods", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
-        ),
-        e.let("n", e.rec(p("v", e.int_of(0)))),
-        e.foreach(e.v("methods"), "_", e.incr(e.fld(e.v("n"), "v"))),
-        e.if_only(
-            e.not_(e.eq(e.fld(e.v("n"), "v"), e.int_of(1))),
-            ret_m(
-                e,
-                err_cve(e, loc(e), label + ": callable must have exactly one method, call"),
-            ),
-        ),
-        e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))),
-        e.if_only(
-            e.not_(tm.key_eq(e, e.call_m(e.v("m"), "key", e.tup()), "call")),
-            ret_m(e, err_cve(e, loc(e), label + ": callable's method must be call")),
-        ),
-        e.let("margt", e.call_m(e.v("m"), "arg", e.tup())),
-        e.let("mret", e.call_m(e.v("m"), "ret", e.tup())),
         e.let("noarg", is_equal(e, xx(e), e.v("margt"), e.lower(e.v("void")))),
-        e.let(
-            "pt",
-            bim0(e, e.v("it_m"), "pt", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
-        ),
     ]
 
 
@@ -245,21 +249,31 @@ def _destroy_dep(e, name, body_expr):
     )
 
 
-def _layout_parts(e, label, fields_expr):
+def _layout_macro(e, label, fields_expr, fail):
     """Host statements laying out the captures' record `fields_expr` (a staged record of types) as the struct
-    `wasm.record(fields)` through `record.over` (record-wasm.atz): bind `rtt` (the handle type), `size`, `store`
-    (the store constructor) and `destroy_body` (the record's staged destroy body, a `types.expr`).
-    """
+    `wasm.record(fields)` through `record.over` (record-wasm.atz), its errors leaving by `fail`: bind `lay_raw` (the
+    handle type), `lay_store` (the store constructor) and `lay_destroy` (the record's staged destroy body)."""
     return [
-        *tm.macro_types(
-            e,
-            label,
-            e.fld(e.v("record"), "over"),
-            e.call(up(e, e.fld(e.v("lib"), "record"), BODY_MOD), fields_expr),
-            "lay",
-            ["raw"],
-            values=["store", "destroy"],
+        e.let(
+            "lay_cv",
+            tm.unwrap_or(
+                e,
+                tm.macro_result(
+                    e,
+                    e.fld(e.v("record"), "over"),
+                    e.call(up(e, e.fld(e.v("lib"), "record"), BODY_MOD), fields_expr),
+                ),
+                fail,
+            ),
         ),
+        *tm.macro_fields(e, label, "lay", ["raw"], ["store", "destroy"], fail),
+    ]
+
+
+def _layout_rest(e):
+    """Host statements over `_layout_macro`'s bindings: `rtt` (the handle type), `size`, `store` and `destroy_body`
+    (a `types.expr`)."""
+    return [
         e.let("rtt", e.v("lay_raw")),
         e.let("store", e.v("lay_store")),
         e.let("rt_m", e.lower(e.v("handle_m"))),
@@ -275,8 +289,26 @@ def _callable(e, x):
     """`closure.callable`: `iface.declare` of the one method `call`."""
     parts = []
     parts += argument_fields(e, "closure.callable", "fields")
-    parts += const_type_arg(e, "closure.callable", field(e, e.v("fields"), "arg"), "argt")
-    parts += const_type_arg(e, "closure.callable", field(e, e.v("fields"), "ret"), "rett")
+    # the argument and result types: the errors of both together
+    parts.append(tm.gather_let(e, "__cc"))
+    for name, bind in [("arg", "argt"), ("ret", "rett")]:
+        parts.append(
+            tm.part_opt(
+                e,
+                "__cc",
+                bind,
+                ty(e),
+                lambda fail, name=name, bind=bind: const_type_arg(
+                    e,
+                    "closure.callable",
+                    tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s(name)), fail),
+                    bind,
+                    fail,
+                ),
+            )
+        )
+    parts.append(tm.fail_gathered(e, "__cc", tm.fail_ret(e)))
+    parts += [tm.part_value(e, "argt"), tm.part_value(e, "rett")]
     parts.append(
         e.ret(
             const_eval_in(
@@ -323,8 +355,44 @@ def _new(e, x):
     """
     parts = []
     parts += argument_fields(e, "closure.new", "fields")
-    parts += _callable_parts(e, "closure.new")
-    parts += _layout_parts(e, "closure.new", graft(e, field(e, e.v("fields"), "capture")))
+    parts += _callable_lets(e)
+    # the callable, the captures' layout and the body: the errors of all of them together
+    parts.append(tm.gather_let(e, "__nc"))
+    parts.append(_callable_part(e, "closure.new", "__nc"))
+    lay_t = e.rec(p("raw", ty(e)), p("store", e.mb.eval_value()), p("destroy", e.mb.eval_value()))
+    parts.append(
+        tm.part_opt(
+            e,
+            "__nc",
+            "lay",
+            lay_t,
+            lambda fail: [
+                e.let("capcv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("capture")), fail)),
+                *_layout_macro(e, "closure.new", graft(e, e.v("capcv")), fail),
+                e.let("lay", e.rec(*[p(f, e.v("lay_" + f)) for f in ["raw", "store", "destroy"]])),
+            ],
+        )
+    )
+    parts.append(
+        tm.part_opt(
+            e,
+            "__nc",
+            "bodycv",
+            tm.cve_t(e),
+            lambda fail: [
+                e.let("bodycv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("body")), fail)),
+                e.if_only(
+                    e.not_(tm.type_can_cast_from(e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, e.v("bodycv")))),
+                    fail("closure.new: body must be a staged body"),
+                ),
+            ],
+        )
+    )
+    parts.append(tm.fail_gathered(e, "__nc", tm.fail_ret(e)))
+    parts += _callable_bind(e)
+    parts += [e.let("lay_" + f, e.fld(e.fld(e.v("lay_o"), "value"), f)) for f in ["raw", "store", "destroy"]]
+    parts += _layout_rest(e)
+    parts.append(tm.part_value(e, "bodycv"))
     parts.append(
         e.let(
             "call_t",
@@ -336,13 +404,6 @@ def _new(e, x):
         )
     )
     parts.append(e.let("destroy", _destroy_dep(e, "closure_destroy", e.v("destroy_body"))))
-    parts.append(e.let("bodycv", field(e, e.v("fields"), "body")))
-    parts.append(
-        e.if_only(
-            e.not_(tm.type_can_cast_from(e, xx(e), loc(e), e.mb.types_expr(), cve_type(e, e.v("bodycv")))),
-            ret_m(e, err_cve(e, loc(e), "closure.new: body must be a staged body")),
-        )
-    )
     parts.append(
         e.let(
             "__cd",
@@ -387,8 +448,25 @@ def _of(e, x):
     destroy; `make(())` yields the value."""
     parts = []
     parts += argument_fields(e, "closure.of", "fields")
-    parts += _callable_parts(e, "closure.of")
-    parts += tm.const_arg(e, "closure.of", field(e, e.v("fields"), "fn"), "wrapper", "fnt")
+    parts += _callable_lets(e)
+    # the callable and the function: the errors of both together
+    parts.append(tm.gather_let(e, "__oc"))
+    parts.append(_callable_part(e, "closure.of", "__oc"))
+    parts.append(
+        tm.part_opt(
+            e,
+            "__oc",
+            "fnt",
+            e.mb.eval_value(),
+            lambda fail: [
+                e.let("fncv", tm.unwrap_or(e, e.call_m(e.v("fields"), "get", e.s("fn")), fail)),
+                *tm.const_arg(e, "closure.of", e.v("fncv"), "wrapper", "fnt", fail=fail),
+            ],
+        )
+    )
+    parts.append(tm.fail_gathered(e, "__oc", tm.fail_ret(e)))
+    parts += _callable_bind(e)
+    parts.append(tm.part_value(e, "fnt"))
     parts.append(
         e.let(
             "fkey",
@@ -433,7 +511,8 @@ def _of(e, x):
         )
     )
     # the static function's record type: no fields, no storage
-    parts += _layout_parts(e, "closure.of", e.rec())
+    parts += _layout_macro(e, "closure.of", e.rec(), tm.fail_ret(e))
+    parts += _layout_rest(e)
     parts.append(
         e.let(
             "noop_t",

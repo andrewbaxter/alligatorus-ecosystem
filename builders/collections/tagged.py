@@ -89,25 +89,25 @@ class Shape:
         self.pair_in = pair_in
 
 
-def component(e, pair_cv, index_expr):
+def component(e, pair_cv, index_expr, fail=None):
     """The component `index_expr` (a host int: a component index plus one, after the tag) of the tuple `pair_cv`,
     projected (the tuple's record aspect: reading it takes nothing else out of the tuple, whose other components
-    belong to inactive variants), in a method yielding an eresult of a code value."""
-    return unwrap_m(
-        e,
-        e.call_m(
-            bim(
-                e,
-                tm.asp_iface(e, "record"),
-                "take_fields",
-                e.fld(lookup(e, xx(e), tm.cve_type(e, pair_cv), tm.asp_iface(e, "record")), "value"),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", tm.cve_value(e, pair_cv))),
-            ),
-            "get",
-            tm.index_key(e, index_expr),
+    belong to inactive variants); its errors leave by `fail` (a `Fail`), or the method as an eresult of a code
+    value."""
+    res = e.call_m(
+        bim(
+            e,
+            tm.asp_iface(e, "record"),
+            "take_fields",
+            e.fld(lookup(e, xx(e), tm.cve_type(e, pair_cv), tm.asp_iface(e, "record")), "value"),
+            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", tm.cve_value(e, pair_cv))),
         ),
-        cve_t(e),
+        "get",
+        tm.index_key(e, index_expr),
     )
+    if fail is not None:
+        return tm.unwrap_or(e, res, fail)
+    return unwrap_m(e, res, cve_t(e))
 
 
 def _codes(e, *codes):
@@ -187,13 +187,18 @@ def _usetter(e, index):
     return mk(e, "usetter", p("setter", in_(e, "setter")), p("index", index))
 
 
-def _use(e, binding, setter):
-    return bim(
+def _use(e, binding, setter, ret_t):
+    """Inside a method yielding an eresult of `ret_t`: the use of `binding` through `setter` (its errors leave)."""
+    return unwrap_m(
         e,
-        _bt(e),
-        "use",
-        binding,
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("setter", setter), p("code", code_none(e, loc(e)))),
+        bim(
+            e,
+            _bt(e),
+            "use",
+            binding,
+            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("setter", setter), p("code", code_none(e, loc(e)))),
+        ),
+        ret_t,
     )
 
 
@@ -515,14 +520,17 @@ def bound(e, sh, x):
                 e.seq(
                     e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
                     e.ret(
-                        cv_of(
-                            e,
-                            a(e, "code"),
-                            e.call(
-                                e.eval_builtin("value_empty"),
-                                e.mb.as_(
-                                    mk(e, "uref", p("ut", in_(e, "ut")), p("setter", a(e, "setter"))),
-                                    e.mb.eval_type(),
+                        e.eresult_ok(
+                            cve_t(e),
+                            cv_of(
+                                e,
+                                a(e, "code"),
+                                e.call(
+                                    e.eval_builtin("value_empty"),
+                                    e.mb.as_(
+                                        mk(e, "uref", p("ut", in_(e, "ut")), p("setter", a(e, "setter"))),
+                                        e.mb.eval_type(),
+                                    ),
                                 ),
                             ),
                         )
@@ -615,7 +623,7 @@ def _ub_drop_parts(e, sh, field, ret_t):
     binding's fields), each under the test of the tag against its variant; errors leave as `ret_t`."""
     bt = _bt(e)
     return [
-        e.let("dtag", _use(e, field("tag"), _consumed(e))),
+        e.let("dtag", _use(e, field("tag"), _consumed(e), ret_t)),
         e.let("dcodes", e.list_new(code_t(e))),
         e.foreach(
             field("active"),
@@ -699,7 +707,7 @@ def _uref_load(e, sh, ret_t, kind, part):
         *_ub_get(e, ret_t),
         _ub_use(e, ub, kind, ret_t),
         e.let("ccells", e.list_new(e.mb.types_expr())),
-        e.let("ctag", _use(e, e.call_m(ub, "tag", e.tup()), _usetter(e, e.int_of(-1)))),
+        e.let("ctag", _use(e, e.call_m(ub, "tag", e.tup()), _usetter(e, e.int_of(-1)), ret_t)),
         e.push(e.v("ccells"), e.stage(graft(e, e.v("ctag")))),
         e.let("cj", e.rec(p("v", e.int_of(0)))),
         e.foreach(
@@ -722,6 +730,7 @@ def _uref_load(e, sh, ret_t, kind, part):
                                         e,
                                         e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__cc")),
                                         _usetter(e, e.v("__cc")),
+                                        ret_t,
                                     ),
                                 ),
                             ),
@@ -1130,7 +1139,7 @@ def _bound_ref(e, sh, x):
                     e,
                     *_ub_get(e, cve_t(e)),
                     _ub_use(e, ub, bk(e, False), cve_t(e)),
-                    e.let("ttag", _use(e, e.call_m(ub, "tag", e.tup()), _consumed(e))),
+                    e.let("ttag", _use(e, e.call_m(ub, "tag", e.tup()), _consumed(e), cve_t(e))),
                     e.ret(e.eresult_ok(cve_t(e), sh.tag_test(e, e.v("ttag"), ut, a(e, "variant_index"), cve_t(e)))),
                 ),
             ),
@@ -1185,6 +1194,7 @@ def _bound_ref(e, sh, x):
                                         e,
                                         e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__xc")),
                                         _usetter(e, e.v("__xc")),
+                                        cve_t(e),
                                     ),
                                 ),
                             ),

@@ -3,6 +3,7 @@
 JSON of each value, the JSON of the value read back from it (the same), and the codes of the errors malformed
 documents raise; the same cases as model-json-dynamic-test, plus 64-bit integers beyond a double's exact range."""
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from . import fixture, model_json_dynamic_test, model_json_js, themodel, themodel_js
 
@@ -222,7 +223,7 @@ def module(e):
     staged.append(failing("codec", "node", '{"value": -9223372036854775808}'))
     staged.append(failing("codec", "node", '{"value": 9223372036854775808}'))
     staged.append(failing("codec", "node", '{"value": 1.5}'))
-    top.append(e.call_m(e.v("m"), "run", e.stage(e.seq(*staged))))
+    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*staged)))))
     top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))
     top.append(
         e.ret(

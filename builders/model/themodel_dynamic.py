@@ -22,8 +22,10 @@ graph and a variant handle lowered into the caller's code), `payload` the payloa
 one); the result is typed by the variant's union.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
+    errs_t,
     a,
     asp_iface,
     bim,
@@ -78,9 +80,10 @@ def _method(e, out, obj, name, arg_type, ret, body_):
     out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.stage(body_)))
 
 
-def _func(e, out, name, arg_type, ret, body_):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing."""
-    set_func(e, out, "themodel_dynamic", name, arg_type, ret, body_)
+def _func(e, out, name, arg_type, ret, body_, exc=None):
+    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing,
+    `exc` its exception type."""
+    set_func(e, out, "themodel_dynamic", name, arg_type, ret, body_, exc)
 
 
 def _tm(e, *path):
@@ -401,6 +404,8 @@ def _build(e, top):
             e.finish(e.v("d2")),
             e.ret(e.v("g")),
         ),
+        # a definition function (its set's `finish` throws the set's compile errors to module code)
+        exc=errs_t(e),
     )
 
 
@@ -440,6 +445,35 @@ def union_stmts(e, g, variant, payload, bind):
     ]
 
 
+def tuple_args(e, label, shape, specs):
+    """Host statements binding the constant function's tuple argument (`shape`: the error when it is no tuple of as
+    many parts as `specs`): `specs` are (bind, spec, shown) triples, a
+    spec `None` taking the code value as it is (a run-time value), else a `const_arg` spec (`shown` names the part
+    in its errors). Every constant part is read before any failure leaves: the errors of all of them are the
+    call's."""
+    out = tuple_elements(e, shape, a(e, "argument"), "__t", len(specs))
+    out.append(tm.gather_let(e, "__tac"))
+    for i, (bind, spec, shown) in enumerate(specs):
+        cv = e.call_m(e.v("__t"), "get", e.int_of(i))
+        if spec is None:
+            out.append(e.let(bind, cv))
+        else:
+            out.append(
+                tm.part_opt(
+                    e,
+                    "__tac",
+                    bind,
+                    tm.spec_type(e, spec),
+                    lambda fail, cv=cv, spec=spec, bind=bind, shown=shown: const_arg(
+                        e, label, cv, spec, bind, shown, fail
+                    ),
+                )
+            )
+    out.append(tm.fail_gathered(e, "__tac", tm.fail_ret(e)))
+    out += [tm.part_value(e, bind) for bind, spec, _ in specs if spec is not None]
+    return out
+
+
 def _make(e, top):
     """`make((g, variant, payload))`."""
     const_fn(
@@ -449,26 +483,17 @@ def _make(e, top):
         "themodel_dynamic.make",
         body(
             e,
-            *tuple_elements(
-                e, "themodel_dynamic.make: the argument is (graph, variant, payload)", a(e, "argument"), "__t", 3
-            ),
-            *const_arg(
+            *tuple_args(
                 e,
                 "themodel_dynamic.make",
-                e.call_m(e.v("__t"), "get", e.int_of(0)),
-                ("obj", lt(e, "graph")),
-                "__g",
-                "graph",
+                "themodel_dynamic.make: the argument is (graph, variant, payload)",
+                [
+                    ("__g", ("obj", lt(e, "graph")), "graph"),
+                    ("__v", ("obj", e.lower(_tm(e, "variant", "type"))), "variant"),
+                    ("__p", None, "payload"),
+                ],
             ),
-            *const_arg(
-                e,
-                "themodel_dynamic.make",
-                e.call_m(e.v("__t"), "get", e.int_of(1)),
-                ("obj", e.lower(_tm(e, "variant", "type"))),
-                "__v",
-                "variant",
-            ),
-            *union_stmts(e, e.v("__g"), e.v("__v"), e.call_m(e.v("__t"), "get", e.int_of(2)), "__u"),
+            *union_stmts(e, e.v("__g"), e.v("__v"), e.v("__p"), "__u"),
             ret_m(e, ok_cve(e, e.v("__u"))),
         ),
     )

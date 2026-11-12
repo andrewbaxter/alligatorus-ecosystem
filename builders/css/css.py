@@ -74,7 +74,7 @@ from ..target_mb import (
     body,
     bool_t,
     cast_value,
-    compile_errs,
+    errs_t,
     const_eval_in,
     const_fn,
     cve_t,
@@ -103,7 +103,7 @@ from ..target_mb import (
     self_type,
     str_,
     t,
-    try_er,
+    as_er,
     type_aspect,
     ubytes,
     unwrap_cve_m,
@@ -379,13 +379,12 @@ def _str_eq_any(e, x, words):
 
 
 def _fail(e, loc_, msg):
-    """Leaves with the compile error `msg` at `loc_` (a statement: control ends)."""
-    return e.match_of(
+    """Throws the compile error `msg` at `loc_` to the module's top level (a statement: control ends)."""
+    return e.match_er(
         e.eresult_err(str_(e), loc_, msg),
         "__x",
-        None,
-        p("ok", e.mb.panic(e.s("css: an error result held no error"))),
-        p("errs", compile_errs(e, e.v("__x"))),
+        e.mb.panic(e.s("css: an error result held no error")),
+        e.mb.throw_(e.v("__x")),
     )
 
 
@@ -438,15 +437,63 @@ def _decl_fn(e, x, name):
 
 
 def _impl_fn(e, x, name, arg, ret, body_):
+    """The set's function `name`. Its exception type is decided once every body is built (`_declare_throws`): a
+    function that fails (`_fail`), or calls one that does, throws its compile errors to the module's top level
+    (`list(expr_err)`; the functions run in module-level code, the const functions' stages too)."""
+    exc = e.option_type_none()
+    _FN_BODIES.append((name, body_, exc))
     x.append(
         e.func_impl(
             e.v(name + "_b"),
             arg,
             e.option_type_none() if ret is None else e.option_type_some(ret),
-            e.option_type_none(),
+            exc,
             e.stage(body_),
         )
     )
+
+
+# (name, body, exception type node) of every `_impl_fn` of the module being built
+_FN_BODIES = []
+
+
+def _body_throws(node, throwing):
+    """Whether the body `node` throws (a call of the `throw` builtin) or calls a function of `throwing` (a set
+    function is called through its lowered binding)."""
+    if isinstance(node, dict):
+        variant = node.get("variant")
+        if isinstance(variant, dict) and len(variant) == 1:
+            ((kind, v),) = variant.items()
+            if kind == "field" and v["key"]["variant"].get("literal", {}).get("str") == "throw":
+                ((bk, bv),) = v["base"]["variant"].items()
+                if bk == "scope_use" and bv["variant"].get("literal", {}).get("str") == "builtins":
+                    return True
+            if kind == "lower" and isinstance(v, dict):
+                ((uk, uv),) = v["variant"].items()
+                if uk == "scope_use" and uv["variant"].get("literal", {}).get("str") in throwing:
+                    return True
+        return any(_body_throws(x, throwing) for x in node.values())
+    if isinstance(node, list):
+        return any(_body_throws(x, throwing) for x in node)
+    return False
+
+
+def _declare_throws(e):
+    """Sets the exception type of every `_impl_fn` that fails, directly or through the set's functions it calls."""
+    throwing = set()
+    changed = True
+    while changed:
+        changed = False
+        for name, body_, _ in _FN_BODIES:
+            if name not in throwing and _body_throws(body_, throwing):
+                throwing.add(name)
+                changed = True
+    for name, _, exc in _FN_BODIES:
+        if name in throwing:
+            exc.clear()
+            exc.update(e.mb.opt_some_type(errs_t(e)))
+    _FN_BODIES.clear()
+    return throwing
 
 
 def _f(e, name, arg):
@@ -684,12 +731,11 @@ def _hand_written(e, x):
     )
 
     def err(entry, msg):
-        return e.match_of(
+        return e.match_er(
             e.eresult_err(str_(e), e.call(e.eval_builtin("expr_loc"), e.stage(e.s(entry))), msg),
             "__x",
-            None,
-            p("ok", e.mb.panic(e.s("css: an error result held no error"))),
-            p("errs", e.foreach(e.v("__x"), "__e", push(e, e.v("hw_errs"), e.v("__e")))),
+            e.mb.panic(e.s("css: an error result held no error")),
+            e.foreach(e.v("__x"), "__e", push(e, e.v("hw_errs"), e.v("__e"))),
         )
 
     for name, syntax in PROSE_TYPES.items():
@@ -721,7 +767,7 @@ def _hand_written(e, x):
                 ),
             )
         )
-    x.append(e.if_only(e.mb.operator_gt(_len(e, e.v("hw_errs")), _i(e, 0)), compile_errs(e, e.v("hw_errs"))))
+    x.append(e.if_only(e.mb.operator_gt(_len(e, e.v("hw_errs")), _i(e, 0)), e.mb.throw_(e.v("hw_errs"))))
 
 
 # ---- objects ----
@@ -3375,7 +3421,7 @@ def _component_types(e, x):
         return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(call)))
 
     def retag(cv, typ):
-        return unwrap_cve_m(e, try_er(e, borrows.retag(e, cv, typ), cve_t(e)))
+        return unwrap_cve_m(e, as_er(e, borrows.retag(e, cv, typ), cve_t(e)))
 
     lloc = p("loc", e.lower(loc(e)))
     self_type(
@@ -3614,6 +3660,7 @@ def _upper(e):
     _render(e, x)
     _component_types(e, x)
     _const_fns(e, x)
+    _declare_throws(e)
     x.append(e.finish(e.v("d")))
     out = [p(f, e.v(f)) for f in EXPORTED_FNS + ["ct_of"]]
     out += [p(name, e.fld(e.v(name + "_cb"), "func")) for name in CONST_FNS]

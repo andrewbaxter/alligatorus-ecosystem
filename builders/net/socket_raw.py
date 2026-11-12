@@ -48,9 +48,7 @@ def module(e):
     fields = []
     for ex in EXTERNS:
         x.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
-        fields.append(
-            e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t")))
-        )
+        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"))))
     for name, value in CONSTS:
         fields.append(e.p(name, e.mb.as_(e.n(value), e.mb.types_int())))
     x.append(e.ret(e.rec(*fields)))

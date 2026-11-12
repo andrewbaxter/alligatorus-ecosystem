@@ -60,8 +60,10 @@ operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host
 dispatch tables.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import (
+    unwrap_cve_m,
     tuple_parts,
     def_iface,
     fn_impl,
@@ -86,7 +88,6 @@ from ..target_mb import (
     ret_m,
     ty_desc,
     unique_t,
-    unwrap_cve_m,
     xx,
     xx_t,
 )
@@ -489,29 +490,30 @@ def module(e):
                 e.not_(e.fld(e.v("tk"), "is_some")),
                 ret_m(e, err_cve(e, loc(e), "values.eq: argument must be a tuple (a, b)")),
             ),
-            e.let("parts", e.map_new(e.mb.types_string(), cve_t(e))),
-            e.let("ni", e.rec(p("i", e.int_of(0)))),
+            # every part and the count are checked before any failure leaves: the errors of all of them are the
+            # call's
+            tm.gather_let(e, "__eqc"),
+            e.let("parts", e.list_new(cve_t(e))),
             e.foreach(
                 e.fld(e.v("tk"), "value"),
                 "er",
-                e.seq(
-                    e.call_m(
-                        e.v("parts"),
-                        "put",
-                        e.tup(e.to_str(e.fld(e.v("ni"), "i")), unwrap_cve_m(e, e.v("er"))),
+                e.mb.labeled(
+                    "__eql",
+                    e.seq(
+                        e.push(
+                            e.v("parts"),
+                            tm.unwrap_or(e, e.v("er"), tm.fail_collect(e, "__eqc", e.mb.return_label("__eql"))),
+                        )
                     ),
-                    e.incr(e.fld(e.v("ni"), "i")),
                 ),
             ),
             e.if_only(
-                e.not_(e.eq(e.fld(e.v("ni"), "i"), e.int_of(2))),
-                ret_m(
-                    e,
-                    err_cve(e, loc(e), "values.eq: argument must be a tuple of two values"),
-                ),
+                e.not_(e.eq(e.fld(e.fld(e.v("tk"), "value"), "len"), e.int_of(2))),
+                tm.fail_collect(e, "__eqc", e.seq())("values.eq: argument must be a tuple of two values"),
             ),
-            e.let("av", e.call_m(e.v("parts"), "get", e.s("0"))),
-            e.let("bv", e.call_m(e.v("parts"), "get", e.s("1"))),
+            tm.fail_gathered(e, "__eqc", tm.fail_ret(e)),
+            e.let("av", e.call_m(e.v("parts"), "get", e.int_of(0))),
+            e.let("bv", e.call_m(e.v("parts"), "get", e.int_of(1))),
             *_plain(e, "av", "ap"),
             *_plain(e, "bv", "bp"),
             *_need(e, "values.eq", cve_type(e, e.v("ap")), "eq_i", "eq"),
@@ -586,7 +588,7 @@ def module(e):
         body(
             e,
             e.ret(
-                e.match_of(
+                e.match_er(
                     e.call(
                         e.mb.reinterpret(),
                         e.tup(
@@ -596,9 +598,8 @@ def module(e):
                         ),
                     ),
                     "__t",
-                    None,
-                    p("ok", e.mb.as_(e.b(True), e.mb.types_bool())),
-                    p("errs", e.mb.as_(e.b(False), e.mb.types_bool())),
+                    e.mb.as_(e.b(True), e.mb.types_bool()),
+                    e.mb.as_(e.b(False), e.mb.types_bool()),
                 )
             ),
         ),
@@ -623,7 +624,7 @@ def module(e):
         body(
             e,
             # A register (a dynamic value: the value reinterprets as one) keeps its source under the new type.
-            e.match_of(
+            e.match_er(
                 e.call(
                     e.mb.reinterpret(),
                     e.tup(
@@ -633,30 +634,26 @@ def module(e):
                     ),
                 ),
                 "__d",
-                None,
-                p(
-                    "ok",
-                    ret_m(
-                        e,
-                        e.call(
-                            e.mb.eval_codevalue(),
-                            e.rec(
-                                p("code", e.fld(a(e, "cv"), "code")),
-                                p(
-                                    "value",
-                                    e.call(
-                                        e.eval_builtin("value_dynamic"),
-                                        e.rec(
-                                            p("source", e.fld(e.v("__d"), "source")),
-                                            p("type", a(e, "type")),
-                                        ),
+                ret_m(
+                    e,
+                    e.call(
+                        e.mb.eval_codevalue(),
+                        e.rec(
+                            p("code", e.fld(a(e, "cv"), "code")),
+                            p(
+                                "value",
+                                e.call(
+                                    e.eval_builtin("value_dynamic"),
+                                    e.rec(
+                                        p("source", e.fld(e.v("__d"), "source")),
+                                        p("type", a(e, "type")),
                                     ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                p("errs", e.seq()),
+                e.seq(),
             ),
             e.ret(
                 e.call(

@@ -19,6 +19,7 @@ themodel-js's `Map`s, iterated through `Array.from` as `[key, value]` pairs.
 from ..eco_mb import p
 from ..json import json_js
 from ..target_mb import (
+    errs_t,
     a,
     as_object,
     code_none,
@@ -471,6 +472,8 @@ def _build(e, top):
             ),
             e.ret(e.v("c")),
         ),
+        # a definition function: module code calls it, and its set's errors are thrown there
+        exc=errs_t(e),
     )
 
 

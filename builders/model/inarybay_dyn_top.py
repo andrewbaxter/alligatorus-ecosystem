@@ -2,7 +2,7 @@
 `build` and the `read`/`write` constant functions. See inarybay_dynamic.py."""
 
 from ..eco_mb import p
-from ..target_mb import body, code_none, code_t, cv_of, graft, loc, t
+from ..target_mb import body, code_none, code_t, cv_of, errs_t, graft, loc, t
 from .inarybay_dyn_code import _new_writer, _offset
 from .inarybay_dyn_gen import (
     G,
@@ -573,6 +573,8 @@ def build(e, L, top):
             e.finish(e.v("dc")),
             e.ret(e.v("c")),
         ),
+        # a definition function: module code calls it, and its set's errors are thrown there
+        exc=errs_t(e),
     )
 
 
