@@ -112063,6 +112063,8055 @@ null
 ]
 },
 {
+"zoned": {
+"timestamp": {
+"second": 1706720400,
+"nanosecond": 250000000
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 1,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 250000000
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"round": {
+"largest": {
+"none": null
+},
+"smallest": "nanosecond",
+"mode": "trunc",
+"increment": 1,
+"days_are_24_hours": false
+}
+},
+{
+"zoned": {
+"timestamp": {
+"second": 1706720400,
+"nanosecond": 250000000
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 1,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 250000000
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"round": {
+"largest": {
+"none": null
+},
+"smallest": "minute",
+"mode": "trunc",
+"increment": 1,
+"days_are_24_hours": false
+}
+},
+{
+"zoned": {
+"timestamp": {
+"second": 1706720400,
+"nanosecond": 250000000
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 1,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 250000000
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"round": {
+"largest": {
+"some": "year"
+},
+"smallest": "nanosecond",
+"mode": "trunc",
+"increment": 1,
+"days_are_24_hours": false
+}
+},
+{
+"zoned": {
+"timestamp": {
+"second": 1706720400,
+"nanosecond": 250000000
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 1,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 250000000
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"round": {
+"largest": {
+"none": null
+},
+"smallest": "nanosecond",
+"mode": "half_even",
+"increment": 1,
+"days_are_24_hours": false
+}
+},
+{
+"zoned": {
+"timestamp": {
+"second": 1706720400,
+"nanosecond": 250000000
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 1,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 250000000
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"round": {
+"largest": {
+"none": null
+},
+"smallest": "nanosecond",
+"mode": "trunc",
+"increment": 5,
+"days_are_24_hours": false
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 6637,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 6637,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 276,
+"hours": 14,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 276,
+"hours": 13,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 14,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 13,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 14,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 13,
+"minutes": 29,
+"seconds": 59,
+"milliseconds": 750,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 175307564,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7304481,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"err": [
+"bounds",
+36
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 19998,
+"months": 11,
+"weeks": 0,
+"days": 28,
+"hours": 20,
+"minutes": 0,
+"seconds": 1,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 34,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 239,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 5736,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 20649600000000000
+}
+},
+{
+"err": [
+"bounds",
+43
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 631107230401999999,
+"nanoseconds": 999
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_until_overshoot_negative",
+null
+]
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 10,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 10,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"day"
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"day"
+]
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"year"
+]
+},
+{
+"err": [
+"zoned_until_overshoot_twice",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+}
+},
+{
+"ok": "overshoot_negative"
+},
+{
+"ok": "overshoot_twice"
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"day"
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"err": [
+"round_increment_divide",
+{
+"target": "span",
+"unit": "hour",
+"must_divide": 24
+}
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 9,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_until_overshoot_negative",
+null
+]
+},
+{
+"err": [
+"zoned_until_overshoot_negative",
+null
+]
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"day"
+]
+},
+{
+"err": [
+"zoned_mismatch_time_zone_until",
+"day"
+]
+},
+{
+"err": [
+"unit_largest_smaller_than_smallest",
+{
+"smallest": "day",
+"largest": "hour"
+}
+]
+},
+{
+"err": [
+"unit_largest_smaller_than_smallest",
+{
+"smallest": "day",
+"largest": "hour"
+}
+]
+},
+{
+"err": [
+"round_increment_bounds",
+"span"
+]
+},
+{
+"err": [
+"round_increment_bounds",
+"span"
+]
+},
+{
+"err": [
+"bounds",
+35
+]
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"err": [
+"zoned_until_overshoot_twice",
+null
+]
+},
+{
+"err": [
+"zoned_until_overshoot_twice",
+null
+]
+},
+{
+"secs": 82800,
+"nanos": 0
+},
+{
+"secs": -82800,
+"nanos": 0
+},
+{
+"secs": 3600,
+"nanos": 0
+},
+{
+"secs": -3600,
+"nanos": 0
+},
+{
+"secs": 631107230401,
+"nanos": 999999999
+},
+{
+"secs": -631107230401,
+"nanos": -999999999
+},
+{
+"secs": 384890400,
+"nanos": 0
+},
+{
+"secs": -384890400,
+"nanos": 0
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"span_between_zoned_failed",
+"nanosecond"
+]
+},
+{
+"err": [
+"span_between_zoned_failed",
+"month"
+]
+},
+{
+"err": [
+"zoned_until_overshoot_negative",
+null
+]
+},
+{
+"err": [
+"zoned_until_overshoot_twice",
+null
+]
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"start": {
+"timestamp": {
+"second": 1710003600,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 3,
+"day": 9
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"end": {
+"timestamp": {
+"second": 1710133200,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 3,
+"day": 11
+},
+"time": {
+"hour": 1,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": -14400
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"span": {
+"sign": -1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 9,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"start": {
+"timestamp": {
+"second": 1730653200,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 11,
+"day": 3
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": -18000
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+},
+"end": {
+"timestamp": {
+"second": 1727190000,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2024,
+"month": 9,
+"day": 24
+},
+"time": {
+"hour": 11,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": -14400
+},
+"time_zone": {
+"tzif": {
+"name": "America/New_York",
+"data": "fat_new_york",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 6,
+"isstdcnt": 6,
+"leapcnt": 0,
+"timecnt": 236,
+"typecnt": 6,
+"charcnt": 20
+},
+"block": {
+"time_size": 8,
+"times": 1336,
+"types": 3224,
+"infos": 3460,
+"chars": 3496,
+"leaps": 3516,
+"isstd": 3516,
+"isut": 3522,
+"end": 3528
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "EST",
+"std_offset": {
+"seconds": -18000
+},
+"dst": {
+"some": {
+"abbrev": "EDT",
+"offset": {
+"seconds": -14400
+},
+"rule": {
+"start": {
+"date": {
+"weekday_of_month": {
+"month": 3,
+"week": 2,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+},
+"end": {
+"date": {
+"weekday_of_month": {
+"month": 11,
+"week": 1,
+"weekday": "sunday"
+}
+},
+"time": {
+"second": 7200
+}
+}
+}
+}
+}
+}
+},
+"end": 3552
+}
+}
+}
+}
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"start": {
+"timestamp": {
+"second": 1325196000,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2011,
+"month": 12,
+"day": 29
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": -36000
+},
+"time_zone": {
+"tzif": {
+"name": "Pacific/Apia",
+"data": "fat_apia",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 0,
+"isstdcnt": 0,
+"leapcnt": 0,
+"timecnt": 26,
+"typecnt": 7,
+"charcnt": 26
+},
+"block": {
+"time_size": 8,
+"times": 286,
+"types": 494,
+"infos": 520,
+"chars": 562,
+"leaps": 588,
+"isstd": 588,
+"isut": 588,
+"end": 588
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "+13",
+"std_offset": {
+"seconds": 46800
+},
+"dst": {
+"none": null
+}
+}
+},
+"end": 598
+}
+}
+}
+},
+"end": {
+"timestamp": {
+"second": 1325282400,
+"nanosecond": 0
+},
+"datetime": {
+"date": {
+"year": 2011,
+"month": 12,
+"day": 31
+},
+"time": {
+"hour": 12,
+"minute": 0,
+"second": 0,
+"subsec_nanosecond": 0
+}
+},
+"offset": {
+"seconds": 50400
+},
+"time_zone": {
+"tzif": {
+"name": "Pacific/Apia",
+"data": "fat_apia",
+"tzif": {
+"header": {
+"version": 50,
+"isutcnt": 0,
+"isstdcnt": 0,
+"leapcnt": 0,
+"timecnt": 26,
+"typecnt": 7,
+"charcnt": 26
+},
+"block": {
+"time_size": 8,
+"times": 286,
+"types": 494,
+"infos": 520,
+"chars": 562,
+"leaps": 588,
+"isstd": 588,
+"isut": 588,
+"end": 588
+},
+"posix_tz": {
+"some": {
+"std_abbrev": "+13",
+"std_offset": {
+"seconds": 46800
+},
+"dst": {
+"none": null
+}
+}
+},
+"end": 598
+}
+}
+}
+}
+}
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"err": [
+"span_between_zoned_failed",
+"nanosecond"
+]
+},
+{
+"ok": {
+"start": {
+"secs": 1710046800,
+"nanos": 0
+},
+"end": {
+"secs": 1710129600,
+"nanos": 0
+}
+}
+},
+{
+"ok": {
+"start": {
+"secs": 1730653200,
+"nanos": 0
+},
+"end": {
+"secs": 1730563200,
+"nanos": 0
+}
+}
+},
+{
+"ok": {
+"start": {
+"secs": 1325196000,
+"nanos": 0
+},
+"end": {
+"secs": 1325282400,
+"nanos": 0
+}
+}
+},
+{
+"ok": {
+"start": {
+"secs": 1712678400,
+"nanos": 0
+},
+"end": {
+"secs": 1715270400,
+"nanos": 0
+}
+}
+},
+{
+"err": [
+"span_relative_unit_zero_length",
+null
+]
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1710086400,
+"nanos": 0
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"span": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1730563200,
+"nanos": 0
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1709226000,
+"nanos": 250000000
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 2,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1326319200,
+"nanos": 0
+},
+"grew_big_unit": true
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1710129600,
+"nanos": 0
+},
+"grew_big_unit": true
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1730689200,
+"nanos": 0
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1710172800,
+"nanos": 0
+},
+"grew_big_unit": true
+}
+},
+{
+"ok": {
+"span": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1730565000,
+"nanos": 0
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"span": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1730520000,
+"nanos": 0
+},
+"grew_big_unit": true
+}
+},
+{
+"ok": {
+"span": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+},
+"rounded_relative_end": {
+"secs": 1712451600,
+"nanos": 0
+},
+"grew_big_unit": false
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 30,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 1,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 1,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 7,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 25,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 22,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 24,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 22,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 22,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 30,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 29,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 30,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 29,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 29,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 30,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 30,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 2,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 5,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 5,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 5,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 1,
+"days": 1,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 1,
+"days": 1,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 22,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 23,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 3,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 3,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 29,
+"hours": 23,
+"minutes": 59,
+"seconds": 59,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 995
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 28,
+"hours": 23,
+"minutes": 59,
+"seconds": 59,
+"milliseconds": 999,
+"microseconds": 999,
+"nanoseconds": 995
+}
+},
+{
+"err": [
+"zoned_add_datetime",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 5
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 5
+}
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"err": [
+"duration_range_unsigned",
+null
+]
+},
+{
+"err": [
+"duration_range_unsigned",
+null
+]
+},
+{
+"err": [
+"timestamp_overflow_add_duration",
+null
+]
+},
+{
+"err": [
+"timestamp_overflow_add_duration",
+null
+]
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"err": [
+"bounds",
+27
+]
+},
+{
+"err": [
+"timestamp_overflow_add_duration",
+null
+]
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"err": [
+"signed_duration_overflow",
+null
+]
+},
+{
+"err": [
+"bounds",
+5
+]
+},
+{
+"err": [
+"bounds",
+5
+]
+},
+{
+"ok": -1
+},
+{
+"ok": 1
+},
+{
+"ok": 1
+},
+{
+"ok": -1
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": 1
+},
+{
+"ok": -1
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": -1
+},
+{
+"ok": 1
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"ok": 0
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": 1
+},
+{
+"ok": -1
+},
+{
+"ok": 23.0
+},
+{
+"ok": 25.0
+},
+{
+"ok": 24.0
+},
+{
+"ok": 24.5
+},
+{
+"ok": 0.5217391304347826
+},
+{
+"ok": 0.48
+},
+{
+"ok": 0.5217391304347826
+},
+{
+"ok": 0.4897959183673469
+},
+{
+"ok": -1.5416666666666665
+},
+{
+"ok": -1.4583333333333333
+},
+{
+"ok": 1.4831763122476447
+},
+{
+"ok": 1.4838709677419355
+},
+{
+"ok": 1380.0
+},
+{
+"ok": 1380.0
+},
+{
+"ok": 0.2155688622754491
+},
+{
+"err": [
+"span_relative_unit_zero_length",
+null
+]
+},
+{
+"ok": 0.0
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": 3600.0
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 13,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 11,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 35,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 35,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 35,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 35,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 34,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 35,
+"minutes": 30,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 36,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 48,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 48,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 48,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 48,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 47,
+"minutes": 59,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 47,
+"minutes": 59,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 47,
+"minutes": 59,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 47,
+"minutes": 59,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": -1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 12,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 1,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 2,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 1,
+"weeks": 0,
+"days": 20,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 6,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 2,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"err": [
+"zoned_convert_datetime_to_timestamp",
+null
+]
+},
+{
+"ok": {
+"sign": 1,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 1,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"err": [
+"unit_largest_smaller_than_smallest",
+{
+"smallest": "hour",
+"largest": "minute"
+}
+]
+},
+{
+"err": [
+"round_increment_bounds",
+"span"
+]
+},
+{
+"ok": {
+"sign": 0,
+"years": 0,
+"months": 0,
+"weeks": 0,
+"days": 0,
+"hours": 0,
+"minutes": 0,
+"seconds": 0,
+"milliseconds": 0,
+"microseconds": 0,
+"nanoseconds": 0
+}
+},
+{
+"ok": {
+"secs": 82800,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 90000,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 86400,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": -93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 2674800,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 2595600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 2592000,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 93600,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 0,
+"nanos": 0
+}
+},
+{
+"ok": {
+"secs": 601200,
+"nanos": 1
+}
+},
+{
+"ok": {
+"secs": 608400,
+"nanos": 1
+}
+},
+{
+"ok": {
+"secs": 518400,
+"nanos": 1
+}
+},
+{
+"err": [
+"span_to_duration_zoned_failed",
+null
+]
+},
+{
+"err": [
+"span_to_duration_zoned_failed",
+null
+]
+},
+{
+"err": [
+"span_to_duration_zoned_failed",
+null
+]
+},
+{
 "ok": [
 {
 "name": "Etc/UTC",

@@ -30,6 +30,7 @@ from . import (
     zic,
     zoned,
     zoned_arith,
+    zoned_relative,
 )  # noqa: E402  (after spec, which imports the areas in order)
 from .cases import CASES
 
@@ -178,7 +179,7 @@ def error_of(text):
     context wraps the others'; tzif.py, whose footer errors
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
-    for area in [zoned, zoned_arith, tzif, relative, round_, span, posix, zic, tz, tzdb]:
+    for area in [zoned, zoned_arith, zoned_relative, tzif, relative, round_, span, posix, zic, tz, tzdb]:
         found = area.oracle_error(text)
         if found is not None:
             return found
