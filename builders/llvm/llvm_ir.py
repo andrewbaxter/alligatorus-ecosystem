@@ -10541,6 +10541,7 @@ def module(e):
                                     dep("ty"),
                                     dep("body"),
                                     "@",
+                                    func_fields=(e.p("strict", dep("strict")),),
                                 ),
                                 cve_t(e),
                             ),

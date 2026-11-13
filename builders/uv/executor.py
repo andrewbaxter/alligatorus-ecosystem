@@ -37,7 +37,7 @@ one stream's read, one listener's accept and one event's wait.
 from ..llvm.kit import Kit
 from ..eco_mb import p
 from ..memory import destructor
-from ..target_mb import throw_err, errs_t, loc_t
+from ..target_mb import module_fail, errs_t, loc_t
 
 FILE = "executor-uv.atz"
 
@@ -879,11 +879,11 @@ def module(e):
                 e.seq(
                     e.if_only(
                         arg("throws"),
-                        throw_err(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
                     ),
                     e.if_only(
                         arg("returns"),
-                        throw_err(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
+                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
                     ),
                     e.let("resume", arg("resume")),
                     e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
