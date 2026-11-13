@@ -186,6 +186,10 @@ PROJECTS = {
         ("values-test-wasm.atz", "values_test", ("wasm",)),
         ("recursion-test.atz", "recursion_test", ("llvm",)),
         ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
+        ("const-big-lib.atz", "const_big", ("lib",)),
+        ("const-big-test.atz", "const_big", ("test",)),
+        ("const-kinds-lib.atz", "const_big", ("kinds_lib",)),
+        ("const-kinds-test.atz", "const_big", ("kinds_test",)),
     ],
     "memory": [
         ("lifetimes.atz", "lifetimes", ()),
