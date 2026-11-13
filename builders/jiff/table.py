@@ -19,6 +19,7 @@ PARTS = {
     "tzif": 3,
     "zic": 2,
     "tz": 6,
+    "zoned": 4,
     "zic_compiler": 1,
 }
 

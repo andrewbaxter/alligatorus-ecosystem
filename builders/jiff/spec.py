@@ -548,6 +548,7 @@ from . import (  # noqa: E402
     tzif,
     zic,
     tz,
+    zoned,
     zic_compiler,
 )
 
@@ -566,6 +567,7 @@ AREAS = [
     tzif,
     zic,
     tz,
+    zoned,
     zic_compiler,
 ]
 

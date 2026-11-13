@@ -25,6 +25,7 @@ Not ported: `Zoned` references and `UnsignedDuration` arguments (std interop), t
 builders (`(Unit, Date)`, ...: the setters make the same values)."""
 
 import re
+from collections import namedtuple
 
 from . import civil as cv
 from . import duration as d
@@ -223,6 +224,64 @@ def _round_d24(c, o):
     return c.new(ROUND_BUILDER, days_are_24_hours=c.k(True, "bool"), **kept)
 
 
+# --- kinds of relative reference (jiff's `Relative`: civil here, zoned in zoned_relative.py) ---
+
+# A kind of relative reference, over which the helpers and span methods below are factories (`kind` their first
+# parameter): `names` maps a civil function's name (and `span_to_duration_civil_failed`, an error variant) to the
+# kind's (None: the kind has no such function, as the zoned kind has no `relative_civil_new`; absent: the same); `ref`
+# is the reference's type in the helpers (the civil one is `relative_civil`); `rspan` the relative span's struct;
+# `param` the span methods' `relative` parameter type; `by_relative(c, unit, invariant, body)` is
+# `SpanRelativeTo::to_relative(unit())`: `invariant()` (statements) where the reference resolves to the invariant
+# forms, else `body(start_stmt, start)` (a list of statements), where `start_stmt(variant=None)` makes the statement
+# binding the reference (failing with the error `variant` when given, the kind's conversion error) and `start()`
+# reads it; `nudge(c, inc, largest, calendar, invariant)` chooses the nudge of `Relative::round` (`calendar` and
+# `invariant` the two nudge calls, `inc` the increment reader, `largest` the largest unit thunk); `round_calls` are
+# the extra functions that choice calls.
+RelativeKind = namedtuple("RelativeKind", ["names", "ref", "rspan", "param", "by_relative", "nudge", "round_calls"])
+
+
+def kind_name(kind, name):
+    """The kind's name of the civil name `name`."""
+    return kind.names.get(name, name)
+
+
+def kind_calls(kind, calls):
+    """The callee list `calls` (civil names) in the kind's names, without those the kind lacks."""
+    return [kind_name(kind, n) for n in calls if kind_name(kind, n) is not None]
+
+
+def _by_relative(c, unit, invariant, body):
+    """The civil kind's `by_relative`: `invariant()` for `days_are_24_hours` (span.py's forms with
+    `days_are_24_hours` true fail for years and months as jiff does) and for a civil reference with `unit` below
+    days, the body over the civil reference (`relative_civil_new` of the datetime) otherwise."""
+    dt = lambda: c.v("__rel")  # noqa: E731
+
+    def start_stmt(variant=None):
+        if variant is None:
+            return c.let("start", c.call("relative_civil_new", dt()))
+        return _ctx(c, "start", r.call_result(c, "relative_civil_new", dt()), variant)
+
+    return c.match(
+        c.p("relative"),
+        [
+            (
+                "civil",
+                c.seq(c.if_(_rank_cmp(c, c.lt, unit(), "day"), invariant()), *body(start_stmt, lambda: c.v("start"))),
+            ),
+            ("days_are_24_hours", invariant()),
+        ],
+        bind="__rel",
+    )
+
+
+def _civil_nudge(c, inc, largest, calendar, invariant):
+    """The civil kind's `nudge`: by calendar lengths for an increment of weeks or more, invariantly otherwise."""
+    return c.if_(_rank_cmp(c, c.gt, inc("unit"), "day"), calendar, invariant)
+
+
+CIVIL = RelativeKind({}, RELATIVE_CIVIL, RELATIVE_SPAN, REL, _by_relative, _civil_nudge, [])
+
+
 # --- the relative reference ---
 
 
@@ -348,21 +407,27 @@ def relative_civil_until(c):
     )
 
 
-@fn(
-    "relative_civil_into_relative_span",
-    [("relative", RELATIVE_CIVIL), ("largest", UNIT), ("span", SPAN)],
-    RELATIVE_SPAN,
-    fallible=True,
-    calls=["relative_civil_checked_add", "relative_civil_until"],
-)
-def relative_civil_into_relative_span(c):
-    """`Relative::into_relative_span` of a civil reference: the span balanced up to `largest` (jiff's assertion that
-    the sign is kept never fails)."""
-    return c.seq(
-        c.let("end", c.call("relative_civil_checked_add", c.p("relative"), c.p("span"))),
-        c.let("s", c.call("relative_civil_until", c.p("relative"), c.p("largest"), c.v("end"))),
-        c.ret(c.new(RELATIVE_SPAN, span=c.v("s"), start=c.p("relative"), end=c.v("end"))),
+def into_relative_span_fn(kind):
+    add, until = kind_name(kind, "relative_civil_checked_add"), kind_name(kind, "relative_civil_until")
+
+    @fn(
+        kind_name(kind, "relative_civil_into_relative_span"),
+        [("relative", kind.ref), ("largest", UNIT), ("span", SPAN)],
+        kind.rspan,
+        fallible=True,
+        calls=[add, until],
     )
+    def into_relative_span(c):
+        """`Relative::into_relative_span`: the span balanced up to `largest` (jiff's assertion that the sign is kept
+        never fails)."""
+        return c.seq(
+            c.let("end", c.call(add, c.p("relative"), c.p("span"))),
+            c.let("s", c.call(until, c.p("relative"), c.p("largest"), c.v("end"))),
+            c.ret(c.new(kind.rspan, span=c.v("s"), start=c.p("relative"), end=c.v("end"))),
+        )
+
+
+into_relative_span_fn(CIVIL)
 
 
 def _ts_duration(c, rc):
@@ -384,28 +449,34 @@ def relative_duration_sub(c):
     return d.sd_add(c, lambda: c.p("lhs"), neg, None, lambda: c.ret(d.sd_sum(c)))
 
 
-@fn(
-    "span_unit_start_and_end",
-    [("relative", RELATIVE_CIVIL), ("span", SPAN), ("unit", UNIT), ("amount", "i64")],
-    UNIT_START_END,
-    fallible=True,
-    calls=["span_get_unit", "span_try_unit", "relative_civil_checked_add"],
-)
-def span_unit_start_and_end(c):
-    """jiff's `unit_start_and_end`: the reference plus the span, and plus the span with `amount` more of `unit` (a
-    unit of days or more: the sum never overflows). jiff asserts the two differ."""
-    r0, r1 = (lambda: c.v("r0")), (lambda: c.v("r1"))
-    amount = c.add(c.call("span_get_unit", c.p("span"), c.p("unit")), c.p("amount"))
-    same = c.and_(c.eq(c.get(r0(), "secs"), c.get(r1(), "secs")), c.eq(c.get(r0(), "nanos"), c.get(r1(), "nanos")))
-    return c.seq(
-        c.let("span_amount", c.call("span_try_unit", c.p("span"), c.p("unit"), amount)),
-        c.let("a0", c.call("relative_civil_checked_add", c.p("relative"), c.p("span"))),
-        c.let("a1", c.call("relative_civil_checked_add", c.p("relative"), c.v("span_amount"))),
-        c.let("r0", _ts_duration(c, lambda: c.v("a0"))),
-        c.let("r1", _ts_duration(c, lambda: c.v("a1"))),
-        c.if_(same, c.fail("span_relative_unit_zero_length")),
-        c.ret(c.new(UNIT_START_END, start=r0(), end=r1())),
+def unit_start_and_end_fn(kind):
+    add = kind_name(kind, "relative_civil_checked_add")
+
+    @fn(
+        kind_name(kind, "span_unit_start_and_end"),
+        [("relative", kind.ref), ("span", SPAN), ("unit", UNIT), ("amount", "i64")],
+        UNIT_START_END,
+        fallible=True,
+        calls=["span_get_unit", "span_try_unit", add],
     )
+    def span_unit_start_and_end(c):
+        """jiff's `unit_start_and_end`: the reference plus the span, and plus the span with `amount` more of `unit`
+        (a unit of days or more: the sum never overflows). jiff asserts the two differ."""
+        r0, r1 = (lambda: c.v("r0")), (lambda: c.v("r1"))
+        amount = c.add(c.call("span_get_unit", c.p("span"), c.p("unit")), c.p("amount"))
+        same = c.and_(c.eq(c.get(r0(), "secs"), c.get(r1(), "secs")), c.eq(c.get(r0(), "nanos"), c.get(r1(), "nanos")))
+        return c.seq(
+            c.let("span_amount", c.call("span_try_unit", c.p("span"), c.p("unit"), amount)),
+            c.let("a0", c.call(add, c.p("relative"), c.p("span"))),
+            c.let("a1", c.call(add, c.p("relative"), c.v("span_amount"))),
+            c.let("r0", _ts_duration(c, lambda: c.v("a0"))),
+            c.let("r1", _ts_duration(c, lambda: c.v("a1"))),
+            c.if_(same, c.fail("span_relative_unit_zero_length")),
+            c.ret(c.new(UNIT_START_END, start=r0(), end=r1())),
+        )
+
+
+unit_start_and_end_fn(CIVIL)
 
 
 # --- time arithmetic ---
@@ -513,12 +584,22 @@ def time_checked_add_duration(c):
     )
 
 
-def _arith_fns(t, ty, param, saturate_min, saturate_max):
+def _saturate(sat):
+    """(calls, make(c)) of a saturating extreme: a function's name (its call without arguments) or the pair itself."""
+    if isinstance(sat, str):
+        return [sat], lambda c: c.call(sat)
+    return sat
+
+
+def arith_fns(t, ty, param, saturate_min, saturate_max):
     """`<t>_checked_sub`, `_checked_sub_duration`, `_saturating_add`, `_saturating_add_duration`,
     `_saturating_sub` and `_saturating_sub_duration` over the type's `<t>_checked_add` and
-    `<t>_checked_add_duration` (jiff's `*Arithmetic` shared forms)."""
+    `<t>_checked_add_duration` (jiff's `*Arithmetic` shared forms). `saturate_min` and `saturate_max` are the
+    extremes (`_saturate`'s forms)."""
     add, add_d = t + "_checked_add", t + "_checked_add_duration"
     p = lambda c: c.p(param)  # noqa: E731
+    (min_calls, make_min), (max_calls, make_max) = _saturate(saturate_min), _saturate(saturate_max)
+    extreme_calls = list(dict.fromkeys(min_calls + max_calls))
 
     @fn(t + "_checked_sub", [(param, ty), ("span", SPAN)], ty, fallible=True, calls=["span_negate", add])
     def checked_sub(c):
@@ -533,12 +614,10 @@ def _arith_fns(t, ty, param, saturate_min, saturate_max):
         )
 
     def saturated(c, negative):
-        return c.if_(negative, c.call(saturate_min), c.call(saturate_max))
+        return c.if_(negative, make_min(c), make_max(c))
 
     def saturating(suffix, arg, ty_arg, add_fn, negative):
-        @fn(
-            t + "_saturating_add" + suffix, [(param, ty), (arg, ty_arg)], ty, calls=[add_fn, saturate_min, saturate_max]
-        )
+        @fn(t + "_saturating_add" + suffix, [(param, ty), (arg, ty_arg)], ty, calls=[add_fn] + extreme_calls)
         def saturating_add(c):
             """jiff's `saturating_add`: the extreme value on the argument's side when the addition fails."""
             result = r.call_result(c, add_fn, p(c), c.p(arg))
@@ -555,19 +634,19 @@ def _arith_fns(t, ty, param, saturate_min, saturate_max):
         t + "_saturating_sub_duration",
         [(param, ty), ("duration", d.SD)],
         ty,
-        calls=[t + "_saturating_add_duration", saturate_max],
+        calls=list(dict.fromkeys([t + "_saturating_add_duration"] + max_calls)),
     )
     def saturating_sub_duration(c):
         """`SignedDuration::MIN` negates into an unsigned duration, which fails to add and isn't negative: the
         maximum."""
         dur = lambda: c.p("duration")  # noqa: E731
         return c.seq(
-            c.if_(d.secs_is_min(c, dur), c.ret(c.call(saturate_max))),
+            c.if_(d.secs_is_min(c, dur), c.ret(make_max(c))),
             c.ret(c.call(t + "_saturating_add_duration", p(c), d.sd_neg(c, dur))),
         )
 
 
-_arith_fns("time", TIME, "time", "time_min", "time_max")
+arith_fns("time", TIME, "time", "time_min", "time_max")
 
 WRAP_CALLS = ["i128_from_i64", "i128_from_parts", "i128_rem", "i128_add", "i128_sub", "i128_le", "i128_lt"]
 
@@ -688,13 +767,13 @@ def time_wrapping_sub_duration(c):
 DIFFERENCE_DEFAULTS = {"date": ("trunc", "day"), "datetime": ("trunc", "nanosecond"), "time": ("trunc", "nanosecond")}
 
 
-def _difference_fns(t, ty):
-    s = DIFFERENCE[t]
+def difference_fns(t, ty, s, mode, smallest):
+    """jiff's `<Type>Difference` builder of the type `t` (the struct `s` of the value `t` and `round`): `new` (the
+    rounding mode `mode` to the unit `smallest`) and the setters."""
 
     @fn(t + "_difference_new", [(t, ty)], s)
     def new(c):
         """jiff's `<Type>Difference::new`: truncating, to the day for a date, to the nanosecond otherwise."""
-        mode, smallest = DIFFERENCE_DEFAULTS[t]
         return c.ret(c.new(s, **{t: c.p(t)}, round=_round_default(c, mode, smallest)))
 
     def setter(name, params, value):
@@ -711,7 +790,7 @@ def _difference_fns(t, ty):
 
 
 for _t, _ty in DIFFERENCES:
-    _difference_fns(_t, _ty)
+    difference_fns(_t, _ty, DIFFERENCE[_t], *DIFFERENCE_DEFAULTS[_t])
 
 
 def _largest_or(c, o, default):
@@ -772,24 +851,33 @@ def time_since(c):
     return _difference_result(c, "time", True, False)
 
 
-def _difference_result(c, t, since, calendar_only):
-    """`until`/`since`: the difference's span (negated for `since`), rounded when the rounding may change it (a time
-    without a relative reference, a date or datetime relative to itself)."""
+def difference_result(c, t, since, calendar_only, helper, rounded):
+    """`until`/`since` of the parameter `t` and the difference `other`: the span of `helper(other, t)` (negated for
+    `since`), rounded by `rounded(c)` (over the local `s`) when the rounding may change it."""
     o = lambda f: c.get(c.p("other"), "round", f)  # noqa: E731
+    s = c.call(helper, c.p("other"), c.p(t))
+    if since:
+        s = c.call("span_negate", s)
+    made = rounded(c)
+    return c.seq(c.let("s", s), c.if_(_may_change(c, o, calendar_only), c.ret(made)), c.ret(c.v("s")))
+
+
+def _difference_result(c, t, since, calendar_only):
+    """The civil types' `until`/`since`: rounded without a relative reference (a time), relative to itself (a date or
+    datetime)."""
     helper = {
         "time": "time_difference_until_with_largest_unit",
         "date": "date_difference_since_with_largest_unit",
         "datetime": "datetime_difference_until_with_largest_unit",
     }[t]
-    s = c.call(helper, c.p("other"), c.p(t))
-    if since:
-        s = c.call("span_negate", s)
-    if t == "time":
-        rounded = c.call("span_round", c.v("s"), c.get(c.p("other"), "round"))
-    else:
+
+    def rounded(c):
+        if t == "time":
+            return c.call("span_round", c.v("s"), c.get(c.p("other"), "round"))
         rel_call = "span_relative_to_from_date" if t == "date" else "span_relative_to_from_datetime"
-        rounded = c.call("span_round_relative", c.v("s"), c.get(c.p("other"), "round"), c.call(rel_call, c.p(t)))
-    return c.seq(c.let("s", s), c.if_(_may_change(c, o, calendar_only), c.ret(rounded)), c.ret(c.v("s")))
+        return c.call("span_round_relative", c.v("s"), c.get(c.p("other"), "round"), c.call(rel_call, c.p(t)))
+
+    return difference_result(c, t, since, calendar_only, helper, rounded)
 
 
 @fn(
@@ -904,7 +992,7 @@ def date_checked_add_duration(c):
     )
 
 
-_arith_fns("date", DATE, "date", "date_min", "date_max")
+arith_fns("date", DATE, "date", "date_min", "date_max")
 
 
 @fn(
@@ -1120,7 +1208,7 @@ def datetime_checked_add_duration(c):
     )
 
 
-_arith_fns("datetime", DATETIME, "datetime", "datetime_min", "datetime_max")
+arith_fns("datetime", DATETIME, "datetime", "datetime_min", "datetime_max")
 
 
 def _datetime_duration(c, dt):
@@ -1283,18 +1371,8 @@ def span_nudge_relative_invariant(c):
     )
 
 
-@fn(
-    "span_nudge_relative_calendar",
-    [
-        ("balanced", SPAN),
-        ("relative_start", RELATIVE_CIVIL),
-        ("relative_end", RELATIVE_CIVIL),
-        ("increment", r.INCREMENT),
-        ("mode", r.ROUND_MODE),
-    ],
-    NUDGE,
-    fallible=True,
-    calls=[
+def nudge_relative_calendar_fn(kind):
+    calls = [
         "span_get_unit",
         "span_without_lower",
         "span_try_unit",
@@ -1302,181 +1380,215 @@ def span_nudge_relative_invariant(c):
         "relative_duration_sub",
         "round_mode_round_by_duration",
         "signed_duration_abs",
-    ],
-)
-def span_nudge_relative_calendar(c):
-    """`Nudge::relative_calendar`: the progress from the truncated span to the next increment (both measured from
-    the reference) rounded in nanoseconds."""
-    inc = _pf(c, "increment")
-    smallest = lambda: inc("unit")  # noqa: E731
-    units, sign, trunc = (lambda: c.v("units")), (lambda: c.v("sign")), (lambda: c.v("truncated"))
-    bounds = _of(c, "bounds")
-    progress, inc_nanos, rounded = (lambda: c.v("progress")), (lambda: c.v("inc_nanos")), (lambda: c.v("rounded"))
-    steps = c.div(c.get(rounded(), "secs"), c.get(inc_nanos(), "secs"))
-    grew = c.eq(sign(), _sd_sign(c, lambda: c.call("relative_duration_sub", rounded(), progress())))
-    return c.seq(
-        c.let("units", c.wrap(inc("value"), "i64")),
-        c.let("sign", c.wrap(c.get(c.p("balanced"), "sign"), "i64")),
-        c.let("truncated", c.mul(units(), c.div(c.call("span_get_unit", c.p("balanced"), smallest()), units()))),
-        c.let(
-            "s",
-            c.call("span_try_unit", c.call("span_without_lower", c.p("balanced"), smallest()), smallest(), trunc()),
-        ),
-        c.let(
-            "bounds",
-            c.call("span_unit_start_and_end", c.p("relative_start"), c.v("s"), smallest(), c.mul(sign(), units())),
-        ),
-        c.let(
-            "progress", c.call("relative_duration_sub", _ts_duration(c, lambda: c.p("relative_end")), bounds("start"))
-        ),
-        c.let(
-            "inc_nanos", c.call("signed_duration_abs", c.call("relative_duration_sub", bounds("end"), bounds("start")))
-        ),
-        c.let("rounded", c.call("round_mode_round_by_duration", c.p("mode"), progress(), inc_nanos())),
-        c.let("grew", grew),
-        c.let("s2", c.call("span_try_unit", c.v("s"), smallest(), c.add(trunc(), c.mul(units(), steps)))),
-        c.ret(
-            c.new(
-                NUDGE,
-                span=c.v("s2"),
-                rounded_relative_end=c.if_(c.v("grew"), bounds("end"), bounds("start")),
-                grew_big_unit=c.v("grew"),
-            )
-        ),
+    ]
+
+    @fn(
+        kind_name(kind, "span_nudge_relative_calendar"),
+        [
+            ("balanced", SPAN),
+            ("relative_start", kind.ref),
+            ("relative_end", kind.ref),
+            ("increment", r.INCREMENT),
+            ("mode", r.ROUND_MODE),
+        ],
+        NUDGE,
+        fallible=True,
+        calls=kind_calls(kind, calls),
     )
+    def span_nudge_relative_calendar(c):
+        """`Nudge::relative_calendar`: the progress from the truncated span to the next increment (both measured from
+        the reference) rounded in nanoseconds."""
+        inc = _pf(c, "increment")
+        smallest = lambda: inc("unit")  # noqa: E731
+        units, sign, trunc = (lambda: c.v("units")), (lambda: c.v("sign")), (lambda: c.v("truncated"))
+        bounds = _of(c, "bounds")
+        progress, inc_nanos, rounded = (lambda: c.v("progress")), (lambda: c.v("inc_nanos")), (lambda: c.v("rounded"))
+        steps = c.div(c.get(rounded(), "secs"), c.get(inc_nanos(), "secs"))
+        grew = c.eq(sign(), _sd_sign(c, lambda: c.call("relative_duration_sub", rounded(), progress())))
+        return c.seq(
+            c.let("units", c.wrap(inc("value"), "i64")),
+            c.let("sign", c.wrap(c.get(c.p("balanced"), "sign"), "i64")),
+            c.let("truncated", c.mul(units(), c.div(c.call("span_get_unit", c.p("balanced"), smallest()), units()))),
+            c.let(
+                "s",
+                c.call("span_try_unit", c.call("span_without_lower", c.p("balanced"), smallest()), smallest(), trunc()),
+            ),
+            c.let(
+                "bounds",
+                c.call(
+                    kind_name(kind, "span_unit_start_and_end"),
+                    c.p("relative_start"),
+                    c.v("s"),
+                    smallest(),
+                    c.mul(sign(), units()),
+                ),
+            ),
+            c.let(
+                "progress",
+                c.call("relative_duration_sub", _ts_duration(c, lambda: c.p("relative_end")), bounds("start")),
+            ),
+            c.let(
+                "inc_nanos",
+                c.call("signed_duration_abs", c.call("relative_duration_sub", bounds("end"), bounds("start"))),
+            ),
+            c.let("rounded", c.call("round_mode_round_by_duration", c.p("mode"), progress(), inc_nanos())),
+            c.let("grew", grew),
+            c.let("s2", c.call("span_try_unit", c.v("s"), smallest(), c.add(trunc(), c.mul(units(), steps)))),
+            c.ret(
+                c.new(
+                    NUDGE,
+                    span=c.v("s2"),
+                    rounded_relative_end=c.if_(c.v("grew"), bounds("end"), bounds("start")),
+                    grew_big_unit=c.v("grew"),
+                )
+            ),
+        )
 
 
-@fn(
-    "span_nudge_bubble",
-    [("nudge", NUDGE), ("relative", RELATIVE_SPAN), ("smallest", UNIT), ("largest", UNIT)],
-    SPAN,
-    fallible=True,
-    calls=[
+nudge_relative_calendar_fn(CIVIL)
+
+
+def nudge_bubble_fn(kind):
+    calls = [
         "unit_rank",
         "span_without_lower",
         "span_get_unit",
         "span_try_unit",
         "relative_civil_checked_add",
         "relative_duration_sub",
-    ],
-)
-def span_nudge_bubble(c):
-    """`Nudge::bubble`: a rounding that grew carried into the larger units up to `largest` (into weeks only when
-    `largest` is a week), while the reference plus the larger span doesn't pass the rounded end. jiff's loop over
-    `Unit::next` from `max(smallest, day)` is unrolled over weeks, months and years (the sums of one unit never
-    overflow)."""
-    n = _pf(c, "nudge")
-    balanced, sign = (lambda: c.v("balanced")), (lambda: c.v("sign"))
-    i8 = lambda x: _k(c, x, "i8")  # noqa: E731
-    smallest_rank = lambda: c.v("sr")  # noqa: E731
-    largest_rank = lambda: _rank(c, c.p("largest"))  # noqa: E731
+    ]
 
-    def step(u):
-        start = lambda: c.v("start_" + u)  # noqa: E731
-        end = lambda: c.v("end_" + u)  # noqa: E731
-        threshold = c.call("relative_civil_checked_add", c.get(c.p("relative"), "start"), end())
-        beyond = lambda: c.v("beyond_" + u)  # noqa: E731
-        body = c.seq(
-            c.let("start_" + u, c.call("span_without_lower", balanced(), _unit(c, u))),
-            c.let(
-                "end_" + u,
-                c.call(
-                    "span_try_unit",
-                    start(),
-                    _unit(c, u),
-                    c.add(c.call("span_get_unit", start(), _unit(c, u)), c.wrap(sign(), "i64")),
-                ),
-            ),
-            c.let("th_" + u, threshold),
-            c.let(
-                "beyond_" + u,
-                c.call("relative_duration_sub", n("rounded_relative_end"), _ts_duration(c, lambda: c.v("th_" + u))),
-            ),
-            c.if_(
-                c.or_(
-                    c.eq(_sd_sign(c, beyond), i8(0)),
-                    c.eq(_sd_sign(c, beyond), sign()),
-                ),
-                c.set(balanced(), end()),
-                c.brk("units"),
-            ),
-        )
-        considered = c.lt(smallest_rank(), i8(RANK[u]))
-        within = c.le(i8(RANK[u]), largest_rank())
-        stmts = c.if_(c.and_(considered, c.not_(within)), c.brk("units"))
-        if u == "week":
-            skip = c.ne(largest_rank(), i8(RANK["week"]))
-            return c.seq(stmts, c.if_(c.and_(considered, c.not_(skip)), body))
-        return c.seq(stmts, c.if_(considered, body))
-
-    return c.seq(
-        c.if_(c.or_(c.not_(n("grew_big_unit")), c.eq(_rank(c, c.p("smallest")), i8(RANK["week"]))), c.ret(n("span"))),
-        c.let("sr", _rank(c, r.unit_max(c, lambda: c.p("smallest"), lambda: _unit(c, "day")))),
-        c.let("balanced", n("span")),
-        c.let("sign", n("span", "sign")),
-        c.loop("units", step("week"), step("month"), step("year"), c.brk("units")),
-        c.ret(balanced()),
+    @fn(
+        kind_name(kind, "span_nudge_bubble"),
+        [("nudge", NUDGE), ("relative", kind.rspan), ("smallest", UNIT), ("largest", UNIT)],
+        SPAN,
+        fallible=True,
+        calls=kind_calls(kind, calls),
     )
+    def span_nudge_bubble(c):
+        """`Nudge::bubble`: a rounding that grew carried into the larger units up to `largest` (into weeks only when
+        `largest` is a week), while the reference plus the larger span doesn't pass the rounded end. jiff's loop over
+        `Unit::next` from `max(smallest, day)` is unrolled over weeks, months and years (the sums of one unit never
+        overflow)."""
+        n = _pf(c, "nudge")
+        balanced, sign = (lambda: c.v("balanced")), (lambda: c.v("sign"))
+        i8 = lambda x: _k(c, x, "i8")  # noqa: E731
+        smallest_rank = lambda: c.v("sr")  # noqa: E731
+        largest_rank = lambda: _rank(c, c.p("largest"))  # noqa: E731
+
+        def step(u):
+            start = lambda: c.v("start_" + u)  # noqa: E731
+            end = lambda: c.v("end_" + u)  # noqa: E731
+            threshold = c.call(kind_name(kind, "relative_civil_checked_add"), c.get(c.p("relative"), "start"), end())
+            beyond = lambda: c.v("beyond_" + u)  # noqa: E731
+            body = c.seq(
+                c.let("start_" + u, c.call("span_without_lower", balanced(), _unit(c, u))),
+                c.let(
+                    "end_" + u,
+                    c.call(
+                        "span_try_unit",
+                        start(),
+                        _unit(c, u),
+                        c.add(c.call("span_get_unit", start(), _unit(c, u)), c.wrap(sign(), "i64")),
+                    ),
+                ),
+                c.let("th_" + u, threshold),
+                c.let(
+                    "beyond_" + u,
+                    c.call("relative_duration_sub", n("rounded_relative_end"), _ts_duration(c, lambda: c.v("th_" + u))),
+                ),
+                c.if_(
+                    c.or_(
+                        c.eq(_sd_sign(c, beyond), i8(0)),
+                        c.eq(_sd_sign(c, beyond), sign()),
+                    ),
+                    c.set(balanced(), end()),
+                    c.brk("units"),
+                ),
+            )
+            considered = c.lt(smallest_rank(), i8(RANK[u]))
+            within = c.le(i8(RANK[u]), largest_rank())
+            stmts = c.if_(c.and_(considered, c.not_(within)), c.brk("units"))
+            if u == "week":
+                skip = c.ne(largest_rank(), i8(RANK["week"]))
+                return c.seq(stmts, c.if_(c.and_(considered, c.not_(skip)), body))
+            return c.seq(stmts, c.if_(considered, body))
+
+        return c.seq(
+            c.if_(
+                c.or_(c.not_(n("grew_big_unit")), c.eq(_rank(c, c.p("smallest")), i8(RANK["week"]))), c.ret(n("span"))
+            ),
+            c.let("sr", _rank(c, r.unit_max(c, lambda: c.p("smallest"), lambda: _unit(c, "day")))),
+            c.let("balanced", n("span")),
+            c.let("sign", n("span", "sign")),
+            c.loop("units", step("week"), step("month"), step("year"), c.brk("units")),
+            c.ret(balanced()),
+        )
 
 
-@fn(
-    "span_relative_round",
-    [
-        ("relative", RELATIVE_CIVIL),
-        ("span", SPAN),
-        ("largest", UNIT),
-        ("increment", r.INCREMENT),
-        ("mode", r.ROUND_MODE),
-    ],
-    SPAN,
-    fallible=True,
-    calls=[
+nudge_bubble_fn(CIVIL)
+
+
+def relative_round_fn(kind):
+    calls = [
         "relative_civil_into_relative_span",
         "unit_rank",
         "span_nudge_relative_calendar",
         "span_nudge_relative_invariant",
         "span_nudge_bubble",
-    ],
-)
-def span_relative_round(c):
-    """`Relative::round` of a civil reference: the span balanced up to `largest`, nudged (by calendar lengths for an
-    increment of weeks or more, invariantly otherwise) and bubbled up."""
-    rs = _of(c, "rs")
-    inc = _pf(c, "increment")
-    calendar = c.call("span_nudge_relative_calendar", rs("span"), rs("start"), rs("end"), c.p("increment"), c.p("mode"))
-    invariant = c.call(
-        "span_nudge_relative_invariant",
-        rs("span"),
-        _ts_duration(c, lambda: rs("end")),
-        c.p("largest"),
-        c.p("increment"),
-        c.p("mode"),
-    )
-    return c.seq(
-        c.let("rs", c.call("relative_civil_into_relative_span", c.p("relative"), c.p("largest"), c.p("span"))),
-        c.if_(c.eq(rs("span", "sign"), _k(c, 0, "i8")), c.ret(rs("span"))),
-        c.let("nudge", c.if_(_rank_cmp(c, c.gt, inc("unit"), "day"), calendar, invariant)),
-        c.ret(c.call("span_nudge_bubble", c.v("nudge"), c.v("rs"), inc("unit"), c.p("largest"))),
-    )
+    ]
 
-
-# --- the span methods with a relative reference ---
-
-
-def _by_relative(c, unit, invariant, civil):
-    """jiff's `SpanRelativeTo::to_relative(unit())` (`unit` a thunk): `invariant()` (statements) for
-    `days_are_24_hours` (span.py's forms with `days_are_24_hours` true fail for years and months as jiff does) and
-    for a civil reference with `unit` below days, `civil(dt)` (a list of statements over the datetime thunk `dt`)
-    otherwise."""
-    dt = lambda: c.v("__rel")  # noqa: E731
-    return c.match(
-        c.p("relative"),
+    @fn(
+        kind_name(kind, "span_relative_round"),
         [
-            ("civil", c.seq(c.if_(_rank_cmp(c, c.lt, unit(), "day"), invariant()), *civil(dt))),
-            ("days_are_24_hours", invariant()),
+            ("relative", kind.ref),
+            ("span", SPAN),
+            ("largest", UNIT),
+            ("increment", r.INCREMENT),
+            ("mode", r.ROUND_MODE),
         ],
-        bind="__rel",
+        SPAN,
+        fallible=True,
+        calls=kind_calls(kind, calls) + kind.round_calls,
     )
+    def span_relative_round(c):
+        """`Relative::round` of a civil reference: the span balanced up to `largest`, nudged (by calendar lengths for an
+        increment of weeks or more, invariantly otherwise) and bubbled up."""
+        rs = _of(c, "rs")
+        inc = _pf(c, "increment")
+        calendar = c.call(
+            kind_name(kind, "span_nudge_relative_calendar"),
+            rs("span"),
+            rs("start"),
+            rs("end"),
+            c.p("increment"),
+            c.p("mode"),
+        )
+        invariant = c.call(
+            "span_nudge_relative_invariant",
+            rs("span"),
+            _ts_duration(c, lambda: rs("end")),
+            c.p("largest"),
+            c.p("increment"),
+            c.p("mode"),
+        )
+        return c.seq(
+            c.let(
+                "rs",
+                c.call(
+                    kind_name(kind, "relative_civil_into_relative_span"), c.p("relative"), c.p("largest"), c.p("span")
+                ),
+            ),
+            c.if_(c.eq(rs("span", "sign"), _k(c, 0, "i8")), c.ret(rs("span"))),
+            c.let("nudge", kind.nudge(c, inc, lambda: c.p("largest"), calendar, invariant)),
+            c.ret(c.call(kind_name(kind, "span_nudge_bubble"), c.v("nudge"), c.v("rs"), inc("unit"), c.p("largest"))),
+        )
+
+
+relative_round_fn(CIVIL)
+
+
+# --- the span methods with a relative reference (factories over the kind of reference) ---
 
 
 def _largest_both(c):
@@ -1489,234 +1601,264 @@ RELATIVE_ADD_CALLS = ["span_largest_unit", "unit_rank", "relative_civil_new", "r
 RELATIVE_ADD_CALLS += ["relative_civil_until"]
 
 
-def _add_relative_fn(name, arg, ty, invariant_add, relative_add):
-    """`Span::checked_add((arg, relative))` (`arg` a span or a signed duration): relative to a civil datetime, the
-    span from it to it plus the span and `arg`, up to the largest unit of both spans (of the span, for a duration);
-    the invariant addition `invariant_add` (span.py's, with `days_are_24_hours`) otherwise."""
-    calls = RELATIVE_ADD_CALLS + sorted({invariant_add, relative_add} - set(RELATIVE_ADD_CALLS))
+def _add_relative_fn(kind, name, arg, ty, invariant_add, relative_add):
+    """`Span::checked_add((arg, relative))` (`arg` a span or a signed duration): relative to a reference, the span
+    from it to it plus the span and `arg`, up to the largest unit of both spans (of the span, for a duration); the
+    invariant addition `invariant_add` (span.py's, with `days_are_24_hours`) otherwise."""
+    base = kind_calls(kind, RELATIVE_ADD_CALLS)
+    relative_add = kind_name(kind, relative_add)
+    calls = base + sorted({invariant_add, relative_add} - set(base))
 
-    @fn(name, [("span", SPAN), (arg, ty), ("relative", REL)], SPAN, fallible=True, calls=calls)
+    @fn(kind_name(kind, name), [("span", SPAN), (arg, ty), ("relative", kind.param)], SPAN, fallible=True, calls=calls)
     def add_relative(c):
         invariant = lambda: c.ret(c.call(invariant_add, c.p("span"), c.p(arg), c.k(True, "bool")))  # noqa: E731
 
-        def civil(dt):
+        def body(start_stmt, start):
             return [
-                c.let("start", c.call("relative_civil_new", dt())),
-                c.let("mid", c.call("relative_civil_checked_add", c.v("start"), c.p("span"))),
+                start_stmt(),
+                c.let("mid", c.call(kind_name(kind, "relative_civil_checked_add"), start(), c.p("span"))),
                 c.let("end", c.call(relative_add, c.v("mid"), c.p(arg))),
-                c.ret(c.call("relative_civil_until", c.v("start"), c.v("unit"), c.v("end"))),
+                c.ret(c.call(kind_name(kind, "relative_civil_until"), start(), c.v("unit"), c.v("end"))),
             ]
 
         largest = _largest_both(c) if ty == SPAN else c.call("span_largest_unit", c.p("span"))
-        return c.seq(c.let("unit", largest), _by_relative(c, lambda: c.v("unit"), invariant, civil))
+        return c.seq(c.let("unit", largest), kind.by_relative(c, lambda: c.v("unit"), invariant, body))
 
 
-_add_relative_fn("span_checked_add_relative", "other", SPAN, "span_checked_add", "relative_civil_checked_add")
-_add_relative_fn(
-    "span_checked_add_duration_relative",
-    "duration",
-    d.SD,
-    "span_checked_add_duration",
-    "relative_civil_checked_add_duration",
-)
+def _sub_relative_fns(kind):
+    """`Span::checked_sub((other, relative))` and its signed duration form: the negated argument added."""
+    add, add_d = kind_name(kind, "span_checked_add_relative"), kind_name(kind, "span_checked_add_duration_relative")
 
-
-@fn(
-    "span_checked_sub_relative",
-    [("span", SPAN), ("other", SPAN), ("relative", REL)],
-    SPAN,
-    fallible=True,
-    calls=["span_negate", "span_checked_add_relative"],
-)
-def span_checked_sub_relative(c):
-    neg = c.call("span_negate", c.p("other"))
-    return c.ret(c.call("span_checked_add_relative", c.p("span"), neg, c.p("relative")))
-
-
-@fn(
-    "span_checked_sub_duration_relative",
-    [("span", SPAN), ("duration", d.SD), ("relative", REL)],
-    SPAN,
-    fallible=True,
-    calls=["span_checked_add_duration_relative"],
-)
-def span_checked_sub_duration_relative(c):
-    """`SignedDuration::MIN` negates into an unsigned duration, beyond a signed one's range."""
-    dur = lambda: c.p("duration")  # noqa: E731
-    return c.seq(
-        c.if_(d.secs_is_min(c, dur), c.fail("duration_range_unsigned")),
-        c.ret(c.call("span_checked_add_duration_relative", c.p("span"), d.sd_neg(c, dur), c.p("relative"))),
+    @fn(
+        kind_name(kind, "span_checked_sub_relative"),
+        [("span", SPAN), ("other", SPAN), ("relative", kind.param)],
+        SPAN,
+        fallible=True,
+        calls=["span_negate", add],
     )
+    def checked_sub_relative(c):
+        neg = c.call("span_negate", c.p("other"))
+        return c.ret(c.call(add, c.p("span"), neg, c.p("relative")))
 
-
-@fn(
-    "span_compare_relative",
-    [("span", SPAN), ("other", SPAN), ("relative", REL)],
-    "i8",
-    fallible=True,
-    calls=["span_largest_unit", "unit_rank", "relative_civil_new", "relative_civil_checked_add", "span_compare"],
-)
-def span_compare_relative(c):
-    """jiff's `Span::compare((other, relative))`: relative to a civil datetime, the order of the datetime plus each
-    span (as UTC timestamps)."""
-    invariant = lambda: c.ret(c.call("span_compare", c.p("span"), c.p("other"), c.k(True, "bool")))  # noqa: E731
-
-    def civil(dt):
-        return [
-            c.let("start", c.call("relative_civil_new", dt())),
-            c.let("end1", c.call("relative_civil_checked_add", c.v("start"), c.p("span"))),
-            c.let("end2", c.call("relative_civil_checked_add", c.v("start"), c.p("other"))),
-            c.ret(
-                _cmp_sd(
-                    c,
-                    lambda: _ts_duration(c, lambda: c.v("end1")),
-                    lambda: _ts_duration(c, lambda: c.v("end2")),
-                )
-            ),
-        ]
-
-    return c.seq(c.let("unit", _largest_both(c)), _by_relative(c, lambda: c.v("unit"), invariant, civil))
-
-
-@fn(
-    "span_total_relative",
-    [("span", SPAN), ("unit", UNIT), ("relative", REL)],
-    "f64",
-    fallible=True,
-    calls=[
-        "span_largest_unit",
-        "unit_rank",
-        "relative_civil_new",
-        "relative_civil_into_relative_span",
-        "span_total",
-        "span_without_lower",
-        "span_unit_start_and_end",
-        "span_get_unit",
-        "relative_duration_sub",
-        "i128_to_f64",
-        "i128_from_i64",
-        "i128_add",
-        "i128_mul",
-    ],
-)
-def span_total_relative(c):
-    """jiff's `Span::total((unit, relative))`: relative to a civil datetime and to a unit of days or more, the
-    span's units of `unit` plus the fraction of the next one covered (lengths measured from the reference)."""
-    invariant = lambda: c.ret(c.call("span_total", c.p("span"), c.p("unit"), c.k(True, "bool")))  # noqa: E731
-    rs, bounds = _of(c, "rs"), _of(c, "bounds")
-    sign = lambda: c.wrap(rs("span", "sign"), "i64")  # noqa: E731
-
-    def nanos_f64(a, b):
-        diff = lambda: c.call("relative_duration_sub", a(), b())  # noqa: E731
-        return c.call("i128_to_f64", r.sd_nanos(c, diff))
-
-    def civil(dt):
-        fraction = c.div(
-            nanos_f64(lambda: _ts_duration(c, lambda: rs("end")), lambda: bounds("start")),
-            nanos_f64(lambda: bounds("end"), lambda: bounds("start")),
+    @fn(
+        kind_name(kind, "span_checked_sub_duration_relative"),
+        [("span", SPAN), ("duration", d.SD), ("relative", kind.param)],
+        SPAN,
+        fallible=True,
+        calls=[add_d],
+    )
+    def checked_sub_duration_relative(c):
+        """`SignedDuration::MIN` negates into an unsigned duration, beyond a signed one's range."""
+        dur = lambda: c.p("duration")  # noqa: E731
+        return c.seq(
+            c.if_(d.secs_is_min(c, dur), c.fail("duration_range_unsigned")),
+            c.ret(c.call(add_d, c.p("span"), d.sd_neg(c, dur), c.p("relative"))),
         )
-        unit_val = c.to_float(c.call("span_get_unit", rs("span"), c.p("unit")))
-        return [
-            c.let("start", c.call("relative_civil_new", dt())),
-            c.let("rs", c.call("relative_civil_into_relative_span", c.v("start"), c.p("unit"), c.p("span"))),
+
+
+def _compare_relative_fn(kind):
+    calls = ["span_largest_unit", "unit_rank", "relative_civil_new", "relative_civil_checked_add", "span_compare"]
+
+    @fn(
+        kind_name(kind, "span_compare_relative"),
+        [("span", SPAN), ("other", SPAN), ("relative", kind.param)],
+        "i8",
+        fallible=True,
+        calls=kind_calls(kind, calls),
+    )
+    def span_compare_relative(c):
+        """jiff's `Span::compare((other, relative))`: relative to a reference, the order of the reference plus each
+        span (as timestamps)."""
+        invariant = lambda: c.ret(c.call("span_compare", c.p("span"), c.p("other"), c.k(True, "bool")))  # noqa: E731
+        add = kind_name(kind, "relative_civil_checked_add")
+
+        def body(start_stmt, start):
+            return [
+                start_stmt(),
+                c.let("end1", c.call(add, start(), c.p("span"))),
+                c.let("end2", c.call(add, start(), c.p("other"))),
+                c.ret(
+                    _cmp_sd(
+                        c,
+                        lambda: _ts_duration(c, lambda: c.v("end1")),
+                        lambda: _ts_duration(c, lambda: c.v("end2")),
+                    )
+                ),
+            ]
+
+        return c.seq(c.let("unit", _largest_both(c)), kind.by_relative(c, lambda: c.v("unit"), invariant, body))
+
+
+TOTAL_CALLS = [
+    "span_largest_unit",
+    "unit_rank",
+    "relative_civil_new",
+    "relative_civil_into_relative_span",
+    "span_total",
+    "span_without_lower",
+    "span_unit_start_and_end",
+    "span_get_unit",
+    "relative_duration_sub",
+    "i128_to_f64",
+    "i128_from_i64",
+    "i128_add",
+    "i128_mul",
+]
+
+
+def _total_relative_fn(kind):
+    @fn(
+        kind_name(kind, "span_total_relative"),
+        [("span", SPAN), ("unit", UNIT), ("relative", kind.param)],
+        "f64",
+        fallible=True,
+        calls=kind_calls(kind, TOTAL_CALLS),
+    )
+    def span_total_relative(c):
+        """jiff's `Span::total((unit, relative))`: relative to a reference and to a unit of days or more, the span's
+        units of `unit` plus the fraction of the next one covered (lengths measured from the reference)."""
+        invariant = lambda: c.ret(c.call("span_total", c.p("span"), c.p("unit"), c.k(True, "bool")))  # noqa: E731
+        rs, bounds = _of(c, "rs"), _of(c, "bounds")
+        sign = lambda: c.wrap(rs("span", "sign"), "i64")  # noqa: E731
+
+        def nanos_f64(a, b):
+            diff = lambda: c.call("relative_duration_sub", a(), b())  # noqa: E731
+            return c.call("i128_to_f64", r.sd_nanos(c, diff))
+
+        def body(start_stmt, start):
+            fraction = c.div(
+                nanos_f64(lambda: _ts_duration(c, lambda: rs("end")), lambda: bounds("start")),
+                nanos_f64(lambda: bounds("end"), lambda: bounds("start")),
+            )
+            unit_val = c.to_float(c.call("span_get_unit", rs("span"), c.p("unit")))
+            return [
+                start_stmt(),
+                c.let(
+                    "rs",
+                    c.call(kind_name(kind, "relative_civil_into_relative_span"), start(), c.p("unit"), c.p("span")),
+                ),
+                c.if_(
+                    _rank_cmp(c, c.lt, c.p("unit"), "day"),
+                    c.ret(c.call("span_total", rs("span"), c.p("unit"), c.k(True, "bool"))),
+                ),
+                c.let(
+                    "bounds",
+                    c.call(
+                        kind_name(kind, "span_unit_start_and_end"),
+                        rs("start"),
+                        c.call("span_without_lower", rs("span"), c.p("unit")),
+                        c.p("unit"),
+                        sign(),
+                    ),
+                ),
+                c.ret(c.add(unit_val, c.mul(fraction, c.to_float(sign())))),
+            ]
+
+        largest = lambda: c.call("span_largest_unit", c.p("span"))  # noqa: E731
+        return c.seq(
+            c.let("max", r.unit_max(c, lambda: c.p("unit"), largest)),
+            kind.by_relative(c, lambda: c.v("max"), invariant, body),
+        )
+
+
+ROUND_RELATIVE_CALLS = ["span_largest_unit", "unit_rank", "round_increment_for_span", "span_round"]
+ROUND_RELATIVE_CALLS += ["relative_civil_new", "span_relative_round"]
+
+
+def _round_relative_fn(kind):
+    @fn(
+        kind_name(kind, "span_round_relative"),
+        [("span", SPAN), ("options", ROUND_BUILDER), ("relative", kind.param)],
+        SPAN,
+        fallible=True,
+        calls=kind_calls(kind, ROUND_RELATIVE_CALLS),
+    )
+    def span_round_relative(c):
+        """jiff's `Span::round(options.relative(relative))`: the increment and units checked first (as
+        `SpanRound::round` does), then rounded invariantly (span.py's `span_round` with `days_are_24_hours`) or
+        relative to the reference."""
+        o = lambda f: c.get(c.p("options"), f)  # noqa: E731
+        existing, largest = (lambda: c.v("existing")), (lambda: c.v("largest"))
+        invariant = lambda: c.ret(c.call("span_round", c.p("span"), _round_d24(c, o)))  # noqa: E731
+
+        def body(start_stmt, start):
+            return [
+                start_stmt(),
+                c.ret(
+                    c.call(
+                        kind_name(kind, "span_relative_round"), start(), c.p("span"), largest(), c.v("inc"), o("mode")
+                    )
+                ),
+            ]
+
+        return c.seq(
+            c.let("existing", c.call("span_largest_unit", c.p("span"))),
+            c.let("largest", _largest_or(c, o, r.unit_max(c, lambda: o("smallest"), existing))),
+            c.let("max", r.unit_max(c, existing, largest)),
+            c.let("inc", c.call("round_increment_for_span", o("smallest"), o("increment"))),
             c.if_(
-                _rank_cmp(c, c.lt, c.p("unit"), "day"),
-                c.ret(c.call("span_total", rs("span"), c.p("unit"), c.k(True, "bool"))),
-            ),
-            c.let(
-                "bounds",
-                c.call(
-                    "span_unit_start_and_end",
-                    rs("start"),
-                    c.call("span_without_lower", rs("span"), c.p("unit")),
-                    c.p("unit"),
-                    sign(),
+                c.lt(_rank(c, largest()), _rank(c, o("smallest"))),
+                c.fail(
+                    "unit_largest_smaller_than_smallest",
+                    c.new(sp.UNIT_RANGE, smallest=o("smallest"), largest=largest()),
                 ),
             ),
-            c.ret(c.add(unit_val, c.mul(fraction, c.to_float(sign())))),
-        ]
+            kind.by_relative(c, lambda: c.v("max"), invariant, body),
+        )
 
-    largest = lambda: c.call("span_largest_unit", c.p("span"))  # noqa: E731
-    return c.seq(
-        c.let("max", r.unit_max(c, lambda: c.p("unit"), largest)),
-        _by_relative(c, lambda: c.v("max"), invariant, civil),
+
+TO_DURATION_CALLS = ["span_largest_unit", "unit_rank", "span_to_duration_days_are_24_hours", "relative_civil_new"]
+TO_DURATION_CALLS += ["relative_civil_into_relative_span", "span_to_invariant_duration"]
+
+
+def _to_duration_relative_fn(kind):
+    @fn(
+        kind_name(kind, "span_to_duration_relative"),
+        [("span", SPAN), ("relative", kind.param)],
+        d.SD,
+        fallible=True,
+        calls=kind_calls(kind, TO_DURATION_CALLS),
     )
+    def span_to_duration_relative(c):
+        """jiff's `Span::to_duration(relative)`: relative to a reference, the span balanced up to seconds (any error
+        there is jiff's `ToDurationCivil`, the kind's `span_to_duration_civil_failed`)."""
+        invariant = lambda: c.ret(c.call("span_to_duration_days_are_24_hours", c.p("span")))  # noqa: E731
+        failed = kind_name(kind, "span_to_duration_civil_failed")
+
+        def body(start_stmt, start):
+            into = kind_name(kind, "relative_civil_into_relative_span")
+            balanced = r.call_result(c, into, start(), _unit(c, "second"), c.p("span"))
+            return [
+                start_stmt(failed),
+                _ctx(c, "rs", balanced, failed),
+                c.ret(c.call("span_to_invariant_duration", c.get(c.v("rs"), "span"))),
+            ]
+
+        return c.seq(
+            c.let("max", c.call("span_largest_unit", c.p("span"))),
+            kind.by_relative(c, lambda: c.v("max"), invariant, body),
+        )
 
 
-@fn(
-    "span_round_relative",
-    [("span", SPAN), ("options", ROUND_BUILDER), ("relative", REL)],
-    SPAN,
-    fallible=True,
-    calls=[
-        "span_largest_unit",
-        "unit_rank",
-        "round_increment_for_span",
-        "span_round",
-        "relative_civil_new",
-        "span_relative_round",
-    ],
-)
-def span_round_relative(c):
-    """jiff's `Span::round(options.relative(relative))`: the increment and units checked first (as `SpanRound::round`
-    does), then rounded invariantly (span.py's `span_round` with `days_are_24_hours`) or relative to the civil
-    datetime."""
-    o = lambda f: c.get(c.p("options"), f)  # noqa: E731
-    existing, largest = (lambda: c.v("existing")), (lambda: c.v("largest"))
-    invariant = lambda: c.ret(c.call("span_round", c.p("span"), _round_d24(c, o)))  # noqa: E731
-
-    def civil(dt):
-        return [
-            c.let("start", c.call("relative_civil_new", dt())),
-            c.ret(c.call("span_relative_round", c.v("start"), c.p("span"), largest(), c.v("inc"), o("mode"))),
-        ]
-
-    return c.seq(
-        c.let("existing", c.call("span_largest_unit", c.p("span"))),
-        c.let("largest", _largest_or(c, o, r.unit_max(c, lambda: o("smallest"), existing))),
-        c.let("max", r.unit_max(c, existing, largest)),
-        c.let("inc", c.call("round_increment_for_span", o("smallest"), o("increment"))),
-        c.if_(
-            c.lt(_rank(c, largest()), _rank(c, o("smallest"))),
-            c.fail(
-                "unit_largest_smaller_than_smallest", c.new(sp.UNIT_RANGE, smallest=o("smallest"), largest=largest())
-            ),
-        ),
-        _by_relative(c, lambda: c.v("max"), invariant, civil),
+def span_relative_fns(kind):
+    """The span methods relative to the kind's reference (`span_checked_add_relative`, ... in the kind's names)."""
+    _add_relative_fn(kind, "span_checked_add_relative", "other", SPAN, "span_checked_add", "relative_civil_checked_add")
+    _add_relative_fn(
+        kind,
+        "span_checked_add_duration_relative",
+        "duration",
+        d.SD,
+        "span_checked_add_duration",
+        "relative_civil_checked_add_duration",
     )
+    _sub_relative_fns(kind)
+    _compare_relative_fn(kind)
+    _total_relative_fn(kind)
+    _round_relative_fn(kind)
+    _to_duration_relative_fn(kind)
 
 
-@fn(
-    "span_to_duration_relative",
-    [("span", SPAN), ("relative", REL)],
-    d.SD,
-    fallible=True,
-    calls=[
-        "span_largest_unit",
-        "unit_rank",
-        "span_to_duration_days_are_24_hours",
-        "relative_civil_new",
-        "relative_civil_into_relative_span",
-        "span_to_invariant_duration",
-    ],
-)
-def span_to_duration_relative(c):
-    """jiff's `Span::to_duration(relative)`: relative to a civil datetime, the span balanced up to seconds (any
-    error there is jiff's `ToDurationCivil`)."""
-    invariant = lambda: c.ret(c.call("span_to_duration_days_are_24_hours", c.p("span")))  # noqa: E731
-
-    def civil(dt):
-        balanced = r.call_result(c, "relative_civil_into_relative_span", c.v("start"), _unit(c, "second"), c.p("span"))
-        return [
-            _ctx(c, "start", r.call_result(c, "relative_civil_new", dt()), "span_to_duration_civil_failed"),
-            _ctx(c, "rs", balanced, "span_to_duration_civil_failed"),
-            c.ret(c.call("span_to_invariant_duration", c.get(c.v("rs"), "span"))),
-        ]
-
-    return c.seq(
-        c.let("max", c.call("span_largest_unit", c.p("span"))),
-        _by_relative(c, lambda: c.v("max"), invariant, civil),
-    )
+span_relative_fns(CIVIL)
 
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
