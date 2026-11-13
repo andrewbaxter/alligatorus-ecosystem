@@ -1278,13 +1278,13 @@ def _same_shape(e, xx_, a_, b_):
     return hf_rec(e, "h_same_shape", e.p("xx", xx_), e.p("a", a_), e.p("b", b_))
 
 
-def _component_cvs(e, loc_, wval_tp):
+def _component_cvs(e, loc_, wval_tp, other=None):
     """The components of the composite value `wval_tp` as code values: a literal's own (each with its code), a
-    materialized value's projected (code-less)."""
+    materialized value's projected (code-less); a value of any other source has `other` (none: no components)."""
     return e.match_of(
         e.call_m(wval_tp, "source", e.tup()),
         "s",
-        e.list_new(cve_t(e)),
+        e.list_new(cve_t(e)) if other is None else other,
         e.p("comps", e.v("s")),
         e.p(
             "multi",
@@ -2457,6 +2457,79 @@ def _composite_impls(e, x):
     )
 
 
+# The scalar slot types a flattened leaf travels as (`flat_slots`), by the leaf's wasm value type.
+FLAT_SCALARS = [("i32", lambda e: _int_ty(e, "i32")), ("i64", lambda e: _int_ty(e, "i64"))] + [
+    ("f" + str(bits), lambda e, bits=bits: mk(e, "wt_float", e.p("bits", num(e, bits)))) for bits in [32, 64]
+]
+
+
+def _flat_comps(e, st, wval_tp):
+    """Statements binding `qcs` to the components of the composite value `wval_tp` (a literal's own, a multi-value's
+    projected); a tuple value has no other source."""
+    return [
+        e.let(
+            "qcs",
+            _component_cvs(
+                e,
+                loc(e),
+                wval_tp,
+                e.mb.panic(e.s("wasm: a composite value that is neither a literal nor a multi-value")),
+            ),
+        )
+    ]
+
+
+FLAT = tm.FlatTarget(
+    fn_def=_fn_def,
+    val="wval",
+    inst="winst",
+    tuple="wtuple",
+    comps=_flat_comps,
+    part_t=lambda e: lt(e, "wval"),
+    part_of=lambda e, v: v,
+    whole=_wval_multi,
+)
+
+
+def _flat_impls(e, x):
+    """A value flattened to its scalar leaves, for a shared-slot layout (union-wasm.atz; `tm.flat_impls`):
+    `flat_slots{xx, ty}` is the slot type of each of `ty`'s leaves in order (the components of a composite, nested, as
+    `h_flat_types` gives them; a leaf whose wasm value type is i32, i64, f32 or f64 travels as that integer or float
+    type, any other leaf as itself); a composite is built as a multi-value of its components."""
+    fn_impl(
+        e,
+        x,
+        "h_flat_slot",
+        body(
+            e,
+            e.if_only(has(e, a(e, "xx"), a(e, "ty"), "wvoid"), ret_m(e, a(e, "ty"))),
+            e.if_only(e.not_(has(e, a(e, "xx"), a(e, "ty"), "wtype")), ret_m(e, a(e, "ty"))),
+            e.let("ir", _ir_fn(e, a(e, "xx"), a(e, "ty"))),
+            e.ret(
+                e.mb.if_of(
+                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in FLAT_SCALARS], a(e, "ty")
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_slots",
+        body(
+            e,
+            e.let("fs", e.list_new(ty(e))),
+            e.foreach(
+                hf_rec(e, "h_flat_types", e.p("xx", a(e, "xx")), e.p("ty", a(e, "ty"))),
+                "ft",
+                push(e, e.v("fs"), hf_rec(e, "h_flat_slot", e.p("xx", a(e, "xx")), e.p("ty", e.v("ft")))),
+            ),
+            e.ret(e.v("fs")),
+        ),
+    )
+    tm.flat_impls(e, x, FLAT)
+
+
 def _val_shape_impls(e, x):
     """The multi-value helpers: fresh locals or slots shaped like a type (a tuple gets one per component, nested),
     the flattened component types of a type, the flattened local names of a value, and stores into a shaped target
@@ -2562,6 +2635,7 @@ def _val_shape_impls(e, x):
             e.ret(e.v("fl")),
         ),
     )
+    _flat_impls(e, x)
     fn_impl(
         e,
         x,
@@ -5812,6 +5886,7 @@ def module(e):
         e.list_type(ty(e)),
     )
     _fn_def(e, x, "h_names", _wval_t(e), e.list_type(str_(e)))
+    tm.flat_defs(e, x, FLAT)
     _fn_def(
         e,
         x,
@@ -11667,6 +11742,8 @@ def module(e):
     defs.append(e.p("key_fn", e.v("h_key_fn")))
     defs.append(e.p("fnref_dep_keys", e.v("c_fnref_dep_keys")))
     defs.append(e.p("fnkey_t", t(e, "wfkey")))
+    for name in tm.FLAT_EXPORTS:
+        defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "wt_int",
         "wt_float",
@@ -11884,6 +11961,7 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
@@ -11912,6 +11990,7 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

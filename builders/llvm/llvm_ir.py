@@ -1745,6 +1745,98 @@ def _part_types(e):
     )
 
 
+def _flat_int(e, spec):
+    return mk(
+        e,
+        "lt_int",
+        e.p("bits", num(e, spec.bits)),
+        e.p("signed", e.b(spec.signed)),
+        e.p("min", e.n(spec.min)),
+        e.p("max", e.n(spec.max)),
+    )
+
+
+def _flat_scalars():
+    """The scalar slot types a flattened leaf travels as (`flat_slots`), by the leaf's llvm type: one integer type per
+    width (the signed one; `i1` is the only 1-bit one), the float types and the pointer (to i8: llvm pointers are
+    opaque)."""
+    out = []
+    widths = set()
+    for spec in LLVM_INT_SPECS:
+        if spec.bits in widths or (spec.bits != 1 and not spec.signed):
+            continue
+        widths.add(spec.bits)
+        out.append(("i" + str(spec.bits), lambda e, spec=spec: _flat_int(e, spec)))
+    for ir, bits in [("float", 32), ("double", 64), ("x86_fp80", 80)]:
+        out.append((ir, lambda e, bits=bits: mk(e, "lt_float", e.p("bits", num(e, bits)))))
+    out.append(("ptr", lambda e: mk(e, "lt_ptr", e.p("pointee", _int_ty(e, "i8")))))
+    return out
+
+
+FLAT = tm.FlatTarget(
+    fn_def=_fn_def,
+    val="lval",
+    inst="linst",
+    tuple="ltuple",
+    comps=lambda e, st, lval: _component_cvs(e, loc(e), _xmod_known(e), st, acc(e, xx(e), st, "ltuple", "elems"), lval),
+    part_t=cve_t,
+    part_of=lambda e, v: cv_of(e, code_none(e, loc(e)), v),
+    whole=_lval_comps,
+)
+
+
+def _flat_impls(e, x):
+    """A value flattened to its scalar leaves, for a shared-slot layout (union-llvm.atz; `tm.flat_impls`):
+    `flat_slots{xx, ty}` is the slot type of each of `ty`'s leaves in order (the components of a composite, nested; a
+    leaf whose llvm type is an integer, a float or a pointer travels as the slot type of that llvm type,
+    `_flat_scalars`, any other leaf, an array or a type without a first-class value, as itself); a register's
+    components are split off by `extractvalue`, a place's by `gep`, and a composite is built as a literal of its
+    components (materialized when used whole)."""
+    fn_impl(
+        e,
+        x,
+        "h_flat_slot",
+        body(
+            e,
+            e.if_only(e.not_(has(e, xx(e), a(e, "ty"), "ltype")), ret_m(e, a(e, "ty"))),
+            e.let("ir", _ir_fn(e, xx(e), e.opt_none(lt(e, "lmod")), a(e, "ty"))),
+            e.ret(
+                e.mb.if_of(
+                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in _flat_scalars()],
+                    a(e, "ty"),
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_slots",
+        body(
+            e,
+            e.let("fs", e.list_new(ty(e))),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), "ltuple"),
+                e.seq(
+                    e.foreach(
+                        acc(e, xx(e), a(e, "ty"), "ltuple", "elems"),
+                        "fe",
+                        e.foreach(
+                            hf_rec(e, "h_flat_slots", e.p("xx", xx(e)), e.p("ty", e.v("fe"))),
+                            "ft",
+                            push(e, e.v("fs"), e.v("ft")),
+                        ),
+                    ),
+                    ret_m(e, e.v("fs")),
+                ),
+            ),
+            push(e, e.v("fs"), hf_rec(e, "h_flat_slot", e.p("xx", xx(e)), e.p("ty", a(e, "ty")))),
+            e.ret(e.v("fs")),
+        ),
+    )
+    tm.flat_impls(e, x, FLAT)
+
+
 def _xmod_known(e):
     """The current llvm module from `arg.xx` in a method with no error channel (the target is this one)."""
     return e.call_m(
@@ -5006,6 +5098,7 @@ def module(e):
         e.mb.types_bool(),
     )
     _composite_defs(e, x)
+    tm.flat_defs(e, x, FLAT)
     _fn_def(
         e,
         x,
@@ -5739,6 +5832,7 @@ def module(e):
         ),
     )
     _composite_impls(e, x)
+    _flat_impls(e, x)
     _f80_hex_fn(e, x)
     _llvm_str_fn(e, x)
     fn_impl(
@@ -10846,6 +10940,8 @@ def module(e):
         defs.append(e.p("h_" + name, e.v("c_" + name)))
     for name in CONV_NAMES + coro.CONST_FNS:
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
+    for name in tm.FLAT_EXPORTS:
+        defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "lt_int",
         "lt_float",
@@ -11173,7 +11269,14 @@ def module(e):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in INIT_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
+    for name in (
+        passthrough
+        + ["h_" + n for n in passthrough[1:]]
+        + CONV_NAMES
+        + coro.CONST_FNS
+        + ["type_id", "int_id"]
+        + tm.FLAT_EXPORTS
+    ):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
@@ -11189,7 +11292,14 @@ def module(e):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for factory in DATA_FACTORIES:
         exports.append(e.p(factory, e.fld(e.v("k"), factory)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
+    for name in (
+        passthrough
+        + ["h_" + n for n in passthrough[1:]]
+        + CONV_NAMES
+        + coro.CONST_FNS
+        + ["type_id", "int_id"]
+        + tm.FLAT_EXPORTS
+    ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))

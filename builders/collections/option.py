@@ -186,7 +186,7 @@ def _tag_test(e, tag_cv, ot, index, ret_t):
 
 def _field(e, read, field):
     """An option type's variant info as the union-shaped field `field` (`tagged.Shape`), over `read(name)`, its own
-    fields: the variants `some` (the element, component 0) and `none` (the unit, no component)."""
+    fields: the variants `some` (the element, its own part 0) and `none` (the unit, no part); no shared slots."""
     names = {
         "names": lambda: e.list_new(
             e.mb.types_constkey(),
@@ -195,6 +195,12 @@ def _field(e, read, field):
         ),
         "comps": lambda: e.list_new(
             e.call(e.mb.types_option(), tm.int_t(e)), e.opt_some(tm.int_t(e), e.int_of(0)), e.opt_none(tm.int_t(e))
+        ),
+        # the element is the option's own part, never in shared slots
+        "pooled": lambda: e.list_new(
+            e.call(e.mb.types_option(), e.list_type(tm.int_t(e))),
+            e.opt_none(e.list_type(tm.int_t(e))),
+            e.opt_none(e.list_type(tm.int_t(e))),
         ),
         "drops": lambda: e.list_new(bool_t(e), read("drops"), e.mb.as_(e.b(False), bool_t(e))),
         "estores": lambda: e.list_new(ty(e), read("estore"), read("unit")),

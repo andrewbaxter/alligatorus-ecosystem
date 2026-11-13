@@ -1,14 +1,15 @@
-"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and one component per variant with
-a payload) whose payloads drop, shared by union.py and option.py: a module calls `bound(e, sh, x)` among its objects
-and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to read its type's variants.
+"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and parts) whose payloads drop,
+shared by union.py and option.py: a module calls `bound(e, sh, x)` among its objects and `bound_type(e, sh, x)` among
+its type's impls, `sh` the `Shape` telling how to read its type's variants.
 
-A bound tagged value binds each payload component through the payload's own type (an owned payload tracks its own
-moves), keeps the variants it may be (`active`) and drops, by its tag, the payload of each active variant; a use is a
-reference to the binding: matched, a case's extraction narrows it to the case's variant and loads the payload's
-binding (an owned payload moves into the case by default); taken whole it loads every part into a new value;
-borrowed (cast to a borrow type over its tuple, lifetimes.atz) it borrows every part in place. The binding is a root
-in the borrow tracker: matching, taking and assigning it are uses checked against the borrows of it.
-"""
+A part is a variant's own (its payload, one that drops: `comps`) or a shared slot (a scalar leaf of the payloads that
+do not drop, a union's `pooled`). A bound tagged value binds each part through its own type (an owned payload tracks
+its own moves; a slot is a plain value), keeps the variants it may be (`active`) and drops, by its tag, the payload of
+each active variant; a use is a reference to the binding: matched, a case's extraction narrows it to the case's
+variant and loads the payload's binding (an owned payload moves into the case by default; a payload in shared slots is
+rebuilt from them); taken whole it loads every part into a new value; borrowed (cast to a borrow type over its tuple,
+lifetimes.atz) it borrows every part in place. The binding is a root in the borrow tracker: matching, taking and
+assigning it are uses checked against the borrows of it."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -75,9 +76,10 @@ from ..target_mb import (
 
 class Shape:
     """How a tagged type reads: `f(e, ty, field)` (with the method's `xx`) and `f_bare(e, ty, field)` (without) read
-    the field of the type object `ty`: `names` (constkeys, the variants in order), `comps` (each variant's component
-    index, an option), `drops` (each variant's payload drops), `estores` (each variant's stored type), `elems` (each
-    variant's payload type), `i32`, `unit`, `pt` (the tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages the
+    the field of the type object `ty`: `names` (constkeys, the variants in order), `comps` (each variant's own part
+    index, an option), `pooled` (each variant's slots' part indices, an option), `drops` (each variant's payload
+    drops), `estores` (each variant's stored type), `elems` (each variant's payload type), `i32`, `unit`, `pt` (the
+    tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages the
     test of the tag code value against a variant index (a host int) as a code value (errors leaving as `ret_t`);
     `pair_in(e)` is the tuple type inside the type's own methods; `obj` names the module's type object."""
 
@@ -94,20 +96,19 @@ def component(e, pair_cv, index_expr, fail=None):
     projected (the tuple's record aspect: reading it takes nothing else out of the tuple, whose other components
     belong to inactive variants); its errors leave by `fail` (a `Fail`), or the method as an eresult of a code
     value."""
-    res = e.call_m(
-        bim(
-            e,
-            tm.asp_iface(e, "record"),
-            "take_fields",
-            e.fld(lookup(e, xx(e), tm.cve_type(e, pair_cv), tm.asp_iface(e, "record")), "value"),
-            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", tm.cve_value(e, pair_cv))),
-        ),
-        "get",
-        tm.index_key(e, index_expr),
-    )
+    res = e.call_m(tm.composite_parts(e, pair_cv, "record"), "get", tm.index_key(e, index_expr))
     if fail is not None:
         return tm.unwrap_or(e, res, fail)
     return unwrap_m(e, res, cve_t(e))
+
+
+def flat_join(e, ty_, leaves):
+    """The value of `ty_` over `leaves` (code values of its leaves' slot types, in order): the target's
+    `flat_join`."""
+    return e.call(
+        e.lower(e.fld(e.v("lib"), "flat_join")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("leaves", leaves)),
+    )
 
 
 def _codes(e, *codes):
@@ -233,20 +234,43 @@ def _active_all(e, sh, ut):
     )
 
 
-_CONTAINS = [0]
-
-
-def _contains(e, list_, v):
-    """Whether the int list `list_` holds `v`."""
-    _CONTAINS[0] += 1
-    lbl = f"ct{_CONTAINS[0]}"
-    return e.mb.labeled(
-        lbl,
-        e.seq(
-            e.foreach(list_, "cq", e.if_only(e.eq(e.v("cq"), v), e.mb.return_to(lbl, e.mb.as_(e.b(True), bool_t(e))))),
-            e.mb.return_to(lbl, e.mb.as_(e.b(False), bool_t(e))),
+def part_owners(e, sh, ut, parts, bind):
+    """Statements binding `bind` to the variant owning each of the parts `parts` (a list, in part order) of the tagged
+    type `ut`: the variant whose own part it is (`comps`), or -1 for a shared slot."""
+    return [
+        e.let(bind, e.list_new(int_t(e))),
+        count_let(e, bind + "_j"),
+        e.foreach(
+            parts,
+            "_",
+            e.seq(
+                e.let(bind + "_f", e.rec(p("v", e.int_of(-1)))),
+                count_let(e, bind + "_v"),
+                e.foreach(
+                    sh.f(e, ut, "comps"),
+                    bind + "_c",
+                    e.seq(
+                        e.match_of(
+                            e.v(bind + "_c"),
+                            bind + "_s",
+                            None,
+                            p("none", e.seq()),
+                            p(
+                                "some",
+                                e.if_only(
+                                    e.eq(e.v(bind + "_s"), e.fld(e.v(bind + "_j"), "v")),
+                                    e.mb.set(e.fld(e.v(bind + "_f"), "v"), e.fld(e.v(bind + "_v"), "v")),
+                                ),
+                            ),
+                        ),
+                        e.incr(e.fld(e.v(bind + "_v"), "v")),
+                    ),
+                ),
+                e.push(e.v(bind), e.fld(e.v(bind + "_f"), "v")),
+                e.incr(e.fld(e.v(bind + "_j"), "v")),
+            ),
         ),
-    )
+    ]
 
 
 def _bound_of(e, sh, ut, br, br_t):
@@ -439,74 +463,88 @@ def bound(e, sh, x):
         return e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields)
 
     def merge_parts():
-        """Inside the union binding's merge: `mparts`, each payload's binding merged over the branches where its
-        variant is active (this branch's own when none is)."""
+        """Inside the union binding's merge: `mparts`, the part bindings merged in part order: a variant's own part
+        (its payload, one that drops) over the branches where the variant is active (this branch's own when none is),
+        a shared slot (a plain leaf of the payloads that do not drop) over every branch."""
         return [
+            *part_owners(e, sh, in_(e, "ut"), in_(e, "parts"), "mown"),
             e.let("mparts", e.list_new(bt)),
-            e.let("vi", e.rec(p("v", e.int_of(0)))),
+            count_let(e, "mj"),
             e.foreach(
-                sh.f(e, in_(e, "ut"), "comps"),
-                "vc",
+                in_(e, "parts"),
+                "mp",
                 e.seq(
-                    e.match_of(
-                        e.v("vc"),
-                        "__vc",
-                        None,
-                        p("none", e.seq()),
-                        p(
-                            "some",
-                            e.seq(
-                                e.let("act", e.list_new(bt)),
+                    e.let("vi", e.call_m(e.v("mown"), "get", e.fld(e.v("mj"), "v"))),
+                    e.let("act", e.list_new(bt)),
+                    e.if_else(
+                        e.not_(e.eq(e.v("vi"), e.int_of(-1))),
+                        e.seq(
+                            e.if_only(
+                                tm.any_of(e, in_(e, "active"), "cq", e.eq(e.v("cq"), e.v("vi")), "ct_self"),
+                                e.push(e.v("act"), e.v("mp")),
+                            ),
+                            e.foreach(
+                                e.v("obs"),
+                                "ob",
                                 e.if_only(
-                                    _contains(e, in_(e, "active"), e.fld(e.v("vi"), "v")),
-                                    e.push(e.v("act"), e.call_m(in_(e, "parts"), "get", e.v("__vc"))),
-                                ),
-                                e.foreach(
-                                    e.v("obs"),
-                                    "ob",
-                                    e.if_only(
-                                        _contains(e, e.call_m(e.v("ob"), "active", e.tup()), e.fld(e.v("vi"), "v")),
-                                        e.push(
-                                            e.v("act"),
-                                            e.call_m(e.call_m(e.v("ob"), "parts", e.tup()), "get", e.v("__vc")),
-                                        ),
+                                    tm.any_of(
+                                        e,
+                                        e.call_m(e.v("ob"), "active", e.tup()),
+                                        "cq",
+                                        e.eq(e.v("cq"), e.v("vi")),
+                                        "ct_other",
                                     ),
-                                ),
-                                e.let("arest", e.list_new(bt)),
-                                count_let(e, "ari"),
-                                e.foreach(
-                                    e.v("act"),
-                                    "ab",
-                                    e.seq(
-                                        e.if_only(
-                                            e.not_(e.eq(e.fld(e.v("ari"), "v"), e.int_of(0))),
-                                            e.push(e.v("arest"), e.v("ab")),
-                                        ),
-                                        e.incr(e.fld(e.v("ari"), "v")),
-                                    ),
-                                ),
-                                e.push(
-                                    e.v("mparts"),
-                                    e.if_else(
-                                        e.eq(e.fld(e.v("ari"), "v"), e.int_of(0)),
-                                        e.call_m(in_(e, "parts"), "get", e.v("__vc")),
-                                        unwrap_m(
-                                            e,
-                                            bim(
-                                                e,
-                                                bt,
-                                                "merge",
-                                                e.call_m(e.v("act"), "get", e.int_of(0)),
-                                                rec_xl(p("others", e.v("arest"))),
-                                            ),
-                                            bt,
-                                        ),
+                                    e.push(
+                                        e.v("act"),
+                                        e.call_m(e.call_m(e.v("ob"), "parts", e.tup()), "get", e.fld(e.v("mj"), "v")),
                                     ),
                                 ),
                             ),
                         ),
+                        e.seq(
+                            e.push(e.v("act"), e.v("mp")),
+                            e.foreach(
+                                e.v("obs"),
+                                "ob",
+                                e.push(
+                                    e.v("act"),
+                                    e.call_m(e.call_m(e.v("ob"), "parts", e.tup()), "get", e.fld(e.v("mj"), "v")),
+                                ),
+                            ),
+                        ),
                     ),
-                    e.incr(e.fld(e.v("vi"), "v")),
+                    e.let("arest", e.list_new(bt)),
+                    count_let(e, "ari"),
+                    e.foreach(
+                        e.v("act"),
+                        "ab",
+                        e.seq(
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("ari"), "v"), e.int_of(0))),
+                                e.push(e.v("arest"), e.v("ab")),
+                            ),
+                            e.incr(e.fld(e.v("ari"), "v")),
+                        ),
+                    ),
+                    e.push(
+                        e.v("mparts"),
+                        e.if_else(
+                            e.eq(e.fld(e.v("ari"), "v"), e.int_of(0)),
+                            e.v("mp"),
+                            unwrap_m(
+                                e,
+                                bim(
+                                    e,
+                                    bt,
+                                    "merge",
+                                    e.call_m(e.v("act"), "get", e.int_of(0)),
+                                    rec_xl(p("others", e.v("arest"))),
+                                ),
+                                bt,
+                            ),
+                        ),
+                    ),
+                    e.incr(e.fld(e.v("mj"), "v")),
                 ),
             ),
         ]
@@ -583,7 +621,10 @@ def bound(e, sh, x):
                             e.foreach(
                                 e.call_m(e.v("ob"), "active", e.tup()),
                                 "oa",
-                                e.if_only(e.not_(_contains(e, e.v("mact"), e.v("oa"))), e.push(e.v("mact"), e.v("oa"))),
+                                e.if_only(
+                                    e.not_(tm.any_of(e, e.v("mact"), "cq", e.eq(e.v("cq"), e.v("oa")), "ct_merged")),
+                                    e.push(e.v("mact"), e.v("oa")),
+                                ),
                             ),
                         ),
                     ),
@@ -697,9 +738,9 @@ def _uref_consume(e, sh, ret_t):
 
 def _uref_load(e, sh, ret_t, kind, part):
     """Inside a `uref` method: statements binding `ub` to the binding and `uv` to the union value read from it after
-    a `kind` use of it: the tag's binding loaded first, then each payload component as `part(j, use)` gives it (`j`
-    the variant index, `use` the part binding's use: a code value of the stored type), built into the union's tuple
-    and viewed as the union."""
+    a `kind` use of it: the tag's binding loaded first, then each part in order, a variant's own as `part(j, use)`
+    gives it (`j` the variant index, `use` the part binding's use: a code value of the stored type), a shared slot as
+    its use (a plain value), built into the union's tuple and viewed as the union."""
     ut = in_(e, "ut")
     ub = e.v("ub")
 
@@ -709,35 +750,23 @@ def _uref_load(e, sh, ret_t, kind, part):
         e.let("ccells", e.list_new(e.mb.types_expr())),
         e.let("ctag", _use(e, e.call_m(ub, "tag", e.tup()), _usetter(e, e.int_of(-1)), ret_t)),
         e.push(e.v("ccells"), e.stage(graft(e, e.v("ctag")))),
-        e.let("cj", e.rec(p("v", e.int_of(0)))),
+        *part_owners(e, sh, ut, e.call_m(ub, "parts", e.tup()), "lown"),
+        count_let(e, "cj"),
         e.foreach(
-            sh.f(e, ut, "comps"),
-            "ccj",
+            e.call_m(ub, "parts", e.tup()),
+            "lp",
             e.seq(
-                e.match_of(
-                    e.v("ccj"),
-                    "__cc",
-                    None,
-                    p("none", e.seq()),
-                    p(
-                        "some",
-                        e.seq(
-                            e.let(
-                                "cpart",
-                                part(
-                                    e.fld(e.v("cj"), "v"),
-                                    _use(
-                                        e,
-                                        e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__cc")),
-                                        _usetter(e, e.v("__cc")),
-                                        ret_t,
-                                    ),
-                                ),
-                            ),
-                            e.push(e.v("ccells"), e.stage(graft(e, e.v("cpart")))),
-                        ),
+                e.let("lvo", e.call_m(e.v("lown"), "get", e.fld(e.v("cj"), "v"))),
+                e.let("cuse", _use(e, e.v("lp"), _usetter(e, e.fld(e.v("cj"), "v")), ret_t)),
+                e.let(
+                    "cpart",
+                    e.if_else(
+                        e.not_(e.eq(e.v("lvo"), e.int_of(-1))),
+                        part(e.v("lvo"), e.v("cuse")),
+                        e.v("cuse"),
                     ),
                 ),
+                e.push(e.v("ccells"), e.stage(graft(e, e.v("cpart")))),
                 e.incr(e.fld(e.v("cj"), "v")),
             ),
         ),
@@ -1177,12 +1206,50 @@ def _bound_ref(e, sh, x):
                             None,
                             p(
                                 "none",
-                                e.eresult_ok(
-                                    cve_t(e),
-                                    cv_of(
-                                        e,
-                                        code_none(e, loc(e)),
-                                        e.call(e.eval_builtin("value_empty"), sh.f(e, ut, "unit")),
+                                e.match_of(
+                                    e.call_m(sh.f(e, ut, "pooled"), "get", e.v("xv")),
+                                    "__xl",
+                                    None,
+                                    p(
+                                        "none",
+                                        e.eresult_ok(
+                                            cve_t(e),
+                                            cv_of(
+                                                e,
+                                                code_none(e, loc(e)),
+                                                e.call(e.eval_builtin("value_empty"), sh.f(e, ut, "unit")),
+                                            ),
+                                        ),
+                                    ),
+                                    # a payload in the shared slots: rebuilt from the slots' uses
+                                    p(
+                                        "some",
+                                        e.seq(
+                                            e.let("xls", e.list_new(cve_t(e))),
+                                            e.foreach(
+                                                e.v("__xl"),
+                                                "xj",
+                                                e.push(
+                                                    e.v("xls"),
+                                                    _use(
+                                                        e,
+                                                        e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("xj")),
+                                                        _usetter(e, e.v("xj")),
+                                                        cve_t(e),
+                                                    ),
+                                                ),
+                                            ),
+                                            e.ret(
+                                                e.eresult_ok(
+                                                    cve_t(e),
+                                                    flat_join(
+                                                        e,
+                                                        e.call_m(sh.f(e, ut, "estores"), "get", e.v("xv")),
+                                                        e.v("xls"),
+                                                    ),
+                                                )
+                                            ),
+                                        ),
                                     ),
                                 ),
                             ),
