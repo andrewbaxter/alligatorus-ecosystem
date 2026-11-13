@@ -4,7 +4,10 @@ Conversions: `as` only converts losslessly and never between pointer types or be
 pointer type casts from itself only. `i1` is the bool (what comparisons yield and `if` reads): it casts from itself
 and from a bool constant (`true as i1`) only, never from a number, and no integer type casts from it. The unsafe
 conversions are named constant functions taking `{value, to}`: `ptr_cast` (pointer to another pointer type, a retag;
-an in-memory global to a pointer type: its address), `fn_to_ptr` (a function reference under a pointer type),
+an in-memory global to a pointer type: its address), `fn_to_ptr` (a function under a pointer type: a declared
+function's symbol, a function dependency's, defined in the module on first use, or a function reference),
+`ptr_to_fn` (a pointer value under a function type: a call of it is an indirect call), `addr_of` (the address of a
+struct or array place: a binding, field or element),
 `ptr_to_int` (`ptrtoint` to a 64-bit integer), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
@@ -2991,7 +2994,7 @@ def _gval(e, cv):
 
 
 # The named unsafe conversions (const functions `{value, to}`), exported beside the type factories.
-CONV_NAMES = ["ptr_cast", "fn_to_ptr", "ptr_to_int", "int_to_ptr", "num_cast"]
+CONV_NAMES = ["ptr_cast", "fn_to_ptr", "ptr_to_fn", "addr_of", "ptr_to_int", "int_to_ptr", "num_cast"]
 
 
 def _def_extern_type(e, x):
@@ -4193,10 +4196,14 @@ def _fn_method(e, x, is_coro):
                     e.eresult_err(rt, e.v("loc"), e.s("void function body yields a value")),
                 ),
             ),
-            e.let("need_cast", e.not_(e.v("is_void"))),
+            # A body that never falls through (an endless loop) has no value to return.
+            e.let(
+                "need_cast",
+                and_b(e, e.not_(e.v("is_void")), or_b(e, e.not_(e.v("ended")), cve_has(e, e.v("r")))),
+            ),
             # A sequence falls through without a value: a function with a result returns it (`return`).
             e.if_only(
-                and_b(e, e.v("need_cast"), e.not_(cve_has(e, e.v("r")))),
+                and_b(e, e.not_(e.v("is_void")), and_b(e, e.not_(e.v("ended")), e.not_(cve_has(e, e.v("r"))))),
                 ret_m(
                     e,
                     e.eresult_err(
@@ -8996,6 +9003,7 @@ def module(e):
             lv(e, "larr_id"),
             asp_id(e, "field"),
             asp_id(e, "bind"),
+            asp_id(e, "initial_bind"),
             asp_id(e, "set"),
         ),
         body(
@@ -9259,6 +9267,7 @@ def module(e):
             lv(e, "lstruct_id"),
             asp_id(e, "field"),
             asp_id(e, "bind"),
+            asp_id(e, "initial_bind"),
             asp_id(e, "set"),
         ),
         body(
@@ -10498,16 +10507,51 @@ def module(e):
         )
 
     def fn_ref(cv, to):
-        # A function is a reference (as in a global initializer, where there is no module to emit into): the same
-        # reference under the pointer type. A declared function (a declaration lowered into a body: an empty of the
-        # global type naming its symbol) is its symbol's reference, as an in-memory global's address is.
-        return e.if_else(
-            has(e, xx(e), cve_type(e, cv), "lgtype_m"),
-            ok_cve(
-                e,
-                cv_of(e, cve_code(e, cv), _lval_new(e, to, acc(e, xx(e), cve_type(e, cv), "lgtype_m", "ref"))),
+        # A function dependency is defined in the module (once) and its symbol is the pointer; a declared function
+        # (a global naming its symbol) is its symbol; any other function is a reference (as in a global initializer,
+        # where there is no module to emit into): the same reference under the pointer type.
+        st = cve_type(e, cv)
+
+        def dep(f):
+            return acc(e, xx(e), st, "lfdep_m", f)
+
+        return e.mb.labeled(
+            "fr",
+            e.seq(
+                e.if_only(
+                    has(e, xx(e), st, "lfdep_m"),
+                    e.seq(
+                        e.let(
+                            "__fref",
+                            target_mb.unwrap_m(
+                                e,
+                                target_mb.def_func_once(
+                                    e,
+                                    _xmod(e),
+                                    dep("id"),
+                                    dep("name"),
+                                    dep("params"),
+                                    dep("ty"),
+                                    dep("body"),
+                                    "@",
+                                ),
+                                cve_t(e),
+                            ),
+                        ),
+                        e.mb.return_to("fr", ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, e.v("__fref"))))),
+                    ),
+                ),
+                e.if_only(
+                    has(e, xx(e), st, "lgtype_m"),
+                    e.mb.return_to(
+                        "fr",
+                        ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, acc(e, xx(e), st, "lgtype_m", "ref")))),
+                    ),
+                ),
+                e.mb.return_to(
+                    "fr", ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv)))))
+                ),
             ),
-            ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_ref(e, _lval_of(e, cv))))),
         )
 
     def loaded(cv, make):
@@ -10532,7 +10576,33 @@ def module(e):
         )
 
     target_mb.named_conv(e, x, "ptr_cast_b", "llvm.ptr_cast", ptr_src, lptr, ptr_cast)
-    target_mb.named_conv(e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lfn, lptr, fn_ref)
+    target_mb.named_conv(
+        e, x, "fn_to_ptr_b", "llvm.fn_to_ptr", lambda t_: or_b(e, lfn(t_), has(e, xx(e), t_, "lfdep_m")), lptr, fn_ref
+    )
+
+    # The address of an aggregate place (a struct or array binding, field or element: it lives in memory) under a
+    # pointer type; an aggregate value not in memory (a register) has none.
+    def aggregate(ty_):
+        return or_b(e, has(e, xx(e), ty_, "lstruct"), has(e, xx(e), ty_, "larr"))
+
+    def addr_of(cv, to):
+        return e.if_else(
+            _lv_is_mem(e, _lval_of(e, cv)),
+            ok_cve(e, cv_of(e, cve_code(e, cv), _lval_new(e, to, _lv_mem(e, _lval_of(e, cv))))),
+            err_cve(e, loc(e), "llvm.addr_of: the value is not in memory"),
+        )
+
+    target_mb.named_conv(e, x, "addr_of_b", "llvm.addr_of", aggregate, lptr, addr_of)
+    # A pointer value under a function type (a retag): calling it is an indirect call through the address.
+    target_mb.named_conv(
+        e,
+        x,
+        "ptr_to_fn_b",
+        "llvm.ptr_to_fn",
+        lptr,
+        lfn,
+        lambda cv, to: loaded(cv, lambda v: retag_cv(e, v, to, _xmod(e))),
+    )
 
     # `num_cast`: the C conversion between numeric types, named once at the site instead of per rule: integers wrap
     # (truncate, or extend by the source's signedness), floats truncate toward zero into integers, integers and
@@ -10766,7 +10836,7 @@ def module(e):
             )
         )
         defs.append(e.p("h_" + name, e.v("c_" + name)))
-    for name in CONV_NAMES:
+    for name in CONV_NAMES + coro.CONST_FNS:
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
     for obj in [
         "lt_int",
@@ -11095,7 +11165,7 @@ def module(e):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in INIT_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + ["type_id", "int_id"]:
+    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
@@ -11111,7 +11181,7 @@ def module(e):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for factory in DATA_FACTORIES:
         exports.append(e.p(factory, e.fld(e.v("k"), factory)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + ["type_id", "int_id"]:
+    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))

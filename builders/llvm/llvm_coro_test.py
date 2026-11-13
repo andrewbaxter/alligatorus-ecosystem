@@ -8,7 +8,9 @@ destroy of a finished frame does nothing), at its start (the parameter drops), a
 with the body); a coroutine holding an owned value inside a `foreach` body destroyed there (the loop body's binding
 drops); a throwing coroutine (`llvm.fn_throws`) whose exception leaves through `resume` after its bindings drop,
 caught by `main`, and awaited by another throwing coroutine whose exception the awaiter's `resume` raises in turn;
-the exit status is the number of failed checks.
+a coroutine with an owned parameter destroyed before its first step (the parameter drops once) and run to
+completion; `new` frames moved while unstarted and awaited in place through `llvm.addr_of`; the exit status is the
+number of failed checks.
 """
 
 from .. import target_mb as tm
@@ -245,6 +247,18 @@ def module(e, mode=APP):
         )
     )
     top.append(frame("held_loop"))
+    # held_param(tok): an owned parameter (the start's drop glue drops it), held across one suspend.
+    top.append(
+        e.let(
+            "held_param_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn"),
+                e.rec(e.p("params", e.tup(e.fld(e.v("tok_r"), "type"))), e.p("ret", e.v("t_i32"))),
+            ),
+        )
+    )
+    top.append(coro("held_param", "tok", "held_param_fn_t", e.seq(suspend(), e.ret(i32(1)))))
+    top.append(frame("held_param"))
     # thrower(n): holds a token, suspends once, then throws n when n is over 2, else n.
     top.append(
         coro(
@@ -274,6 +288,29 @@ def module(e, mode=APP):
         )
     )
     top.append(frame("awaiter"))
+    # inplace(n): count(n) as a frame value (`new`), moved once while unstarted, then awaited where it lives (the
+    # binding: in inplace's own frame, since its address escapes) twice over: count(n) + count(n + 1).
+    top.append(e.let("count_frame_p", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("count"), "frame_t"))))
+
+    def addr(name):
+        return e.call(lof("llvm", "addr_of"), e.rec(e.p("value", e.v(name)), e.p("to", lo("count_frame_p"))))
+
+    top.append(
+        coro(
+            "inplace",
+            "n",
+            "outer_fn_t",
+            e.seq(
+                e.let("unstarted", e.call(lof("count", "new"), n)),
+                e.let("cf", e.v("unstarted")),
+                e.let("a", e.call(lof("count", "await"), addr("cf"))),
+                e.mb.set(e.v("cf"), e.call(lof("count", "new"), e.mb.operator_add(n, e.n(1)))),
+                e.let("b", e.call(lof("count", "await"), addr("cf"))),
+                e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
+            ),
+        )
+    )
+    top.append(frame("inplace"))
     check = fails_check(e)
 
     def drive(co, frame, steps_var):
@@ -439,7 +476,40 @@ def module(e, mode=APP):
         ),
         check(e.eq(e.v("a1"), e.n(2))),
     ]
-    body = e.seq(*base_checks, *loop_checks, *throw_checks, *await_checks, e.ret(e.v("fails")))
+    param_checks = [
+        # held_param destroyed before its first step: the owned parameter drops once (the start's glue); run to
+        # completion it drops with the body.
+        e.mb.set(drops(), i32(0)),
+        e.let("pf", e.call(lo("held_param_frame"), e.tup())),
+        e.call(lof("held_param", "init"), e.tup(e.v("pf"), e.mb.as_(i32(4), lo("own_tok")))),
+        e.call(lof("held_param", "destroy"), e.v("pf")),
+        check(e.eq(drops(), e.n(1))),
+        e.call(lof("held_param", "init"), e.tup(e.v("pf"), e.mb.as_(i32(4), lo("own_tok")))),
+        e.let("psteps", i32(0)),
+        drive("held_param", e.v("pf"), "psteps"),
+        check(e.eq(drops(), e.n(2))),
+    ]
+    inplace_checks = [
+        # inplace(3) = count(3) + count(4) = 9, suspending once per inner step: 7 times.
+        e.let("ipf", e.call(lo("inplace_frame"), e.tup())),
+        e.let("ipsteps", i32(0)),
+        e.call(lof("inplace", "init"), e.tup(e.v("ipf"), i32(3))),
+        drive("inplace", e.v("ipf"), "ipsteps"),
+        check(e.eq(e.v("ipsteps"), e.n(7))),
+        check(e.eq(e.call(lof("inplace", "result"), e.v("ipf")), e.n(9))),
+        # A frame value driven from main through its address.
+        e.let("mf", e.call(lof("count", "new"), i32(5))),
+        e.let("msteps", i32(0)),
+        drive(
+            "count",
+            e.call(lof("llvm", "addr_of"), e.rec(e.p("value", e.v("mf")), e.p("to", lo("count_frame_p")))),
+            "msteps",
+        ),
+        check(e.eq(e.v("msteps"), e.n(5))),
+    ]
+    body = e.seq(
+        *base_checks, *loop_checks, *throw_checks, *await_checks, *param_checks, *inplace_checks, e.ret(e.v("fails"))
+    )
     top.append(
         e.let(
             "main",

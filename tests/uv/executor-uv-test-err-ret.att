@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor-uv-test-err-ret.atz",
+  "mode": "build_fail"
+}

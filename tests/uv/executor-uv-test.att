@@ -1,0 +1,5 @@
+{
+  "module": "../../code/uv/executor-uv-test.atz",
+  "mode": "run",
+  "stdout": "tick 0\nwoken\nsignal\nmid\nfile content\ntick 1\ntick 2\n"
+}

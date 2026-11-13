@@ -1,0 +1,150 @@
+"""libuv-1.52.atz: libuv externs, the C structs its API passes by layout and its constants.
+
+Handles and requests are opaque here: their sizes come from `uv_handle_size`/`uv_req_size` at runtime and their user
+data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents
+as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
+(`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`). Callbacks are
+`ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
+run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal numbers
+(Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
+"""
+
+from collections import namedtuple
+
+from ..llvm.extern import Extern, bind_types, llvm_top
+
+LIB = "uv"
+
+EXTERNS = [
+    Extern("uv_default_loop", [], "pv", False),
+    Extern("uv_run", ["pv", "i32"], "i32", False),
+    Extern("uv_now", ["pv"], "u64", False),
+    Extern("uv_hrtime", [], "u64", False),
+    Extern("uv_gettimeofday", ["p_timeval64"], "i32", False),
+    Extern("uv_strerror", ["i32"], "pu8", False),
+    Extern("uv_err_name", ["i32"], "pu8", False),
+    Extern("uv_handle_size", ["i32"], "u64", False),
+    Extern("uv_req_size", ["i32"], "u64", False),
+    Extern("uv_handle_set_data", ["pv", "pv"], "void", False),
+    Extern("uv_handle_get_data", ["pv"], "pv", False),
+    Extern("uv_req_set_data", ["pv", "pv"], "void", False),
+    Extern("uv_req_get_data", ["pv"], "pv", False),
+    Extern("uv_close", ["pv", "pv"], "void", False),
+    Extern("uv_guess_handle", ["i32"], "i32", False),
+    Extern("uv_timer_init", ["pv", "pv"], "i32", False),
+    Extern("uv_timer_start", ["pv", "pv", "u64", "u64"], "i32", False),
+    Extern("uv_timer_stop", ["pv"], "i32", False),
+    Extern("uv_tcp_init", ["pv", "pv"], "i32", False),
+    Extern("uv_tcp_bind", ["pv", "p_sockaddr_in", "u32"], "i32", False),
+    Extern("uv_tcp_nodelay", ["pv", "i32"], "i32", False),
+    Extern("uv_ip4_addr", ["pu8", "i32", "p_sockaddr_in"], "i32", False),
+    Extern("uv_pipe_init", ["pv", "pv", "i32"], "i32", False),
+    Extern("uv_pipe_open", ["pv", "i32"], "i32", False),
+    Extern("uv_listen", ["pv", "i32", "pv"], "i32", False),
+    Extern("uv_accept", ["pv", "pv"], "i32", False),
+    Extern("uv_read_start", ["pv", "pv", "pv"], "i32", False),
+    Extern("uv_read_stop", ["pv"], "i32", False),
+    Extern("uv_write", ["pv", "pv", "p_uv_buf", "u32", "pv"], "i32", False),
+    Extern("uv_shutdown", ["pv", "pv", "pv"], "i32", False),
+    Extern("uv_cancel", ["pv"], "i32", False),
+    Extern("uv_fs_open", ["pv", "pv", "pu8", "i32", "i32", "pv"], "i32", False),
+    Extern("uv_fs_close", ["pv", "pv", "i32", "pv"], "i32", False),
+    Extern("uv_fs_read", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
+    Extern("uv_fs_write", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
+    Extern("uv_fs_fstat", ["pv", "pv", "i32", "pv"], "i32", False),
+    Extern("uv_fs_get_result", ["pv"], "i64", False),
+    Extern("uv_fs_get_statbuf", ["pv"], "p_stat", False),
+    Extern("uv_fs_req_cleanup", ["pv"], "void", False),
+    Extern("uv_signal_init", ["pv", "pv"], "i32", False),
+    Extern("uv_signal_start_oneshot", ["pv", "pv", "i32"], "i32", False),
+    Extern("uv_signal_stop", ["pv"], "i32", False),
+]
+
+_Field = namedtuple("_Field", ["name", "ty"])
+
+_TIMESPEC = [_Field("sec", "i64"), _Field("nsec", "i64")]
+
+# (name, fields): every struct a pointer type `p_<name>` too.
+STRUCTS = [
+    ("uv_buf", [_Field("base", "pu8"), _Field("len", "u64")]),
+    ("timeval64", [_Field("sec", "i64"), _Field("usec", "i32")]),
+    ("timespec", _TIMESPEC),
+    (
+        "stat",
+        [
+            _Field(n, "u64")
+            for n in ["dev", "mode", "nlink", "uid", "gid", "rdev", "ino", "size", "blksize", "blocks", "flags", "gen"]
+        ]
+        + [_Field(n, "timespec") for n in ["atim", "mtim", "ctim", "birthtim"]],
+    ),
+    (
+        "sockaddr_in",
+        [_Field("family", "u16"), _Field("port", "u16"), _Field("addr", "u32"), _Field("zero", "u64")],
+    ),
+]
+
+KONSTS = [
+    # uv_handle_type
+    ("handle_named_pipe", 7),
+    ("handle_tcp", 12),
+    ("handle_timer", 13),
+    ("handle_tty", 14),
+    ("handle_signal", 16),
+    ("handle_file", 17),
+    # uv_req_type
+    ("req_write", 3),
+    ("req_shutdown", 4),
+    ("req_fs", 6),
+    # uv_run_mode
+    ("run_default", 0),
+    ("run_once", 1),
+    ("run_nowait", 2),
+    # errors (negated errno on Linux)
+    ("e_eof", -4095),
+    ("e_noent", -2),
+    ("e_isdir", -21),
+    ("e_again", -11),
+    ("e_canceled", -125),
+    ("e_inval", -22),
+    # uv_fs_open flags (Linux) and the file kind bits of `stat.mode`
+    ("o_rdonly", 0),
+    ("o_wronly", 1),
+    ("o_creat", 64),
+    ("o_trunc", 512),
+    ("s_ifmt", 0o170000),
+    ("s_ifreg", 0o100000),
+    # signal numbers (Linux)
+    ("sig_int", 2),
+    ("sig_usr1", 10),
+    ("sig_pipe", 13),
+    ("sig_term", 15),
+]
+
+
+def module(e):
+    top = []
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    llvm = llvm_top(e)
+    bind_types(e, top, llvm)
+    top.append(e.let("t_u16", llvm("u16")))
+    for name, fields in STRUCTS:
+        fs = [e.call(llvm("field"), e.rec(e.p("key", e.s(f.name)), e.p("ty", e.v("t_" + f.ty)))) for f in fields]
+        top.append(
+            e.let(
+                "t_" + name,
+                e.call(llvm("struct"), e.rec(e.p("name", e.s("uv." + name)), e.p("fields", e.tup(*fs)))),
+            )
+        )
+        top.append(e.let("t_p_" + name, e.call(llvm("ptr"), e.v("t_" + name))))
+    for ex in EXTERNS:
+        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+    fields = []
+    for ex in EXTERNS:
+        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), LIB)))
+    for name, _ in STRUCTS:
+        fields.append(e.p(name, e.v("t_" + name)))
+        fields.append(e.p("p_" + name, e.v("t_p_" + name)))
+    for name, value in KONSTS:
+        fields.append(e.p(name, e.n(value)))
+    top.append(e.ret(e.rec(*fields)))
+    return top
