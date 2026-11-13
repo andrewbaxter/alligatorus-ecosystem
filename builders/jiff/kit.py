@@ -7,6 +7,7 @@ a kit's `Body`, which gives each op's value where the body is staged:
     union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
                         `e` or a result union `r_<ty>`)
     fn(name)            a function's value
+    text_const(value)   the kit `text` of the text constant `value` (core.Ctx.text_k)
     param(name)         a parameter of the function the body belongs to
     core(area)          the core module of the area (core.file_of)"""
 
@@ -35,6 +36,8 @@ def op_value(e, body, f, name):
         return body.option(name[2:])
     if name.startswith("f_"):
         return body.fn(name[2:])
+    if core.is_text_op(name):
+        return body.text_const(core.text_of_op(name))
     assert name in [n for n, _ in f.params], (f.name, name)
     return body.param(name)
 

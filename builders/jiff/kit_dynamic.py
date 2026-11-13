@@ -91,6 +91,10 @@ class Body:
     def param(self, name):
         return self.params[name]()
 
+    def text_const(self, value):
+        """The text of the string `value` (`text_from_string`, a function of the set)."""
+        return self.e.call(self._lo("fn_text_from_string"), self.e.s(value))
+
     def core(self, area):
         return self._lo("jiff_" + area)
 

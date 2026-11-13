@@ -71,6 +71,9 @@ def _differs(e, body, ty, got, value, public=False):
         return e.not_(e.call(body.fn("text_eq"), e.tup(text, body.string(value))))
     if ty == "i128":
         return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
+    if ty == "bytes":
+        # a fixture's name (`const`): the same bytes (tz.py's `bytes_eq`)
+        return e.not_(e.call(body.fn("bytes_eq"), e.tup(got(), body.fixture(value))))
     if spec.is_prim(ty):
         return e.mb.operator_ne(got(), const(e, body, ty, value))
     if spec.is_enum(ty):

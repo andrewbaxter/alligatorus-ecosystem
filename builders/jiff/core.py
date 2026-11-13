@@ -15,6 +15,7 @@ in the caller's context. The ops (`ops(f)`):
                     takes `()`)
     r_<ty>          each result union: `{type, ok, err}`
     f_<callee>      each function the body calls (a fallible one returns its result union)
+    k_<hex>         each text constant the body uses (`Ctx.text_k`: its UTF-8 bytes in hex), the kit's `text` of it
     <param>         the function's parameters
 
 The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a
@@ -67,6 +68,36 @@ def _all_ops(f):
 
 _OPS = {}
 
+# The prefix of a text constant's op (`Ctx.text_k`): `k_` and the text's UTF-8 bytes in hex.
+TEXT_OP_PREFIX = "k_"
+
+
+def text_op(value):
+    return TEXT_OP_PREFIX + value.encode().hex()
+
+
+def is_text_op(name):
+    return name.startswith(TEXT_OP_PREFIX)
+
+
+def text_of_op(name):
+    """The text constant of the op `name` (`text_op`)."""
+    assert is_text_op(name), name
+    return bytes.fromhex(name[len(TEXT_OP_PREFIX) :]).decode()
+
+
+def _text_local(op):
+    """The local a body binds the text constant of the op `op` to (Ctx.text_lets)."""
+    return "__" + op
+
+
+def text_ops():
+    """The ops of every text constant any function's body uses (a kit makes each once where it needs to)."""
+    out = set()
+    for name, f, repr, _ in exports():
+        out.update(n for n in ops(f, repr) if is_text_op(n))
+    return sorted(out)
+
 
 def export_name(f, repr):
     """The name of the const function staging `f`'s body for the i128 representation `repr` (spec.REPRS): the
@@ -82,7 +113,7 @@ def ops(f, repr):
     if key not in _OPS:
         c = Ctx(EcoMb("jiff"), f)
         spec.gens_of(f)[repr](c)
-        _OPS[key] = [name for name in _all_ops(f) if name in c.used]
+        _OPS[key] = [name for name in _all_ops(f) if name in c.used] + sorted(n for n in c.used if is_text_op(n))
         unused = {"f_" + callee for callee in f.calls} - c.used
         assert not unused, (f.name, "declares calls it doesn't make", sorted(unused))
     return _OPS[key]
@@ -160,6 +191,19 @@ class Ctx:
         if prim == "f64":
             return self.mb.as_(self.e.n(value), self.ty("f64"))
         return int_const(self.e, value, lambda: self.ty(prim))
+
+    def text_k(self, value):
+        """The text constant `value` (a str: jiff's static strings, `"UTC"`), as the kit's `text`: the local the
+        body binds it to once (`text_lets`; a kit's text is code making it, which can't be placed twice)."""
+        name = text_op(value)
+        self.used.add(name)
+        return self.e.v(_text_local(name))
+
+    def text_lets(self):
+        """The bindings of the text constants the body uses, each its op's value once (before the body)."""
+        return [
+            self.e.let(_text_local(n), graft(self.e, self.e.v("op_" + n))) for n in sorted(self.used) if is_text_op(n)
+        ]
 
     def p(self, name):
         """The parameter `name`."""
@@ -341,7 +385,13 @@ class Ctx:
 
 def module(e, area):
     def code(f, gen):
-        return lambda: e.mb.labeled(FN_LABEL, gen(Ctx(e, f)))
+        def made():
+            c = Ctx(e, f)
+            body = gen(c)
+            lets = c.text_lets()
+            return e.mb.labeled(FN_LABEL, e.seq(*lets, body) if lets else body)
+
+        return made
 
     entries = [(name, ops(f, repr), code(f, gen)) for name, f, repr, gen in exports() if spec.area_of(f) == area]
     return ops_module(e, "jiff_" + area, entries)

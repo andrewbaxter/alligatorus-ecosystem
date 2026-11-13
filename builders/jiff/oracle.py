@@ -20,6 +20,7 @@ from . import (
     relative,
     round as round_,
     span,
+    tz,
     tzif,
     zic,
 )  # noqa: E402  (after spec, which imports the areas in order)
@@ -158,8 +159,8 @@ def _offset_of(text):
 def error_of(text):
     """The `[variant, payload]` of jiff's error text (an area's own `oracle_error` first: tzif.py, whose footer errors
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
-    round.py, span.py, posix.py, zic.py)."""
-    for area in [tzif, relative, round_, span, posix, zic]:
+    round.py, span.py, posix.py, zic.py, tz.py)."""
+    for area in [tzif, relative, round_, span, posix, zic, tz]:
         found = area.oracle_error(text)
         if found is not None:
             return found

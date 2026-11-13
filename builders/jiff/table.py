@@ -18,6 +18,7 @@ PARTS = {
     "posix": 3,
     "tzif": 3,
     "zic": 2,
+    "tz": 6,
 }
 
 AREAS = list(PARTS)

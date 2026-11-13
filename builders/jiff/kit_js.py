@@ -82,6 +82,12 @@ class Body:
     def param(self, name):
         return self.e.v(name)
 
+    def text_const(self, value):
+        """The text of the string `value` (`text_from_string`: a `TextEncoder`'s encoding)."""
+        return self.e.call(
+            self._lo("text_from_string"), self.e.mb.as_(self.e.s(value), self.e.lower(_js(self.e, "string")))
+        )
+
     def core(self, area):
         return self._lo("jiff_" + area)
 

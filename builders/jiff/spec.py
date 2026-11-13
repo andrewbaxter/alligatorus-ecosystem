@@ -385,9 +385,10 @@ from . import (  # noqa: E402
     posix,
     tzif,
     zic,
+    tz,
 )
 
-AREAS = [int128, text, civil, time, duration, offset, timestamp, round, span, relative, posix, tzif, zic]
+AREAS = [int128, text, civil, time, duration, offset, timestamp, round, span, relative, posix, tzif, zic, tz]
 
 from . import table  # noqa: E402
 

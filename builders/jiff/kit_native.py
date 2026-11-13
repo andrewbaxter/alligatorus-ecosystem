@@ -24,7 +24,7 @@ appended (it points into the buffer: read it before the buffer grows again); the
 exported."""
 
 from ..eco_mb import p
-from . import kit, spec
+from . import core, kit, spec
 
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
@@ -88,6 +88,10 @@ class Body:
 
     def param(self, name):
         return self.e.v(name)
+
+    def text_const(self, value):
+        """A `str` over the constant's `cstr_dep` (bound at the module level, before the functions)."""
+        return self.e.mb.as_(self.e.call(self._lo(core.text_op(value)), self.e.tup()), self._lo("str_of"))
 
     def core(self, area):
         return self._lo("jiff_" + area)
@@ -309,6 +313,10 @@ def module(e, kind):
     x.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         x.append(e.let(n, e.fld(e.v("k"), n)))
+    for name in core.text_ops():
+        # a text constant of the bodies (core.Ctx.text_k): its bytes, a data dependency
+        dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(core.text_of_op(name))))
+        x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
     for f in spec.FNS:
         x.append(
             e.let(
