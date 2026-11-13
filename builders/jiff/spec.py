@@ -3,14 +3,23 @@ union, the result unions of its fallible functions, and its functions (signature
 (core.py, the jiff-core-<area>.atz modules) and every kit derive from these.
 
 A type reference (`ty`) is a prim name (`PRIMS`), a struct name, an enum name or an option of one
-(`option(ty)`). A fallible function returns its result union `r_<ret>`: `ok` with the value, `err` with an
-`error`.
+(`option(ty)`), or, in a dynamic-only area, a list of one (`list_(ty)`). A fallible function returns its result
+union `r_<ret>`: `ok` with the value, `err` with an `error`.
 
 Bodies live in the area modules (`AREAS`, imported in definition order), which register their structs, enums, errors
 and functions with `struct`, `enum`, `error` and `fn`, and hold their test cases and oracle templates (cases.py,
 oracle.py). A body generator takes the body context (core.Ctx) and yields the function body: a sequence of
-statements that returns (`c.ret`, `c.fail`). Its cases form a test root per target (`area_of`, table.py)."""
+statements that returns (`c.ret`, `c.fail`). Its cases form a test root per target (`area_of`, table.py).
 
+Kits (`KITS`): an area module's `KITS` names the kits that build its functions (every kit when absent). An area
+whose `KITS` is `["dynamic"]` is dynamic-only: its functions run where the compiler does (zic's compilation of the
+time zone database, whose output the other kits embed as data), only the dynamic kit stages them and only its test
+roots are made, and only there may a type reference be a list (`list_(ty)`: dynamic `types.list`; Ctx's `list_*`
+ops). What such an area registers (structs, enums, errors, options and lists first used there) belongs to its kits
+alone (`fns_for`, `structs_for`, `enums_for`, `errors_for`, `options_for`, `results_for`, `lists_for`); a function
+or declaration of another area reaching one is rejected (the closure checks at the end), never skipped."""
+
+import hashlib
 import sys
 from collections import namedtuple
 
@@ -55,6 +64,44 @@ def fixture(name, data):
     return name
 
 
+def fixture_of(data):
+    """The fixture holding the bytes `data` (at least one byte), named by its content (`h<sha1>`) and registered on
+    first use: an expected `bytes` value (checks.py) is compared with one."""
+    name = "h" + hashlib.sha1(bytes(data)).hexdigest()
+    if name not in FIXTURES:
+        fixture(name, data)
+    assert FIXTURES[name] == bytes(data), name
+    return name
+
+
+# The kits (table.TARGETS), each building the functions of the areas whose `KITS` names it.
+KITS = ["dynamic", "wasm", "llvm", "js"]
+# The kits of a dynamic-only area.
+DYNAMIC_ONLY = ["dynamic"]
+
+
+def kits_of_area(area):
+    """The kits building the area `area`'s functions (its module's `KITS`, every kit when absent); None (spec.py's
+    own declarations) is every kit's."""
+    if area is None:
+        return KITS
+    kits = getattr(sys.modules[__package__ + "." + area], "KITS", KITS)
+    assert all(k in KITS for k in kits), (area, kits)
+    return kits
+
+
+def in_kit(area, kit):
+    return kit in kits_of_area(area)
+
+
+# {name: registering area (None for spec.py's own)} of the structs, enums and errors; {type ref: [areas]} of the
+# options and lists (registered on first use, by any area).
+STRUCT_AREA = {}
+ENUM_AREA = {}
+ERROR_AREA = {}
+OPTION_AREAS = {}
+LIST_AREAS = {}
+
 STRUCTS = []
 # (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
 # `variants`: the variant names in order; `payloads`: {variant: payload ty or None} (a Rust enum's variants may carry
@@ -67,12 +114,13 @@ FNS = []
 def struct(name, *fields, repr=None):
     assert repr is None or repr in REPRS, repr
     STRUCTS.append(Struct(name, list(fields), repr))
+    STRUCT_AREA[name] = _registering_area(optional=True)
     return name
 
 
-def structs_for(repr):
-    """The structs a kit of the i128 representation `repr` declares."""
-    return [s for s in STRUCTS if s.repr is None or s.repr == repr]
+def structs_for(repr, kit):
+    """The structs the kit `kit` (of the i128 representation `repr`) declares."""
+    return [s for s in STRUCTS if (s.repr is None or s.repr == repr) and in_kit(STRUCT_AREA[s.name], kit)]
 
 
 def enum(name, *variants):
@@ -80,7 +128,26 @@ def enum(name, *variants):
     names = [v if isinstance(v, str) else v[0] for v in variants]
     payloads = {v if isinstance(v, str) else v[0]: None if isinstance(v, str) else v[1] for v in variants}
     ENUMS.append(Enum(name, names, payloads))
+    ENUM_AREA[name] = _registering_area(optional=True)
     return name
+
+
+def enums_for(kit):
+    return [n for n in ENUMS if in_kit(ENUM_AREA[n.name], kit)]
+
+
+def _record_use(uses, ty):
+    """Records in `uses` ({type ref: [areas]}) that the registering area uses `ty` (a use outside an area's import,
+    by a body generator, is of a type registered already)."""
+    frame = sys._getframe(2)
+    while frame is not None and frame.f_code.co_name != "<module>":
+        frame = frame.f_back
+    if frame is None or not frame.f_globals.get("__name__", "").startswith(__package__ + "."):
+        assert ty in uses, ty
+        return
+    area = _registering_area(optional=True)
+    if area not in uses.setdefault(ty, []):
+        uses[ty].append(area)
 
 
 # The value types of the option types (`option(ty)`: the type reference `option_<ty>`), the targets' own options.
@@ -91,10 +158,16 @@ OPTION_PREFIX = "option_"
 
 def option(ty):
     """The type reference of an option of `ty` (a prim, struct or enum), registered on first use."""
-    assert not is_option(ty), ty
+    assert not is_option(ty) and not is_list(ty), ty
     if ty not in OPTIONS:
         OPTIONS.append(ty)
+    _record_use(OPTION_AREAS, ty)
     return OPTION_PREFIX + ty
+
+
+def options_for(kit):
+    """The options (their value types) the kit `kit` declares: those an area of the kit uses."""
+    return [ty for ty in OPTIONS if any(in_kit(a, kit) for a in OPTION_AREAS[ty])]
 
 
 def is_option(ty):
@@ -104,6 +177,33 @@ def is_option(ty):
 def option_inner(ty):
     assert is_option(ty), ty
     return ty[len(OPTION_PREFIX) :]
+
+
+# The value types of the list types (`list_(ty)`: the type reference `list_<ty>`), dynamic-only (see the module docs).
+LISTS = []
+
+LIST_PREFIX = "list_"
+
+
+def list_(ty):
+    """The type reference of a list of `ty` (a prim, kit type, struct, enum or list), registered on first use."""
+    if ty not in LISTS:
+        LISTS.append(ty)
+    _record_use(LIST_AREAS, ty)
+    return LIST_PREFIX + ty
+
+
+def is_list(ty):
+    return ty.startswith(LIST_PREFIX) and ty[len(LIST_PREFIX) :] in LISTS
+
+
+def list_inner(ty):
+    assert is_list(ty), ty
+    return ty[len(LIST_PREFIX) :]
+
+
+def lists_for(kit):
+    return [ty for ty in LISTS if any(in_kit(a, kit) for a in LIST_AREAS[ty])]
 
 
 def is_enum(ty):
@@ -119,14 +219,17 @@ def enum_named(name):
 AREA_OF = {}
 
 
-def _registering_area():
+def _registering_area(optional=False):
     """The area module whose top level is running (the module importing as the function registers: a helper of
-    another area's module may make the registration)."""
+    another area's module may make the registration). `optional`: None when it is spec.py's own top level."""
     frame = sys._getframe(1)
     while frame is not None:
         name = frame.f_globals.get("__name__", "")
-        if frame.f_code.co_name == "<module>" and name.startswith(__package__ + ".") and name != __name__:
-            return name.rsplit(".", 1)[1]
+        if frame.f_code.co_name == "<module>" and name.startswith(__package__ + "."):
+            if name != __name__:
+                return name.rsplit(".", 1)[1]
+            if optional:
+                return None
         frame = frame.f_back
     raise AssertionError("a function registered outside an area module's import")
 
@@ -144,6 +247,11 @@ def kit_fn(name, params, ret):
     assert all(f.name != name for f in FNS), name
     FNS.append(Fn(name, list(params), ret, False, [], None))
     AREA_OF[name] = _registering_area()
+
+
+def fns_for(kit):
+    """The functions the kit `kit` builds (those of its areas)."""
+    return [f for f in FNS if in_kit(AREA_OF[f.name], kit)]
 
 
 def is_kit_fn(f):
@@ -313,6 +421,12 @@ def error(name, payload=None):
     """Registers the error union's variant `name` (an area module's own errors, in definition order)."""
     assert all(v.name != name for v in ERROR), name
     ERROR.append(Variant(name, payload))
+    ERROR_AREA[name] = _registering_area(optional=True)
+
+
+def errors_for(kit):
+    """The error union's variants on the kit `kit`."""
+    return [v for v in ERROR if in_kit(ERROR_AREA[v.name], kit)]
 
 
 # a quantity outside its bound; the payload is the bound (`bound_id`)
@@ -329,6 +443,15 @@ def results():
     """The result unions' value types: one per distinct return type of a fallible function, in definition order."""
     out = []
     for f in FNS:
+        if f.fallible and f.ret not in out:
+            out.append(f.ret)
+    return out
+
+
+def results_for(kit):
+    """The result unions' value types on the kit `kit` (those of its functions), in definition order."""
+    out = []
+    for f in fns_for(kit):
         if f.fallible and f.ret not in out:
             out.append(f.ret)
     return out
@@ -365,9 +488,48 @@ def types_used():
     refs += [ty for n in ENUMS for ty in n.payloads.values() if ty is not None]
     refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
     for ty in refs:
-        inner = option_inner(ty) if is_option(ty) else ty
+        inner = ty
+        while is_option(inner) or is_list(inner):
+            inner = option_inner(inner) if is_option(inner) else list_inner(inner)
         assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in [s.name for s in STRUCTS], ty
     return refs
+
+
+def _kit_has(kit, ty):
+    """Whether the type reference `ty` exists on the kit `kit`."""
+    if is_prim(ty) or is_kit_type(ty):
+        return True
+    if is_option(ty):
+        return option_inner(ty) in options_for(kit) and _kit_has(kit, option_inner(ty))
+    if is_list(ty):
+        return kit == "dynamic" and list_inner(ty) in lists_for(kit) and _kit_has(kit, list_inner(ty))
+    if is_enum(ty):
+        return in_kit(ENUM_AREA[ty], kit)
+    return in_kit(STRUCT_AREA[ty], kit)
+
+
+def check_kits():
+    """Every kit's declarations are closed: what a kit builds or declares reaches only what it has (a function of
+    another area using a dynamic-only one is rejected here, not skipped by the kits), and a list type is only ever
+    the dynamic kit's."""
+    for kit in KITS:
+        fns = {f.name for f in fns_for(kit)}
+        for f in fns_for(kit):
+            for callee in f.calls:
+                assert callee in fns, (kit, f.name, "calls", callee, "which the kit doesn't build")
+            for ty in [t for _, t in f.params] + [f.ret]:
+                assert _kit_has(kit, ty), (kit, f.name, "uses", ty, "which the kit doesn't have")
+        for s in STRUCTS:
+            if in_kit(STRUCT_AREA[s.name], kit):
+                for _, ty in s.fields:
+                    assert _kit_has(kit, ty), (kit, s.name, "holds", ty, "which the kit doesn't have")
+        for n in enums_for(kit):
+            for ty in n.payloads.values():
+                assert ty is None or _kit_has(kit, ty), (kit, n.name, "carries", ty, "which the kit doesn't have")
+        for v in errors_for(kit):
+            assert v.payload is None or _kit_has(kit, v.payload), (kit, v.name, "carries", v.payload)
+    for ty, areas in LIST_AREAS.items():
+        assert all(kits_of_area(a) == DYNAMIC_ONLY for a in areas), ("a list outside a dynamic-only area", ty, areas)
 
 
 # The area modules, in definition order (each registers its declarations when imported).
@@ -386,19 +548,42 @@ from . import (  # noqa: E402
     tzif,
     zic,
     tz,
+    zic_compiler,
 )
 
-AREAS = [int128, text, civil, time, duration, offset, timestamp, round, span, relative, posix, tzif, zic, tz]
+AREAS = [
+    int128,
+    text,
+    civil,
+    time,
+    duration,
+    offset,
+    timestamp,
+    round,
+    span,
+    relative,
+    posix,
+    tzif,
+    zic,
+    tz,
+    zic_compiler,
+]
 
 from . import table  # noqa: E402
 
 assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
+assert KITS == table.TARGETS
+# the registry's test roots (table.py can't import the areas) are made for the kits of each area
+for _a in AREAS:
+    _name = _a.__name__.rsplit(".", 1)[1]
+    assert table.targets_of(_name) == kits_of_area(_name), (_name, "table.TARGETS_OF differs from the area's KITS")
 # every part of an area's test roots within its size (the roots group cases by their function's area)
 for _name, _parts in table.PARTS.items():
     _n = sum(1 for _a in AREAS for c in _a.CASES if AREA_OF[c.fn] == _name)
     assert -(-_n // _parts) <= table.PART_CASES, (_name, _n, "cases: raise table.PARTS")
 
 types_used()
+check_kits()
 # one export namespace: every struct, enum and function name (and the unions'), each once
 _names = (
     [s.name for s in STRUCTS]

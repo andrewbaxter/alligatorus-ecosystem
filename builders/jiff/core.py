@@ -11,6 +11,8 @@ in the caller's context. The ops (`ops(f)`):
     n_<enum>        each enum: `{type, <variant>...}`, a constructor per variant (taking `()`)
     o_<ty>          each option (`spec.option`): the target's option of `ty`, with the constructors `some(v)` and
                     `none(())`; read with `match` on `some` and `none`
+    l_<ty>          each list (`spec.list_`, dynamic-only areas): the list type of `ty` (`new`, `push`, `len`, `get`,
+                    `set`: Ctx's `list_*`)
     e               the error union: `{type, <variant>...}`, a constructor per variant (one without a payload
                     takes `()`)
     r_<ty>          each result union: `{type, ok, err}`
@@ -59,6 +61,7 @@ def _all_ops(f):
         + ["s_" + s.name for s in spec.STRUCTS]
         + ["n_" + n.name for n in spec.ENUMS]
         + ["o_" + ty for ty in spec.OPTIONS]
+        + ["l_" + ty for ty in spec.LISTS]
         + ["e"]
         + [spec.result_name(ty) for ty in spec.results()]
         + ["f_" + callee for callee in f.calls]
@@ -179,6 +182,32 @@ class Ctx:
     def none(self, ty):
         """The empty option `ty`."""
         return self.e.call(self.e.fld(self.op("o_" + spec.option_inner(ty)), "none"), self.e.tup())
+
+    # --- lists (dynamic-only areas: spec.list_) ---
+
+    def _list_op(self, ty):
+        assert spec.kits_of_area(spec.area_of(self.f)) == spec.DYNAMIC_ONLY, (self.f.name, "a list outside dynamic")
+        return self.op("l_" + ty)
+
+    def list_new(self, ty):
+        """An empty list of `ty` (a fresh one each evaluation)."""
+        return self.e.call_m(self._list_op(ty), "new", self.e.tup())
+
+    def list_push(self, xs, value):
+        """The statement appending `value` to the list `xs` (a reference: every holder sees it)."""
+        return self.e.push(xs, value)
+
+    def list_len(self, xs):
+        """The length of the list `xs` as an i64."""
+        return self.wrap(self.e.fld(xs, "len"), "i64")
+
+    def list_get(self, xs, i):
+        """The element `i` (an int, within the list) of the list `xs`."""
+        return self.e.call_m(xs, "get", self.wrap(i, "i32"))
+
+    def list_set(self, xs, i, value):
+        """The statement replacing the element `i` (within the list) of `xs` with `value`."""
+        return self.e.call_m(xs, "set", self.e.tup(self.wrap(i, "i32"), value))
 
     def match(self, value, arms, bind=None):
         """`match value`: `arms` is (variant, expression) pairs, every variant's; `bind` names the payload."""

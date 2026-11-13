@@ -13,6 +13,9 @@ a kit `text` as the target's string; texts compare by the kit's `text_eq`. A pri
 sink: the root's `sink()` is the target's buffer argument (None where the exported form has no sink parameter) and
 the expected value is the printed text.
 
+A list (dynamic-only: spec.list_) is a JSON array (the root's `list_type(ty)` makes its type); a `bytes` value is a
+fixture's name (spec.FIXTURES), compared with tz.py's `bytes_eq`.
+
 A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py),
 `fail(index)` (a statement ending the run) and the text forms above."""
 
@@ -47,6 +50,10 @@ def const(e, body, ty, value):
         return e.mb.as_(e.n(float(value)), body.prim("f64"))
     if spec.is_prim(ty):
         return core.int_const(e, value, lambda: body.prim(ty))
+    if spec.is_list(ty):
+        inner = spec.list_inner(ty)
+        elems = [const(e, body, inner, v) for v in value]
+        return e.call_m(body.list_type(inner), "new", e.tup(*elems))
     if spec.is_option(ty):
         o = body.option(spec.option_inner(ty))
         if "some" in value:
@@ -74,6 +81,15 @@ def _differs(e, body, ty, got, value, public=False):
     if ty == "bytes":
         # a fixture's name (`const`): the same bytes (tz.py's `bytes_eq`)
         return e.not_(e.call(body.fn("bytes_eq"), e.tup(got(), body.fixture(value))))
+    if spec.is_list(ty):
+        # the length first: an element is read only from a list long enough
+        inner = spec.list_inner(ty)
+        n = e.mb.operator_ne(e.call_m(e.fld(got(), "len"), "wrap", body.prim("i64")), const(e, body, "i64", len(value)))
+        out = e.mb.as_(e.b(False), body.prim("bool"))
+        for i in reversed(range(len(value))):
+            d = _differs(e, body, inner, lambda i=i: e.call_m(got(), "get", const(e, body, "i32", i)), value[i])
+            out = e.if_else(d, e.mb.as_(e.b(True), body.prim("bool")), out)
+        return e.if_else(n, e.mb.as_(e.b(True), body.prim("bool")), out)
     if spec.is_prim(ty):
         return e.mb.operator_ne(got(), const(e, body, ty, value))
     if spec.is_enum(ty):

@@ -24,6 +24,9 @@ from . import kit, spec
 
 FILE = "jiff-dynamic.atz"
 
+# the kit's name (spec.KITS)
+KIT = "dynamic"
+
 # The JVM has no 128-bit integer: i128 is two i64 limbs (spec.REPRS).
 REPR = "limbs"
 I128_LIMBS = "i128_limbs"
@@ -84,6 +87,10 @@ class Body:
 
     def option_type(self, ty):
         return self.option(ty)
+
+    def list_type(self, ty):
+        """`types.list` of `ty` (spec.list_)."""
+        return self.e.list_type(kit.ty_of(self, ty))
 
     def fn(self, name):
         return self._lo("fn_" + name)
@@ -226,8 +233,11 @@ def _kit_body(e, body, f):
         "bytes_text": lambda: sub("b"),
         "sink_push": lambda: e.seq(e.call_m(a("w"), "push", a("b")), e.ret(e.call_m0(a("w"), "len"))),
         "sink_len": lambda: e.call_m0(a("w"), "len"),
+        # dynamic-only (zic_compiler.py): a `list(i8)` is a `text` and a `bytes` here
+        "zicc_list_text": lambda: a("l"),
+        "zicc_list_bytes": lambda: a("l"),
     }
-    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
 
 
@@ -288,21 +298,21 @@ def _arg(e, top, params, ty_of):
 
 
 def module(e):
-    x = [*kit.core_imports(e), e.let("d", e.define()), e.option_type_let()]
+    x = [*kit.core_imports(e, KIT), e.let("d", e.define()), e.option_type_let()]
     top = TopBody(e)
     # Every struct is declared before any is given its fields, so a struct may hold any other.
-    for s in spec.structs_for(REPR):
+    for s in spec.structs_for(REPR, KIT):
         x.append(e.let("rb_" + s.name, e.call_m(e.v("d"), "record", e.s(s.name))))
-    for name, variants in kit.enums():
+    for name, variants in kit.enums(KIT):
         _union(e, x, top, name, variants)
-    for s in spec.structs_for(REPR):
+    for s in spec.structs_for(REPR, KIT):
         x.append(e.call_m(e.v("rb_" + s.name), "impl", e.rec(*[e.p(n, kit.ty_of(top, ty)) for n, ty in s.fields])))
-    for name, variants in kit.unions():
+    for name, variants in kit.unions(KIT):
         _union(e, x, top, name, variants)
     _sink(e, x)
     _conversions(e, x)
-    public = [f for f in spec.FNS if _exported(f)]
-    for f in spec.FNS:
+    public = [f for f in spec.fns_for(KIT) if _exported(f)]
+    for f in spec.fns_for(KIT):
         x.append(e.let("fb_" + f.name, e.def_func(e.v("d"), "jiff." + f.name)))
         x.append(e.let("fn_" + f.name, e.fld(e.v("fb_" + f.name), "func")))
     for f in public:
@@ -315,7 +325,7 @@ def module(e):
             return e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
         return ty
 
-    for f in spec.FNS:
+    for f in spec.fns_for(KIT):
         arg, params = _arg(e, top, f.params, kit.ty_of)
         ret = ret_of(f, kit.ty_of(top, f.ret))
         if spec.is_kit_fn(f):
@@ -333,8 +343,8 @@ def module(e):
     x.append(e.finish(e.v("d")))
     exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
     exports += [e.p(n, e.v("fn_" + n)) for n in ["text_from_string", "text_to_string"]]
-    exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.structs_for(REPR)]
-    exports += [e.p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
-    exports += [e.p(name, e.v("u_" + name)) for name, _ in kit.unions()]
+    exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.structs_for(REPR, KIT)]
+    exports += [e.p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
+    exports += [e.p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
     x.append(e.ret(e.rec(*exports)))
     return x

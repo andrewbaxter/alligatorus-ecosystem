@@ -4,6 +4,7 @@ a kit's `Body`, which gives each op's value where the body is staged:
     prim(prim)          the target type of an abstract prim or a kit type (`text`, `sink`)
     struct(name)        a struct's type
     option(ty)          the option of `ty`'s op value (its `some` and `none` constructors); option_type(ty) its type
+    list_type(ty)       the list type of `ty` (the dynamic kit's: spec.list_)
     union(name)         a union's op value, `{type, <variant constructor>...}` (an enum `n_<enum>`, the error union
                         `e` or a result union `r_<ty>`)
     fn(name)            a function's value
@@ -20,6 +21,8 @@ def ty_of(body, ty):
         return body.prim(ty)
     if spec.is_option(ty):
         return body.option_type(spec.option_inner(ty))
+    if spec.is_list(ty):
+        return body.list_type(spec.list_inner(ty))
     if spec.is_enum(ty):
         return body.enum_type(ty)
     return body.struct(ty)
@@ -34,6 +37,8 @@ def op_value(e, body, f, name):
         return body.union(name)
     if name.startswith("o_"):
         return body.option(name[2:])
+    if name.startswith("l_"):
+        return body.list_type(name[2:])
     if name.startswith("f_"):
         return body.fn(name[2:])
     if core.is_text_op(name):
@@ -50,25 +55,29 @@ def core_call(e, body, f, repr):
     return e.call(e.fld(body.core(spec.area_of(f)), core.export_name(f, repr)), e.rec(*ops))
 
 
-def enums():
-    """(name, [(variant, payload ty or None)]) of every enum's union (`n_<enum>`)."""
-    return [("n_" + n.name, [(v, n.payloads[v]) for v in n.variants]) for n in spec.ENUMS]
+def enums(kit):
+    """(name, [(variant, payload ty or None)]) of every enum's union (`n_<enum>`) on the kit `kit`."""
+    return [("n_" + n.name, [(v, n.payloads[v]) for v in n.variants]) for n in spec.enums_for(kit)]
 
 
-def enums_by_name():
-    """{enum name: [(variant, payload ty or None)]}."""
-    return {n.name: [(v, n.payloads[v]) for v in n.variants] for n in spec.ENUMS}
+def enums_by_name(kit):
+    """{enum name: [(variant, payload ty or None)]} on the kit `kit`."""
+    return {n.name: [(v, n.payloads[v]) for v in n.variants] for n in spec.enums_for(kit)}
 
 
-def unions():
-    """(name, [(variant, payload ty or None)]) of the unions made after the structs: the error union `e`, then the
-    result unions."""
-    out = [("e", [(v.name, v.payload) for v in spec.ERROR])]
-    for ty in spec.results():
+def unions(kit):
+    """(name, [(variant, payload ty or None)]) of the unions made after the structs on the kit `kit`: the error
+    union `e`, then the result unions."""
+    out = [("e", [(v.name, v.payload) for v in spec.errors_for(kit)])]
+    for ty in spec.results_for(kit):
         out.append((spec.result_name(ty), [("ok", ty), ("err", "e")]))
     return out
 
 
-def core_imports(e):
-    """The bindings `jiff_<area>` of every area's core module."""
-    return [e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a))) for a in table.AREAS]
+def core_imports(e, kit):
+    """The bindings `jiff_<area>` of the core module of every area the kit `kit` builds."""
+    return [
+        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a)))
+        for a in table.AREAS
+        if kit in table.targets_of(a)
+    ]

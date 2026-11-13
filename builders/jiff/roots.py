@@ -77,6 +77,9 @@ class DynamicBody:
     def prim(self, prim):
         if prim == "bool":
             return self.e.mb.types_bool()
+        if prim in ("text", "bytes"):
+            # a list's or option's element (zic_compiler.py): the kit's `list(byte)`
+            return kit_dynamic._text_t(self.e)
         return self.e.mb.builtin("types", kit_dynamic.PRIMS[prim])
 
     def struct(self, name):
@@ -90,6 +93,9 @@ class DynamicBody:
 
     def option(self, ty):
         return self.e.call(self.e.mb.types_option(), kit.ty_of(self, ty))
+
+    def list_type(self, ty):
+        return self.e.list_type(kit.ty_of(self, ty))
 
     def fn(self, name):
         return self.e.fld(self.e.v("jiff"), name)

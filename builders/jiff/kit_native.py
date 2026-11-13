@@ -121,7 +121,7 @@ class SetupBody:
         return self.e.fld(self.e.v("o_" + ty), "type")
 
 
-def _by_value_order(structs):
+def _by_value_order(structs, kind):
     """The structs' fields, the enums and the options in an order where each comes after every type it holds by
     value (data is by value here: a struct, a union's payload and an option's element must be complete where they
     are held): (`"struct"`, struct), (`"enum"`, name) or (`"option"`, element type reference)."""
@@ -157,9 +157,9 @@ def _by_value_order(structs):
                 visit(dep)
         out.append((kind_, by_name[name] if kind_ == "struct" else name))
 
-    for n in spec.ENUMS:
+    for n in spec.enums_for(kind):
         visit(("enum", n.name))
-    for ty in spec.OPTIONS:
+    for ty in spec.options_for(kind):
         visit(("option", ty))
     for st in structs:
         visit(("struct", st.name))
@@ -219,7 +219,7 @@ def _text_setup(e, kind, out):
         out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
 
 
-def _kit_body(e, body, f):
+def _kit_body(e, body, f, kind):
     """The body (statements) of the kit function `f` (text.py): a text is a `str`, a sink a `bytes_mut`."""
     v = e.v
 
@@ -251,7 +251,7 @@ def _kit_body(e, body, f):
         ],
         "sink_len": lambda: [e.ret(length("w"))],
     }
-    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    assert sorted(bodies) == sorted(g.name for g in spec.fns_for(kind) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
 
 
@@ -274,7 +274,7 @@ def _exported(f):
 
 def module(e, kind):
     sb = SetupBody(e, kind)
-    structs = spec.structs_for(REPRS[kind])
+    structs = spec.structs_for(REPRS[kind], kind)
     setup = [e.let("lib", e.import_local("lib", LIBS[kind])), e.let("union", e.import_local("union", UNIONS[kind]))]
     setup.append(e.let("option", e.import_local("option", OPTIONS[kind])))
     prims = _prims(kind)
@@ -283,9 +283,9 @@ def module(e, kind):
     _text_setup(e, kind, setup)
     for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
-    for kind_, item in _by_value_order(structs):
+    for kind_, item in _by_value_order(structs, kind):
         if kind_ == "enum":
-            _union(e, setup, sb, "n_" + item, kit.enums_by_name()[item])
+            _union(e, setup, sb, "n_" + item, kit.enums_by_name(kind)[item])
         elif kind_ == "option":
             setup.append(e.let("o_" + item, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, item))))
         else:
@@ -293,23 +293,23 @@ def module(e, kind):
             setup.append(
                 e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + item.name)), p("fields", fields)))
             )
-    for name, variants in kit.unions():
+    for name, variants in kit.unions(kind):
         _union(e, setup, sb, name, variants)
-    for f in spec.FNS:
+    for f in spec.fns_for(kind):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, _fn_t(e, params, _ret_t(sb, f))))
         if spec.is_printer(f) and _exported(f):
             setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], e.v("t_text"))))
-    printers = [f for f in spec.FNS if spec.is_printer(f) and _exported(f)]
+    printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and _exported(f)]
     exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"]
     exported += ["s_" + s.name for s in structs]
-    exported += ["u_" + name for name, _ in kit.enums() + kit.unions()]
-    exported += ["o_" + ty for ty in spec.OPTIONS]
-    exported += ["fn_t_" + f.name for f in spec.FNS]
+    exported += ["u_" + name for name, _ in kit.enums(kind) + kit.unions(kind)]
+    exported += ["o_" + ty for ty in spec.options_for(kind)]
+    exported += ["fn_t_" + f.name for f in spec.fns_for(kind)]
     exported += ["fn_tp_" + f.name for f in printers]
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
-    x = [*kit.core_imports(e), e.let("lib", e.import_local("lib", LIBS[kind]))]
+    x = [*kit.core_imports(e, kind), e.let("lib", e.import_local("lib", LIBS[kind]))]
     x.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         x.append(e.let(n, e.fld(e.v("k"), n)))
@@ -317,7 +317,7 @@ def module(e, kind):
         # a text constant of the bodies (core.Ctx.text_k): its bytes, a data dependency
         dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(core.text_of_op(name))))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
-    for f in spec.FNS:
+    for f in spec.fns_for(kind):
         x.append(
             e.let(
                 "fn_" + f.name,
@@ -337,9 +337,9 @@ def module(e, kind):
         dep = e.rec(p("dep", e.v(name)), p("body", e.stage(code)))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
 
-    for f in spec.FNS:
+    for f in spec.fns_for(kind):
         if spec.is_kit_fn(f):
-            impl("fn_" + f.name, e.seq(*_kit_body(e, body, f)))
+            impl("fn_" + f.name, e.seq(*_kit_body(e, body, f, kind)))
         else:
             impl("fn_" + f.name, e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind]))))
     for f in printers:
@@ -350,13 +350,13 @@ def module(e, kind):
         )
         x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
         impl("fnp_" + f.name, _printer_body(e, body, f))
-    public = [f for f in spec.FNS if _exported(f)]
+    public = [f for f in spec.fns_for(kind) if _exported(f)]
     exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
     exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
-    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
-    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
-    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.OPTIONS]
+    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(kind)]
+    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(kind)]
+    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.options_for(kind)]
     exports += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
     x.append(e.ret(e.rec(*exports)))
     return x

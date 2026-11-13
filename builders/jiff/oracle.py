@@ -5,7 +5,11 @@ expected results (expected.json, in case order; checks.py says their shape).
 
 writes a cargo project into DIR (on disk: it builds there, offline, from the cargo registry), runs it and writes
 expected.json; `--check` exits 1 if expected.json differs instead. The program prints one line per case: the value
-(`v <json>`), or the error's text (`e <text>`), which `error_of` maps to the error union's variant."""
+(`v <json>`), or the error's text (`e <text>`), which `error_of` maps to the error union's variant.
+
+An area whose oracle is no Rust crate defines `oracle_python(cases, directory)` instead (zic_compiler.py: the
+reference zic): it evaluates the area's cases (working in DIR) and returns their expected values in order and the
+generated files it also derives ({path: text}, written or, with `--check`, compared as expected.json is)."""
 
 import argparse
 import json
@@ -41,9 +45,9 @@ jiff-core = { version = "=0.1.2", default-features = false, features = ["std"] }
 # The Rust expression of each function over the case's arguments `a0`, `a1`, ... (str.format fields: a struct
 # argument's fields by name, `{a0[year]}`, and its Rust value by the area's ORACLE_ARGS prefix, `{D0}`: a template
 # over the struct's fields, or a function of the argument's JSON value giving the Rust value).
-FNS = {name: expr for area in spec.AREAS for name, expr in area.ORACLE.items()}
-STRUCT_ARGS = {name: arg for area in spec.AREAS for name, arg in area.ORACLE_ARGS.items()}
-ENUM_ARGS = {name: arg for area in spec.AREAS for name, arg in area.ORACLE_ENUM_ARGS.items()}
+FNS = {name: expr for area in spec.AREAS for name, expr in getattr(area, "ORACLE", {}).items()}
+STRUCT_ARGS = {name: arg for area in spec.AREAS for name, arg in getattr(area, "ORACLE_ARGS", {}).items()}
+ENUM_ARGS = {name: arg for area in spec.AREAS for name, arg in getattr(area, "ORACLE_ENUM_ARGS", {}).items()}
 
 PRELUDE = """use std::fmt::Display;
 
@@ -122,9 +126,19 @@ def _rust_args(f, args):
     return fields
 
 
+def _python_area(c):
+    """The area module of the case `c` if its oracle is Python's (`oracle_python`), else None."""
+    area = [a for a in spec.AREAS if a.__name__.rsplit(".", 1)[1] == spec.area_of(spec.fn_named(c.fn))][0]
+    return area if hasattr(area, "oracle_python") else None
+
+
+def _rust_cases():
+    return [c for c in CASES if _python_area(c) is None]
+
+
 def main_rs():
-    lines = [PRELUDE.replace("{OUTS}", "".join(area.ORACLE_OUT for area in spec.AREAS))]
-    for c in CASES:
+    lines = [PRELUDE.replace("{OUTS}", "".join(getattr(area, "ORACLE_OUT", "") for area in spec.AREAS))]
+    for c in _rust_cases():
         f = spec.fn_named(c.fn)
         expr = FNS[c.fn]
         lines.append("    " + ("result" if f.fallible else "value") + "(" + expr.format(**_rust_args(f, c.args)) + ");")
@@ -191,10 +205,12 @@ def error_of(text):
 
 
 def expected(output):
+    """The expected values of the Rust-evaluated cases (`_rust_cases`), from the program's output."""
     out = []
     lines = output.splitlines()
-    assert len(lines) == len(CASES), (len(lines), len(CASES))
-    for c, line in zip(CASES, lines):
+    cases = _rust_cases()
+    assert len(lines) == len(cases), (len(lines), len(cases))
+    for c, line in zip(cases, lines):
         kind, text = line.split(" ", 1)
         f = spec.fn_named(c.fn)
         if kind == "v":
@@ -222,7 +238,17 @@ def run(directory):
     if done.returncode != 0:
         sys.stderr.write(done.stderr)
         raise SystemExit("oracle: cargo failed")
-    return expected(done.stdout)
+    rust = iter(expected(done.stdout))
+    # the Python-evaluated areas' cases, by area, then every case's value in case order
+    python, files = {}, {}
+    for area in spec.AREAS:
+        if hasattr(area, "oracle_python"):
+            values, extra = area.oracle_python([c for c in CASES if _python_area(c) is area], d)
+            python[area] = iter(values)
+            files.update(extra)
+    out = [next(python[_python_area(c)]) if _python_area(c) is not None else next(rust) for c in CASES]
+    assert next(rust, None) is None and all(next(v, None) is None for v in python.values())
+    return out, files
 
 
 def main():
@@ -230,13 +256,17 @@ def main():
     parser.add_argument("dir")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    text = json.dumps(run(args.dir), indent=0) + "\n"
+    values, files = run(args.dir)
+    files = {EXPECTED: json.dumps(values, indent=0) + "\n", **{pathlib.Path(k): v for k, v in files.items()}}
     if args.check:
-        if not EXPECTED.exists() or EXPECTED.read_text() != text:
-            print("differs: " + str(EXPECTED), file=sys.stderr)
+        differs = [path for path, text in files.items() if not path.exists() or path.read_text() != text]
+        for path in differs:
+            print("differs: " + str(path), file=sys.stderr)
+        if differs:
             sys.exit(1)
         return
-    EXPECTED.write_text(text)
+    for path, text in files.items():
+        path.write_text(text)
 
 
 if __name__ == "__main__":

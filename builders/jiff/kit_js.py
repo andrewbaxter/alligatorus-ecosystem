@@ -20,6 +20,9 @@ from . import kit, spec
 
 FILE = "jiff-js.atz"
 
+# the kit's name (spec.KITS)
+KIT = "js"
+
 # A bigint is unbounded: it is the i128 too (spec.REPRS).
 REPR = "native"
 
@@ -250,7 +253,7 @@ def _kit_body(e, f):
         ],
         "sink_len": lambda: [e.ret(_to_bigint(e, e.fld(v("w"), "n")))],
     }
-    assert sorted(bodies) == sorted(g.name for g in spec.FNS if spec.is_kit_fn(g)), sorted(bodies)
+    assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
 
 
@@ -284,22 +287,22 @@ def _public_body(e, body, f):
 
 def module(e):
     tb = TopBody(e)
-    x = [*kit.core_imports(e), e.let("js", e.import_local("js", "js-es2020.atz"))]
+    x = [*kit.core_imports(e, KIT), e.let("js", e.import_local("js", "js-es2020.atz"))]
     _text_decls(e, x)
     _text_deps(e, x)
-    for s in spec.structs_for(REPR):
+    for s in spec.structs_for(REPR, KIT):
         x.append(e.let("s_" + s.name, e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_" + s.name))))))
-    for name, variants in kit.enums():
+    for name, variants in kit.enums(KIT):
         _union(e, x, tb, name, variants)
     # an option is the js.tagged union of `some` and `none`
-    for ty in spec.OPTIONS:
+    for ty in spec.options_for(KIT):
         _union(e, x, tb, "o_" + ty, [("some", ty), ("none", None)])
-    for s in spec.structs_for(REPR):
+    for s in spec.structs_for(REPR, KIT):
         fields = e.rec(*[p(n, kit.ty_of(tb, ty)) for n, ty in s.fields])
         x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
-    for name, variants in kit.unions():
+    for name, variants in kit.unions(KIT):
         _union(e, x, tb, name, variants)
-    for f in spec.FNS:
+    for f in spec.fns_for(KIT):
         ret = e.v("ut_" + spec.result_name(f.ret)) if f.fallible else kit.ty_of(tb, f.ret)
         x.append(
             e.let(
@@ -314,7 +317,7 @@ def module(e):
                 ),
             )
         )
-    for f in spec.FNS:
+    for f in spec.fns_for(KIT):
         if spec.is_kit_fn(f):
             code = e.seq(*_kit_body(e, f))
         else:
@@ -325,7 +328,7 @@ def module(e):
                 e.call(_js(e, "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
             )
         )
-    public = [f for f in spec.FNS if _exported(f)]
+    public = [f for f in spec.fns_for(KIT) if _exported(f)]
     for f in public:
         if not _public(f):
             continue
@@ -339,9 +342,9 @@ def module(e):
         )
     exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
     exports += [p(n, e.v(n)) for n in ["text_from_string", "text_to_string"]]
-    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR)]
-    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.ENUMS]
-    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions()]
-    exports += [p("o_" + ty, e.v("u_o_" + ty)) for ty in spec.OPTIONS]
+    exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR, KIT)]
+    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
+    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
+    exports += [p("o_" + ty, e.v("u_o_" + ty)) for ty in spec.options_for(KIT)]
     x.append(e.ret(e.rec(*exports)))
     return x

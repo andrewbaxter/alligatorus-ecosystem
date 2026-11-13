@@ -141,3 +141,14 @@ The core reads and writes UTF-8 bytes on every target, through kit functions ove
   format, text formats are not).
 - The time zone database is imported (`import_git` of the IANA tz source, as webidl imports webref) and compiled to
   TZif by the module itself: jiff's `zic` (src/tz/zic.rs) is ported.
+
+## zic's compiler (zic_compiler.py, zic_db.py)
+
+The compile half of the tz database import is a port of IANA's zic.c (tzcode 2026e) as `zic -b fat` runs it, not of
+jiff's zic.rs: its output is byte-identical to IANA's zic, and zic.rs parses the source differently (keyword
+prefixes, sscanf-style numbers, quotes, years, `%z`) and makes no TZif. The area is dynamic-only (`KITS`): it runs
+where the compiler does, the other kits get its TZif bytes as data. `zic_compile(files)` gives the output files
+sorted by name (TZif bytes, a Link's target); errors are zic's first error (a variant per message, located by file
+index and line). The oracle is IANA's zic run per case; jiff-dynamic-test-zic_compiler-db.att compiles the whole
+database (eggert/tz at zic_db.TZ_COMMIT, read at compile time) and compares every file with zic's
+(zic_db_expected.json, written by the oracle).
