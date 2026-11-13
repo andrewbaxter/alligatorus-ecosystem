@@ -3055,35 +3055,6 @@ def _push_all(e, insts):
     return e.foreach(insts, "i0", push(e, e.v("out"), e.v("i0")))
 
 
-def _return_body(e, cv):
-    """The `return` hook's statements for the value `cv`; a function-level return (`return_function`) is the same:
-    the function compile converts the body's result at its end (no binding moves out on this target)."""
-    return [
-        e.if_only(
-            e.not_(_is_glsl(e, xx(e), cv)),
-            ret_m(e, ok_cve(e, cv)),
-        ),
-        e.let("rt", cve_type(e, cv)),
-        e.ret(
-            as_er(
-                e,
-                _operand(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.if_else(
-                        has(e, xx(e), e.v("rt"), "ggtype_m"),
-                        acc(e, xx(e), e.v("rt"), "ggtype_m", "base"),
-                        e.v("rt"),
-                    ),
-                    cv,
-                ),
-                cve_t(e),
-            )
-        ),
-    ]
-
-
 def _def_target(e, x):
     x.append(
         e.impl_interface(
@@ -3189,26 +3160,26 @@ def _def_target(e, x):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            # A glsl value is carried to the block's landing (its result variable); a constant is the result itself.
-            e.p(
-                "exit_value",
-                body(
-                    e,
-                    e.ret(
-                        e.eresult_ok(
-                            e.mb.types_exit_value(),
-                            e.call(
-                                e.mb.eval_exit_value(),
-                                e.rec(
-                                    e.p("carries", _is_glsl(e, xx(e), a(e, "cv"))),
-                                    e.p("cv", a(e, "cv")),
-                                ),
-                            ),
-                        )
+            # A glsl value is carried to the block's landing (its result variable), a global as the value it holds
+            # (its held type's); a constant is the result itself.
+            tm.exit_value_hook(
+                e,
+                lambda cv: _is_glsl(e, xx(e), cv),
+                lambda cv: e.if_else(
+                    has(e, xx(e), cve_type(e, cv), "ggtype_m"),
+                    unwrap_m(
+                        e,
+                        as_er(
+                            e,
+                            _operand(e, xx(e), loc(e), acc(e, xx(e), cve_type(e, cv), "ggtype_m", "base"), cv),
+                            cve_t(e),
+                        ),
+                        e.mb.types_exit_value(),
                     ),
+                    cv,
                 ),
             ),
-            structural_exits(e)[3],
+            structural_exits(e)[2],
             e.p(
                 "exit",
                 body(
@@ -3241,9 +3212,8 @@ def _def_target(e, x):
                 e.mb.panic(e.s("glsl target: cleanup blocks are not supported")),
             ),
             e.p("drop", target_drop_body(e)),
-            # A returned glsl value is its held type's value (a global is the value it holds); the exit stores it.
-            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
-            e.p("return_function", body(e, *_return_body(e, a(e, "cv")))),
+            # a function-level return passes through: the block exit carries the value to its landing
+            e.p("return_function", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
             e.p(
                 "stage",
                 err_cve(e, loc(e), "glsl target: nested staging is not supported"),

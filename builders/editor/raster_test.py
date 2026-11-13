@@ -155,7 +155,9 @@ def module(e):
             ]
 
         def rgb_at(px_, py_):
+            # the tile index first: `rt_data`'s result borrows the image mutably until `rgb` returns
             return [
+                e.let("local", k.lib("tiles", "rt_local", v("img"), e.n(px_), e.n(py_))),
                 e.let(
                     "rgb",
                     k.m(
@@ -168,7 +170,7 @@ def module(e):
                                 v("img"),
                                 k.lib("tiles", "rt_tile_at", v("img"), e.n(px_), e.n(py_)),
                             ),
-                            k.lib("tiles", "rt_local", v("img"), e.n(px_), e.n(py_)),
+                            v("local"),
                         ),
                     ),
                 ),

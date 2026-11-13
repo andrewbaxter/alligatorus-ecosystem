@@ -681,6 +681,12 @@ def xx(e):
     return e.fld(e.v("arg"), "xx")
 
 
+def scope_body(e):
+    """The identity of the function body the hook's context is in (`eval.scope_body`): one per body, kept by its
+    branches."""
+    return e.call(e.eval_builtin("scope_body"), xx(e))
+
+
 def loc(e):
     return e.fld(e.v("arg"), "loc")
 
@@ -2792,6 +2798,28 @@ def dep_declare_impl(e, x, obj, target, declare_fields=()):
     )
 
 
+def exit_value_hook(e, is_target, carried):
+    """The target hook `exit_value`: a value of the target's (`is_target(cv)`, a Python function over the code value
+    expression) leaving a block is carried to the block's landing (stored there, read back as the block's result),
+    as `carried(cv)`: a stand-in (a declaration's, a global's) as the value it names, so the landing is typed with
+    the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing."""
+
+    def ev(carries, cv):
+        return e.eresult_ok(
+            e.mb.types_exit_value(), e.call(e.mb.eval_exit_value(), e.rec(p("carries", carries), p("cv", cv)))
+        )
+
+    return p(
+        "exit_value",
+        body(
+            e,
+            e.if_only(e.not_(is_target(a(e, "cv"))), ret_m(e, ev(e.b(False), a(e, "cv")))),
+            e.let("__cv2", carried(a(e, "cv"))),
+            e.ret(ev(e.not_(e.b(False)), e.v("__cv2"))),
+        ),
+    )
+
+
 def can_cast_from_self(e):
     return body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e))))
 
@@ -2844,21 +2872,6 @@ def structural_exits(e):
             ),
         ),
         p("source_value", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
-        p(
-            "exit_value",
-            body(
-                e,
-                e.ret(
-                    e.eresult_ok(
-                        e.mb.types_exit_value(),
-                        e.call(
-                            e.mb.eval_exit_value(),
-                            e.rec(p("carries", e.b(False)), p("cv", a(e, "cv"))),
-                        ),
-                    )
-                ),
-            ),
-        ),
         p(
             "record",
             body(
@@ -4009,6 +4022,20 @@ def fn_call_impl(
                     ),
                     fail_gathered(e, "__aec", fail_ret(e)),
                     *callee_bind,
+                    # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only
+                    e.foreach(
+                        e.v("elems"),
+                        "__le",
+                        e.seq(
+                            e.let(
+                                "__lend",
+                                e.call(
+                                    e.lower(e.fld(e.v("values"), "loans_end")),
+                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", cve_type(e, e.v("__le")))),
+                                ),
+                            )
+                        ),
+                    ),
                     e.if_only(
                         is_void(ret),
                         e.seq(
@@ -4051,33 +4078,6 @@ def boundary_arg(e, ec, fail=None):
 def ssa(e, xx_, loc_, mod, cv):
     """The target's `h_ssa` on the code value `cv`: its value as a fresh ssa value of the module `mod`."""
     return hf_rec(e, "h_ssa", p("xx", xx_), p("loc", loc_), p("mod", mod), p("cv", cv))
-
-
-def def_h_ssa_type(e, x, target, slot_obj):
-    """`h_ssa_type{xx, ty}`: the type an ssa value of `ty` keeps: `ty` without the parameter slots (`slot_obj`'s
-    `base`) it was read through."""
-    fn_def(e, x, target, "h_ssa_type", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), ty(e))
-    fn_impl(
-        e,
-        x,
-        "h_ssa_type",
-        body(
-            e,
-            e.if_only(
-                has(e, a(e, "xx"), a(e, "ty"), slot_obj),
-                ret_m(
-                    e,
-                    hf_rec(
-                        e,
-                        "h_ssa_type",
-                        p("xx", a(e, "xx")),
-                        p("ty", acc(e, a(e, "xx"), a(e, "ty"), slot_obj, "base")),
-                    ),
-                ),
-            ),
-            e.ret(a(e, "ty")),
-        ),
-    )
 
 
 def arms_state(e, *extra):
@@ -5530,6 +5530,27 @@ def composite_shape_defs(e, x, target, held_t):
     )
 
 
+def composite_parts_impl(e, x, obj):
+    """The composite object type `obj` (a target's `lt_tuple`/`wt_tuple`: `elems`, `keys`, `held`, `named`, `impl`)
+    implements values.atz's `parts_i`: its part types by key (`h_part_types`)."""
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.fld(e.v("values"), "parts_i"),
+            p(
+                "part_types",
+                hf_rec(
+                    e,
+                    "h_part_types",
+                    p("keys", in_(e, "keys")),
+                    p("elems", in_(e, "elems")),
+                    p("held", in_(e, "held")),
+                ),
+            ),
+        )
+    )
+
+
 def composite_shape_impls(e, x, tuple_name, target):
     """The composite helpers shared by the targets' composite types (`tuple_name` the type's name, `target` the
     error prefix): the part types and parts by key, shape equality, the source types and parts
@@ -6491,35 +6512,6 @@ def comps_drop(e, val):
                 ),
             ),
         )
-    ]
-
-
-def return_body(e, cv, is_target, mod, val_of, gtype_m, slot_value):
-    """The statements of a register target's `return` hooks for the value `cv`: a constant passes through; a runtime
-    value (`is_target(cv)`) is stored in a fresh slot of the module `mod` (the target's `h_store_new`; `val_of(cv)`
-    its value object) typed as the value's held type (a type over a target value, `gtype_m`'s `base`, stays that
-    type), and comes back as `slot_value(lv, base)`: the slot as a value of that type. `return_function` stores the
-    value converted to the function's result type first."""
-    return [
-        e.if_only(e.not_(is_target(cv)), ret_m(e, ok_cve(e, cv))),
-        e.let(
-            "r",
-            unwrap_cve_m(
-                e,
-                as_er(
-                    e,
-                    hf_rec(e, "h_store_new", p("xx", xx(e)), p("loc", loc(e)), p("mod", mod), p("cv", cv)),
-                    cve_t(e),
-                ),
-            ),
-        ),
-        e.let("lv", val_of(e.v("r"))),
-        e.let("t0", cve_type(e, cv)),
-        e.let(
-            "base",
-            e.if_else(has(e, xx(e), e.v("t0"), gtype_m), acc(e, xx(e), e.v("t0"), gtype_m, "base"), e.v("t0")),
-        ),
-        e.ret(ok_cve(e, cv_of(e, cve_code(e, e.v("r")), slot_value(e.v("lv"), e.v("base"))))),
     ]
 
 

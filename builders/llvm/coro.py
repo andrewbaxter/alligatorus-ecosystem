@@ -61,7 +61,6 @@ from ..target_mb import (
     cve_type,
     cve_value,
     err_cve,
-    errs_t,
     fn_impl,
     graft,
     has,

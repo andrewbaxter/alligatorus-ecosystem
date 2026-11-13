@@ -2,10 +2,11 @@
 tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets an event after the first;
 `waiter` waits on the event, prints `woken`, then waits for SIGUSR1 (raised by itself) and prints `signal`;
 `files` sleeps 150 ms, prints `mid`, writes a file, stats it, reads it back and prints it, opens a directory (not a
-regular file) and a missing file (the files own their descriptors: dropping one closes it). All print through the
-executor's stdout. The exit status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET
-and ERR_THROW spawn a coroutine that returns a value or throws, ERR_PENDING moves a file out while an operation on it
-is pending: each must fail to compile."""
+regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped). The
+event is owned by `main` and cloned for each task that uses it. All print through the executor's stdout. The exit
+status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
+coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending: each must
+fail to compile."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -58,30 +59,43 @@ def module(e, mode=APP):
         return k.num(n, "t_i32")
 
     def open_(path, flags):
-        return io.await_op(io.ex("fs_open", k.cstr(path), flags, i32(0o644)))
+        return io.open(k.cstr(path), flags, i32(0o644))
 
-    def owned_file(name, fd):
-        return let(name, e.mb.as_(k.wrap(v(fd), "t_i32"), k.lof("ex", "own_file")))
+    def must_open(name, path, flags):
+        """Binds `name` to the file `path` opens; an error ends the run (a failed check, then a trap)."""
+        return let(
+            name,
+            e.match_of(
+                open_(path, flags),
+                "f",
+                None,
+                p("file", e.call(e.fld(v("f"), "move"), e.tup())),
+                p("err", e.seq(check(e.b(False)), e.call(k.lof("llvm", "trap"), e.tup()))),
+            ),
+        )
+
+    def open_status(path, flags):
+        """The status of opening `path`: 0 when it opened (the file dropped at once)."""
+        return e.match_of(open_(path, flags), "f", None, p("file", i32(0)), p("err", v("f")))
 
     ticker = e.seq(
         let("i", i32(0)),
-        let("line", k.cast(k.lib("c", "malloc", u64(7)), "t_pu8")),
-        k.lib("c", "memcpy", k.cast(v("line"), "t_pv"), k.cast(k.cstr("s_tick"), "t_pv"), u64(7)),
+        let("line", io.ex("buf_new", u64(7))),
+        k.lib("c", "memcpy", k.cast(io.base(v("line")), "t_pv"), k.cast(k.cstr("s_tick"), "t_pv"), u64(7)),
         k.loop(
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
-            k.set(k.at(v("line"), 5), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
-            io.stdout(v("line"), u64(7)),
+            k.set(k.at(io.base(v("line")), 5), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
+            io.stdout_buf(v("line"), u64(0), u64(7)),
             k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
             k.set(v("i"), k.add(v("i"), e.n(1))),
         ),
-        k.lib("c", "free", k.cast(v("line"), "t_pv")),
     )
     tasks.coro(e, k, top, "ticker", ["ev", "n"], "ticker_fn_t", ticker)
 
     waiter = e.seq(
-        check(k.eq(io.await_op(io.ex("event_wait", v("ev"))), e.n(0))),
+        check(k.eq(io.event_wait(v("ev")), e.n(0))),
         io.print_("s_woken"),
         let("sig", io.ex("signal", k.lof("uv", "sig_usr1"))),
         k.lib("c", "raise", k.lof("uv", "sig_usr1")),
@@ -95,27 +109,24 @@ def module(e, mode=APP):
         io.await_op(io.ex("sleep", u64(150))),
         io.print_("s_mid"),
         e.seq(
-            let(
-                "fd",
-                open_("s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))),
-            ),
-            check(k.ge(v("fd"), e.n(0))),
-            owned_file("wf", "fd"),
+            must_open("wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))),
             let(
                 "wrote",
                 io.fwrite(v("wf"), k.cstr("s_content"), u64(content_len), k.num(0, "t_i64")),
             ),
             check(k.eq(v("wrote"), e.n(content_len))),
         ),
-        let("fd2", open_("s_path", k.lof("uv", "o_rdonly"))),
-        check(k.ge(v("fd2"), e.n(0))),
-        owned_file("rf", "fd2"),
+        must_open("rf", "s_path", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("rf")), e.n(content_len))),
         *(
             [
-                # The file moved out while an operation on it is pending: a compile error.
-                e.let("held", io.pending("file", io.ex("fs_fstat", v("rf")), f=v("rf"))),
-                e.let("stolen", e.call(e.fld(v("rf"), "move"), e.tup())),
+                # The buffer moved out while an operation filling it is pending: a compile error.
+                e.let("tmp", io.ex("buf_new", u64(8))),
+                e.let(
+                    "held",
+                    io.ex("fs_read", v("rf"), v("tmp"), u64(0), u64(8), k.num(0, "t_i64")),
+                ),
+                e.let("stolen", e.call(e.fld(v("tmp"), "move"), e.tup())),
             ]
             if mode == ERR_PENDING
             else []
@@ -126,17 +137,15 @@ def module(e, mode=APP):
         io.stdout_buf(v("buf"), u64(0), k.numc(v("got"), "t_u64")),
         check(k.eq(io.fread(v("rf"), v("buf"), u64(0), u64(64), v("got")), e.n(0))),
         # A directory is not a regular file; a missing file does not open.
-        let("fd3", open_("s_dot", k.lof("uv", "o_rdonly"))),
-        check(k.ge(v("fd3"), e.n(0))),
-        owned_file("df", "fd3"),
+        must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),
-        check(k.eq(open_("s_missing", k.lof("uv", "o_rdonly")), k.lof("uv", "e_noent"))),
+        check(k.eq(open_status("s_missing", k.lof("uv", "o_rdonly")), k.lof("uv", "e_noent"))),
     )
     tasks.coro(e, k, top, "files", ["n"], "files_fn_t", files)
 
     spawns = [
-        tasks.spawn(e, k, "ticker", v("ev"), i32(3)),
-        tasks.spawn(e, k, "waiter", v("ev")),
+        tasks.spawn(e, k, "ticker", io.ex("event_clone", v("ev")), i32(3)),
+        tasks.spawn(e, k, "waiter", io.ex("event_clone", v("ev"))),
         tasks.spawn(e, k, "files", i32(0)),
     ]
     if mode == ERR_RET:
@@ -160,7 +169,6 @@ def module(e, mode=APP):
         let("ev", io.ex("event_new", e.tup())),
         *spawns,
         let("left", io.ex("run", e.tup())),
-        io.ex("event_free", v("ev")),
         e.ret(k.add(v("left"), fails())),
     )
     top.append(

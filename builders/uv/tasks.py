@@ -1,87 +1,14 @@
 """What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns, the
-awaits and stdout writes.
-
-An operation that refers to a resource the caller owns (a stream, a file, a buffer) is awaited as a pending value
-that holds level references to them: one lifetime set (`io`, lifetimes.atz) per app, the resources referenced at
-level 0 (`L0_stream`, `L0_buf`, `L0_file`) and the pending values owned at level 1 (destructor.leveled), so a
-resource cannot be dropped, moved or reassigned while an operation on it is pending (a compile error); a pending
-value dropped unawaited releases its operation. The shapes (`PENDING`): `read` (stream, buffer), `accept` (listener,
-client), `file` (file), `fread` (file, buffer)."""
+awaits and stdout writes."""
 
 from ..eco_mb import p
 
 
-# (shape, [(field, resource)]): every pending value also holds its operation, `o`.
-PENDING = [
-    ("read", [("s", "stream"), ("b", "buf")]),
-    ("accept", [("s", "stream"), ("c", "stream")]),
-    ("file", [("f", "file")]),
-    ("fread", [("f", "file"), ("b", "buf")]),
-]
-
-
 def bind_libs(e, k, top):
-    """libc as `c`, libuv as `uv`, the executor as `ex` (after `Kit.bind` and the module `ll`), the lifetime set,
-    the level references and the pending shapes with their await functions (`pd_<shape>_ready`/`_take`)."""
-    v = e.v
+    """libc as `c`, libuv as `uv`, the executor as `ex` (after `Kit.bind` and the module `ll`)."""
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
-    top.append(e.let("io_set", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("io")), p("count", e.n(2))))))
-    for res, under in [("stream", e.fld(v("ex"), "stream_raw")), ("buf", v("t_pu8")), ("file", v("t_i32"))]:
-        top.append(
-            e.let(
-                "L0_" + res,
-                e.call(
-                    e.fld(v("lifetimes"), "at"),
-                    e.rec(p("set", v("io_set")), p("index", e.n(0)), p("under", under)),
-                ),
-            )
-        )
-    for shape, fields in PENDING:
-        rec_fields = [p(f, v("L0_" + res)) for f, res in fields] + [p("o", e.fld(v("ex"), "op_raw"))]
-        top.append(e.let("pd_" + shape + "_rec", e.call(k.llvm("record"), e.rec(*rec_fields))))
-        top.append(
-            e.let(
-                "pd_" + shape + "_r",
-                e.call(
-                    e.fld(v("destructor"), "type"),
-                    e.rec(
-                        p("under", v("pd_" + shape + "_rec")),
-                        p("destroy", e.stage(k.lib("ex", "raw_release", e.fld(v("self"), "o")))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.let("pd_" + shape + "_own", e.fld(v("pd_" + shape + "_r"), "own")))
-        top.append(e.let("pd_" + shape + "_ref", e.fld(v("pd_" + shape + "_r"), "ref")))
-        top.append(
-            e.let(
-                "pd_" + shape,
-                e.fld(
-                    e.call(
-                        e.fld(v("destructor"), "leveled"),
-                        e.rec(
-                            p("type", e.fld(v("pd_" + shape + "_r"), "type")),
-                            p("set", v("io_set")),
-                            p("level", e.n(1)),
-                        ),
-                    ),
-                    "type",
-                ),
-            )
-        )
-        for fn, export, ret in [("ready", "raw_ready", "t_i1"), ("take", "raw_take", "t_i64")]:
-            k.dep(
-                top,
-                "pd_" + shape + "_" + fn,
-                ["q"],
-                ["pd_" + shape + "_ref"],
-                ret,
-                k.ret(k.lib("ex", export, e.fld(v("q"), "o"))),
-            )
 
 
 def coro(e, k, top, name, params, fn_t, body, spawned=True):
@@ -130,47 +57,52 @@ class Io:
         """Awaits an owned operation (an `ex.op`: `sleep`, `write`, ...; a temporary, or a binding's `.move()`): its
         i64 result."""
         k = self.k
-        return self._await(k.lof("ex", "op_ready"), k.lof("ex", "op_value"), op)
+        return self._await(k.lof("ex", "op_ready"), k.lof("ex", "op_take"), op)
 
-    def await_pending(self, shape, op, **resources):
-        """Awaits the raw operation `op` as the pending value of `shape` over `resources` (field: owned binding,
-        each referenced at level 0 while it is pending): its i64 result."""
+    def await_pending(self, name, pending):
+        """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
+        `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
         k = self.k
-        return self._await(
-            k.lo("pd_" + shape + "_ready"), k.lo("pd_" + shape + "_take"), self.pending(shape, op, **resources)
-        )
+        return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
-    def level(self, name, resource):
-        """Statement: the owned binding `name` (a `resource`: stream, buf, file) takes level 0 here, where it is
-        bound (a level is assigned once, so not first inside a loop or a branch that may not run)."""
-        e = self.e
-        return e.let("_" + name + "_lv", e.mb.as_(e.v(name), self.k.lo("L0_" + resource)))
+    def base(self, buf):
+        """The bytes of `buf` (an `ex.buf`), a plain pointer: for libc, while the buffer is bound."""
+        return self.ex("buf_base", buf)
 
-    def pending(self, shape, op, **resources):
-        """The pending value of `shape` over `resources` holding the raw operation `op` (owned at level 1)."""
-        e = self.e
+    def event_wait(self, event):
+        """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
+        return self.await_pending("event_wait", self.ex("event_wait", event))
+
+    def open(self, path, flags, mode):
+        """Opens `path`: an `ex.opened` union, `file` the owned file or `err` the status."""
         k = self.k
-        res = dict(PENDING)[shape]
-        fields = [p(f, e.mb.as_(resources[f], k.lo("L0_" + r))) for f, r in res] + [p("o", op)]
-        return e.mb.as_(e.mb.as_(e.rec(*fields), k.lo("pd_" + shape + "_own")), k.lo("pd_" + shape))
+        return self._await(k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode))
 
     def read(self, stream, buf, at, len_):
         """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at`: the byte count, `uv.e_eof` or an
         error."""
-        return self.await_pending("read", self.ex("read", stream, buf, at, len_), s=stream, b=buf)
+        return self.await_pending("read", self.ex("read", stream, buf, at, len_))
+
+    def read_within(self, stream, buf, at, len_, ms):
+        """`read`, or `uv.e_timedout` after `ms` milliseconds."""
+        return self.await_pending("read_within", self.ex("read_within", stream, buf, at, len_, ms))
 
     def accept(self, listener, client):
         """Accepts a connection of `listener` into `client` (a fresh stream): 0 or an error."""
-        return self.await_pending("accept", self.ex("accept", listener, client), s=listener, c=client)
+        return self.await_pending("accept", self.ex("accept", listener, client))
 
     def fstat(self, file):
-        return self.await_pending("file", self.ex("fs_fstat", file), f=file)
+        return self.await_op(self.ex("fs_fstat", file))
 
     def fwrite(self, file, data, len_, offset):
-        return self.await_pending("file", self.ex("fs_write", file, data, len_, offset), f=file)
+        return self.await_op(self.ex("fs_write", file, data, len_, offset))
 
     def fread(self, file, buf, at, len_, offset):
-        return self.await_pending("fread", self.ex("fs_read", file, buf, at, len_, offset), f=file, b=buf)
+        return self.await_pending("fs_read", self.ex("fs_read", file, buf, at, len_, offset))
+
+    def realpath(self, path, buf):
+        """The canonical form of `path` into `buf` (which must hold it with its NUL): its length or an error."""
+        return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buf))
 
     def stdout_buf(self, buf, at, len_):
         """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""

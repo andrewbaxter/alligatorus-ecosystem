@@ -48,6 +48,8 @@ EXTERNS = [
     Extern("atoi", ["pu8"], "i32", False),
     Extern("signal", ["i32", "pv"], "pv", False),
     Extern("raise", ["i32"], "i32", False),
+    Extern("pipe", ["pv"], "i32", False),
+    Extern("realpath", ["pu8", "pu8"], "pu8", False),
 ]
 
 MATH_LIB = "m"

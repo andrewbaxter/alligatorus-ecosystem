@@ -299,7 +299,7 @@ def _bound_of(e, sh, ut, br, br_t):
                                     e.call_m(e.v("btag"), "get", e.int_of(0)),
                                     e.v("bparts"),
                                     _active_all(e, sh, ut),
-                                    e.call_m(tr(e), "cur_gen", e.tup()),
+                                    e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
                                     e.call_m(tr(e), "next_id", e.tup()),
                                 ),
                             ),
