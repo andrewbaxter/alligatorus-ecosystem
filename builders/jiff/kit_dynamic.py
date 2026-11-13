@@ -20,7 +20,7 @@ that of a printer has no sink parameter and returns the string it printed. A `te
 `list(byte)` (`text_to_string` reads it). `text_from_string` and `text_to_string` are exported; the kit's sink
 functions are not."""
 
-from . import core, kit, spec
+from . import kit, spec
 
 FILE = "jiff-dynamic.atz"
 
@@ -91,8 +91,8 @@ class Body:
     def param(self, name):
         return self.params[name]()
 
-    def core(self):
-        return self._lo("jiff")
+    def core(self, area):
+        return self._lo("jiff_" + area)
 
 
 class TopBody(Body):
@@ -284,7 +284,7 @@ def _arg(e, top, params, ty_of):
 
 
 def module(e):
-    x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("d", e.define()), e.option_type_let()]
+    x = [*kit.core_imports(e), e.let("d", e.define()), e.option_type_let()]
     top = TopBody(e)
     # Every struct is declared before any is given its fields, so a struct may hold any other.
     for s in spec.structs_for(REPR):

@@ -24,7 +24,7 @@ appended (it points into the buffer: read it before the buffer grows again); the
 exported."""
 
 from ..eco_mb import p
-from . import core, kit, spec
+from . import kit, spec
 
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
@@ -89,8 +89,8 @@ class Body:
     def param(self, name):
         return self.e.v(name)
 
-    def core(self):
-        return self._lo("jiff")
+    def core(self, area):
+        return self._lo("jiff_" + area)
 
 
 class SetupBody:
@@ -305,7 +305,7 @@ def module(e, kind):
     exported += ["fn_tp_" + f.name for f in printers]
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
-    x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("lib", e.import_local("lib", LIBS[kind]))]
+    x = [*kit.core_imports(e), e.let("lib", e.import_local("lib", LIBS[kind]))]
     x.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         x.append(e.let(n, e.fld(e.v("k"), n)))

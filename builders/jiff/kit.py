@@ -8,9 +8,9 @@ a kit's `Body`, which gives each op's value where the body is staged:
                         `e` or a result union `r_<ty>`)
     fn(name)            a function's value
     param(name)         a parameter of the function the body belongs to
-    core()              jiff.atz, the core"""
+    core(area)          the core module of the area (core.file_of)"""
 
-from . import core, spec
+from . import core, spec, table
 
 
 def ty_of(body, ty):
@@ -40,11 +40,11 @@ def op_value(e, body, f, name):
 
 
 def core_call(e, body, f, repr):
-    """The call of `f`'s const function in jiff.atz for the i128 representation `repr` (the kit's): the function's
-    body, staged here (a kit function has none: the kit writes its body)."""
+    """The call of `f`'s const function in its area's core module for the i128 representation `repr` (the kit's):
+    the function's body, staged here (a kit function has none: the kit writes its body)."""
     assert not spec.is_kit_fn(f), f.name
     ops = [e.p(name, op_value(e, body, f, name)) for name in core.ops(f, repr)]
-    return e.call(e.fld(body.core(), core.export_name(f, repr)), e.rec(*ops))
+    return e.call(e.fld(body.core(spec.area_of(f)), core.export_name(f, repr)), e.rec(*ops))
 
 
 def enums():
@@ -64,3 +64,8 @@ def unions():
     for ty in spec.results():
         out.append((spec.result_name(ty), [("ok", ty), ("err", "e")]))
     return out
+
+
+def core_imports(e):
+    """The bindings `jiff_<area>` of every area's core module."""
+    return [e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a))) for a in table.AREAS]

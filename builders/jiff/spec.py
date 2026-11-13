@@ -1,6 +1,6 @@
 """The jiff port's declarations, belonging to no target: its value types (structs of the abstract prims), its error
 union, the result unions of its fallible functions, and its functions (signature, failure, callees, body). The core
-(core.py, jiff.atz) and every kit derive from these.
+(core.py, the jiff-core-<area>.atz modules) and every kit derive from these.
 
 A type reference (`ty`) is a prim name (`PRIMS`), a struct name, an enum name or an option of one
 (`option(ty)`). A fallible function returns its result union `r_<ret>`: `ok` with the value, `err` with an

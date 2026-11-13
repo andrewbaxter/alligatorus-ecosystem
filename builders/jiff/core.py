@@ -1,4 +1,4 @@
-"""jiff.atz: the logic of the jiff port, belonging to no target.
+"""jiff-core-<area>.atz: the logic of the jiff port, belonging to no target, a module per area (`file_of`).
 
 Every export is a const function, one per function of the spec (spec.py) but the kit functions (whose bodies the
 kits write), named as the function (a function with a body per i128 representation has one per representation,
@@ -27,7 +27,12 @@ from ..target_mb import graft
 from ..eco_mb import EcoMb
 from . import spec
 
-FILE = "jiff.atz"
+
+def file_of(area):
+    """The core module of the area `area` (spec.AREAS): its functions' const functions (a module per area: one
+    definition set holding every function's would outgrow a generated class's source location table)."""
+    return "jiff-core-" + area + ".atz"
+
 
 # The label of a body's block: a body's value is the function's, and a return leaves it.
 FN_LABEL = "fn"
@@ -334,8 +339,9 @@ class Ctx:
         return self.if_(self.not_(self.in_bounds(lambda: self.v(name), bound)), self.fail_bounds(bound))
 
 
-def module(e):
+def module(e, area):
     def code(f, gen):
         return lambda: e.mb.labeled(FN_LABEL, gen(Ctx(e, f)))
 
-    return ops_module(e, "jiff", [(name, ops(f, repr), code(f, gen)) for name, f, repr, gen in exports()])
+    entries = [(name, ops(f, repr), code(f, gen)) for name, f, repr, gen in exports() if spec.area_of(f) == area]
+    return ops_module(e, "jiff_" + area, entries)

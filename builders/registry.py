@@ -278,7 +278,7 @@ PROJECTS = {
         ),
     ],
     "jiff": [
-        ("jiff.atz", "core", ()),
+        *jiff_table.core_entries(),
         ("jiff-dynamic.atz", "kit_dynamic", ()),
         ("jiff-wasm.atz", "kit_native", ("wasm",)),
         ("jiff-llvm.atz", "kit_native", ("llvm",)),

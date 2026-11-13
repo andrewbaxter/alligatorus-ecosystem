@@ -31,5 +31,10 @@ def root_file(target, area, part):
     return "jiff-" + target + "-test-" + area + "-" + str(part + 1) + ".atz"
 
 
+def core_entries():
+    """The registry entries of the core: a module per area (core.file_of)."""
+    return [("jiff-core-" + a + ".atz", "core", (a,)) for a in AREAS]
+
+
 def entries():
     return [(root_file(t, a, i), "roots", (t, a, i)) for t in TARGETS for a in AREAS for i in range(PARTS[a])]

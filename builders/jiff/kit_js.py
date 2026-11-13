@@ -16,7 +16,7 @@ form of a function taking or returning a `text` takes and returns js strings ins
 struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink functions are not exported."""
 
 from ..eco_mb import p
-from . import core, kit, spec
+from . import kit, spec
 
 FILE = "jiff-js.atz"
 
@@ -82,8 +82,8 @@ class Body:
     def param(self, name):
         return self.e.v(name)
 
-    def core(self):
-        return self._lo("jiff")
+    def core(self, area):
+        return self._lo("jiff_" + area)
 
 
 class TopBody:
@@ -278,7 +278,7 @@ def _public_body(e, body, f):
 
 def module(e):
     tb = TopBody(e)
-    x = [e.let("jiff", e.import_local("jiff", core.FILE)), e.let("js", e.import_local("js", "js-es2020.atz"))]
+    x = [*kit.core_imports(e), e.let("js", e.import_local("js", "js-es2020.atz"))]
     _text_decls(e, x)
     _text_deps(e, x)
     for s in spec.structs_for(REPR):

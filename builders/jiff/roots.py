@@ -8,6 +8,7 @@ against the oracle (checks.py).
 
 import json
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
@@ -373,7 +374,9 @@ def js(e, area):
                 used += [n for n in names if n not in used]
         bodies.append(e.seq(*[fixture(n) for n in used], *chunk))
     names = _chunk_fns(e, x, lambda f: e.fld(e.v("js"), f), lambda: e.v("chunk_t"), bodies)
-    x.append(e.call_m(e.v("m"), "run", e.stage(e.seq(*[e.call(e.lower(e.v(n)), e.tup()) for n in names]))))
+    x.append(
+        tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*[e.call(e.lower(e.v(n)), e.tup()) for n in names]))))
+    )
     x.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))
     x.append(
         e.ret(
