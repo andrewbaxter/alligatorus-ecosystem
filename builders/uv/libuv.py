@@ -54,8 +54,11 @@ EXTERNS = [
     Extern("uv_fs_fstat", ["pv", "pv", "i32", "pv"], "i32", False),
     Extern("uv_fs_get_result", ["pv"], "i64", False),
     Extern("uv_fs_get_statbuf", ["pv"], "p_stat", False),
+    Extern("uv_fs_realpath", ["pv", "pv", "pu8", "pv"], "i32", False),
+    Extern("uv_fs_get_ptr", ["pv"], "pv", False),
     Extern("uv_fs_req_cleanup", ["pv"], "void", False),
     Extern("uv_signal_init", ["pv", "pv"], "i32", False),
+    Extern("uv_signal_start", ["pv", "pv", "i32"], "i32", False),
     Extern("uv_signal_start_oneshot", ["pv", "pv", "i32"], "i32", False),
     Extern("uv_signal_stop", ["pv"], "i32", False),
 ]
@@ -85,6 +88,7 @@ STRUCTS = [
 
 KONSTS = [
     # uv_handle_type
+    ("handle_unknown", 0),
     ("handle_named_pipe", 7),
     ("handle_tcp", 12),
     ("handle_timer", 13),
@@ -106,6 +110,11 @@ KONSTS = [
     ("e_again", -11),
     ("e_canceled", -125),
     ("e_inval", -22),
+    ("e_busy", -16),
+    ("e_badf", -9),
+    ("e_mfile", -24),
+    ("e_nametoolong", -36),
+    ("e_timedout", -110),
     # uv_fs_open flags (Linux) and the file kind bits of `stat.mode`
     ("o_rdonly", 0),
     ("o_wronly", 1),

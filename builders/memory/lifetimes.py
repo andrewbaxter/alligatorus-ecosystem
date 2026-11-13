@@ -629,8 +629,9 @@ def _lset_borrows(e, x):
 
 
 def _lset(e, x):
-    """The set object: its identity (`id`: sets compare by it), a name, the level count, the live counts per
-    generation and level, the dropped marks per (generation, binding), and the fork/merge burst state.
+    """The set object: its identity (`id`: a binding's level is in exactly one set; the set's types compare by
+    it), a name, the level count, the live
+    counts per generation and level, the dropped marks per (generation, binding), and the fork/merge burst state.
     """
     for f, ft in [
         ("id", unique_t(e)),
@@ -693,7 +694,8 @@ def _lset(e, x):
         ),
     )
     # event(gen): a use, drop, bind or count change in generation `gen` closes any open fork/merge burst and makes
-    # `gen` current (new bindings join the current generation).
+    # `gen` current in its function body (new bindings of that body join its current generation). A burst is never
+    # split by another body's events: the compiler forks or merges one branch's bindings in one go.
     method(
         e,
         x,
@@ -706,11 +708,33 @@ def _lset(e, x):
             e.mb.set(in_(e, "open_merge"), e.opt_none(int_t(e))),
             e.mb.set(in_(e, "open_fork_ids"), e.list_new(int_t(e))),
             e.mb.set(in_(e, "open_merge_ids"), e.list_new(int_t(e))),
-            e.mb.set(in_(e, "cur"), e.v("arg")),
+            e.call_m(
+                in_(e, "curs"), "put", e.tup(e.call_m(in_(e, "gen_body"), "get", to_str(e, e.v("arg"))), e.v("arg"))
+            ),
             e.ret(e.v("arg")),
         ),
     )
-    method(e, x, "lset", "cur_gen", e.tup(), int_t(e), in_(e, "cur"))
+    # cur_gen(body): the current generation of the function body `body` (`eval.scope_body`): a body the set has not
+    # seen starts in a generation of its own with nothing live, so one function's bindings never meet another's.
+    method(
+        e,
+        x,
+        "lset",
+        "cur_gen",
+        unique_t(e),
+        int_t(e),
+        e.seq(
+            e.if_only(
+                e.call_m(in_(e, "curs"), "has", e.v("arg")),
+                e.ret(e.mb.as_(e.call_m(in_(e, "curs"), "get", e.v("arg")), int_t(e))),
+            ),
+            e.mb.set(in_(e, "gens"), e.mb.operator_add(in_(e, "gens"), e.int_of(1))),
+            e.let("g", in_(e, "gens")),
+            e.call_m(in_(e, "gen_body"), "put", e.tup(to_str(e, e.v("g")), e.v("arg"))),
+            e.call_m(in_(e, "curs"), "put", e.tup(e.v("arg"), e.v("g"))),
+            e.ret(e.v("g")),
+        ),
+    )
     method(
         e,
         x,
@@ -734,6 +758,11 @@ def _lset(e, x):
         e.seq(
             e.mb.set(in_(e, "gens"), e.mb.operator_add(in_(e, "gens"), e.int_of(1))),
             e.let("g", in_(e, "gens")),
+            e.call_m(
+                in_(e, "gen_body"),
+                "put",
+                e.tup(to_str(e, e.v("g")), e.call_m(in_(e, "gen_body"), "get", to_str(e, e.v("arg")))),
+            ),
             e.let("adds", e.list_new(_live_t(e))),
             e.foreach(
                 in_(e, "live"),
@@ -837,13 +866,15 @@ def _lset(e, x):
             e.mb.set(in_(e, "open_fork_gen"), e.v("g")),
             e.mb.set(in_(e, "open_fork_ids"), e.list_new(int_t(e), a(e, "id"))),
             e.mb.set(in_(e, "open_merge"), e.opt_none(int_t(e))),
-            e.mb.set(in_(e, "cur"), e.v("g")),
+            e.call_m(in_(e, "curs"), "put", e.tup(e.call_m(in_(e, "gen_body"), "get", to_str(e, e.v("g"))), e.v("g"))),
             e.ret(e.v("g")),
         ),
     )
     # merge_gen({gens, id}): the generation a merge continues in: copied from the first candidate generation that
     # did not drop binding `id` (a branch that dropped it exited); the merges of one join share one generation (a
-    # binding merging a second time in the burst is the next join's).
+    # binding merging a second time in the burst is the next join's). `merge_pick(())` is the index in `gens` of
+    # the candidate the burst's generation was copied from (the same branch for every binding of the join: what
+    # was registered per branch, a borrow, survives from that one), read without an event.
     method(
         e,
         x,
@@ -862,40 +893,47 @@ def _lset(e, x):
             ),
             e.if_only(e.v("same"), e.push(in_(e, "open_merge_ids"), a(e, "id"))),
             e.if_only(e.v("same"), e.ret(e.fld(in_(e, "open_merge"), "value"))),
-            e.let("pick", e.rec(p("g", e.opt_none(int_t(e))))),
+            e.let("pick", e.rec(p("g", e.opt_none(int_t(e))), p("i", e.int_of(0)), p("n", e.int_of(0)))),
             e.foreach(
                 a(e, "gens"),
                 "g0",
-                e.if_only(
-                    e.not_(e.fld(e.v("pick"), "g", "is_some")),
+                e.seq(
                     e.if_only(
-                        e.not_(
-                            e.call_m(
-                                in_(e, "dropped"),
-                                "has",
-                                _lkey(e, e.v("g0"), a(e, "id")),
-                            )
+                        e.not_(e.fld(e.v("pick"), "g", "is_some")),
+                        e.if_only(
+                            e.not_(
+                                e.call_m(
+                                    in_(e, "dropped"),
+                                    "has",
+                                    _lkey(e, e.v("g0"), a(e, "id")),
+                                )
+                            ),
+                            e.seq(
+                                e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g0"))),
+                                e.mb.set(e.fld(e.v("pick"), "i"), e.fld(e.v("pick"), "n")),
+                            ),
                         ),
-                        e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g0"))),
                     ),
+                    e.incr(e.fld(e.v("pick"), "n")),
                 ),
             ),
-            e.foreach(
-                a(e, "gens"),
-                "g1",
-                e.if_only(
-                    e.not_(e.fld(e.v("pick"), "g", "is_some")),
-                    e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.v("g1"))),
+            e.if_only(
+                e.not_(e.fld(e.v("pick"), "g", "is_some")),
+                e.seq(
+                    e.mb.set(e.fld(e.v("pick"), "g"), e.opt_some(int_t(e), e.call_m(a(e, "gens"), "get", e.int_of(0)))),
+                    e.mb.set(e.fld(e.v("pick"), "i"), e.int_of(0)),
                 ),
             ),
             e.let("g", e.call_m(outer(e), "copy_gen", e.fld(e.v("pick"), "g", "value"))),
             e.mb.set(in_(e, "open_merge"), e.opt_some(int_t(e), e.v("g"))),
             e.mb.set(in_(e, "open_merge_ids"), e.list_new(int_t(e), a(e, "id"))),
+            e.mb.set(in_(e, "open_merge_pick"), e.fld(e.v("pick"), "i")),
             e.mb.set(in_(e, "open_fork_src"), e.opt_none(int_t(e))),
-            e.mb.set(in_(e, "cur"), e.v("g")),
+            e.call_m(in_(e, "curs"), "put", e.tup(e.call_m(in_(e, "gen_body"), "get", to_str(e, e.v("g"))), e.v("g"))),
             e.ret(e.v("g")),
         ),
     )
+    method(e, x, "lset", "merge_pick", e.tup(), int_t(e), in_(e, "open_merge_pick"))
     # acquire({gen, level}): one more live binding at `level` in `gen`; yields the new count.
     method(
         e,
@@ -1062,17 +1100,20 @@ def _lset(e, x):
                     p("bgens", e.map_new(str_(e), _ints_t(e))),
                     p("dropped", e.map_new(str_(e), e.mb.types_int_box())),
                     p("gens", e.int_of(0)),
-                    p("cur", e.int_of(0)),
+                    p("curs", e.map_new(unique_t(e), e.mb.types_int_box())),
+                    p("gen_body", e.map_new(str_(e), unique_t(e))),
                     p("ids", e.int_of(0)),
                     p("open_fork_src", e.opt_none(int_t(e))),
                     p("open_fork_gen", e.int_of(0)),
                     p("open_fork_ids", e.list_new(int_t(e))),
                     p("open_merge", e.opt_none(int_t(e))),
                     p("open_merge_ids", e.list_new(int_t(e))),
+                    p("open_merge_pick", e.int_of(0)),
                 )
             ),
         ),
     )
+
 
 
 def _lown(e, x):
@@ -1176,7 +1217,7 @@ def _lown(e, x):
             inner,
             outer(e),
             e.opt_none(int_t(e)),
-            e.call_m(in_(e, "set"), "cur_gen", e.tup()),
+            e.call_m(in_(e, "set"), "cur_gen", tm.scope_body(e)),
             e.call_m(in_(e, "set"), "next_id", e.tup()),
             in_(e, "set"),
         ),
@@ -1656,7 +1697,7 @@ def _lat(e, x):
             in_(e, "set"),
         ),
         pre=[
-            e.let("gen", e.call_m(in_(e, "set"), "cur_gen", e.tup())),
+            e.let("gen", e.call_m(in_(e, "set"), "cur_gen", tm.scope_body(e))),
             e.let("__n", _acquire(e, in_(e, "set"), e.v("gen"), in_(e, "level"))),
         ],
     )
@@ -1844,13 +1885,15 @@ def module(e):
             p("bgens", e.map_type(str_(e), _ints_t(e))),
             p("dropped", e.map_type(str_(e), e.mb.types_int_box())),
             p("gens", int_t(e)),
-            p("cur", int_t(e)),
+            p("curs", e.map_type(unique_t(e), e.mb.types_int_box())),
+            p("gen_body", e.map_type(str_(e), unique_t(e))),
             p("ids", int_t(e)),
             p("open_fork_src", e.call(e.mb.types_option(), int_t(e))),
             p("open_fork_gen", int_t(e)),
             p("open_fork_ids", e.list_type(int_t(e))),
             p("open_merge", e.call(e.mb.types_option(), int_t(e))),
             p("open_merge_ids", e.list_type(int_t(e))),
+            p("open_merge_pick", int_t(e)),
         ),
     )
     gen_id = [p("gen", int_t(e)), p("id", int_t(e)), p("set", t(e, "lset"))]

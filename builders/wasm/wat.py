@@ -22,6 +22,7 @@ from ..target_mb import (
     INT_SPECS,
     er_str_t,
     composite_shape_impls,
+    composite_parts_impl,
     er_cve_t,
     indexed,
     zip_lists,
@@ -131,9 +132,7 @@ from ..target_mb import (
     as_er,
     ty,
     ty_desc,
-    type_aspect,
     type_can_cast_from,
-    type_can_convert,
     unwrap_cve_m,
     unwrap_m,
     unwrap_or,
@@ -813,17 +812,6 @@ def _int_mem(e, mem):
     )
 
 
-def _slot_mem(e, mem):
-    """A `wt_slot`'s memory instruction: its base's."""
-    return bim(
-        e,
-        lt(e, "wtype"),
-        mem,
-        asp(e, _ir_arg_xx(e), in_(e, "base"), "wtype"),
-        e.v("arg"),
-    )
-
-
 def _wtype_mem_none(e, desc):
     """The `load`/`store` impls of a wasm type with no memory representation."""
     return _wtype_mem(
@@ -1386,6 +1374,7 @@ def _tuple_type(e, x):
                 lv(e, "zero_id"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
+                lv(e, "parts_id"),
             ),
         ),
         body(
@@ -2094,6 +2083,7 @@ def _tuple_type(e, x):
             ),
         )
     )
+    composite_parts_impl(e, x, "wt_tuple")
 
 
 def _codes_seq(e, codes_list):
@@ -2399,12 +2389,7 @@ def _composite_impls(e, x):
                                 "put",
                                 e.tup(
                                     e.v("kn"),
-                                    hf_rec(
-                                        e,
-                                        "h_ssa_type",
-                                        e.p("xx", a(e, "xx")),
-                                        e.p("ty", cve_type(e, e.v("c"))),
-                                    ),
+                                    cve_type(e, e.v("c")),
                                 ),
                             ),
                             e.call_m(e.v("sv"), "put", e.tup(e.v("kn"), e.v("c"))),
@@ -4801,19 +4786,6 @@ def _declaration_fns(e, y):
 
 
 def module(e):
-    def _return_body(e, cv):
-        """The `return` hooks' statements for the value `cv` (target_mb's `return_body`): the slot a wasm value is
-        stored in, as a value over the slot type."""
-        return tm.return_body(
-            e,
-            cv,
-            lambda v: _is_wasm(e, xx(e), v),
-            _mod(e),
-            lambda r: _wval_of(e, r),
-            "wgtype_m",
-            lambda lv, base: _retag_wval(e, lv, mk(e, "wt_slot", e.p("base", base), e.p("slot", lv))),
-        )
-
     entries = []
     for b in range(256):
         text = chr(b) if 32 <= b < 127 and b != ord('"') and b != ord("\\") else "\\%02x" % b
@@ -4826,7 +4798,7 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
+    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id", "parts_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -4938,7 +4910,6 @@ def module(e):
             ),
         )
     )
-    def_iface(e, x, "wslot", e.p("base", ty(e)), e.p("slot", _wval_t(e)))
     x.append(
         e.impl_interface(
             e.v("wval"),
@@ -5395,6 +5366,8 @@ def module(e):
             # The function table: the symbols registered by `fn_ref`, a symbol's index being its position.
             e.p("table", e.list_type(str_(e))),
             e.p("labels", e.list_type(t(e, "wlabel"))),
+            # The locals carrying a block's result into its landing, by the landing's label (`exit`/`land`).
+            e.p("exit_slots", e.map_type(str_(e), _wval_t(e))),
             e.p("locals", e.list_type(t(e, "wlocal"))),
             # The frame table behind the `;;@ frames.json:<frame + 1>:0` annotations of the rendered text.
             e.p("frames", e.fld(e.v("srcmap"), "table_t")),
@@ -5527,13 +5500,6 @@ def module(e):
     def_obj(
         e,
         x,
-        "wt_slot",
-        "wasm slot type",
-        e.rec(e.p("base", ty(e)), e.p("slot", _wval_t(e))),
-    )
-    def_obj(
-        e,
-        x,
         "wt_global",
         "wasm global type",
         e.rec(e.p("ref", str_(e)), e.p("base", ty(e))),
@@ -5620,7 +5586,6 @@ def module(e):
     )
     _fn_def(e, x, "h_settle", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
     fn_fails(e, "h_settle")
-    tm.def_h_ssa_type(e, x, TARGET, "wslot")
     _fn_def(
         e,
         x,
@@ -6012,12 +5977,7 @@ def module(e):
                 retag_values(
                     e,
                     e.v("mv"),
-                    hf_rec(
-                        e,
-                        "h_ssa_type",
-                        e.p("xx", xx(e)),
-                        e.p("ty", cve_type(e, e.v("scv"))),
-                    ),
+                    cve_type(e, a(e, "cv")),
                 )
             ),
         ),
@@ -7361,46 +7321,6 @@ def module(e):
 
     accessor(e, x, "wval", "ty", ty(e))
     accessor(e, x, "wval", "source", t(e, "wsrc_u"))
-    # The storage a value sits in, as text (a slot type's identity and description): a local's name, a memory
-    # place's base and offset, a tuple's components' places.
-    method(
-        e,
-        x,
-        "wval",
-        "place",
-        e.tup(),
-        str_(e),
-        e.match_of(
-            in_(e, "source"),
-            "s",
-            None,
-            e.p("local", e.v("s")),
-            e.p("slot", e.v("s")),
-            e.p(
-                "mem",
-                e.cat(
-                    e.fld(e.v("s"), "addr"),
-                    e.s("+"),
-                    to_str(e, e.fld(e.v("s"), "offset")),
-                ),
-            ),
-            e.p(
-                "multi",
-                e.seq(
-                    e.let("ps", e.list_new(str_(e))),
-                    e.foreach(
-                        e.v("s"),
-                        "pw",
-                        push(e, e.v("ps"), e.call_m(e.v("pw"), "place", e.tup())),
-                    ),
-                    e.ret(e.join(e.v("ps"), " ")),
-                ),
-            ),
-            e.p("konst", e.mb.panic(e.s("wasm: a constant has no place"))),
-            e.p("func", e.mb.panic(e.s("wasm: a function has no place"))),
-            e.p("comps", e.mb.panic(e.s("wasm: composite not materialized"))),
-        ),
-    )
     method(
         e,
         x,
@@ -7548,6 +7468,25 @@ def module(e):
             e.option_type_none(),
             e.stage(e.mb.set(in_(e, "xx"), e.opt_some(e.types_expr_context(), e.v("arg")))),
         )
+    )
+    # exit_slot({key, ty}): the locals carrying a value of `ty` into the landing `key` (a jump key), made on first use.
+    method(
+        e,
+        x,
+        "wmod",
+        "exit_slot",
+        e.rec(e.p("key", e.types_jump_key()), e.p("ty", ty(e))),
+        _wval_t(e),
+        e.seq(
+            e.let("lbl", e.call_m(outer(e), "label_of", a(e, "key"))),
+            e.if_only(
+                e.call_m(in_(e, "exit_slots"), "has", e.v("lbl")),
+                e.ret(e.call_m(in_(e, "exit_slots"), "get", e.v("lbl"))),
+            ),
+            e.let("sv", _slot_val(e, outer(e), a(e, "ty"))),
+            e.call_m(in_(e, "exit_slots"), "put", e.tup(e.v("lbl"), e.v("sv"))),
+            e.ret(e.v("sv")),
+        ),
     )
     method(
         e,
@@ -8765,6 +8704,33 @@ def module(e):
                 ),
             ),
             e.let("out", _insts_new(e)),
+            # The function's own context first: its parameters bind in its body (`eval.scope_body`), not the module's.
+            e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+            e.let(
+                "tgt",
+                mk(e, "wtarget", e.p("mod", outer(e)), e.p("fret", e.opt_some(e.mb.eval_type(), e.v("fret")))),
+            ),
+            e.let(
+                "pctx",
+                e.call(
+                    e.eval_builtin("expr_context"),
+                    e.rec(
+                        e.p(
+                            "scope",
+                            e.call(
+                                e.eval_builtin("scope"),
+                                e.rec(
+                                    e.p("vx", e.v("vx")),
+                                    e.p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
+                                ),
+                            ),
+                        ),
+                        e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
+                        e.p("vx", e.v("vx")),
+                        e.p("exception_type", e.mb.opt_none_type()),
+                    ),
+                ),
+            ),
             e.let("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding())),
             e.let("pi", e.rec(e.p("i", e.int_of(0)))),
             e.let("sig", e.list_new(str_(e))),
@@ -8829,12 +8795,12 @@ def module(e):
                                         "initial_bind",
                                         lookup_v(
                                             e,
-                                            in_(e, "xx", "value"),
+                                            e.v("pctx"),
                                             e.v("pty"),
                                             e.mb.eval_aspect_initial_bind(),
                                         ),
                                         e.rec(
-                                            e.p("xx", in_(e, "xx", "value")),
+                                            e.p("xx", e.v("pctx")),
                                             e.p("loc", e.v("loc")),
                                             e.p(
                                                 "slot",
@@ -8869,17 +8835,12 @@ def module(e):
             e.let("fpsave", in_(e, "fp")),
             e.mb.set(in_(e, "frame"), e.int_of(0)),
             e.mb.set(in_(e, "fp"), e.opt_none(str_(e))),
-            e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
             e.let(
                 "sc",
                 e.call(
-                    e.eval_builtin("scope"),
-                    e.rec(e.p("vx", e.v("vx")), e.p("entries", e.v("entries"))),
+                    e.eval_builtin("scope_nested"),
+                    e.rec(e.p("xx", e.v("pctx")), e.p("entries", e.v("entries"))),
                 ),
-            ),
-            e.let(
-                "tgt",
-                mk(e, "wtarget", e.p("mod", outer(e)), e.p("fret", e.opt_some(e.mb.eval_type(), e.v("fret")))),
             ),
             e.let(
                 "ctx",
@@ -10366,125 +10327,6 @@ def module(e):
     )
     x.append(e.impl_interface(e.v("wt_void"), t(e, "wvoid")))
 
-    self_type(
-        e,
-        x,
-        "wt_slot",
-        e.cat(
-            bim0(e, ty(e), "desc", in_(e, "base")),
-            e.s("@"),
-            e.call_m(in_(e, "slot"), "place", e.tup()),
-        ),
-        e.mb.if_of(
-            [
-                (
-                    e.eq(a(e, "key"), lv(e, "wslot_id")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
-                ),
-                (
-                    e.eq(a(e, "key"), lv(e, "wtype_id")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
-                ),
-            ],
-            type_aspect(e, xx(e), in_(e, "base"), a(e, "key")),
-        ),
-        body(e, e.ret(type_can_cast_from(e, xx(e), loc(e), in_(e, "base"), src_type(e)))),
-        body(
-            e,
-            e.let(
-                "v",
-                unwrap_cve_m(
-                    e,
-                    as_er(
-                        e,
-                        _operand(e, xx(e), loc(e), _xmod(e), in_(e, "base"), a(e, "cv")),
-                        cve_t(e),
-                    ),
-                ),
-            ),
-            e.let("out", _insts_new(e)),
-            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-            _store_to(e, loc(e), e.v("out"), _wval_of(e, e.v("v")), in_(e, "slot")),
-            e.ret(
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        _code_of(e, e.v("out")),
-                        _retag_wval(e, in_(e, "slot"), outer(e)),
-                    ),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.ret(type_can_convert(e, xx(e), loc(e), in_(e, "base"), a(e, "dest_type"))),
-        ),
-        body(
-            e,
-            e.let(
-                "loaded",
-                hf_rec(
-                    e,
-                    "h_mat",
-                    e.p("loc", loc(e)),
-                    e.p("mod", _xmod(e)),
-                    e.p(
-                        "cv",
-                        cv_of(
-                            e,
-                            cve_code(e, a(e, "cv")),
-                            _retag_wval(e, in_(e, "slot"), in_(e, "base")),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(cast_value(e, xx(e), loc(e), a(e, "dest_type"), e.v("loaded"))),
-        ),
-        body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "wslot"),
-                    and_b(
-                        e,
-                        e.eq(
-                            e.call_m(
-                                acc(e, xx(e), a(e, "other"), "wslot", "slot"),
-                                "place",
-                                e.tup(),
-                            ),
-                            e.call_m(in_(e, "slot"), "place", e.tup()),
-                        ),
-                        is_equal(
-                            e,
-                            xx(e),
-                            in_(e, "base"),
-                            acc(e, xx(e), a(e, "other"), "wslot", "base"),
-                        ),
-                    ),
-                )
-            ),
-        ),
-    )
-    x.append(
-        e.impl_interface(
-            e.v("wt_slot"),
-            t(e, "wtype"),
-            e.p("ir", _ir_fn(e, _ir_arg_xx(e), in_(e, "base"))),
-            e.p("ssa", in_(e, "base")),
-            *_wtype_mem(e, _slot_mem(e, "load"), _slot_mem(e, "store")),
-        )
-    )
-    x.append(
-        e.impl_interface(
-            e.v("wt_slot"),
-            t(e, "wslot"),
-            e.p("base", in_(e, "base")),
-            e.p("slot", in_(e, "slot")),
-        )
-    )
     bin_ops = [
         "add",
         "sub",
@@ -11296,48 +11138,104 @@ def module(e):
             ),
             e.p(
                 "land",
-                e.eresult_ok(
-                    cve_t(e),
-                    cv_no(
+                body(
+                    e,
+                    e.let("out", _insts_new(e)),
+                    push(
                         e,
-                        _code_of(
-                            e,
-                            e.list_new(
-                                lt(e, "winst"),
-                                _inst_bare(
-                                    e,
-                                    "label",
-                                    e.p(
-                                        "name",
-                                        e.call_m(_mod(e), "label_of", a(e, "dest")),
+                        e.v("out"),
+                        _inst_bare(e, "label", e.p("name", e.call_m(_mod(e), "label_of", a(e, "dest")))),
+                    ),
+                    e.if_only(
+                        e.not_(e.fld(a(e, "argument"), "is_some")),
+                        ret_m(e, e.eresult_ok(cve_t(e), cv_no(e, _code_of(e, e.v("out"))))),
+                    ),
+                    # the carried value: the landing's locals, loaded as the block's result type
+                    e.let("ty", e.fld(a(e, "argument"), "value")),
+                    e.ret(
+                        e.eresult_ok(
+                            cve_t(e),
+                            hf_rec(
+                                e,
+                                "h_mat",
+                                e.p("loc", loc(e)),
+                                e.p("mod", _mod(e)),
+                                e.p(
+                                    "cv",
+                                    cv_of(
+                                        e,
+                                        _code_of(e, e.v("out")),
+                                        _retag_wval(
+                                            e,
+                                            e.call_m(
+                                                _mod(e),
+                                                "exit_slot",
+                                                e.rec(e.p("key", a(e, "dest")), e.p("ty", e.v("ty"))),
+                                            ),
+                                            e.v("ty"),
+                                        ),
                                     ),
                                 ),
                             ),
-                        ),
+                        )
                     ),
                 ),
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            structural_exits(e)[2],
+            # A runtime value leaving a block is carried to its landing (stored in the landing's locals there); a
+            # declaration (a global's or a function's) as the value it names.
+            tm.exit_value_hook(
+                e,
+                lambda cv: _is_wasm(e, xx(e), cv),
+                lambda cv: e.if_else(
+                    has(e, xx(e), cve_type(e, cv), "wgtype_m"),
+                    unwrap_m(
+                        e,
+                        as_er(
+                            e,
+                            _operand(e, xx(e), loc(e), _mod(e), acc(e, xx(e), cve_type(e, cv), "wgtype_m", "base"), cv),
+                            cve_t(e),
+                        ),
+                        e.mb.types_exit_value(),
+                    ),
+                    cv,
+                ),
+            ),
             *composite_exits(e),
             e.p(
                 "exit",
                 body(
                     e,
                     e.let("out", _insts_new(e)),
-                    append_code(e, e.v("out"), a(e, "value", "code")),
-                    append_code(
-                        e,
-                        e.v("out"),
-                        _code_of(
-                            e,
-                            e.list_new(
-                                lt(e, "winst"),
-                                _br_inst(e, e.call_m(_mod(e), "label_of", a(e, "dest"))),
-                            ),
+                    e.let("br", _br_inst(e, e.call_m(_mod(e), "label_of", a(e, "dest")))),
+                    e.if_only(
+                        e.not_(e.fld(a(e, "argument"), "is_some")),
+                        e.seq(
+                            append_code(e, e.v("out"), a(e, "value", "code")),
+                            push(e, e.v("out"), e.v("br")),
+                            ret_m(e, e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
                         ),
                     ),
+                    # the carried value, stored in the landing's locals
+                    e.let("ty", e.fld(a(e, "argument"), "value")),
+                    e.let(
+                        "v",
+                        unwrap_m(
+                            e,
+                            as_er(e, _operand(e, xx(e), loc(e), _mod(e), e.v("ty"), a(e, "value")), cve_t(e)),
+                            code_t(e),
+                        ),
+                    ),
+                    append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                    _store_to(
+                        e,
+                        loc(e),
+                        e.v("out"),
+                        _wval_of(e, e.v("v")),
+                        e.call_m(_mod(e), "exit_slot", e.rec(e.p("key", a(e, "dest")), e.p("ty", e.v("ty")))),
+                    ),
+                    push(e, e.v("out"), e.v("br")),
                     e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
                 ),
             ),
@@ -11346,8 +11244,7 @@ def module(e):
                 "exc_cleanup",
                 e.mb.panic(e.s("wasm target: exceptions are not supported")),
             ),
-            # A cleanup block: land, run the cleanup, continue to the next block; the carried value already sits in
-            # the slot its return stored it in.
+            # A cleanup block: land, run the cleanup, continue to the next block.
             e.p(
                 "exit_trampoline",
                 body(
@@ -11363,6 +11260,46 @@ def module(e):
                         ),
                     ),
                     append_code(e, e.v("out"), a(e, "cleanup")),
+                    # a carried value moves on to the next landing's locals
+                    e.if_only(
+                        e.fld(a(e, "argument"), "is_some"),
+                        e.seq(
+                            e.let("ty", e.fld(a(e, "argument"), "value")),
+                            e.let(
+                                "kv",
+                                hf_rec(
+                                    e,
+                                    "h_mat",
+                                    e.p("loc", loc(e)),
+                                    e.p("mod", _mod(e)),
+                                    e.p(
+                                        "cv",
+                                        cv_of(
+                                            e,
+                                            code_none(e, loc(e)),
+                                            _retag_wval(
+                                                e,
+                                                e.call_m(
+                                                    _mod(e),
+                                                    "exit_slot",
+                                                    e.rec(e.p("key", a(e, "key")), e.p("ty", e.v("ty"))),
+                                                ),
+                                                e.v("ty"),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            append_code(e, e.v("out"), cve_code(e, e.v("kv"))),
+                            _store_to(
+                                e,
+                                loc(e),
+                                e.v("out"),
+                                _wval_of(e, e.v("kv")),
+                                e.call_m(_mod(e), "exit_slot", e.rec(e.p("key", a(e, "next")), e.p("ty", e.v("ty")))),
+                            ),
+                        ),
+                    ),
                     push(
                         e,
                         e.v("out"),
@@ -11372,9 +11309,8 @@ def module(e):
                 ),
             ),
             e.p("drop", target_drop_body(e)),
-            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
             # A function-level return: the value converted to the function's declared result type now, while the
-            # bindings it came from are live (an owned binding moves out), then stored as a `return` is.
+            # bindings it came from are live (an owned binding moves out); the block exit carries it to the landing.
             e.p(
                 "return_function",
                 body(
@@ -11409,14 +11345,15 @@ def module(e):
                             ),
                         ),
                     ),
-                    e.let(
-                        "fv",
-                        unwrap_cve_m(
+                    e.ret(
+                        ok_cve(
                             e,
-                            as_er(e, _operand(e, xx(e), loc(e), _mod(e), e.v("ft"), a(e, "cv")), cve_t(e)),
-                        ),
+                            unwrap_cve_m(
+                                e,
+                                as_er(e, _operand(e, xx(e), loc(e), _mod(e), e.v("ft"), a(e, "cv")), cve_t(e)),
+                            ),
+                        )
                     ),
-                    *_return_body(e, e.v("fv")),
                 ),
             ),
             e.p(
@@ -11525,6 +11462,7 @@ def module(e):
                             e.p("exports", e.list_new(str_(e))),
                             e.p("table", e.list_new(str_(e))),
                             e.p("labels", e.list_new(lt(e, "wlabel"))),
+                            e.p("exit_slots", e.map_new(str_(e), lt(e, "wval"))),
                             e.p("locals", e.list_new(lt(e, "wlocal"))),
                             e.p(
                                 "frames",

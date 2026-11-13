@@ -35,8 +35,8 @@ A `return` to a block exits with `break`: the block's landing is a marker statem
 (a function body, an `if`/`match` arm or condition, a loop body) are laid out, everything from the region's start to
 the marker is wrapped in a labeled block, `$Ln: { ... }`, as the wat target opens its `block`s. The wrap can take in
 variables the code after the block uses, so they are `var`s (function scoped) rather than block scoped `const`s.
-A returned runtime value goes into a slot variable whose type names it (`jt_slot`); later returns to the block convert
-into the first one's slot. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
+A block's runtime result is carried to its landing in a variable named after the landing's label (`$Lnv`): each
+exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
 landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
 
 The module's text is a list of lines (`jline`: the text and, for a line laid out from an instruction, the source
@@ -750,7 +750,7 @@ def _line_plain(e, text):
     return _line(e, text, e.opt_none(int_t(e)))
 
 
-# Each js type's own identity marker: a type that stands in for another (a slot, a global) answers every aspect of
+# Each js type's own identity marker: a type that stands in for another (a global) answers every aspect of
 # the type it holds except these, so it never passes for that type.
 JT_IDENT = [
     "jnumber_m",
@@ -763,7 +763,6 @@ JT_IDENT = [
     "jany_m",
     "jfn_m",
     "jctor_m",
-    "jslot_m",
     "jglobal_m",
     "jfdep_m",
     "jarray_m",
@@ -986,7 +985,7 @@ def _js_type(
 
 
 def _stand_in_dispatch(e, own_marker, held):
-    """The aspects of a type standing in for the type `held` (a slot, a global): its own marker, none of the js
+    """The aspects of a type standing in for the type `held` (a global): its own marker, none of the js
     types' identity markers, and every other aspect of `held`."""
     ident = e.eq(a(e, "key"), lv(e, JT_IDENT[0] + "_id"))
     for m in JT_IDENT[1:]:
@@ -1926,72 +1925,6 @@ def _callable_type(e, x, obj, desc, marker, is_new):
             e.p("exception_type", in_(e, "throws")),
         )
     )
-
-
-def _slot_type(e, x):
-    """A slot: the variable a block's returns store their value in (`jt_slot{name, base}`). It stands in for `base`
-    (`_stand_in_dispatch`): its values are read from the variable, and a value cast to it is assigned to the
-    variable."""
-    self_type(
-        e,
-        x,
-        "jt_slot",
-        e.cat(e.s("js slot "), in_(e, "name")),
-        _stand_in_dispatch(e, "jslot_m", in_(e, "base")),
-        body(e, e.ret(type_can_cast_from(e, xx(e), loc(e), in_(e, "base"), src_type(e)))),
-        body(
-            e,
-            e.let("v", _to(e, in_(e, "base"), a(e, "cv"))),
-            e.let("out", _insts_new(e)),
-            _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-            push(
-                e,
-                e.v("out"),
-                _inst(
-                    e,
-                    _cat(e, in_(e, "name"), " = ", _jv_expr(e, e.v("v")), ";"),
-                    loc(e),
-                ),
-            ),
-            e.ret(
-                ok_cve(
-                    e,
-                    cv_of(e, _code_of(e, e.v("out")), _jval(e, outer(e), in_(e, "name"))),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.ret(type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "base"))),
-        ),
-        body(
-            e,
-            e.ret(
-                cast_value(
-                    e,
-                    xx(e),
-                    loc(e),
-                    a(e, "dest_type"),
-                    cv_of(
-                        e,
-                        cve_code(e, a(e, "cv")),
-                        _jval(e, in_(e, "base"), in_(e, "name")),
-                    ),
-                )
-            ),
-        ),
-        body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "jslot_m"),
-                    e.eq(acc(e, xx(e), a(e, "other"), "jslot_m", "name"), in_(e, "name")),
-                )
-            ),
-        ),
-    )
-    x.append(e.impl_interface(e.v("jt_slot"), t(e, "jslot_m"), e.p("name", in_(e, "name"))))
 
 
 def _global_type(e, x):
@@ -4591,6 +4524,11 @@ def _match_hook(e):
     )
 
 
+def _exit_var(e, key):
+    """The variable carrying a block's result into its landing `key`: named after the landing's label."""
+    return e.cat(_lbl(e, key), e.s("v"))
+
+
 def _lbl(e, key, mod=None):
     """The label of a block's jump key (minted on first use) in `mod` (by default the target's module)."""
     return e.call_m(in_(e, "mod") if mod is None else mod, "label_of", key)
@@ -4728,18 +4666,28 @@ def _exc_hooks(e):
                 e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
             ),
         ),
-        # A cleanup on a block exit's way out (a `finally`): the carried value already sits in its slot.
+        # A cleanup on a block exit's way out (a `finally`): a carried value moves on to the next landing's variable.
         e.p(
             "exit_trampoline",
             body(
                 e,
-                e.if_only(
-                    e.fld(a(e, "argument"), "is_some"),
-                    e.mb.panic(e.s("js target: exits carry their values in slots, not as arguments")),
-                ),
                 e.let("out", _insts_new(e)),
                 push(e, e.v("out"), _label_inst(e, _lbl(e, a(e, "key")), loc(e))),
                 _append_code(e, e.v("out"), a(e, "cleanup")),
+                e.if_only(
+                    e.fld(a(e, "argument"), "is_some"),
+                    push(
+                        e,
+                        e.v("out"),
+                        _inst(
+                            e,
+                            e.cat(
+                                e.s("var "), _exit_var(e, a(e, "next")), e.s(" = "), _exit_var(e, a(e, "key")), e.s(";")
+                            ),
+                            loc(e),
+                        ),
+                    ),
+                ),
                 push(
                     e,
                     e.v("out"),
@@ -6126,63 +6074,6 @@ def _declaration_fns(e, y):
     )
 
 
-def _return_body(e, cv):
-    """The `return` hook's statements for the value `cv`; a function-level return (`return_function`) is the same:
-    the function compile converts the body's result at its end (no binding moves out on this target)."""
-    return [
-        e.if_only(
-            e.not_(_is_js(e, xx(e), cv)),
-            ret_m(e, ok_cve(e, cv)),
-        ),
-        # A stand-in (a slot, a global) answers `base` with the type it holds.
-        e.let(
-            "base",
-            acc(e, xx(e), cve_type(e, cv), "jtype_m", "base"),
-        ),
-        e.let(
-            "v",
-            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("base"), cv)),
-        ),
-        e.let("r", _fresh(e, in_(e, "mod"))),
-        e.let("out", _insts_new(e)),
-        _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-        push(
-            e,
-            e.v("out"),
-            _inst(
-                e,
-                e.cat(
-                    e.s("var "),
-                    e.v("r"),
-                    e.s(" = "),
-                    _jv_expr(e, e.v("v")),
-                    e.s(";"),
-                ),
-                loc(e),
-            ),
-        ),
-        e.ret(
-            ok_cve(
-                e,
-                cv_of(
-                    e,
-                    _code_of(e, e.v("out")),
-                    _jval(
-                        e,
-                        mk(
-                            e,
-                            "jt_slot",
-                            e.p("name", e.v("r")),
-                            e.p("base", e.v("base")),
-                        ),
-                        e.v("r"),
-                    ),
-                ),
-            )
-        ),
-    ]
-
-
 def module(e):
     x = []
     entries = []
@@ -6284,7 +6175,6 @@ def module(e):
     def_iface(e, x, "jlabel_m")
     def_iface(e, x, "jmod_m")
     def_iface(e, x, "jbinding_m")
-    def_iface(e, x, "jslot_m", e.p("name", str_(e)))
     def_iface(e, x, "jthrow_m")
     def_iface(e, x, "jpanic_m")
     def_obj(
@@ -6385,7 +6275,6 @@ def module(e):
                 e.p("throws", e.call(e.mb.types_option(), ty(e))),
             ),
         )
-    def_obj(e, x, "jt_slot", "js slot type", e.rec(e.p("name", str_(e)), e.p("base", ty(e))))
     def_obj(e, x, "jglobal", "js global", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
     def_obj(e, x, "jt_array", "js array type", e.rec(e.p("elem", ty(e))))
     def_obj(e, x, "jt_cursor", "js array cursor type", e.rec(e.p("elem", ty(e))))
@@ -7541,35 +7430,76 @@ def module(e):
             ),
             e.p(
                 "land",
-                e.eresult_ok(
-                    cve_t(e),
-                    cv_no(
-                        e,
-                        _code_of(
-                            e,
-                            e.list_new(
-                                lt(e, "jinst"),
-                                _label_inst(
-                                    e,
-                                    e.call_m(in_(e, "mod"), "label_of", a(e, "dest")),
-                                    loc(e),
-                                ),
+                body(
+                    e,
+                    e.let("out", _insts_new(e)),
+                    push(e, e.v("out"), _label_inst(e, _lbl(e, a(e, "dest")), loc(e))),
+                    e.if_only(
+                        e.not_(e.fld(a(e, "argument"), "is_some")),
+                        ret_m(e, e.eresult_ok(cve_t(e), cv_no(e, _code_of(e, e.v("out"))))),
+                    ),
+                    # the carried value: the landing's variable, read as the block's result type
+                    e.ret(
+                        e.eresult_ok(
+                            cve_t(e),
+                            cv_of(
+                                e,
+                                _code_of(e, e.v("out")),
+                                _jval(e, e.fld(a(e, "argument"), "value"), _exit_var(e, a(e, "dest"))),
                             ),
-                        ),
+                        )
                     ),
                 ),
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
+            # A runtime value leaving a block is carried to its landing (assigned to the landing's variable); a
+            # stand-in (a global) as the value it stands for.
+            tm.exit_value_hook(
+                e,
+                lambda cv: _is_js(e, xx(e), cv),
+                lambda cv: unwrap_m(
+                    e,
+                    cast_value(e, xx(e), loc(e), acc(e, xx(e), cve_type(e, cv), "jtype_m", "base"), cv),
+                    e.mb.types_exit_value(),
+                ),
+            ),
             structural_exits(e)[2],
-            structural_exits(e)[3],
-            # A carried value already sits in the slot its return stored it in.
             e.p(
                 "exit",
                 body(
                     e,
                     e.let("out", _insts_new(e)),
-                    _append_code(e, e.v("out"), a(e, "value", "code")),
+                    e.if_else(
+                        e.fld(a(e, "argument"), "is_some"),
+                        e.seq(
+                            e.let(
+                                "v",
+                                unwrap_m(
+                                    e,
+                                    cast_value(e, xx(e), loc(e), e.fld(a(e, "argument"), "value"), a(e, "value")),
+                                    code_t(e),
+                                ),
+                            ),
+                            _append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                            push(
+                                e,
+                                e.v("out"),
+                                _inst(
+                                    e,
+                                    e.cat(
+                                        e.s("var "),
+                                        _exit_var(e, a(e, "dest")),
+                                        e.s(" = "),
+                                        _jv_expr(e, e.v("v")),
+                                        e.s(";"),
+                                    ),
+                                    loc(e),
+                                ),
+                            ),
+                        ),
+                        _append_code(e, e.v("out"), a(e, "value", "code")),
+                    ),
                     push(
                         e,
                         e.v("out"),
@@ -7587,9 +7517,8 @@ def module(e):
                 ),
             ),
             e.p("drop", target_drop_body(e)),
-            # A runtime value goes into a fresh slot; the block's later returns convert into the first one's.
-            e.p("return", body(e, *_return_body(e, a(e, "cv")))),
-            e.p("return_function", body(e, *_return_body(e, a(e, "cv")))),
+            # a function-level return passes through: the block exit carries the value to its landing
+            e.p("return_function", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
             e.p(
                 "stage",
                 body(
@@ -7672,7 +7601,6 @@ def module(e):
     _host_type_fns(e, x)
     _callable_type(e, x, "jt_fn", "js function", "jfn_m", False)
     _callable_type(e, x, "jt_ctor", "js constructor", "jctor_m", True)
-    _slot_type(e, x)
     _global_type(e, x)
     _fdep_type(e, x)
     _array_at_type(e, x)

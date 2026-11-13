@@ -139,6 +139,11 @@ class Kit:
         """A pointer's address (i64)."""
         return conv(self.e, self.lof("llvm", "ptr_to_int"), ptr, self.lo("t_i64"))
 
+    def sizeof(self, ptr_t_expr):
+        """The byte size (u64) of the pointee of the pointer type `ptr_t_expr` (an expression at this depth): the
+        address one element past a null pointer."""
+        return self.numc(self.to_int(self.add(self.null_of(ptr_t_expr), self.e.n(1))), "t_u64")
+
     def wrap(self, v, ty):
         """`v` wrapped (truncated or extended) to the integer type binding `ty`."""
         return self.e.call(self.e.fld(v, "wrap"), self.lo(ty))
