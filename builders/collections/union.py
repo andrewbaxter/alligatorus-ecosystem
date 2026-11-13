@@ -11,31 +11,32 @@ for constant arguments and its host-runtime twin for types made at runtime, as e
 
 A union is laid out as a C union over the target's scalar values: the target's tuple `(i32, s1, ..., sn)` viewed as
 its own type (`raw`). The first component is the tag (the variant's index in the declared order); the rest are the
-union's parts. A payload without a destructor is flattened to its leaves (the target's `flat_slots`: the components
-of records and tuples, nested unions and options, recursively, in order) and each leaf travels as its slot type: the
-target's scalar of the leaf's representation (wasm: i32, i64, f32 or f64; a pointer or a narrower integer is an i32;
-llvm: one integer type per width, float, double, x86_fp80, and the opaque pointer); a leaf that is no scalar (an
-llvm array, a value type of its own) is its own slot type. The parts begin with one pool per slot type, in the order
-the variants (in declared order, leaves in order) first use them; a pool has as many slots as the variant with the
-most leaves of its type, and a variant's leaves take the first slots of their pools in leaf order. A payload with a
-destructor is not flattened: it is one part of its own (its stored type, the payload itself), after the pools, in
-variant order, because its binding keeps per-variant state (its moves and borrows, tracked by the payload type's own
-binding, `tagged.py`) that a slot shared with other variants cannot hold. A unit payload has no storage. The parts of
-inactive variants hold their type's zero (values.atz's `zero_i`, required of every pool type and of every payload with
-a destructor). A constructor writes the active variant's leaves into its slots (or its payload into its own part) and
-zeros elsewhere; the value binds, is assigned, passed and returned exactly like that tuple, but exposes no
-components. It is read with `match`: the type implements `eval.aspect_union` (one variant per name with its payload,
-the unit for a variant without one), whose `test` compares the tag and whose `extract` rebuilds the payload from its
-slots (the target's `flat_join`) or takes its own part. The type's values.atz aspects (size, zero, ...) are the
-tuple's. A payload that reaches a union still being implemented (itself, or another declared one, through records and
-tuples) would make it infinite: `impl` refuses it; such a payload sits behind a pointer or an owned handle.
+union's parts, derived from the payload types alone through the target's value aspects. Every payload, owned or not,
+is flattened to its leaves (the target's `flat_slots`: the components of records and tuples, nested unions and
+options, recursively, in order) and each leaf travels as its slot type: the target's scalar of the leaf's
+representation (wasm: i32, i64, f32 or f64; a pointer or a narrower integer is an i32; llvm: one integer type per
+width, float, double, x86_fp80, and the opaque pointer); a leaf that is no scalar (an llvm array, a value type of its
+own) is its own slot type, and must not drop. The parts are one pool per slot type, in the order the variants (in
+declared order, leaves in order) first use them; a pool has as many slots as the variant with the most leaves of its
+type, and a variant's leaves take the first slots of their pools in leaf order. A unit payload has no storage. The
+slots a variant does not use hold their type's zero (values.atz's `zero_i`, required of every pool type). A
+constructor writes the active variant's leaves into its slots and zeros elsewhere; the value binds, is assigned,
+passed and returned exactly like that tuple, but exposes no components. It is read with `match`: the type implements
+`eval.aspect_union` (one variant per name with its payload, the unit for a variant without one), whose `test`
+compares the tag and whose `extract` rebuilds the payload from its slots (the target's `flat_join`). The type's
+values.atz aspects (size, zero, ...) are the tuple's. A payload that reaches a union still being implemented (itself,
+or another declared one, through records and tuples) would make it infinite: `impl` refuses it; such a payload sits
+behind a pointer or an owned handle.
 
-A payload type with a destructor (destructor.atz) is stored as itself, in its own part, and `type` is then an owned type
-over the view (`own` its adopting type; with no owned payload `type` and `own` are the view itself): the constructors
-take ownership of the payload (`make.get("painting")(v.move())`), dropping an unmatched union destroys the active
-payload when it has a destructor, and `match` moves the payload out of a union it consumes (a temporary, or a binding's
-`.move()`); matched in place (a bound owned union, or one held in a record), it hands the payload out as its under value
-(the raw form an owned type's borrow converts to), leaving the union as it is.
+A payload type with a destructor (destructor.atz) makes the union drop; `type` and `own` are the view itself either
+way (the union is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
+plain tuple; the ownership is tracked by the bound union's binding (`tagged.py`): it keeps, per variant, whether the
+payload was moved out, and is a root in the borrow tracker. The constructors take ownership of the payload
+(`make.get("painting")(v.move())`), dropping an unmatched union destroys the active payload (rebuilt from its slots)
+when it has a destructor, and `match` moves the payload out of a union it consumes (a temporary, or a bound union: the
+case gets the rebuilt payload as an owned value and the variant is marked moved; a binding's `.move()`); matched in
+place (a union borrowed, or one held in a record or a container), it hands the payload out as its under value (the raw
+form an owned type's borrow converts to), leaving the union as it is.
 """
 
 from .. import target_mb as tm
@@ -61,7 +62,6 @@ from ..target_mb import (
     bool_t,
     callable_type,
     cast_value,
-    code_none,
     code_seq,
     const_arg,
     const_eval_in,
@@ -123,18 +123,14 @@ FILES = {WASM: "union-wasm.atz", LLVM: "union-llvm.atz"}
 
 TARGET = "union"
 
-# What a union type carries: its identity, the variant names, their payload types, the types the payloads are
-# stored as (each payload itself), each variant's own part (`comps`: the part index of a payload that drops; none
-# otherwise), each variant's slots (`pooled`: the part index of each leaf of a payload that does not drop; none for a
-# unit payload and one that drops), the type of every part (the tuple's components after the tag), whether each
-# payload has a destructor, i32 (the tag), the target's unit, the tuple type the union is a view of, the level floor
-# of the payloads, and whether the payloads are given (`impl`).
+# What a union type carries: its identity, the variant names, their payload types, each variant's slots (`pooled`:
+# the part index of each leaf of its payload; none for a unit payload), the type of every part (the tuple's
+# components after the tag), whether each payload has a destructor, i32 (the tag), the target's unit, the tuple type
+# the union is a view of, the level floor of the payloads, and whether the payloads are given (`impl`).
 BASE_TYPES = [
     ("id", unique_t),
     ("names", lambda e: e.list_type(e.mb.types_constkey())),
     ("elems", lambda e: e.list_type(ty(e))),
-    ("estores", lambda e: e.list_type(ty(e))),
-    ("comps", lambda e: e.list_type(e.call(e.mb.types_option(), int_t(e)))),
     ("pooled", lambda e: e.list_type(e.call(e.mb.types_option(), e.list_type(int_t(e))))),
     ("parts", lambda e: e.list_type(ty(e))),
     ("drops", lambda e: e.list_type(bool_t(e))),
@@ -145,7 +141,7 @@ BASE_TYPES = [
 ]
 BASE = [n for n, _ in BASE_TYPES] + ["floor"]
 # What `impl` sets.
-PAYLOAD_FIELDS = ["elems", "estores", "comps", "pooled", "parts", "drops", "pt", "floor"]
+PAYLOAD_FIELDS = ["elems", "pooled", "parts", "drops", "pt", "floor"]
 
 
 def _valued(e, label, *stmts):
@@ -244,15 +240,11 @@ def _objs(e, x):
                 e.v("cells"),
                 cell(e.mb.as_(e.lower(in_(e, "index")), e.lower(_u(e, "i32")))),
             ),
-            # the payload, converted and (owned) stored as its under value; a unit variant takes `()`
+            # the payload, converted (an owned one taken over); a unit variant takes `()`
             e.let(
                 "pay",
                 e.match_of(
-                    e.if_else(
-                        e.fld(e.call_m(_u(e, "pooled"), "get", in_(e, "index")), "is_some"),
-                        e.opt_some(int_t(e), e.int_of(0)),
-                        e.call_m(_u(e, "comps"), "get", in_(e, "index")),
-                    ),
+                    e.call_m(_u(e, "pooled"), "get", in_(e, "index")),
                     "__c",
                     None,
                     p("none", e.opt_none(cve_t(e))),
@@ -283,7 +275,7 @@ def _objs(e, x):
                     ),
                 ),
             ),
-            # a payload in the shared slots, split into its leaves (their code, and the payload's, before the tuple's)
+            # the payload split into its leaves (their code, and the payload's, before the tuple's)
             e.let(
                 "spl",
                 e.match_of(
@@ -343,8 +335,8 @@ def _objs(e, x):
                     e.incr(e.fld(e.v("lj"), "v")),
                 ),
             ),
-            # every part in order: the variant's leaf in its slot, its payload in its own part, the zero elsewhere;
-            # every zero is made before any failure leaves (the errors of all of them are the call's)
+            # every part in order: the variant's leaf in its slot, the zero elsewhere; every zero is made before any
+            # failure leaves (the errors of all of them are the call's)
             e.let("j", e.rec(p("v", e.int_of(0)))),
             *tm.parts_each(
                 e,
@@ -358,31 +350,10 @@ def _objs(e, x):
                             e.let("jl", e.call_m(e.v("lslot"), "get", e.fld(e.v("j"), "v"))),
                             e.let(
                                 "part",
-                                e.mb.if_of(
-                                    [
-                                        (
-                                            e.not_(e.eq(e.v("jl"), e.int_of(-1))),
-                                            e.call_m(e.fld(e.fld(e.v("spl"), "value"), "leaves"), "get", e.v("jl")),
-                                        ),
-                                        (
-                                            e.match_of(
-                                                e.call_m(_u(e, "comps"), "get", in_(e, "index")),
-                                                "__c",
-                                                None,
-                                                p("none", e.mb.as_(e.b(False), bool_t(e))),
-                                                p("some", e.eq(e.v("__c"), e.fld(e.v("j"), "v"))),
-                                            ),
-                                            e.match_of(
-                                                e.v("pay"),
-                                                "__p",
-                                                None,
-                                                p("some", e.v("__p")),
-                                                p("none", e.mb.panic(e.s("union: a part without a payload"))),
-                                            ),
-                                        ),
-                                    ],
-                                    # an inactive part: its type's zero (a dropping payload's zero is never
-                                    # destroyed, as the tag never selects it)
+                                e.if_else(
+                                    e.not_(e.eq(e.v("jl"), e.int_of(-1))),
+                                    e.call_m(e.fld(e.fld(e.v("spl"), "value"), "leaves"), "get", e.v("jl")),
+                                    # a slot the variant does not use: its type's zero
                                     retag_values(
                                         e,
                                         tm.unwrap_or(
@@ -593,8 +564,9 @@ def _objs(e, x):
             ),
         ),
     )
-    # `match`: variant `i` holds when the tag is `i`; its payload is the variant's own part, or rebuilt from its leaves'
-    # slots (the unit for a variant without a payload).
+    # `match`: variant `i` holds when the tag is `i`; its payload is rebuilt from its leaves' slots (the unit for a
+    # variant without a payload). A union value (a temporary: a bound one whose payloads drop is matched through its
+    # binding's reference) gives its payload up: the case takes it.
     x.append(
         e.impl_interface(
             e.v("ut"),
@@ -605,7 +577,7 @@ def _objs(e, x):
                 body(
                     e,
                     e.let("pair", _as_pair(e, a(e, "base"))),
-                    e.let("ptag", tagged.component(e, e.v("pair"), e.int_of(0))),
+                    e.let("ptag", tagged.component(e, e.v("pair"), e.int_of(0), cve_t(e))),
                     e.ret(
                         e.eresult_ok(
                             cve_t(e), _SHAPE.tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e))
@@ -618,96 +590,10 @@ def _objs(e, x):
                 body(
                     e,
                     e.let("pair", _as_pair(e, a(e, "base"))),
-                    e.let("vix", a(e, "variant_index")),
                     e.ret(
-                        e.match_of(
-                            e.call_m(in_(e, "comps"), "get", e.v("vix")),
-                            "__c",
-                            None,
-                            p(
-                                "none",
-                                e.match_of(
-                                    e.call_m(in_(e, "pooled"), "get", e.v("vix")),
-                                    "__l",
-                                    None,
-                                    p(
-                                        "none",
-                                        e.eresult_ok(
-                                            cve_t(e),
-                                            cv_of(
-                                                e,
-                                                code_none(e, loc(e)),
-                                                e.call(
-                                                    e.eval_builtin("value_empty"),
-                                                    in_(e, "unit"),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                    # a payload in the shared slots: rebuilt from its leaves' slots
-                                    p(
-                                        "some",
-                                        e.seq(
-                                            e.let("xparts", tm.composite_parts(e, e.v("pair"), "record")),
-                                            e.let("xls", e.list_new(cve_t(e))),
-                                            e.foreach(
-                                                e.v("__l"),
-                                                "xj",
-                                                e.push(
-                                                    e.v("xls"),
-                                                    unwrap_m(
-                                                        e,
-                                                        e.call_m(
-                                                            e.v("xparts"),
-                                                            "get",
-                                                            tm.index_key(e, e.mb.operator_add(e.v("xj"), e.int_of(1))),
-                                                        ),
-                                                        cve_t(e),
-                                                    ),
-                                                ),
-                                            ),
-                                            e.ret(
-                                                e.eresult_ok(
-                                                    cve_t(e),
-                                                    tagged.flat_join(
-                                                        e, e.call_m(in_(e, "elems"), "get", e.v("vix")), e.v("xls")
-                                                    ),
-                                                )
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            p(
-                                "some",
-                                _valued(
-                                    e,
-                                    "__ex",
-                                    e.let(
-                                        "payload",
-                                        tagged.component(
-                                            e,
-                                            e.v("pair"),
-                                            e.mb.operator_add(e.v("__c"), e.int_of(1)),
-                                            fail_ret(e),
-                                        ),
-                                    ),
-                                    e.let(
-                                        "elem",
-                                        e.call_m(in_(e, "elems"), "get", e.v("vix")),
-                                    ),
-                                    # A union value (a temporary: a bound one whose payloads drop is matched
-                                    # through its binding's reference) gives its payload up: the case takes it.
-                                    _leave(
-                                        e,
-                                        "__ex",
-                                        e.eresult_ok(
-                                            cve_t(e),
-                                            retag_values(e, e.v("payload"), e.v("elem")),
-                                        ),
-                                    ),
-                                ),
-                            ),
+                        e.eresult_ok(
+                            cve_t(e),
+                            tagged.payload_of(e, _SHAPE, outer(e), e.v("pair"), a(e, "variant_index"), cve_t(e)),
                         )
                     ),
                 ),
@@ -823,13 +709,11 @@ def _impl_parts(e, fail):
         e.let("i32", e.lower(e.v("i32"))),
         e.let("unit", e.lower(e.v("unit"))),
         e.let("elems", e.list_new(ty(e))),
-        e.let("estores", e.list_new(ty(e))),
         e.let("drops", e.list_new(bool_t(e))),
-        # each variant's leaves by their slot type's pool (a payload that does not drop), or none
+        # each variant's leaves by their slot type's pool, or none (a unit payload)
         e.let("vpools", e.list_new(e.call(e.mb.types_option(), e.list_type(int_t(e))))),
         e.let("pools", e.list_new(ty(e))),
         e.let("fl", e.rec(p("v", floor_none(e)))),
-        e.let("nd", e.rec(p("v", e.int_of(0)))),
         e.foreach(
             e.v("names"),
             "name",
@@ -876,45 +760,19 @@ def _impl_parts(e, fail):
                             variant_fail,
                         ),
                     ),
-                    # A payload is stored as itself; one that drops makes the union drop (by its tag).
+                    # A payload that drops makes the union drop (by its tag): the union's binding tracks it.
                     e.let("d", has_b(e, xx(e), e.v("pl"), drop_i(e))),
-                    e.let("estore", e.v("pl")),
-                    e.if_only(e.v("d"), e.incr(e.fld(e.v("nd"), "v"))),
                     e.push(e.v("elems"), e.v("pl")),
-                    e.push(e.v("estores"), e.v("estore")),
                     e.push(e.v("drops"), e.v("d")),
-                    # a unit payload has no storage; one that drops is its own part (its zero fills it when the
-                    # variant is inactive); any other is its leaves, each in a slot of its slot type's pool (a new
-                    # pool's type needs a zero)
-                    e.mb.if_of(
-                        [
-                            (
-                                is_equal(e, xx(e), e.v("pl"), e.v("unit")),
-                                e.push(e.v("vpools"), e.opt_none(e.list_type(int_t(e)))),
-                            ),
-                            (
-                                e.v("d"),
-                                e.seq(
-                                    e.if_only(
-                                        e.not_(has_b(e, xx(e), e.v("estore"), zero_i)),
-                                        variant_fail(
-                                            e.cat(
-                                                e.s("union.impl: the payload of "),
-                                                tm.key_str(e, e.v("name")),
-                                                e.s(", "),
-                                                ty_desc(e, e.v("pl")),
-                                                e.s(", has no zero (values.zero_i)"),
-                                            )
-                                        ),
-                                    ),
-                                    e.push(e.v("vpools"), e.opt_none(e.list_type(int_t(e)))),
-                                ),
-                            ),
-                        ],
+                    # a unit payload has no storage; any other is its leaves, each in a slot of its slot type's pool
+                    # (a new pool's type needs a zero, and is a plain value)
+                    e.if_else(
+                        is_equal(e, xx(e), e.v("pl"), e.v("unit")),
+                        e.push(e.v("vpools"), e.opt_none(e.list_type(int_t(e)))),
                         e.seq(
                             e.let("vp", e.list_new(int_t(e))),
                             e.foreach(
-                                _flat_slots(e, e.v("estore")),
+                                _flat_slots(e, e.v("pl")),
                                 "sl",
                                 e.seq(
                                     e.let("found", e.rec(p("v", e.int_of(-1)))),
@@ -951,6 +809,21 @@ def _impl_parts(e, fail):
                                                     )
                                                 ),
                                             ),
+                                            e.if_only(
+                                                has_b(e, xx(e), e.v("sl"), drop_i(e)),
+                                                variant_fail(
+                                                    e.cat(
+                                                        e.s("union.impl: the payload of "),
+                                                        tm.key_str(e, e.v("name")),
+                                                        e.s(", "),
+                                                        ty_desc(e, e.v("pl")),
+                                                        e.s(", has a part of type "),
+                                                        ty_desc(e, e.v("sl")),
+                                                        e.s(" that drops and is no scalar of the target"),
+                                                        e.s(" (put it behind a pointer)"),
+                                                    )
+                                                ),
+                                            ),
                                             e.mb.set(e.fld(e.v("found"), "v"), e.fld(e.v("pq"), "v")),
                                             e.push(e.v("pools"), e.v("sl")),
                                         ),
@@ -976,8 +849,6 @@ def _impl_parts(e, fail):
             "set_payloads",
             e.rec(
                 p("elems", e.v("elems")),
-                p("estores", e.v("estores")),
-                p("comps", e.v("comps")),
                 p("pooled", e.v("pooled")),
                 p("parts", e.v("parts")),
                 p("drops", e.v("drops")),
@@ -985,7 +856,7 @@ def _impl_parts(e, fail):
                 p("floor", e.fld(e.v("fl"), "v")),
             ),
         ),
-        # The union is its own type: what it holds is owned through the payloads' own types (`_bound`).
+        # The union is its own type: what it holds is owned through its binding (`tagged.py`).
         e.let(
             "oo",
             e.rec(
@@ -1041,12 +912,11 @@ def _impl_parts(e, fail):
 
 
 def _layout(e):
-    """Host statements of `union.impl` past the payload checks: from `vpools` (each variant's leaves by pool, or none),
-    `pools` (each pool's slot type), `drops` and `estores`, the parts in order and each variant's place in them. A pool
-    has as many slots as the variant with most leaves in it (`pmax`, `pmaxv` that variant), laid out pool by pool in
-    first-use order (`poff`, the first slot's part index); a variant's leaves take the first slots of their pools in
-    leaf order; then each payload that drops has a part of its own, in variant order. Binds `parts` (each part's
-    type), `pooled` (each variant's leaves' part indices, or none) and `comps` (each variant's own part, or none)."""
+    """Host statements of `union.impl` past the payload checks: from `vpools` (each variant's leaves by pool, or none)
+    and `pools` (each pool's slot type), the parts in order and each variant's place in them. A pool has as many slots
+    as the variant with most leaves in it (`pmax`, `pmaxv` that variant), laid out pool by pool in first-use order
+    (`poff`, the first slot's part index); a variant's leaves take the first slots of their pools in leaf order. Binds
+    `parts` (each part's type) and `pooled` (each variant's leaves' part indices, or none)."""
 
     def count_in(list_, v, bind):
         """Statements binding `bind` (a counter) to the number of times `v` occurs in the int list `list_`."""
@@ -1129,24 +999,6 @@ def _layout(e):
                 ),
             ),
         ),
-        # each payload that drops: a part of its own
-        e.let("comps", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
-        count_let(e, "dvi"),
-        e.foreach(
-            e.v("drops"),
-            "dq",
-            e.seq(
-                e.if_else(
-                    e.v("dq"),
-                    e.seq(
-                        e.push(e.v("comps"), e.opt_some(int_t(e), e.fld(e.v("parts"), "len"))),
-                        e.push(e.v("parts"), e.call_m(e.v("estores"), "get", e.fld(e.v("dvi"), "v"))),
-                    ),
-                    e.push(e.v("comps"), e.opt_none(int_t(e))),
-                ),
-                e.incr(e.fld(e.v("dvi"), "v")),
-            ),
-        ),
     ]
 
 
@@ -1218,8 +1070,6 @@ def module(e, kind):
                     p("id", fresh_unique(e)),
                     p("names", e.v("names")),
                     p("elems", e.list_new(ty(e))),
-                    p("estores", e.list_new(ty(e))),
-                    p("comps", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
                     p("pooled", e.list_new(e.call(e.mb.types_option(), e.list_type(int_t(e))))),
                     p("parts", e.list_new(ty(e))),
                     p("drops", e.list_new(bool_t(e))),
