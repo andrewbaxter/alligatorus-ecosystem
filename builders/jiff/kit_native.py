@@ -24,7 +24,7 @@ appended (it points into the buffer: read it before the buffer grows again); the
 exported."""
 
 from ..eco_mb import p
-from . import core, kit, spec
+from . import core, kit, kit_dynamic, spec, tzdb, tzdb_module
 
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
@@ -36,6 +36,9 @@ VECS = {"wasm": "vec-wasm.atz", "llvm": "vec-llvm.atz"}
 # The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
 # types and constructor, the byte.
 TEXT_BINDINGS = ["t_text", "str_of", "bytes_t", "bytes_own", "t_sink", "bytes_new", "t_u8"]
+# The bundled time zone database's bindings (tzdb.py, made in the setup block, exported): its record type (spec
+# KIT_TYPES `tzdb`), the index's constructing type, `tzdb_bundled`'s function type.
+TZDB_BINDINGS = ["t_tzdb", "tzdb_index_of", "fn_t_tzdb_bundled"]
 # their export names
 TEXT_EXPORTS = {"t_text": "str_t", "t_sink": "bytes_mut"}
 
@@ -219,6 +222,41 @@ def _text_setup(e, kind, out):
         out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
 
 
+def _tzdb_setup(e, out):
+    """Binds TZDB_BINDINGS into the setup block `out`: a `tzdb` is the record of `str` views on the kit's data
+    (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(i32)`, four per name: tzdb.flat_lets)."""
+    lib = e.v("lib")
+    out.append(e.let("tzdb_index_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_i32"))))
+    out.append(e.let("tzdb_index_of", e.fld(e.v("tzdb_index_r"), "of")))
+    out.append(e.let("t_tzdb", e.call(e.fld(lib, "record_declare"), e.s("jiff_tzdb"))))
+    fields = e.rec(p("names", e.v("t_text")), p("data", e.v("t_bytes")), p("index", e.fld(e.v("tzdb_index_r"), "type")))
+    out.append(e.call(e.fld(lib, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
+    out.append(e.let("fn_t_tzdb_bundled", _fn_t(e, [], e.v("t_tzdb"))))
+
+
+def _tzdb_data(e, x, body, impl):
+    """The bundled time zone database's data (the dynamic kit's `tzdb_bundled`, flattened: tzdb.flat_lets), each
+    list a `data_dep`, and the function `tzdb_bundled` making the record of views on them."""
+    lib = e.v("lib")
+    x.append(e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)))
+    x += tzdb_module.build(e)
+    x += tzdb.flat_lets(e, lambda: e.v("tzdb_bundled"))
+    views = []
+    for field, values, elem, of in [
+        ("names", "tzdb_name_bytes", "u8", "str_of"),
+        ("data", "tzdb_data_bytes", "u8", "str_of"),
+        ("index", "tzdb_index", "i32", "tzdb_index_of"),
+    ]:
+        dep = e.rec(p("name", e.s("jiff_" + values)), p("elem", e.fld(lib, elem)), p("values", e.v(values)))
+        x.append(e.let(values + "_dep", e.call(e.fld(lib, "data_dep"), dep)))
+        x.append(e.let(values + "_n", e.fld(e.v(values), "len")))
+        n = e.mb.as_(e.lower(e.v(values + "_n")), body.prim("i32"))
+        views.append(p(field, e.mb.as_(e.tup(e.call(e.lower(e.v(values + "_dep")), e.tup()), n), e.lower(e.v(of)))))
+    declared = e.rec(p("name", e.s("jiff_tzdb_bundled")), p("params", e.tup()), p("ty", e.v("fn_t_tzdb_bundled")))
+    x.append(e.let("fn_tzdb_bundled", e.call(e.fld(lib, "func_declare"), declared)))
+    impl("fn_tzdb_bundled", e.seq(e.ret(e.mb.as_(e.rec(*views), body.prim("tzdb")))))
+
+
 def _kit_body(e, body, f, kind):
     """The body (statements) of the kit function `f` (text.py): a text is a `str`, a sink a `bytes_mut`."""
     v = e.v
@@ -238,6 +276,14 @@ def _kit_body(e, body, f, kind):
     def sub(t):
         return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
 
+    def tzdb_at(k):
+        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index (tzdb.flat_lets)."""
+        four = e.mb.operator_mul(index("i"), e.mb.as_(e.n(4), body.prim("i32")))
+        return e.call_m(e.fld(v("db"), "index"), "at", e.mb.operator_add(four, e.mb.as_(e.n(k), body.prim("i32"))))
+
+    def tzdb_view(field, k):
+        return [e.ret(e.call_m(e.fld(v("db"), field), "sub", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
+
     bodies = {
         "text_len": lambda: [e.ret(length("t"))],
         "text_byte": lambda: byte("t"),
@@ -250,6 +296,15 @@ def _kit_body(e, body, f, kind):
             e.ret(length("w")),
         ],
         "sink_len": lambda: [e.ret(length("w"))],
+        "tzdb_len": lambda: [
+            e.ret(
+                wrap(
+                    e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), e.mb.as_(e.n(4), body.prim("i32"))), "i64"
+                )
+            )
+        ],
+        "tzdb_name": lambda: tzdb_view("names", 0),
+        "tzdb_tzif": lambda: tzdb_view("data", 2),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(kind) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
@@ -281,6 +336,7 @@ def module(e, kind):
     for prim in prims:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
     _text_setup(e, kind, setup)
+    _tzdb_setup(e, setup)
     for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
     for kind_, item in _by_value_order(structs, kind):
@@ -301,7 +357,7 @@ def module(e, kind):
         if spec.is_printer(f) and _exported(f):
             setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], e.v("t_text"))))
     printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and _exported(f)]
-    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"]
+    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS
     exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums(kind) + kit.unions(kind)]
     exported += ["o_" + ty for ty in spec.options_for(kind)]
@@ -342,6 +398,7 @@ def module(e, kind):
             impl("fn_" + f.name, e.seq(*_kit_body(e, body, f, kind)))
         else:
             impl("fn_" + f.name, e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind]))))
+    _tzdb_data(e, x, body, impl)
     for f in printers:
         declared = e.rec(
             p("name", e.s("jiff_" + f.name + "_str")),
@@ -353,6 +410,7 @@ def module(e, kind):
     public = [f for f in spec.fns_for(kind) if _exported(f)]
     exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
+    exports += [p("tzdb_bundled", e.v("fn_tzdb_bundled")), p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(kind)]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(kind)]

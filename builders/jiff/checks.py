@@ -44,6 +44,9 @@ def const(e, body, ty, value):
     if ty == "bytes":
         # a fixture's name (spec.FIXTURES): the root binds each fixture it uses once
         return body.fixture(value)
+    if ty == "tzdb":
+        # the bundled database (tzdb.py), the only one: the kit's `tzdb_bundled`
+        return body.tzdb()
     if ty == "bool":
         return e.mb.as_(e.b(value), body.prim("bool"))
     if ty == "f64":

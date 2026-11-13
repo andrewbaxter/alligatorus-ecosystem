@@ -67,6 +67,9 @@ class Body:
             return self.e.mb.types_bool()
         if prim == "i128":
             return self.struct(I128_LIMBS)
+        if prim == "tzdb":
+            # the bundled time zone database (tzdb.py): the bundle tzdb_compile.py makes
+            return self.struct("tzdb_bundle")
         return self.e.mb.builtin("types", PRIMS[prim])
 
     def struct(self, name):
@@ -236,6 +239,12 @@ def _kit_body(e, body, f):
         # dynamic-only (zic_compiler.py): a `list(i8)` is a `text` and a `bytes` here
         "zicc_list_text": lambda: a("l"),
         "zicc_list_bytes": lambda: a("l"),
+        # the bundled time zone database (tzdb.py): a `tzdb_bundle`, its data shared by index
+        "tzdb_len": lambda: long_(e.fld(e.fld(a("db"), "names"), "len")),
+        "tzdb_name": lambda: e.call_m(e.fld(a("db"), "names"), "get", int_(a("i"))),
+        "tzdb_tzif": lambda: e.call_m(
+            e.fld(a("db"), "tzifs"), "get", int_(e.call_m(e.fld(a("db"), "index"), "get", int_(a("i"))))
+        ),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()

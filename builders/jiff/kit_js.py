@@ -13,10 +13,15 @@ Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint
 `JiffSink`, a growable byte buffer (`items`, a `Uint8Array` doubling when full, and `n`, the bytes used). The exported
 form of a function taking or returning a `text` takes and returns js strings instead (a `TextEncoder` encodes, a
 `TextDecoder` decodes); that of a printer has no sink parameter and returns the string it printed. A `text` inside a
-struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink functions are not exported."""
+struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink functions are not exported.
+
+The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
+(`js.data_dep`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the TZif
+data's, and `index`, an `Int32Array` of four per name (tzdb.flat_lets); `tzdb_bundled()` makes the record over them and
+a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..eco_mb import p
-from . import kit, spec
+from . import kit, kit_dynamic, spec, tzdb, tzdb_module
 
 FILE = "jiff-js.atz"
 
@@ -159,6 +164,35 @@ def _text_decls(e, x):
     _object(e, x, "t_sink", "JiffSink", [p("items", e.v("t_text")), p("n", _js(e, "number"))], [])
 
 
+def _tzdb_decls(e, x):
+    """The record type `t_tzdb` (`Jiff_tzdb`) of the bundled time zone database."""
+    x.append(e.let("t_tzdb", e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_tzdb"))))))
+    fields = e.rec(
+        p("names", e.v("t_text")), p("data", e.v("t_bytes")), p("index", e.fld(_js(e, "int32array"), "type"))
+    )
+    x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
+
+
+def _tzdb_data(e, x):
+    """The bundled database's data (the dynamic kit's, built here: tzdb_module.build, flattened: tzdb.flat_lets),
+    each list a `js.data_dep`, and `tzdb_bundled`, the function making the `t_tzdb` record of them."""
+    x.append(e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)))
+    x += tzdb_module.build(e)
+    x += tzdb.flat_lets(e, lambda: e.v("tzdb_bundled"))
+    views = []
+    for field, values, array in [
+        ("names", "tzdb_name_bytes", "uint8array"),
+        ("data", "tzdb_data_bytes", "uint8array"),
+        ("index", "tzdb_index", "int32array"),
+    ]:
+        dep = e.rec(p("name", e.s("jiff_" + values)), p("ty", e.fld(_js(e, array), "type")), p("values", e.v(values)))
+        x.append(e.let(values + "_dep", e.call(_js(e, "data_dep"), dep)))
+        # each field's dependency taken as its typed array (a record literal converts values of its field types)
+        views.append(p(field, e.mb.as_(e.lower(e.v(values + "_dep")), e.lower(e.fld(_js(e, array), "type")))))
+    record = e.mb.as_(e.rec(*views), e.lower(e.v("t_tzdb")))
+    _dep(e, x, "fn_tzdb_bundled", "jiff_tzdb_bundled", [], _fn_t(e, [], e.v("t_tzdb")), e.seq(e.ret(record)))
+
+
 def _dep(e, x, bind, name, params, ty, code):
     """The js function dependency `bind` (declared, then given the staged body `code`)."""
     declared = e.rec(p("name", e.s(name)), p("params", e.tup(*[e.s(n) for n in params])), p("ty", ty))
@@ -232,6 +266,14 @@ def _kit_body(e, f):
     def length(t):
         return [e.ret(_to_bigint(e, e.fld(v(t), "length")))]
 
+    def tzdb_at(k):
+        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index."""
+        four = mb.operator_mul(_to_number(e, v("i")), _num(e, 4))
+        return e.call_m(e.fld(v("db"), "index"), "at", mb.operator_add(four, _num(e, k)))
+
+    def tzdb_view(field, k):
+        return [e.ret(e.call_m(e.fld(v("db"), field), "subarray", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
+
     def byte(t):
         return [e.ret(_to_bigint(e, e.call_m(v(t), "at", _to_number(e, v("i")))))]
 
@@ -252,6 +294,12 @@ def _kit_body(e, f):
             e.ret(_to_bigint(e, e.fld(v("w"), "n"))),
         ],
         "sink_len": lambda: [e.ret(_to_bigint(e, e.fld(v("w"), "n")))],
+        # the bundled time zone database (`_tzdb_data`): `index` holds four per name
+        "tzdb_len": lambda: [
+            e.ret(_to_bigint(e, mb.operator_div(e.fld(e.fld(v("db"), "index"), "length"), _num(e, 4))))
+        ],
+        "tzdb_name": lambda: tzdb_view("names", 0),
+        "tzdb_tzif": lambda: tzdb_view("data", 2),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
@@ -289,6 +337,7 @@ def module(e):
     tb = TopBody(e)
     x = [*kit.core_imports(e, KIT), e.let("js", e.import_local("js", "js-es2020.atz"))]
     _text_decls(e, x)
+    _tzdb_decls(e, x)
     _text_deps(e, x)
     for s in spec.structs_for(REPR, KIT):
         x.append(e.let("s_" + s.name, e.call(_js(e, "record_declare"), e.rec(p("name", e.s("Jiff_" + s.name))))))
@@ -328,6 +377,7 @@ def module(e):
                 e.call(_js(e, "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
             )
         )
+    _tzdb_data(e, x)
     public = [f for f in spec.fns_for(KIT) if _exported(f)]
     for f in public:
         if not _public(f):
@@ -342,6 +392,7 @@ def module(e):
         )
     exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
     exports += [p(n, e.v(n)) for n in ["text_from_string", "text_to_string"]]
+    exports += [p("tzdb_bundled", e.v("fn_tzdb_bundled")), p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR, KIT)]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]

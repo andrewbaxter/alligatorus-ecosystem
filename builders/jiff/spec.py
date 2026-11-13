@@ -33,7 +33,7 @@ PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 # A kit's public API takes and returns its target's string type where a function's own parameter or result is a
 # `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
 # printer) returns the text it printed.
-KIT_TYPES = ["text", "sink", "bytes"]
+KIT_TYPES = ["text", "sink", "bytes", "tzdb"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
@@ -549,7 +549,10 @@ from . import (  # noqa: E402
     zic,
     tz,
     zoned,
+    zoned_arith,
     zic_compiler,
+    tzdb,
+    tzdb_compile,
 )
 
 AREAS = [
@@ -568,7 +571,10 @@ AREAS = [
     zic,
     tz,
     zoned,
+    zoned_arith,
     zic_compiler,
+    tzdb,
+    tzdb_compile,
 ]
 
 from . import table  # noqa: E402
@@ -582,7 +588,8 @@ for _a in AREAS:
 # every part of an area's test roots within its size (the roots group cases by their function's area)
 for _name, _parts in table.PARTS.items():
     _n = sum(1 for _a in AREAS for c in _a.CASES if AREA_OF[c.fn] == _name)
-    assert -(-_n // _parts) <= table.PART_CASES, (_name, _n, "cases: raise table.PARTS")
+    # an area without cases (tested through another's) has no parts
+    assert _n == 0 if _parts == 0 else -(-_n // _parts) <= table.PART_CASES, (_name, _n, "cases: raise table.PARTS")
 
 types_used()
 check_kits()

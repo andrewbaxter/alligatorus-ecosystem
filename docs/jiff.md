@@ -152,3 +152,32 @@ sorted by name (TZif bytes, a Link's target); errors are zic's first error (a va
 index and line). The oracle is IANA's zic run per case; jiff-dynamic-test-zic_compiler-db.att compiles the whole
 database (eggert/tz at zic_db.TZ_COMMIT, read at compile time) and compares every file with zic's
 (zic_db_expected.json, written by the oracle).
+
+## The bundled time zone database (tzdb.py, tzdb_compile.py, tzdb_module.py)
+
+jiff's `TimeZoneDatabase` with jiff-tzdb's bundled data, over the database this module compiles itself: tz at
+zic_db.TZ_COMMIT through `zic_compile` (`-b fat`), not jiff-tzdb's slim data. A database is a value, the enum
+`time_zone_database = none | bundled(tzdb)`; `tzdb` is a kit type (`spec.KIT_TYPES`) read by the kit functions
+`tzdb_len`, `tzdb_name` and `tzdb_tzif` (names in jiff-tzdb's order, ASCII case-insensitive; identical TZif data
+stored once, so a link shares its target's). Lookups (`time_zone_database_get`: `UTC`/`Etc/Unknown` specials, binary
+search, the database's own spelling as the zone's name), `available_len/get`, `is_definitively_empty` and `to_offset`
+are core functions on every target.
+
+- Build: `tzdb_bundle_compile(files)` (dynamic-only area `tzdb_compile`: zic_compile, jiff's order, dedup) makes a
+  `tzdb_bundle{names, tzifs, index}`. It can't run inside jiff-dynamic.atz (a definition set's function called at the
+  module level of the module defining it fails), so `tzdb_module.build` runs it at module level where the database
+  is needed: in the dynamic tzdb test roots (their `tzdb_bundled` value) and in each of the wat, llvm and js kits.
+- Data on wat, llvm and js: `tzdb.flat_lets` flattens the bundle into three integer lists (names' bytes, data bytes,
+  an i32 index of four per name: name start/end, data start/end), each a data dependency: `data_dep` on wat and
+  llvm (a data segment / constant global), js.atz's `data_dep` on js (a module-level `const` typed array, defined
+  once per app by identity, `Uint8Array`/`Int32Array`). `tzdb_bundled()` makes the kit's record of views on them
+  (`str`/`slice(i32)` on wat and llvm, `Uint8Array`/`Int32Array` on js); a name or a zone's data is a sub-view, never
+  a copy.
+- jiff-tzdb.atz (registry) is the database as a module of its own (its three lists exported). Nothing imports it
+  yet: casting its constant lists to the dynamic `tzdb_bundle` exhausts the compiler's heap. Once the compiler
+  converts constant lists as data, jiff-tzdb.atz becomes the single build: the dynamic roots import it (DynamicBody
+  .tzdb() returns its bundle instead of `tzdb_module.build`'s) and the kits import it instead of rebuilding
+  (`_tzdb_data` in kit_native.py and kit_js.py import jiff-tzdb.atz in place of jiff-dynamic.atz + build).
+- Tests: area `tzdb` (2 parts per target): every name through `available_get`, lookups in any case, the specials,
+  errors, data compared with zic's fat output. The oracle is jiff with `tzdb-bundle-always` (jiff-tzdb 0.1.9) for
+  names and lookup, `TimeZone::tzif(name, fat bytes)` for the data.

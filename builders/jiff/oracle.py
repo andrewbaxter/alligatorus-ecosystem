@@ -25,9 +25,11 @@ from . import (
     round as round_,
     span,
     tz,
+    tzdb,
     tzif,
     zic,
     zoned,
+    zoned_arith,
 )  # noqa: E402  (after spec, which imports the areas in order)
 from .cases import CASES
 
@@ -39,7 +41,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-jiff = { version = "=0.2.38", default-features = false, features = ["std", "alloc"] }
+jiff = { version = "=0.2.38", default-features = false, features = ["std", "alloc", "tzdb-bundle-always"] }
 jiff-core = { version = "=0.1.2", default-features = false, features = ["std"] }
 """
 
@@ -175,8 +177,8 @@ def error_of(text):
     """The `[variant, payload]` of jiff's error text (an area's own `oracle_error` first: zoned.py, whose time zone
     context wraps the others'; tzif.py, whose footer errors
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
-    round.py, span.py, posix.py, zic.py, tz.py)."""
-    for area in [zoned, tzif, relative, round_, span, posix, zic, tz]:
+    round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
+    for area in [zoned, zoned_arith, tzif, relative, round_, span, posix, zic, tz, tzdb]:
         found = area.oracle_error(text)
         if found is not None:
             return found

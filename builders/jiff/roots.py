@@ -11,7 +11,7 @@ import json
 from .. import target_mb as tm
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
-from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
+from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table, tzdb_module
 from .cases import CASES
 
 # The size (bytes of a statement's expression JSON) of the cases a staged test function holds (wat, llvm, js): a
@@ -115,6 +115,11 @@ class DynamicBody:
     def sink(self):
         return None
 
+    def tzdb(self):
+        """The bundled time zone database (tzdb.py), built by the root (tzdb_module.build): jiff-tzdb.atz's
+        constant lists would have to be cast to a `tzdb_bundle`'s dynamic ones, which exhausts the compiler's heap."""
+        return self.e.v("tzdb_bundled")
+
 
 def _dynamic_fixture(e, name):
     """The statements binding the fixture `name` as `fx_<name>`, a `list(byte)` decoded from its lowercase hex
@@ -147,7 +152,10 @@ def dynamic(e, area):
     body = DynamicBody(e)
     stmts = _stmts(e, area, body)
     fixtures = [s for name in body.fixtures for s in _dynamic_fixture(e, name)]
-    return [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)), *fixtures, *stmts]
+    x = [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE))]
+    if area[0] == "tzdb":
+        x += tzdb_module.build(e)
+    return [*x, *fixtures, *stmts]
 
 
 class NativeBody:
@@ -182,6 +190,10 @@ class NativeBody:
 
     def sink(self):
         return self.e.mb.as_(self.e.v("out"), self._jl("bytes_mut"))
+
+    def tzdb(self):
+        """The bundled time zone database (tzdb.py): the kit's function making it."""
+        return self.e.call(self.fn("tzdb_bundled"), self.e.tup())
 
     def _jl(self, name):
         return self.e.lower(self.e.fld(self.e.v("jiff"), name))
@@ -336,6 +348,10 @@ class JsBody:
 
     def sink(self):
         return None
+
+    def tzdb(self):
+        """The bundled time zone database (tzdb.py): the kit's function making it."""
+        return self.e.call(self.fn("tzdb_bundled"), self.e.tup())
 
 
 def js(e, area):

@@ -99,6 +99,9 @@ PROJECTS = {
         ("js-fail-cond.atz", "js_fail_test", ("cond",)),
         ("js-fail-untyped.atz", "js_fail_test", ("untyped",)),
         ("js-fail-throw.atz", "js_fail_test", ("throw",)),
+        ("js-fail-data.atz", "js_fail_test", ("data",)),
+        ("js-const-test.atz", "js_const_test", ("lib",)),
+        ("js-const-app-test.atz", "js_const_test", ("app",)),
     ],
     "glsl": [
         ("glsl-es-3.00.atz", "glsl", ()),
@@ -280,6 +283,7 @@ PROJECTS = {
     "jiff": [
         *jiff_table.core_entries(),
         ("jiff-dynamic.atz", "kit_dynamic", ()),
+        ("jiff-tzdb.atz", "tzdb_module", ()),
         ("jiff-wasm.atz", "kit_native", ("wasm",)),
         ("jiff-llvm.atz", "kit_native", ("llvm",)),
         ("jiff-js.atz", "kit_js", ()),

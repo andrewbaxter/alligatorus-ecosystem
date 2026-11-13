@@ -20,7 +20,10 @@ inner, methods}` (an implementation of an object type's methods over an inner va
 a function dependency; `impl_new{ty}` its constructor, the value an object literal converting to `object`).
 `global_fn{name, ty}`, `var_fn{mod, name, ty}` and `func_fn{mod, name, params, ty, body}` define and declare values;
 `func_declare{name, params, ty}` declares a module-free function dependency whose body `func_impl{dep, body}` gives
-later (so bodies can call each other and themselves), defined in a module where it is first used. `as` converts
+later (so bodies can call each other and themselves), defined in a module where it is first used; `data_dep{name, ty,
+values}` is constant data as a module-free dependency, the typed array `ty` (`uint8array.type`, `int32array.type`, or
+another declared typed array object) of the integers `values`, a module-level `const` defined once in a module where
+it is first used, every use that same array. `as` converts
 losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`, `x.to_float(number)` and
 `n.trunc(bigint)` convert between the numbers. `gen_fn{mod, name, params, ty, loc, gen}` defines a function whose
 body `gen` (a callable: its function aspect) makes from the parameters, handed to it as one tuple code value: the
@@ -200,8 +203,9 @@ HOST_TYPE_FNS = [
     "h_record_impl",
     "h_variant",
 ]
-# The function dependencies' host functions (`_fdep_type`): declared first, given their bodies later.
-FDEP_FNS = ["func_declare", "func_impl"]
+# The dependencies' host functions: a function dependency's (`_fdep_type`), declared first, given its body later, and
+# constant data's (`_ddep_type`).
+DEP_FNS = ["func_declare", "func_impl", "data_dep"]
 
 
 def _fn_def(e, out, name, arg_type, ret):
@@ -389,12 +393,16 @@ def _tag(e, xx_, typ):
 
 
 def _value_ty(e, xx_, typ):
-    """The js type holding the values of `typ` as js values: a declaration's type (`jglobal`, `jfdep`: its values are
-    empties) is the type it names; any other type is itself."""
+    """The js type holding the values of `typ` as js values: a declaration's type (`jglobal`, `jfdep`, `jddep`: its
+    values are empties) is the type it names; any other type is itself."""
     return e.if_else(
         has(e, xx_, typ, "jglobal_m"),
         acc(e, xx_, typ, "jglobal_m", "ty"),
-        e.if_else(has(e, xx_, typ, "jfdep_m"), acc(e, xx_, typ, "jfdep_m", "ty"), typ),
+        e.if_else(
+            has(e, xx_, typ, "jfdep_m"),
+            acc(e, xx_, typ, "jfdep_m", "ty"),
+            e.if_else(has(e, xx_, typ, "jddep_m"), acc(e, xx_, typ, "jddep_m", "ty"), typ),
+        ),
     )
 
 
@@ -766,6 +774,7 @@ JT_IDENT = [
     "jslot_m",
     "jglobal_m",
     "jfdep_m",
+    "jddep_m",
     "jarray_m",
     "jcursor_m",
     "jrec_m",
@@ -2208,6 +2217,241 @@ def _fdep_type(e, x):
         ),
     )
     tm.dep_declare_impl(e, x, "jfdep", "js")
+
+
+# The typed arrays a data dependency may be (`_ddep_type`), by constructor name: their elements' range. A value is a
+# host `int`, so the element types holding wider values (Uint32Array, the 64-bit ones) are absent.
+TYPED_ARRAYS = [
+    ("Int8Array", -128, 127),
+    ("Uint8Array", 0, 255),
+    ("Int16Array", -32768, 32767),
+    ("Uint16Array", 0, 65535),
+    ("Int32Array", -2147483648, 2147483647),
+]
+
+
+def _ddep_fields(e):
+    return [
+        ("id", tm.unique_t(e)),
+        ("name", str_(e)),
+        ("ty", ty(e)),
+        ("values", e.list_type(int_t(e))),
+    ]
+
+
+def _ddep_type(e, x):
+    """`jddep{id, name, ty, values}`: constant data as a dependency (`data_dep{name, ty, values}`), module-free: the
+    typed array `ty` (an object type named after one of TYPED_ARRAYS' constructors, `uint8array`/`int32array`'s
+    types) holding the integers `values`. Its values are empties (the dependency is the lowering wrapper over the
+    type) standing in for `ty` (`_stand_in_dispatch`): used in a body, the module defines the module-level constant
+    `const <name>$n = new <ty>([values]);` once for the dependency's identity (`jmod.constant`, rendered ahead of the
+    functions) and the use is that constant, the same array every time (never a copy). A value out of the element
+    type's range is the use's error (`h_ddep_init`)."""
+    fields = _ddep_fields(e)
+    _fn_def(
+        e,
+        x,
+        "h_ddep_init",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("ty", ty(e)), e.p("values", e.list_type(int_t(e)))),
+        str_(e),
+    )
+    tm.fn_fails(e, "h_ddep_init")
+    known = ", ".join(n for n, _, _ in TYPED_ARRAYS)
+    checks = [
+        e.if_only(
+            e.eq(e.v("tname"), e.s(name)),
+            e.seq(
+                e.mb.set(_cv(e, "lo"), e.int_of(lo)),
+                e.mb.set(_cv(e, "hi"), e.int_of(hi)),
+                e.mb.set(_cv(e, "known"), tm.dtrue(e)),
+            ),
+        )
+        for name, lo, hi in TYPED_ARRAYS
+    ]
+    fn_impl(
+        e,
+        x,
+        "h_ddep_init",
+        body(
+            e,
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "ty"), "jobj_m")),
+                tm.fail_err(
+                    e, loc(e), e.cat(e.s("js data_dep ty must be a typed array type, not "), ty_desc(e, a(e, "ty")))
+                ),
+            ),
+            e.let("tname", acc(e, xx(e), a(e, "ty"), "jobj_m", "name")),
+            _cell(e, "lo", e.int_of(0)),
+            _cell(e, "hi", e.int_of(0)),
+            _cell(e, "known", tm.dfalse(e)),
+            *checks,
+            e.if_only(
+                e.not_(_cv(e, "known")),
+                tm.fail_err(
+                    e,
+                    loc(e),
+                    e.cat(e.s("js data_dep ty must be a typed array type (" + known + "), not "), e.v("tname")),
+                ),
+            ),
+            # every value is checked before any failure leaves: the errors of all of them are the use's
+            tm.gather_let(e, "__ddc"),
+            e.let("texts", e.list_new(str_(e))),
+            e.foreach(
+                a(e, "values"),
+                "v",
+                e.seq(
+                    e.if_only(
+                        or_b(
+                            e,
+                            e.mb.operator_lt(e.v("v"), _cv(e, "lo")),
+                            e.mb.operator_gt(e.v("v"), _cv(e, "hi")),
+                        ),
+                        e.seq(
+                            *tm.err_push(
+                                e,
+                                "__ddc",
+                                e.cat(
+                                    e.s("js data_dep value "),
+                                    to_str(e, e.v("v")),
+                                    e.s(" is out of range for "),
+                                    e.v("tname"),
+                                ),
+                            )
+                        ),
+                    ),
+                    push(e, e.v("texts"), to_str(e, e.v("v"))),
+                ),
+            ),
+            tm.fail_if_any(e, e.v("__ddc")),
+            e.ret(e.cat(e.s("new "), e.v("tname"), e.s("(["), e.join(e.v("texts"), ","), e.s("])"))),
+        ),
+    )
+    def_obj(e, x, "jddep", "js data dependency", e.rec(*[e.p(f, ft) for f, ft in fields]))
+    x.append(e.impl_interface(e.v("jddep"), t(e, "jddep_m"), *[e.p(f, in_(e, f)) for f, _ in fields]))
+    self_type(
+        e,
+        x,
+        "jddep",
+        e.cat(e.s("js data dependency "), in_(e, "name"), e.s(": "), ty_desc(e, in_(e, "ty"))),
+        _stand_in_dispatch(e, "jddep_m", in_(e, "ty")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        body(
+            e,
+            e.ret(
+                or_b(
+                    e,
+                    is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                    type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let("mod", _xmod(e)),
+            e.let(
+                "sym",
+                e.match_of(
+                    e.call_m(e.v("mod"), "def_ref", in_(e, "id")),
+                    "__d",
+                    None,
+                    e.p("some", e.v("__d")),
+                    e.p(
+                        "none",
+                        e.mb.labeled(
+                            "__ddef",
+                            e.seq(
+                                e.let(
+                                    "init",
+                                    unwrap_m(
+                                        e,
+                                        hf_rec(
+                                            e,
+                                            "h_ddep_init",
+                                            e.p("xx", xx(e)),
+                                            e.p("loc", loc(e)),
+                                            e.p("ty", in_(e, "ty")),
+                                            e.p("values", in_(e, "values")),
+                                        ),
+                                        cve_t(e),
+                                    ),
+                                ),
+                                e.mb.return_to(
+                                    "__ddef",
+                                    e.call_m(
+                                        e.v("mod"),
+                                        "def_add",
+                                        e.rec(
+                                            e.p("id", in_(e, "id")),
+                                            e.p(
+                                                "ref",
+                                                e.call_m(
+                                                    e.v("mod"),
+                                                    "constant",
+                                                    e.rec(e.p("name", in_(e, "name")), e.p("init", e.v("init"))),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(
+                cast_value(
+                    e,
+                    xx(e),
+                    loc(e),
+                    a(e, "dest_type"),
+                    cv_of(e, cve_code(e, a(e, "cv")), _jval(e, in_(e, "ty"), e.v("sym"))),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "jddep_m"),
+                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "jddep_m", "id")),
+                )
+            ),
+        ),
+    )
+    # `data_dep{name, ty, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body, the
+    # array)
+    _fn_def(
+        e,
+        x,
+        "c_data_dep",
+        e.rec(e.p("name", str_(e)), e.p("ty", ty(e)), e.p("values", e.list_type(int_t(e)))),
+        e.mb.eval_value(),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_data_dep",
+        body(
+            e,
+            e.ret(
+                tm.lower_wrap(
+                    e,
+                    mk(
+                        e,
+                        "jddep",
+                        e.p("id", tm.fresh_unique(e)),
+                        *[e.p(f, a(e, f)) for f, _ in fields[1:]],
+                    ),
+                )
+            ),
+        ),
+    )
 
 
 def _artifact_id_opt_t(e):
@@ -6233,6 +6477,7 @@ def module(e):
         )
     def_iface(e, x, "jglobal_m", e.p("name", str_(e)), e.p("ty", ty(e)))
     def_iface(e, x, "jfdep_m", *[e.p(f, ft) for f, ft in _fdep_fields(e)])
+    def_iface(e, x, "jddep_m", *[e.p(f, ft) for f, ft in _ddep_fields(e)])
     def_iface(e, x, "jarray_m", e.p("elem", ty(e)))
     def_iface(e, x, "jcursor_m", e.p("elem", ty(e)))
     def_iface(
@@ -6348,6 +6593,7 @@ def module(e):
         e.rec(
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
+            e.p("consts", e.list_type(t(e, "jline"))),
             e.p("funcs", e.list_type(t(e, "jline"))),
             e.p("stmts", e.list_type(t(e, "jline"))),
             e.p("exports", e.list_type(str_(e))),
@@ -7424,6 +7670,25 @@ def module(e):
             e.ret(e.v("vname")),
         ),
     )
+    # `constant({name, init})`: a module constant (`const`, ahead of the functions, so every function may read it),
+    # initialized by the js expression `init`, its minted name.
+    method(
+        e,
+        x,
+        "jmod",
+        "constant",
+        e.rec(e.p("name", str_(e)), e.p("init", str_(e))),
+        str_(e),
+        e.seq(
+            e.let("cname", e.call_m(outer(e), "mint", a(e, "name"))),
+            push(
+                e,
+                in_(e, "consts"),
+                _line_plain(e, e.cat(e.s("const "), e.v("cname"), e.s(" = "), a(e, "init"), e.s(";"))),
+            ),
+            e.ret(e.v("cname")),
+        ),
+    )
     x.append(
         e.method_impl(
             e.v("jmod"),
@@ -7473,6 +7738,7 @@ def module(e):
             e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("(() => {")))),
             # A panic's error: guarded regions rethrow it, so no catch takes it.
             push(e, e.v("all"), _line_plain(e, e.s("class Panic$ extends Error {}"))),
+            e.foreach(in_(e, "consts"), "c", push(e, e.v("all"), e.v("c"))),
             e.foreach(in_(e, "funcs"), "f", push(e, e.v("all"), e.v("f"))),
             e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
             e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))),
@@ -7675,6 +7941,7 @@ def module(e):
     _slot_type(e, x)
     _global_type(e, x)
     _fdep_type(e, x)
+    _ddep_type(e, x)
     _array_at_type(e, x)
     _cursor_type(e, x)
     _array_type(e, x)
@@ -7707,6 +7974,7 @@ def module(e):
                             "jmod",
                             e.p("n", num(e, 0)),
                             e.p("xx", e.opt_none(e.types_expr_context())),
+                            e.p("consts", e.list_new(lt(e, "jline"))),
                             e.p("funcs", e.list_new(lt(e, "jline"))),
                             e.p("stmts", e.list_new(lt(e, "jline"))),
                             e.p("exports", e.list_new(str_(e))),
@@ -7771,7 +8039,7 @@ def module(e):
         "jt_ctor",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
-    for name in FDEP_FNS:
+    for name in DEP_FNS:
         defs.append(e.p("c_" + name, e.v("c_" + name)))
     for kind in TYPE_KINDS:
         defs.append(e.p(kind, e.fld(e.v(kind + "_b"), "func")))
@@ -7809,7 +8077,7 @@ def module(e):
     for name in HOST_TYPE_FNS:
         exported.append(name)
         y.append(e.let(name, e.fld(e.v("k"), name)))
-    for name in FDEP_FNS:
+    for name in DEP_FNS:
         exported.append(name)
         y.append(e.let(name, e.fld(e.v("k"), "c_" + name)))
     y.append(e.let("d", e.define()))
@@ -7888,21 +8156,28 @@ def module(e):
 
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
-    _uint8array(e, top)
+    for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
+        _typed_array(e, top, prefix, js_name)
     exports = []
     for name in ["new", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
-    exports.append(e.p("uint8array", e.rec(e.p("type", e.v("u8_t")), e.p("new", e.v("u8_new")))))
+    for export, (prefix, _) in TYPED_ARRAY_EXPORTS.items():
+        exports.append(e.p(export, e.rec(e.p("type", e.v(prefix + "_t")), e.p("new", e.v(prefix + "_new")))))
     top.append(e.ret(e.rec(*exports)))
     return top
 
 
-def _uint8array(e, top):
-    """`uint8array`: ES's `Uint8Array`, `{type, new}`: an indexed object (`b.at(i)` the place `b[i]`, an element's
-    assignment wrapping to 0..255 as js's does) with `length`, `subarray((start, end))` (a view of the same bytes) and
-    `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero bytes. Declared with this
+# The typed arrays the module exports (`_typed_array`): export name -> (binding prefix, ES constructor).
+TYPED_ARRAY_EXPORTS = {"uint8array": ("u8", "Uint8Array"), "int32array": ("i32", "Int32Array")}
+
+
+def _typed_array(e, top, prefix, js_name):
+    """`uint8array`/`int32array`: ES's `Uint8Array`/`Int32Array` (`js_name`), `{type, new}` (bound as
+    `<prefix>_t`, `<prefix>_new`): an indexed object (`b.at(i)` the place `b[i]`, an element's assignment wrapping to
+    the element type's range as js's does) with `length`, `subarray((start, end))` (a view of the same elements) and
+    `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero elements. Declared with this
     module's own factories, as a module using it would."""
     number = e.fld(e.v("k"), "number")
 
@@ -7912,30 +8187,30 @@ def _uint8array(e, top):
     def fn_t(params, ret):
         return jsk("fn", e.p("params", e.tup(*params)), e.p("ret", ret))
 
-    top.append(e.let("u8_t", jsk("object", e.p("name", e.s("Uint8Array")))))
+    top.append(e.let(prefix + "_t", jsk("object", e.p("name", e.s(js_name)))))
     top.append(
         jsk(
             "members",
-            e.p("object", e.v("u8_t")),
+            e.p("object", e.v(prefix + "_t")),
             e.p("fields", e.rec(e.p("length", number))),
             e.p(
                 "methods",
                 e.rec(
-                    e.p("subarray", fn_t([number, number], e.v("u8_t"))),
-                    e.p("set", fn_t([e.v("u8_t"), number], e.fld(e.v("k"), "void"))),
+                    e.p("subarray", fn_t([number, number], e.v(prefix + "_t"))),
+                    e.p("set", fn_t([e.v(prefix + "_t"), number], e.fld(e.v("k"), "void"))),
                 ),
             ),
         )
     )
-    top.append(jsk("index", e.p("object", e.v("u8_t")), e.p("elem", number)))
+    top.append(jsk("index", e.p("object", e.v(prefix + "_t")), e.p("elem", number)))
     top.append(
         e.let(
-            "u8_new",
+            prefix + "_new",
             e.call(
                 e.fld(e.v("k"), "global_fn"),
                 e.rec(
-                    e.p("name", e.s("Uint8Array")),
-                    e.p("ty", jsk("ctor", e.p("params", e.tup(number)), e.p("ret", e.v("u8_t")))),
+                    e.p("name", e.s(js_name)),
+                    e.p("ty", jsk("ctor", e.p("params", e.tup(number)), e.p("ret", e.v(prefix + "_t")))),
                 ),
             ),
         )

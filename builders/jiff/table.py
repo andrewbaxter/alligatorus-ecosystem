@@ -20,7 +20,10 @@ PARTS = {
     "zic": 2,
     "tz": 6,
     "zoned": 4,
+    "zoned_arith": 8,
     "zic_compiler": 1,
+    "tzdb": 2,
+    "tzdb_compile": 0,
 }
 
 AREAS = list(PARTS)
@@ -31,7 +34,7 @@ TARGETS = ["dynamic", "wasm", "llvm", "js"]
 
 # The targets of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
 # dynamic-only area's roots are the dynamic target's alone.
-TARGETS_OF = {"zic_compiler": ["dynamic"]}
+TARGETS_OF = {"zic_compiler": ["dynamic"], "tzdb_compile": ["dynamic"]}
 
 # The root compiling the whole IANA time zone database (zic_db.py): dynamic, as zic_compiler is.
 ZIC_DB_ROOT = "jiff-dynamic-test-zic_compiler-db.atz"
