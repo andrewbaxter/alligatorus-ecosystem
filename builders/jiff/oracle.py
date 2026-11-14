@@ -25,6 +25,7 @@ from . import (
     fmt_temporal_parse,
     fmt_util,
     fmt_strtime,
+    fmt_strtime_parse,
     posix,
     relative,
     round as round_,
@@ -190,6 +191,7 @@ def error_of(text):
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
     for area in [
+        fmt_strtime_parse,
         fmt_temporal_parse,
         fmt_util,
         fmt_strtime,

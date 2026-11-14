@@ -414,6 +414,8 @@ BOUNDS = [
     Bound("fmt_precision", "i16", 0, 255, "precision"),
     # jiff's `WeekNum` (util/b.rs): a Sunday or Monday based week number (fmt_strtime.py)
     Bound("week_num", "i8", 0, 53, "week-number"),
+    # a friendly span printer's padding (jiff's `u8`: fmt_friendly.py)
+    Bound("fmt_padding", "i16", 0, 255, "padding"),
 ]
 
 BOUND = {b.name: b for b in BOUNDS}
@@ -573,6 +575,8 @@ from . import (  # noqa: E402
     fmt_rfc2822,
     fmt_temporal_parse,
     fmt_strtime,
+    fmt_strtime_parse,
+    fmt_friendly,
 )
 
 AREAS = [
@@ -601,6 +605,8 @@ AREAS = [
     fmt_rfc2822,
     fmt_temporal_parse,
     fmt_strtime,
+    fmt_strtime_parse,
+    fmt_friendly,
 ]
 
 from . import table  # noqa: E402

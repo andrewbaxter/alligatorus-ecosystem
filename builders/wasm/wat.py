@@ -2936,7 +2936,8 @@ def _def_render_state(e, x):
             e.p("mod", _wmod_t(e)),
             e.p("out", e.list_type(str_(e))),
             e.p("used", e.list_type(str_(e))),
-            e.p("uses", e.list_type(t(e, "wuse"))),
+            # by local name
+            e.p("uses", e.map_type(str_(e), t(e, "wuse"))),
             e.p("pn", e.list_type(t(e, "wpend"))),
             e.p("sets", e.list_type(t(e, "wblock"))),
             e.p("blocks", e.list_type(t(e, "wblock"))),
@@ -2974,34 +2975,41 @@ def _def_render_state(e, x):
         "wrs",
         "add_use",
         str_(e),
-        push(
-            e,
+        e.call_m(
             in_(e, "uses"),
-            mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0))),
+            "put",
+            e.tup(e.v("arg"), mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0)))),
         ),
     )
-    for find in [["use_of", "uses", "wuse", "name"]]:
-        method(
-            e,
-            x,
-            "wrs",
-            find[0],
-            str_(e),
-            t(e, find[2]),
-            e.seq(
-                e.let("hit", e.list_new(lt(e, find[2]))),
-                e.foreach(
-                    in_(e, find[1]),
-                    "q",
-                    e.if_only(
-                        e.eq(e.call_m(e.v("q"), find[3], e.tup()), e.v("arg")),
-                        push(e, e.v("hit"), e.v("q")),
-                    ),
-                ),
-                e.foreach(e.v("hit"), "q", e.ret(e.v("q"))),
-                e.mb.panic(e.cat(e.s("wasm: no " + find[2] + " entry for "), e.v("arg"))),
+    method(
+        e,
+        x,
+        "wrs",
+        "use_of",
+        str_(e),
+        t(e, "wuse"),
+        e.seq(
+            e.if_only(
+                e.not_(e.call_m(in_(e, "uses"), "has", e.v("arg"))),
+                e.mb.panic(e.cat(e.s("wasm: no wuse entry for "), e.v("arg"))),
             ),
-        )
+            e.ret(e.call_m(in_(e, "uses"), "get", e.v("arg"))),
+        ),
+    )
+    # The deferred local.sets still pending: a set done is dropped, so the scans over them (each instruction's)
+    # stay as long as the values pending on the stack, not the function's sets so far.
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "pend_compact",
+        e.tup(),
+        e.seq(
+            e.let("live", e.list_new(lt(e, "wpend"))),
+            e.foreach(in_(e, "pn"), "q", e.if_only(_pend_active(e, e.v("q")), push(e, e.v("live"), e.v("q")))),
+            e.mb.set(in_(e, "pn"), e.v("live")),
+        ),
+    )
     method(
         e,
         x,
@@ -3124,10 +3132,13 @@ def _def_render_state(e, x):
         "wrs",
         "flush_all",
         e.tup(),
-        e.foreach(
-            in_(e, "pn"),
-            "q0",
-            e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+        e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            e.foreach(
+                in_(e, "pn"),
+                "q0",
+                e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+            ),
         ),
     )
     _vmethod(
@@ -3147,16 +3158,19 @@ def _def_render_state(e, x):
         "wrs",
         "flush_named",
         str_(e),
-        e.foreach(
-            in_(e, "pn"),
-            "q",
-            e.if_only(
-                and_b(
-                    e,
-                    _pend_active(e, e.v("q")),
-                    e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+        e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            e.foreach(
+                in_(e, "pn"),
+                "q",
+                e.if_only(
+                    and_b(
+                        e,
+                        _pend_active(e, e.v("q")),
+                        e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+                    ),
+                    e.call_m(outer(e), "flush_one", e.v("q")),
                 ),
-                e.call_m(outer(e), "flush_one", e.v("q")),
             ),
         ),
     )
@@ -3172,6 +3186,7 @@ def _def_render_state(e, x):
                 e.call_m(e.call_m(outer(e), "use_of", e.v("arg")), "n", e.tup()),
             ),
             e.call_m(outer(e), "flush_named", e.v("arg")),
+            e.call_m(outer(e), "pend_compact", e.tup()),
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 0)),
                 e.call_m(
@@ -3281,6 +3296,7 @@ def _def_render_state(e, x):
         "ops",
         e.list_type(t(e, "wval")),
         e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
             e.let("flat", e.list_new(lt(e, "wval"))),
             e.foreach(
                 e.v("arg"),
@@ -3731,28 +3747,41 @@ def _def_render_state(e, x):
                 e.not_(e.eq(in_(e, "depth"), num(e, 0))),
                 e.mb.panic(e.s("wasm: unbalanced structured instructions")),
             ),
+            # The sets and the block openings by the index of the line they go before, in the order they were made.
+            *[
+                stmt
+                for name, src in [("sets_at", "sets"), ("blocks_at", "blocks")]
+                for stmt in [
+                    e.let(name, e.map_new(str_(e), e.list_type(str_(e)))),
+                    e.foreach(
+                        in_(e, src),
+                        "bx",
+                        e.seq(
+                            e.let("bk", to_str(e, e.call_m(e.v("bx"), "at", e.tup()))),
+                            e.if_only(
+                                e.not_(e.call_m(e.v(name), "has", e.v("bk"))),
+                                e.call_m(e.v(name), "put", e.tup(e.v("bk"), e.list_new(str_(e)))),
+                            ),
+                            push(e, e.call_m(e.v(name), "get", e.v("bk")), e.call_m(e.v("bx"), "name", e.tup())),
+                        ),
+                    ),
+                ]
+            ],
             e.let("lines", e.list_new(str_(e))),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
                 in_(e, "out"),
                 "line",
                 e.seq(
-                    e.foreach(
-                        in_(e, "sets"),
-                        "sx",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                        ),
+                    e.let("ki", to_str(e, e.fld(e.v("k"), "i"))),
+                    e.if_only(
+                        e.call_m(e.v("sets_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("sets_at"), "get", e.v("ki")), "sx", push(e, e.v("lines"), e.v("sx"))),
                     ),
                     e.let("opens", e.list_new(str_(e))),
-                    e.foreach(
-                        in_(e, "blocks"),
-                        "b",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("b"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("opens"), e.call_m(e.v("b"), "name", e.tup())),
-                        ),
+                    e.if_only(
+                        e.call_m(e.v("blocks_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("blocks_at"), "get", e.v("ki")), "bx", push(e, e.v("opens"), e.v("bx"))),
                     ),
                     e.let("rev", e.list_new(str_(e))),
                     e.let("on", e.rec(e.p("v", e.int_of(0)))),
@@ -3785,13 +3814,10 @@ def _def_render_state(e, x):
                     e.incr(e.fld(e.v("k"), "i")),
                 ),
             ),
-            e.foreach(
-                in_(e, "sets"),
-                "sx",
-                e.if_only(
-                    e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                    push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                ),
+            e.let("kn", to_str(e, e.fld(e.v("k"), "i"))),
+            e.if_only(
+                e.call_m(e.v("sets_at"), "has", e.v("kn")),
+                e.foreach(e.call_m(e.v("sets_at"), "get", e.v("kn")), "sx", push(e, e.v("lines"), e.v("sx"))),
             ),
             e.ret(e.rec(e.p("lines", e.v("lines")), e.p("used", in_(e, "used")))),
         ),
@@ -8243,7 +8269,7 @@ def module(e):
                     e.p("mod", outer(e)),
                     e.p("out", e.list_new(str_(e))),
                     e.p("used", e.list_new(str_(e))),
-                    e.p("uses", e.list_new(lt(e, "wuse"))),
+                    e.p("uses", e.map_new(str_(e), lt(e, "wuse"))),
                     e.p("pn", e.list_new(lt(e, "wpend"))),
                     e.p("sets", e.list_new(lt(e, "wblock"))),
                     e.p("blocks", e.list_new(lt(e, "wblock"))),

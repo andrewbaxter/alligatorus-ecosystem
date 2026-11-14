@@ -30,6 +30,8 @@ PARTS = {
     "fmt_rfc2822": 2,
     "fmt_temporal_parse": 5,
     "fmt_strtime": 4,
+    "fmt_strtime_parse": 2,
+    "fmt_friendly": 4,
 }
 
 AREAS = list(PARTS)
