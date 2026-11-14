@@ -807,8 +807,8 @@ ORACLE = {
 for _name in ["compatible", "earlier", "later", "unambiguous"]:
     ORACLE["ambiguous_timestamp_" + _name] = "{AT0}." + _name + "()"
 
+# a TIME_ZONE argument's rendering is zoned.py's (`_rust_reg_tz`: this `_rust_tz`, registered with its JSON)
 ORACLE_ARGS = {
-    TIME_ZONE: ("TZ", _rust_tz),
     AMBIGUOUS_TS: ("AT", _rust_ats),
     ABBREVIATION: ("AB", _rust_abbreviation),
 }

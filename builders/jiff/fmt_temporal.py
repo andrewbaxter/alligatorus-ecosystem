@@ -1188,7 +1188,7 @@ ORACLE = {
     "datetime_printer_new": "PrOut(" + FT + "DateTimePrinter::new())",
     "datetime_printer_lowercase": "PrOut({PR0}.lowercase({a1}))",
     "datetime_printer_separator": "fmt_separator({PR0}, {a1})",
-    "datetime_printer_precision": "fmt_precision({PR0}, {PRC1})",
+    "datetime_printer_precision": "fmt_precision({PR0}, {OP1})",
     "date_to_string": "{D0}.to_string()",
     "iso_week_date_to_string": "{I0}.to_string()",
     "datetime_printer_date_to_string": "{PR0}.date_to_string(&{D1})",

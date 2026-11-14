@@ -16,7 +16,10 @@ Expressions: C's binary operators (`&&`/`||` short-circuit: an if-else), unary `
 literals (i64; a suffix `5i32` gives another prim), char literals (`'a'`, `'\\n'`: i64), string literals (`"Jan"`: a
 new `list(i8)`), `true`/`false`, locals, parameters, `x.field`, `xs[i]` (list get), calls, `Struct{f: e, ..}`,
 `Enum::variant` / `Enum::variant(e)`, `block L {..}` and `match e as x { variant => e, .. }` as values, and the
-builtins `len(xs)` (an i64), `newlist(ty)`, `wrap(e, prim)`, `some(option_ty, e)`, `none(option_ty)`."""
+builtins `len(xs)` (an i64), `newlist(ty)`, `wrap(e, prim)`, `some(option_ty, e)`, `none(option_ty)`, `catch(f(..))`
+(the call of the fallible `f` as its result union, unmatched: `match catch(f(x)) as r { ok => {..}, err => {..} }`)
+and `ctx(variant, f(..))` / `ctx(variant(e), f(..))` (the value of the fallible call, or failing with the error
+`variant` when it fails: jiff's `.context(..)` where the cause isn't kept)."""
 
 import re
 
@@ -29,7 +32,7 @@ _TOKEN = re.compile(
 )
 _ESCAPES = {"n": 10, "t": 9, "r": 13, "f": 12, "v": 11, "0": 0, "\\": 92, "'": 39, '"': 34}
 
-BUILTINS = {"len", "newlist", "wrap", "some", "none", "push"}
+BUILTINS = {"len", "newlist", "wrap", "some", "none", "push", "catch", "ctx"}
 
 _BINARY = [
     ["||"],
@@ -325,6 +328,19 @@ class _Parser:
             self.take("}")
             return ("struct", name, fields)
         if self.at("("):
+            if name == "catch":
+                (call,) = self.args()
+                assert call[0] == "call", ("zicc_lang: catch of a non-call", call)
+                return ("catch", call[1], call[2])
+            if name == "ctx":
+                self.take("(")
+                variant = self.name()
+                payload = self.args()[0] if self.at("(") else None
+                self.take(",")
+                call = self.expr()
+                self.take(")")
+                assert call[0] == "call", ("zicc_lang: ctx of a non-call", call)
+                return ("ctx", variant, payload, call[1], call[2])
             if name in ("newlist", "none"):
                 self.take("(")
                 ty = self.name()
@@ -472,6 +488,16 @@ class _Gen:
             return f(self.expr(a), self.expr(b))
         if k == "call":
             return c.call(x[1], *[self.expr(a) for a in x[2]])
+        if k in ("catch", "ctx"):
+            name, args = x[-2], x[-1]
+            assert name in c.f.calls and spec.fn_named(name).fallible, (c.f.name, name)
+            values = [self.expr(a) for a in args]
+            call = c.e.call(c.op("f_" + name), values[0] if len(values) == 1 else c.e.tup(*values))
+            if k == "catch":
+                return call
+            m = c.fresh("ctx")
+            failed = c.fail(x[1], None if x[2] is None else self.expr(x[2]))
+            return c.match(call, [("ok", c.v(m)), ("err", failed)], bind=m)
         if k == "struct":
             return c.new(x[1], **{n: self.expr(v) for n, v in x[2].items()})
         if k == "enum":

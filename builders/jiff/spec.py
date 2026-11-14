@@ -412,6 +412,8 @@ BOUNDS = [
     Bound("signed_duration_seconds", "i64", I64_MIN, I64_MAX, "signed duration seconds"),
     # a printer's precision (jiff's `u8`: fmt_temporal.py)
     Bound("fmt_precision", "i16", 0, 255, "precision"),
+    # jiff's `WeekNum` (util/b.rs): a Sunday or Monday based week number (fmt_strtime.py)
+    Bound("week_num", "i8", 0, 53, "week-number"),
 ]
 
 BOUND = {b.name: b for b in BOUNDS}
@@ -569,6 +571,8 @@ from . import (  # noqa: E402
     fmt_util,
     fmt_temporal,
     fmt_rfc2822,
+    fmt_temporal_parse,
+    fmt_strtime,
 )
 
 AREAS = [
@@ -595,6 +599,8 @@ AREAS = [
     fmt_util,
     fmt_temporal,
     fmt_rfc2822,
+    fmt_temporal_parse,
+    fmt_strtime,
 ]
 
 from . import table  # noqa: E402

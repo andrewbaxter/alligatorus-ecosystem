@@ -22,6 +22,9 @@ from . import spec
 from . import (
     fmt_rfc2822,
     fmt_temporal,
+    fmt_temporal_parse,
+    fmt_util,
+    fmt_strtime,
     posix,
     relative,
     round as round_,
@@ -53,7 +56,12 @@ jiff-core = { version = "=0.1.2", default-features = false, features = ["std"] }
 # over the struct's fields, or a function of the argument's JSON value giving the Rust value).
 FNS = {name: expr for area in spec.AREAS for name, expr in getattr(area, "ORACLE", {}).items()}
 STRUCT_ARGS = {name: arg for area in spec.AREAS for name, arg in getattr(area, "ORACLE_ARGS", {}).items()}
+# one Rust rendering per type: an area renders a type no other area does
+assert len(STRUCT_ARGS) == sum(len(getattr(area, "ORACLE_ARGS", {})) for area in spec.AREAS), "ORACLE_ARGS overlap"
 ENUM_ARGS = {name: arg for area in spec.AREAS for name, arg in getattr(area, "ORACLE_ENUM_ARGS", {}).items()}
+assert len(ENUM_ARGS) == sum(
+    len(getattr(area, "ORACLE_ENUM_ARGS", {})) for area in spec.AREAS
+), "ORACLE_ENUM_ARGS overlap"
 
 PRELUDE = """use std::fmt::Display;
 
@@ -182,6 +190,9 @@ def error_of(text):
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
     for area in [
+        fmt_temporal_parse,
+        fmt_util,
+        fmt_strtime,
         fmt_rfc2822,
         fmt_temporal,
         zoned,

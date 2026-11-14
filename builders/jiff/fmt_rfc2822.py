@@ -18,8 +18,8 @@ Errors: jiff's `fmt::rfc2822::Error`, a variant each (`rfc2822_<kind>`, payloads
 The int fields' contexts (`ParseDay`, `ParseHour`, ...) carry the inner error (`rfc2822_int_error`: an invalid digit
 or a value out of the field's range); `InvalidDate` wraps `Date::new`'s error, which is returned itself (it can only
 be `date_invalid_day`), as is `Offset::to_timestamp`'s. Unparsed input after the datetime (and its comment) is the
-error `fmt_into_full` (jiff's `fmt::Error::IntoFull`), its payload the count of unparsed bytes (jiff's message also
-displays the parsed value, which the count recovers by parsing the prefix again).
+error `fmt_into_full` (fmt_util.py; jiff's `fmt::Error::IntoFull`), its payload the count of unparsed bytes (jiff's
+message also displays the parsed value, which the count recovers by parsing the prefix again).
 
 Not ported, as jiff can't produce them on these paths: `ParseYear` (a year is two to four digits, always within the
 year's range), `WhitespaceAfterTimeForObsoleteOffset` (the offset always starts at a non-whitespace byte: the time is
@@ -27,6 +27,7 @@ followed by skipped whitespace), `CommentClosingParenWithoutOpen` (the comment e
 errors `NoDigitsFound`/`TooBig` (every int field is one to four bytes)."""
 
 from .civil import DATETIME, TIME, WEEKDAY, WEEKDAYS
+from .fmt_util import unescape
 from .offset import OFFSET
 from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn
 from .spec import option, struct
@@ -88,8 +89,6 @@ error("rfc2822_whitespace_after_day")
 error("rfc2822_whitespace_after_month")
 error("rfc2822_whitespace_after_time")
 error("rfc2822_whitespace_after_year")
-# jiff's `fmt::Error::IntoFull`: input remains after the parsed value (the count of its bytes)
-error("fmt_into_full", "i64")
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 # the obsolete zone names jiff knows, and their offsets in hours
@@ -1214,33 +1213,10 @@ _INT = {
     "failed to parse minutes from time zone offset: ": "rfc2822_parse_offset_minute",
 }
 _WEEKDAY_START = "expected day at beginning of RFC 2822 datetime since first non-whitespace byte, `"
-_SIMPLE_ESCAPES = {"t": 9, "n": 10, "r": 13, "'": 39, '"': 34, "\\": 92, "0": 0}
-
-
-def _unescape(text):
-    """The bytes of jiff's escaped text (`util::escape`'s `Byte` and `Bytes`: `\\xNN`, `\\u{N}`, the simple escapes,
-    any other character as itself)."""
-    out, i = bytearray(), 0
-    while i < len(text):
-        ch = text[i]
-        if ch != "\\":
-            out += ch.encode()
-            i += 1
-        elif text[i + 1] == "x":
-            out.append(int(text[i + 2 : i + 4], 16))
-            i += 4
-        elif text[i + 1] == "u":
-            end = text.index("}", i)
-            out += chr(int(text[i + 3 : end], 16)).encode()
-            i = end + 1
-        else:
-            out.append(_SIMPLE_ESCAPES[text[i + 1]])
-            i += 2
-    return bytes(out)
 
 
 def _byte_of(text):
-    (b,) = _unescape(text)
+    (b,) = unescape(text)
     return b
 
 
@@ -1251,18 +1227,10 @@ def _int_error(text):
     return "range"
 
 
-_INTO_FULL_PREFIX = "parsed value '"
-_INTO_FULL_MIDDLE = "', but unparsed input \""
-_INTO_FULL_END = '" remains (expected no unparsed input)'
-
-
 def oracle_error(text):
     """The `[variant, payload]` of an RFC 2822 error's text, or None for another error's."""
     from .oracle import error_of
 
-    if text.startswith(_INTO_FULL_PREFIX) and text.endswith(_INTO_FULL_END):
-        unparsed = text[text.index(_INTO_FULL_MIDDLE) + len(_INTO_FULL_MIDDLE) : -len(_INTO_FULL_END)]
-        return ["fmt_into_full", len(_unescape(unparsed))]
     prefixes = [p for p in _FAILED if text.startswith(p)]
     if prefixes:
         text = text[len(prefixes[0]) :]
