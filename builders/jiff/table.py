@@ -23,7 +23,7 @@ PARTS = {
     "zoned_arith": 8,
     "zoned_relative": 4,
     "zic_compiler": 1,
-    "tzdb": 2,
+    "tzdb": 3,
     "tzdb_compile": 0,
 }
 

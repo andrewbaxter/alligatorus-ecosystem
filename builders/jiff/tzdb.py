@@ -1,13 +1,15 @@
 """The time zone database (jiff tz/db/mod.rs `TimeZoneDatabase`, its bundled database tz/db/bundled and jiff-tzdb
-0.1.9's lookup), over the database the compiler builds: tz 2026e compiled by `zic_compile` as jiff-dynamic.atz
-compiles (tzdb_compile.py), embedded into every kit as constant data.
+0.1.9's lookup), over the database the compiler builds: tz 2026e compiled by `zic_compile` as jiff-tzdb.atz
+compiles (tzdb_compile.py, tzdb_module.py), embedded into every kit as constant data.
 
 A database is the enum `time_zone_database`: `none` (jiff's `TimeZoneDatabase::none()`, where every lookup fails)
 or `bundled(tzdb)`, the embedded database, a kit type (spec.KIT_TYPES): its names in jiff's order (ASCII
 case-insensitive, as jiff-tzdb's table) and each name's TZif data (identical data stored once, so a link shares its
 target's), read by the kit functions `tzdb_len`, `tzdb_name` and `tzdb_tzif` (the data itself, never copied: a
-view on wat, llvm and js). Every kit exports `tzdb_bundled`, the bundled database (the dynamic kit: the value; the
-other kits: a function of `()` making it over the kit's data).
+view on wat, llvm and js). The kit function `tzdb_bundled()` makes the bundled database (the dynamic kit: a copy of
+jiff-tzdb.atz's constant lists; the other kits: the record of views on the kit's data); `tz_db()` (jiff's `tz::db()`)
+is the default database, `bundled` of it, which `time_zone_get` (`TimeZone::get`) and the `in_tz` of `Timestamp`,
+`Zoned`, `DateTime` and `Date` look up in.
 
 `time_zone_database_get` is jiff's `get`: on `none` the error `tz_db_no_database_configured`; else `UTC` and
 `Etc/Unknown` (any ASCII case) are jiff's special zones (`TimeZone::UTC`, `TimeZone::unknown()`), any other name is
@@ -24,12 +26,17 @@ for the data (jiff-tzdb's own data is slim)."""
 import json
 
 from . import zic_db
+from .civil import DATE, DATETIME
 from .offset import OFFSET
 from .spec import Case, enum, error, fixture_of, fn, kit_fn, option
 from .text import TEXT
 from .timestamp import TS
-from .tz import TIME_ZONE
+from .tz import TIME_ZONE, TS_MAX, TS_MIN, UTC, WALL_MAX, WALL_MIN
+from .tz import _ts as ts_of
+from .tz import _utc as utc_of
+from .tz import _w as wall_of
 from .tzif import BYTES
+from .zoned import ZONED, zoned
 from .zicc_lang import zfn
 
 TZDB = "tzdb"
@@ -45,6 +52,8 @@ error("tz_db_no_database_configured")
 kit_fn("tzdb_len", [("db", TZDB)], "i64")
 kit_fn("tzdb_name", [("db", TZDB), ("i", "i64")], TEXT)
 kit_fn("tzdb_tzif", [("db", TZDB), ("i", "i64")], BYTES)
+# the bundled database (the kit's data: jiff-tzdb.atz's)
+kit_fn("tzdb_bundled", [], TZDB)
 
 
 def k64(c, n):
@@ -166,6 +175,38 @@ def time_zone_database_to_offset(c):
         c.let("tz", c.call("time_zone_database_get", c.p("db"), c.p("name"))),
         c.ret(c.call("time_zone_to_offset", c.v("tz"), c.p("timestamp"))),
     )
+
+
+@fn("tz_db", [], DATABASE, calls=["tzdb_bundled"])
+def tz_db(c):
+    """`jiff::tz::db()`, the default database: the bundled one (a port has no system zoneinfo to read: jiff's
+    default without `tzdb-zoneinfo`)."""
+    return c.ret(c.enum(DATABASE, "bundled", c.call("tzdb_bundled")))
+
+
+@fn("time_zone_get", [("name", TEXT)], TIME_ZONE, fallible=True, calls=["tz_db", "time_zone_database_get"])
+def time_zone_get(c):
+    """`TimeZone::get`: `tz::db().get(name)`."""
+    return c.ret(c.call("time_zone_database_get", c.call("tz_db"), c.p("name")))
+
+
+def _in_tz(name, param, ty, to_zoned):
+    """`<ty>::in_tz(name)`: `tz::db().get(name)` and the value's `to_zoned` (`with_time_zone` of a `Zoned`)."""
+
+    @fn(name, [(param, ty), ("name", TEXT)], ZONED, fallible=True, calls=["time_zone_get", to_zoned])
+    def in_tz(c):
+        return c.seq(
+            c.let("tz", c.call("time_zone_get", c.p("name"))),
+            c.ret(c.call(to_zoned, c.p(param), c.v("tz"))),
+        )
+
+    return in_tz
+
+
+_in_tz("timestamp_in_tz", "timestamp", TS, "timestamp_to_zoned")
+_in_tz("zoned_in_tz", "zoned", ZONED, "zoned_with_time_zone")
+_in_tz("datetime_in_tz", "datetime", DATETIME, "datetime_to_zoned")
+_in_tz("date_in_tz", "date", DATE, "date_to_zoned")
 
 
 # --- the kits' data (the flat form the wat, llvm and js kits embed) ---
@@ -334,6 +375,30 @@ for _i in range(2, len(_FAT) + 2):
     case("time_zone_database_available_get", BUNDLED, _i)
 case("time_zone_database_available_get", BUNDLED, 1 << 40)
 case("time_zone_database_none")
+# the default database (`tz::db()`, the bundled one): lookups and `in_tz`
+_DEFAULT = ["America/New_York", "asia/calcutta", "Europe/Dublin", "Australia/Lord_Howe", "UTC", "etc/unknown"]
+_DEFAULT += ["Etc/UTC", "Etc/GMT+12", "Etc/GMT-14", "Nowhere/Never", "", "utc "]
+for _name in _DEFAULT:
+    case("time_zone_get", _name)
+_IN_TS = [ts_of(utc_of(2024, 3, 10, 7) - 1, 999_999_999), ts_of(utc_of(2024, 11, 3, 6)), ts_of(0), ts_of(-1, -1)]
+_IN_TS += [TS_MIN, TS_MAX]
+for _name in ["America/New_York", "Australia/Lord_Howe", "Pacific/Apia", "Etc/GMT-14", "utc", "Etc/Unknown", "Mars"]:
+    for _t in _IN_TS:
+        case("timestamp_in_tz", _t, _name)
+for _name in ["US/Eastern", "Africa/Casablanca", "UTC", "No/Such"]:
+    for _t in [_IN_TS[0], TS_MIN, TS_MAX]:
+        case("zoned_in_tz", zoned(_t, UTC), _name)
+_IN_WALLS = [wall_of(2024, 7, 1, 12), wall_of(2024, 3, 10, 2, 30), wall_of(2024, 11, 3, 1, 30), WALL_MIN, WALL_MAX]
+_IN_WALLS += [wall_of(2011, 12, 30, 12), wall_of(2024, 10, 6, 2, 15)]
+for _name in ["America/New_York", "Pacific/Apia", "Australia/Lord_Howe", "Etc/GMT+12", "Etc/GMT-14", "UTC", "?"]:
+    for _dt in _IN_WALLS:
+        case("datetime_in_tz", _dt, _name)
+_IN_DATES = [{"year": 2018, "month": 11, "day": 4}, {"year": 2011, "month": 12, "day": 30}]
+_IN_DATES += [{"year": 9999, "month": 12, "day": 31}, {"year": -9999, "month": 1, "day": 1}]
+for _name in ["America/Sao_Paulo", "Pacific/Apia", "Etc/GMT+12", "Etc/GMT-14", "etc/unknown", "Atlantis"]:
+    for _d in _IN_DATES:
+        case("date_in_tz", _d, _name)
+
 for _a, _b in [("UTC", "utc"), ("a", "B"), ("B", "a"), ("ab", "a"), ("a", "ab"), ("", ""), ("[", "a"), ("Z", "_")]:
     case("tzdb_cmp_ignore_ascii_case", _a, _b)
 
@@ -341,7 +406,9 @@ for _a, _b in [("UTC", "utc"), ("a", "B"), ("B", "a"), ("ab", "a"), ("a", "ab"),
 
 # the fixtures of the zones the lookups find
 _FOUND = {}
-for _name in LOOKUPS + list(_OFFSETS):
+for _name in (
+    LOOKUPS + list(_OFFSETS) + [c.args[-1] for c in CASES if c.fn.endswith("_in_tz") or c.fn == "time_zone_get"]
+):
     _f = _fixture(_name)
     if _f is not None:
         _FOUND[_f[0]] = _f[1]
@@ -359,6 +426,11 @@ ORACLE = {
     "time_zone_database_available_get": "tzdb_nth(&{DB0}, {a1})",
     "time_zone_database_is_definitively_empty": "{DB0}.is_definitively_empty()",
     "tzdb_cmp_ignore_ascii_case": "tzdb_cmp({a0}, {a1})",
+    "time_zone_get": "tzdb_get(jiff::tz::db(), {a0})",
+    "timestamp_in_tz": "tzdb_zoned({T0}.in_tz({a1}))",
+    "zoned_in_tz": "tzdb_zoned({ZD0}.in_tz({a1}))",
+    "datetime_in_tz": "tzdb_zoned({DT0}.in_tz({a1}))",
+    "date_in_tz": "tzdb_zoned({D0}.in_tz({a1}))",
 }
 
 ORACLE_ARGS = {DATABASE: ("DB", _rust_db)}
@@ -401,6 +473,36 @@ fn tzdb_cmp(a: &str, b: &str) -> i8 {
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
     }
+}
+
+// a zoned datetime of a database's zone: its zone remade from the fat data (`tzdb_get`), the datetime and offset
+// checked to be the same in it, printed with its zone's JSON
+struct TzdbZoned(jiff::Zoned, String);
+
+impl Out for TzdbZoned {
+    fn out(&self) -> String {
+        format!(
+            "{{\"timestamp\":{},\"datetime\":{},\"offset\":{},\"time_zone\":{}}}",
+            self.0.timestamp().out(),
+            self.0.datetime().out(),
+            self.0.offset().out(),
+            self.1
+        )
+    }
+}
+
+fn tzdb_zoned(z: Result<jiff::Zoned, jiff::Error>) -> Result<TzdbZoned, jiff::Error> {
+    let z = z?;
+    let tz = z.time_zone().clone();
+    if tz == jiff::tz::TimeZone::UTC || tz.is_unknown() {
+        return Ok(TzdbZoned(z, tz_simple(&tz)));
+    }
+    let canonical = tz.iana_name().unwrap().to_string();
+    let (fx, data) = tzdb_fat(&canonical);
+    let json = tz_tzif_out(&canonical, fx, data).unwrap().0;
+    let fat = z.with_time_zone(jiff::tz::TimeZone::tzif(&canonical, data).unwrap());
+    assert_eq!((fat.datetime(), fat.offset()), (z.datetime(), z.offset()));
+    Ok(TzdbZoned(fat, json))
 }
 
 struct DbOut(jiff::tz::TimeZoneDatabase);

@@ -20,9 +20,13 @@ that of a printer has no sink parameter and returns the string it printed. A `te
 `list(byte)` (`text_to_string` reads it). `text_from_string` and `text_to_string` are exported; the kit's sink
 functions are not."""
 
-from . import kit, spec
+from . import kit, spec, tzdb_module
 
 FILE = "jiff-dynamic.atz"
+# The kit of the functions building the bundled time zone database (`BUILD_ROOTS` and their callees) alone, which
+# jiff-tzdb.atz builds with: the database is the full kit's (`tzdb_bundled`), so the full kit can't build it.
+FILE_BUILD = "jiff-dynamic-build.atz"
+BUILD_ROOTS = ["tzdb_bundle_compile"]
 
 # the kit's name (spec.KITS)
 KIT = "dynamic"
@@ -245,6 +249,11 @@ def _kit_body(e, body, f):
         "tzdb_tzif": lambda: e.call_m(
             e.fld(a("db"), "tzifs"), "get", int_(e.call_m(e.fld(a("db"), "index"), "get", int_(a("i"))))
         ),
+        # jiff-tzdb.atz's constant lists (`tzdb_lists`, imported by the module) cast to a fresh `tzdb_bundle`
+        "tzdb_bundled": lambda: e.mb.as_(
+            e.rec(*[e.p(n, e.fld(body._lo("tzdb_lists"), n)) for n in ["names", "tzifs", "index"]]),
+            body.prim("tzdb"),
+        ),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
@@ -306,8 +315,24 @@ def _arg(e, top, params, ty_of):
     return e.tup(*types), {name: (lambda i=i: e.mb.field(e.v("arg"), e.n(i))) for i, (name, _) in enumerate(params)}
 
 
-def module(e):
+def _fns_build():
+    """FILE_BUILD's functions: BUILD_ROOTS and their callees."""
+    by_name = {f.name: f for f in spec.fns_for(KIT)}
+    names, todo = [], list(BUILD_ROOTS)
+    while todo:
+        name = todo.pop()
+        if name not in names:
+            names.append(name)
+            todo += by_name[name].calls
+    return [f for f in spec.fns_for(KIT) if f.name in names]
+
+
+def module(e, which):
+    """The kit: `which` is "full" (FILE) or "build" (FILE_BUILD)."""
+    fns = {"full": spec.fns_for(KIT), "build": _fns_build()}[which]
     x = [*kit.core_imports(e, KIT), e.let("d", e.define()), e.option_type_let()]
+    if any(f.name == "tzdb_bundled" for f in fns):
+        x += tzdb_module.lists(e)
     top = TopBody(e)
     # Every struct is declared before any is given its fields, so a struct may hold any other.
     for s in spec.structs_for(REPR, KIT):
@@ -320,8 +345,8 @@ def module(e):
         _union(e, x, top, name, variants)
     _sink(e, x)
     _conversions(e, x)
-    public = [f for f in spec.fns_for(KIT) if _exported(f)]
-    for f in spec.fns_for(KIT):
+    public = [f for f in fns if _exported(f)]
+    for f in fns:
         x.append(e.let("fb_" + f.name, e.def_func(e.v("d"), "jiff." + f.name)))
         x.append(e.let("fn_" + f.name, e.fld(e.v("fb_" + f.name), "func")))
     for f in public:
@@ -334,7 +359,7 @@ def module(e):
             return e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
         return ty
 
-    for f in spec.fns_for(KIT):
+    for f in fns:
         arg, params = _arg(e, top, f.params, kit.ty_of)
         ret = ret_of(f, kit.ty_of(top, f.ret))
         if spec.is_kit_fn(f):

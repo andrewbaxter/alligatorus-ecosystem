@@ -163,21 +163,28 @@ stored once, so a link shares its target's). Lookups (`time_zone_database_get`: 
 search, the database's own spelling as the zone's name), `available_len/get`, `is_definitively_empty` and `to_offset`
 are core functions on every target.
 
-- Build: `tzdb_bundle_compile(files)` (dynamic-only area `tzdb_compile`: zic_compile, jiff's order, dedup) makes a
-  `tzdb_bundle{names, tzifs, index}`. It can't run inside jiff-dynamic.atz (a definition set's function called at the
-  module level of the module defining it fails), so `tzdb_module.build` runs it at module level where the database
-  is needed: in the dynamic tzdb test roots (their `tzdb_bundled` value) and in each of the wat, llvm and js kits.
-- Data on wat, llvm and js: `tzdb.flat_lets` flattens the bundle into three integer lists (names' bytes, data bytes,
+- Build, once per compile: jiff-tzdb.atz (registry, tzdb_module.py) runs `tzdb_bundle_compile(files)` (dynamic-only
+  area `tzdb_compile`: zic_compile, jiff's order, dedup) at its module level and exports the resulting
+  `tzdb_bundle{names, tzifs, index}`'s three lists (constants). jiff-dynamic.atz can't build it (it imports
+  jiff-tzdb.atz, and a definition set's function can't be called at the module level of the module defining it):
+  the build uses jiff-dynamic-build.atz, the dynamic kit of `tzdb_bundle_compile` and its callees alone
+  (kit_dynamic.module "build", `BUILD_ROOTS`).
+- The default database: the kit function `tzdb_bundled()` on every kit; the dynamic kit's casts jiff-tzdb.atz's
+  constant lists to a fresh `tzdb_bundle` (the compiler converts constant containers as data: one external and a
+  per-type copy), the other kits' make the record of views below. `tz_db()` is jiff's `tz::db()`: `bundled` of it
+  (a port reads no system zoneinfo: jiff's default without `tzdb-zoneinfo`); `time_zone_get(name)` (`TimeZone::get`)
+  and `timestamp_in_tz`, `zoned_in_tz`, `datetime_in_tz`, `date_in_tz` (each type's `in_tz`) look up in it.
+  `TimeZone::try_system`/`system` are not ported: they read the OS's configuration (`TZ`, /etc/localtime), which a
+  port has none of; they don't reduce to the database.
+- Data on wat, llvm and js: `tzdb.flat_lets` flattens jiff-tzdb.atz's lists (the constants, at the kit's module
+  level) into three integer lists (names' bytes, data bytes,
   an i32 index of four per name: name start/end, data start/end), each a data dependency: `data_dep` on wat and
   llvm (a data segment / constant global), js.atz's `data_dep` on js (a module-level `const` typed array, defined
   once per app by identity, `Uint8Array`/`Int32Array`). `tzdb_bundled()` makes the kit's record of views on them
   (`str`/`slice(i32)` on wat and llvm, `Uint8Array`/`Int32Array` on js); a name or a zone's data is a sub-view, never
   a copy.
-- jiff-tzdb.atz (registry) is the database as a module of its own (its three lists exported). Nothing imports it
-  yet: casting its constant lists to the dynamic `tzdb_bundle` exhausts the compiler's heap. Once the compiler
-  converts constant lists as data, jiff-tzdb.atz becomes the single build: the dynamic roots import it (DynamicBody
-  .tzdb() returns its bundle instead of `tzdb_module.build`'s) and the kits import it instead of rebuilding
-  (`_tzdb_data` in kit_native.py and kit_js.py import jiff-tzdb.atz in place of jiff-dynamic.atz + build).
-- Tests: area `tzdb` (2 parts per target): every name through `available_get`, lookups in any case, the specials,
-  errors, data compared with zic's fat output. The oracle is jiff with `tzdb-bundle-always` (jiff-tzdb 0.1.9) for
+- Tests: area `tzdb` (3 parts per target): every name through `available_get`, lookups in any case, the specials,
+  errors, data compared with zic's fat output; the default database's lookups and `in_tz` across zones (gaps, folds,
+  the range limits, unknown names). A zoned result's zone is remade from the fat data (`tzdb_zoned`), its datetime
+  and offset checked unchanged. The oracle is jiff with `tzdb-bundle-always` (jiff-tzdb 0.1.9) for
   names and lookup, `TimeZone::tzif(name, fat bytes)` for the data.

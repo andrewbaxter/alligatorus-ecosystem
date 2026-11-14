@@ -11,7 +11,7 @@ import json
 from .. import target_mb as tm
 from ..eco_mb import p
 from ..root_mode import APP, root_mode_finish
-from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table, tzdb_module
+from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
 
 # The size (bytes of a statement's expression JSON) of the cases a staged test function holds (wat, llvm, js): a
@@ -116,9 +116,8 @@ class DynamicBody:
         return None
 
     def tzdb(self):
-        """The bundled time zone database (tzdb.py), built by the root (tzdb_module.build): jiff-tzdb.atz's
-        constant lists would have to be cast to a `tzdb_bundle`'s dynamic ones, which exhausts the compiler's heap."""
-        return self.e.v("tzdb_bundled")
+        """The bundled time zone database (tzdb.py): the kit's function making it."""
+        return self.e.call(self.fn("tzdb_bundled"), self.e.tup())
 
 
 def _dynamic_fixture(e, name):
@@ -152,10 +151,7 @@ def dynamic(e, area):
     body = DynamicBody(e)
     stmts = _stmts(e, area, body)
     fixtures = [s for name in body.fixtures for s in _dynamic_fixture(e, name)]
-    x = [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE))]
-    if area[0] == "tzdb":
-        x += tzdb_module.build(e)
-    return [*x, *fixtures, *stmts]
+    return [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)), *fixtures, *stmts]
 
 
 class NativeBody:

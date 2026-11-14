@@ -21,7 +21,7 @@ data's, and `index`, an `Int32Array` of four per name (tzdb.flat_lets); `tzdb_bu
 a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..eco_mb import p
-from . import kit, kit_dynamic, spec, tzdb, tzdb_module
+from . import kit, spec, tzdb, tzdb_module
 
 FILE = "jiff-js.atz"
 
@@ -173,24 +173,19 @@ def _tzdb_decls(e, x):
     x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
 
 
+# The bundled time zone database's data (tzdb.flat_lets's lists): (record field, list, typed array).
+TZDB_DATA = [("names", "tzdb_name_bytes", "uint8array"), ("data", "tzdb_data_bytes", "uint8array")]
+TZDB_DATA.append(("index", "tzdb_index", "int32array"))
+
+
 def _tzdb_data(e, x):
-    """The bundled database's data (the dynamic kit's, built here: tzdb_module.build, flattened: tzdb.flat_lets),
-    each list a `js.data_dep`, and `tzdb_bundled`, the function making the `t_tzdb` record of them."""
-    x.append(e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)))
-    x += tzdb_module.build(e)
-    x += tzdb.flat_lets(e, lambda: e.v("tzdb_bundled"))
-    views = []
-    for field, values, array in [
-        ("names", "tzdb_name_bytes", "uint8array"),
-        ("data", "tzdb_data_bytes", "uint8array"),
-        ("index", "tzdb_index", "int32array"),
-    ]:
+    """The bundled database's data (jiff-tzdb.atz's lists, flattened: tzdb.flat_lets), each list a `js.data_dep`
+    (`<list>_dep`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
+    x += tzdb_module.lists(e)
+    x += tzdb.flat_lets(e, lambda: e.v("tzdb_lists"))
+    for _, values, array in TZDB_DATA:
         dep = e.rec(p("name", e.s("jiff_" + values)), p("ty", e.fld(_js(e, array), "type")), p("values", e.v(values)))
         x.append(e.let(values + "_dep", e.call(_js(e, "data_dep"), dep)))
-        # each field's dependency taken as its typed array (a record literal converts values of its field types)
-        views.append(p(field, e.mb.as_(e.lower(e.v(values + "_dep")), e.lower(e.fld(_js(e, array), "type")))))
-    record = e.mb.as_(e.rec(*views), e.lower(e.v("t_tzdb")))
-    _dep(e, x, "fn_tzdb_bundled", "jiff_tzdb_bundled", [], _fn_t(e, [], e.v("t_tzdb")), e.seq(e.ret(record)))
 
 
 def _dep(e, x, bind, name, params, ty, code):
@@ -300,6 +295,21 @@ def _kit_body(e, f):
         ],
         "tzdb_name": lambda: tzdb_view("names", 0),
         "tzdb_tzif": lambda: tzdb_view("data", 2),
+        # the record of the kit's data (`_tzdb_data`), each dependency taken as its typed array (a record literal
+        # converts values of its field types only)
+        "tzdb_bundled": lambda: [
+            e.ret(
+                e.mb.as_(
+                    e.rec(
+                        *[
+                            p(field, e.mb.as_(e.lower(e.v(values + "_dep")), e.lower(e.fld(_js(e, array), "type"))))
+                            for field, values, array in TZDB_DATA
+                        ]
+                    ),
+                    e.lower(e.v("t_tzdb")),
+                )
+            )
+        ],
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
@@ -366,6 +376,7 @@ def module(e):
                 ),
             )
         )
+    _tzdb_data(e, x)
     for f in spec.fns_for(KIT):
         if spec.is_kit_fn(f):
             code = e.seq(*_kit_body(e, f))
@@ -377,7 +388,6 @@ def module(e):
                 e.call(_js(e, "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
             )
         )
-    _tzdb_data(e, x)
     public = [f for f in spec.fns_for(KIT) if _exported(f)]
     for f in public:
         if not _public(f):
@@ -392,7 +402,7 @@ def module(e):
         )
     exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
     exports += [p(n, e.v(n)) for n in ["text_from_string", "text_to_string"]]
-    exports += [p("tzdb_bundled", e.v("fn_tzdb_bundled")), p("tzdb", e.v("t_tzdb"))]
+    exports += [p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR, KIT)]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
