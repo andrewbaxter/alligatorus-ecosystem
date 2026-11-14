@@ -65,12 +65,19 @@ def enums_by_name(kit):
     return {n.name: [(v, n.payloads[v]) for v in n.variants] for n in spec.enums_for(kit)}
 
 
+# The payload of the target's string type (a public form's: each kit's `_union` makes it), in `unions`.
+STRING = "__string"
+
+
 def unions(kit):
     """(name, [(variant, payload ty or None)]) of the unions made after the structs on the kit `kit`: the error
-    union `e`, then the result unions."""
+    union `e`, then the result unions, then the result union of the fallible printers' public forms
+    (spec.PRINTER_RESULT, whose `ok` is the target's string: `STRING`) when the kit builds one."""
     out = [("e", [(v.name, v.payload) for v in spec.errors_for(kit)])]
     for ty in spec.results_for(kit):
         out.append((spec.result_name(ty), [("ok", ty), ("err", "e")]))
+    if spec.fallible_printers(kit):
+        out.append((spec.PRINTER_RESULT, [("ok", STRING), ("err", "e")]))
     return out
 
 

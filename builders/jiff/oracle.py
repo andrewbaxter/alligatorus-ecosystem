@@ -20,6 +20,7 @@ import sys
 
 from . import spec
 from . import (
+    fmt_rfc2822,
     posix,
     relative,
     round as round_,
@@ -176,10 +177,10 @@ def _offset_of(text):
 
 def error_of(text):
     """The `[variant, payload]` of jiff's error text (an area's own `oracle_error` first: zoned.py, whose time zone
-    context wraps the others'; tzif.py, whose footer errors
+    context wraps the others'; fmt_rfc2822.py, whose parse contexts wrap others' errors; tzif.py, whose footer errors
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
-    for area in [zoned, zoned_arith, zoned_relative, tzif, relative, round_, span, posix, zic, tz, tzdb]:
+    for area in [fmt_rfc2822, zoned, zoned_arith, zoned_relative, tzif, relative, round_, span, posix, zic, tz, tzdb]:
         found = area.oracle_error(text)
         if found is not None:
             return found

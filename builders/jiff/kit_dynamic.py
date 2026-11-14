@@ -137,6 +137,8 @@ def _payload(e, top, payload):
         return e.tup()
     if payload == "e":
         return e.fld(e.v("ub_e"), "type")
+    if payload == kit.STRING:
+        return e_string(e)
     return kit.ty_of(top, payload)
 
 
@@ -300,7 +302,16 @@ def _public_code(e, f, params):
     call = e.call(lo("fn_" + f.name), args[0] if len(args) == 1 else e.tup(*args))
     if spec.is_printer(f):
         fresh = e.call(e.lower(e.fld(e.v("ob_sink"), "new")), e.rec(e.p("items", e.list_new(e.mb.types_byte()))))
-        return e.seq(e.let("sink", fresh), call, e.ret(e.call_m0(e.v("sink"), "text")))
+        if not f.fallible:
+            return e.seq(e.let("sink", fresh), call, e.ret(e.call_m0(e.v("sink"), "text")))
+
+        def result(variant, value):
+            r = lambda: lo("u_" + spec.PRINTER_RESULT)  # noqa: E731
+            return e.mb.as_(e.call(e.fld(r(), variant), value), e.fld(r(), "type"))
+
+        ok = result("ok", e.call_m0(e.v("sink"), "text"))
+        printed = e.match_of(call, "__printed", None, e.p("ok", ok), e.p("err", result("err", e.v("__printed"))))
+        return e.seq(e.let("sink", fresh), e.ret(printed))
     if f.ret == "text":
         return e.call(lo("fn_text_to_string"), call)
     return call
@@ -354,9 +365,10 @@ def module(e, which):
             x.append(e.let("fbp_" + f.name, e.def_func(e.v("d"), "jiff.public." + f.name)))
             x.append(e.let("fnp_" + f.name, e.fld(e.v("fbp_" + f.name), "func")))
 
-    def ret_of(f, ty):
+    def ret_of(f, ty, public=False):
         if f.fallible:
-            return e.fld(e.v("ub_" + spec.result_name(f.ret)), "type")
+            name = spec.PRINTER_RESULT if public and spec.is_printer(f) else spec.result_name(f.ret)
+            return e.fld(e.v("ub_" + name), "type")
         return ty
 
     for f in fns:
@@ -371,7 +383,7 @@ def module(e, which):
         if not _public(f):
             continue
         arg, params = _arg(e, top, [(n, ty) for n, ty in f.params if ty != "sink"], _public_ty)
-        ret = ret_of(f, e_string(e) if spec.is_printer(f) else _public_ty(top, f.ret))
+        ret = ret_of(f, e_string(e) if spec.is_printer(f) else _public_ty(top, f.ret), public=True)
         code = _public_code(e, f, params)
         x.append(e.func_impl(e.v("fbp_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     x.append(e.finish(e.v("d")))

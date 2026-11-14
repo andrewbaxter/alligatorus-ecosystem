@@ -25,6 +25,7 @@ PARTS = {
     "zic_compiler": 1,
     "tzdb": 3,
     "tzdb_compile": 0,
+    "fmt_rfc2822": 2,
 }
 
 AREAS = list(PARTS)

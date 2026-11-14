@@ -267,6 +267,16 @@ def is_printer(f):
     return any(ty == "sink" for _, ty in f.params)
 
 
+# The result union of a fallible printer's public form (no core function's: a fallible function returns no text):
+# `ok` with the printed text as the target's string, `err` with an error (kit.unions; each kit's string type).
+PRINTER_RESULT = "r_text"
+
+
+def fallible_printers(kit):
+    """The fallible printers the kit `kit` builds (their public form returns `PRINTER_RESULT`)."""
+    return [f for f in fns_for(kit) if is_printer(f) and f.fallible]
+
+
 def gens_of(f):
     """{repr: gen} of the function `f`: one body for every representation, or its own per representation."""
     return f.gen if isinstance(f.gen, dict) else {repr: f.gen for repr in REPRS}
@@ -554,6 +564,7 @@ from . import (  # noqa: E402
     zic_compiler,
     tzdb,
     tzdb_compile,
+    fmt_rfc2822,
 )
 
 AREAS = [
@@ -577,6 +588,7 @@ AREAS = [
     zic_compiler,
     tzdb,
     tzdb_compile,
+    fmt_rfc2822,
 ]
 
 from . import table  # noqa: E402
@@ -602,6 +614,7 @@ _names = (
     + [f.name for f in FNS]
     + ["e"]
     + [result_name(t) for t in results()]
+    + ([PRINTER_RESULT] if any(is_printer(f) and f.fallible for f in FNS) else [])
 )
 assert len(_names) == len(set(_names)), sorted({n for n in _names if _names.count(n) > 1})
 for _f in FNS:
@@ -609,7 +622,8 @@ for _f in FNS:
         fn_named(_callee)
     # a sink is only ever a parameter
     assert all(ty != "sink" for ty in [_f.ret] + [t for s in STRUCTS for _, t in s.fields]), _f.name
-    # a printer returns the sink's length (an i64) and can't fail: its public form returns the printed text
-    assert not is_printer(_f) or (_f.ret == "i64" and not _f.fallible), _f.name
+    # a printer returns the sink's length (an i64): its public form returns the printed text (a fallible one's in
+    # the result union PRINTER_RESULT)
+    assert not is_printer(_f) or _f.ret == "i64", _f.name
     # a fallible function's result union holds no text (its public form would need a result union of the string)
     assert not (_f.fallible and _f.ret == "text"), _f.name

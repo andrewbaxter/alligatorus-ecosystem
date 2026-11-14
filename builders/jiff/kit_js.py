@@ -131,6 +131,8 @@ def _union(e, x, tb, name, variants):
             ty = _js(e, "undefined")
         elif payload == "e":
             ty = e.v("ut_e")
+        elif payload == kit.STRING:
+            ty = _js(e, "string")
         else:
             ty = kit.ty_of(tb, payload)
         payloads.append(p(variant, ty))
@@ -333,11 +335,19 @@ def _public_body(e, body, f):
             args.append(e.v(name))
     call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
     if spec.is_printer(f):
-        return e.seq(
-            e.let("sink", e.call(e.lower(e.v("sink_new")), e.tup())),
-            call,
-            e.ret(e.call(e.lower(e.v("sink_text")), e.v("sink"))),
+        fresh = e.let("sink", e.call(e.lower(e.v("sink_new")), e.tup()))
+        text = e.call(e.lower(e.v("sink_text")), e.v("sink"))
+        if not f.fallible:
+            return e.seq(fresh, call, e.ret(text))
+
+        def result(variant, value):
+            r = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
+            return e.mb.as_(e.call(e.fld(r(), variant), value), e.fld(r(), "type"))
+
+        printed = e.match_of(
+            call, "__printed", None, e.p("ok", result("ok", text)), e.p("err", result("err", e.v("__printed")))
         )
+        return e.seq(fresh, e.ret(printed))
     if f.ret == "text":
         return e.seq(e.ret(e.call(e.lower(e.v("text_to_string")), call)))
     return e.seq(e.ret(call))
@@ -395,7 +405,7 @@ def module(e):
         params = [(n, ty) for n, ty in f.params if ty != "sink"]
         ret = _js(e, "string") if spec.is_printer(f) else _public_ty(tb, f.ret)
         if f.fallible:
-            ret = e.v("ut_" + spec.result_name(f.ret))
+            ret = e.v("ut_" + (spec.PRINTER_RESULT if spec.is_printer(f) else spec.result_name(f.ret)))
         ty = _fn_t(e, [_public_ty(tb, t_) for _, t_ in params], ret)
         _dep(
             e, x, "fnp_" + f.name, "jiff_" + f.name + "_str", [n for n, _ in params], ty, _public_body(e, Body(e, f), f)

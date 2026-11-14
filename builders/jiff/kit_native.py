@@ -189,6 +189,8 @@ def _union(e, out, sb, name, variants):
             ty = e.fld(e.v("lib"), "unit")
         elif payload == "e":
             ty = e.v("ut_e")
+        elif payload == kit.STRING:
+            ty = e.v("t_text")
         else:
             ty = kit.ty_of(sb, payload)
         payloads.append(p(variant, ty))
@@ -315,14 +317,25 @@ def _kit_body(e, body, f, kind):
 
 def _printer_body(e, body, f):
     """The exported form of the printer `f`: calls it, then yields the `str` view of what it appended to its
-    buffer."""
+    buffer (a fallible printer's in the result union spec.PRINTER_RESULT, or its error)."""
     (w,) = [n for n, ty in f.params if ty == "sink"]
     args = [e.v(n) for n, _ in f.params]
-    return e.seq(
-        e.let("start", e.fld(e.v(w), "len")),
-        e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args)),
-        e.ret(e.call_m(e.call_m(e.v(w), "slice", e.tup()), "sub", e.tup(e.v("start"), e.fld(e.v(w), "len")))),
+    call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def view():
+        return e.call_m(e.call_m(e.v(w), "slice", e.tup()), "sub", e.tup(e.v("start"), e.fld(e.v(w), "len")))
+
+    if not f.fallible:
+        return e.seq(e.let("start", e.fld(e.v(w), "len")), call, e.ret(view()))
+
+    def result(variant, value):
+        r = body.union(spec.PRINTER_RESULT)
+        return e.mb.as_(e.call(e.fld(r, variant), value), e.fld(body.union(spec.PRINTER_RESULT), "type"))
+
+    printed = e.match_of(
+        call, "__printed", None, e.p("ok", result("ok", view())), e.p("err", result("err", e.v("__printed")))
     )
+    return e.seq(e.let("start", e.fld(e.v(w), "len")), e.ret(printed))
 
 
 def _exported(f):
@@ -358,7 +371,8 @@ def module(e, kind):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, _fn_t(e, params, _ret_t(sb, f))))
         if spec.is_printer(f) and _exported(f):
-            setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], e.v("t_text"))))
+            printed = e.v("ut_" + spec.PRINTER_RESULT) if f.fallible else e.v("t_text")
+            setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], printed)))
     printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and _exported(f)]
     exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS
     exported += ["s_" + s.name for s in structs]
