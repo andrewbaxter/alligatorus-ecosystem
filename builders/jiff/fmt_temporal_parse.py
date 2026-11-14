@@ -10,6 +10,15 @@ for dates, times, datetimes and timestamps, and their `FromStr` forms.
   offset after the time, then the RFC 9557 annotations), `temporal_parse_time` (`parse_temporal_time`, with its
   ambiguity checks against a month-day or year-month), `rfc9557_parse_annotations` (the time zone annotation, as
   fmt_temporal's `time_zone_annotation`, then the other annotations, checked and dropped).
+- Zoned datetimes: `datetime_parser_parse_zoned[_with]` and `zoned_from_str` (the annotation's zone, looked up in the
+  database; the offset resolved with `temporal_offset_conflict_resolve_with`, jiff's `resolve_with` and its
+  `is_equal`: a candidate offset with seconds rounded to the minute unless the parsed offset has seconds; a Zulu
+  offset always as UTC; then the parser's disambiguation). `datetime_parser_parse_pieces` / `pieces_parse`,
+  `datetime_parser_parse_time_zone[_with]` (an offset, an IANA name, or a POSIX zone when the bytes up to ASCII
+  whitespace hold a digit and parse as one; as in jiff, the input after that whitespace is dropped for a POSIX zone),
+  `iso_week_date_from_str` (`parse_iso_week_date`), and the `SpanParser`'s `span_parser_parse_span` /
+  `span_parser_parse_duration` over fmt_util.py's duration units. `Span`/`SignedDuration`'s `FromStr` is jiff's
+  ISO-or-friendly hybrid: it comes with the friendly format.
 - Order as jiff's: the parse, then the unparsed input (`fmt_into_full`, fmt_util.py), then the conversion (a Zulu
   offset for a civil value, the timestamp's missing time or offset, `Offset::to_timestamp`).
 
@@ -21,11 +30,20 @@ error's year and month (its only error once the fields are within their bounds: 
 Not reachable on these paths (so not ported): `InvalidMonthDay`/`InvalidYearMonth` (only inside the ambiguity
 checks, which keep whether they succeed)."""
 
-from .civil import DATE, TIME
+import re
+
+from . import tzdb
+from .civil import DATE, ISO_WEEK_DATE, TIME
 from .fmt_temporal import ANNOTATION
-from .fmt_util import O_PARSED_OFFSET_KIND, int_error_of, unescape, zfield, zseparator
-from .spec import BOUND, Case, enum, error, option, struct
+from .fmt_util import DURATION_UNITS, O_PARSED_OFFSET_KIND, PARSED_OFFSET_KIND, byte_of, int_error_of, unescape
+from .fmt_util import zfield, zseparator, zunits
+from .posix import TZ as POSIX_TZ
+from .round import RANK
+from .spec import BOUND, OFFSET_TOTAL_SECONDS_MAX, Case, bound_id, enum, error, option, struct
+from .text import TEXT
 from .tz import CONFLICT, DISAMBIGUATION
+from .tzdb import BUNDLED
+from .tzdb import NONE as DB_NONE
 from .zicc_lang import zfn
 
 PARSER = struct("datetime_parser", ("offset_conflict", CONFLICT), ("disambiguation", DISAMBIGUATION))
@@ -636,6 +654,526 @@ for _ty in ["date", "time", "datetime", "timestamp"]:
         "return datetime_parser_parse_" + _ty + "(datetime_parser_new(), input);",
     )
 
+# --- zoned datetimes (`ParsedDateTime::to_zoned`) ---
+
+zfn(
+    "temporal_offset_is_equal(parsed: offset, candidate: offset, has_subminute: bool) -> bool",
+    f"""
+    // `to_ambiguous_zoned`'s `is_equal`: the same seconds, or (a candidate with seconds, a parsed offset without)
+    // the candidate rounded to the nearest minute (half away from zero; within jiff's range)
+    let p = wrap(parsed.seconds, i64);
+    let c = wrap(candidate.seconds, i64);
+    if (p == c) {{ return true; }}
+    if (c % 60 == 0 || has_subminute) {{ return false; }}
+    let m = c < 0 ? -c : c;
+    let rounded = (m + 30) / 60 * 60;
+    if (rounded > {OFFSET_TOTAL_SECONDS_MAX}) {{ return false; }}
+    return (c < 0 ? -rounded : rounded) == p;
+    """,
+)
+
+_AS_GIVEN = (
+    "ambiguous_zoned{timestamp: ambiguous_timestamp{datetime: dt, offset: ambiguous_offset::unambiguous(given)}, "
+    "time_zone: tz}"
+)
+
+zfn(
+    "temporal_offset_conflict_resolve_with(conflict: offset_conflict, dt: datetime, given: offset, tz: time_zone, "
+    "has_subminute: bool) -> ambiguous_zoned !",
+    Z(
+        """
+        // `OffsetConflict::resolve_with` with `to_ambiguous_zoned`'s `is_equal` (tz.py's `offset_conflict_resolve`
+        // compares exactly)
+        match conflict as cf {
+            always_offset => { return @AS_GIVEN@; },
+            always_time_zone => { return time_zone_to_ambiguous_zoned(tz, dt); },
+            prefer_offset => {
+                let amb = time_zone_to_ambiguous_timestamp(tz, dt);
+                match amb.offset as o {
+                    unambiguous => { },
+                    gap => { },
+                    fold => {
+                        if (temporal_offset_is_equal(given, o.before, has_subminute)
+                            || temporal_offset_is_equal(given, o.after, has_subminute)) {
+                            return @AS_GIVEN@;
+                        }
+                    },
+                }
+                return ambiguous_zoned{timestamp: amb, time_zone: tz};
+            },
+            reject => {
+                let amb = time_zone_to_ambiguous_timestamp(tz, dt);
+                match amb.offset as o {
+                    unambiguous => {
+                        if (!temporal_offset_is_equal(given, o, has_subminute)) {
+                            fail offset_resolve_reject_unambiguous(offset_conflict_reject_unambiguous{given: given,
+                                offset: o});
+                        }
+                    },
+                    gap => {
+                        fail offset_resolve_reject_gap(offset_conflict_reject{given: given, before: o.before,
+                            after: o.after});
+                    },
+                    fold => {
+                        if (!temporal_offset_is_equal(given, o.before, has_subminute)
+                            && !temporal_offset_is_equal(given, o.after, has_subminute)) {
+                            fail offset_resolve_reject_fold(offset_conflict_reject{given: given, before: o.before,
+                                after: o.after});
+                        }
+                        return @AS_GIVEN@;
+                    },
+                }
+                return ambiguous_zoned{timestamp: amb, time_zone: tz};
+            },
+        }
+        """,
+        AS_GIVEN=_AS_GIVEN,
+    ),
+)
+
+zfn(
+    "temporal_to_ambiguous_zoned(conflict: offset_conflict, dt: datetime, parsed: option_fmt_parsed_offset_kind, "
+    "tz: time_zone) -> ambiguous_zoned !",
+    Z(
+        """
+        // `to_ambiguous_zoned` once the zone is found: without an offset the zone's; a Zulu one as UTC always; else
+        // resolved
+        match parsed as po {
+            none => { return time_zone_to_ambiguous_zoned(tz, dt); },
+            some => {
+                match po as k {
+                    zulu => {
+                        let given = offset{seconds: 0i32};
+                        return @AS_GIVEN@;
+                    },
+                    numeric => {
+                        let o = fmt_offset_numeric_to_offset(k);
+                        let sub = match k.seconds as s { some => true, none => false };
+                        return temporal_offset_conflict_resolve_with(conflict, dt, o, tz, sub);
+                    },
+                }
+            },
+        }
+        """,
+        AS_GIVEN=_AS_GIVEN,
+    ),
+)
+
+zfn(
+    "datetime_parser_parse_zoned_with(parser: datetime_parser, db: time_zone_database, input: text) -> zoned !",
+    Z(
+        """
+        // `parse_zoned_with`: a datetime (midnight when no time) with a time zone annotation (looked up in `db`),
+        // its offset resolved against the zone (the parser's `offset_conflict`), then disambiguated
+        let r = temporal_parse_datetime(input, 0);
+        @INTO_FULL@
+        let t = match r.time as rt { some => rt, none => @MIDNIGHT@ };
+        let dt = datetime{date: r.date, time: t};
+        match r.time_zone as a {
+            none => { fail temporal_missing_time_zone_annotation; },
+            some => {
+                let tz = time_zone_annotation_to_time_zone_with(a, db);
+                let amb = temporal_to_ambiguous_zoned(parser.offset_conflict, dt, r.offset, tz);
+                return ambiguous_zoned_disambiguate(amb, parser.disambiguation);
+            },
+        }
+        """,
+        INTO_FULL=INTO_FULL,
+        MIDNIGHT=_time("0i8", "0i8", "0i8", "0i32"),
+    ),
+)
+
+zfn(
+    "datetime_parser_parse_zoned(parser: datetime_parser, input: text) -> zoned !",
+    "// `parse_zoned`: in the default database\nreturn datetime_parser_parse_zoned_with(parser, tz_db(), input);",
+)
+
+zfn(
+    "zoned_from_str(input: text) -> zoned !",
+    "// `Zoned::from_str`: the default parser's\nreturn datetime_parser_parse_zoned(datetime_parser_new(), input);",
+)
+
+# --- pieces (`ParsedDateTime::to_pieces`) ---
+
+zfn(
+    "temporal_offset_to_pieces_offset(kind: fmt_parsed_offset_kind) -> pieces_offset !",
+    """
+    // `ParsedOffset::to_pieces_offset`: a numeric offset keeps its sign (`-00:00`)
+    match kind as k {
+        zulu => { return pieces_offset::zulu; },
+        numeric => {
+            let o = fmt_offset_numeric_to_offset(k);
+            let negative = k.negative || o.seconds < 0i32;
+            return pieces_offset::numeric(pieces_numeric_offset{offset: o, is_negative: negative});
+        },
+    }
+    """,
+)
+
+zfn(
+    "datetime_parser_parse_pieces(parser: datetime_parser, input: text) -> pieces !",
+    Z(
+        """
+        // `parse_pieces`: a datetime's parts as parsed
+        let r = temporal_parse_datetime(input, 0);
+        @INTO_FULL@
+        let po = none(option_pieces_offset);
+        match r.offset as k { some => { po = some(option_pieces_offset, temporal_offset_to_pieces_offset(k)); },
+            none => { } }
+        return pieces{date: r.date, time: r.time, offset: po, time_zone_annotation: r.time_zone};
+        """,
+        INTO_FULL=INTO_FULL,
+    ),
+)
+
+zfn(
+    "pieces_parse(input: text) -> pieces !",
+    "// `Pieces::parse`: the default parser's\nreturn datetime_parser_parse_pieces(datetime_parser_new(), input);",
+)
+
+# --- time zones (`parse_time_zone`) ---
+
+PARSED_TZ_KIND = enum(
+    "temporal_parsed_time_zone_kind", ("named", TEXT), ("offset", PARSED_OFFSET_KIND), ("posix", POSIX_TZ)
+)
+# a parsed time zone and the count of the input's bytes it leaves unparsed (a POSIX zone's drops the input after
+# the whitespace ending it, as in jiff)
+PARSED_TZ = struct("temporal_parsed_time_zone", ("kind", PARSED_TZ_KIND), ("unparsed", "i64"))
+
+error("temporal_empty_time_zone")
+error("temporal_failed_tzdb_lookup")
+error("temporal_missing_time_zone_annotation")
+
+# `parse_time_zone`'s offset: subminute precision, no subsecond
+TZ_OFFSET = (
+    "fmt_offset_parser{zulu: false, require_minute: false, require_second: false, subminute: true, "
+    "subsecond: false, colon: fmt_offset_colon::optional}"
+)
+
+zfn(
+    "temporal_parse_time_zone(input: text) -> temporal_parsed_time_zone !",
+    Z(
+        """
+        // `parse_time_zone`: an offset after `+`/`-`; else the bytes up to ASCII whitespace: an IANA name without a
+        // digit, else a POSIX zone when its prefix parses as one (the rest after its length unparsed), else a name
+        @LEN@
+        if (len == 0) { fail temporal_empty_time_zone; }
+        let first = text_byte(input, 0);
+        if (first == '+' || first == '-') {
+            let r = fmt_offset_parse(@OFFSET@, input, 0);
+            let kind = temporal_parsed_time_zone_kind::offset(r.kind);
+            return temporal_parsed_time_zone{kind: kind, unparsed: len - r.pos};
+        }
+        let p = 0;
+        let saw_number = false;
+        while bytes (p < len && !@WS@) {
+            saw_number = saw_number || @DIGIT@;
+            p = p + 1;
+        }
+        let consumed = text_sub(input, 0, p);
+        if (saw_number) {
+            match catch(posix_tz_parse_prefix(consumed)) as pr {
+                ok => {
+                    let kind = temporal_parsed_time_zone_kind::posix(pr.tz);
+                    return temporal_parsed_time_zone{kind: kind, unparsed: p - pr.len};
+                },
+                err => { },
+            }
+        }
+        return temporal_parsed_time_zone{kind: temporal_parsed_time_zone_kind::named(consumed), unparsed: len - p};
+        """,
+        LEN=LEN,
+        OFFSET=TZ_OFFSET,
+        # Rust's `is_ascii_whitespace` (no vertical tab)
+        WS="(text_byte(input, p) == ' ' || text_byte(input, p) == 9i32 || text_byte(input, p) == 10i32 "
+        "|| text_byte(input, p) == 12i32 || text_byte(input, p) == 13i32)",
+        DIGIT="(text_byte(input, p) >= '0' && text_byte(input, p) <= '9')",
+    ),
+)
+
+zfn(
+    "datetime_parser_parse_time_zone_with(parser: datetime_parser, db: time_zone_database, input: text) "
+    "-> time_zone !",
+    """
+    // `parse_time_zone_with`: the parsed zone (all input parsed): a name looked up in `db`, an offset's fixed zone,
+    // a POSIX zone
+    let r = temporal_parse_time_zone(input);
+    if (r.unparsed != 0) { fail fmt_into_full(r.unparsed); }
+    match r.kind as k {
+        named => { return ctx(temporal_failed_tzdb_lookup, time_zone_database_get(db, k)); },
+        offset => { return time_zone_fixed(fmt_parsed_offset_kind_to_offset(k)); },
+        posix => { return time_zone::posix(k); },
+    }
+    """,
+)
+
+zfn(
+    "datetime_parser_parse_time_zone(parser: datetime_parser, input: text) -> time_zone !",
+    "// `parse_time_zone`: in the default database\n"
+    "return datetime_parser_parse_time_zone_with(parser, tz_db(), input);",
+)
+
+# --- ISO 8601 week dates (`parse_iso_week_date`) ---
+
+PARSED_ISO_WEEK_DATE = struct("temporal_parsed_iso_week_date", ("iso", ISO_WEEK_DATE), ("pos", "i64"))
+# the week number prefix's error (jiff's `ExpectedWeekPrefixFoundByte`, `...FoundEndOfInput`)
+WEEK_PREFIX_ERROR = enum("temporal_week_prefix_error", ("found_byte", "i32"), "end_of_input")
+
+error("temporal_expected_one_digit_weekday")
+error("temporal_expected_two_digit_week_number")
+error("temporal_failed_separator_after_week_number", SEPARATOR_ERROR)
+error("temporal_failed_week_number_prefix_in_date", WEEK_PREFIX_ERROR)
+# `ISOWeekDate::new`'s error (its bound: a week 53 in a short year, a weekday past 9999-W52-5)
+error("temporal_invalid_week_date", "i8")
+error("temporal_parse_week_number_two_digit", "fmt_int_error")
+error("temporal_parse_weekday_one_digit", "fmt_int_error")
+
+_field_fn(
+    "temporal_parse_week_num",
+    2,
+    "iso_week",
+    "temporal_expected_two_digit_week_number",
+    "temporal_parse_week_number_two_digit",
+)
+_field_fn(
+    "temporal_parse_weekday",
+    1,
+    "weekday_monday_one",
+    "temporal_expected_one_digit_weekday",
+    "temporal_parse_weekday_one_digit",
+)
+
+zfn(
+    "temporal_parse_iso_week_date(input: text, pos: i64) -> temporal_parsed_iso_week_date !",
+    Z(
+        """
+        // `parse_iso_week_date`: a year, `W`/`w`, a week number and a weekday (Monday 1), all separated by `-` or
+        // none; `ISOWeekDate::new`'s checks
+        @LEN@
+        let yr = temporal_parse_year(input, pos);
+        let p = yr.pos;
+        let extended = p < len && text_byte(input, p) == '-';
+        @SEP_YEAR@
+        if (p >= len) { fail temporal_failed_week_number_prefix_in_date(temporal_week_prefix_error::end_of_input); }
+        let w = text_byte(input, p);
+        if (w != 'W' && w != 'w') {
+            fail temporal_failed_week_number_prefix_in_date(temporal_week_prefix_error::found_byte(w));
+        }
+        let wk = temporal_parse_week_num(input, p + 1);
+        p = wk.pos;
+        @SEP_WEEK@
+        let wd = temporal_parse_weekday(input, p);
+        let y = wrap(yr.value, i16);
+        let week = wrap(wk.value, i8);
+        if (week == 53i8 && !is_long_iso_week_year(y)) { fail temporal_invalid_week_date(@ISO_WEEK@); }
+        if (y == @YEAR_MAX@ && week == 52i8 && wd.value > 5) { fail temporal_invalid_week_date(@WEEKDAY@); }
+        let iso = iso_week_date{year: y, week: week, weekday: weekday_from_monday_one(wrap(wd.value, i8))};
+        return temporal_parsed_iso_week_date{iso: iso, pos: wd.pos};
+        """,
+        LEN=LEN,
+        SEP_YEAR=_date_separator("temporal_failed_separator_after_year"),
+        SEP_WEEK=_date_separator("temporal_failed_separator_after_week_number"),
+        ISO_WEEK=str(bound_id("iso_week")) + "i8",
+        WEEKDAY=str(bound_id("weekday_monday_one")) + "i8",
+        YEAR_MAX=str(BOUND["year"].max) + "i16",
+    ),
+)
+
+zfn(
+    "iso_week_date_from_str(input: text) -> iso_week_date !",
+    """
+    // `ISOWeekDate::from_str`: the default parser's `parse_iso_week_date`, all input parsed
+    let r = temporal_parse_iso_week_date(input, 0);
+    if (r.pos != text_len(input)) { fail fmt_into_full(text_len(input) - r.pos); }
+    return r.iso;
+    """,
+)
+
+# --- spans and signed durations (`SpanParser`) ---
+
+error("temporal_expected_date_designator_found_byte", "i32")
+error("temporal_expected_date_designator_found_end_of_input")
+error("temporal_expected_duration_designator_found_byte", "i32")
+error("temporal_expected_duration_designator_found_end_of_input")
+error("temporal_expected_time_designator")
+error("temporal_expected_time_designator_found_byte", "i32")
+error("temporal_expected_time_designator_found_end_of_input")
+error("temporal_expected_time_units")
+
+PARSED_UNITS = struct("temporal_parsed_duration_units", ("units", DURATION_UNITS), ("pos", "i64"))
+
+
+def _designator(var, eoi, found, letters):
+    """zicc_lang statements binding the unit `var` of the designator at `p` (`letters`: (letter, unit) pairs, either
+    case), then `p` past it."""
+    arms = " else ".join(
+        f"if (d_{var} == '{ch}' || d_{var} == '{ch.lower()}') {{ {var} = unit::{u}; }}" for ch, u in letters
+    )
+    return f"""
+    if (p >= len) {{ fail {eoi}; }}
+    let d_{var} = text_byte(input, p);
+    let {var} = unit::nanosecond;
+    {arms} else {{ fail {found}(d_{var}); }}
+    p = p + 1;
+    """
+
+
+zfn(
+    "temporal_parse_duration_start(input: text) -> fmt_parsed_int !",
+    Z(
+        """
+        // `parse_calendar_and_time`'s and `parse_time_only`'s start: an optional sign (the value: -1 or 1), then
+        // `P`/`p`
+        @LEN@
+        let p = 0;
+        let sign = 1;
+        if (p < len && (text_byte(input, p) == '+' || text_byte(input, p) == '-')) {
+            if (text_byte(input, p) == '-') { sign = -1; }
+            p = p + 1;
+        }
+        if (p >= len) { fail temporal_expected_duration_designator_found_end_of_input; }
+        let b = text_byte(input, p);
+        if (b != 'P' && b != 'p') { fail temporal_expected_duration_designator_found_byte(b); }
+        return fmt_parsed_int{value: sign, pos: p + 1};
+        """,
+        LEN=LEN,
+    ),
+)
+
+zfn(
+    "temporal_parse_date_units(input: text, pos: i64, units: fmt_duration_units) -> temporal_parsed_duration_units !",
+    Z(
+        """
+        // `parse_date_units`: values each with a date designator (`Y`, `M`, `W`, `D`)
+        @LEN@
+        let p = pos;
+        let u = @COPY@;
+        loop values {
+            let r = fmt_u64_prefix(input, p);
+            p = r.pos;
+            match r.value as v {
+                none => { break values; },
+                some => {
+                    @DESIGNATOR@
+                    u = fmt_duration_units_set_unit_value(u, unit_, v);
+                },
+            }
+        }
+        return temporal_parsed_duration_units{units: u, pos: p};
+        """,
+        LEN=LEN,
+        COPY=zunits("units"),
+        DESIGNATOR=_designator(
+            "unit_",
+            "temporal_expected_date_designator_found_end_of_input",
+            "temporal_expected_date_designator_found_byte",
+            [("Y", "year"), ("M", "month"), ("W", "week"), ("D", "day")],
+        ),
+    ),
+)
+
+zfn(
+    "temporal_parse_time_units(input: text, pos: i64, units: fmt_duration_units) -> temporal_parsed_duration_units !",
+    Z(
+        """
+        // `parse_time_units`: values each with an optional fraction and a time designator (`H`, `M`, `S`); a fraction
+        // ends them
+        @LEN@
+        let p = pos;
+        let u = @COPY@;
+        loop values {
+            let r = fmt_u64_prefix(input, p);
+            p = r.pos;
+            match r.value as v {
+                none => { break values; },
+                some => {
+                    let f = fmt_fraction_parse(input, p);
+                    p = f.pos;
+                    @DESIGNATOR@
+                    u = fmt_duration_units_set_unit_value(u, unit_, v);
+                    match f.nanos as n {
+                        some => {
+                            u = fmt_duration_units_set_fraction(u, n);
+                            break values;
+                        },
+                        none => { },
+                    }
+                },
+            }
+        }
+        return temporal_parsed_duration_units{units: u, pos: p};
+        """,
+        LEN=LEN,
+        COPY=zunits("units"),
+        DESIGNATOR=_designator(
+            "unit_",
+            "temporal_expected_time_designator_found_end_of_input",
+            "temporal_expected_time_designator_found_byte",
+            [("H", "hour"), ("M", "minute"), ("S", "second")],
+        ),
+    ),
+)
+
+_TIME_UNITS_SEEN = f"""
+    match fmt_duration_units_get_min(tu.units) as mn {{
+        some => {{ if (unit_rank(mn) > {RANK["hour"]}i8) {{ fail temporal_expected_time_units; }} }},
+        none => {{ fail temporal_expected_time_units; }},
+    }}
+"""
+
+_SPAN_DONE = """
+    let span_@U@ = fmt_duration_units_to_span(fmt_duration_units_set_sign(@U@.units, wrap(start.value, i8)));
+    if (@U@.pos != len) { fail fmt_into_full(len - @U@.pos); }
+    return span_@U@;
+"""
+
+zfn(
+    "span_parser_parse_span(input: text) -> span !",
+    Z(
+        """
+        // `SpanParser::parse_span`: a sign, `P`, date units, then (after `T`/`t`) time units (at least one); the span,
+        // then the unparsed input
+        @LEN@
+        let start = temporal_parse_duration_start(input);
+        let du = temporal_parse_date_units(input, start.pos, fmt_duration_units_new());
+        let p = du.pos;
+        if (p < len && (text_byte(input, p) == 'T' || text_byte(input, p) == 't')) {
+            let tu = temporal_parse_time_units(input, p + 1, du.units);
+            @TIME_UNITS@
+            @DONE_TU@
+        }
+        @DONE_DU@
+        """,
+        LEN=LEN,
+        TIME_UNITS=_TIME_UNITS_SEEN,
+        DONE_TU=_SPAN_DONE.replace("@U@", "tu"),
+        DONE_DU=_SPAN_DONE.replace("@U@", "du"),
+    ),
+)
+
+zfn(
+    "span_parser_parse_duration(input: text) -> signed_duration !",
+    Z(
+        """
+        // `SpanParser::parse_duration`: a sign, `P`, `T`/`t`, time units (at least one); the signed duration, then
+        // the unparsed input
+        @LEN@
+        let start = temporal_parse_duration_start(input);
+        let p = start.pos;
+        if (p >= len || (text_byte(input, p) != 'T' && text_byte(input, p) != 't')) {
+            fail temporal_expected_time_designator;
+        }
+        let tu = temporal_parse_time_units(input, p + 1, fmt_duration_units_new());
+        @TIME_UNITS@
+        let d = fmt_duration_units_to_signed_duration(fmt_duration_units_set_sign(tu.units, wrap(start.value, i8)));
+        if (tu.pos != len) { fail fmt_into_full(len - tu.pos); }
+        return d;
+        """,
+        LEN=LEN,
+        TIME_UNITS=_TIME_UNITS_SEEN,
+    ),
+)
+
 # --- tests: cases (the oracle evaluates each, oracle.py) ---
 
 CASES = []
@@ -843,6 +1381,379 @@ for _i in ["2024-06-14T12:30:45+05:30[America/New_York]", "2024-06-14T12:30Z", "
     for _ty in ["date", "time", "datetime", "timestamp"]:
         case("datetime_parser_parse_" + _ty, parser("always_offset", "later"), _i)
 
+# --- part 2: zoned datetimes, pieces, time zones, ISO week dates, spans ---
+
+# every parse form's inputs as a zoned datetime and as pieces
+for _i in INPUTS:
+    case("zoned_from_str", _i)
+    case("pieces_parse", _i)
+
+NY_ = "[America/New_York]"
+# the zoned datetimes' own inputs: offsets resolved against the zone (gaps, folds, LMT offsets with seconds rounded to
+# the minute unless the parsed offset has seconds), the zones (named, offsets, UTC, unknown), the range's ends
+ZONED_INPUTS = [
+    "2024-06-14T12:30:45-04:00" + NY_,
+    "2024-06-14T12:30:45" + NY_,
+    "2024-06-14" + NY_,
+    "2024-06-14T12:30:45Z" + NY_,
+    "2024-06-14T12:30:45+00:00" + NY_,
+    "2024-06-14T12:30:45-05:00" + NY_,
+    "2024-06-14T12:30:45-04:00:00" + NY_,
+    "2024-06-14T12:30:45-04:00:01" + NY_,
+    "2024-03-10T02:30:00-05:00" + NY_,
+    "2024-03-10T02:30:00-04:00" + NY_,
+    "2024-03-10T02:30:00" + NY_,
+    "2024-11-03T01:30:00-04:00" + NY_,
+    "2024-11-03T01:30:00-05:00" + NY_,
+    "2024-11-03T01:30:00-06:00" + NY_,
+    "2024-11-03T01:30:00" + NY_,
+    "2024-11-03T01:30:00Z" + NY_,
+    "1800-01-01T00:00-04:56" + NY_,
+    "1800-01-01T00:00-04:56:02" + NY_,
+    "1800-01-01T00:00-04:56:00" + NY_,
+    "1800-01-01T00:00-04:57" + NY_,
+    "1800-01-01T00:00-04:56:02.4" + NY_,
+    "1800-01-01T00:00+05:53[Asia/Kolkata]",
+    "1800-01-01T00:00+05:53:28[Asia/Kolkata]",
+    "1800-01-01T00:00+05:54[Asia/Kolkata]",
+    "1880-01-01T00:00+05:21[Asia/Kolkata]",
+    "1800-01-01T00:00-00:01[Europe/London]",
+    "1800-01-01T00:00-00:02[Europe/London]",
+    "1800-01-01T00:00-00:25[Europe/Dublin]",
+    "1800-01-01T00:00-00:30[Africa/Casablanca]",
+    "1800-01-01T00:00+10:36[Australia/Lord_Howe]",
+    "2024-04-07T01:45+11:00[Australia/Lord_Howe]",
+    "2024-04-07T01:45+10:30[Australia/Lord_Howe]",
+    "2024-04-07T01:45[Australia/Lord_Howe]",
+    "2024-06-14T12:30:45+05:30[Asia/Kolkata]",
+    "2024-06-14T12:30:45-05:00[Etc/GMT+5]",
+    "2024-06-14T12:30:45-04:00[america/new_york]",
+    "2024-06-14T12:30:45-04:00[US/Eastern]",
+    "2024-06-14T12:30:45-04:00[!America/New_York]",
+    "2024-06-14T12:30:45-04:00[America/New_York][u-ca=iso8601]",
+    "2024-06-14T12:30:45-04:00[America/New_York]x",
+    "2024-06-14T12:30:45+05:30[+05:30]",
+    "2024-06-14T12:30:45[-05]",
+    "2024-06-14T12:30:45+01:00[+05:30]",
+    "2024-06-14T12:30:45Z[+05:30]",
+    "2024-06-14T12:30[+00:00]",
+    "2024-06-14T12:30[-00:00]",
+    "2024-06-14T12:30:45[UTC]",
+    "2024-06-14T12:30:45+00:00[UTC]",
+    "2024-06-14T12:30:45-00:01[UTC]",
+    "2024-06-14T12:30:45[Etc/Unknown]",
+    "2024-06-14T12:30:45Z[etc/unknown]",
+    "2024-06-14T12:30:45[Mars/Olympus_Mons]",
+    "2024-06-14T12:30:45-04:00[Mars/Olympus_Mons]",
+    "2024-06-14T12:30:45",
+    "2024-06-14T12:30:45-04:00",
+    "2024-06-14T12:30:45Z",
+    "2024-06-14T12:30:45[u-ca=iso8601]",
+    "2024-06-14T12:30:45+25:59:59.5[UTC]",
+    "2024-06-14T12:30:45+05:30:15.5[+05:30]",
+    "-009999-01-01T00:00:00[UTC]",
+    "-009999-01-01T00:00:00+25:59[UTC]",
+    "-009999-01-01T00:00:00+25:59[+25:59]",
+    "-009999-01-01T00:00:00-25:59[-25:59]",
+    "-009999-01-01T00:00:00" + NY_,
+    "9999-12-31T23:59:59.999999999[UTC]",
+    "9999-12-31T23:59:59-25:59[UTC]",
+    "9999-12-31T23:59:59-25:59[-25:59]",
+    "9999-12-31T23:59:59" + NY_,
+    "9999-12-31T23:59:59+25:59[+25:59]",
+    # the printer's forms (round trips)
+    "2024-06-14T12:30:45.123456789-04:00[America/New_York]",
+    "1970-01-01T00:00:00+00:00[UTC]",
+    "2024-06-14T12:30:00+05:30[Asia/Kolkata]",
+    "2024-06-14T12:30:00-05:00[-05:00]",
+    "2024-06-14T12:30:00Z[Etc/Unknown]",
+]
+_PARSERS = [
+    parser(),
+    parser("always_offset"),
+    parser("always_time_zone"),
+    parser("prefer_offset"),
+    parser("reject", "earlier"),
+    parser("prefer_offset", "later"),
+    parser("always_time_zone", "reject"),
+]
+for _i in ZONED_INPUTS:
+    case("zoned_from_str", _i)
+for _i in ZONED_INPUTS[:24]:
+    for _p in _PARSERS[1:]:
+        case("datetime_parser_parse_zoned", _p, _i)
+for _i in ["2024-06-14T12:30[UTC]", "2024-06-14T12:30[+05:30]", "2024-06-14T12:30" + NY_, "2024-06-14T12:30"]:
+    for _db in [BUNDLED, DB_NONE]:
+        case("datetime_parser_parse_zoned_with", parser(), _db, _i)
+
+# the pieces' own inputs: the offsets' signs and rounding, the annotations kept as parsed
+PIECES_INPUTS = [
+    "2024-06-14T12:30-00:00",
+    "2024-06-14T12:30+00:00",
+    "2024-06-14T12:30-00:00:00.4",
+    "2024-06-14T12:30+00:00:00.6",
+    "2024-06-14T12:30-00:00:00.6",
+    "2024-06-14T12:30-05:30:15.5",
+    "2024-06-14T12:30+25:59:59.5",
+    "2024-06-14T12:30-25:59:59.4",
+    "2024-06-14T12:30Z",
+    "2024-06-14[!America/New_York]",
+    "2024-06-14T12:30[+05:30]",
+    "2024-06-14T12:30[!-00:00]",
+    "2024-06-14T12:30-04[America/New_York][u-ca=x]",
+    "2024-06-14-04:00",
+    "2024-06-14T12:30:45.123456789-04:00[America/New_York]",
+]
+for _i in PIECES_INPUTS:
+    case("pieces_parse", _i)
+for _i in PIECES_INPUTS[:4]:
+    case("datetime_parser_parse_pieces", parser("always_offset", "later"), _i)
+
+# time zones: offsets, names, POSIX zones (the whitespace ending them, the input after it dropped)
+TIME_ZONE_INPUTS = [
+    "America/New_York",
+    "america/new_york",
+    "US/Pacific",
+    "UTC",
+    "utc",
+    "Etc/Unknown",
+    "Etc/GMT+5",
+    "EST5EDT",
+    "+05:30",
+    "-05",
+    "+0530",
+    "+05:30:15",
+    "-25:59:59",
+    "+00:00",
+    "-00:00",
+    "+05:30:15.5",
+    "+05:30:15,5",
+    "+5",
+    "+",
+    "-",
+    "+26",
+    "+05:60",
+    "+05:30x",
+    "+05:30 ",
+    "",
+    " ",
+    " UTC",
+    "UTC ",
+    "UTC\t",
+    "UTC\n",
+    "UTC\r",
+    "UTC\x0c",
+    "UTC\x0b",
+    "America/New_York junk",
+    "Mars/Olympus_Mons",
+    "Z",
+    "z",
+    "1",
+    "A1",
+    "EST5",
+    "EST5 junk",
+    "EST5\tjunk",
+    "EST5x",
+    "EST5EDT,M3.2.0,M11.1.0",
+    "EST5EDT,M3.2.0,M11.1.0 junk",
+    "EST5EDT,M3.2.0,M11.1.0x",
+    "EST5EDT4,M3.2.0/2,M11.1.0/2",
+    "<+0530>-5:30",
+    "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "IST-1GMT0,M10.5.0,M3.5.0/1",
+    "EST+5EDT,M3.2.0/2,M11.1.0/2",
+    "Europe/London",
+    "Asia/Kolkata",
+]
+for _i in TIME_ZONE_INPUTS:
+    case("datetime_parser_parse_time_zone", parser(), _i)
+for _i in ["UTC", "+05:30", "EST5", "America/New_York", "Etc/Unknown"]:
+    case("datetime_parser_parse_time_zone_with", parser(), DB_NONE, _i)
+    case("datetime_parser_parse_time_zone_with", parser(), BUNDLED, _i)
+
+# ISO 8601 week dates (the printer's form round trips)
+ISO_WEEK_INPUTS = [
+    "2024-W24-5",
+    "2024W245",
+    "2024-w24-5",
+    "2024w245",
+    "2020-W53-1",
+    "2020-W53-7",
+    "2021-W53-1",
+    "2026-W53-4",
+    "9999-W52-5",
+    "9999-W52-6",
+    "9999-W52-7",
+    "9999-W53-1",
+    "-009999-W01-1",
+    "+009999-W52-5",
+    "-000001-W52-7",
+    "0000-W01-1",
+    "-000000-W01-1",
+    "2024-W00-1",
+    "2024-W54-1",
+    "2024-W99-1",
+    "2024-W2x-1",
+    "2024-Wx4-1",
+    "2024-W24-0",
+    "2024-W24-8",
+    "2024-W24-x",
+    "2024-X24-5",
+    "2024-",
+    "2024",
+    "202",
+    "",
+    "2024-W",
+    "2024-W2",
+    "2024-W24",
+    "2024-W24-",
+    "2024-W245",
+    "2024W24-5",
+    "2024W-24-5",
+    "2024-W24-5x",
+    "2024-W24-5T00",
+    "2024-W24-5 ",
+    "2024-W24-é",
+    "2024-Wé",
+    "2024-é",
+    "2024-06-14",
+]
+for _i in ISO_WEEK_INPUTS:
+    case("iso_week_date_from_str", _i)
+
+_B = BOUND
+# spans and signed durations: every designator, sign, fraction; the units' bounds (the fallback spreading an hour
+# or smaller unit past its bound over the smaller ones); the u64 values' limits
+SPAN_INPUTS = [
+    "P1Y2M3W4DT5H6M7S",
+    "P1Y2M3W4DT5H6M7.123456789S",
+    "p1y2m3w4dt5h6m7s",
+    "P1Y",
+    "P1M",
+    "P1W",
+    "P1D",
+    "PT1H",
+    "PT1M",
+    "PT1S",
+    "PT0S",
+    "P0D",
+    "PT0H0M0S",
+    "PT0.0S",
+    "-P1D",
+    "+P1D",
+    "-PT0S",
+    "-PT1H30M",
+    "-PT1.5S",
+    "P",
+    "PT",
+    "-P",
+    "P1",
+    "P1X",
+    "PT1",
+    "PT1X",
+    "PT1D",
+    "P1H",
+    "",
+    "1D",
+    "-",
+    "+",
+    "X",
+    "-X",
+    "P1DT",
+    "P1DT1H",
+    "P1DT1H1M1S",
+    "PT1.5H",
+    "PT1,5H",
+    "PT1.H",
+    "PT1.5H30M",
+    "PT1.5M",
+    "PT1.5S",
+    "PT0.000000001S",
+    "PT0.000000001H",
+    "PT1.000000001H",
+    "PT1.123456789S",
+    "PT1.1234567891S",
+    "PT1.5",
+    "P1.5D",
+    "P1M1Y",
+    "P1D1D",
+    "P1D1W",
+    "PT1S1M",
+    "PT1H1H",
+    "PT1M1H",
+    "P1DT1D",
+    "P1YT",
+    "P1YT1H ",
+    "P1YT1Hx",
+    "PT1Hé",
+    "Pé",
+    "é",
+    "P%dY" % _B["span_years"].max,
+    "P%dY" % (_B["span_years"].max + 1),
+    "P%dM" % _B["span_months"].max,
+    "P%dM" % (_B["span_months"].max + 1),
+    "P%dW" % _B["span_weeks"].max,
+    "P%dW" % (_B["span_weeks"].max + 1),
+    "P%dD" % _B["span_days"].max,
+    "P%dD" % (_B["span_days"].max + 1),
+    "PT%dH" % _B["span_hours"].max,
+    "PT%dH" % (_B["span_hours"].max + 1),
+    "-PT%dH" % (_B["span_hours"].max + 1),
+    "PT%dH59M" % (_B["span_hours"].max + 1),
+    "PT%d.5H" % (_B["span_hours"].max + 1),
+    "PT%dM" % _B["span_minutes"].max,
+    "PT%dM" % (_B["span_minutes"].max + 1),
+    "PT%dS" % _B["delta_seconds"].max,
+    "PT%dS" % (_B["delta_seconds"].max + 1),
+    "-PT%dS" % (_B["delta_seconds"].max + 1),
+    "PT%d.5S" % _B["delta_seconds"].max,
+    "PT%d.5S" % (_B["delta_seconds"].max + 1),
+    "P19998Y19998M",
+    "P19998YT1H",
+    "P19999D",
+    "PT19999S",
+    "PT999H999M999S",
+    "PT1000H",
+    "PT1000S",
+    "PT2562047788015215H",
+    "PT2562047788015216H",
+    "-PT2562047788015216H",
+    "PT2562047788015215H30M7S",
+    "PT2562047788015215H30M8S",
+    "-PT2562047788015215H30M8S",
+    "PT2562047788015215H30M7.999999999S",
+    "PT2562047788015215.9H",
+    "PT2562047788015215.5H",
+    "PT153722867280912930M",
+    "PT153722867280912931M",
+    "PT153722867280912930.9M",
+    "PT9223372036854775807S",
+    "PT9223372036854775807.999999999S",
+    "PT9223372036854775808S",
+    "-PT9223372036854775808S",
+    "-PT9223372036854775808.5S",
+    "-PT9223372036854775809S",
+    "PT9223372036.854775807S",
+    "PT18446744073709551615S",
+    "PT18446744073709551616S",
+    "P18446744073709551616Y",
+    "PT99999999999999999999S",
+    "PT000000000000000000001S",
+    "PT0000000000000000000001S",
+    "PT00000000000000000000000S",
+    "P18446744073709551615D",
+    "P9223372036854775807Y",
+    # the printer's forms (round trips)
+    "P19998Y239976M1043497W7304484DT175307616H10518456960M631107417600S",
+    "-PT1H",
+    "PT2562047788015215H30M7.999999999S",
+    "-PT2562047788015215H30M8S",
+    "P1Y2M3DT4H5M6.789S",
+]
+for _i in SPAN_INPUTS:
+    case("span_parser_parse_span", _i)
+    case("span_parser_parse_duration", _i)
+
 # --- the oracle (oracle.py) ---
 
 FT = "jiff::fmt::temporal::"
@@ -1016,12 +1927,132 @@ def _separator_error(text):
     return {"found_byte": b}
 
 
+ORACLE.update(
+    {
+        "zoned_from_str": "fmt_zoned({a0}.parse::<jiff::Zoned>())",
+        "datetime_parser_parse_zoned": "fmt_zoned({DP0}.parse_zoned({a1}))",
+        "datetime_parser_parse_zoned_with": "fmt_zoned({DP0}.parse_zoned_with(&{DB1}, {a2}))",
+        "pieces_parse": FT + "Pieces::parse({a0})",
+        "datetime_parser_parse_pieces": "{DP0}.parse_pieces({a1})",
+        "datetime_parser_parse_time_zone": "{DP0}.parse_time_zone({a1}).map(fmt_parsed_tz)",
+        "datetime_parser_parse_time_zone_with": "{DP0}.parse_time_zone_with(&{DB1}, {a2}).map(fmt_parsed_tz)",
+        "iso_week_date_from_str": "{a0}.parse::<jiff::civil::ISOWeekDate>()",
+        "span_parser_parse_span": FT + "SpanParser::new().parse_span({a0})",
+        "span_parser_parse_duration": FT + "SpanParser::new().parse_duration({a0})",
+    }
+)
+
+# `fmt_zoned`: a parsed zoned datetime's JSON (tzdb.py's `tzdb_zoned`, a fixed offset's zone as itself);
+# `fmt_parsed_tz`: a parsed zone's (a POSIX zone through its printed text)
+ORACLE_OUT += """
+fn fmt_zoned(z: Result<jiff::Zoned, jiff::Error>) -> Result<TzdbZoned, jiff::Error> {
+    let z = z?;
+    if z.time_zone().iana_name().is_none() {
+        let json = tz_simple(z.time_zone());
+        return Ok(TzdbZoned(z, json));
+    }
+    tzdb_zoned(Ok(z))
+}
+
+fn fmt_parsed_tz(tz: jiff::tz::TimeZone) -> TzOut {
+    if tz.iana_name().is_none() && tz.to_fixed_offset().is_err() {
+        let text = jiff::fmt::temporal::DateTimePrinter::new().time_zone_to_string(&tz).unwrap();
+        return tz_posix_out(&text).unwrap();
+    }
+    fmt_tz(tz)
+}
+"""
+
+# the zones the parsed zoned datetimes and time zones find have their fat data in tzdb.py's oracle
+for _i in INPUTS + ZONED_INPUTS + TIME_ZONE_INPUTS:
+    for _name in re.findall(r"\[!?([A-Za-z_][^\]=]*)\]", _i) + ([_i] if _i in TIME_ZONE_INPUTS else []):
+        _f = tzdb._fixture(_name)
+        assert _f is None or _f[0] in tzdb._FOUND, _name
+
+_FIXED.update(
+    {
+        "an empty string is not a valid time zone": "temporal_empty_time_zone",
+        "failed to find time zone annotation in square brackets, which is required for parsing a zoned datetime": (
+            "temporal_missing_time_zone_annotation"
+        ),
+        "expected two digit week number, but found end of input": "temporal_expected_two_digit_week_number",
+        "expected one digit weekday, but found end of input": "temporal_expected_one_digit_weekday",
+        "expected to find date unit designator suffix (`Y`, `M`, `W` or `D`), but found end of input": (
+            "temporal_expected_date_designator_found_end_of_input"
+        ),
+        "expected to find duration beginning with `P` or `p`, but found end of input": (
+            "temporal_expected_duration_designator_found_end_of_input"
+        ),
+        "parsing ISO 8601 duration in this context requires that the duration contain a time component and no "
+        "components of days or greater": "temporal_expected_time_designator",
+        "expected to find time unit designator suffix (`H`, `M` or `S`), but found end of input": (
+            "temporal_expected_time_designator_found_end_of_input"
+        ),
+        "found a time designator (`T` or `t`) in an ISO 8601 duration string, but did not find any time units": (
+            "temporal_expected_time_units"
+        ),
+    }
+)
+_BYTES += [
+    (
+        "expected to find date unit designator suffix (`Y`, `M`, `W` or `D`), but found `",
+        "` instead",
+        "temporal_expected_date_designator_found_byte",
+    ),
+    (
+        "expected to find duration beginning with `P` or `p`, but found `",
+        "` instead",
+        "temporal_expected_duration_designator_found_byte",
+    ),
+    (
+        "expected to find time unit designator suffix (`H`, `M` or `S`), but found `",
+        "` instead",
+        "temporal_expected_time_designator_found_byte",
+    ),
+]
+_INT.update(
+    {
+        "failed to parse two digit integer as week number: ": "temporal_parse_week_number_two_digit",
+        "failed to parse one digit integer as weekday: ": "temporal_parse_weekday_one_digit",
+    }
+)
+_SEPARATORS["failed to parse separator after week number: "] = "temporal_failed_separator_after_week_number"
+_WEEK_PREFIX = "failed to parse week number prefix in date: expected `W` or `w`, but found "
+_WEEK_DATE = "parsed week date is not valid: "
+_TZDB_LOOKUP = "parsed apparent IANA time zone identifier, but the tzdb lookup failed: "
+
+
+def _part2_error(text):
+    """The `[variant, payload]` of the errors whose payloads part 2's parsing builds (a week date's, the tzdb
+    lookup's), or None."""
+    from .oracle import error_of
+
+    if text.startswith(_WEEK_PREFIX):
+        rest = text[len(_WEEK_PREFIX) :]
+        if rest == "end of input":
+            return ["temporal_failed_week_number_prefix_in_date", "end_of_input"]
+        assert rest.startswith("`") and rest.endswith("` instead"), text
+        return ["temporal_failed_week_number_prefix_in_date", {"found_byte": byte_of(rest[1 : -len("` instead")])}]
+    if text.startswith(_WEEK_DATE):
+        cause = error_of(text[len(_WEEK_DATE) :])
+        assert cause[0] == "bounds", text
+        return ["temporal_invalid_week_date", cause[1]]
+    if text.startswith(_TZDB_LOOKUP):
+        cause = error_of(text[len(_TZDB_LOOKUP) :])[0]
+        assert cause in ("tz_db_failed_time_zone", "tz_db_no_database_configured"), text
+        return ["temporal_failed_tzdb_lookup", None]
+    return None
+
+
 def oracle_error(text):
     """The `[variant, payload]` of a temporal or RFC 9557 parse error's text, or None for another error's."""
     from .oracle import _offset_of, error_of
 
     if text in _FIXED:
         return [_FIXED[text], None]
+    found = _part2_error(text)
+    if found is not None:
+        return found
     for prefix, suffix, variant in _BYTES:
         if text.startswith(prefix) and text.endswith(suffix) and len(text) > len(prefix) + len(suffix):
             (b,) = unescape(text[len(prefix) : -len(suffix)])

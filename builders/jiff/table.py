@@ -28,7 +28,7 @@ PARTS = {
     "fmt_util": 1,
     "fmt_temporal": 3,
     "fmt_rfc2822": 2,
-    "fmt_temporal_parse": 2,
+    "fmt_temporal_parse": 5,
     "fmt_strtime": 4,
 }
 

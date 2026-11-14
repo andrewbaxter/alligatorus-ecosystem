@@ -239,7 +239,8 @@ def error_of(text):
 def expected(output):
     """The expected values of the Rust-evaluated cases (`_rust_cases`), from the program's output."""
     out = []
-    lines = output.splitlines()
+    # one line per case (`\n` only: an error text may hold another line break, a `\x0b` of a time zone name)
+    lines = output.rstrip("\n").split("\n")
     cases = _rust_cases()
     assert len(lines) == len(cases), (len(lines), len(cases))
     for c, line in zip(cases, lines):
