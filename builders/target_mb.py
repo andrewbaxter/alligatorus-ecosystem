@@ -6594,8 +6594,10 @@ FLAT_EXPORTS = ["flat_slots", "flat_split", "flat_join"]
 # (`val`, e.g. "wval"), instruction object (`inst`) and tuple aspect (`tuple`); `comps(e, st, val)`, statements binding
 # `qcs` to the components (code values) of the composite value `val` of type `st`; `part_t(e)`, `part_of(e, v)` and
 # `whole(e, ty, parts)`: the type of a built composite's component, one from the built value `v`, and the composite
-# value of `ty` over them.
-FlatTarget = namedtuple("FlatTarget", ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole"])
+# value of `ty` over them; `leaf(e, cv)`, the leaf code value `cv` as a value its view as another type (a slot type or
+# back) reads the same: a value in a place whose read takes its width from the value's type is read out first (its
+# code after `cv`'s), a target whose leaf and slot types share their representation yields `cv`.
+FlatTarget = namedtuple("FlatTarget", ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole", "leaf"])
 
 
 def _flat_retyped(e, ft, value, type_):
@@ -6648,9 +6650,10 @@ def flat_defs(e, x, ft):
 def flat_impls(e, x, ft):
     """A value flattened to its scalar leaves, for a shared-slot layout (collections/union.py), beside the target's
     `h_flat_slot`/`h_flat_slots`: `flat_split{xx, loc, cv}` is `{code, leaves}`, the leaves of the value `cv` (each
-    viewed as its slot type) and the code of `cv`, of its literal parts and of their extraction, in order;
-    `flat_join{xx, loc, ty, leaves}` is the value of `ty` over leaves of its slot types (each viewed as its leaf type),
-    with the leaves' code in order (`h_flat_build` builds it, consuming the leaves from `at`)."""
+    read out of its place, `ft.leaf`, and viewed as its slot type) and the code of `cv`, of its literal parts and of
+    their extraction, in order; `flat_join{xx, loc, ty, leaves}` is the value of `ty` over leaves of its slot types
+    (each read out of its place and viewed as its leaf type), with the leaves' code in order (`h_flat_build` builds
+    it, consuming the leaves from `at`). A view never retypes a place: its read would take the view's width."""
     fn_impl(
         e,
         x,
@@ -6680,6 +6683,9 @@ def flat_impls(e, x, ft):
                     ret_m(e, e.rec(p("code", _flat_code_of(e, e.v("fo"))), p("leaves", e.v("lv")))),
                 ),
             ),
+            # `cv`'s code is in `fo` already: the leaf is read out of a place from its bare value
+            e.let("fl", ft.leaf(e, cv_of(e, code_none(e, loc(e)), _flat_val_of(e, ft, a(e, "cv"))))),
+            append_code(e, e.v("fo"), cve_code(e, e.v("fl"))),
             push(
                 e,
                 e.v("lv"),
@@ -6689,7 +6695,7 @@ def flat_impls(e, x, ft):
                     _flat_retyped(
                         e,
                         ft,
-                        _flat_val_of(e, ft, a(e, "cv")),
+                        _flat_val_of(e, ft, e.v("fl")),
                         hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", e.v("st"))),
                     ),
                 ),
@@ -6754,8 +6760,9 @@ def flat_impls(e, x, ft):
                 a(e, "leaves"),
                 "jl",
                 e.seq(
-                    append_code(e, e.v("jo"), cve_code(e, e.v("jl"))),
-                    push(e, e.v("jv"), _flat_val_of(e, ft, e.v("jl"))),
+                    e.let("jf", ft.leaf(e, e.v("jl"))),
+                    append_code(e, e.v("jo"), cve_code(e, e.v("jf"))),
+                    push(e, e.v("jv"), _flat_val_of(e, ft, e.v("jf"))),
                 ),
             ),
             e.let(

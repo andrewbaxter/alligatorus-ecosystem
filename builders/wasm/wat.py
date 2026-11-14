@@ -960,6 +960,15 @@ def _xmod_must(e):
     )
 
 
+def _xmod_known(e):
+    """The current wasm module from `arg.xx` in a host function with no error channel (the target is this one)."""
+    return e.call_m(
+        e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx(e), "target"), lt(e, "wtarget"))),
+        "mod",
+        e.tup(),
+    )
+
+
 def _fresh(e, mod, ty_):
     return e.call_m(mod, "fresh", ty_)
 
@@ -1207,6 +1216,9 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                 e.if_only(not_skipped("ei"), push(e, e.v("out"), _inst0_bare(e, "end"))),
             ),
         ),
+        # every arm ended: control never reaches past the `end`s, which wasm's validator doesn't see (an `if` falls
+        # through by its type), so `unreachable` makes the stack after them polymorphic, as any value position needs
+        e.if_only(e.fld(e.v("st"), "ended"), push(e, e.v("out"), _inst0(e, loc(e), "trap"))),
         *tm.arms_finish(e, _code_of(e, e.v("out")), "if"),
         e.let("rv", _fresh_val(e, e.v("mod"), e.fld(e.v("st"), "ty", "value"))),
         _setl_val(e, loc(e), e.v("out"), e.v("rv")),
@@ -2488,6 +2500,9 @@ FLAT = tm.FlatTarget(
     part_t=lambda e: lt(e, "wval"),
     part_of=lambda e, v: v,
     whole=_wval_multi,
+    # a place (a frame slot or memory) is read with its type's width (an i8 field's `load8_s`): a leaf is materialized
+    # (a value in no place comes back as it is) before its view as a slot type (an i32) or back
+    leaf=lambda e, cv: hf_rec(e, "h_mat", e.p("loc", loc(e)), e.p("mod", _xmod_known(e)), e.p("cv", cv)),
 )
 
 
@@ -11555,6 +11570,9 @@ def module(e):
                         push(e, e.v("out"), _br_inst(e, e.v("head"))),
                     ),
                     push(e, e.v("out"), _inst0_bare(e, "end")),
+                    # a loop is left only by a branch out of it: past its `end` (which wasm's validator takes to fall
+                    # through) the stack is made polymorphic, as any value position needs
+                    push(e, e.v("out"), _inst0(e, loc(e), "trap")),
                     e.ret(
                         ok_cve(
                             e,

@@ -212,6 +212,19 @@ CASES = [
         [Fn("find", [("n", "t")], "t", [], False)],
     ),
     Case(
+        "c7",
+        "a valued `if` whose else arm never falls through: an `if` both of whose branches leave the function, a loop "
+        "left only by a return",
+        [
+            expr("c7_near", NUMERIC, ["t", "leave"]),
+            expr("c7_mid", NUMERIC, ["t", "leave"]),
+            expr("c7_far", NUMERIC, ["t", "leave"]),
+            expr("c7_loop_near", NUMERIC, ["t", "spin"]),
+            expr("c7_loop_far", NUMERIC, ["t", "spin"]),
+        ],
+        [Fn("leave", [("n", "t")], "t", [], False), Fn("spin", [("n", "t")], "t", [], False)],
+    ),
+    Case(
         "f1",
         "functions of 0, 1 and 3 parameters, a bool parameter",
         [
@@ -297,6 +310,13 @@ CASES = [
         "an option: some, none, match",
         [block("d7_some", NUMERIC, ["t", "O"]), block("d7_none", NUMERIC, ["t", "O"])],
         decls=[_O],
+    ),
+    Case(
+        "d10",
+        "an option made of a field of a struct local, matched where it is made and where a function returns it",
+        [block("d10_local", NUMERIC, ["t", "P", "O"]), block("d10_returned", NUMERIC, ["t", "O", "some_x"])],
+        [Fn("some_x", [("a", "t")], "O", [], False)],
+        decls=[_P, _O],
     ),
     Case(
         "d8",

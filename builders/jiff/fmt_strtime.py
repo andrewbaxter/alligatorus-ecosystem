@@ -21,9 +21,9 @@ format leniently, as jiff's `Display` does (it returns `fmt::Result`: an error i
 Errors: jiff's `FailedStrftime` context wraps every format error: the function names it. A format string's errors
 are a variant each (`strftime_<kind>`, found by `strtime_extension_parse` before anything is written); a directive
 lacking what it formats fails `strftime_directive_failure` (jiff's `DirectiveFailure` context: the directive byte
-jiff names, which is `H` for `%I` and `b` for `%h`, the colons and the cause, `strftime_requirement`; inside `%c`,
-`%x`, `%X` or `%r` also that custom directive, `custom`: jiff's chain `%c failed: strftime formatting failed: %Y
-failed: ...`). The conversions' errors are `strtime_<kind>`; their
+jiff names, which is `H` for `%I` and `b` for `%h`, the colons and the cause, `strftime_requirement`), inside `%c`,
+`%x`, `%X` or `%r` `strftime_custom_failure` (that custom directive and the failure: jiff's chain `%c failed:
+strftime formatting failed: %Y failed: ...`). The conversions' errors are `strtime_<kind>`; their
 contexts (`InvalidDate`, `InvalidISOWeekDate`, `RequiredDateForDateTime`, `RequiredTimeForDateTime`,
 `RequiredDateTimeForTimestamp`, `RangeTimestamp`) return the error they wrap (its variant tells them apart).
 
@@ -109,13 +109,13 @@ REQUIREMENT = enum(
     "zero_precision_float",
     "zero_precision_nano",
 )
-FAILURE = struct(
-    "strftime_failure", ("custom", O_I32), ("directive", "i32"), ("colons", "i8"), ("requirement", REQUIREMENT)
-)
+FAILURE = struct("strftime_failure", ("directive", "i32"), ("colons", "i8"), ("requirement", REQUIREMENT))
+CUSTOM_FAILURE = struct("strftime_custom_failure", ("custom", "i32"), ("failure", FAILURE))
 WEEKDAY_MISMATCH = struct("strtime_weekday_mismatch", ("parsed", WEEKDAY), ("got", WEEKDAY))
 
 error("strftime_colon_count", "i32")
 error("strftime_directive_failure", FAILURE)
+error("strftime_custom_failure", CUSTOM_FAILURE)
 error("strftime_expected_directive_after_colons")
 error("strftime_expected_directive_after_flag", "i32")
 error("strftime_expected_directive_after_width")
@@ -291,9 +291,11 @@ def broken_down_time_from_iso_week_date(c):
 )
 def broken_down_time_from_timestamp(c):
     """`From<Timestamp>`: the civil datetime in UTC, the UTC offset and the timestamp."""
-    # each field from its own conversion: a datetime local's fields read back wrong on wat (in `timestamp_strftime`)
-    fields = _datetime_fields(c, lambda: c.call("offset_to_datetime", c.call("offset_utc"), c.p("timestamp")))
-    return c.ret(_new_bdt(c, **fields, offset=c.call("offset_utc"), timestamp=c.p("timestamp")))
+    fields = _datetime_fields(c, lambda: c.v("dt"))
+    return c.seq(
+        c.let("dt", c.call("offset_to_datetime", c.call("offset_utc"), c.p("timestamp"))),
+        c.ret(_new_bdt(c, **fields, offset=c.call("offset_utc"), timestamp=c.p("timestamp"))),
+    )
 
 
 @fn("broken_down_time_from_zoned", [("zoned", ZONED)], BDT, calls=["meridiem_from_time", "time_zone_iana_name"])
@@ -1026,17 +1028,21 @@ def strtime_write_offset(c):
 
 def _require(c, directive, requirement, colons=0):
     """Fails with the directive's failure (jiff's `DirectiveFailure` context of the directive byte jiff names and
-    the colons), inside the custom directive the parameter `custom` names (unless zero). One `fail`: it is often a
-    value (a match arm's), which an `if_` of two fails isn't on wat."""
-    custom = c.if_(c.eq(c.p("custom"), k32(c, 0)), c.none(O_I32), c.some(O_I32, c.p("custom")))
-    failure = c.new(
-        FAILURE,
-        custom=custom,
-        directive=k32(c, ord(directive)) if isinstance(directive, str) else directive(),
-        colons=k8(c, colons) if isinstance(colons, int) else colons(),
-        requirement=c.enum(REQUIREMENT, requirement),
+    the colons), wrapped in the custom directive the parameter `custom` names (unless zero: `%c failed: ...`)."""
+
+    def failure():
+        return c.new(
+            FAILURE,
+            directive=k32(c, ord(directive)) if isinstance(directive, str) else directive(),
+            colons=k8(c, colons) if isinstance(colons, int) else colons(),
+            requirement=c.enum(REQUIREMENT, requirement),
+        )
+
+    return c.if_(
+        c.eq(c.p("custom"), k32(c, 0)),
+        c.fail("strftime_directive_failure", failure()),
+        c.fail("strftime_custom_failure", c.new(CUSTOM_FAILURE, custom=c.p("custom"), failure=failure())),
     )
-    return c.fail("strftime_directive_failure", failure)
 
 
 def _field_or_date(c, field, from_date, directive):
@@ -2152,13 +2158,12 @@ _FAILED_STRFTIME = "strftime formatting failed: "
 _FAILED_WIDTH = "failed to parse conversion specifier width: "
 
 
-def _failure(text, custom):
-    """The `strftime_failure` of `%<colons><directive> failed: <requirement>` inside the custom directive `custom`
-    (an option's JSON)."""
+def _failure(text):
+    """The `strftime_failure` of `%<colons><directive> failed: <requirement>`."""
     assert text.startswith("%"), text
     colons = len(text) - len(text[1:].lstrip(":")) - 1
     directive, rest = text[1 + colons :].split(" failed: ", 1)
-    return {"custom": custom, "directive": _byte_of(directive), "colons": colons, "requirement": _REQUIREMENTS[rest]}
+    return {"directive": _byte_of(directive), "colons": colons, "requirement": _REQUIREMENTS[rest]}
 
 
 def oracle_error(text):
@@ -2171,9 +2176,9 @@ def oracle_error(text):
         if text.startswith("%") and " failed: " + _FAILED_STRFTIME in text:
             head, inner = text.split(" failed: " + _FAILED_STRFTIME, 1)
             assert len(head) == 2, text
-            return ["strftime_directive_failure", _failure(inner, {"some": _byte_of(head[1])})]
+            return ["strftime_custom_failure", {"custom": _byte_of(head[1]), "failure": _failure(inner)}]
         if text.startswith("%") and " failed: " in text:
-            return ["strftime_directive_failure", _failure(text, {"none": None})]
+            return ["strftime_directive_failure", _failure(text)]
         if text in _FIXED_ERRORS:
             return [_FIXED_ERRORS[text], None]
         if text.startswith(_FAILED_WIDTH):

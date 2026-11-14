@@ -24,13 +24,15 @@ BITS = {"int": 32, "uint": 32, "float": 32}
 EXCLUSIVE = ["chromium"]
 
 _NO_UNION = "GLSL has no tagged unions"
+_NO_OPTION = "GLSL has no option type"
 _NO_RECURSIVE = "GLSL has no recursive data types: no heap, no recursion"
 
 EXCLUSIONS = {
     "f3": "GLSL ES forbids recursion",
     "f4": "GLSL ES forbids recursion",
     "d6": _NO_UNION,
-    "d7": "GLSL has no option type",
+    "d7": _NO_OPTION,
+    "d10": _NO_OPTION,
     "d8": _NO_RECURSIVE,
     "d9": _NO_RECURSIVE,
     "o1": "GLSL has no interfaces or function values",

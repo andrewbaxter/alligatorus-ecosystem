@@ -1782,6 +1782,8 @@ FLAT = tm.FlatTarget(
     part_t=cve_t,
     part_of=lambda e, v: cv_of(e, code_none(e, loc(e)), v),
     whole=_lval_comps,
+    # a leaf's slot type is the llvm type of its own representation: a view of a place reads it alike
+    leaf=lambda e, cv: cv,
 )
 
 
