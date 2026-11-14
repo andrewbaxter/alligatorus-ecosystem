@@ -26,8 +26,8 @@ a position, giving the value parsed with the position after it (`fmt_parsed_*`):
   of its bits. `fmt_duration_units` is jiff's `DurationUnits` (each unit's u64 the same way, the fraction, the sign,
   the smallest and largest units): its setters return the new value; `fmt_duration_units_to_span` and
   `..._to_signed_duration` convert it as jiff does (the fast paths, the general ones with jiff's fallback spreading an
-  hour-or-smaller value past its span bound over the smaller units, `fmt_fractional_time_to_span`). Not ported
-  (friendly or unsigned only): `set_hms`, `to_unsigned_duration`.
+  hour-or-smaller value past its span bound over the smaller units, `fmt_fractional_time_to_span`). `set_hms` is
+  fmt_friendly_parse.py's, `to_unsigned_duration` unsigned_duration.py's.
 - `fmt_into_full` (jiff's `fmt::Error::IntoFull`) is the error of input remaining after a parsed value, its payload
   the count of the unparsed bytes."""
 

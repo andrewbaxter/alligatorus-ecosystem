@@ -34,6 +34,7 @@ from . import (
     tz,
     tzdb,
     tzif,
+    unsigned_duration,
     zic,
     zoned,
     zoned_arith,
@@ -192,6 +193,7 @@ def error_of(text):
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
     for area in [
+        unsigned_duration,
         fmt_friendly_parse,
         fmt_strtime_parse,
         fmt_temporal_parse,

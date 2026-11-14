@@ -85,8 +85,9 @@ Ported, in phases:
 4. formatting and parsing: Temporal / RFC 9557 / ISO 8601, RFC 2822, `strftime`/`strptime`, the friendly duration
    format
 
-Not ported: serde, `std::time` interop, Windows/Android system time zone discovery, `jiff-static`'s proc macros
-(the compile-time database embedding replaces them), logging.
+Not ported: serde, `std::time` interop beyond `Duration` (jiff's `UnsignedDuration`: unsigned_duration.py; no
+`SystemTime`), Windows/Android system time zone discovery, `jiff-static`'s proc macros (the compile-time database
+embedding replaces them), logging.
 
 ## Compiler changes
 
@@ -109,14 +110,16 @@ builders), Time, DateTime, SignedDuration (incl. i128 and f64 methods), Offset, 
 round builders, Span without a relative: about 300 functions, about 3900 oracle cases, all green on dynamic, wat, llvm
 and js (52 test roots). In progress: Span arithmetic relative to civil values (`relative.py`). Not yet: time zones and
 Zoned, formatting and parsing. Not ported by design: f32 methods (no f32 prim), panicking forms whose fallible twin is
-identical once panics are errors, UnsignedDuration conversions.
+identical once panics are errors. 2026-11-14: UnsignedDuration (`std::time::Duration`) ported
+(`unsigned_duration.py`: its API, the conversions, the `*_unsigned_duration` arithmetic and formats).
 
 ## Layout
 
 `builders/jiff/`: `spec.py` (declarations, bounds table), `core.py` (jiff.atz, `Ctx`), `kit.py` + `kit_dynamic.py`,
 `kit_native.py` (wat, llvm), `kit_js.py`, `checks.py` + `roots.py` + `table.py` (test roots), `cases.py` +
-`oracle.py`; the areas (`spec.AREAS`, in definition order): `int128.py`, `civil.py`, `time.py`, `duration.py`, `offset.py`, `timestamp.py`,
-`round.py`, `span.py`, `relative.py`. Test roots: one per target, area and part (`table.PARTS`, at most
+`oracle.py`; the areas (`spec.AREAS`, in definition order): `int128.py`, `civil.py`, `time.py`, `duration.py`,
+`offset.py`, `timestamp.py`, `round.py`, `span.py`, `relative.py`, ... (the time zone and format areas),
+`unsigned_duration.py`. Test roots: one per target, area and part (`table.PARTS`, at most
 `PART_CASES` cases a part: a root's module has a size limit).
 
 ## Text

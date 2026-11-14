@@ -8,8 +8,8 @@
   `friendly_span_printer_precision` with `fmt_precision` outside a `u8`. `friendly_fractional_unit_to_unit` is
   jiff's `From<FractionalUnit> for Unit`.
 - `friendly_span_printer_span_to_string`, `friendly_span_printer_duration_to_string` print a span and a signed
-  duration (its `print_span`, `print_duration` write the same text to a writer: not repeated). Unsigned durations
-  aren't ported.
+  duration (its `print_span`, `print_duration` write the same text to a writer: not repeated); unsigned_duration.py's
+  `friendly_span_printer_unsigned_duration_to_string` prints an unsigned one.
 - `span_display_alternate_to_string`, `signed_duration_display_alternate_to_string` are the types' alternate
   `Display` (`{:#}`): the default printer's text. (Their `Debug`, the default printer's text too, isn't repeated;
   SignedDuration's alternate `Debug` is no friendly format.)

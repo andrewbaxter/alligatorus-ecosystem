@@ -17,7 +17,8 @@ Printing:
   Offset's `Display` is tz.py's `offset_print`. The alternate forms (`{:#}` of Span, SignedDuration) are the
   friendly format's.
 - `span_printer` is jiff's temporal `SpanPrinter` (lowercase designators): `span_printer_span_to_string`,
-  `span_printer_duration_to_string` (a signed duration's). Unsigned durations aren't ported.
+  `span_printer_duration_to_string` (a signed duration's); unsigned_duration.py's
+  `span_printer_unsigned_duration_to_string` prints an unsigned one.
 
 `Pieces` (pieces.rs) is the struct `pieces`: a date, an optional time, an optional `pieces_offset` (`zulu` or
 `numeric(pieces_numeric_offset{offset, is_negative})`, `-00:00` being a zero offset that is negative) and an optional

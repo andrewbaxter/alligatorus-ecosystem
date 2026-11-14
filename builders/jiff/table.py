@@ -33,6 +33,7 @@ PARTS = {
     "fmt_strtime_parse": 2,
     "fmt_friendly": 4,
     "fmt_friendly_parse": 3,
+    "unsigned_duration": 5,
 }
 
 AREAS = list(PARTS)

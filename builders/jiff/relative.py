@@ -21,7 +21,8 @@
 - jiff asserts (panics) where a relative unit has no length (`unit_start_and_end`: `Span::total` of a zero span to a
   calendar unit): that's `span_relative_unit_zero_length` here.
 
-Not ported: `Zoned` references and `UnsignedDuration` arguments (std interop), the `From` conversions of the
+Not ported here: `Zoned` references (zoned_relative.py's) and `UnsignedDuration` arguments (unsigned_duration.py's
+`span_checked_add_unsigned_duration_relative`, ...). Not ported: the `From` conversions of the
 builders (`(Unit, Date)`, ...: the setters make the same values)."""
 
 import re
