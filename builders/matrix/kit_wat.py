@@ -30,6 +30,12 @@ CHECK_EXCLUSIONS = {}
 GAPS = {}
 
 
+def _finish(e):
+    from .. import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+
+    return e.ret(e.call(e.fld(e.v("lib"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render"))))
+
+
 def _imports(e, top):
     top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
     top.append(
@@ -59,7 +65,7 @@ NATIVE = kit_native.Native(
     fail=lambda e, body, index: e.call(body._lo("proc_exit"), e.mb.as_(e.n(index), body.ty("u32"))),
     exit_ok=lambda e, body: [],
     imports=_imports,
-    finish=lambda e: e.ret(e.call(e.fld(e.v("lib"), "build"), e.call_m0(e.v("m"), "render"))),
+    finish=lambda e: _finish(e),
 )
 
 

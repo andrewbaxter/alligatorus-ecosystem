@@ -19,6 +19,8 @@ from ..target_mb import (
     xx,
 )
 
+from .gen import object_lets
+
 SNIPPET = 2
 
 
@@ -112,14 +114,12 @@ def with_len(e, base_stmts, len_stmts):
     )
 
 
-def object_read(e, graph, type_handle, field_value, assign):
+def object_read(e, graph, type_handle, field_value, assign, empty):
     """Host: an object node's reading code (`node` bound): its struct from its fields' values (`field_value()` the
-    cve of the field port bound as `fp`), `assign(value)` storing it as the output's value (the port bound as
-    `p_out`)."""
-    from .gen import object_lets
-
+    cve of the field port bound as `fp`; `empty()` the cve of a struct without fields, None for the cast of the
+    empty record: gen.object_lets), `assign(value)` storing it as the output's value (the port bound as `p_out`)."""
     return e.seq(
         e.let("p_out", ib_call(e, "port_named", e.v("node"), e.s("output"))),
-        *object_lets(e, graph, type_handle, field_value),
+        *object_lets(e, graph, type_handle, field_value, empty),
         ret_code(e, S(e, e.seq(e.let("__o", graft(e, e.v("rec"))), assign(e.v("__o"))))),
     )

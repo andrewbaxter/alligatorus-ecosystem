@@ -4,6 +4,7 @@
 
 from ..apps import lowered
 from .wat import bind_types
+from .. import target_mb as tm
 
 
 def module(e):
@@ -40,5 +41,5 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

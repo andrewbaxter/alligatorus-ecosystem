@@ -3,7 +3,8 @@ the socket file `sock/.s.PGSQL.5432` under the working directory, the superuser 
 password `secret`), printing `pass` or `fail` per check: a trusted connection; a query with three columns (a number,
 a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag, no
 rows); the rows of a query over the table it made; a syntax error thrown as `server` with SQLSTATE 42601, the
-connection usable after it; closing; a cleartext password connection; a wrong password thrown as `server` with
+connection usable after it; a multi-statement query of two selects, whose result is the last statement's alone (its
+two fields, its one row of two columns, its tag); closing; a cleartext password connection; a wrong password thrown as `server` with
 SQLSTATE 28P01."""
 
 from ..apps import AppTest
@@ -23,6 +24,7 @@ TEXTS = [
     ("s_q3", "select a, b from t order by a"),
     ("s_q4", "selec bogus"),
     ("s_q5", "select 2"),
+    ("s_q6", "select 1; select 2 as b, 3 as c"),
 ]
 SYNTAX_ERROR = "42601"
 INVALID_PASSWORD = "28P01"
@@ -172,6 +174,14 @@ def module(e):
         check(e.v("syntax")),
         e.let("r5", call("query", e.v("c"), text("s_q5"))),
         check(col_is("r5", 0, 0, "2")),
+        e.let("r7", call("query", e.v("c"), text("s_q6"))),
+        check(len_is(e.fld(e.v("r7"), "fields"), 2)),
+        check(same(e.fld(e.call(e.fld(e.fld(e.v("r7"), "fields"), "at"), e.n(1)), "name"), "c")),
+        check(len_is(e.fld(e.v("r7"), "rows"), 1)),
+        check(len_is(e.fld(e.call(e.fld(e.fld(e.v("r7"), "rows"), "at"), e.n(0)), "columns"), 2)),
+        check(col_is("r7", 0, 0, "2")),
+        check(col_is("r7", 0, 1, "3")),
+        check(same(e.fld(e.v("r7"), "tag"), "SELECT 1")),
         call("close", e.v("c")),
     )
     password = e.seq(

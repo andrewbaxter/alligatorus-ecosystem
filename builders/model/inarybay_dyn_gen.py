@@ -13,6 +13,7 @@ from ..eco_mb import p
 from ..target_mb import (
     body,
     const_eval_in,
+    fail_ret,
     graft,
     loc,
     lt,
@@ -20,7 +21,7 @@ from ..target_mb import (
     xx,
 )
 from .gen import cf_impl, codec_lookup
-from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up  # noqa: F401
+from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, ret_code, up
 
 CONST_FNS = [
     "gen_init",
@@ -520,7 +521,8 @@ def values(e, L, top):
             ),
         ),
     )
-    # gen_eq((codec, net, a, b)): byte lists element-wise, scalars by `==`; other values can't be compared
+    # gen_eq((codec, net, a, b)): byte lists element-wise, scalars by `==`; other values can't be compared (the
+    # schema's error: the constant function's)
     del g
     cf_impl(
         e,
@@ -534,12 +536,14 @@ def values(e, L, top):
             e.match_of(
                 e.call_m0(e.v("ref"), "view"),
                 "__rv",
-                L.panic(
-                    e.s("values of "),
-                    e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("ref")),
-                    e.s(" can't be compared (net "),
-                    ib_call(e, "net_describe", e.v("net")),
-                    e.s(")"),
+                fail_ret(e)(
+                    e.cat(
+                        e.s("inarybay-dynamic: values of "),
+                        e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("ref")),
+                        e.s(" can't be compared (net "),
+                        ib_call(e, "net_describe", e.v("net")),
+                        e.s(")"),
+                    )
                 ),
                 p("bytes", ret_code(e, S(e, RT(e, "bytes_eq", graft(e, e.v("x")), graft(e, e.v("y")))))),
                 *[

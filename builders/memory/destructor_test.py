@@ -11,6 +11,7 @@ does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..apps import llvm_setup
+from .. import target_mb as tm
 
 ERR = "err"
 ERR_LOAN = "err_loan"
@@ -225,7 +226,7 @@ def module(e, mode):
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     elif mode in (ERR_BORROW, ERR_MOVE):
         # Two mutable borrows of one binding at once, or a move while a borrow is live, must not compile.
         second = (
@@ -257,7 +258,7 @@ def module(e, mode):
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     elif mode == ERR_LOAN:
         # A function returning a borrow of its own owned binding (dangling once the binding drops) must not compile:
         # a dependency (its result type, a borrow type, is made here without a lowering boundary) called from `bad`.
@@ -300,7 +301,7 @@ def module(e, mode):
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     elif mode == ERR_PLAIN:
         # A borrow of an owned binding as its plain under type (storable past the binding) must not compile; an
         # extern's argument is the one place that gets the plain value, so `puts(a)` compiles while `a as ptr` does
@@ -326,7 +327,7 @@ def module(e, mode):
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     else:
         raise AssertionError(mode)
     return top

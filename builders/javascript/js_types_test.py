@@ -198,7 +198,7 @@ def module(e):
     top.append(
         e.let(
             "out",
-            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))),
+            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
         )
     )
     top.append(

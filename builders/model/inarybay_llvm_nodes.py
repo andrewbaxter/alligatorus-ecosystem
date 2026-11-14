@@ -12,46 +12,80 @@ not bindable.
 """
 
 from ..eco_mb import p
-from ..target_mb import body, code_none, code_t, const_eval_in, cv_of, graft, loc, unwrap_cve_m, xx
+from ..target_mb import (
+    and_b,
+    asp_iface,
+    is_equal,
+    a,
+    bim,
+    body,
+    code_none,
+    code_t,
+    composite_parts,
+    const_eval_in,
+    cv_no,
+    cv_of,
+    cve_code,
+    cve_has,
+    cve_type,
+    cve_value,
+    fail_err,
+    fn_def,
+    fn_fails,
+    fn_impl,
+    graft,
+    hf_rec,
+    key_str,
+    loc,
+    lookup,
+    must_ok,
+    set_func,
+    ty_desc,
+    unwrap_cve_m,
+    value_type,
+    xx,
+)
 from .gen import by_constv, cf_impl
-from .iby_snip import object_read, with_len
+from .iby_snip import (
+    G,
+    S,
+    args,
+    ib,
+    ib_call,
+    key,
+    lo,
+    lo_key,
+    object_read,
+    push_code,
+    ret_code,
+    seq_codes,
+    up,
+    with_len,
+)
 from .inarybay_llvm_gen import (
     READ,
     WRITE,
-    G,
     LIB,
     M,
     RT,
-    S,
-    _bytes_lets,
-    _ref,
-    _tml,
-    args,
     assign_does,
-    bytes_lit,
+    bytes_lets,
     bytes_new,
     codec_spec,
     copy_bytes,
     field,
     i32,
-    ib_call,
     is_byte_vec,
-    key,
-    lend_of,
-    lo,
-    lo_key,
-    push_code,
-    ret_code,
     root_key,
-    seq_codes,
     slot_key,
     state,
     state_key,
     stop_key,
     taken,
     throw,
+    tm_ref,
+    tml,
     trap,
-    up,
     wrap,
 )
 
@@ -67,6 +101,7 @@ ARG_MODES = {
     "check": 7,
     "computed_check": 8,
     "computed_compute": 9,
+    "derive_write": 10,
 }
 
 
@@ -120,26 +155,11 @@ def _type_lets(e, port_var, bind):
 
 
 def _lend_lets(e, port_var, bind):
-    """Host lets: `_type_lets`, and the type the port's value is lent as (`bind_b`: `lend_of`)."""
+    """Host lets: `_type_lets`, and the type the port's value is lent as (`bind_b`: the net's `lent`, one type per net:
+    inarybay_llvm_gen.build)."""
     return [
         *_type_lets(e, port_var, bind),
-        e.let(
-            bind + "_b",
-            lend_of(
-                e,
-                e.v(bind + "_ref"),
-                e.v(bind),
-                e.call_m0(e.v("codec"), "bytes"),
-                lambda name, ref: _tml(
-                    e,
-                    name,
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("graph", e.call_m0(e.v("codec"), "graph")),
-                    p("ref", ref),
-                ),
-            ),
-        ),
+        e.let(bind + "_b", e.call_m0(e.call_m(e.v("codec"), "info", e.v(bind + "_net")), "lent")),
     ]
 
 
@@ -153,10 +173,6 @@ def _len_lets(e, port_var):
         e.let("lsigned", e.match_of(view, "__li", panic, p("int", e.fld(e.v("__li"), "signed")))),
         e.let("lbits", e.match_of(view, "__li", panic, p("int", e.fld(e.v("__li"), "bits")))),
     ]
-
-
-def _with_len(e, base, len_stmts):
-    return with_len(e, base, len_stmts)
 
 
 def _checked_len(e, n_expr):
@@ -174,16 +190,27 @@ def _checked_len(e, n_expr):
 
 
 def _eof_check(e, n_expr):
-    """Snippet: an eof error when fewer than `n_expr` (a binding or constant) bytes remain in the region (a
-    negative count is one too)."""
+    """Snippet: an eof error when fewer than `n_expr` (a binding or constant, 0 or more: `_count`) bytes remain in the
+    region."""
     return e.if_only(
-        e.if_else(
-            e.mb.operator_lt(n_expr, e.n(0)),
-            _true(e),
-            e.mb.operator_lt(e.mb.operator_sub(e.v("__end"), e.v("__pos")), n_expr),
-        ),
+        e.mb.operator_lt(e.mb.operator_sub(e.v("__end"), e.v("__pos")), n_expr),
         throw(e, "eof", [("needed", n_expr)], e.v("__pos")),
     )
+
+
+def _count(e, bind, value):
+    """Snippet statements binding `bind` (an i32) to the count or position `value` (an integer of any width, read
+    from the input or yielded by a node function): a `range` error (31 bits) unless it is 0 or more and fits a
+    position, so no count is negative or wrapped where it is used."""
+    w = e.v(bind + "_w")
+    return [
+        e.let(bind + "_w", wrap(e, value, M(e, "t_i64"))),
+        e.if_only(
+            e.not_(RT(e, "iby_fits", w, i32(e, e.n(31)), _false(e))),
+            throw(e, "range", [("value", w), ("bits", i32(e, e.n(31)))], e.v("__pos")),
+        ),
+        e.let(bind, wrap(e, w, M(e, "t_i32"))),
+    ]
 
 
 def _bump(e, n_expr):
@@ -249,7 +276,7 @@ def _info(e, name, ref_expr, bind):
     """Host let: themodel-llvm's `name` info (`list_of`, `option_of`) of `ref_expr` as `bind`."""
     return e.let(
         bind,
-        _tml(
+        tml(
             e,
             name,
             p("xx", xx(e)),
@@ -270,15 +297,132 @@ def _valued(e, label, *stmts):
     return e.mb.labeled(label, e.seq(*stmts[:-1], e.mb.return_to(label, stmts[-1])))
 
 
-def _by_constv(e, tv, build, valued=False):
-    """Host: `build(kind)` for the kind of the constv `tv` (gen.by_constv; text and bytes reach code through
-    `gen_lit`); `valued`: the match yields `build`'s value."""
-    return by_constv(e, tv, build, (lambda label, *stmts: _valued(e, label, *stmts)) if valued else None)
+def lit_lets(e, which):
+    """Host lets (`node`, `codec` bound): `lit_p`, the data dependency (a constant byte array of the module) holding
+    a literal of the node: its own (`which` -1: a delimiter, a signature, a constant's text or bytes) or the tag of
+    its variant `which` (an enum's), one dependency per literal of the codec (`codec.lits`, by the node and the
+    index); `lit_n`, its length (`lit_dep`, a function of its own: inlined at every literal site it made `gen_node`'s
+    body too large for one JVM method). Generated code reads it in place (`lit_ptr`, `lit_len`): no literal is built
+    at run time."""
+    return [
+        e.let("__ld", e.call(e.lower(e.v("lit_dep")), e.tup(e.v("codec"), e.v("node"), which))),
+        e.let("lit_p", e.mb.field(e.v("__ld"), e.n(0))),
+        e.let("lit_n", e.mb.field(e.v("__ld"), e.n(1))),
+    ]
 
 
-def _const_cond(e, kind, value, which=None):
+def lit_fn(e, top):
+    """`lit_dep((codec, node, which))`: the data dependency holding the node's literal `which` (lit_lets) and its
+    length, made once per literal of the codec (`codec.lits`)."""
+    ub = e.mb.builtin("types", "ubyte")
+    canon = lambda k: e.call(e.eval_builtin("constkey_canonical"), key(e, k))  # noqa: E731
+    lits = e.call_m0(e.v("codec"), "lits")
+
+    def constv_bytes(tv):
+        return e.match_of(
+            tv,
+            "__lc",
+            e.mb.panic(e.s("inarybay-llvm: a literal that is not text or bytes")),
+            p(
+                "str",
+                e.foreach(
+                    e.call(e.mb.eval_str_utf8(), e.fld(e.v("__lc"), "v")),
+                    "__sb",
+                    e.push(e.fld(e.v("lit"), "v"), e.call_m(e.v("__sb"), "wrap", ub)),
+                ),
+            ),
+            p("bytes", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lc"), "v"))),
+        )
+
+    set_func(
+        e,
+        top,
+        "inarybay_llvm",
+        "lit_dep",
+        e.tup(e.fld(e.v("codec"), "type"), ib(e, "types", "node"), e.mb.types_int()),
+        e.tup(e.mb.eval_value(), e.mb.types_int()),
+        e.seq(
+            e.let("codec", e.mb.field(e.v("arg"), e.n(0))),
+            e.let("node", e.mb.field(e.v("arg"), e.n(1))),
+            e.let("lit", e.rec(p("v", e.list_new(ub)))),
+            e.let("lit_w", e.mb.field(e.v("arg"), e.n(2))),
+            e.if_else(
+                e.mb.operator_lt(e.v("lit_w"), e.int_of(0)),
+                e.match_of(
+                    e.fld(e.v("node"), "kind"),
+                    "__lk",
+                    e.mb.panic(e.s("inarybay-llvm: a node without a literal")),
+                    p("delimited_bytes", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lk"), "delimiter"))),
+                    p("scan_back", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lk"), "signature"))),
+                    p("const_", constv_bytes(e.fld(e.v("__lk"), "value"))),
+                ),
+                constv_bytes(e.fld(e.call_m(e.fld(e.v("node"), "variants"), "get", e.v("lit_w")), "tag")),
+            ),
+            e.let("lit_n", e.fld(e.fld(e.v("lit"), "v"), "len")),
+            e.let(
+                "lit_k",
+                key(
+                    e, e.cat(e.s("l"), canon(e.fld(e.v("node"), "uid")), e.s("/"), e.call_m0(e.v("lit_w"), "to_string"))
+                ),
+            ),
+            e.if_only(
+                e.not_(e.call_m(lits, "has", e.v("lit_k"))),
+                e.seq(
+                    e.let("lit_vs", e.list_new(e.mb.types_int())),
+                    e.foreach(
+                        e.fld(e.v("lit"), "v"),
+                        "__lb",
+                        e.push(e.v("lit_vs"), e.call_m(e.v("__lb"), "wrap", e.mb.types_int())),
+                    ),
+                    e.call_m(
+                        lits,
+                        "put",
+                        e.tup(
+                            e.v("lit_k"),
+                            e.call(
+                                e.lower(e.fld(e.v("lib"), "data_dep")),
+                                e.rec(
+                                    p("name", e.cat(e.s("iby_lit_"), e.fld(e.v("node"), "id"))),
+                                    p("elem", e.lower(e.v("t_u8"))),
+                                    p("values", e.v("lit_vs")),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(e.tup(e.call_m(lits, "get", e.v("lit_k")), e.v("lit_n"))),
+        ),
+    )
+
+
+def _lits(e, kind, which):
+    """Host lets of the constant's literal (`lit_lets`) when its kind holds one (text or bytes)."""
+    return lit_lets(e, which) if kind in ("str", "bytes") else []
+
+
+def lit_ptr(e):
+    """Snippet: the pointer to the literal's bytes (`lit_lets` bound)."""
+    return e.call(lo(e, "lit_p"), e.tup())
+
+
+def lit_len(e):
+    """Snippet: the literal's length, an i32 (`lit_lets` bound)."""
+    return i32(e, lo(e, "lit_n"))
+
+
+def _append(e, vec, ptr, n):
+    """Snippet statements appending the `n` bytes at `ptr` to the byte vec `vec` (a place)."""
+    return [
+        e.let("__ao", e.fld(vec, "len")),
+        e.call(e.fld(vec, "zeroed"), e.mb.operator_add(e.v("__ao"), n)),
+        RT(e, "iby_copy", e.mb.operator_add(e.fld(vec, "data"), e.v("__ao")), ptr, n),
+    ]
+
+
+def _const_cond(e, kind, value):
     """Snippet: whether `value` (a snippet expression of the constant's type: a byte vec for text and bytes) equals
-    the constant (`tvv`/`tvb` host locals)."""
+    the constant (`tvv` host local; text and bytes: the literal `lit_lets` bound)."""
     if kind == "int":
         return e.eq(wrap(e, value, M(e, "t_i64")), e.mb.as_(lo(e, "tvv"), M(e, "t_i64")))
     if kind == "bool":
@@ -287,25 +431,18 @@ def _const_cond(e, kind, value, which=None):
         e,
         "__cc",
         e.let("__cx", value),
-        *bytes_lit(e, "__cl", which),
-        RT(
-            e,
-            "iby_bytes_eq",
-            e.fld(e.v("__cx"), "data"),
-            e.fld(e.v("__cx"), "len"),
-            e.fld(e.v("__cl"), "data"),
-            e.fld(e.v("__cl"), "len"),
-        ),
+        RT(e, "iby_bytes_eq", e.fld(e.v("__cx"), "data"), e.fld(e.v("__cx"), "len"), lit_ptr(e), lit_len(e)),
     )
 
 
-def _const_value(e, kind, type_var, which=None):
-    """Snippet: the constant as a value of the type bound as `type_var` (text and bytes: a new owned byte vec)."""
+def _const_value(e, kind, type_var):
+    """Snippet: the constant as a value of the type bound as `type_var` (text and bytes: a new owned byte vec, a copy
+    of the literal `lit_lets` bound: the value is stored)."""
     if kind == "int":
         return e.mb.as_(lo(e, "tvv"), lo(e, type_var))
     if kind == "bool":
         return e.mb.as_(lo(e, "tvv"), M(e, "t_i1"))
-    return _valued(e, "__cv", *bytes_lit(e, "__cvb", which), taken(e, e.v("__cvb"), "btype"))
+    return _valued(e, "__cv", *copy_bytes(e, "__cvb", lit_ptr(e), lit_len(e)), taken(e, e.v("__cvb"), "btype"))
 
 
 def _loop(e, label, cond, *stmts):
@@ -319,11 +456,195 @@ def _host_loop(e, label, cond, *stmts):
     return e.mb.labeled(label, e.mb.loop(e.seq(e.if_only(e.not_(cond), e.mb.return_label(label)), *stmts)))
 
 
-def _fn_call(e, fn_var, mode):
-    """Snippet: the node's function (the host local `fn_var`) called with the argument record of `mode`."""
-    return e.call(
-        lo(e, fn_var), G(e, "gen_args", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "node"), e.n(ARG_MODES[mode]))
+def fn_eval(e, top):
+    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering
+    it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns;
+    anything else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope nested in
+    the generator's where each field of the record is bound under its key through its type's bind aspect (as
+    destructor.atz evaluates a `destroy` body with `self` bound; the body throws as the generator's context does (the
+    generated function's exception type); a field that is the constant `()`, the `context` or
+    `inputs` of a node without ports, binds as an empty composite); the result's code is the record's, the bindings',
+    the body's and the scope's drop (the bindings end: a lent value's borrow is released) in order, its value the
+    body's (none for a statement body)."""
+    ck = e.mb.types_constkey()
+    cve_t = e.mb.types_cve()
+    fn_def(
+        e,
+        top,
+        "inarybay_llvm",
+        "node_fn",
+        e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("fn", e.mb.eval_value()), p("fa", cve_t)),
+        cve_t,
     )
+    fn_fails(e, "node_fn")
+    fn_impl(
+        e,
+        top,
+        "node_fn",
+        body(
+            e,
+            e.let("fnk", lookup(e, xx(e), value_type(e, a(e, "fn")), asp_iface(e, "const_dynamic"))),
+            e.if_only(
+                e.not_(
+                    and_b(
+                        e,
+                        e.fld(e.v("fnk"), "is_some"),
+                        is_equal(
+                            e,
+                            xx(e),
+                            e.mb.types_expr(),
+                            bim(e, asp_iface(e, "const_dynamic"), "dynamic_form", e.fld(e.v("fnk"), "value"), xx(e)),
+                        ),
+                    )
+                ),
+                fail_err(
+                    e,
+                    loc(e),
+                    e.cat(
+                        e.s("node function: the schema's function must be a staged body (types.expr), not "),
+                        ty_desc(e, value_type(e, a(e, "fn"))),
+                    ),
+                ),
+            ),
+            e.let("fnx", e.call(e.eval_builtin("expr_cell"), a(e, "fn"))),
+            e.let("parts", composite_parts(e, a(e, "fa"), "record")),
+            e.let("entries", e.map_new(ck, e.mb.eval_binding())),
+            e.let("codes", e.list_new(code_t(e), cve_code(e, a(e, "fa")))),
+            e.foreach(
+                e.v("parts"),
+                "en",
+                e.seq(
+                    e.let("pcv", must_ok(e, e.fld(e.v("en"), "value"))),
+                    e.let("pb", lookup(e, xx(e), cve_type(e, e.v("pcv")), e.mb.eval_aspect_bind())),
+                    e.if_only(
+                        e.not_(e.fld(e.v("pb"), "is_some")),
+                        fail_err(
+                            e,
+                            loc(e),
+                            e.cat(
+                                e.s("node function: the argument "),
+                                key_str(e, e.fld(e.v("en"), "key")),
+                                e.s(" cannot be bound: "),
+                                ty_desc(e, cve_type(e, e.v("pcv"))),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "br",
+                        must_ok(
+                            e,
+                            bim(
+                                e,
+                                e.mb.eval_aspect_bind(),
+                                "bind",
+                                e.fld(e.v("pb"), "value"),
+                                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("pcv"))),
+                            ),
+                        ),
+                    ),
+                    e.push(e.v("codes"), e.fld(e.v("br"), "code")),
+                    e.call_m(e.v("entries"), "put", e.tup(e.fld(e.v("en"), "key"), e.fld(e.v("br"), "binding"))),
+                ),
+            ),
+            e.let(
+                "sc",
+                e.call(e.eval_builtin("scope_nested"), e.rec(p("xx", xx(e)), p("entries", e.v("entries")))),
+            ),
+            e.let(
+                "ctx",
+                e.call(
+                    e.eval_builtin("expr_context"),
+                    e.rec(
+                        p("scope", e.v("sc")),
+                        p("target", e.fld(xx(e), "target")),
+                        p("vx", e.fld(xx(e), "vx")),
+                        p("exception_type", e.fld(xx(e), "current_exception_type")),
+                    ),
+                ),
+            ),
+            e.let("r", must_ok(e, const_eval_in(e, e.v("ctx"), loc(e), e.v("fnx")))),
+            e.push(e.v("codes"), cve_code(e, e.v("r"))),
+            # the arguments' bindings end with the body (a lent value's borrow is released: its owner lives on)
+            e.push(
+                e.v("codes"),
+                must_ok(
+                    e,
+                    e.call(
+                        e.eval_builtin("drop_scope"),
+                        e.rec(p("xx", e.v("ctx")), p("loc", loc(e)), p("fork", e.b(False))),
+                    ),
+                ),
+            ),
+            e.let(
+                "code",
+                must_ok(
+                    e,
+                    bim(
+                        e,
+                        e.mb.eval_target(),
+                        "seq",
+                        e.fld(xx(e), "target"),
+                        e.rec(p("loc", loc(e)), p("entries", e.v("codes"))),
+                    ),
+                ),
+            ),
+            e.ret(
+                e.if_else(
+                    cve_has(e, e.v("r")),
+                    cv_of(e, e.v("code"), cve_value(e, e.v("r"))),
+                    cv_no(e, e.v("code")),
+                )
+            ),
+        ),
+    )
+
+
+def _fn_lets(e, fn_var, fn_expr, mode):
+    """Host statements binding the node's function `fn_var` (`fn_expr`: the schema's value, a staged body: a constant
+    `types.expr`, iby_llvm_fns) and `__fv`, its code value over the argument record of `mode` (`node_fn`,
+    `fn_eval`)."""
+    return [
+        e.let(fn_var, fn_expr),
+        e.let(
+            "__fv",
+            unwrap_cve_m(
+                e,
+                hf_rec(
+                    e,
+                    "node_fn",
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("fn", e.v(fn_var)),
+                    p(
+                        "fa",
+                        S(
+                            e,
+                            G(
+                                e,
+                                "gen_args",
+                                lo(e, "codec"),
+                                lo_key(e, "scope"),
+                                lo_key(e, "node"),
+                                e.n(ARG_MODES[mode]),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    ]
+
+
+def _fn_call(e, fn_var, mode):
+    """Snippet: the node's function called with the argument record of `mode`: a procedure (`call_*`: an llvm
+    dependency, the host local `fn_var`) is called in the code; any other node function's code (`__fv`, `_fn_lets`)
+    is spliced."""
+    if mode in ("call_read", "call_write"):
+        return e.call(
+            lo(e, fn_var),
+            G(e, "gen_args", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "node"), e.n(ARG_MODES[mode])),
+        )
+    return graft(e, e.v("__fv"))
 
 
 def _results(e, res):
@@ -333,6 +654,7 @@ def _results(e, res):
 
 def node(e, top):
     """`gen_node((codec, scope, node, pass))`."""
+    lit_fn(e, top)
     nothing = ret_code(e, S(e, e.seq()))
 
     def dispatch(arms):
@@ -354,7 +676,7 @@ def node(e, top):
             e.let("stk", state_key(e, e.fld(e.v("scope"), "uid"))),
             e.let("ssk", slot_key(e, "s", e.fld(e.v("node"), "uid"))),
             e.let("spk", slot_key(e, "p", e.fld(e.v("node"), "uid"))),
-            *_bytes_lets(e),
+            *bytes_lets(e),
             e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
             e.let("bmut", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "mut")),
             e.if_only(e.eq(e.v("pass"), e.int_of(READ)), dispatch(_read_arms(e))),
@@ -400,7 +722,7 @@ def _read_arms(e):
                 _port(e, "p_len", "len"),
                 _port(e, "p_out", "output"),
                 S_(
-                    e.let("__n", wrap(e, _V(e, "p_len", False), M(e, "t_i32"))),
+                    *_count(e, "__n", _V(e, "p_len", False)),
                     _eof_check(e, e.v("__n")),
                     *copy_bytes(e, "__b", _here(e), e.v("__n")),
                     _bump(e, e.v("__n")),
@@ -411,10 +733,9 @@ def _read_arms(e):
         (
             "delimited_bytes",
             e.seq(
-                e.let("delim", e.fld(k, "delimiter")),
                 _port(e, "p_out", "output"),
+                *lit_lets(e, e.int_of(-1)),
                 S_(
-                    *bytes_lit(e, "__d"),
                     e.let(
                         "__i",
                         RT(
@@ -422,13 +743,13 @@ def _read_arms(e):
                             "iby_find",
                             _here(e),
                             e.mb.operator_sub(e.v("__end"), e.v("__pos")),
-                            e.fld(e.v("__d"), "data"),
-                            e.fld(e.v("__d"), "len"),
+                            lit_ptr(e),
+                            lit_len(e),
                         ),
                     ),
                     e.if_only(e.mb.operator_lt(e.v("__i"), e.n(0)), throw(e, "unterminated", (), e.v("__pos"))),
                     *copy_bytes(e, "__b", _here(e), e.v("__i")),
-                    _bump(e, e.mb.operator_add(e.v("__i"), e.fld(e.v("__d"), "len"))),
+                    _bump(e, e.mb.operator_add(e.v("__i"), lit_len(e))),
                     _A(e, "p_out", e.v("__b"), False),
                 ),
             ),
@@ -461,7 +782,7 @@ def _read_arms(e):
                 _port(e, "p_present", "present"),
                 _port(e, "p_out", "output"),
                 *_elem_lets(e, _first_elem(e)),
-                _info(e, "option_of", _ref(e, "option", e.v("elem_ref")), "oi"),
+                _info(e, "option_of", tm_ref(e, "option", e.v("elem_ref")), "oi"),
                 e.let("osome", e.call_m0(e.v("oi"), "some")),
                 e.let("onone", e.call_m0(e.v("oi"), "none")),
                 S_(
@@ -519,10 +840,10 @@ def _read_arms(e):
             "serial_custom",
             e.seq(
                 _port(e, "p_out", "output"),
-                e.let("fn_read", e.fld(k, "read")),
+                *_fn_lets(e, "fn_read", e.fld(k, "read"), "serial_read"),
                 S_(
                     e.let("__res", _fn_call(e, "fn_read", "serial_read")),
-                    e.let("__n", e.mb.as_(e.fld(e.v("__res"), "len"), M(e, "t_i32"))),
+                    *_count(e, "__n", e.fld(e.v("__res"), "len")),
                     _eof_check(e, e.v("__n")),
                     _bump(e, e.v("__n")),
                     e.let("__v", e.fld(e.v("__res"), "value")),
@@ -534,7 +855,7 @@ def _read_arms(e):
             "custom",
             e.seq(
                 _port(e, "p_out", "output"),
-                e.let("fn_read", e.fld(k, "read")),
+                *_fn_lets(e, "fn_read", e.fld(k, "read"), "custom_read"),
                 S_(e.let("__v", _fn_call(e, "fn_read", "custom_read")), _A(e, "p_out", e.v("__v"), False)),
             ),
         ),
@@ -542,12 +863,18 @@ def _read_arms(e):
             "derive",
             e.seq(
                 _port(e, "p_out", "output"),
-                e.let("fn_code", e.fld(k, "code")),
+                *_fn_lets(e, "fn_code", e.fld(k, "code"), "derive"),
                 S_(e.let("__v", _fn_call(e, "fn_code", "derive")), _A(e, "p_out", e.v("__v"), False)),
             ),
         ),
-        ("check", e.seq(e.let("fn_code", e.fld(k, "code")), S_(_fn_call(e, "fn_code", "check")))),
-        ("computed", e.seq(e.let("fn_check", e.fld(k, "check")), S_(_fn_call(e, "fn_check", "computed_check")))),
+        ("check", e.seq(*_fn_lets(e, "fn_code", e.fld(k, "code"), "check"), S_(_fn_call(e, "fn_code", "check")))),
+        (
+            "computed",
+            e.seq(
+                *_fn_lets(e, "fn_check", e.fld(k, "check"), "computed_check"),
+                S_(_fn_call(e, "fn_check", "computed_check")),
+            ),
+        ),
         (
             "assert_eq",
             e.seq(
@@ -566,13 +893,16 @@ def _read_arms(e):
             "const_",
             e.seq(
                 _port(e, "p_in", "input"),
-                _by_constv(
+                by_constv(
                     e,
                     e.fld(k, "value"),
-                    lambda kind: S_(
-                        e.if_only(
-                            e.not_(_const_cond(e, kind, _V(e, "p_in", False))), throw(e, "magic", (), e.v("__pos"))
-                        )
+                    lambda kind: e.seq(
+                        *_lits(e, kind, e.int_of(-1)),
+                        S_(
+                            e.if_only(
+                                e.not_(_const_cond(e, kind, _V(e, "p_in", False))), throw(e, "magic", (), e.v("__pos"))
+                            )
+                        ),
                     ),
                 ),
             ),
@@ -705,7 +1035,7 @@ def _array_read(e, k):
     return e.seq(
         _port(e, "p_out", "output"),
         *_elem_lets(e, _first_elem(e)),
-        _info(e, "list_of", _ref(e, "list", e.v("elem_ref")), "li"),
+        _info(e, "list_of", tm_ref(e, "list", e.v("elem_ref")), "li"),
         e.let("lnew", e.call_m0(e.v("li"), "new")),
         e.let("lown", e.call_m0(e.v("li"), "own")),
         e.let("mode", e.fld(k, "mode")),
@@ -713,10 +1043,7 @@ def _array_read(e, k):
             e.eq(e.v("mode"), e.int_of(0)),
             e.seq(
                 _port(e, "p_len", "len"),
-                code(
-                    e.mb.operator_lt(e.v("__ai"), e.v("__an")),
-                    e.let("__an", wrap(e, _V(e, "p_len", False), M(e, "t_i32"))),
-                ),
+                code(e.mb.operator_lt(e.v("__ai"), e.v("__an")), *_count(e, "__an", _V(e, "p_len", False))),
             ),
         ),
         e.if_only(
@@ -788,10 +1115,13 @@ def _enum_read(e):
             e.mb.operator_ge(e.v("vi"), e.int_of(0)),
             e.let("vr", e.call_m(e.v("vars"), "get", e.v("vi"))),
             e.let("vh", e.fld(e.v("vr"), "variant")),
-            e.let(
-                "cond",
-                _by_constv(e, e.fld(e.v("vr"), "tag"), lambda kind: S(e, _const_cond(e, kind, tag, lo(e, "vi"))), True),
+            e.let("condl", e.list_new(e.mb.types_cve())),
+            by_constv(
+                e,
+                e.fld(e.v("vr"), "tag"),
+                lambda kind: e.seq(*_lits(e, kind, e.v("vi")), e.push(e.v("condl"), S(e, _const_cond(e, kind, tag)))),
             ),
+            e.let("cond", e.call_m(e.v("condl"), "get", e.int_of(0))),
             e.let("tail", e.call_m(e.v("rest"), "get", e.int_of(0))),
             e.if_else(
                 e.eq(e.fld(e.fld(e.v("vr"), "element"), "len"), e.int_of(0)),
@@ -839,7 +1169,7 @@ def _sized_read(e):
             S(
                 e,
                 e.seq(
-                    e.let("__n", wrap(e, _V(e, "p_len", False), M(e, "t_i32"))),
+                    *_count(e, "__n", _V(e, "p_len", False)),
                     _eof_check(e, e.v("__n")),
                     e.let("__s0", e.v("__pos")),
                     e.let(
@@ -872,11 +1202,11 @@ def _sized_read(e):
 
 
 def _at_read(e, k):
-    """A positioned region: the element read at `pos` from the stream root's region's start (or before its end),
-    the position restored after."""
+    """A positioned region: the element read at `pos` from the stream root's region's start (an `eof` error past its
+    end) or before its end (a `before_start` error past its start), the position restored after."""
 
     def code(end, iso):
-        stmts = [e.let("__p0", wrap(e, _V(e, "p_pos", False), M(e, "t_i32")))]
+        stmts = [*_count(e, "__p0", _V(e, "p_pos", False))]
         if end:
             if iso:
                 stmts.append(
@@ -890,7 +1220,13 @@ def _at_read(e, k):
                 ),
             ]
         else:
-            stmts.append(e.let("__p", e.v("__p0")))
+            stmts += [
+                e.let("__p", e.v("__p0")),
+                e.if_only(
+                    e.mb.operator_gt(e.v("__p"), e.mb.operator_sub(e.v("__end"), e.v("__rbase"))),
+                    throw(e, "eof", [("needed", e.v("__p"))], e.v("__pos")),
+                ),
+            ]
         stmts += [
             e.let("__saved", e.v("__pos")),
             e.mb.set(e.v("__pos"), e.mb.operator_add(e.v("__rbase"), e.v("__p"))),
@@ -917,11 +1253,10 @@ def _scan_read(e, k):
     """A scanned region: the signature searched backwards in the last `max_distance` bytes of the stream root's
     region, the element read from after each match (an isolated region to the end; a candidate that fails to parse
     or leaves bytes after it is passed over) until one reads, else a `not_found` error."""
-    siglen = e.fld(e.v("__sig"), "len")
+    siglen = lit_len(e)
 
     def code(iso, seeks):
         stmts = [
-            *bytes_lit(e, "__sig"),
             e.let("__len", e.mb.operator_sub(e.v("__end"), e.v("__rbase"))),
             e.let(
                 "__wst",
@@ -946,7 +1281,7 @@ def _scan_read(e, k):
                         "iby_find_back",
                         e.mb.operator_add(e.v("__data"), e.v("__wst")),
                         e.v("__wn"),
-                        e.fld(e.v("__sig"), "data"),
+                        lit_ptr(e),
                         siglen,
                         e.v("__next"),
                     ),
@@ -995,10 +1330,10 @@ def _scan_read(e, k):
     return e.seq(
         _port(e, "p_out", "output"),
         *_elem_lets(e, _first_elem(e)),
-        _info(e, "option_of", _ref(e, "option", e.v("elem_ref")), "oi"),
+        _info(e, "option_of", tm_ref(e, "option", e.v("elem_ref")), "oi"),
         e.let("osome", e.call_m0(e.v("oi"), "some")),
         e.let("onone", e.call_m0(e.v("oi"), "none")),
-        e.let("sig", e.fld(k, "signature")),
+        *lit_lets(e, e.int_of(-1)),
         e.let("maxd", e.call_m(e.fld(k, "max_distance"), "wrap", e.mb.types_int())),
         e.let("iso", ib_call(e, "is_isolated", ib_call(e, "stream_root", e.v("scope")))),
         e.let("seeks", ib_call(e, "seeks_from_end", e.v("elem"))),
@@ -1011,8 +1346,18 @@ def _scan_read(e, k):
 
 
 def _object_read(e, k):
-    """An object: its fields' values taken into the struct."""
-    return object_read(e, e.v("gr"), e.fld(k, "type"), lambda: S(e, _TK(e, "fp")), lambda v: _A(e, "p_out", v, False))
+    """An object: its fields' values taken into the struct (one without fields is its type's zero: values.zero)."""
+    return object_read(
+        e,
+        e.v("gr"),
+        e.fld(k, "type"),
+        lambda: S(e, _TK(e, "fp")),
+        lambda v: _A(e, "p_out", v, False),
+        lambda: S(
+            e,
+            e.call(up(e, e.fld(e.v("values"), "zero")), e.lower(e.call_m(e.v("gr"), "type", e.fld(k, "type")))),
+        ),
+    )
 
 
 def _int(e, k, write):
@@ -1157,7 +1502,7 @@ def _write_arms(e):
                 _port(e, "p_len", "len"),
                 _port(e, "p_out", "output"),
                 *_len_lets(e, "p_len"),
-                _with_len(e, [], _checked_len(e, e.fld(_V(e, "p_out", True), "len"))),
+                with_len(e, [], _checked_len(e, e.fld(_V(e, "p_out", True), "len"))),
             ),
         ),
         (
@@ -1229,7 +1574,7 @@ def _write_arms(e):
                 *_elem_lets(e, _first_elem(e)),
                 _root_port(e, "elem", "p_out"),
                 *_len_lets(e, "p_len"),
-                _with_len(
+                with_len(
                     e,
                     [
                         e.let("__sb", _run(e, "elem", True)),
@@ -1272,13 +1617,12 @@ def _write_arms(e):
             e.seq(
                 _port(e, "p_out", "output"),
                 *_elem_lets(e, _first_elem(e)),
-                e.let("sig", e.fld(k, "signature")),
+                *lit_lets(e, e.int_of(-1)),
                 _root_port(e, "elem", "p_out"),
                 S_(
                     e.let("__eb", _run(e, "elem", True)),
-                    *bytes_lit(e, "__sb"),
-                    e.call(e.fld(e.v("__sb"), "extend"), e.call(e.fld(e.v("__eb"), "slice"), e.tup())),
-                    _seg_set(e, e.v("__sb")),
+                    *_append(e, field(e, state(e), "ssk"), lit_ptr(e), lit_len(e)),
+                    _seg_set(e, e.v("__eb")),
                 ),
             ),
         ),
@@ -1292,7 +1636,7 @@ def _write_arms(e):
         (
             "serial_custom",
             e.seq(
-                e.let("fn_write", e.fld(k, "write")),
+                *_fn_lets(e, "fn_write", e.fld(k, "write"), "serial_write"),
                 e.if_else(
                     e.eq(e.fld(ib_call(e, "inputs_of", e.v("node")), "len"), e.int_of(0)),
                     S_(new_w, _fn_call(e, "fn_write", "serial_write"), _seg_set(e, e.v("__w2"))),
@@ -1308,7 +1652,7 @@ def _write_arms(e):
         (
             "custom",
             e.seq(
-                e.let("fn_write", e.fld(k, "write")),
+                *_fn_lets(e, "fn_write", e.fld(k, "write"), "custom_write"),
                 e.if_else(
                     e.eq(e.fld(ib_call(e, "inputs_of", e.v("node")), "len"), e.int_of(0)),
                     S_(_fn_call(e, "fn_write", "custom_write")),
@@ -1320,14 +1664,14 @@ def _write_arms(e):
             "derive",
             e.seq(
                 _port(e, "p_out", "output"),
-                e.let("fn_code", e.fld(k, "code")),
-                S_(e.let("__v", _fn_call(e, "fn_code", "derive")), _A(e, "p_out", e.v("__v"), True)),
+                *_fn_lets(e, "fn_code", e.fld(k, "code"), "derive_write"),
+                S_(e.let("__v", _fn_call(e, "fn_code", "derive_write")), _A(e, "p_out", e.v("__v"), True)),
             ),
         ),
         (
             "computed",
             e.seq(
-                e.let("fn_compute", e.fld(k, "compute")),
+                *_fn_lets(e, "fn_compute", e.fld(k, "compute"), "computed_compute"),
                 e.if_else(
                     e.eq(e.fld(ib_call(e, "inputs_of", e.v("node")), "len"), e.int_of(0)),
                     S_(_fn_call(e, "fn_compute", "computed_compute")),
@@ -1340,10 +1684,13 @@ def _write_arms(e):
             e.seq(
                 _port(e, "p_in", "input"),
                 *_type_lets(e, "p_in", "cty"),
-                _by_constv(
+                by_constv(
                     e,
                     e.fld(k, "value"),
-                    lambda kind: S_(e.let("__cv", _const_value(e, kind, "cty")), _A(e, "p_in", e.v("__cv"), True)),
+                    lambda kind: e.seq(
+                        *_lits(e, kind, e.int_of(-1)),
+                        S_(e.let("__cv", _const_value(e, kind, "cty")), _A(e, "p_in", e.v("__cv"), True)),
+                    ),
                 ),
             ),
         ),
@@ -1421,7 +1768,7 @@ def _array_write(e, k):
             e.seq(
                 _port(e, "p_len", "len"),
                 *_len_lets(e, "p_len"),
-                _with_len(e, [*loop, _seg_set(e, e.v("__ab"))], _checked_len(e, e.v("__an"))),
+                with_len(e, [*loop, _seg_set(e, e.v("__ab"))], _checked_len(e, e.v("__an"))),
             ),
         ),
         e.if_only(
@@ -1468,12 +1815,13 @@ def _enum_write(e):
     root = e.mb.bind_key(lo(e, "vs_rk"), e.v("__pl"))
 
     def lit_tag(kind):
-        return [e.let("__tv", _const_value(e, kind, "tt", lo(e, "vix"))), _A(e, "p_tag", e.v("__tv"), True)]
+        return [e.let("__tv", _const_value(e, kind, "tt")), _A(e, "p_tag", e.v("__tv"), True)]
 
     return e.seq(
         _port(e, "p_tag", "tag"),
         _port(e, "p_out", "output"),
         *_type_lets(e, "p_tag", "tt"),
+        *_lend_lets(e, "p_out", "po"),
         e.let("cases", e.list_new(e.mb.builtin("types", "expr_match_branch"))),
         e.foreach(
             e.fld(e.v("node"), "default"),
@@ -1506,19 +1854,24 @@ def _enum_write(e):
             "vr",
             e.seq(
                 e.let("vname", e.call_m0(e.fld(e.v("vr"), "variant"), "name")),
-                _by_constv(
+                by_constv(
                     e,
                     e.fld(e.v("vr"), "tag"),
-                    lambda kind: e.if_else(
-                        e.eq(e.fld(e.fld(e.v("vr"), "element"), "len"), e.int_of(0)),
-                        case(*lit_tag(kind), e.let("__vb", bytes_new(e)), e.call(e.fld(e.v("__vb"), "move"), e.tup())),
-                        e.seq(
-                            *_elem_lets(e, e.call_m(e.fld(e.v("vr"), "element"), "get", e.int_of(0)), "vs"),
+                    lambda kind: e.seq(
+                        *_lits(e, kind, e.v("vix")),
+                        e.if_else(
+                            e.eq(e.fld(e.fld(e.v("vr"), "element"), "len"), e.int_of(0)),
                             case(
-                                root,
-                                e.let("__vb", _run(e, "vs", True)),
-                                *lit_tag(kind),
-                                _seg_set(e, e.v("__vb")),
+                                *lit_tag(kind), e.let("__vb", bytes_new(e)), e.call(e.fld(e.v("__vb"), "move"), e.tup())
+                            ),
+                            e.seq(
+                                *_elem_lets(e, e.call_m(e.fld(e.v("vr"), "element"), "get", e.int_of(0)), "vs"),
+                                case(
+                                    root,
+                                    e.let("__vb", _run(e, "vs", True)),
+                                    *lit_tag(kind),
+                                    _seg_set(e, e.v("__vb")),
+                                ),
                             ),
                         ),
                     ),
@@ -1538,7 +1891,7 @@ def _enum_write(e):
                         e.eval_builtin("expr_match"),
                         e.rec(
                             p("loc", loc(e)),
-                            p("base", e.stage(_V(e, "p_out", True))),
+                            p("base", e.stage(_VR(e, "p_out", "po_b"))),
                             p("element_key", e.stage(e.s("__pl"))),
                             p("cases", e.v("cases")),
                             p("fallback", e.opt_none(expr_t)),
@@ -1620,13 +1973,13 @@ def _stream_arms(e):
         (
             "delimited_bytes",
             e.seq(
-                e.let("delim", e.fld(k, "delimiter")),
                 _port(e, "p_out", "output"),
+                *lit_lets(e, e.int_of(-1)),
                 ret_code(
                     e,
                     S(
                         e,
-                        e.seq(_extend(e, _V(e, "p_out", True)), *bytes_lit(e, "__d"), _extend(e, e.v("__d"))),
+                        e.seq(_extend(e, _V(e, "p_out", True)), *_append(e, e.v("__out"), lit_ptr(e), lit_len(e))),
                     ),
                 ),
             ),
@@ -1690,7 +2043,7 @@ def _stream_arms(e):
 
 def fn_args(e, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARG_MODES): a
-    procedure's call `(__data, __end, __pos, <params>)` reading, `(out, value, <params>)` writing; a function's
+    procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
     `{ctx, inputs, context}` and kin (`inputs`/`context` the value of a single port, a tuple of several, `()` for
     none; a serial function's input `data` (at the position) and `len` (what remains of the region), its output
     `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result
@@ -1725,10 +2078,18 @@ def fn_args(e, top):
         )
 
     def tuple_cv(ports_expr, write):
-        """Host: the cve of the ports' values: the value itself for one port, a tuple for several, `()` for none."""
-        val = lambda pv: S(  # noqa: E731
-            e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, pv), e.b(write))
-        )
+        """Host: the cve of the ports' values: the value itself for one port, a tuple for several, `()` for none.
+        Writing, each value is lent as its net's `lent` type (`_VR`: a dropping value read in place, an array's
+        element say, is a borrow the function binds; a plain one a copy); reading, the stored value is already a
+        reference or a copy (gen_val's `held`)."""
+
+        def val(pv):
+            if not write:
+                return S(e, G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, pv), e.b(False)))
+            return e.mb.labeled(
+                "__lv", e.seq(*_lend_lets(e, pv, "lp"), e.mb.return_to("__lv", S(e, _VR(e, pv, "lp_b"))))
+            )
+
         return e.mb.labeled(
             "__tv",
             e.seq(
@@ -1822,7 +2183,14 @@ def fn_args(e, top):
                 put_i(e.int_of(2), S(e, e.v("__pos"))),
                 *params(3, False),
             ),
-            mode("call_write", *vlets, put_i(e.int_of(0), value), *params(1, True)),
+            # (a procedure with no parameter takes the value alone: a call's single argument is the value itself)
+            mode(
+                "call_write",
+                *vlets,
+                *params(1, True),
+                e.if_only(e.eq(e.fld(e.fld(e.v("proc"), "params"), "len"), e.int_of(0)), ret_code(e, value)),
+                put_i(e.int_of(0), value),
+            ),
             mode(
                 "serial_read",
                 put("ctx", ctx(False)),
@@ -1842,6 +2210,7 @@ def fn_args(e, top):
             mode("custom_read", put("ctx", ctx(False)), put("inputs", ins(False)), put("context", ctxs(False))),
             mode("custom_write", *vlets, put("ctx", ctx(True)), put("value", value), put("context", ctxs(True))),
             mode("derive", put("ctx", ctx(False)), put("context", ctxs(False))),
+            mode("derive_write", put("ctx", ctx(True)), put("context", ctxs(True))),
             mode("check", put("ctx", ctx(False)), put("inputs", ctxs(False))),
             mode("computed_check", put("ctx", ctx(False)), put("inputs", ins(False)), put("context", ctxs(False))),
             mode("computed_compute", put("ctx", ctx(True)), put("context", ctxs(True))),
@@ -1913,73 +2282,6 @@ def fn_args(e, top):
                         ),
                     ),
                     e.incr(e.v("i")),
-                ),
-            ),
-            ret_code(e, seq_codes(e, e.v("codes"))),
-        ),
-    )
-
-
-def lits(e, top):
-    """`gen_lit((codec, node, var, which))`: the bytes of a literal of the node pushed onto the byte vec bound as
-    `var`: `which` -1 its own (a delimiter, a signature, a constant's text or bytes), else the tag of its variant
-    `which` (an enum's)."""
-    ub = e.mb.builtin("types", "ubyte")
-
-    def constv_bytes(tv):
-        return e.match_of(
-            tv,
-            "__lc",
-            e.mb.panic(e.s("inarybay-llvm: a literal that is not text or bytes")),
-            p(
-                "str",
-                e.foreach(
-                    e.call(e.mb.eval_str_utf8(), e.fld(e.v("__lc"), "v")),
-                    "__sb",
-                    e.push(e.fld(e.v("lit"), "v"), e.call_m(e.v("__sb"), "wrap", ub)),
-                ),
-            ),
-            p("bytes", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lc"), "v"))),
-        )
-
-    cf_impl(
-        e,
-        top,
-        "gen_lit",
-        body(
-            e,
-            *args(
-                e,
-                "gen_lit",
-                [("codec", codec_spec(e)), ("node", "node"), ("var", "key"), ("which", "int")],
-            ),
-            e.let("lit", e.rec(p("v", e.list_new(ub)))),
-            e.if_else(
-                e.mb.operator_lt(e.v("which"), e.int_of(0)),
-                e.match_of(
-                    e.fld(e.v("node"), "kind"),
-                    "__lk",
-                    e.mb.panic(e.s("inarybay-llvm: a node without a literal")),
-                    p("delimited_bytes", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lk"), "delimiter"))),
-                    p("scan_back", e.mb.set(e.fld(e.v("lit"), "v"), e.fld(e.v("__lk"), "signature"))),
-                    p("const_", constv_bytes(e.fld(e.v("__lk"), "value"))),
-                ),
-                constv_bytes(e.fld(e.call_m(e.fld(e.v("node"), "variants"), "get", e.v("which")), "tag")),
-            ),
-            e.let("codes", e.list_new(code_t(e))),
-            e.foreach(
-                e.fld(e.v("lit"), "v"),
-                "__lb",
-                push_code(
-                    e,
-                    "codes",
-                    S(
-                        e,
-                        e.call(
-                            e.fld(e.mb.scope_use_key(lo(e, "var")), "push"),
-                            e.mb.as_(lo(e, "__lb"), M(e, "t_u8")),
-                        ),
-                    ),
                 ),
             ),
             ret_code(e, seq_codes(e, e.v("codes"))),

@@ -185,5 +185,5 @@ def module(e, kind):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(lib, "build"), e.call_m0(mod, "render"))))
+    top.append(e.ret(e.call(e.fld(lib, "build"), tm.module_must(e, e.call_m0(mod, "render")))))
     return top

@@ -20,8 +20,11 @@ middle of the caller's body (the lifetimes tracker's single `cur` generation the
 `func_dep` compiles its body when the dependency is made, in the defining compile, into a **unit**:
 
 - `id`: the dependency's identity (the fresh unique the dependency constructor mints); the symbol is derived from
-  it (`<name hint>.<unique canonical>`), so symbols are globally unique and no counter exists.
-- `insts`: the instruction records as they are (`linst` list; wasm's instruction union), **not text**. A record
+  it (`target_mb.sym_of`: `<name hint>.<unique canonical>`, `$` separators on js), so symbols are globally unique
+  without a module-wide counter. A builder's own items (globals, cstrs, js function names) are named by `mint`:
+  the same symbol over the builder's identity plus a per-builder counter.
+- `insts`: the instruction records as they are (`linst` list; wasm's instruction union), **not text**; the
+  function's signature (`sig`, llvm's parameter list, wasm's `(param ...)` text) is still text. A record
   refers to: callees by dependency identity (and the dependency value, which carries the callee's unit), structs by
   struct identity, globals/constants/data items by item identity, labels/slots/registers by function-local names,
   locations as `QExprId` (debug nodes are resolved at render).
@@ -56,10 +59,21 @@ Unused units are not included: inclusion is by reference from the app, transitiv
 
 ### Exports
 
-A dependency value carries its unit (plain data: records, strings, ints, lists) instead of an expression. The unit's
-record types get exporters like every other value; a dependency's `needs` reference other dependency values, which
-export by their own identity (artifact dedup by id). `types_expr` export stays for what genuinely is an expression
-(staged bodies of const functions), never for target functions.
+A dependency value carries its cell, the cell its unit, instead of an expression. The unit, needs and cell types
+form a cycle (unit → needs → uses → cell → unit), and the builders' `define` facility defines an object type in one
+step (declare + impl), so a field that refers to a type defined after its record is typed `eval.value` and holds
+the object as a constant object value (`target_mb.obj_value`: `value_object_const`; read back by `value_obj`:
+`must_reinterpret`). Everything else in a unit is records, strings, ints, lists and locations; the record types get
+exporters like every other value, and a dependency's `needs` reference other dependencies' cells, which export by
+their own identity (artifact dedup by id). `types_expr` export stays for what genuinely is an expression (staged
+bodies of const functions), never for target functions.
+
+A dependency used but never implemented is found at assembly: `render` fails (`eresult`) with one error per such
+use, at the use (`use_cell{cell, loc}` records the first use in each builder). The module object's `render` passes
+the builder's `eresult` through unchanged: an object method has no exception channel (`method_impl` declares no
+exception type), so it cannot throw; its callers are module-level code (the module's top level, or a definition
+function declaring `list(expr_err)` such as web-wasm's `build`), which may, and unwrap it with `target_mb.module_must`
+(`root_mode_finish`, `apps`, the matrix kits and every test module do).
 
 ### Tracker
 
@@ -70,30 +84,39 @@ generations are its own.
 ## llvm (landed 2026-11-13, uncommitted)
 
 - `lfunc`: the unit `{sym, name, public, ret, sig, insts, allocas, loc, strict, needs}`; `lneeds` `{id, structs,
-  globals, constants, meta, funcs, uses}` shares the builder's lists (plain data: a dependency exports it with
-  its unit). `lcell` `{id, name, unit, errs}` is a dependency's cell: made at declaration, filled by the compile
-  (the unit, or the body's compile errors); `lfdep` carries its cell.
-- `lmod` is both the per-function builder (`child(id)`: own counters, slots, labels, exception slots, suspends,
-  context) and, for `llvm.new()`, the assembler. `func`/`coro_fn` compile into a child builder and take its units
-  (a public name given twice is `func`'s error). `define_fn` records a unit; `render` gathers the needs closure
-  (`lneeds.gather`: a unit is taken when its own needs are gathered, so each is included once by identity; needs by
-  id; dependency cells read for their units; a dependency used but never implemented is a panic naming it: a
-  library author's mistake that only an application's assembly can find, and an object method declares no
-  exception), merges structs through `use_struct`, globals/constants by symbol, externs by key, then renders every
-  unit under its own subprogram.
+  globals, constants, meta, funcs, uses}` shares the builder's lists (exported with the unit; `needs` and a cell's
+  `unit` are `eval.value`, see Exports). `lcell` `{id, name, unit, errs}` is a dependency's cell
+  (`target_mb.dep_cell`): made at declaration, filled by the compile (the unit, or the body's compile errors);
+  `lfdep` carries its cell. `uses` is a list of `ldepuse` `{cell, loc}` (`target_mb.dep_use`/`use_cell_method`).
+- `lmod` is both the per-function builder (`child(id)`, `target_mb.builder_child`: own counters, slots, labels,
+  exception slots, suspends, context) and, for `llvm.new()`, the assembler. `func`/`coro_fn` compile into a child
+  builder and take its units (a public name given twice is `func`'s error). `define_fn` records a unit; `render`
+  (an `eresult`) gathers the needs closure (`lneeds.gather`, `target_mb.needs_gather`: a unit is taken when its own
+  needs are gathered, so each is included once by identity; needs by id; dependency cells read for their units; a
+  dependency used but never implemented is an error at its use, every one collected, the render's failure), merges
+  structs through `use_struct`, globals/constants by symbol, externs by key, then renders every unit under its own
+  subprogram. Render-only state (`dbg`, `dbg_keys`, `frames`, `sp`, `struct_lines`) still lives on every builder.
 - `func_dep`/`func_declare`+`func_impl` compile the body when it is given, into a builder of the dependency's
   identity (`_dep_compile`); the body's errors go to the cell (on both paths) and the dependency's first use
   (`h_funcdep_call`, a failing host function) fails with them, so every existing call site keeps its shape. The
   dependency value carries no body (`lfdep{id, name, params, ty, strict, cell, sip}`: a second `func_impl` is found by
   the cell). `h_funcdep_call` records the cell in the builder's `uses` and calls `@<sym_of(name, id)>`.
+  `target_mb.dep_compile` compiles a body into a builder of the dependency's identity and panics unless that
+  builder holds exactly one unit.
 - Symbols: `target_mb.sym_of(hint, id)` = `<ident(hint)>.<ident(canonical unique)>`; `mint` = that over the
   builder's identity plus a counter (globals, cstrs); structs are named by identity at `llvm.struct`/`struct_tail`.
-- SipHash is a dependency like any other: `c_sip_dep` compiles its body once, when llvm-ir-22.atz itself
-  compiles, into the module's one cell (`sip_cell`, bound after the definitions block). The definitions block
-  cannot see values bound after it, so the module's exported entry points hand the cell to every builder they
-  make: `new` (the assembler), `func_dep`/`func_dep_strict`/`func_declare` (wrappers over the host functions,
-  `SIP_FACTORIES`; a dependency carries the cell as `sip`, so `func_impl` compiles with it), and `child` copies
-  its parent's. A builder's `sip_cell` is that cell; a hash calls the dependency by `sip_fn_id`.
+- SipHash is a dependency like any other, one per target module: its identities (`sip_key_id`, `sip_fn_id`) are
+  made in the definitions block; `c_sip_dep`, called once after the block when llvm-ir-22.atz itself compiles,
+  makes its cell and compiles the body into it, and the cell is handed to every builder: `new(cell)` (the module
+  object's `m`), `child` copies the parent's, and the dependency factories that compile a body (`func_dep`,
+  `func_dep_strict`, `func_declare` whose `func_impl` does: `SIP_FACTORIES`, host functions wrapped at the module
+  level over `sip_cell`, carried on `lfdep.sip`) give it to the builder the body compiles in. Every hash
+  (`target_mb.sip_hash_dep`) reads `sip_cell()` off the builder, calls the dependency by `sip_fn_id` and records
+  the cell in the builder's uses. The threading exists because the definitions level cannot hold the cell: a
+  definition set's constructor is a type, not a function, until the set is finished (after every host body is
+  defined, and a host body lowers the bindings it refers to when it is defined), so no object is constructible
+  there; and a builtin container made there (a `list(eval.value)` was tried) is a constant that every lowering
+  copies, so `c_sip_dep`'s push never reaches the hash bodies. Only a value passed one stage up is shared.
 - `module_defs`/`def_once` are no longer used by llvm, wasm or js (glsl only).
 
 ## wasm (landed 2026-11-13, uncommitted)
@@ -117,8 +140,10 @@ generations are its own.
 - A function's body compiles in a scope of its own, so a parameter's binding and the body's events share one tracker
   key (`eval.scope_body`): raster-brush's `br_step` held `mut(job.strokes)` across `br_dab(job)` and was accepted
   only because wasm once keyed the two apart; fixed to copy the dab out first.
-- `wfdep{id, name, params, ty, cell, sip}` carries no body; SipHash as llvm's (`c_sip_dep`, the cell handed
-  through `new`/`func_dep`/`func_declare`).
+- `wfdep{id, name, params, ty, cell, sip}` carries no body; SipHash as llvm's (the cell made and compiled by
+  `c_sip_dep`, threaded through `new(cell)`, `child` and the factories). `wcell`/`wdepuse`/`use_cell`/`child`/
+  `wneeds.gather` are the target_mb helpers; `render` is an `eresult` as llvm's. Render-only state (`addrs`, `data_end`, `table`, `stack`, `frames`) still lives on
+  every builder.
 
 ## js (landed 2026-11-13, uncommitted)
 
@@ -126,12 +151,14 @@ generations are its own.
   assembler's frame table resolves them at render); `jneeds` `{id, funcs, stmts, uses}`; `jcell` as the others;
   `jfdep` carries its cell (`func_impl` compiles on `set_body`; an `impl`'s methods are dependencies compiled when the
   impl is made). Using a dependency (`jfdep`'s cast to its function type) records the cell and names the symbol
-  `<name>$<identity>` (`_sym_of`: `$` separators, a valid js identifier); `mint` is that over the builder plus a
-  counter.
+  `<name>$<identity>` (`target_mb.sym_of` with `$` separators, a valid js identifier); `mint` is that over the
+  builder plus a counter.
 - `jmod` is the per-function builder (`child(id)`; `func`/`func_gen` compile into one and take its unit) and, for
-  `js()`, the assembler: `render` gathers the needs closure, emits every unit's
+  `js()`, the assembler: `render` (an `eresult`, as llvm's) gathers the needs closure, emits every unit's
   lines, then the other builders' module statements (declared variables), the module's own statements and exports.
-  `jfdep{id, name, params, ty, cell}` carries no body.
+  `jfdep{id, name, params, ty, cell}` carries no body. js functions have no public name (`func` always mints;
+  `export{name, as}` names the module's exports) so `func` has no duplicate-name error; `export` is a method with
+  no location to report a duplicate `as` at (open).
 - `target_mb.def_func_once` is deleted; `module_defs`/`def_once` remain for glsl only.
 
 ## Tracker and import (landed with llvm)

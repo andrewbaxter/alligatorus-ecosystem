@@ -1123,7 +1123,8 @@ def _ptr_hash_body(e):
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, defined once per module (the body is staged in the hash method, where types exist).
+# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to every
+# builder (`new(cell)`, `child`, the dependency factories); target_mb.sip_hash_dep reads it from the builder.
 
 
 def _lval_of(e, cve_tp):
@@ -3539,94 +3540,22 @@ def _lmod_meta_method(e):
 
 
 def _lmod_render(e, x):
-    # `gather{seen, ns, units}` on needs: these and every needs reachable from them (their units' needs, the needs
-    # of the dependencies they use), each once (`seen` their identities): `ns` the needs, `units` their functions
-    # (each symbol once). A dependency used but never implemented is an error here.
-    method(
-        e,
-        x,
-        "lneeds",
-        "gather",
-        e.rec(
-            e.p("seen", e.list_type(target_mb.unique_t(e))),
-            e.p("ns", e.list_type(t(e, "lneeds"))),
-            e.p("units", e.list_type(t(e, "lfunc"))),
-        ),
-        e.tup(),
-        body(
-            e,
-            e.let("hit", e.rec(e.p("v", dfalse(e)))),
-            e.foreach(
-                a(e, "seen"),
-                "s0",
-                e.if_only(e.eq(e.v("s0"), in_(e, "id")), e.mb.set(e.fld(e.v("hit"), "v"), e.b(True))),
-            ),
-            e.if_only(e.fld(e.v("hit"), "v"), e.ret(e.tup())),
-            push(e, a(e, "seen"), in_(e, "id")),
-            push(e, a(e, "ns"), outer(e)),
-            e.foreach(
-                in_(e, "funcs"),
-                "u0",
-                e.seq(
-                    # a unit is taken with its own needs (its builder's: a function's child builder, a dependency's);
-                    # a function's unit on its parent's list is reached through them
-                    e.let("un", _value_obj(e, "lneeds", e.call_m(e.v("u0"), "needs", e.tup()))),
-                    e.if_only(
-                        e.eq(e.call_m(e.v("un"), "id", e.tup()), in_(e, "id")), push(e, a(e, "units"), e.v("u0"))
-                    ),
-                    e.call_m(e.v("un"), "gather", e.v("arg")),
-                ),
-            ),
-            e.foreach(
-                in_(e, "uses"),
-                "c0",
-                e.match_of(
-                    e.call_m(e.v("c0"), "unit", e.tup()),
-                    "uv",
-                    None,
-                    e.p(
-                        "none",
-                        e.mb.panic(
-                            e.cat(
-                                e.s("llvm: function dependency "),
-                                e.call_m(e.v("c0"), "name", e.tup()),
-                                e.s(" is used but never implemented"),
-                            )
-                        ),
-                    ),
-                    e.p(
-                        "some",
-                        e.call_m(
-                            _value_obj(e, "lneeds", e.call_m(_value_obj(e, "lfunc", e.v("uv")), "needs", e.tup())),
-                            "gather",
-                            e.v("arg"),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(e.tup()),
-        ),
-    )
+    # `lneeds.gather`: the needs closure (target_mb.needs_gather); a dependency used but never implemented fails it.
+    target_mb.needs_gather(e, x, "lneeds", "lfunc", "llvm")
     # `render`: the application assembled from this module's units and everything they need, rendered once: the
     # structs (declared in dependency order as the types render), the externs and libs, the globals and constants
-    # (each symbol once), every unit as a function under its own debug subprogram, then the debug nodes.
+    # (each symbol once), every unit as a function under its own debug subprogram, then the debug nodes. Its
+    # errors are the gather's.
     method(
         e,
         x,
         "lmod",
         "render",
         e.tup(),
-        _render_t(e, t(e, "lmeta")),
+        e.call(e.mb.types_eresult(), _render_t(e, t(e, "lmeta"))),
         body(
             e,
-            e.let("seen", e.list_new(target_mb.unique_t(e))),
-            e.let("bs", e.list_new(lt(e, "lneeds"))),
-            e.let("units", e.list_new(lt(e, "lfunc"))),
-            e.call_m(
-                e.call_m(outer(e), "needs", e.tup()),
-                "gather",
-                e.rec(e.p("seen", e.v("seen")), e.p("ns", e.v("bs")), e.p("units", e.v("units"))),
-            ),
+            *target_mb.render_gather(e, "lneeds", "lfunc", _render_t(e, lt(e, "lmeta"))),
             # the other builders' items, merged into this module's: structs through `use_struct` (declaring the
             # nested ones first), globals and constants by symbol, externs and libs by key
             e.let("gl", e.list_new(lt(e, "lglobal"))),
@@ -3805,30 +3734,16 @@ def _lmod_render(e, x):
             e.foreach(in_(e, "struct_lines"), "l", push(e, e.v("all"), e.v("l"))),
             e.foreach(e.v("out"), "l", push(e, e.v("all"), e.v("l"))),
             e.ret(
-                e.rec(
-                    e.p("ir", e.cat(e.join(e.v("all"), "\n"), e.s("\n"))),
-                    e.p("libs", e.v("libs")),
-                    e.p("meta", in_(e, "meta")),
-                    e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                e.eresult_ok(
+                    _render_t(e, lt(e, "lmeta")),
+                    e.rec(
+                        e.p("ir", e.cat(e.join(e.v("all"), "\n"), e.s("\n"))),
+                        e.p("libs", e.v("libs")),
+                        e.p("meta", in_(e, "meta")),
+                        e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                    ),
                 )
             ),
-        ),
-    )
-
-
-def _obj_value(e, obj_name, obj):
-    """The object `obj` of the object type `obj_name` as an `eval.value` (a constant object value), for a field of
-    a record defined before the object's type (a unit's builder, a cell's unit)."""
-    return e.call(e.eval_builtin("value_object_const"), e.rec(e.p("type", lt(e, obj_name)), e.p("data", obj)))
-
-
-def _value_obj(e, obj_name, value):
-    """The object of the object type `obj_name` an `eval.value` made by `_obj_value` holds."""
-    return e.call(
-        e.mb.must_reinterpret(),
-        e.tup(
-            e.fld(e.call(e.mb.must_reinterpret(), e.tup(value, target_mb.voc_t(e))), "data"),
-            lt(e, obj_name),
         ),
     )
 
@@ -3854,7 +3769,7 @@ def _mod_new_stmts(e, id_expr, sip):
                 e.p("constants", e.list_new(lt(e, "lglobal"))),
                 e.p("slots", e.list_new(lt(e, "lalloca"))),
                 e.p("funcs", e.list_new(lt(e, "lfunc"))),
-                e.p("uses", e.list_new(lt(e, "lcell"))),
+                e.p("uses", e.list_new(lt(e, "ldepuse"))),
                 e.p("sip_cell", sip),
                 e.p("exc_slots", e.map_new(str_(e), str_(e))),
                 e.p("exit_slots", e.map_new(str_(e), str_(e))),
@@ -4215,18 +4130,14 @@ def _declaration_fns(e, y):
     )
 
 
-def _dep_compile(e, field, fail):
-    """`target_mb.dep_compile` over the llvm builder: a unit is an `lfunc`, the function is not public and strict as the
-    dependency says."""
-    return target_mb.dep_compile(
-        e,
-        field,
-        fail,
-        lambda f: _mod_new_stmts(e, f("id"), f("sip")),
-        lambda name, id_: target_mb.sym_of(e, name, id_),
-        lambda u: _obj_value(e, "lfunc", u),
-        extra=(e.p("public", e.b(False)), e.p("strict", field("strict"))),
-    )
+# how llvm compiles a function dependency (`tm.dep_compile`): a unit is an `lfunc`, the function is not public and
+# strict as the dependency says
+_DEP = tm.DepCompile(
+    "lfunc",
+    ".",
+    lambda e, f: _mod_new_stmts(e, f("id"), f("sip")),
+    lambda e, field: (e.p("public", e.b(False)), e.p("strict", field("strict"))),
+)
 
 
 def _plain_tail(e):
@@ -4329,7 +4240,7 @@ def _define_fn_method(e, x):
                     e.p("allocas", a(e, "allocas")),
                     e.p("loc", a(e, "loc")),
                     e.p("strict", in_(e, "strict")),
-                    e.p("needs", _obj_value(e, "lneeds", e.call_m(outer(e), "needs", e.tup()))),
+                    e.p("needs", target_mb.obj_value(e, "lneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
             e.ret(e.tup()),
@@ -5043,45 +4954,9 @@ def module(e):
     def_obj(e, x, "lcode", "llvm code", e.rec(e.p("insts", e.list_type(t(e, "linst")))))
     x.append(e.impl_interface(e.v("lcode"), e.mb.builtin("eval", "code_dyn")))
     method(e, x, "lcode", "insts", e.tup(), e.list_type(t(e, "linst")), in_(e, "insts"))
-    # A function dependency's cell: made when the dependency is declared, holding its unit (an `lfunc`, as an
-    # `eval.value`) once its body is compiled, or the body's compile errors; a body calling the dependency records
-    # the cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler,
-    # which reads the cells.
-    def_obj(
-        e,
-        x,
-        "lcell",
-        "llvm dependency cell",
-        e.rec(
-            e.p("id", target_mb.unique_t(e)),
-            e.p("name", str_(e)),
-            e.p("unit", e.call(e.mb.types_option(), e.mb.eval_value())),
-            # the body's compile errors, when it did not compile: the dependency's first use fails with them
-            e.p("errs", target_mb.errs_t(e)),
-        ),
-    )
-    accessor(e, x, "lcell", "id", target_mb.unique_t(e))
-    accessor(e, x, "lcell", "name", str_(e))
-    accessor(e, x, "lcell", "errs", target_mb.errs_t(e))
-    method(
-        e,
-        x,
-        "lcell",
-        "set_errs",
-        target_mb.errs_t(e),
-        e.tup(),
-        e.seq(e.mb.set(in_(e, "errs"), e.v("arg")), e.ret(e.tup())),
-    )
-    method(
-        e,
-        x,
-        "lcell",
-        "set_unit",
-        e.mb.eval_value(),
-        e.tup(),
-        e.seq(e.mb.set(in_(e, "unit"), e.opt_some(e.mb.eval_value(), e.v("arg"))), e.ret(e.tup())),
-    )
-    accessor(e, x, "lcell", "unit", e.call(e.mb.types_option(), e.mb.eval_value()))
+    # A function dependency's cell (its unit an `lfunc`) and a builder's use of one (target_mb).
+    target_mb.dep_cell(e, x, "lcell", "llvm dependency cell")
+    tm.def_record(e, x, "ldepuse", "llvm dependency use", [("cell", tm.t(e, "lcell")), ("loc", tm.loc_t(e))])
     # A compiled function (a unit): what the assembler renders, with `needs`, the builder (an `lmod`, as an
     # `eval.value`) it was compiled in: the structs, globals, constants, externs and dependency cells its
     # instructions refer to.
@@ -5131,7 +5006,7 @@ def module(e):
             e.p("constants", e.list_type(t(e, "lglobal"))),
             e.p("meta", e.list_type(t(e, "lmeta"))),
             e.p("funcs", e.list_type(t(e, "lfunc"))),
-            e.p("uses", e.list_type(t(e, "lcell"))),
+            e.p("uses", e.list_type(t(e, "ldepuse"))),
         ),
     )
     for fld, fty in [
@@ -5141,7 +5016,7 @@ def module(e):
         ("constants", e.list_type(t(e, "lglobal"))),
         ("meta", e.list_type(t(e, "lmeta"))),
         ("funcs", e.list_type(t(e, "lfunc"))),
-        ("uses", e.list_type(t(e, "lcell"))),
+        ("uses", e.list_type(t(e, "ldepuse"))),
     ]:
         accessor(e, x, "lneeds", fld, fty)
     # An `lmod` is a function builder (what a function body compiles into: its counters, slots, labels and the
@@ -5164,9 +5039,8 @@ def module(e):
             e.p("constants", e.list_type(t(e, "lglobal"))),
             e.p("slots", e.list_type(t(e, "lalloca"))),
             e.p("funcs", e.list_type(t(e, "lfunc"))),
-            e.p("uses", e.list_type(t(e, "lcell"))),
-            # the SipHash function's cell (identities minted once, with this module), compiled on this builder's
-            # first hash
+            e.p("uses", e.list_type(t(e, "ldepuse"))),
+            # the SipHash function's cell (identities minted once, with this module), compiled when this module did
             e.p("sip_cell", t(e, "lcell")),
             # The slot carrying an exception into each landing, by the landing's label (exc.py), and the drop glue
             # of each coroutine suspension point, by its state number (coro.py).
@@ -6035,7 +5909,7 @@ def module(e):
         "h_view",
         target_mb.view_body(
             e,
-            lambda cv: target_mb.is_target_value(e, cv, lt(e, "lval")),
+            lambda cv: _is_llvm(e, xx(e), cv),
             lambda cv: _lval_of(e, cv),
             lambda v: _lv_ty(e, v),
             lambda ty_, parts: _lval_comps(e, ty_, parts),
@@ -6047,7 +5921,7 @@ def module(e):
         "h_settle",
         target_mb.settle_body(
             e,
-            lambda cv: target_mb.is_target_value(e, cv, lt(e, "lval")),
+            lambda cv: _is_llvm(e, xx(e), cv),
             lambda cv: _lval_of(e, cv),
             lambda v: _lv_ty(e, v),
             lambda ty_, parts: _lval_comps(e, ty_, parts),
@@ -7155,7 +7029,7 @@ def module(e):
                 target_mb.fail_errs(e, e.call_m(a(e, "cell"), "errs", e.tup())),
             ),
             # the builder needs the dependency: its cell, once (the assembler reads the unit from it)
-            e.call_m(e.v("mod"), "use_cell", a(e, "cell")),
+            e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", a(e, "cell")), e.p("loc", loc(e)))),
             e.let("fref", e.cat(e.s("@"), target_mb.sym_of(e, a(e, "name"), a(e, "id")))),
             e.let(
                 "ref",
@@ -7559,19 +7433,10 @@ def module(e):
             body(
                 e,
                 e.let("fid", target_mb.fresh_unique(e)),
-                e.let(
-                    "cell",
-                    mk(
-                        e,
-                        "lcell",
-                        e.p("id", e.v("fid")),
-                        e.p("name", a(e, "name")),
-                        e.p("unit", e.opt_none(e.mb.eval_value())),
-                        e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                    ),
-                ),
-                *_dep_compile(
+                e.let("cell", target_mb.cell_new(e, "lcell", e.v("fid"), a(e, "name"))),
+                *tm.dep_compile(
                     e,
+                    _DEP,
                     lambda f_: {
                         "id": e.v("fid"),
                         "name": a(e, "name"),
@@ -7612,21 +7477,11 @@ def module(e):
         "llvm",
         declare_fields=(
             e.p("strict", e.b(False)),
-            e.p(
-                "cell",
-                mk(
-                    e,
-                    "lcell",
-                    e.p("id", e.v("__fid")),
-                    e.p("name", a(e, "name")),
-                    e.p("unit", e.opt_none(e.mb.eval_value())),
-                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                ),
-            ),
+            e.p("cell", target_mb.cell_new(e, "lcell", e.v("__fid"), a(e, "name"))),
             e.p("sip", a(e, "sip")),
         ),
-        compile_body=lambda e, field: _dep_compile(
-            e, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+        compile_body=lambda e, field: tm.dep_compile(
+            e, _DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
         ),
         declare_args=(("sip", t(e, "lcell")),),
     )
@@ -7791,30 +7646,9 @@ def module(e):
     accessor(e, x, "lmod", "globals", e.list_type(t(e, "lglobal")))
     accessor(e, x, "lmod", "constants", e.list_type(t(e, "lglobal")))
     accessor(e, x, "lmod", "funcs", e.list_type(t(e, "lfunc")))
-    accessor(e, x, "lmod", "uses", e.list_type(t(e, "lcell")))
-    # `use_cell(cell)`: this builder uses the dependency, once (the assembler reads its unit from the cell).
-    method(
-        e,
-        x,
-        "lmod",
-        "use_cell",
-        t(e, "lcell"),
-        e.tup(),
-        e.seq(
-            e.let("dup", e.rec(e.p("v", dfalse(e)))),
-            e.foreach(
-                in_(e, "uses"),
-                "c0",
-                e.if_only(
-                    e.eq(e.call_m(e.v("c0"), "id", e.tup()), e.call_m(e.v("arg"), "id", e.tup())),
-                    e.mb.set(e.fld(e.v("dup"), "v"), e.b(True)),
-                ),
-            ),
-            e.if_only(e.not_(e.fld(e.v("dup"), "v")), push(e, in_(e, "uses"), e.v("arg"))),
-            e.ret(e.tup()),
-        ),
-    )
+    accessor(e, x, "lmod", "uses", e.list_type(t(e, "ldepuse")))
     accessor(e, x, "lmod", "sip_cell", t(e, "lcell"))
+    target_mb.use_cell_method(e, x, "lmod", "lcell", "ldepuse")
     accessor(e, x, "lmod", "exc_slots", e.map_type(str_(e), str_(e)))
     accessor(e, x, "lmod", "exit_slots", e.map_type(str_(e), str_(e)))
     accessor(e, x, "lmod", "suspends", e.map_type(str_(e), code_t(e)))
@@ -8530,16 +8364,7 @@ def module(e):
             e.p("uses", in_(e, "uses")),
         ),
     )
-    # `child(id)`: a fresh builder of identity `id` (a function's body compiles into one of its own).
-    method(
-        e,
-        x,
-        "lmod",
-        "child",
-        target_mb.unique_t(e),
-        t(e, "lmod"),
-        e.seq(*_mod_new_stmts(e, e.v("arg"), in_(e, "sip_cell")), e.ret(e.v("m"))),
-    )
+    target_mb.builder_child(e, x, "lmod", lambda id_: _mod_new_stmts(e, id_, in_(e, "sip_cell")))
     # A zeroed global a dependency defines (named by its identity; once per builder, the assembler merges by name).
     method(
         e,
@@ -8775,19 +8600,10 @@ def module(e):
             e,
             e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
             e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
-            e.let(
-                "cell",
-                mk(
-                    e,
-                    "lcell",
-                    e.p("id", lv(e, "sip_fn_id")),
-                    e.p("name", e.s(target_mb.SIP_NAME)),
-                    e.p("unit", e.opt_none(e.mb.eval_value())),
-                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                ),
-            ),
-            *_dep_compile(
+            e.let("cell", target_mb.cell_new(e, "lcell", lv(e, "sip_fn_id"), e.s(target_mb.SIP_NAME))),
+            *tm.dep_compile(
                 e,
+                _DEP,
                 lambda f_: target_mb.sip_fields(e, _siphash_t(e), extra=(("strict", e.b(False)),))[f_],
                 lambda errs: e.mb.throw_(errs),
             ),
@@ -11119,7 +10935,7 @@ def module(e):
                             e.not_(e.eq(e.fld(e.call_m(e.v("__fc"), "errs", e.tup()), "len"), e.int_of(0))),
                             e.mb.return_to("fr", e.eresult_errs(cve_t(e), e.call_m(e.v("__fc"), "errs", e.tup()))),
                         ),
-                        e.call_m(_xmod(e), "use_cell", e.v("__fc")),
+                        e.call_m(_xmod(e), "use_cell", e.rec(e.p("cell", e.v("__fc")), e.p("loc", loc(e)))),
                         e.mb.return_to(
                             "fr",
                             ok_cve(
@@ -11508,7 +11324,9 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.tup(),
-            e.option_type_some(_render_t(e, e.fld(e.v("k"), "meta_t"))),
+            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
+            # may throw, unwraps it (`target_mb.module_must`)
+            e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e, e.fld(e.v("k"), "meta_t")))),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )

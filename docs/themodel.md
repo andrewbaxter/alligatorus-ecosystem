@@ -124,11 +124,27 @@ target.
 - `themodel-llvm.atz`: `build(model)` is a constant function (types are made in the caller's context): structs are
   declared llvm records (`h_record_declare`, then `h_record_impl` by field name), unions declared unions
   (`union.declare` over the variant names, then `union.impl`), every type declared first and each implemented after
-  the types it holds by value (a type holding itself, directly or through options or lists, needs a box and is a
-  compile error of `build`). Refs: `i1`, `i8`..`i64`/`u8`..`u64`, `f32`/`f64`, strings and bytes the owned byte vec
-  (text as UTF-8), lists owned vecs, options option-llvm's, maps map-llvm's (keys need hash and eq), named the declared
-  type. The graph caches every collection type by ref text; `type_of`/`list_of`/`option_of`/`map_of` make new ones
-  for generators (failing host functions taking the caller's `xx`). Test: tests/model/themodel-llvm-test.att.
+  the types it holds by value. Refs: `i1`, `i8`..`i64`/`u8`..`u64`, `f32`/`f64`, strings and bytes the owned byte vec
+  (text as UTF-8), lists owned vecs, options option-llvm's, maps map-llvm's (keys need hash and eq; the byte vec has
+  no hash, so strings cannot key a map), named the declared type or its box (below). The graph caches every type by
+  ref text (named refs included); `type_of`/`list_of`/`option_of`/`map_of` make new ones for generators (failing
+  host functions taking the caller's `xx`). Test: tests/model/themodel-llvm-test.att.
+- Recursion (2026-11-14, the 2026-11-10 decision: recursive fields are owned heap data): a type reached again while
+  it is being implemented is *boxed*: every named ref to it (`type_of`: fields, payloads, option/list/map elements)
+  is its box, an owned pointer (destructor.atz over `ptr(T)`, the pointee the type's memory form: the record, or a
+  union's declared view) to a heap block holding one value; the owner's drop takes the value out (`values.elem_take`,
+  so its own drop runs) and frees the block (libc). The box's destroy is a dependency declared when the box is first
+  needed (mid-implementation) and given its body when the type is implemented. Which type of a cycle is boxed follows
+  declaration order (the first implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`;
+  `A{b: option(B)}`, `B{a: option(A)}` boxes `A` alone. `g.type(h)` stays the type itself; `g.boxed(h)` says whether
+  it is boxed, `g.box(h)` its `boxinfo` (`type`, `own`, `ref`, `mut`, `raw` = `ptr(T)`: `b.at(0).field`);
+  `box((g, h, value))` is the constant function moving a value into a fresh block (an owned box; a compile error for a
+  type held by value). No pre-pass decides boxing: the busy check in `implement` does, and `type_of(named)` asks the
+  graph after implementing, so every occurrence of a named ref agrees.
+- Zero-field structs: a declared record with no fields (`{}`, size 0). llvm-ir refuses a record literal cast to it
+  ("an empty composite has no llvm value"), so its value is `values.zero(g.type(h))` (the aggregate's
+  `zeroinitializer`); no stand-in type, so each such type keeps its identity.
+- `typeof(x)` is exported as on dynamic (the same target-neutral constant function, `cve_type` of the argument).
 - Compiler: a `match` case's (and the fallback's) value now leaves through the target's `return` hook before the
   case's payload binding drops: a case yielding a field read of its payload (`pp.points.len`) was read after the
   payload's drop freed it.

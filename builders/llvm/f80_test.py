@@ -134,7 +134,7 @@ def module(e, mode=APP):
 
     if mode == ERR_PLAIN:
         func("plain", ["a", "b"], "plain_fn_t", e.mb.operator_add(e.v("a"), e.v("b")), "func_fn")
-        top.append(e.ret(e.call(e.fld(llvm, "build"), e.call_m0(e.v("ll"), "render"))))
+        top.append(e.ret(e.call(e.fld(llvm, "build"), tm.module_must(e, e.call_m0(e.v("ll"), "render")))))
         return top
 
     # Scratch globals: the f80 being printed, an f32 result, the control word fldcw loads and the one fnstcw stores.

@@ -224,7 +224,7 @@ def module(e):
         shape_text(e.v("s3")),
     )
     top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))
+    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json")))))))
     top.append(
         e.ret(
             e.call(

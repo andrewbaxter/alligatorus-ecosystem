@@ -338,7 +338,7 @@ def module(e):
     body.append(
         e.let(
             "out",
-            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))),
+            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json"))))),
         )
     )
     body.append(e.ret(_dir(e, True)))
@@ -515,7 +515,7 @@ def module(e):
     mbody.append(
         e.let(
             "out",
-            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json")))),
+            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("main.js.frames.json"))))),
         )
     )
     mbody.append(e.ret(_dir(e, False)))

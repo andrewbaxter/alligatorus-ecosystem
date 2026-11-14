@@ -12,14 +12,14 @@ exported (as inarybay-llvm.atz's are).
 Types:
 - `conn` is the connection: socket.atz's owned `socket` (dropping a connection closes its socket without a
   Terminate message), `own_conn` its adopting type, `conn_ref` the borrow the functions take (an owned connection
-  passes as one). The backend key data (process id, cancellation key) is read and dropped: cancel requests are not
-  offered.
+  passes as one). The backend key data (process id, cancellation key) is read and dropped.
 - `bytes` is socket.atz's byte slice: what text is passed as. `buf` is the owned byte vec (themodel-llvm's `bytes`
   vecinfo) text and column values come back as (`buf_own`, `buf_new`, `buf_ref` its parts).
-- `result` is `{fields, rows, tag}`: the `Field`s of the row description (an owned vec; empty for a statement
-  without rows), the `DataRow`s (an owned vec, each `columns` a vec of `Column`: `null` or `value` holding the
-  column's text bytes), the tag of the last CommandComplete (`INSERT 0 2`, `SELECT 1`, empty for an empty query).
-  `fields` and `rows` are the vecinfos of those vecs (`fields_own`, `rows_own` their adopting types).
+- `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
+  RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
+  vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
+  `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vecinfos of those
+  vecs (`fields_own`, `fields_ref`, `fields_raw`, `fields_new` and the `rows_*` their parts).
 - The model's types are `t_<Type>` and the union variants `v_<Union>_<variant>` (postgres-proto.atz), `graph` its
   themodel-llvm graph (for `make`), `codec` its inarybay-llvm codec.
 
@@ -28,9 +28,12 @@ Functions (each throws `error`):
   `socket.unix_connect` takes it), sends the startup message and runs authentication: `ok` needs nothing, a
   cleartext request sends `password`; md5 and every other method fail with `auth`. Parameter statuses, the backend
   key data and notices are read and dropped; the first ReadyForQuery completes the connection.
-- `query((c, sql))` -> `result`: the simple query protocol over `sql` (bytes): every statement in it runs; the row
-  description, the rows and the command tags are collected until ReadyForQuery. A server error (ErrorResponse) is
-  read to its ReadyForQuery first, so the connection stays usable, then thrown as `server`.
+- `query((c, sql))` -> `result`: the simple query protocol over `sql` (bytes): every statement in it runs, and the
+  messages are read until ReadyForQuery; each statement's CommandComplete (or EmptyQueryResponse) ends its result
+  set, and the next statement's first message (RowDescription, DataRow, CommandComplete) starts a fresh one, so
+  `result` is the last statement's. Parameter statuses and notices are dropped. A server error (ErrorResponse) is
+  read to its ReadyForQuery first, so the connection stays usable, then thrown as `server`; the statements after
+  the failing one do not run (the server skips them).
 - `close(c)`: sends Terminate over the owned connection `c` (taken) and drops it.
 
 `error` is a union (an llvm exception, `llvm.fn_throws`):
@@ -39,10 +42,18 @@ Functions (each throws `error`):
   `type` its type byte;
 - `auth {code}`: an authentication method this client does not do (`code` the Authentication code: 5 md5, 10 SASL,
   ...);
-- `server {fields}`: an ErrorResponse: `fields` is the raw handle (`fields_raw`: the owned vec's handle, released
-  from ownership so it can leave through the exception) of the `ErrorField` vec, each `field {code, value}`
-  (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`: the catcher adopts it (`fields as
-  error_fields_own`) to read and free it, or leaks it. `error_fields` is that vec's vecinfo.
+- `server {fields}`: an ErrorResponse: `fields` is the raw handle (`error_fields_raw`: the owned vec's handle,
+  released from ownership so it can leave through the exception) of the `ErrorField` vec, each `field {code,
+  value}` (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`: the catcher adopts it (`fields as
+  error_fields_own`) to read and free it, or leaks it. `error_fields` is that vec's vecinfo (`error_fields_own`,
+  `error_fields_ref`, `error_fields_raw`, `error_fields_new` its parts).
+
+Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
+with a length under the header's own 4 bytes is a `protocol` error.
+
+Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `auth`), TCP and TLS connections (Unix
+domain sockets only), the extended query protocol (Parse/Bind/Execute: no parameters, no binary formats), cancel
+requests (the backend key data is dropped).
 """
 
 from ..eco_mb import p
@@ -106,7 +117,7 @@ ERROR_KINDS = {
     "io": [("code", "t_i32")],
     "protocol": [("type", "t_u8")],
     "auth": [("code", "t_i32")],
-    "server": [("fields", "fields_raw")],
+    "server": [("fields", "error_fields_raw")],
 }
 
 
@@ -132,6 +143,10 @@ def _i32(e, n):
 
 def _u8(e, n):
     return e.mb.as_(e.n(n), _lo(e, "t_u8"))
+
+
+def _i1(e, b):
+    return e.mb.as_(e.b(b), _lo(e, "t_i1"))
 
 
 def _err(e, kind, **fields):
@@ -184,16 +199,38 @@ def _new_buf(e, name):
     return e.let(name, e.mb.as_(e.call(_lo(e, "buf_new"), e.tup()), _lo(e, "buf_own")))
 
 
-def _is(e, t, ch):
-    return e.eq(e.v(t), _u8(e, ord(ch)))
+def _new_fields(e):
+    return e.mb.as_(e.call(_lo(e, "fields_new"), e.tup()), _lo(e, "fields_own"))
+
+
+def _new_rows(e):
+    return e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own"))
+
+
+def _next_statement(e):
+    """In `query`'s loop: if the previous statement's result set is `done`, the message starting this one replaces
+    `fields` and `rows` with fresh vecs (the old ones dropped by the set) and clears `done`."""
+    return e.if_only(
+        e.v("done"),
+        e.seq(
+            e.mb.set(e.v("fields"), _new_fields(e)),
+            e.mb.set(e.v("rows"), _new_rows(e)),
+            e.mb.set(e.v("done"), _i1(e, False)),
+        ),
+    )
+
+
+def _is(e, t, name):
+    """Whether the type byte binding `t` is the backend message `name`'s (proto.BACKEND)."""
+    return e.eq(e.v(t), _u8(e, proto.BACKEND[name]))
 
 
 def _message_loop(e, label, arms, otherwise):
     """A loop receiving messages into `m` (`{type, body}`), its type byte as `t`, dispatching on it: `arms` is
-    (type character, statements) pairs, `otherwise` the statements for any other type."""
+    (backend message name, statements) pairs, `otherwise` the statements for any other type."""
     dispatch = otherwise
-    for ch, stmts in reversed(arms):
-        dispatch = e.if_else(_is(e, "t", ch), e.seq(*stmts), dispatch)
+    for name, stmts in reversed(arms):
+        dispatch = e.if_else(_is(e, "t", name), e.seq(*stmts), dispatch)
     return e.mb.labeled(
         label,
         e.foreach(
@@ -281,7 +318,8 @@ def _fns(e):
             e.call(_sk(e, "write_all"), e.tup(e.v("s"), _slice(e, e.v("body")))),
         ),
     )
-    # recv(s): the next message: its type byte and its body (the bytes after the header)
+    # recv(s): the next message: its type byte and its body (the bytes after the header); a length under the
+    # header's own 4 is a protocol error, exactly 4 an empty body
     fn(
         "recv",
         ["s"],
@@ -292,6 +330,10 @@ def _fns(e):
         _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("hb"), "data"), _i32(e, 5)))),
         e.let("h", _read(e, "header", e.v("hb"), _u8(e, 0))),
         e.let("n", e.mb.operator_sub(e.fld(e.v("h"), "len"), _i32(e, 4))),
+        e.if_only(
+            e.mb.operator_lt(e.v("n"), _i32(e, 0)),
+            _err(e, "protocol", type=e.fld(e.v("h"), "type")),
+        ),
         _new_buf(e, "body"),
         e.if_only(
             e.mb.operator_gt(e.v("n"), _i32(e, 0)),
@@ -307,7 +349,7 @@ def _fns(e):
         "server_error",
         ["body", "type"],
         ["buf_ref", "t_u8"],
-        "fields_raw",
+        "error_fields_raw",
         e.let("r", _read(e, "fields", e.v("body"), e.v("type"))),
         e.let("f", e.fld(e.v("r"), "fields")),
         e.ret(e.call_m0(e.v("f"), "forget")),
@@ -326,7 +368,7 @@ def _fns(e):
         ["s"],
         ["socket_ref"],
         "t_void",
-        _message_loop(e, "__dr", [("Z", [e.mb.return_label("__dr")])], e.seq()),
+        _message_loop(e, "__dr", [("ready_for_query", [e.mb.return_label("__dr")])], e.seq()),
     )
     # connect
     fn(
@@ -341,7 +383,7 @@ def _fns(e):
             "__rx",
             [
                 (
-                    "R",
+                    "authentication",
                     [
                         e.let("a", _read(e, "authentication", e.fld(e.v("m"), "body"), e.v("t"))),
                         e.match_of(
@@ -368,11 +410,14 @@ def _fns(e):
                         ),
                     ],
                 ),
-                ("S", [e.seq()]),
-                ("N", [e.seq()]),
-                ("K", [e.seq()]),
-                ("E", [_err(e, "server", fields=_call(e, "server_error", e.fld(e.v("m"), "body"), e.v("t")))]),
-                ("Z", [e.mb.return_label("__rx")]),
+                ("parameter_status", [e.seq()]),
+                ("notice_response", [e.seq()]),
+                ("backend_key_data", [e.seq()]),
+                (
+                    "error_response",
+                    [_err(e, "server", fields=_call(e, "server_error", e.fld(e.v("m"), "body"), e.v("t")))],
+                ),
+                ("ready_for_query", [e.mb.return_label("__rx")]),
             ],
             _err(e, "protocol", type=e.v("t")),
         ),
@@ -387,43 +432,52 @@ def _fns(e):
         e.let("qv", e.mb.as_(e.rec(p("query", _call(e, "buf_of", e.v("sql")))), _lo(e, "t_Query"))),
         e.let("qw", _write(e, "query", e.v("qv"), _u8(e, proto.FRONTEND["query"]))),
         _call(e, "send", e.v("s"), _u8(e, proto.FRONTEND["query"]), e.v("qw")),
-        e.let("fields", e.mb.as_(e.call(_lo(e, "fields_new"), e.tup()), _lo(e, "fields_own"))),
-        e.let("rows", e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own"))),
+        e.let("fields", _new_fields(e)),
+        e.let("rows", _new_rows(e)),
         _new_buf(e, "tag"),
+        # `done`: a statement's result set is complete (CommandComplete or EmptyQueryResponse); the next statement's
+        # messages start over, so `result` is the last statement's
+        e.let("done", _i1(e, False)),
         _message_loop(
             e,
             "__rx",
             [
                 (
-                    "T",
+                    "row_description",
                     [
+                        _next_statement(e),
                         e.let("rd", _read(e, "row_description", e.fld(e.v("m"), "body"), e.v("t"))),
                         e.mb.set(e.v("fields"), e.call_m0(e.fld(e.v("rd"), "fields"), "move")),
                     ],
                 ),
                 (
-                    "D",
-                    [e.call(e.fld(e.v("rows"), "push"), _read(e, "data_row", e.fld(e.v("m"), "body"), e.v("t")))],
-                ),
-                (
-                    "C",
+                    "data_row",
                     [
-                        e.let("cc", _read(e, "command_complete", e.fld(e.v("m"), "body"), e.v("t"))),
-                        e.mb.set(e.v("tag"), e.call_m0(e.fld(e.v("cc"), "tag"), "move")),
+                        _next_statement(e),
+                        e.call(e.fld(e.v("rows"), "push"), _read(e, "data_row", e.fld(e.v("m"), "body"), e.v("t"))),
                     ],
                 ),
-                ("I", [e.seq()]),
-                ("S", [e.seq()]),
-                ("N", [e.seq()]),
                 (
-                    "E",
+                    "command_complete",
+                    [
+                        _next_statement(e),
+                        e.let("cc", _read(e, "command_complete", e.fld(e.v("m"), "body"), e.v("t"))),
+                        e.mb.set(e.v("tag"), e.call_m0(e.fld(e.v("cc"), "tag"), "move")),
+                        e.mb.set(e.v("done"), _i1(e, True)),
+                    ],
+                ),
+                ("empty_query_response", [_next_statement(e), e.mb.set(e.v("done"), _i1(e, True))]),
+                ("parameter_status", [e.seq()]),
+                ("notice_response", [e.seq()]),
+                (
+                    "error_response",
                     [
                         e.let("ef", _call(e, "server_error", e.fld(e.v("m"), "body"), e.v("t"))),
                         _call(e, "drain", e.v("s")),
                         _err(e, "server", fields=e.v("ef")),
                     ],
                 ),
-                ("Z", [e.mb.return_label("__rx")]),
+                ("ready_for_query", [e.mb.return_label("__rx")]),
             ],
             _err(e, "protocol", type=e.v("t")),
         ),
@@ -535,7 +589,6 @@ def client_body(e):
         for part in ["type", "own", "ref", "raw", "new"]:
             x.append(e.let(f"{name}_{part}", e.call_m0(e.v(name + "_r"), part)))
         x.append(e.let(name, e.v(name + "_type")))
-    x.append(e.let("fields_raw", e.v("error_fields_raw")))
     for name in ["bytes", "bytes_of", "socket", "socket_ref"]:
         x.append(e.let(name, e.fld(e.v("sk"), name)))
     # the error
@@ -595,7 +648,7 @@ def client_body(e):
     members += [
         f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["own", "ref", "raw", "new"]
     ]
-    members += ["buf", "fields", "rows", "error_fields", "fields_raw"]
+    members += ["buf", "fields", "rows", "error_fields"]
     members += ["t_" + n for n in MODEL_TYPES] + [f"v_{u}_{v}" for u, v in VARIANTS]
     members += [name for name, *_ in fns if name in ("connect", "query", "close")]
     return x, members

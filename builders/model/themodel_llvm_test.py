@@ -1,58 +1,36 @@
-"""themodel-llvm-test.atz: a model's data structures on the llvm target, an llvm app printing `pass` or `fail` per
-check (17 checks): a struct of floats made from a record literal (fields read and assigned), a struct holding
-another, a struct holding a list of structs, an option of text, bytes, a bool, a list of bytes and a map (its
-fields owned: the struct's drop frees them), and union values made with the graph's constructors and with `make`,
-read with `match`.
+"""themodel-llvm-test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
+`pass` or `fail` per check (25 checks): a struct of floats made from a record literal (fields read and assigned), a
+struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a list of bytes and a
+map (its fields owned: the struct's drop frees them), union values made with the graph's constructors and with
+`make`, read with `match`, and the recursive types: `Node{value, next: option(Node)}` (self reference: `Node` is
+boxed, a chain of two nodes is read through the box and dropped with its root) and `A{b: option(B)}`,
+`B{a: option(A)}` (mutual recursion: `A`, implemented first, is boxed; `B` is held by value).
 
-The model (no type holds itself, which needs a box on llvm): `Point {x: f64, y: f64}`, `Circle {center: Point,
-radius: f64}`, `Polygon {points: list(Point), name: option(string), raw: bytes, flag: bool, sizes: list(u8),
-counts: map(i32, i32)}`, `Shape = circle(Circle) | poly(Polygon) | empty`.
+The model is the shared fixture with int map keys (`string_keys=False`): llvm's byte vec has no hash aspect, so a
+string cannot key a map there.
 """
 
 from ..apps import AppTest
 from ..eco_mb import p
 from . import fixture, themodel, themodel_llvm
 
-
-def _model(e, out):
-    """Statements building the test model as `m` (handles `point`, `circle`, `polygon`, `shape`)."""
-    b = fixture.ModelBuilder(e, out, "tm")
-    r, int_, f64 = b.r, b.int_, b.f64
-    for name, bind in [("Point", "point"), ("Circle", "circle"), ("Polygon", "polygon"), ("Shape", "shape")]:
-        b.declare(name, bind)
-    for h in ["point", "circle", "polygon"]:
-        b.struct(h)
-    b.field("point", "x", f64())
-    b.field("point", "y", f64())
-    b.field("circle", "center", r("named", e.v("point")))
-    b.field("circle", "radius", f64())
-    b.field("polygon", "points", r("list", r("named", e.v("point"))))
-    b.field("polygon", "name", r("option", r("string")))
-    b.field("polygon", "raw", r("bytes"))
-    b.field("polygon", "flag", r("bool"))
-    b.field("polygon", "sizes", r("list", int_(False, 8)))
-    b.field("polygon", "counts", r("map", e.tup(int_(True, 32), int_(True, 32))))
-    b.union("shape")
-    b.variant("shape", "circle", r("named", e.v("circle")))
-    b.variant("shape", "poly", r("named", e.v("polygon")))
-    b.variant("shape", "empty", None)
-    b.finish()
+HANDLES = ["point", "circle", "polygon", "shape", "node", "a_", "b_"]
 
 
 def module(e):
     mb = e.mb
     app = AppTest(e, "llvm")
-    for prim in ["f64", "u8", "i1"]:
+    for prim in ["f64", "u8", "i1", "i32", "i64"]:
         app.prim(prim)
     check = app.lower()
     top = app.top
     lo = app.lo
     # the model, built one level up (its host objects are constants here)
     blk = [e.let("tm", e.import_local("tm", themodel.FILE))]
-    _model(e, blk)
-    blk.append(e.ret(e.rec(*[p(n, e.v(n)) for n in ["m", "point", "circle", "polygon", "shape"]])))
+    fixture.shapes(e, blk, "tm", string_keys=False)
+    blk.append(e.ret(e.rec(*[p(n, e.v(n)) for n in ["m", *HANDLES]])))
     top.append(e.let("mk", e.lower(e.seq(*blk))))
-    for n in ["m", "point", "circle", "polygon", "shape"]:
+    for n in ["m", *HANDLES]:
         top.append(e.let(n, e.fld(e.v("mk"), n)))
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
     top.append(e.let("g", e.call(e.fld(e.v("tml"), "build"), e.v("m"))))
@@ -63,22 +41,31 @@ def module(e):
     def variant_(i):
         return e.call_m(e.call_m0(e.v("shape"), "variants"), "get", e.int_of(i))
 
-    for name, h in [("point_t", "point"), ("circle_t", "circle"), ("polygon_t", "polygon")]:
-        top.append(e.let(name, e.call_m(e.v("g"), "type", e.v(h))))
+    for h in ["point", "circle", "polygon", "node", "a_", "b_"]:
+        top.append(e.let(h + "_t", e.call_m(e.v("g"), "type", e.v(h))))
     for name, i in [("v_circle", 0), ("v_poly", 1), ("v_empty", 2)]:
         top.append(e.let(name, variant_(i)))
         top.append(e.let("ctor_" + name[2:], e.call_m(e.v("g"), "ctor", e.v(name))))
     top.append(e.let("points", e.call_m(e.v("g"), "list", field_ref("polygon", 0))))
     top.append(e.let("name_opt", e.call_m(e.v("g"), "option", field_ref("polygon", 1))))
-    top.append(e.let("sizes", e.call_m(e.v("g"), "list", field_ref("polygon", 4))))
-    top.append(e.let("counts", e.call_m(e.v("g"), "map", field_ref("polygon", 5))))
+    top.append(e.let("tags", e.call_m(e.v("g"), "map", field_ref("polygon", 2))))
+    top.append(e.let("sizes", e.call_m(e.v("g"), "list", field_ref("polygon", 5))))
     top.append(e.let("bytes", e.call_m0(e.v("g"), "bytes")))
+    # the recursive fields: options of a box (Node, A) or of the struct itself (B)
+    top.append(e.let("node_opt", e.call_m(e.v("g"), "option", field_ref("node", 1))))
+    top.append(e.let("a_opt", e.call_m(e.v("g"), "option", field_ref("b_", 0))))
+    top.append(e.let("b_opt", e.call_m(e.v("g"), "option", field_ref("a_", 0))))
+    for h in ["node", "a_", "b_"]:
+        top.append(e.let("boxed_" + h, e.call_m(e.v("g"), "boxed", e.v(h))))
     for info, parts in [
         ("points", ["own", "new"]),
         ("sizes", ["own", "new"]),
-        ("counts", ["own", "new"]),
+        ("tags", ["own", "new"]),
         ("bytes", ["own", "new"]),
         ("name_opt", ["some", "none", "ref"]),
+        ("node_opt", ["some", "none", "ref"]),
+        ("a_opt", ["some", "none", "ref"]),
+        ("b_opt", ["some", "none", "ref"]),
     ]:
         for part in parts:
             top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
@@ -89,14 +76,27 @@ def module(e):
     def i32(v):
         return mb.as_(e.n(v), lo("t_i32"))
 
+    def i64(v):
+        return mb.as_(e.n(v), lo("t_i64"))
+
+    def i1(v):
+        return mb.as_(e.b(v), lo("t_i1"))
+
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def new(info):
         return mb.as_(e.call(lo(info + "_new"), e.tup()), lo(info + "_own"))
 
+    def box(handle, value):
+        return e.call(e.lower(e.fld(e.v("tml"), "box")), e.tup(lo("g"), lo(handle), value))
+
     def tag(x):
         return e.match_of(x, "pl", None, p("circle", i32(1)), p("poly", i32(2)), p("empty", i32(0)))
+
+    def present(opt_ref):
+        """1 when the option (matched through a borrow) holds a value, else 0."""
+        return e.match_of(opt_ref, "__q", None, p("some", i32(1)), p("none", i32(0)))
 
     checks = [
         e.let("pt", mb.as_(e.rec(p("x", f64(1.5)), p("y", f64(2.5))), lo("point_t"))),
@@ -116,19 +116,20 @@ def module(e):
         method("raw", "push", e.n(255)),
         e.let("sz", new("sizes")),
         method("sz", "push", e.n(3)),
-        e.let("cn", new("counts")),
-        method("cn", "put", i32(7), i32(70)),
-        method("cn", "put", i32(8), i32(80)),
+        e.let("tg", new("tags")),
+        method("tg", "put", i32(7), i32(70)),
+        method("tg", "put", i32(8), i32(80)),
         e.let(
             "poly",
             mb.as_(
                 e.rec(
                     p("points", e.v("ps")),
                     p("name", e.call(lo("name_opt_some"), e.v("nm"))),
+                    p("tags", e.v("tg")),
                     p("raw", e.v("raw")),
-                    p("flag", mb.as_(e.b(True), lo("t_i1"))),
+                    p("flag", i1(True)),
                     p("sizes", e.v("sz")),
-                    p("counts", e.v("cn")),
+                    p("extra", i1(False)),
                 ),
                 lo("polygon_t"),
             ),
@@ -150,11 +151,12 @@ def module(e):
         ),
         check(e.eq(e.call(e.fld(e.v("poly"), "raw", "at"), e.n(1)), e.n(255))),
         check(e.fld(e.v("poly"), "flag")),
+        check(e.not_(e.fld(e.v("poly"), "extra"))),
         check(e.eq(e.call(e.fld(e.v("poly"), "sizes", "at"), e.n(0)), e.n(3))),
         check(
             e.eq(
                 e.match_of(
-                    e.call(e.fld(e.v("poly"), "counts", "get"), i32(8)),
+                    e.call(e.fld(e.v("poly"), "tags", "get"), i32(8)),
                     "q",
                     None,
                     p("some", e.call(e.fld(e.v("q"), "at"), e.n(0))),
@@ -163,8 +165,8 @@ def module(e):
                 e.n(80),
             )
         ),
-        check(e.call(e.fld(e.v("poly"), "counts", "has"), i32(7))),
-        check(e.not_(e.call(e.fld(e.v("poly"), "counts", "has"), i32(9)))),
+        check(e.call(e.fld(e.v("poly"), "tags", "has"), i32(7))),
+        check(e.not_(e.call(e.fld(e.v("poly"), "tags", "has"), i32(9)))),
         # assigning an owned field: the old value is destroyed, the new one held
         e.let("raw2", new("bytes")),
         method("raw2", "push", e.n(9)),
@@ -204,6 +206,50 @@ def module(e):
                     p("empty", i32(-1)),
                 ),
                 e.n(2),
+            )
+        ),
+        # recursion: which types are boxed (decided when the graph was built)
+        check(mb.as_(lo("boxed_node"), lo("t_i1"))),
+        check(mb.as_(lo("boxed_a_"), lo("t_i1"))),
+        check(e.not_(mb.as_(lo("boxed_b_"), lo("t_i1")))),
+        # a chain of two nodes: the second boxed into the first's `next`; read through the box (the option's payload,
+        # matched through a borrow, is the plain pointer: `at(0)` the node's place)
+        e.let("n2", mb.as_(e.rec(p("value", i64(2)), p("next", e.call(lo("node_opt_none"), e.tup()))), lo("node_t"))),
+        e.let(
+            "n1",
+            mb.as_(
+                e.rec(p("value", i64(1)), p("next", e.call(lo("node_opt_some"), box("node", e.v("n2"))))),
+                lo("node_t"),
+            ),
+        ),
+        check(e.eq(e.fld(e.v("n1"), "value"), i64(1))),
+        check(
+            e.eq(
+                e.match_of(
+                    mb.as_(e.fld(e.v("n1"), "next"), lo("node_opt_ref")),
+                    "bx",
+                    None,
+                    p("some", mb.as_(e.fld(e.call(e.fld(e.v("bx"), "at"), e.n(0)), "value"), lo("t_i64"))),
+                    p("none", i64(-1)),
+                ),
+                i64(2),
+            )
+        ),
+        # mutual recursion: B holds A's box, A holds B by value
+        e.let("b0", mb.as_(e.rec(p("a", e.call(lo("a_opt_none"), e.tup()))), lo("b__t"))),
+        e.let("a0", mb.as_(e.rec(p("b", e.call(lo("b_opt_some"), e.v("b0")))), lo("a__t"))),
+        e.let("b1", mb.as_(e.rec(p("a", e.call(lo("a_opt_some"), box("a_", e.v("a0"))))), lo("b__t"))),
+        check(e.eq(present(mb.as_(e.fld(e.v("b1"), "a"), lo("a_opt_ref"))), e.n(1))),
+        check(
+            e.eq(
+                e.match_of(
+                    mb.as_(e.fld(e.v("b1"), "a"), lo("a_opt_ref")),
+                    "pa",
+                    None,
+                    p("some", present(mb.as_(e.fld(e.call(e.fld(e.v("pa"), "at"), e.n(0)), "b"), lo("b_opt_ref")))),
+                    p("none", i32(-1)),
+                ),
+                e.n(1),
             )
         ),
     ]

@@ -46,7 +46,7 @@ BIG = "big"
 NUL = b"\0"
 PROTOCOL_VERSION = 196608
 
-# message name -> type byte
+# message name -> type byte (the client dispatches received messages by name over these)
 BACKEND = {
     "authentication": ord("R"),
     "parameter_status": ord("S"),
@@ -71,13 +71,13 @@ def _int(m, scope, id_, nbytes, signed=True):
     return i.output()
 
 
-def _string(m, scope, id_):
+def _string(scope, id_):
     """A NUL-terminated string: the bytes before the terminator (consumed) as UTF-8."""
     b = scope.serial().delimited_bytes(id_ + "_b", NUL)
     return scope.string_utf8(id_, b.output()).output()
 
 
-def _const(m, scope, id_, data):
+def _const(scope, id_, data):
     """The next `len(data)` bytes must be `data`."""
     scope.const_(id_, scope.serial().fixed_range(id_ + "_r", len(data)).port(), data)
 
@@ -93,7 +93,7 @@ def _struct(m, scope, id_, type_name, fields):
 def _string_struct(m, name, type_name, fields):
     """A body of NUL-terminated strings only."""
     s = m.scope(name, name)
-    _struct(m, s, name + "_obj", type_name, [(f, _string(m, s, f"{name}_{f}")) for f in fields])
+    _struct(m, s, name + "_obj", type_name, [(f, _string(s, f"{name}_{f}")) for f in fields])
 
 
 def schema(m):
@@ -111,11 +111,11 @@ def schema(m):
     # startup: version, the parameter pairs (user, database, client_encoding fixed to UTF8), the terminator
     s = m.scope("startup", "startup")
     s.const_("startup_version_c", _int(m, s, "startup_version", 4), PROTOCOL_VERSION)
-    _const(m, s, "startup_user_k", b"user" + NUL)
-    user = _string(m, s, "startup_user")
-    _const(m, s, "startup_database_k", b"database" + NUL)
-    database = _string(m, s, "startup_database")
-    _const(m, s, "startup_encoding", b"client_encoding" + NUL + b"UTF8" + NUL + NUL)
+    _const(s, "startup_user_k", b"user" + NUL)
+    user = _string(s, "startup_user")
+    _const(s, "startup_database_k", b"database" + NUL)
+    database = _string(s, "startup_database")
+    _const(s, "startup_encoding", b"client_encoding" + NUL + b"UTF8" + NUL + NUL)
     _struct(m, s, "startup_obj", "Startup", [("user", user), ("database", database)])
     _string_struct(m, "password", "Password", ["password"])
     _string_struct(m, "query", "Query", ["query"])
@@ -153,7 +153,7 @@ def schema(m):
         "rd_field",
         "Field",
         [
-            ("name", _string(m, el, "rd_name")),
+            ("name", _string(el, "rd_name")),
             ("table_oid", _int(m, el, "rd_table_oid", 4)),
             ("column", _int(m, el, "rd_column", 2)),
             ("type_oid", _int(m, el, "rd_type_oid", 4)),
@@ -187,7 +187,7 @@ def schema(m):
     el.rust_root(en.output())
     en.variant_unit("end", 0)
     fv, ftag = en.default("ef_value", "field")
-    _struct(m, fv, "ef_value_obj", "ErrorFieldValue", [("code", ftag.output()), ("value", _string(m, fv, "ef_text"))])
+    _struct(m, fv, "ef_value_obj", "ErrorFieldValue", [("code", ftag.output()), ("value", _string(fv, "ef_text"))])
     _struct(m, s, "ef_obj", "ErrorResponse", [("fields", arr.output())])
 
 

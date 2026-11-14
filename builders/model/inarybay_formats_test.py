@@ -14,6 +14,7 @@ import zlib
 from ..eco_mb import p
 from ..target_mb import body, ret_m
 from . import (
+    iby_fns,
     iby_mirror,
     inarybay,
     inarybay_dynamic,
@@ -22,9 +23,8 @@ from . import (
     themodel_dynamic,
 )
 from .iby import Lib
-from . import iby_fns
+from .iby_check import Case
 from .iby_fns import Fns
-from .iby_check import Case, check_variant, modify_path
 from .iby_mirror import Rec, Var
 
 QUAL = "inarybay_formats_test"
@@ -86,7 +86,7 @@ def _formats_functions(e, f):
     v = e.fld(e.v("arg"), "value")
     cx = e.fld(e.v("arg"), "context")
     L = Lib(e, QUAL, "inarybay_formats_test")
-    n = lambda x, t_: e.mb.as_(e.n(x), t_)  # noqa: E731
+    n = lambda x, t_: e.mb.as_(e.n(x), t_)
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
     f.func(
         "ws_u16_widen_read",
@@ -255,6 +255,13 @@ def cases(e, k, mirrors):
         out.append(c)
         return c
 
+    scripts(case)
+    return out
+
+
+def scripts(case):
+    """The crate's assertions as case scripts over `case(schema, label)` (a Case of either target: iby_check.Case,
+    iby_llvm_check.Case)."""
     c = case("mqtt", "mqtt")
     c.round_trip("p", MQTT_CONNECT)
     c.check("p", ["flags"], 0)
@@ -368,7 +375,6 @@ def cases(e, k, mirrors):
     c.read_err(bytes(v6), "magic", "version_check", 1)
     _cases_more(case)
     _websocket_cases(case)
-    return out
 
 
 PNG = bytes(
@@ -550,20 +556,20 @@ def _cases_more(case):
     name = q + ["name", ("var", "Part")]
     c.check("msg", name + ["text"], "example")
     c.check("msg", name + ["next", ("var", "Part"), "text"], "com")
-    check_variant(c, "msg", name + ["next", ("var", "Part"), "next"], "End")
+    c.check_variant("msg", name + ["next", ("var", "Part"), "next"], "End")
     c.check("msg", ["rest"], b"")
     # the procedure on its own (through the `name` scope, see inarybay_formats.dns): the crate's offset 13 after
     # reading and writing is the name's bytes, written back alone
     c = case("dns", "dns_name_standalone")
     c.read("n", DNS_QUERY[12:], prefix="name")
-    check_variant(c, "n", [], "Part")
+    c.check_variant("n", [], "Part")
     c.write_var("out", "n", prefix="name")
     c.bytes_equal("out", DNS_QUERY[12:25])
 
     c = case("png_crc", "png_crc")
     c.round_trip("png", PNG)
     c.check("png", ["chunks", "len"], 3)
-    check_variant(c, "png", ["chunks", 0], "Ihdr")
+    c.check_variant("png", ["chunks", 0], "Ihdr")
     bad = bytearray(PNG)
     bad[16] = 9
     # the crate asserts the node only; the check runs after the chunk's CRC field (offset 33)
@@ -594,7 +600,7 @@ def _cases_more(case):
     c.check("n", ["labels", "len"], 3)
     c.check("n", ["labels", 0, ("var", "Part")], "example")
     c.check("n", ["labels", 1, ("var", "Part")], "com")
-    check_variant(c, "n", ["labels", 2], "End")
+    c.check_variant("n", ["labels", 2], "End")
     # missing terminator: the crate asserts only an error; the next label's length at 12 is past the end
     c.read_err(DNS_QUERY[12:24], "eof", "label_len_bytes", 12)
 
@@ -673,7 +679,7 @@ def _cases_more(case):
     c.check("z", b + ["local", "data", "len"], 18)
     # a different comment length moves the EOCD; lengths are derived (the EOCD, scanned for, is written last)
     comment = b"PK\x05\x06PK\x05\x06"
-    modify_path(c, "z2", "z", ["eocd", "comment"], comment)
+    c.modify_path("z2", "z", ["eocd", "comment"], comment)
     c.write_var("out", "z2")
     c.check("out", ["len"], len(ZIP) - 14 + 8)
     c.bytes_equal("out", ZIP[:-16] + len(comment).to_bytes(2, "little") + comment)
@@ -771,7 +777,7 @@ def _websocket_cases(case):
     c.check("f", ["rsv"], 0)
     c.check("f", ["opcode"], 1)
     c.check("f", ["mask", "some"], bytes([0x37, 0xFA, 0x21, 0x3D]))
-    check_variant(c, "f", ["ext"], "Small")
+    c.check_variant("f", ["ext"], "Small")
     c.check("f", ["payload"], bytes([0x7F, 0x9F, 0x4D, 0x51, 0x58]))
     c = case("websocket", "websocket_unmasked")
     c.round_trip("f", bytes([0x81, 0x05, *b"Hello"]))
@@ -780,12 +786,12 @@ def _websocket_cases(case):
     c = case("websocket", "websocket_u16")
     c.round_trip("f", bytes([0x82, 0x7E, 0x01, 0x00, *range(256)]))
     c.check("f", ["opcode"], 2)
-    check_variant(c, "f", ["ext"], "U16")
+    c.check_variant("f", ["ext"], "U16")
     c.check("f", ["payload", "len"], 256)
     c = case("websocket", "websocket_u64")
     long_frame = bytes([0x82, 0x7F, 0, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3])
     c.round_trip("f", long_frame)
-    check_variant(c, "f", ["ext"], "U64")
+    c.check_variant("f", ["ext"], "U64")
     c.check("f", ["payload"], bytes([1, 2, 3]))
     # the crate asserts only an error; the payload starts at 10
     c.read_err(long_frame[:-1], "eof", "payload", 10)

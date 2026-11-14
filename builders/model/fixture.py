@@ -3,7 +3,7 @@ recursion), built by `shapes(e, top, tm)` into the binding `m` (the handles boun
 `circle`, `polygon`, `node`, `a_`, `b_`; `extra` the field handle of Polygon's last field)."""
 
 
-class ModelBuilder:
+class BuilderModel:
     """Statements building a themodel.atz model as `m` into `top` (`tm` the themodel import binding): `declare(name,
     bind)` a type bound as `bind`; `struct(h)`/`union(h)` its kind; `field(h, name, type_)`, `variant(h, name,
     payload)` (None: carrying nothing); `finish()`; refs by `r(tag, arg)`, `int_(signed, bits)`, `f64()`."""
@@ -66,10 +66,11 @@ class ModelBuilder:
         self.top.append(self.e.call_m(self.e.v("m"), "finish", self.e.tup()))
 
 
-def shapes(e, top, tm, unions=True):
+def shapes(e, top, tm, unions=True, string_keys=True):
     """Appends to `top` the statements building the shapes model as `m`, `tm` the themodel import binding;
-    `unions`: with the Shape union (else the structs alone)."""
-    b = ModelBuilder(e, top, tm)
+    `unions`: with the Shape union (else the structs alone); `string_keys`: Polygon's `tags` map is keyed by strings
+    (else by i32: llvm's byte vec has no hash, so a string cannot key a map there)."""
+    b = BuilderModel(e, top, tm)
     r, int_, f64 = b.r, b.int_, b.f64
     b.declare("Point", "point", "a position")
     if unions:
@@ -92,7 +93,7 @@ def shapes(e, top, tm, unions=True):
     b.field("circle", "radius", f64())
     b.field("polygon", "points", r("list", r("named", e.v("point"))))
     b.field("polygon", "name", r("option", r("string")))
-    b.field("polygon", "tags", r("map", e.tup(r("string"), int_(True, 32))))
+    b.field("polygon", "tags", r("map", e.tup(r("string") if string_keys else int_(True, 32), int_(True, 32))))
     b.field("polygon", "raw", r("bytes"))
     b.field("polygon", "flag", r("bool"))
     b.field("polygon", "sizes", r("list", int_(False, 8)))

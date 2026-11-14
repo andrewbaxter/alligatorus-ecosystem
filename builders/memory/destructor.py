@@ -563,21 +563,20 @@ def _assign_checks(e, owned, under):
 
 
 def _assign_store(e, under, target):
-    """The statement storing `tmp` through the under type's `set` over the place `target` (a code value), binding
-    `r` (the store's code value)."""
+    """The statement storing `tmp` (the new under value) into the place `target` (a code value) through values'
+    `elem_put_fn` (the caller destroyed the old value there: the place holds no value, and storage holding no value
+    is filled by put, never by an assignment, which would drop what it holds), binding `r` (the store's code
+    value)."""
     return e.let(
         "r",
         unwrap_cve_m(
             e,
-            bim(
-                e,
-                e.mb.eval_aspect_set(),
-                "set",
-                e.fld(e.v("us"), "value"),
+            e.call(
+                e.lower(e.fld(e.v("values"), "elem_put_fn")),
                 rec_xl(
                     e,
-                    p("target", retag_m(e, target, under, cve_t(e))),
-                    p("value", e.v("tmp")),
+                    p("place", retag_m(e, target, under, cve_t(e))),
+                    p("cv", e.v("tmp")),
                 ),
             ),
         ),

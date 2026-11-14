@@ -196,5 +196,5 @@ def module(e):
         e.call(e.v("r_exit"), e.call(e.fld(e.v("fails"), "wrap"), lo("t_u32"))),
     )
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

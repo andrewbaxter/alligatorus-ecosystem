@@ -2,32 +2,18 @@
 on the llvm target, an llvm app printing `pass` or `fail` per check: each round trip's value written (its bytes
 compared with the bytes the dynamic target writes), read back and written again (the same bytes); the writes the
 crate expects to fail failing with a `range` error, the others writing their bytes; the reads it expects to fail
-failing with their error's kind at their offset."""
+failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:
+themodel-llvm)."""
 
 from ..apps import AppTest
+from ..core import values
 from ..eco_mb import p
-from ..target_mb import body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
-from .gen import cf_impl
-from . import iby_mirror, inarybay, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
+from . import iby_mirror, inarybay_cases, inarybay_llvm, themodel, themodel_llvm
+from .iby_llvm_check import setup_module
+from .iby_llvm_fns import LlvmFns
 from .iby_mirror import Rec, Var, data_of
-from .inarybay_cases import LITTLE
 
-
-def const_int_field(m):
-    """The crate's `const_int` with a field after the constant (a struct without fields has no llvm value)."""
-    scope = m.scope("root")
-    serial = scope.serial()
-    magic = scope.int("range0_int", LITTLE, True)
-    m.connect(serial.fixed_range("range0", 4).port(), magic.input())
-    scope.const_("range0_magic", magic.output(), 33)
-    obj = scope.object("obj", "T1")
-    scope.rust_root(obj.output())
-    f = scope.int("f_val", LITTLE, False)
-    m.connect(serial.fixed_range("range1", 1).port(), f.input())
-    m.connect(f.output(), obj.field("f"))
-
-
-CASES = {**{k: v for k, v in inarybay_cases.CASES.items() if k != "const_int"}, "const_int_field": const_int_field}
+CASES = inarybay_cases.CASES
 
 # (case, value, the bytes written: inarybay-dynamic-test.expected)
 ROUND_TRIPS = [
@@ -41,7 +27,7 @@ ROUND_TRIPS = [
     ("int_multibyte_npo2_unsigned", Rec("T1", f=0x800001), "800001"),
     ("bitfield_single", Rec("T1", f=5), "05"),
     ("bitfield_multiple", Rec("T1", f=5, g=2), "15"),
-    ("const_int_field", Rec("T1", f=7), "2100000007"),
+    ("const_int", Rec("T1"), "21000000"),
     ("align", Rec("T1", f=1, g=1), "0100000001"),
     ("align_shift", Rec("T1", f=1, g=1), "01000001"),
     ("bool_", Rec("T1", f=True), "01"),
@@ -103,6 +89,8 @@ class Values:
             name = t_[1]
             if name in m.records:
                 fields = [(f, self.of(ft, v.fields[f])) for f, ft in m.records[name]]
+                if not fields:
+                    return e.call(e.lower(e.fld(e.v("values"), "zero")), lo(f"{self.case}_t_{name}"))
                 return e.mb.as_(e.rec(*[p(f, x) for f, x in fields]), lo(f"{self.case}_t_{name}"))
             pt = dict(m.unions[name])[v.variant]
             payload = e.tup() if pt is None else self.of(pt, v.payload)
@@ -147,6 +135,7 @@ def list_types(m):
     return out
 
 
+QUAL = "inarybay_llvm_test"
 SETUP_FILE = "inarybay-llvm-test-setup.atz"
 
 
@@ -164,52 +153,9 @@ def _mirrors(e, cases):
     return out
 
 
-def setup_module(e):
-    """inarybay-llvm-test-setup.atz: the constant function `setup(())` making the cases' models, schemas, graphs
-    and codecs in its body (a schema is records: a host value there, never a constant) and yielding the graphs,
-    codecs, type handles and variant handles (constants)."""
-    top = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("ib", e.import_local("ib", inarybay.FILE)),
-        e.let("tml", e.import_local("tml", themodel_llvm.FILE)),
-        e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)),
-        e.let("d", e.define()),
-        e.option_type_let(),
-        e.let("setup_b", e.call_m(e.v("d"), "const_func", e.s("inarybay_llvm_test.setup"))),
-    ]
-    blk = [e.let("tm", e.lower(e.v("tm"))), e.let("ib", e.lower(e.v("ib")))]
-    xl = [p("xx", xx(e)), p("loc", loc(e))]
-    exports = []
-    for name, (m, stmts) in _mirrors(e, _cases()).items():
-        blk += stmts
-        for var, fn, fields in [
-            ("g_", "tml", [p("model", e.v(name + "_m"))]),
-            ("c_", "ibl", [p("schema", e.v(name + "_s")), p("graph", e.v("g_" + name))]),
-        ]:
-            blk.append(
-                e.let(var + name, unwrap_cve_m(e, e.call(e.lower(e.fld(e.v(fn), "build_h")), e.rec(*xl, *fields))))
-            )
-        exports += [p("g_" + name, e.v("g_" + name)), p("c_" + name, e.v("c_" + name))]
-        exports += [p(f"{name}_h_{r}", m.h(r)) for r in [*m.records, *m.unions]]
-        exports += [p(f"{name}_v_{u}_{vn}", e.v(f"{name}_v_{u}_{vn}")) for u, vs in m.unions.items() for vn, _ in vs]
-    cf_impl(
-        e,
-        top,
-        "setup",
-        body(
-            e,
-            *blk,
-            ret_m(e, ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.rec(*exports))))))),
-        ),
-    )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("setup", e.fld(e.v("setup_b"), "func")))))
-    return top
-
-
 def module(e, part="test"):
     if part == "setup":
-        return setup_module(e)
+        return setup_module(e, QUAL, {k: v for k, v in CASES.items() if k in _cases()}, LlvmFns(e, QUAL))
     mb = e.mb
     app = AppTest(e, "llvm")
     for prim in PRIMS:
@@ -221,6 +167,7 @@ def module(e, part="test"):
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
     top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
+    top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("ts", e.import_local("ts", SETUP_FILE)))
     top.append(e.let("k", e.call(e.fld(e.v("ts"), "setup"), e.tup())))
     mirrors = {name: m for name, (m, _) in _mirrors(e, cases).items()}
@@ -238,12 +185,12 @@ def module(e, part="test"):
         for et in list_types(m):
             info = list_info(name, et)
             top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-            for part in ["own", "new"]:
-                top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
-        for part in ["own", "new"]:
-            top.append(e.let(f"bytes_{name}_{part}", e.call_m0(e.v("bytes_" + name), part)))
+            for lp in ["own", "new"]:
+                top.append(e.let(info + "_" + lp, e.call_m0(e.v(info), lp)))
+        for bp in ["own", "new"]:
+            top.append(e.let(f"bytes_{name}_{bp}", e.call_m0(e.v("bytes_" + name), bp)))
 
-    ibl = lambda n: e.lower(e.fld(e.v("ibl"), n))  # noqa: E731
+    ibl = lambda n: e.lower(e.fld(e.v("ibl"), n))
 
     def same(var, hex_):
         """Whether the byte vec `var` holds the bytes of `hex_`."""

@@ -8,20 +8,26 @@ and calls `build_h` in a constant function's body (themodel-llvm's `build_h` mak
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
 `read`, `iby_read_<prefix>(src, at)` reads the scope's root from the byte vec `src` (borrowed) from the index `at`
-and yields `{value, pos}` (the value, owned, and where it ended); with `write`, `iby_write_<prefix>(out, v)` appends
-the value `v` (taken: a struct holding owned values has no borrow type on llvm) to the byte vec `out` (mutably
-borrowed); every procedure gets `iby_pread_<id>(data, end, pos, <params>)` -> `{value, pos}` and
-`iby_pwrite_<id>(out, v, <params>)`, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps
-borrowed, plain values copied; a struct or union holding owned values can't be lent, a schema error). The constant
-functions `read((codec, prefix, src))` -> `{value, pos}` (from the start of `src`) and `write((codec, prefix, v))`
--> a new owned byte vec call them.
+(an `eof` error unless it is within `src`) and yields `{value, pos}` (the value, owned, and where it ended); with
+`write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
+`iby_pread_<id>(data, end, pos, <params>)` -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)` -> a new owned byte
+vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct
+or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
+`read((codec, prefix, src))` -> `{value, pos}` (from the start of `src`) and `write((codec, prefix, v))` -> a new
+owned byte vec call them.
+
+What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
+a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
+structure, on a comparison (`assert_eq`, a derived producer that lost) of values of a type without one, and on a net
+read after a structure took its value.
 
 They throw `error.type` (an llvm exception): `{kind, node, offset}`, `node` the id of the failing node (a C
 string), `offset` the byte offset where it started reading (-1 for a write error), `kind` a union (`error.kind`)
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
-len}`, `not_found` when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`,
-`inconsistent`, `region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
+len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a position,
+`bits` 31) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`,
+`region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
 string). `error.make` holds each kind's constructor (`error.make.custom`, ...), `error.payloads` the payload record
 types.
 
@@ -66,6 +72,8 @@ def module(e):
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
     bind_value_aspects(e, top)
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
@@ -84,9 +92,9 @@ def module(e):
     inarybay_llvm_gen.build(e, top)
     inarybay_llvm_gen.scopes(e, top)
     inarybay_llvm_gen.values(e, top)
+    inarybay_llvm_nodes.fn_eval(e, top)
     inarybay_llvm_nodes.node(e, top)
     inarybay_llvm_nodes.fn_args(e, top)
-    inarybay_llvm_nodes.lits(e, top)
     inarybay_llvm_gen.tops(e, top)
     inarybay_llvm_gen.sugar(e, top)
     top.append(e.finish(e.v("d")))

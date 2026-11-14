@@ -593,7 +593,8 @@ def _ptr_hash_body(e):
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, defined once per module (the body is staged in the hash method, where types exist).
+# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to every
+# builder (`new(cell)`, `child`, the dependency factories); tm.sip_hash_dep reads it from the builder.
 
 
 def _wval_of(e, cve_tp):
@@ -1623,9 +1624,7 @@ def _tuple_type(e, x):
                     e.let("pvw", has_b(e, xx(e), e.v("pty"), e.lower(e.fld(e.v("values"), "view_i")))),
                     e.let("wty", e.if_else(e.v("pvw"), e.v("pty"), outer(e))),
                     e.if_only(
-                        and_b(
-                            e, any_elem_drops(e), has_b(e, xx(e), e.v("pty"), e.lower(e.fld(e.v("values"), "view_i")))
-                        ),
+                        and_b(e, any_elem_drops(e), e.v("pvw")),
                         e.seq(
                             e.let("pslots", e.call_m(e.v("ps"), "slots", e.tup())),
                             e.let("ibs", e.list_new(e.mb.eval_binding())),
@@ -2808,7 +2807,7 @@ def _mod_new_stmts(e, id_expr, sip):
                 e.p("dep_keys", e.list_new(str_(e))),
                 e.p("data", e.list_new(lt(e, "wdata"))),
                 e.p("funcs", e.list_new(lt(e, "wfunc"))),
-                e.p("uses", e.list_new(lt(e, "wcell"))),
+                e.p("uses", e.list_new(lt(e, "wdepuse"))),
                 e.p("sip_cell", sip),
                 e.p("uses_stack", e.b(False)),
                 e.p("addrs", e.map_new(str_(e), e.mb.types_int_box())),
@@ -2856,18 +2855,10 @@ def _mod_new_stmts(e, id_expr, sip):
     ]
 
 
-def _obj_value(e, obj_name, obj):
-    """The object `obj` of the object type `obj_name` as an `eval.value` (a constant object value), for a field of
-    a record defined before the object's type (a unit's needs, a cell's unit)."""
-    return e.call(e.eval_builtin("value_object_const"), e.rec(e.p("type", lt(e, obj_name)), e.p("data", obj)))
-
-
-def _value_obj(e, obj_name, value):
-    """The object of the object type `obj_name` an `eval.value` made by `_obj_value` holds."""
-    return e.call(
-        e.mb.must_reinterpret(),
-        e.tup(e.fld(e.call(e.mb.must_reinterpret(), e.tup(value, tm.voc_t(e))), "data"), lt(e, obj_name)),
-    )
+# how wasm compiles a function dependency (`tm.dep_compile`): a unit is a `wfunc`, the function is not public
+_DEP = tm.DepCompile(
+    "wfunc", ".", lambda e, f: _mod_new_stmts(e, f("id"), f("sip")), lambda e, field: (e.p("public", e.b(False)),)
+)
 
 
 def _siphash_t(e):
@@ -3982,7 +3973,7 @@ def _fn_index_fn(e, x):
     `import{sym, fn, module, name}` and `dep{dep}` (a dependency key's function type is read from the dependency, by
     `h_key_fn{xx, key}`). `h_key_index{xx, loc, key}`
     is the key's index in the current module's table, registered when new: an import is declared in the module, a
-    dependency defined in it (`h_funcdep_define`, as a call defines it). `h_fn_index{xx, loc, cv}` is both:
+    dependency's cell recorded in the builder's uses (`use_cell`, as a call records it). `h_fn_index{xx, loc, cv}` is both:
     `{index, fn}`. All throw their errors."""
     # The key: a symbol (a defined function, as its symbol and type), an import (declared in the module on use), or
     # a function dependency (defined in the module on use).
@@ -4187,7 +4178,7 @@ def _fn_index_fn(e, x):
                                     e.not_(e.eq(e.fld(e.call_m(e.v("dcell"), "errs", e.tup()), "len"), e.int_of(0))),
                                     tm.fail_errs(e, e.call_m(e.v("dcell"), "errs", e.tup())),
                                 ),
-                                e.call_m(e.v("mod"), "use_cell", e.v("dcell")),
+                                e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", e.v("dcell")), e.p("loc", loc(e)))),
                                 e.mb.return_to(
                                     "dp",
                                     e.cat(
@@ -5528,40 +5519,8 @@ def module(e):
     # A function dependency's cell: made when the dependency is declared, holding its unit (a `wfunc`, as an
     # `eval.value`) once its body is compiled, or the body's compile errors; a body calling the dependency records
     # the cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler.
-    def_obj(
-        e,
-        x,
-        "wcell",
-        "wasm dependency cell",
-        e.rec(
-            e.p("id", tm.unique_t(e)),
-            e.p("name", str_(e)),
-            e.p("unit", e.call(e.mb.types_option(), e.mb.eval_value())),
-            e.p("errs", tm.errs_t(e)),
-        ),
-    )
-    accessor(e, x, "wcell", "id", tm.unique_t(e))
-    accessor(e, x, "wcell", "name", str_(e))
-    accessor(e, x, "wcell", "unit", e.call(e.mb.types_option(), e.mb.eval_value()))
-    accessor(e, x, "wcell", "errs", tm.errs_t(e))
-    method(
-        e,
-        x,
-        "wcell",
-        "set_unit",
-        e.mb.eval_value(),
-        e.tup(),
-        e.seq(e.mb.set(in_(e, "unit"), e.opt_some(e.mb.eval_value(), e.v("arg"))), e.ret(e.tup())),
-    )
-    method(
-        e,
-        x,
-        "wcell",
-        "set_errs",
-        tm.errs_t(e),
-        e.tup(),
-        e.seq(e.mb.set(in_(e, "errs"), e.v("arg")), e.ret(e.tup())),
-    )
+    tm.dep_cell(e, x, "wcell", "wasm dependency cell")
+    tm.def_record(e, x, "wdepuse", "wasm dependency use", [("cell", tm.t(e, "wcell")), ("loc", tm.loc_t(e))])
     # A compiled function (a unit): its signature text, instruction records, its own locals, frame size and frame
     # pointer, with `needs` (a `wneeds`, as an `eval.value`) from the builder it was compiled in.
     def_obj(
@@ -5607,7 +5566,7 @@ def module(e):
             e.p("data", e.list_type(t(e, "wdata"))),
             e.p("meta", e.list_type(t(e, "wmeta"))),
             e.p("funcs", e.list_type(t(e, "wfunc"))),
-            e.p("uses", e.list_type(t(e, "wcell"))),
+            e.p("uses", e.list_type(t(e, "wdepuse"))),
             e.p("stack", bool_t(e)),
         ),
     )
@@ -5616,77 +5575,12 @@ def module(e):
         ("data", e.list_type(t(e, "wdata"))),
         ("meta", e.list_type(t(e, "wmeta"))),
         ("funcs", e.list_type(t(e, "wfunc"))),
-        ("uses", e.list_type(t(e, "wcell"))),
+        ("uses", e.list_type(t(e, "wdepuse"))),
         ("stack", bool_t(e)),
     ]:
         accessor(e, x, "wneeds", fld, fty)
-    # `gather{seen, ns, units}`: these needs and, transitively, every needs reachable through the units' needs and
-    # the used cells' units, once each (`seen` by id); the units met (by symbol, once) in `units`.
-    method(
-        e,
-        x,
-        "wneeds",
-        "gather",
-        e.rec(
-            e.p("seen", e.list_type(tm.unique_t(e))),
-            e.p("ns", e.list_type(t(e, "wneeds"))),
-            e.p("units", e.list_type(t(e, "wfunc"))),
-        ),
-        e.tup(),
-        body(
-            e,
-            e.let("hit", e.rec(e.p("v", dfalse(e)))),
-            e.foreach(
-                a(e, "seen"),
-                "s0",
-                e.if_only(e.eq(e.v("s0"), in_(e, "id")), e.mb.set(e.fld(e.v("hit"), "v"), e.b(True))),
-            ),
-            e.if_only(e.fld(e.v("hit"), "v"), e.ret(e.tup())),
-            push(e, a(e, "seen"), in_(e, "id")),
-            push(e, a(e, "ns"), outer(e)),
-            e.foreach(
-                in_(e, "funcs"),
-                "u0",
-                e.seq(
-                    # a unit is taken with its own needs (its builder's: a function's child builder, a dependency's);
-                    # a function's unit on its parent's list is reached through them
-                    e.let("un", _value_obj(e, "wneeds", e.call_m(e.v("u0"), "needs", e.tup()))),
-                    e.if_only(
-                        e.eq(e.call_m(e.v("un"), "id", e.tup()), in_(e, "id")), push(e, a(e, "units"), e.v("u0"))
-                    ),
-                    e.call_m(e.v("un"), "gather", e.v("arg")),
-                ),
-            ),
-            e.foreach(
-                in_(e, "uses"),
-                "c0",
-                e.match_of(
-                    e.call_m(e.v("c0"), "unit", e.tup()),
-                    "uv",
-                    None,
-                    e.p(
-                        "none",
-                        e.mb.panic(
-                            e.cat(
-                                e.s("wasm: function dependency "),
-                                e.call_m(e.v("c0"), "name", e.tup()),
-                                e.s(" is used but never implemented"),
-                            )
-                        ),
-                    ),
-                    e.p(
-                        "some",
-                        e.call_m(
-                            _value_obj(e, "wneeds", e.call_m(_value_obj(e, "wfunc", e.v("uv")), "needs", e.tup())),
-                            "gather",
-                            e.v("arg"),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(e.tup()),
-        ),
-    )
+    # `wneeds.gather`: the needs closure (tm.needs_gather); a dependency used but never implemented fails it.
+    tm.needs_gather(e, x, "wneeds", "wfunc", "wasm")
     # A `wmod` is a function builder (what a function body compiles into: its counters, locals, labels, frame, and
     # the items it needs) and, for the one made by `wasm.new()`, the assembler of the application: `render` collects
     # the units reachable from its `funcs` through their needs, lays the data out once and renders them.
@@ -5703,9 +5597,8 @@ def module(e):
             e.p("dep_keys", e.list_type(str_(e))),
             e.p("data", e.list_type(t(e, "wdata"))),
             e.p("funcs", e.list_type(t(e, "wfunc"))),
-            e.p("uses", e.list_type(t(e, "wcell"))),
-            # the SipHash function's cell (identities minted once, with this module), compiled on this builder's
-            # first hash
+            e.p("uses", e.list_type(t(e, "wdepuse"))),
+            # the SipHash function's cell (identities minted once, with this module), compiled when this module did
             e.p("sip_cell", t(e, "wcell")),
             # Whether a frame in this builder needs the shadow stack.
             e.p("uses_stack", bool_t(e)),
@@ -6506,7 +6399,7 @@ def module(e):
         "h_view",
         tm.view_body(
             e,
-            lambda cv: tm.is_target_value(e, cv, lt(e, "wval")),
+            lambda cv: _is_wasm(e, xx(e), cv),
             lambda cv: _wval_of(e, cv),
             lambda v: _wv_ty(e, v),
             lambda ty_, parts: _wval_comps(e, ty_, parts),
@@ -6518,7 +6411,7 @@ def module(e):
         "h_settle",
         tm.settle_body(
             e,
-            lambda cv: tm.is_target_value(e, cv, lt(e, "wval")),
+            lambda cv: _is_wasm(e, xx(e), cv),
             lambda cv: _wval_of(e, cv),
             lambda v: _wv_ty(e, v),
             lambda ty_, parts: _wval_comps(e, ty_, parts),
@@ -7075,7 +6968,7 @@ def module(e):
                 e.not_(e.eq(e.fld(e.call_m(a(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
                 tm.fail_errs(e, e.call_m(a(e, "cell"), "errs", e.tup())),
             ),
-            e.call_m(e.v("mod"), "use_cell", a(e, "cell")),
+            e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", a(e, "cell")), e.p("loc", loc(e)))),
             e.let("fref", e.cat(e.s("$"), tm.sym_of(e, a(e, "name"), a(e, "id")))),
             e.let(
                 "ref",
@@ -7542,19 +7435,10 @@ def module(e):
         body(
             e,
             e.let("fid", tm.fresh_unique(e)),
-            e.let(
-                "cell",
-                mk(
-                    e,
-                    "wcell",
-                    e.p("id", e.v("fid")),
-                    e.p("name", a(e, "name")),
-                    e.p("unit", e.opt_none(e.mb.eval_value())),
-                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                ),
-            ),
+            e.let("cell", tm.cell_new(e, "wcell", e.v("fid"), a(e, "name"))),
             *tm.dep_compile(
                 e,
+                _DEP,
                 lambda f_: {
                     "id": e.v("fid"),
                     "name": a(e, "name"),
@@ -7565,10 +7449,6 @@ def module(e):
                     "sip": a(e, "sip"),
                 }[f_],
                 lambda errs: e.seq(e.call_m(e.v("cell"), "set_errs", errs), e.seq()),
-                lambda f: _mod_new_stmts(e, f("id"), f("sip")),
-                lambda name, id_: tm.sym_of(e, name, id_),
-                lambda u: _obj_value(e, "wfunc", u),
-                extra=(e.p("public", e.b(False)),),
             ),
             e.ret(
                 tm.lower_wrap(
@@ -7596,27 +7476,11 @@ def module(e):
         "wfdep",
         "wasm",
         declare_fields=(
-            e.p(
-                "cell",
-                mk(
-                    e,
-                    "wcell",
-                    e.p("id", e.v("__fid")),
-                    e.p("name", a(e, "name")),
-                    e.p("unit", e.opt_none(e.mb.eval_value())),
-                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                ),
-            ),
+            e.p("cell", tm.cell_new(e, "wcell", e.v("__fid"), a(e, "name"))),
             e.p("sip", a(e, "sip")),
         ),
         compile_body=lambda e, field: tm.dep_compile(
-            e,
-            field,
-            lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq()),
-            lambda f: _mod_new_stmts(e, f("id"), f("sip")),
-            lambda name, id_: tm.sym_of(e, name, id_),
-            lambda u: _obj_value(e, "wfunc", u),
-            extra=(e.p("public", e.b(False)),),
+            e, _DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
         ),
         declare_args=(("sip", t(e, "wcell")),),
     )
@@ -7837,7 +7701,7 @@ def module(e):
     accessor(e, x, "wmod", "fp", _opt_str_t(e))
     accessor(e, x, "wmod", "id", tm.unique_t(e))
     accessor(e, x, "wmod", "funcs", e.list_type(t(e, "wfunc")))
-    accessor(e, x, "wmod", "uses", e.list_type(t(e, "wcell")))
+    accessor(e, x, "wmod", "uses", e.list_type(t(e, "wdepuse")))
     accessor(e, x, "wmod", "sip_cell", t(e, "wcell"))
     # `mint(hint)`: a symbol unique in this builder and across every compile: `<hint>.<this builder's identity>.<n>`
     # (the hint only makes the output readable).
@@ -7850,28 +7714,7 @@ def module(e):
         str_(e),
         e.cat(tm.sym_of(e, e.v("arg"), in_(e, "id")), e.s("."), to_str(e, e.call_m(outer(e), "fresh_n", e.tup()))),
     )
-    # `use_cell(cell)`: this builder uses the dependency, once (the assembler reads its unit from the cell).
-    method(
-        e,
-        x,
-        "wmod",
-        "use_cell",
-        t(e, "wcell"),
-        e.tup(),
-        e.seq(
-            e.let("dup", e.rec(e.p("v", dfalse(e)))),
-            e.foreach(
-                in_(e, "uses"),
-                "c0",
-                e.if_only(
-                    e.eq(e.call_m(e.v("c0"), "id", e.tup()), e.call_m(e.v("arg"), "id", e.tup())),
-                    e.mb.set(e.fld(e.v("dup"), "v"), e.b(True)),
-                ),
-            ),
-            e.if_only(e.not_(e.fld(e.v("dup"), "v")), push(e, in_(e, "uses"), e.v("arg"))),
-            e.ret(e.tup()),
-        ),
-    )
+    tm.use_cell_method(e, x, "wmod", "wcell", "wdepuse")
     # The assembler's, at render: `addr_of(name)` the address the layout gave the data item; `table_index(sym)` the
     # function's index in the table (added on first reference).
     method(
@@ -7915,16 +7758,7 @@ def module(e):
             e.ret(e.fld(e.v("ti"), "i")),
         ),
     )
-    # `child(id)`: a fresh builder of identity `id` (a function's body compiles into one of its own).
-    method(
-        e,
-        x,
-        "wmod",
-        "child",
-        tm.unique_t(e),
-        t(e, "wmod"),
-        e.seq(*_mod_new_stmts(e, e.v("arg"), in_(e, "sip_cell")), e.ret(e.v("m"))),
-    )
+    tm.builder_child(e, x, "wmod", lambda id_: _mod_new_stmts(e, id_, in_(e, "sip_cell")))
     # `needs()`: this builder's items as a unit's needs (the same lists).
     method(
         e,
@@ -8927,7 +8761,7 @@ def module(e):
         "wmod",
         "render",
         e.tup(),
-        _render_t(e, t(e, "wmeta")),
+        e.call(e.mb.types_eresult(), _render_t(e, t(e, "wmeta"))),
         body(
             e,
             # the layout state is this render's
@@ -8935,14 +8769,8 @@ def module(e):
             e.mb.set(in_(e, "data_end"), e.int_of(8)),
             e.mb.set(in_(e, "table"), e.list_new(str_(e))),
             e.mb.set(in_(e, "stack"), e.opt_none(int_t(e))),
-            e.let("seen", e.list_new(tm.unique_t(e))),
-            e.let("bs", e.list_new(lt(e, "wneeds"))),
-            e.let("units", e.list_new(lt(e, "wfunc"))),
-            e.call_m(
-                e.call_m(outer(e), "needs", e.tup()),
-                "gather",
-                e.rec(e.p("seen", e.v("seen")), e.p("ns", e.v("bs")), e.p("units", e.v("units"))),
-            ),
+            # the units and needs to assemble; the gather's errors (a dependency never implemented) are the render's
+            *tm.render_gather(e, "wneeds", "wfunc", _render_t(e, lt(e, "wmeta"))),
             # the other builders' imports, merged by key; the data layout: every item once (by name, the order
             # met), each at its alignment; the shadow stack region after the data when any frame uses it
             e.let("items", e.list_new(lt(e, "wdata"))),
@@ -9249,10 +9077,13 @@ def module(e):
             ),
             push(e, e.v("out"), e.s(")")),
             e.ret(
-                e.rec(
-                    e.p("wat", e.cat(e.join(e.v("out"), "\n"), e.s("\n"))),
-                    e.p("meta", in_(e, "meta")),
-                    e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                e.eresult_ok(
+                    _render_t(e, lt(e, "wmeta")),
+                    e.rec(
+                        e.p("wat", e.cat(e.join(e.v("out"), "\n"), e.s("\n"))),
+                        e.p("meta", in_(e, "meta")),
+                        e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                    ),
                 )
             ),
         ),
@@ -9748,7 +9579,7 @@ def module(e):
                     e.p("frame", tm.round_up(e, in_(e, "frame"), e.int_of(16))),
                     e.p("fp", in_(e, "fp")),
                     e.p("loc", e.v("loc")),
-                    e.p("needs", _obj_value(e, "wneeds", e.call_m(outer(e), "needs", e.tup()))),
+                    e.p("needs", tm.obj_value(e, "wneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
             e.ret(e.eresult_ok(str_(e), e.cat(e.s("$"), e.v("fname")))),
@@ -9767,26 +9598,8 @@ def module(e):
             e,
             e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
             e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
-            e.let(
-                "cell",
-                mk(
-                    e,
-                    "wcell",
-                    e.p("id", lv(e, "sip_fn_id")),
-                    e.p("name", e.s(tm.SIP_NAME)),
-                    e.p("unit", e.opt_none(e.mb.eval_value())),
-                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
-                ),
-            ),
-            *tm.dep_compile(
-                e,
-                lambda f_: tm.sip_fields(e, _siphash_t(e))[f_],
-                lambda errs: e.mb.throw_(errs),
-                lambda f: _mod_new_stmts(e, f("id"), f("sip")),
-                lambda name, id_: tm.sym_of(e, name, id_),
-                lambda u: _obj_value(e, "wfunc", u),
-                extra=(e.p("public", e.b(False)),),
-            ),
+            e.let("cell", tm.cell_new(e, "wcell", lv(e, "sip_fn_id"), e.s(tm.SIP_NAME))),
+            *tm.dep_compile(e, _DEP, lambda f_: tm.sip_fields(e, _siphash_t(e))[f_], lambda errs: e.mb.throw_(errs)),
             e.ret(e.v("cell")),
         ),
     )
@@ -12264,7 +12077,9 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.tup(),
-            e.option_type_some(_render_t(e, e.fld(e.v("k"), "meta_t"))),
+            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
+            # may throw, unwraps it (`target_mb.module_must`)
+            e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e, e.fld(e.v("k"), "meta_t")))),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )

@@ -1,5 +1,5 @@
 """themodel-llvm.atz: a model's data structures on the llvm target (llvm-ir-22.atz), over the llvm collection
-libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz).
+libraries (vec-llvm.atz, option-llvm.atz, union-llvm.atz, map-llvm.atz) and destructor.atz.
 
 `build(model)` is the constant function making a finished themodel.atz model's types (`model` a constant: lowered
 into the caller's code) and yielding a graph (an object, a constant the caller lowers into the code it makes). Its
@@ -9,17 +9,34 @@ struct is a declared llvm record (`record_declare`, then `record_impl` with its 
 casting a record literal to it, its fields are places; a field that drops is an owned field of the record), a union
 a declared union (`union.declare` over its variant names, then `union.impl` with each variant's payload type, the
 target's unit for a variant carrying nothing). Every type is declared before any is implemented, then each is
-implemented after the types its fields and payloads hold by value: a type holding itself, directly or through other
-types, options or lists, has no finite size without a box and is refused. Refs map to: `i1` for bools; `i8`..`i64`
+implemented after the types its fields and payloads hold by value. Refs map to: `i1` for bools; `i8`..`i64`
 and `u8`..`u64` for ints by signedness and width; `f32`/`f64` for floats; for strings and bytes the owned byte vec
 (vec-llvm.atz's `type` over `u8`, text as its UTF-8 bytes); for lists the owned vec of the element; for options
 option-llvm.atz's option of the element; for maps map-llvm.atz's owned map (its key type must have values.atz's
-hash and eq aspects); for named refs the declared type. Collection types are made once per ref text.
+hash and eq aspects); for named refs the declared type, or its box. Collection types are made once per ref text.
+
+Recursion: a type reached again while it is being implemented (it holds itself by value: directly, or through
+other types, options, lists or maps) is boxed, and every named ref to it (`type_of`, so every field, payload,
+option, list and map element naming it) is then its box: an owned pointer (destructor.atz over `ptr(T)`) to a heap
+block holding one value of the type, which the owner's drop destroys (the value taken out and dropped, the block
+freed). Which type of a cycle is boxed follows the model's declaration order (the first type of the cycle to be
+implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`; `A{b: option(B)}`,
+`B{a: option(A)}` with `A` declared first boxes `A` alone (`B` is held by value in `A`, `A` by box in `B`).
+`g.type(handle)` stays the type itself (what record literals cast to and what `box` takes); `g.boxed(handle)` says
+whether named refs to it are boxed, `g.box(handle)` is the `boxinfo` of a boxed type (`type()` the owned pointer
+type, `own()` its adopting type, `ref()`/`mut()` its borrows, `raw()` the plain `ptr(T)`, whose `at(0)` is the
+value's place: `b.at(0).value`); the pointee is the type's memory form: the record, or a union's declared view (an
+owned union's under). `box((g, handle, value))` is the constant function moving `value` into a fresh block and
+yielding the box (owned); it is a compile error for a type that is not boxed.
+
+A struct with no fields is a declared record with no fields (`{}`): llvm-ir refuses a record literal cast to it (an
+empty composite has no llvm value), so its value is `values.zero(g.type(handle))` (values.atz; the aggregate's
+`zeroinitializer`).
 
 On a graph `g`:
 - `g.model(())` is the model; `g.type(handle)` the type of a declared type; `g.union_of(variant)` the union of a
   variant; `g.ctor(variant)` its constructor (a lowering wrapper: lowered into a body it is callable over the
-  payload, `()` for a variant carrying nothing);
+  payload, `()` for a variant carrying nothing); `g.boxed(handle)`, `g.box(handle)` as above;
 - `g.bytes(())` the byte vec (`vecinfo`) strings and bytes are;
 - `g.type_of(ref)` the type of a ref of the model (every field's and payload's, made by `build`), `g.list(ref)` the
   `vecinfo` of a list ref (`type()` the owned vec, `own()` its adopting type, `ref()`/`mut()` its borrow types,
@@ -32,35 +49,48 @@ On a graph `g`:
 
 `make((g, variant, payload))` is the constant function making a union value, as themodel-dynamic.atz's: `g` and
 `variant` constants, `payload` the payload code value (`()` for a variant carrying nothing); the result is typed by
-the variant's union.
+the variant's union. `typeof(x)` is the constant function yielding the type of the value `x`, as
+themodel-dynamic.atz's (for naming the type of a value where no type expression names it).
 
-A model this target cannot express (a type holding itself by value, a map whose key has no hash or eq) is a
-compile error of the `build` call.
+A model this target cannot express (a map whose key has no hash or eq) is a compile error of the `build` call.
+
+Staging: a definition set function's body is host code one stage below the module (`_lib` lowers a module binding
+into it); the target bodies it stages (a box's destroy, `box`'s block) are two below (`BODY_MOD`), one below the
+host locals.
 """
 
 from .. import target_mb as tm
+from ..core import values
 from ..eco_mb import p
+from ..memory import destructor
 from ..target_mb import (
     Fail,
+    TargetKind,
     a,
     body,
     const_arg,
     const_eval_in,
     const_fn,
+    conv,
+    err_cve,
+    errs_t,
     fail_err,
     fail_errs,
+    fn_type_of,
     graft,
     hf_rec,
-    lt,
     loc,
+    lt,
     macro_fields,
     macro_result,
     must_ok,
     ok_cve,
+    ret_m,
     set_func,
     t,
     unwrap_cve_m,
     unwrap_m,
+    up,
     xx,
 )
 from . import gen, themodel
@@ -68,14 +98,18 @@ from . import gen, themodel
 FILE = "themodel-llvm.atz"
 LLVM_FILE = "llvm-ir-22.atz"
 LIBS = [("vec", "vec-llvm.atz"), ("option", "option-llvm.atz"), ("union", "union-llvm.atz"), ("map", "map-llvm.atz")]
+TG = TargetKind("llvm")
+# a target body staged in a set function's host body: two stages below the module
+BODY_MOD = 2
 
 INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): "i64"}
 INT_TYPES.update({(False, 8): "u8", (False, 16): "u16", (False, 32): "u32", (False, 64): "u64"})
 FLOAT_TYPES = {32: "f32", 64: "f64"}
 
-FUNCTIONS = ["type_of", "list_of", "option_of", "map_of", "implement", "build_h"]
+FUNCTIONS = ["type_of", "list_of", "option_of", "map_of", "box_of", "implement", "build_h"]
 
-# The collection info objects: their parts, read by accessor methods.
+# The collection info objects: their parts, read by accessor methods (`eval_type` parts are types the library's
+# constant function yields, `types_lower_empty` parts its constructors).
 INFOS = {
     "vecinfo": [
         ("type", "eval_type"),
@@ -101,15 +135,34 @@ INFOS = {
         ("raw", "eval_type"),
         ("new", "types_lower_empty"),
     ],
+    "boxinfo": [
+        ("type", "eval_type"),
+        ("own", "eval_type"),
+        ("ref", "eval_type"),
+        ("mut", "eval_type"),
+        ("raw", "eval_type"),
+    ],
 }
 
-# The graph's maps: name, key type, value type (builder names on `e.mb`, or an info object).
+# The collection host functions (`<name>_of`): the graph map keeping them by ref text, the ref variant and its payload
+# fields (their types are the library's constant function's argument: one lowered, several as a tuple), the library
+# (a `LIBS` binding) and the info object made of the result.
+COLLECTIONS = [
+    ("list_of", "lists", "list", ["elem"], "vec", "vecinfo"),
+    ("option_of", "options", "option", ["elem"], "option", "optinfo"),
+    ("map_of", "maps", "map", ["key", "value"], "map", "mapinfo"),
+]
+
+# The graph's maps: name, key type, value type (builder names on `e.mb`, or an info object). `done` and `busy` are
+# sets of handle ids (the host has no set type: a map to a constant one).
 GRAPH_MAPS = [
     ("types", "types_constkey", "eval_type"),
     ("unions", "types_constkey", "eval_type"),
     ("ctors", "types_constkey", "types_lower_empty"),
     ("done", "types_constkey", "types_int_box"),
     ("busy", "types_constkey", "types_int_box"),
+    ("boxes", "types_constkey", "boxinfo"),
+    ("box_destroys", "types_constkey", "eval_value"),
     ("refs", "types_string", "eval_type"),
     ("lists", "types_string", "vecinfo"),
     ("options", "types_string", "optinfo"),
@@ -162,13 +215,36 @@ def _ff(e):
     return Fail(lambda msg: fail_err(e, loc(e), msg), lambda errs: fail_errs(e, errs), True)
 
 
-def _macro(e, label, fn_mod, arg, bind, fields, values=()):
+def _key_stage(e, name):
+    """A name (a host string) as a staged constant key expression."""
+    return e.stage(e.lower(name))
+
+
+def _macro(e, label, fn_mod, arg, bind, fields, values_=()):
     """In a failing host function taking `{xx, loc, ...}`: binds `bind_<field>`/`bind_<value>` from the record the
     library's constant function `fn_mod` yields for the staged argument `arg`, run in the caller's context."""
     return [
         e.let(bind + "_cv", must_ok(e, macro_result(e, fn_mod, arg))),
-        *macro_fields(e, label, bind, fields, values, fail=_ff(e)),
+        *macro_fields(e, label, bind, fields, values_, fail=_ff(e)),
     ]
+
+
+def _info_parts(info):
+    """An info object's type parts and constructor parts."""
+    types_ = [n for n, k in INFOS[info] if k == "eval_type"]
+    return types_, [n for n, k in INFOS[info] if k == "types_lower_empty"]
+
+
+def _info_new(e, info, bind):
+    """The info object `info` made of the bindings `bind_<part>` (`_macro`'s): constructors as their host data."""
+    types_, values_ = _info_parts(info)
+    return e.call(
+        e.lower(e.fld(e.v(info), "new")),
+        e.rec(
+            *[p(f, e.v(bind + "_" + f)) for f in types_],
+            *[p(f, tm.wrapper_data(e, e.v(bind + "_" + f))) for f in values_],
+        ),
+    )
 
 
 def _infos(e, top):
@@ -207,6 +283,35 @@ def _graph_obj(e, top):
         ("ctor", _tm(e, "variant", "type"), "ctors", e.mb.types_lower_empty(), "the variant"),
     ]:
         _method(e, top, "graph", name, arg, ret, lookup_in(map_name, e.call_m0(e.v("arg"), "id"), what))
+    _method(
+        e,
+        top,
+        "graph",
+        "box",
+        _tm(e, "handle", "type"),
+        t(e, "boxinfo"),
+        gen.map_lookup(
+            e,
+            _in(e, "boxes"),
+            e.call_m0(e.v("arg"), "id"),
+            e.mb.panic(
+                e.cat(
+                    e.s("themodel-llvm: the type "),
+                    e.call_m0(e.v("arg"), "name"),
+                    e.s(" is held by value (not boxed), or is not of this graph's model"),
+                )
+            ),
+        ),
+    )
+    _method(
+        e,
+        top,
+        "graph",
+        "boxed",
+        _tm(e, "handle", "type"),
+        e.mb.types_bool(),
+        e.seq(e.ret(e.call_m(_in(e, "boxes"), "has", _key(e, e.call_m0(e.v("arg"), "id"))))),
+    )
     # the types of the model's own refs (every one made by `build`), by ref text
     for name, map_name, ret in [
         ("type_of", "refs", e.mb.eval_type()),
@@ -247,9 +352,13 @@ def _ref_args(e, ref):
     return [p("xx", xx(e)), p("loc", loc(e)), p("graph", a(e, "graph")), p("ref", ref)]
 
 
+def _handle_args(e, g, handle):
+    return [p("xx", xx(e)), p("loc", loc(e)), p("graph", g), p("handle", handle)]
+
+
 def _ref_fns(e, top):
-    """The failing host functions `type_of`, `list_of`, `option_of`, `map_of` (over `{xx, loc, graph, ref}`) and
-    `implement({xx, loc, graph, handle})`, which implements a declared type after the types it holds by value."""
+    """The failing host functions `type_of`, `list_of`, `option_of`, `map_of` (over `{xx, loc, graph, ref}`), then
+    `box_of` and `implement` (over `{xx, loc, graph, handle}`)."""
     arg_t = e.rec(
         p("xx", tm.xx_t(e)),
         p("loc", tm.loc_t(e)),
@@ -289,126 +398,37 @@ def _ref_fns(e, top):
         """The type of the ref `ref` (a recursive call: a named ref implements its type first)."""
         return hf_rec(e, "type_of", *_ref_args(e, ref))
 
-    # list_of: the vec of the element
-    set_func(
-        e,
-        top,
-        "themodel_llvm",
-        "list_of",
-        arg_t,
-        t(e, "vecinfo"),
-        cached(
-            "lists",
-            [
-                part("list", ["elem"]),
-                e.let("__et", sub(e.fld(e.v("__p"), "elem"))),
-                *_macro(
-                    e,
-                    "themodel-llvm",
-                    e.fld(e.v("vec"), "type"),
-                    e.lower(e.v("__et")),
-                    "vt",
-                    ["type", "own", "ref", "mut", "raw"],
-                    ["new"],
-                ),
-                e.let(
-                    "__new",
-                    e.call(
-                        e.lower(e.fld(e.v("vecinfo"), "new")),
-                        e.rec(
-                            p("type", e.v("vt_type")),
-                            p("own", e.v("vt_own")),
-                            p("ref", e.v("vt_ref")),
-                            p("mut", e.v("vt_mut")),
-                            p("raw", e.v("vt_raw")),
-                            p("new", tm.wrapper_data(e, e.v("vt_new"))),
-                        ),
+    # the collections: the library's type over the payload's types, kept as an info object
+    for name, map_name, variant, fields, lib, info in COLLECTIONS:
+        types_, values_ = _info_parts(info)
+        lowered = [e.lower(e.v("__" + f)) for f in fields]
+        set_func(
+            e,
+            top,
+            "themodel_llvm",
+            name,
+            arg_t,
+            t(e, info),
+            cached(
+                map_name,
+                [
+                    part(variant, fields),
+                    *[e.let("__" + f, sub(e.fld(e.v("__p"), f))) for f in fields],
+                    *_macro(
+                        e,
+                        "themodel-llvm",
+                        e.fld(e.v(lib), "type"),
+                        lowered[0] if len(lowered) == 1 else e.tup(*lowered),
+                        "ct",
+                        types_,
+                        values_,
                     ),
-                ),
-            ],
-        ),
-        fails=True,
-        declare=False,
-    )
-    set_func(
-        e,
-        top,
-        "themodel_llvm",
-        "option_of",
-        arg_t,
-        t(e, "optinfo"),
-        cached(
-            "options",
-            [
-                part("option", ["elem"]),
-                e.let("__et", sub(e.fld(e.v("__p"), "elem"))),
-                *_macro(
-                    e,
-                    "themodel-llvm",
-                    e.fld(e.v("option"), "type"),
-                    e.lower(e.v("__et")),
-                    "ot",
-                    ["type", "ref", "mut"],
-                    ["some", "none", "of"],
-                ),
-                e.let(
-                    "__new",
-                    e.call(
-                        e.lower(e.fld(e.v("optinfo"), "new")),
-                        e.rec(
-                            p("type", e.v("ot_type")),
-                            p("ref", e.v("ot_ref")),
-                            p("mut", e.v("ot_mut")),
-                            *[p(c, tm.wrapper_data(e, e.v("ot_" + c))) for c in ["some", "none", "of"]],
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        fails=True,
-        declare=False,
-    )
-    set_func(
-        e,
-        top,
-        "themodel_llvm",
-        "map_of",
-        arg_t,
-        t(e, "mapinfo"),
-        cached(
-            "maps",
-            [
-                part("map", ["key", "value"]),
-                e.let("__kt", sub(e.fld(e.v("__p"), "key"))),
-                e.let("__vt", sub(e.fld(e.v("__p"), "value"))),
-                *_macro(
-                    e,
-                    "themodel-llvm",
-                    e.fld(e.v("map"), "type"),
-                    e.tup(e.lower(e.v("__kt")), e.lower(e.v("__vt"))),
-                    "mt",
-                    ["type", "own", "ref", "mut", "raw"],
-                    ["new"],
-                ),
-                e.let(
-                    "__new",
-                    e.call(
-                        e.lower(e.fld(e.v("mapinfo"), "new")),
-                        e.rec(
-                            p("type", e.v("mt_type")),
-                            p("own", e.v("mt_own")),
-                            p("ref", e.v("mt_ref")),
-                            p("mut", e.v("mt_mut")),
-                            p("raw", e.v("mt_raw")),
-                            p("new", tm.wrapper_data(e, e.v("mt_new"))),
-                        ),
-                    ),
-                ),
-            ],
-        ),
-        fails=True,
-        declare=False,
-    )
+                    e.let("__new", _info_new(e, info, "ct")),
+                ],
+            ),
+            fails=True,
+            declare=False,
+        )
 
     def int_type():
         return e.mb.if_of(
@@ -428,6 +448,27 @@ def _ref_fns(e, top):
 
     def float_type():
         return e.if_else(e.eq(e.fld(e.v("__r"), "bits"), e.int_of(32)), _ty(e, "f32"), _ty(e, "f64"))
+
+    def named_type():
+        """The named type: implemented first (so a type reached while busy is boxed), then its box when it is boxed,
+        else the type itself. A block yields a value only through a return."""
+        h = e.fld(e.v("__r"), "handle")
+        hk = _key(e, e.call_m0(h, "id"))
+        return e.mb.labeled(
+            "n",
+            e.seq(
+                e.let("__i", hf_rec(e, "implement", *_handle_args(e, g, h))),
+                e.let("__hk", hk),
+                e.mb.return_to(
+                    "n",
+                    e.if_else(
+                        e.call_m(_gmap(e, g, "boxes"), "has", e.v("__hk")),
+                        e.call_m0(e.call_m(_gmap(e, g, "boxes"), "get", e.v("__hk")), "type"),
+                        e.call_m(g, "type", h),
+                    ),
+                ),
+            ),
+        )
 
     set_func(
         e,
@@ -453,23 +494,7 @@ def _ref_fns(e, top):
                         p("list", e.call_m0(hf_rec(e, "list_of", *_ref_args(e, a(e, "ref"))), "type")),
                         p("option", e.call_m0(hf_rec(e, "option_of", *_ref_args(e, a(e, "ref"))), "type")),
                         p("map", e.call_m0(hf_rec(e, "map_of", *_ref_args(e, a(e, "ref"))), "type")),
-                        p(
-                            "named",
-                            e.seq(
-                                e.let(
-                                    "__i",
-                                    hf_rec(
-                                        e,
-                                        "implement",
-                                        p("xx", xx(e)),
-                                        p("loc", loc(e)),
-                                        p("graph", g),
-                                        p("handle", e.fld(e.v("__r"), "handle")),
-                                    ),
-                                ),
-                                e.ret(e.call_m(g, "type", e.fld(e.v("__r"), "handle"))),
-                            ),
-                        ),
+                        p("named", named_type()),
                     ),
                 )
             ],
@@ -477,12 +502,89 @@ def _ref_fns(e, top):
         fails=True,
         declare=False,
     )
+    _box_of(e, top)
     _implement(e, top)
+
+
+def _handle_arg_t(e):
+    return e.rec(
+        p("xx", tm.xx_t(e)),
+        p("loc", tm.loc_t(e)),
+        p("graph", t(e, "graph")),
+        p("handle", _tm(e, "handle", "type")),
+    )
+
+
+def _box_of(e, top):
+    """`box_of({xx, loc, graph, handle})`: the `boxinfo` of the type `handle` (made once): the owned pointer to its
+    memory form (the type as declared: a record, or a union's view), whose destroy dependency is declared here and
+    given its body when the type is implemented (`implement`), where its final type is known."""
+    g = a(e, "graph")
+    h = a(e, "handle")
+    hid = _key(e, e.call_m0(h, "id"))
+    set_func(
+        e,
+        top,
+        "themodel_llvm",
+        "box_of",
+        _handle_arg_t(e),
+        t(e, "boxinfo"),
+        e.seq(
+            e.let("__hk", hid),
+            e.if_only(
+                e.call_m(_gmap(e, g, "boxes"), "has", e.v("__hk")),
+                e.ret(e.call_m(_gmap(e, g, "boxes"), "get", e.v("__hk"))),
+            ),
+            e.let("__pt", e.call(_lib(e, "h_ptr"), e.call_m(g, "type", h))),
+            e.let("__dt", fn_type_of(e, e.lower(e.v("lib")), [e.v("__pt")], e.lower(e.v("void")))),
+            e.let(
+                "__dd",
+                e.call(
+                    _lib(e, "h_func_declare"),
+                    e.rec(
+                        p("name", e.cat(e.s("box_"), e.call_m0(h, "name"), e.s("_destroy"))),
+                        p("params", e.list_new(e.mb.types_string(), e.s("p"))),
+                        p("ty", e.v("__dt")),
+                    ),
+                ),
+            ),
+            e.let(
+                "__ow",
+                e.call(
+                    e.lower(e.fld(e.v("destructor"), "owned_of")),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p("under", e.v("__pt")),
+                        p("destroy", e.stage(e.call(e.lower(e.v("__dd")), e.v("self")))),
+                    ),
+                ),
+            ),
+            e.let(
+                "__new",
+                e.call(
+                    e.lower(e.fld(e.v("boxinfo"), "new")),
+                    e.rec(*[p(f, e.fld(e.v("__ow"), f)) for f in ["type", "own", "ref", "mut"]], p("raw", e.v("__pt"))),
+                ),
+            ),
+            e.call_m(_gmap(e, g, "boxes"), "put", e.tup(e.v("__hk"), e.v("__new"))),
+            e.call_m(_gmap(e, g, "box_destroys"), "put", e.tup(e.v("__hk"), e.v("__dd"))),
+            e.ret(e.v("__new")),
+        ),
+        fails=True,
+        declare=False,
+    )
+
+
+def _ptr_cast(e, value, to):
+    """`value` as the pointer type `to`, in a target body (`ptr_cast` the module's binding)."""
+    return conv(e, up(e, e.v("ptr_cast"), BODY_MOD), value, to)
 
 
 def _implement(e, top):
     """`implement({xx, loc, graph, handle})`: implements the declared type `handle` (once) after every type its fields
-    or payloads hold by value; a type reached again while it is being implemented holds itself and is refused."""
+    or payloads hold by value; a type reached again while it is being implemented is boxed (`box_of`): its holder
+    gets the box from `type_of`. A boxed type's destroy dependency gets its body once the type is implemented."""
     g = a(e, "graph")
     h = a(e, "handle")
     hid = _key(e, e.call_m0(h, "id"))
@@ -490,10 +592,6 @@ def _implement(e, top):
 
     def of(ref):
         return hf_rec(e, "type_of", p("xx", xx(e)), p("loc", loc(e)), p("graph", g), p("ref", ref))
-
-    def key_stage(name):
-        """A variant name as a staged constant string."""
-        return e.stage(e.lower(name))
 
     struct_impl = [
         e.let("__fs", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
@@ -529,7 +627,7 @@ def _implement(e, top):
                     e.call(
                         e.eval_builtin("expr_record_entry"),
                         e.rec(
-                            p("key", key_stage(e.call_m0(e.v("__v"), "name"))),
+                            p("key", _key_stage(e, e.call_m0(e.v("__v"), "name"))),
                             p("value", e.stage(e.lower(e.v("__pt")))),
                         ),
                     ),
@@ -574,34 +672,58 @@ def _implement(e, top):
             ),
         ),
     ]
+    # The box's destroy: the value taken out of the block as the final type (its drop runs when the inner block
+    # ends), then the block freed. `h_func_impl` throws its misuse to module-level code: caught, it leaves as this
+    # function's error result.
+    p_final = _ptr_cast(e, e.v("p"), e.lower(e.v("__pf")))
+    box_impl = [
+        e.let("__pf", e.call(_lib(e, "h_ptr"), e.call_m(g, "type", h))),
+        e.mb.try_catch_finally(
+            e.seq(
+                e.let(
+                    "__di",
+                    e.call(
+                        _lib(e, "h_func_impl"),
+                        e.rec(
+                            p("dep", e.call_m(_gmap(e, g, "box_destroys"), "get", hid)),
+                            p(
+                                "body",
+                                e.stage(
+                                    e.seq(
+                                        e.seq(
+                                            e.let(
+                                                "__t",
+                                                e.call(
+                                                    up(e, e.fld(e.v("values"), "elem_take"), BODY_MOD),
+                                                    tm.ptr_at(e, p_final, e.n(0)),
+                                                ),
+                                            )
+                                        ),
+                                        TG.free(e, _ptr_cast(e, e.v("p"), up(e, e.v("pv"), BODY_MOD)), BODY_MOD),
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                e.seq(),
+            ),
+            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
+            None,
+        ),
+    ]
     set_func(
         e,
         top,
         "themodel_llvm",
         "implement",
-        e.rec(
-            p("xx", tm.xx_t(e)),
-            p("loc", tm.loc_t(e)),
-            p("graph", t(e, "graph")),
-            p("handle", _tm(e, "handle", "type")),
-        ),
+        _handle_arg_t(e),
         e.tup(),
         e.seq(
-            e.if_only(e.call_m(_gmap(e, g, "done"), "has", hid), e.ret(e.tup())),
+            e.if_only(e.call_m(_gmap(e, g, "done"), "has", hid), ret_m(e, e.tup())),
             e.if_only(
                 e.call_m(_gmap(e, g, "busy"), "has", hid),
-                fail_err(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("themodel-llvm: the type "),
-                        e.call_m0(h, "name"),
-                        e.s(
-                            " holds itself by value (through its fields, payloads, options or lists): it has no finite"
-                        ),
-                        e.s(" size on llvm without a box"),
-                    ),
-                ),
+                e.seq(e.let("__b", hf_rec(e, "box_of", *_handle_args(e, g, h))), ret_m(e, e.tup())),
             ),
             e.call_m(_gmap(e, g, "busy"), "put", e.tup(hid, true_)),
             e.match_of(
@@ -613,6 +735,7 @@ def _implement(e, top):
                 p("undefined", e.mb.panic(e.s("themodel-llvm: an undefined type in a finished model"))),
             ),
             e.call_m(_gmap(e, g, "done"), "put", e.tup(hid, true_)),
+            e.if_only(e.call_m(_gmap(e, g, "boxes"), "has", hid), e.seq(*box_impl)),
             e.ret(e.tup()),
         ),
         fails=True,
@@ -623,10 +746,6 @@ def _implement(e, top):
 def _build(e, top):
     """`build(model)`: the graph (every type declared, then each implemented), a constant."""
     g = e.v("__g")
-
-    def key_stage(name):
-        return e.stage(e.lower(name))
-
     set_func(
         e,
         top,
@@ -641,35 +760,14 @@ def _build(e, top):
             ),
             # the byte vec strings and bytes are
             e.let("__u8", _lib(e, "u8")),
-            *_macro(
-                e,
-                "themodel-llvm",
-                e.fld(e.v("vec"), "type"),
-                e.lower(e.v("__u8")),
-                "bv",
-                ["type", "own", "ref", "mut", "raw"],
-                ["new"],
-            ),
+            *_macro(e, "themodel-llvm", e.fld(e.v("vec"), "type"), e.lower(e.v("__u8")), "bv", *_info_parts("vecinfo")),
             e.let(
                 "__g",
                 e.call(
                     e.lower(e.fld(e.v("graph"), "new")),
                     e.rec(
                         p("model", a(e, "model")),
-                        p(
-                            "bytes",
-                            e.call(
-                                e.lower(e.fld(e.v("vecinfo"), "new")),
-                                e.rec(
-                                    p("type", e.v("bv_type")),
-                                    p("own", e.v("bv_own")),
-                                    p("ref", e.v("bv_ref")),
-                                    p("mut", e.v("bv_mut")),
-                                    p("raw", e.v("bv_raw")),
-                                    p("new", tm.wrapper_data(e, e.v("bv_new"))),
-                                ),
-                            ),
-                        ),
+                        p("bytes", _info_new(e, "vecinfo", "bv")),
                         *[p(n, e.map_new(getattr(e.mb, k)(), _lmb_t(e, v))) for n, k, v in GRAPH_MAPS],
                     ),
                 ),
@@ -699,7 +797,7 @@ def _build(e, top):
                                 e.foreach(
                                     e.call_m0(e.v("h"), "variants"),
                                     "__v",
-                                    e.push(e.v("__cells"), key_stage(e.call_m0(e.v("__v"), "name"))),
+                                    e.push(e.v("__cells"), _key_stage(e, e.call_m0(e.v("__v"), "name"))),
                                 ),
                                 e.let(
                                     "__ncv",
@@ -740,10 +838,7 @@ def _build(e, top):
             e.foreach(
                 e.call_m0(a(e, "model"), "handles"),
                 "h",
-                e.let(
-                    "__i",
-                    hf_rec(e, "implement", p("xx", xx(e)), p("loc", loc(e)), p("graph", g), p("handle", e.v("h"))),
-                ),
+                e.let("__i", hf_rec(e, "implement", *_handle_args(e, g, e.v("h")))),
             ),
             e.ret(g),
         ),
@@ -767,6 +862,76 @@ def _build(e, top):
                 ),
             ),
             e.ret(ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(e.lower(e.v("__gr"))))))),
+        ),
+    )
+
+
+def _box(e, top):
+    """`box((g, handle, value))`: `value` moved into a fresh heap block of the type's size (libc's malloc; a failed
+    allocation traps), as the type's box (owned); a type that is not boxed is a compile error."""
+    label = "themodel_llvm.box"
+    g = e.v("__g")
+    const_fn(
+        e,
+        top,
+        "box_b",
+        label,
+        body(
+            e,
+            *tm.tuple_elements(e, label + ": the argument is (graph, handle, value)", a(e, "argument"), "__t", 3),
+            *const_arg(e, label, e.call_m(e.v("__t"), "get", e.int_of(0)), ("obj", lt(e, "graph")), "__g", "graph"),
+            *const_arg(
+                e,
+                label,
+                e.call_m(e.v("__t"), "get", e.int_of(1)),
+                ("obj", e.lower(_tm(e, "handle", "type"))),
+                "__h",
+                "handle",
+            ),
+            e.let("__v", e.call_m(e.v("__t"), "get", e.int_of(2))),
+            e.let("__hk", _key(e, e.call_m0(e.v("__h"), "id"))),
+            e.if_only(
+                e.not_(e.call_m(_gmap(e, g, "boxes"), "has", e.v("__hk"))),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": the type "),
+                            e.call_m0(e.v("__h"), "name"),
+                            e.s(" is held by value, not boxed (it does not hold itself)"),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("__bi", e.call_m(_gmap(e, g, "boxes"), "get", e.v("__hk"))),
+            e.let("__ft", e.call_m(g, "type", e.v("__h"))),
+            e.let("__pf", e.call(_lib(e, "h_ptr"), e.v("__ft"))),
+            *tm.layout_of(e, label, e.v("__ft"), "__sz", "size_i", "size", "size"),
+            e.ret(
+                const_eval_in(
+                    e,
+                    xx(e),
+                    loc(e),
+                    e.stage(
+                        e.mb.labeled(
+                            "b",
+                            e.seq(
+                                e.let(
+                                    "__p",
+                                    _ptr_cast(e, TG.malloc(e, e.lower(e.v("__sz")), BODY_MOD), e.lower(e.v("__pf"))),
+                                ),
+                                e.call(
+                                    up(e, e.fld(e.v("values"), "elem_put"), BODY_MOD),
+                                    e.tup(tm.ptr_at(e, e.v("__p"), e.n(0)), graft(e, e.v("__v"))),
+                                ),
+                                e.mb.return_to("b", e.mb.as_(e.v("__p"), e.lower(e.call_m0(e.v("__bi"), "own")))),
+                            ),
+                        )
+                    ),
+                )
+            ),
         ),
     )
 
@@ -810,8 +975,16 @@ def module(e):
     top = []
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("lib", e.import_local("llvm", LLVM_FILE)))
+    top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("values", e.import_local("values", values.FILE)))
     for name, file_ in LIBS:
         top.append(e.let(name, e.import_local(name, file_)))
+    # the pointer pieces the boxes' blocks need (`TargetKind`'s names)
+    for name in ["void", "i64", "ptr_cast", "ptr_to_int"]:
+        top.append(e.let(name, e.fld(e.v("lib"), name)))
+    top.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
+    gen.typeof_fn(e, top, "themodel_llvm")
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     _infos(e, top)
@@ -822,6 +995,7 @@ def module(e):
         top.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
     _ref_fns(e, top)
     _build(e, top)
+    _box(e, top)
     _make(e, top)
     top.append(e.finish(e.v("d")))
     top.append(
@@ -830,7 +1004,9 @@ def module(e):
                 p("graph", e.rec(p("type", t(e, "graph")))),
                 p("build", e.fld(e.v("build_b"), "func")),
                 p("build_h", e.v("build_h")),
+                p("box", e.fld(e.v("box_b"), "func")),
                 p("make", e.fld(e.v("make_b"), "func")),
+                p("typeof", e.fld(e.v("typeof_b"), "func")),
                 *[p(n, e.v(n)) for n in ["type_of", "list_of", "option_of", "map_of"]],
                 *[p(obj, e.rec(p("type", t(e, obj)))) for obj in INFOS],
             )

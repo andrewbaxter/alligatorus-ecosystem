@@ -1,15 +1,27 @@
-"""Pieces shared by the model generators (themodel-dynamic, model-json, inarybay-dynamic)."""
+"""Pieces shared by the model generators (themodel-dynamic, themodel-js, themodel-llvm, model-json, inarybay-dynamic,
+inarybay-llvm)."""
 
 from ..eco_mb import p
+from ..target_mb import (
+    a,
+    body,
+    cast_value,
+    code_none,
+    const_eval_in,
+    const_fn,
+    cv_of,
+    cve_type,
+    loc,
+    ok_cve,
+    ret_m,
+    unwrap_cve_m,
+    xx,
+)
 
 
 def map_lookup(e, map_, key, missing):
-    """Statements returning `map_`'s entry for `key` (as a constant key); `missing` (a panic) when it has none."""
-    return e.seq(
-        e.let("__k", e.mb.as_(key, e.mb.types_constkey())),
-        e.if_only(e.not_(e.call_m(map_, "has", e.v("__k"))), missing),
-        e.ret(e.call_m(map_, "get", e.v("__k"))),
-    )
+    """Statements returning `map_`'s entry for `key` (cast to a constant key); `missing` (a panic) when it has none."""
+    return codec_lookup(e, map_, e.mb.as_(key, e.mb.types_constkey()), missing)
 
 
 def gen_body(e, name, piece, *extra):
@@ -77,13 +89,27 @@ def codec_lookup(e, map_, key_expr, missing):
     )
 
 
-def object_lets(e, graph, type_handle, field_value):
+def object_lets(e, graph, type_handle, field_value, empty):
     """Host lets of an inarybay object node's reading (`node` bound): `rec`, the code value of its struct, made from
     each field's value (`field_value()`: the cve of the field port bound as `fp`) and cast to the graph's type of
-    `type_handle`."""
-    from ..target_mb import cast_value, code_none, cv_of, loc, unwrap_cve_m, xx
-
+    `type_handle`; a struct without fields is `empty()`'s cve when the target gives one (llvm: a record literal with
+    no fields has no value there, the type's zero is the value), else the cast of the empty record."""
     ck = e.mb.types_constkey()
+    cast = unwrap_cve_m(
+        e,
+        cast_value(
+            e,
+            xx(e),
+            loc(e),
+            e.call_m(graph, "type", type_handle),
+            cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+        ),
+    )
+    made = (
+        cast
+        if empty is None
+        else e.if_else(e.eq(e.fld(e.fld(e.v("node"), "fields"), "len"), e.int_of(0)), empty(), cast)
+    )
     return [
         e.let("fields", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
         e.foreach(
@@ -101,17 +127,33 @@ def object_lets(e, graph, type_handle, field_value):
                 ),
             ),
         ),
-        e.let(
-            "rec",
-            unwrap_cve_m(
+        e.let("rec", made),
+    ]
+
+
+def typeof_fn(e, top, qual):
+    """`typeof(x)` of the module `qual` (`<qual>.typeof`, bound as `typeof_b`): the type of the value `x` as a constant,
+    for naming the type of a value where no type expression names it. In a set of its own (`dt`), finished first: a
+    constant function is callable only once its set is finished."""
+    top.append(e.let("dt", e.define()))
+    const_fn(
+        e,
+        top,
+        "typeof_b",
+        qual + ".typeof",
+        body(
+            e,
+            ret_m(
                 e,
-                cast_value(
+                ok_cve(
                     e,
-                    xx(e),
-                    loc(e),
-                    e.call_m(graph, "type", type_handle),
-                    cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                    unwrap_cve_m(
+                        e,
+                        const_eval_in(e, xx(e), loc(e), e.stage(e.lower(cve_type(e, a(e, "argument"))))),
+                    ),
                 ),
             ),
         ),
-    ]
+        d="dt",
+    )
+    top.append(e.finish(e.v("dt")))

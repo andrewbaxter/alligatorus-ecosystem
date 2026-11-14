@@ -1,6 +1,6 @@
 """hello-wasi.atz / hello-wasi-wat.atz: wasm module printing a message via WASI fd_write."""
 
-from ..target_mb import conv
+from ..target_mb import conv, module_must
 from ..wasm.wat import bind_types
 
 MESSAGE = "hello wasi!\n"
@@ -109,9 +109,9 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), module_must(e, e.call_m0(e.v("m"), "render")))))
     elif mode == WAT:
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("m"), "render"), "wat")))
+        top.append(e.call(e.mb.log(), e.fld(module_must(e, e.call_m0(e.v("m"), "render")), "wat")))
     else:
         raise AssertionError(mode)
     return top

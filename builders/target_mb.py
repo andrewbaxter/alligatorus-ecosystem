@@ -3,6 +3,7 @@
 from . import fails
 from . import fails as fails_mod
 from collections import namedtuple
+from dataclasses import dataclass
 
 from .eco_mb import p
 
@@ -2391,11 +2392,12 @@ def fresh_unique(e):
     return e.call(e.eval_builtin("fresh_unique"), e.tup())
 
 
-def module_defs(e, x, defobj, desc):
-    """The record a target module keeps per definition it made for an identity: `{id, ref}`, `ref` the symbol."""
-    def_obj(e, x, defobj, desc, e.rec(p("id", unique_t(e)), p("ref", str_(e))))
-    accessor(e, x, defobj, "id", unique_t(e))
-    accessor(e, x, defobj, "ref", str_(e))
+def def_record(e, x, obj, desc, fields):
+    """A host object type `obj` holding the record `fields` ((name, type) pairs), each field read by an accessor method
+    of its name."""
+    def_obj(e, x, obj, desc, e.rec(*[p(n, t_) for n, t_ in fields]))
+    for n, t_ in fields:
+        accessor(e, x, obj, n, t_)
 
 
 def module_defs_methods(e, x, mod, defobj):
@@ -2463,12 +2465,13 @@ def module_defs_lookup(e, x, mod, defobj):
     )
 
 
-def sym_of(e, hint, id_):
-    """The symbol of the identity `id_` (a unique): `<ident of hint>.<ident of the unique's canonical text>`; unique
-    across every compile, so a definition keeps its symbol wherever it is assembled."""
+def sym_of(e, hint, id_, sep="."):
+    """The symbol of the identity `id_` (a unique): `<ident of hint><sep><ident of the unique's canonical text>`;
+    unique across every compile, so a definition keeps its symbol wherever it is assembled. `sep` is the target's
+    separator: `.` (llvm, wat), `$` for js (a valid identifier)."""
     return e.cat(
         ident_of(e, hint),
-        e.s("."),
+        e.s(sep),
         ident_of(e, e.call(e.eval_builtin("constkey_canonical"), e.mb.as_(id_, e.mb.types_constkey()))),
     )
 
@@ -5164,33 +5167,253 @@ SIP_NAME = "siphash13_u64"
 SIP_PARAMS = ["m", "k0", "k1"]
 
 
-def dep_compile(e, field, fail, mod_new, sym, unit_value, extra=()):
-    """Statements compiling a function dependency whose fields `field(name)` reads (its body given) into a builder of
-    the dependency's identity (`mod_new(field)`: the statements binding `m`), storing the unit in its cell
-    (`unit_value(u)`: the unit as an `eval.value`); `sym(name, id)` is the symbol by identity, `extra` the target's
-    further `func_at` fields, `fail(errs)` the statement run with the body's compile errors (storing them, or
-    leaving)."""
+# ---- Relocatable functions: what the llvm, wasm and js builders share (docs/relocatable-functions.md) ----
+
+
+def obj_value(e, obj_name, obj):
+    """The object `obj` of the object type `obj_name` as an `eval.value` (a constant object value): a record field
+    that refers to an object type defined after the record (a unit's needs, a cell's unit; the unit, needs and cell
+    types form a cycle) is typed `eval.value` and holds one (`value_obj` reads it back)."""
+    return e.call(e.eval_builtin("value_object_const"), e.rec(p("type", lt(e, obj_name)), p("data", obj)))
+
+
+def value_obj(e, obj_name, value):
+    """The object of the object type `obj_name` an `eval.value` made by `obj_value` holds."""
+    return e.call(
+        e.mb.must_reinterpret(),
+        e.tup(e.fld(e.call(e.mb.must_reinterpret(), e.tup(value, voc_t(e))), "data"), lt(e, obj_name)),
+    )
+
+
+def unit_er_t(e):
+    """`eresult(())`: the result of a step that only fails."""
+    return e.call(e.mb.types_eresult(), e.tup())
+
+
+def dep_cell(e, x, obj, desc):
+    """A function dependency's cell `obj` `{id, name, unit, errs}`: made when the dependency is declared, holding its
+    unit (as an `eval.value`, `obj_value`) once its body is compiled, or the body's compile errors (the
+    dependency's first use fails with them); a body using the dependency records the cell, so one declared before it
+    is implemented (mutual recursion) is found by the assembler, which reads the cells."""
+    unit_t = e.call(e.mb.types_option(), e.mb.eval_value())
+    def_obj(
+        e,
+        x,
+        obj,
+        desc,
+        e.rec(p("id", unique_t(e)), p("name", str_(e)), p("unit", unit_t), p("errs", errs_t(e))),
+    )
+    accessor(e, x, obj, "id", unique_t(e))
+    accessor(e, x, obj, "name", str_(e))
+    accessor(e, x, obj, "unit", unit_t)
+    accessor(e, x, obj, "errs", errs_t(e))
+    method(
+        e,
+        x,
+        obj,
+        "set_unit",
+        e.mb.eval_value(),
+        e.tup(),
+        e.seq(e.mb.set(in_(e, "unit"), e.opt_some(e.mb.eval_value(), e.v("arg"))), e.ret(e.tup())),
+    )
+    method(e, x, obj, "set_errs", errs_t(e), e.tup(), e.seq(e.mb.set(in_(e, "errs"), e.v("arg")), e.ret(e.tup())))
+
+
+def cell_new(e, obj, id_, name):
+    """A fresh cell (`dep_cell`'s `obj`) of the dependency `id_` named `name`: no unit, no errors yet."""
+    return mk(
+        e,
+        obj,
+        p("id", id_),
+        p("name", name),
+        p("unit", e.opt_none(e.mb.eval_value())),
+        p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
+    )
+
+
+def use_cell_method(e, x, mod_obj, cell_obj, use_obj):
+    """`use_cell{cell, loc}` on the builder `mod_obj`: the builder uses the dependency, recorded once per cell (by
+    id, at the first use's `loc`) in its `uses` (the assembler reads the unit from the cell)."""
+    method(
+        e,
+        x,
+        mod_obj,
+        "use_cell",
+        e.rec(p("cell", t(e, cell_obj)), p("loc", loc_t(e))),
+        e.tup(),
+        e.seq(
+            e.let("dup", e.rec(p("v", dfalse(e)))),
+            e.foreach(
+                in_(e, "uses"),
+                "u0",
+                e.if_only(
+                    e.eq(
+                        e.call_m(e.call_m(e.v("u0"), "cell", e.tup()), "id", e.tup()),
+                        e.call_m(a(e, "cell"), "id", e.tup()),
+                    ),
+                    e.mb.set(e.fld(e.v("dup"), "v"), e.b(True)),
+                ),
+            ),
+            e.if_only(
+                e.not_(e.fld(e.v("dup"), "v")),
+                push(e, in_(e, "uses"), mk(e, use_obj, p("cell", a(e, "cell")), p("loc", a(e, "loc")))),
+            ),
+            e.ret(e.tup()),
+        ),
+    )
+
+
+def needs_gather(e, x, needs_obj, func_obj, target):
+    """`gather{seen, ns, units}` on the needs type `needs_obj` (its units `func_obj`): these needs and, transitively,
+    every needs reachable through the units' needs and the used cells' units, once each (`seen` by id), in `ns`;
+    the units met (each symbol once) in `units`. A unit is taken with its own needs (its builder's: a function's
+    child builder, a dependency's); a function's unit on its parent's list is reached through them. Fails
+    (`eresult(())`) with every dependency used but never implemented, at its use: a library author's mistake only
+    an application's assembly can find."""
+
+    def push_errs(errs):
+        return e.foreach(errs, "__ce", e.push(e.v("__gc"), e.v("__ce")))
+
+    def gather_into(needs):
+        return e.match_er(e.call_m(needs, "gather", e.v("arg")), "__g", e.seq(), push_errs(e.v("__g")))
+
+    method(
+        e,
+        x,
+        needs_obj,
+        "gather",
+        e.rec(
+            p("seen", e.list_type(unique_t(e))),
+            p("ns", e.list_type(t(e, needs_obj))),
+            p("units", e.list_type(t(e, func_obj))),
+        ),
+        unit_er_t(e),
+        body(
+            e,
+            e.let("hit", e.rec(p("v", dfalse(e)))),
+            e.foreach(
+                a(e, "seen"),
+                "s0",
+                e.if_only(e.eq(e.v("s0"), in_(e, "id")), e.mb.set(e.fld(e.v("hit"), "v"), e.b(True))),
+            ),
+            e.if_only(e.fld(e.v("hit"), "v"), ret_m(e, e.eresult_ok(e.tup(), e.tup()))),
+            push(e, a(e, "seen"), in_(e, "id")),
+            push(e, a(e, "ns"), outer(e)),
+            gather_let(e, "__gc"),
+            e.foreach(
+                in_(e, "funcs"),
+                "u0",
+                e.seq(
+                    e.let("un", value_obj(e, needs_obj, e.call_m(e.v("u0"), "needs", e.tup()))),
+                    e.if_only(
+                        e.eq(e.call_m(e.v("un"), "id", e.tup()), in_(e, "id")), push(e, a(e, "units"), e.v("u0"))
+                    ),
+                    gather_into(e.v("un")),
+                ),
+            ),
+            e.foreach(
+                in_(e, "uses"),
+                "c0",
+                e.seq(
+                    e.let("cell", e.call_m(e.v("c0"), "cell", e.tup())),
+                    e.match_of(
+                        e.call_m(e.v("cell"), "unit", e.tup()),
+                        "uv",
+                        None,
+                        p(
+                            "none",
+                            _err_out(
+                                e,
+                                e.call_m(e.v("c0"), "loc", e.tup()),
+                                e.cat(
+                                    e.s(target + ": function dependency "),
+                                    e.call_m(e.v("cell"), "name", e.tup()),
+                                    e.s(" is used but never implemented"),
+                                ),
+                                push_errs,
+                            ),
+                        ),
+                        p(
+                            "some",
+                            gather_into(
+                                value_obj(e, needs_obj, e.call_m(value_obj(e, func_obj, e.v("uv")), "needs", e.tup()))
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            fail_gathered(e, "__gc", Fail(None, lambda errs: ret_m(e, e.eresult_errs(e.tup(), errs)), True)),
+            e.ret(e.eresult_ok(e.tup(), e.tup())),
+        ),
+    )
+
+
+def render_gather(e, needs_obj, func_obj, result_t):
+    """Statements opening a builder's `render` (an `eresult(result_t)` method): `seen`, `bs` (every needs met) and
+    `units` (the functions to render) gathered from this builder's needs; the gather's errors are the render's."""
     return [
-        *mod_new(field),
+        e.let("seen", e.list_new(unique_t(e))),
+        e.let("bs", e.list_new(lt(e, needs_obj))),
+        e.let("units", e.list_new(lt(e, func_obj))),
+        e.match_er(
+            e.call_m(
+                e.call_m(outer(e), "needs", e.tup()),
+                "gather",
+                e.rec(p("seen", e.v("seen")), p("ns", e.v("bs")), p("units", e.v("units"))),
+            ),
+            "__g",
+            e.seq(),
+            ret_m(e, e.eresult_errs(result_t, e.v("__g"))),
+        ),
+    ]
+
+
+def builder_child(e, x, mod_obj, new_stmts):
+    """`child(id)` on the builder `mod_obj`: a fresh builder of identity `id` (a function's body compiles into one of
+    its own); `new_stmts(id)` the target's statements binding `m` to it."""
+    method(e, x, mod_obj, "child", unique_t(e), t(e, mod_obj), e.seq(*new_stmts(e.v("arg")), e.ret(e.v("m"))))
+
+
+@dataclass(frozen=True)
+class DepCompile:
+    """How a target compiles a function dependency into a unit (`dep_compile`): `unit_obj` the unit object's name
+    (`lfunc`, `wfunc`, `jfunc`), `sep` the symbol separator (`sym_of`), `mod_new(e, field)` the statements binding
+    `m`, a builder of the dependency's identity, `extra(e, field)` the target's further `func_at` fields."""
+
+    unit_obj: str
+    sep: str
+    mod_new: object
+    extra: object
+
+
+def dep_compile(e, kind, field, fail):
+    """Statements compiling a function dependency whose fields `field(name)` reads (its body given) the way `kind`
+    (a `DepCompile`) says, storing the unit (the builder's one function) in its cell as an `eval.value`; `fail(errs)`
+    is the statement run with the body's compile errors (storing them, or leaving)."""
+    return [
+        *kind.mod_new(e, field),
         e.match_er(
             e.call_m(
                 e.v("m"),
                 "func_at",
                 e.rec(
-                    p("sym", sym(field("name"), field("id"))),
+                    p("sym", sym_of(e, field("name"), field("id"), kind.sep)),
                     p("name", field("name")),
                     p("params", field("params")),
                     p("ty", field("ty")),
                     p("body", field("body")),
-                    *extra,
+                    *kind.extra(e, field),
                 ),
             ),
             "__r",
             e.seq(
+                e.let("__fs", e.call_m(e.v("m"), "funcs", e.tup())),
+                e.if_only(
+                    e.not_(e.eq(e.fld(e.v("__fs"), "len"), e.int_of(1))),
+                    e.mb.panic(e.s("dep_compile: a dependency's builder holds exactly one unit")),
+                ),
                 e.call_m(
-                    field("cell"),
-                    "set_unit",
-                    unit_value(e.call_m(e.call_m(e.v("m"), "funcs", e.tup()), "get", e.int_of(0))),
+                    field("cell"), "set_unit", obj_value(e, kind.unit_obj, e.call_m(e.v("__fs"), "get", e.int_of(0)))
                 ),
                 e.seq(),
             ),
@@ -5200,8 +5423,9 @@ def dep_compile(e, field, fail, mod_new, sym, unit_value, extra=()):
 
 
 def sip_fields(e, siphash_t, extra=()):
-    """The SipHash dependency's fields (`dep_compile`, in a body binding `cell`): the module's identity and cell,
-    its staged body, `siphash_t` the target's type of the function, `extra` the target's further fields."""
+    """The SipHash dependency's fields (`dep_compile`, in a body binding `cell`): the module's identity and cell (its
+    own cell is also the `sip` cell its builder is made with), its staged body, `siphash_t` the target's type of the
+    function, `extra` the target's further fields."""
     return {
         "id": lv(e, "sip_fn_id"),
         "name": e.s(SIP_NAME),
@@ -5216,8 +5440,9 @@ def sip_fields(e, siphash_t, extra=()):
 
 def sip_hash_dep(e, strict, *args, **kw):
     """`sip_hash` over a target's function dependency: the module's identities (`sip_key_id`, `sip_fn_id`) and the
-    builder's SipHash cell (`sipmod.sip_cell()`: the module's one, handed to every builder); `strict` is the
-    dependency's strict flag for a target that has one (None otherwise)."""
+    builder's SipHash cell (`sipmod.sip_cell()`: the module's one, handed to every builder: see the design doc, the
+    definitions level can construct no object and lowers no shared state); `strict` is the dependency's strict flag
+    for a target that has one (None otherwise)."""
     cell = e.call_m(e.v("sipmod"), "sip_cell", e.tup())
     return sip_hash(
         e,
@@ -5226,22 +5451,6 @@ def sip_hash_dep(e, strict, *args, **kw):
         fn_id=lv(e, "sip_fn_id"),
         dep_fields=(*([] if strict is None else [p("strict", e.b(strict))]), p("cell", cell), p("sip", cell)),
         **kw,
-    )
-
-
-def is_target_value(e, cv, val_t):
-    """Whether the code value `cv` holds a value of the target whose value object type is `val_t`, by its
-    representation, whatever its type (a type over a target value, a level type or a borrow, carries the value): what
-    a target's settle and view work on."""
-    return e.if_else(
-        cve_has(e, cv),
-        e.match_er(
-            e.call(e.mb.reinterpret(), e.tup(loc(e), cve_value(e, cv), val_t)),
-            "__rv",
-            e.not_(dfalse(e)),
-            dfalse(e),
-        ),
-        dfalse(e),
     )
 
 
@@ -6170,8 +6379,9 @@ def composite_store_whole(e, xmod):
 def composite_elem(e, x, obj):
     """values.atz's element aspect of the composite type `obj` (answered when a component drops): used in its
     container's storage, the element is its view (elem-view.atz, imported as `elem_view`); put, each part goes into
-    its component's place through the part type's own `put` (assigning would drop what the storage holds); taken,
-    the place is read as the composite value (its components the caller's to drop)."""
+    its component's place (the record aspect's `take_fields` on the place: the component places in place) through
+    the part type's own `put` (assigning would drop what the storage holds); taken, the place is read as the
+    composite value (its components the caller's to drop)."""
     x.append(
         e.impl_interface(
             e.v(obj),
@@ -6207,32 +6417,27 @@ def composite_elem(e, x, obj):
                             e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("pcv")))),
                         ),
                     ),
-                    # the place's code once (the component places are reached from it without it)
+                    # the place's code once (the component places are reached from it without it); the component
+                    # places through the record aspect (in place, nothing dropped: the field aspect treats a
+                    # composite it reads as a temporary whose other components drop)
                     e.let("pcodes", e.list_new(code_t(e), cve_code(e, a(e, "place")), cve_code(e, e.v("pcv")))),
                     e.let("pbare", cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "place")))),
+                    e.let(
+                        "ppls",
+                        bim(
+                            e,
+                            asp_iface(e, "record"),
+                            "take_fields",
+                            e.fld(lookup(e, xx(e), outer(e), asp_iface(e, "record")), "value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", cve_value(e, e.v("pbare")))),
+                        ),
+                    ),
                     e.foreach(
                         e.v("pfs"),
                         "pen",
                         e.seq(
                             e.let("ppart", unwrap_cve_m(e, e.fld(e.v("pen"), "value"))),
-                            e.let(
-                                "pplace",
-                                unwrap_cve_m(
-                                    e,
-                                    bim(
-                                        e,
-                                        asp_iface(e, "field"),
-                                        "field",
-                                        e.fld(lookup(e, xx(e), outer(e), asp_iface(e, "field")), "value"),
-                                        e.rec(
-                                            p("xx", xx(e)),
-                                            p("loc", loc(e)),
-                                            p("value", e.v("pbare")),
-                                            p("key", e.fld(e.v("pen"), "key")),
-                                        ),
-                                    ),
-                                ),
-                            ),
+                            e.let("pplace", unwrap_cve_m(e, e.call_m(e.v("ppls"), "get", e.fld(e.v("pen"), "key")))),
                             e.if_only(
                                 e.call(
                                     e.lower(e.fld(e.v("values"), "is_runtime_value")),

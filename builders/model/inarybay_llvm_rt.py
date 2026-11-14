@@ -13,7 +13,8 @@ from ..target_mb import body, conv, lib_fn_t, lib_func_dep, ptr_at, ret_m
 # bytes), `unterminated` (it ended before a delimiter), `before_start` (a region `distance` bytes before the end of a
 # shorter stream), `varint` (a varint overflowing 64 bits), `magic` (a const that did not match), `tag` (an enum tag
 # no variant takes), `utf8`, `mismatch` (an `assert_eq`), `unconsumed` (a sized or scanned region read `consumed` of
-# its `len` bytes), `not_found` (no signature found by a scan). Writing: `range` (`value` doesn't fit in `bits` bits),
+# its `len` bytes), `not_found` (no signature found by a scan), `range` (a length or position `value` read that is
+# negative or doesn't fit a position: `bits` 31). Writing: `range` (`value` doesn't fit in `bits` bits),
 # `length` (a fixed byte field given `len` bytes, not `expected`), `count` (a fixed array of `len` elements, not
 # `expected`), `inconsistent` (two derived values differ), `region` (a region of `len` bytes with `room` for fewer).
 # `custom`: a custom node's function failed (`detail` its own text, a C string). As inarybay-dynamic.atz's.
@@ -98,12 +99,14 @@ def _at(e, ptr, i):
 
 
 def types(e, x):
-    """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`."""
+    """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`; the
+    conversions `ptr_cast` and `ptr_to_int`."""
     for name in PRIMS:
         x.append(e.let("t_" + name, e.fld(e.v("lib"), name)))
     for name, elem in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(elem))))
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
+    x.append(e.let("ptr_to_int", e.fld(e.v("lib"), "ptr_to_int")))
 
 
 def errors(e, x):
@@ -190,34 +193,48 @@ def _bodies(e):
             mb.operator_mod(pos, e.n(8)),
         )
 
+    def scratch(size):
+        """Statements binding `tm`, a heap block of `size` bytes (libc's `malloc`; a failed allocation traps: a
+        value in a register has no address, so the bytes go through memory), and `t`, it as a byte pointer."""
+        return [
+            e.let("tm", e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(size))),
+            e.if_only(
+                e.eq(conv(e, lo(e, "ptr_to_int"), e.v("tm"), lo(e, "t_i64")), _c(e, 0, "t_i64")),
+                e.call(e.lower(e.fld(e.v("lib"), "trap")), e.tup()),
+            ),
+            e.let("t", conv(e, lo(e, "ptr_cast"), e.v("tm"), lo(e, "t_pu8"))),
+        ]
+
+    def unscratch():
+        return e.call(e.lower(e.fld(e.v("c"), "free")), e.v("tm"))
+
     def f_get(fty, pty, size):
         """A float of `size` bytes read through an aligned scratch block (reversed when big-endian)."""
         return body(
             e,
-            e.let("t", e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(size))),
-            e.let("tb", conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, "t_pu8"))),
+            *scratch(size),
             i0("i"),
             _while(
                 e,
                 "cp",
                 lt(i, e.n(size)),
                 mb.set(
-                    _at(e, "tb", e.if_else(e.v("big"), sub(e.n(size - 1), i), i)),
+                    _at(e, "t", e.if_else(e.v("big"), sub(e.n(size - 1), i), i)),
                     _at(e, "p", i),
                 ),
                 _inc(e, "i"),
             ),
             e.let("r", ptr_at(e, conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, pty)), e.n(0))),
             e.let("rv", mb.as_(e.v("r"), lo(e, fty))),
-            e.call(e.lower(e.fld(e.v("c"), "free")), e.v("t")),
+            unscratch(),
             ret_m(e, e.v("rv")),
         )
 
     def f_put(fty, pty, size):
+        """A float of `size` bytes written through a scratch block (reversed when big-endian)."""
         return body(
             e,
-            e.let("t", e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(size))),
-            e.let("tb", conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, "t_pu8"))),
+            *scratch(size),
             mb.set(ptr_at(e, conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, pty)), e.n(0)), e.v("v")),
             i0("i"),
             _while(
@@ -226,11 +243,11 @@ def _bodies(e):
                 lt(i, e.n(size)),
                 mb.set(
                     _at(e, "p", i),
-                    _at(e, "tb", e.if_else(e.v("big"), sub(e.n(size - 1), i), i)),
+                    _at(e, "t", e.if_else(e.v("big"), sub(e.n(size - 1), i), i)),
                 ),
                 _inc(e, "i"),
             ),
-            e.call(e.lower(e.fld(e.v("c"), "free")), e.v("t")),
+            unscratch(),
         )
 
     return {

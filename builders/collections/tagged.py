@@ -908,8 +908,13 @@ def _uref_borrow_part(e, sh, j, use):
     place from its binding's use `use`: a plain payload is read as it is; one that drops is cast to the borrow of
     its stored type at the kind (a borrow type itself: a reborrow; an owned type: the owned binding's borrow, checked
     against the part's own borrows; a union: this cast again), then viewed as the stored type for the tuple. A
-    payload moved out of the binding (by a match) is refused."""
+    dropping payload that is neither (a plain composite with owned parts: a target's record) is handed out as its
+    view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved; the use itself without one),
+    like the owned payload's borrow is: the extraction through the union's borrow (`h_wrap` at `*`) makes it a
+    reference derived from that borrow, whose fields come out as borrows of the owner parts and which never becomes
+    a plain copy (the under drops). A payload moved out of the binding (by a match) is refused."""
     ut = in_(e, "ut")
+    vi = e.lower(e.fld(e.v("values"), "view_i"))
     return e.mb.labeled(
         "bp",
         e.seq(
@@ -939,6 +944,31 @@ def _uref_borrow_part(e, sh, j, use):
                             e.s(" (by a match): nothing to borrow"),
                         ),
                     ),
+                ),
+            ),
+            e.if_only(
+                e.not_(or_b(e, is_lb(e, e.v("bes")), has(e, xx(e), e.v("bes"), "owner_m"))),
+                e.seq(
+                    e.let("bvi", lookup(e, xx(e), e.v("bes"), vi)),
+                    e.let(
+                        "bvw",
+                        e.if_else(
+                            e.fld(e.v("bvi"), "is_some"),
+                            unwrap_m(
+                                e,
+                                bim(
+                                    e,
+                                    vi,
+                                    "view",
+                                    e.fld(e.v("bvi"), "value"),
+                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("bpu"))),
+                                ),
+                                cve_t(e),
+                            ),
+                            e.v("bpu"),
+                        ),
+                    ),
+                    e.mb.return_to("bp", retag_values(e, e.v("bvw"), e.v("bes"))),
                 ),
             ),
             e.let(
