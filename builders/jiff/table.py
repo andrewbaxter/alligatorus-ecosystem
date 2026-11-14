@@ -34,6 +34,7 @@ PARTS = {
     "fmt_friendly": 4,
     "fmt_friendly_parse": 3,
     "unsigned_duration": 5,
+    "series": 6,
 }
 
 AREAS = list(PARTS)
