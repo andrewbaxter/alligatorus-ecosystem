@@ -56,8 +56,8 @@ target's values and the target libraries' value objects alike (a constant is a b
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`) are exported for type
-dispatch tables.
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`, `parts_id`, `loans_id`) are exported
+for type dispatch tables.
 """
 
 from .. import target_mb as tm
@@ -374,10 +374,6 @@ def module(e):
         ),
         id_name="drop_id",
     )
-    # `fn_id_i`: a target's context object (`expr_context.target`) names the function compile it stands for (a
-    # module's own identity for module-level code): what state kept per function body is keyed by (the lifetimes
-    # tracker's generation cursor).
-    def_iface(e, top, "fn_id_i", ("fn_id", e.tup(), e.mb.types_unique()))
     def_iface(
         e,
         top,
@@ -460,6 +456,27 @@ def module(e):
         id_name="view_id",
     )
     def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
+    # `parts_i`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type of
+    # every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
+    # (destructor.atz's level floors) needs no code of the target's.
+    types_t = e.map_type(e.mb.types_constkey(), e.mb.eval_type())
+    def_iface(
+        e,
+        top,
+        "parts_i",
+        ("part_types", e.tup(), types_t),
+        id_name="parts_id",
+    )
+    # `loans_i`: a value holding loans on bindings (lifetimes.atz: a lifetime function's result) passed to a call:
+    # `loans_end({xx, loc})` ends them once the call has its arguments (the call borrows them for its duration only,
+    # its parameter knowing nothing of them); yields how many ended.
+    def_iface(
+        e,
+        top,
+        "loans_i",
+        ("loans_end", e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc())), e.mb.types_int()),
+        id_name="loans_id",
+    )
     def_iface(
         e,
         top,
@@ -586,6 +603,58 @@ def module(e):
         ),
     )
     _elem_ops(e, top)
+    # `loans_end({xx, loc, type})`: the loans a value of `type` holds end (`loans_i`), those of its parts too (a
+    # composite's, `parts_i`): a call has the value as an argument; yields how many ended.
+    fn_def(
+        e,
+        top,
+        "values",
+        "loans_end",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("type", e.mb.eval_type())),
+        int_t(e),
+    )
+    loans_i = e.lower(e.fld(e.v("loans_i"), "type"))
+    parts_i = e.lower(e.fld(e.v("parts_i"), "type"))
+    fn_impl(
+        e,
+        top,
+        "loans_end",
+        body(
+            e,
+            e.if_only(
+                e.fld(lookup(e, xx(e), a(e, "type"), loans_i), "is_some"),
+                ret_m(
+                    e,
+                    bim(
+                        e,
+                        loans_i,
+                        "loans_end",
+                        e.fld(lookup(e, xx(e), a(e, "type"), loans_i), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                    ),
+                ),
+            ),
+            e.let("__ln", e.rec(p("v", e.int_of(0)))),
+            e.if_only(
+                e.fld(lookup(e, xx(e), a(e, "type"), parts_i), "is_some"),
+                e.foreach(
+                    bim(e, parts_i, "part_types", e.fld(lookup(e, xx(e), a(e, "type"), parts_i), "value"), e.tup()),
+                    "__lp",
+                    e.mb.set(
+                        e.fld(e.v("__ln"), "v"),
+                        e.mb.operator_add(
+                            e.fld(e.v("__ln"), "v"),
+                            e.call(
+                                e.lower(e.v("loans_end")),
+                                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.fld(e.v("__lp"), "value"))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(e.fld(e.v("__ln"), "v")),
+        ),
+    )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -720,16 +789,12 @@ def module(e):
             ),
         ),
     )
-    # the key of what is not a function compile (a context whose target has no `fn_id_i`)
-    top.append(e.let("no_fn_key", e.call(e.eval_builtin("fresh_unique"), e.tup())))
     top.append(e.finish(e.v("d")))
     exported = [
         p("retag", e.fld(e.v("retag"), "type")),
         p("retag_slot", e.fld(e.v("retag_slot"), "type")),
         p("binding_parts", e.fld(e.v("binding_parts"), "type")),
         p("drop_i", e.fld(e.v("drop_i"), "type")),
-        p("fn_id_i", e.fld(e.v("fn_id_i"), "type")),
-        p("no_fn_key", e.v("no_fn_key")),
         p("elem_i", e.fld(e.v("elem_i"), "type")),
         p("size_i", e.fld(e.v("size_i"), "type")),
         p("align_i", e.fld(e.v("align_i"), "type")),
@@ -742,6 +807,8 @@ def module(e):
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
         p("deref_i", e.fld(e.v("deref_i"), "type")),
+        p("parts_i", e.fld(e.v("parts_i"), "type")),
+        p("loans_i", e.fld(e.v("loans_i"), "type")),
         p("bkind_t", e.fld(e.v("bkind_u"), "type")),
         p("bk_ref", e.v("bk_ref")),
         p("bk_mut", e.v("bk_mut")),
@@ -765,6 +832,8 @@ def module(e):
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
         p("deref_id", e.v("deref_id")),
+        p("parts_id", e.v("parts_id")),
+        p("loans_id", e.v("loans_id")),
         p("size", e.fld(e.v("size_b"), "func")),
         p("align", e.fld(e.v("align_b"), "func")),
         p("hash", e.fld(e.v("hash_b"), "func")),
@@ -778,6 +847,7 @@ def module(e):
         p("elem_take_fn", e.v("elem_take_fn")),
         p("retag_value", e.v("retag_value")),
         p("is_runtime_value", e.v("is_runtime_value")),
+        p("loans_end", e.v("loans_end")),
     ]
     top.append(e.ret(e.rec(*exported)))
     return top

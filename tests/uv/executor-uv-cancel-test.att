@@ -1,0 +1,6 @@
+{
+  "module": "../../code/uv/executor-uv-cancel-test.atz",
+  "mode": "run",
+  "stdout": "holding\nunawaited\nreader done\nstopping\ndone\n",
+  "timeout": 30000
+}

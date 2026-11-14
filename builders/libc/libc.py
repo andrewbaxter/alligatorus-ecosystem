@@ -37,6 +37,19 @@ EXTERNS = [
     Extern("realloc", ["pv", "u64"], "pv", False),
     Extern("free", ["pv"], "void", False),
     Extern("strlen", ["pu8"], "u64", False),
+    Extern("strstr", ["pu8", "pu8"], "pu8", False),
+    Extern("strchr", ["pu8", "i32"], "pu8", False),
+    Extern("strrchr", ["pu8", "i32"], "pu8", False),
+    Extern("strcmp", ["pu8", "pu8"], "i32", False),
+    Extern("strncmp", ["pu8", "pu8", "u64"], "i32", False),
+    Extern("memcmp", ["pv", "pv", "u64"], "i32", False),
+    Extern("snprintf", ["pu8", "u64", "pu8"], "i32", True),
+    Extern("getenv", ["pu8"], "pu8", False),
+    Extern("atoi", ["pu8"], "i32", False),
+    Extern("signal", ["i32", "pv"], "pv", False),
+    Extern("raise", ["i32"], "i32", False),
+    Extern("pipe", ["pv"], "i32", False),
+    Extern("realpath", ["pu8", "pu8"], "pu8", False),
 ]
 
 MATH_LIB = "m"
@@ -54,6 +67,17 @@ NOT_MATH = [
     "realloc",
     "free",
     "strlen",
+    "strstr",
+    "strchr",
+    "strrchr",
+    "strcmp",
+    "strncmp",
+    "memcmp",
+    "snprintf",
+    "getenv",
+    "atoi",
+    "signal",
+    "raise",
 ]
 
 

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/loans-test-err-branch.atz",
+  "mode": "build_fail"
+}

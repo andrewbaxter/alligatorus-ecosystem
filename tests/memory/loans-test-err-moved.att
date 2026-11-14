@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/loans-test-err-moved.atz",
+  "mode": "build_fail"
+}

@@ -1,0 +1,12 @@
+{
+  "module": "../../code/uv/http-static-uv.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "http-static-uv.py"
+  ],
+  "timeout": 120000
+}

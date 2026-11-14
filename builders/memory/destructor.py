@@ -25,6 +25,22 @@ could outlive the binding; a host import's argument gets it through values.atz's
 and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place is the owned type's
 assignment: the old value is destroyed first. The owned type is an owner type (lifetimes' `owner_m`: its `under`).
+An owned binding given a lifetime level (its reference converted to a level reference `L<i>`, lifetimes.atz; a
+leveled type's binding has its declared level from its bind) keeps that level until it is dropped, moved or
+reassigned, where it releases it: refused while a value of a higher level is alive (a reference to the owner
+outliving it). A level taken through a reference is also a shared borrow of the binding in the tracker for as long
+as it is held, so no mutable borrow of the binding (an assignment through one destroys the referenced value) exists
+meanwhile.
+
+An owned value can hold loans (lifetimes' `loans_m`): a `lifetimes.call_of` result of an owned type holds one on each
+argument it borrowed, at the parameter's kind, each registered at the call as a borrow of the argument's binding
+(refused while a conflicting borrow is live; its id in the loan). The value keeps them wherever it goes (bound,
+moved to another binding, carried out of a block) and they end where it does: dropped (bound or not), forgotten, or
+replaced by an assignment; so the arguments cannot be dropped, moved, reassigned or borrowed against a loan's kind
+while the value lives, including at the end of a block it is carried out of. A
+value holding loans converts only to a type holding them all: it cannot be passed, stored, returned, adopted or
+leveled as a type that does not, which would let it outlive the arguments it borrows. A binding holding different
+loans in some branches than in others is refused at the join.
 
 `destructor.adopt(T)` is `T`'s adopting type `own` again, for a container that stores elements as `under` and hands
 ownership back (`v as own`); `owned_m` is the owned types' interface (`under`, `destroy`), for finding the under type
@@ -48,7 +64,6 @@ from ..target_mb import (
     bind_empty,
     body,
     bool_t,
-    can_cast_from_self,
     cast_from_panic,
     cast_from_self,
     cast_to_panic,
@@ -92,6 +107,7 @@ from ..target_mb import (
     or_b,
     outer,
     reinterpret,
+    src_type,
     ret_m,
     self_type,
     staged_in,
@@ -111,9 +127,10 @@ from ..target_mb import (
 )
 from . import lifetimes
 from .borrows import (
-    key_of,
     field_stmts,
     branch_check,
+    kind_eq,
+    loan_t,
     inner_merge,
     inners_let,
     fail_result,
@@ -224,8 +241,9 @@ def _host_fns(e, x):
             e.let(
                 "sc",
                 e.call(
-                    e.eval_builtin("scope"),
-                    e.rec(p("vx", e.fld(xx(e), "vx")), p("entries", e.v("entries"))),
+                    # the destroy body runs where the value drops: in that function's body
+                    e.eval_builtin("scope_nested"),
+                    e.rec(p("xx", xx(e)), p("entries", e.v("entries"))),
                 ),
             ),
             e.let(
@@ -294,7 +312,9 @@ def _host_fns(e, x):
 
 def _floor_of(e, typ, ret):
     """Expression: the level floor of the type `typ` (`floor_t`): a leveled type's or a level reference's set and
-    level, an aggregate's own floor (`levels_m`), an owned type's under's, else none."""
+    level, an aggregate's own floor (`levels_m`), an owned type's under's, a target composite's parts' joined
+    (values.atz's `parts_i`), else none: a pointer or function type holds no level value (what a pointer's pointee
+    holds is its owner's), a borrow type none of its own (its referent has it)."""
     return e.mb.labeled(
         "__fo",
         e.seq(
@@ -346,9 +366,45 @@ def _floor_of(e, typ, ret):
                     ),
                 ),
             ),
+            e.if_only(
+                has_b(e, xx(e), typ, _parts_i(e)),
+                e.seq(
+                    e.let("__pf", e.rec(p("v", e.opt_none(lv(e, "floor_rec_t"))))),
+                    e.foreach(
+                        _part_types(e, typ),
+                        "__pe",
+                        e.mb.set(
+                            e.fld(e.v("__pf"), "v"),
+                            unwrap_m(
+                                e,
+                                hf_rec(
+                                    e,
+                                    "c_floor_join",
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("acc", e.fld(e.v("__pf"), "v")),
+                                    p("type", e.fld(e.v("__pe"), "value")),
+                                ),
+                                ret,
+                            ),
+                        ),
+                    ),
+                    e.mb.return_to("__fo", e.fld(e.v("__pf"), "v")),
+                ),
+            ),
             e.mb.return_to("__fo", e.opt_none(lv(e, "floor_rec_t"))),
         ),
     )
+
+
+def _parts_i(e):
+    """values.atz's `parts_i` (the module binds `values`), lowered into host code."""
+    return e.lower(e.fld(e.v("values"), "parts_i"))
+
+
+def _part_types(e, typ):
+    """The part types by key of the composite type `typ` (one answering `parts_i`)."""
+    return bim0(e, _parts_i(e), "part_types", e.fld(lookup(e, xx(e), typ, _parts_i(e)), "value"))
 
 
 def _floor_join_fn(e, x):
@@ -597,28 +653,194 @@ def _obinding(e, inner, owned, moved, gen, id_, lvl):
 
 def _obinding_new(e, inner, owned, ret_inner):
     """A fresh owned binding: a root in the tracker's current generation with a fresh id, at its type's level when
-    it has one (`ret_inner`: the enclosing method's result type, left on an error)."""
+    it has one (`ret_inner`: the enclosing method's result type, left on an error). Its value's loans, registered
+    where the value was made, are its own from now on: they end where the binding does."""
     return _obinding(
         e,
         inner,
         owned,
         e.b(False),
-        e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e))),
+        e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
         e.call_m(tr(e), "next_id", e.tup()),
         _level_new(e, owned, ret_inner),
     )
 
 
-def _lvl_some(e, set_, level, gen):
-    return e.opt_some(lv(e, "lvl_rec_t"), e.rec(p("set", set_), p("level", level), p("gen", gen)))
+def _owned_cands(e, owned, others):
+    """Expression: the owned types of a merged binding's branches, this one's first (`merge_gen`'s candidates'
+    order)."""
+    return e.mb.labeled(
+        "__oca",
+        e.seq(
+            e.let("__ocl", e.list_new(ty(e), owned)),
+            e.foreach(
+                others,
+                "__oco",
+                e.push(e.v("__ocl"), e.call_m(reinterpret(e, e.v("__oco"), "obinding"), "owned", e.tup())),
+            ),
+            e.mb.return_to("__oca", e.v("__ocl")),
+        ),
+    )
+
+
+def _loans_of(e, typ):
+    """Expression: the loans the type `typ` holds (lifetimes' `loans_m`: an owned type's), none for a type that holds
+    none."""
+    return e.if_else(
+        has(e, xx(e), typ, "loans_m"),
+        acc(e, xx(e), typ, "loans_m", "loans"),
+        e.list_new(lv(e, "loan_t")),
+    )
+
+
+def _loans_release(e, owned, gen):
+    """Statement: the loans a value of the owned type `owned` holds end in `gen` (each the borrow of its root
+    registered where the value was made, by its id): the value is dropped, forgotten or replaced."""
+    return e.foreach(
+        _loans_of(e, owned),
+        "__lo",
+        e.seq(
+            e.let(
+                "__lun",
+                e.call_m(
+                    tr(e),
+                    "unborrow",
+                    e.rec(p("gen", gen), p("root", e.fld(e.v("__lo"), "root")), p("id", e.fld(e.v("__lo"), "id"))),
+                ),
+            )
+        ),
+    )
+
+
+def _loans_eq(e, l1, l2):
+    """Expression: whether the loan lists `l1` and `l2` are the same loans, in order (destructor's `c_loans_eq`)."""
+    return hf_rec(e, "c_loans_eq", p("a", l1), p("b", l2))
+
+
+def _loans_cover(e, held, by):
+    """Expression: whether every loan in `held` is in `by` (destructor's `c_loans_cover`): a value holding `held`
+    may convert to a type holding `by` (a value never sheds a loan)."""
+    return hf_rec(e, "c_loans_cover", p("held", held), p("by", by))
+
+
+def _loans_fns(e, x):
+    """The loan comparisons (their borrow ids aside): `c_loans_eq({a, b})`, the same loans in order (root, path and
+    kind), and `c_loans_cover({held, by})`, every loan of `held` in `by`."""
+    loans_t = e.list_type(e.v("loan_t"))
+    yes = e.mb.as_(e.b(True), bool_t(e))
+    no = e.mb.as_(e.b(False), bool_t(e))
+
+    def same(l1, l2):
+        """Statements: `__same.v` is whether the loans `l1` and `l2` are the same loan."""
+        return [
+            e.mb.set(
+                e.fld(e.v("__same"), "v"),
+                and_b(
+                    e,
+                    e.eq(e.fld(l1, "root"), e.fld(l2, "root")),
+                    and_b(
+                        e,
+                        kind_eq(e, e.fld(l1, "kind"), e.fld(l2, "kind")),
+                        e.eq(e.fld(e.fld(l1, "path"), "len"), e.fld(e.fld(l2, "path"), "len")),
+                    ),
+                ),
+            ),
+            e.let("__pi", e.rec(p("v", e.int_of(0)))),
+            e.if_only(
+                e.fld(e.v("__same"), "v"),
+                e.foreach(
+                    e.fld(l1, "path"),
+                    "__pk",
+                    e.seq(
+                        e.if_only(
+                            e.not_(e.eq(e.v("__pk"), e.call_m(e.fld(l2, "path"), "get", e.fld(e.v("__pi"), "v")))),
+                            e.mb.set(e.fld(e.v("__same"), "v"), no),
+                        ),
+                        e.incr(e.fld(e.v("__pi"), "v")),
+                    ),
+                ),
+            ),
+        ]
+
+    fn_def(e, x, TARGET, "c_loans_eq", e.rec(p("a", loans_t), p("b", loans_t)), bool_t(e))
+    fn_impl(
+        e,
+        x,
+        "c_loans_eq",
+        body(
+            e,
+            e.if_only(e.not_(e.eq(e.fld(a(e, "a"), "len"), e.fld(a(e, "b"), "len"))), ret_m(e, no)),
+            e.let("__same", e.rec(p("v", yes))),
+            e.let("__i", e.rec(p("v", e.int_of(0)))),
+            e.foreach(
+                a(e, "a"),
+                "__la",
+                e.seq(
+                    *same(e.v("__la"), e.call_m(a(e, "b"), "get", e.fld(e.v("__i"), "v"))),
+                    e.if_only(e.not_(e.fld(e.v("__same"), "v")), ret_m(e, no)),
+                    e.incr(e.fld(e.v("__i"), "v")),
+                ),
+            ),
+            e.ret(yes),
+        ),
+    )
+    fn_def(e, x, TARGET, "c_loans_cover", e.rec(p("held", loans_t), p("by", loans_t)), bool_t(e))
+    fn_impl(
+        e,
+        x,
+        "c_loans_cover",
+        body(
+            e,
+            e.let("__same", e.rec(p("v", yes))),
+            e.foreach(
+                a(e, "held"),
+                "__lh",
+                e.seq(
+                    e.let("__found", e.rec(p("v", no))),
+                    e.foreach(
+                        a(e, "by"),
+                        "__lg",
+                        e.seq(
+                            *same(e.v("__lh"), e.v("__lg")),
+                            e.if_only(e.fld(e.v("__same"), "v"), e.mb.set(e.fld(e.v("__found"), "v"), yes)),
+                        ),
+                    ),
+                    e.if_only(e.not_(e.fld(e.v("__found"), "v")), ret_m(e, no)),
+                ),
+            ),
+            e.ret(yes),
+        ),
+    )
+
+
+def _loans_err(e, dest):
+    """The error of a value holding loans converted to `dest`, a type not holding them."""
+    return err_cve(
+        e,
+        loc(e),
+        e.cat(
+            e.s("a value holding loans (the result of a call borrowing its arguments while it lives) cannot become "),
+            ty_desc(e, dest),
+            e.s(": bind it where it is made, and drop it before the arguments it borrows"),
+        ),
+    )
+
+
+def _lvl_rec(e, set_, level, gen, id_, held):
+    """One level of a binding: its set, its level, its generation there, its id there (the set's own: a binding's
+    id elsewhere, the borrow tracker's, may be one the set gives another binding) and `held`, the shared borrow of
+    the binding in the tracker that a level taken through a reference holds (none for a declared level)."""
+    return e.rec(p("set", set_), p("level", level), p("gen", gen), p("id", id_), p("held", held))
+
+
+def _lvl_one(e, set_, level, gen, id_):
+    """A binding's levels: one, in `set_`, its type's declared level."""
+    return e.list_new(lv(e, "lvl_rec_t"), _lvl_rec(e, set_, level, gen, id_, e.opt_none(int_t(e))))
 
 
 def _lvl_none(e):
-    return e.opt_none(lv(e, "lvl_rec_t"))
-
-
-def _lvl_v(e, lvl, field):
-    return e.fld(e.fld(lvl, "value"), field)
+    """A binding's levels: none (a binding has a level in each set it was given one in)."""
+    return e.list_new(lv(e, "lvl_rec_t"))
 
 
 def _level_new(e, owned, ret_inner):
@@ -668,7 +890,7 @@ def _level_new(e, owned, ret_inner):
             ),
             e.let("__ls", acc(e, xx(e), owned, "leveled_m", "set")),
             e.let("__ll", acc(e, xx(e), owned, "leveled_m", "level")),
-            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", key_of(e, xx(e), loc(e)))),
+            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", tm.scope_body(e))),
             e.let(
                 "__ln",
                 e.call_m(
@@ -677,115 +899,192 @@ def _level_new(e, owned, ret_inner):
                     e.rec(p("gen", e.v("__lg")), p("level", e.v("__ll"))),
                 ),
             ),
-            e.mb.return_to("__lv", _lvl_some(e, e.v("__ls"), e.v("__ll"), e.v("__lg"))),
+            e.mb.return_to(
+                "__lv", _lvl_one(e, e.v("__ls"), e.v("__ll"), e.v("__lg"), e.call_m(e.v("__ls"), "next_id", e.tup()))
+            ),
         ),
     )
 
 
 def _lvl_event(e, lvl):
-    """Statement: the binding's level set, when it has one, sees an event in the binding's generation."""
-    return e.if_only(
-        e.fld(lvl, "is_some"),
-        e.seq(e.let("__lev", e.call_m(_lvl_v(e, lvl, "set"), "event", _lvl_v(e, lvl, "gen")))),
+    """Statement: each set the binding has a level in sees an event in the binding's generation there."""
+    return e.foreach(
+        lvl,
+        "__lr",
+        e.seq(e.let("__lev", e.call_m(e.fld(e.v("__lr"), "set"), "event", e.fld(e.v("__lr"), "gen")))),
     )
 
 
-def _lvl_release(e, lvl, id_, fail):
-    """Statement: the binding `id_` leaves its level, when it has one: nothing of a higher level may be alive (else
-    its errors leave by `fail`)."""
-    return e.if_only(
-        e.fld(lvl, "is_some"),
+def _lvl_release(e, lvl, gen, root, fail):
+    """Statement: the binding (root `root` in the tracker, in its generation `gen` there) leaves each of its levels:
+    the borrow of itself a level holds ends, and in each set, nothing of a higher level may be alive (else its
+    errors leave by `fail`). Before the tracker's own drop check: the borrow is the binding's."""
+    return e.foreach(
+        lvl,
+        "__lr",
         e.seq(
+            e.if_only(
+                e.fld(e.v("__lr"), "held", "is_some"),
+                e.seq(
+                    e.let(
+                        "__lu",
+                        e.call_m(
+                            tr(e),
+                            "unborrow",
+                            e.rec(p("gen", gen), p("root", root), p("id", e.fld(e.v("__lr"), "held", "value"))),
+                        ),
+                    )
+                ),
+            ),
             e.let(
                 "__ln",
                 tm.unwrap_or(
                     e,
                     e.call_m(
-                        _lvl_v(e, lvl, "set"),
+                        e.fld(e.v("__lr"), "set"),
                         "release",
                         e.rec(
                             p("loc", loc(e)),
-                            p("gen", _lvl_v(e, lvl, "gen")),
-                            p("level", _lvl_v(e, lvl, "level")),
-                            p("id", id_),
+                            p("gen", e.fld(e.v("__lr"), "gen")),
+                            p("level", e.fld(e.v("__lr"), "level")),
+                            p("id", e.fld(e.v("__lr"), "id")),
                             p("check", e.b(True)),
                         ),
                     ),
                     fail,
                 ),
-            )
-        ),
-    )
-
-
-def _lvl_fork(e, lvl, id_):
-    """The level of a forked binding: the same, in the set's forked generation."""
-    return e.if_else(
-        e.fld(lvl, "is_some"),
-        _lvl_some(
-            e,
-            _lvl_v(e, lvl, "set"),
-            _lvl_v(e, lvl, "level"),
-            e.call_m(
-                _lvl_v(e, lvl, "set"),
-                "fork_gen",
-                e.rec(p("src", _lvl_v(e, lvl, "gen")), p("id", id_)),
             ),
         ),
-        _lvl_none(e),
     )
 
 
-def _lvl_merge(e, lvl, others, id_, fail):
-    """Statements binding `mlvl`, the level of a merged binding: the branches must agree on it (else the first
-    disagreement leaves by `fail`); its generation is the set's merge of theirs."""
+def _lvl_fork(e, lvl):
+    """The levels of a forked binding: the same, each in its set's forked generation."""
+    return e.mb.labeled(
+        "__lf",
+        e.seq(
+            e.let("__lfo", _lvl_none(e)),
+            e.foreach(
+                lvl,
+                "__lr",
+                e.push(
+                    e.v("__lfo"),
+                    _lvl_rec(
+                        e,
+                        e.fld(e.v("__lr"), "set"),
+                        e.fld(e.v("__lr"), "level"),
+                        e.call_m(
+                            e.fld(e.v("__lr"), "set"),
+                            "fork_gen",
+                            e.rec(p("src", e.fld(e.v("__lr"), "gen")), p("id", e.fld(e.v("__lr"), "id"))),
+                        ),
+                        e.fld(e.v("__lr"), "id"),
+                        e.fld(e.v("__lr"), "held"),
+                    ),
+                ),
+            ),
+            e.mb.return_to("__lf", e.v("__lfo")),
+        ),
+    )
+
+
+def _lvl_find(e, lvl, set_, bind):
+    """Statements binding `bind` to the record (an option) of `lvl` in exactly `set_`."""
     return [
-        e.let("lcands", e.list_new(int_t(e))),
-        e.if_only(e.fld(lvl, "is_some"), e.push(e.v("lcands"), _lvl_v(e, lvl, "gen"))),
+        e.let(bind, e.rec(p("r", e.opt_none(lv(e, "lvl_rec_t"))))),
+        e.foreach(
+            lvl,
+            bind + "_e",
+            e.if_only(
+                same_set(e, e.fld(e.v(bind + "_e"), "set"), set_),
+                e.mb.set(e.fld(e.v(bind), "r"), e.opt_some(lv(e, "lvl_rec_t"), e.v(bind + "_e"))),
+            ),
+        ),
+    ]
+
+
+def _lvl_merge(e, lvl, others, fail):
+    """Statements binding `mlvl`, the levels of a merged binding. A level must be there on every branch, the same
+    level. Each generation is the set's merge of the branches' ones. The borrow a level holds is the tracker's per
+    generation: the merged generation continues one branch's table (`merge_pick`, the candidate the join's merge was
+    copied from, the same for every binding of the join), so the merged level holds that branch's borrow. No
+    tracker event happens here: the merges of a join are one burst. A disagreement leaves by `fail`."""
+    others_lvl = e.call_m(reinterpret(e, e.v("o2"), "obinding"), "lvl", e.tup())
+    return [
+        # every set any branch has a level in, once
+        e.let("__mall", _lvl_none(e)),
+        e.foreach(lvl, "__mr", e.push(e.v("__mall"), e.v("__mr"))),
         e.foreach(
             others,
             "o2",
+            e.foreach(
+                others_lvl,
+                "__mo",
+                e.seq(
+                    *_lvl_find(e, e.v("__mall"), e.fld(e.v("__mo"), "set"), "__mf"),
+                    e.if_only(e.not_(e.fld(e.v("__mf"), "r", "is_some")), e.push(e.v("__mall"), e.v("__mo"))),
+                ),
+            ),
+        ),
+        e.let("mlvl", _lvl_none(e)),
+        e.foreach(
+            e.v("__mall"),
+            "__ma",
             e.seq(
-                e.let(
-                    "olv",
-                    e.call_m(reinterpret(e, e.v("o2"), "obinding"), "lvl", e.tup()),
+                e.let("lcands", e.list_new(int_t(e))),
+                e.let("hcands", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
+                e.let("__mset", e.fld(e.v("__ma"), "set")),
+                e.let("__mmiss", e.rec(p("n", e.int_of(0)))),
+                *_lvl_find(e, lvl, e.v("__mset"), "__ms"),
+                *_lvl_merge_cand(e, "__ms", fail),
+                e.foreach(
+                    others,
+                    "o2",
+                    e.seq(*_lvl_find(e, others_lvl, e.v("__mset"), "__mt"), *_lvl_merge_cand(e, "__mt", fail)),
                 ),
                 e.if_only(
-                    e.not_(e.eq(e.fld(e.v("olv"), "is_some"), e.fld(lvl, "is_some"))),
+                    e.mb.operator_gt(e.fld(e.v("__mmiss"), "n"), e.int_of(0)),
                     fail("lifetime level assigned in some branches but not others"),
                 ),
-                e.if_only(
-                    e.fld(e.v("olv"), "is_some"),
-                    e.seq(
-                        e.if_only(
-                            e.not_(
-                                e.eq(
-                                    _lvl_v(e, e.v("olv"), "level"),
-                                    _lvl_v(e, lvl, "level"),
-                                )
-                            ),
-                            fail("lifetime level assigned differently across branches"),
+                e.let("__mheld", e.call_m(e.v("hcands"), "get", e.call_m(tr(e), "merge_pick", e.tup()))),
+                e.push(
+                    e.v("mlvl"),
+                    _lvl_rec(
+                        e,
+                        e.v("__mset"),
+                        e.fld(e.v("__ma"), "level"),
+                        e.call_m(
+                            e.v("__mset"),
+                            "merge_gen",
+                            e.rec(p("gens", e.v("lcands")), p("id", e.fld(e.v("__ma"), "id"))),
                         ),
-                        e.push(e.v("lcands"), _lvl_v(e, e.v("olv"), "gen")),
+                        e.fld(e.v("__ma"), "id"),
+                        e.v("__mheld"),
                     ),
                 ),
             ),
         ),
-        e.let(
-            "mlvl",
-            e.if_else(
-                e.fld(lvl, "is_some"),
-                _lvl_some(
-                    e,
-                    _lvl_v(e, lvl, "set"),
-                    _lvl_v(e, lvl, "level"),
-                    e.call_m(
-                        _lvl_v(e, lvl, "set"),
-                        "merge_gen",
-                        e.rec(p("gens", e.v("lcands")), p("id", id_)),
-                    ),
+    ]
+
+
+def _lvl_merge_cand(e, tag, fail):
+    """Statements: the branch's record `tag` (from `_lvl_find`) adds its generation to `lcands` and its borrow (an
+    option) to `hcands`, or counts as missing (`hcands` gets none: the candidates stay aligned with the merge's);
+    a different level than `__ma`'s leaves by `fail`."""
+    return [
+        e.if_else(
+            e.fld(e.v(tag), "r", "is_some"),
+            e.seq(
+                e.if_only(
+                    e.not_(e.eq(e.fld(e.v(tag), "r", "value", "level"), e.fld(e.v("__ma"), "level"))),
+                    fail("lifetime level assigned differently across branches"),
                 ),
-                _lvl_none(e),
+                e.push(e.v("lcands"), e.fld(e.v(tag), "r", "value", "gen")),
+                e.push(e.v("hcands"), e.fld(e.v(tag), "r", "value", "held")),
+            ),
+            e.seq(
+                e.push(e.v("hcands"), e.opt_none(int_t(e))),
+                e.mb.set(e.fld(e.v("__mmiss"), "n"), e.mb.operator_add(e.fld(e.v("__mmiss"), "n"), e.int_of(1))),
             ),
         ),
     ]
@@ -848,9 +1147,21 @@ def _obinding_impl(e, x):
                             ret_m(e, e.eresult_ok(code_t(e), code_none(e, loc(e)))),
                         ),
                     ),
-                    # the tracker's drop check, the level's release, the destroy and the inner drop are independent:
-                    # the errors of all of them are the drop's
+                    # the level's release, the tracker's drop check, the destroy and the inner drop are independent:
+                    # the errors of all of them are the drop's (the release first: it ends the borrow of itself a
+                    # level holds, which the drop check must not see)
                     tm.gather_let(e, "__dec"),
+                    _loans_release(e, in_(e, "owned"), gen()),
+                    e.mb.labeled(
+                        "__dl_lr",
+                        _lvl_release(
+                            e,
+                            in_(e, "lvl"),
+                            gen(),
+                            in_(e, "id"),
+                            tm.fail_collect(e, "__dec", e.mb.return_label("__dl_lr")),
+                        ),
+                    ),
                     e.mb.labeled(
                         "__dl_rd",
                         e.seq(
@@ -862,12 +1173,6 @@ def _obinding_impl(e, x):
                                     tm.fail_collect(e, "__dec", e.mb.return_label("__dl_rd")),
                                 ),
                             ),
-                        ),
-                    ),
-                    e.mb.labeled(
-                        "__dl_lr",
-                        _lvl_release(
-                            e, in_(e, "lvl"), in_(e, "id"), tm.fail_collect(e, "__dec", e.mb.return_label("__dl_lr"))
                         ),
                     ),
                     # the inner is consumed by the destroy through a handle of this drop's own: what the destroy
@@ -914,7 +1219,7 @@ def _obinding_impl(e, x):
                     in_(e, "moved"),
                     e.call_m(tr(e), "fork_gen", e.rec(p("src", gen()), p("id", in_(e, "id")))),
                     in_(e, "id"),
-                    _lvl_fork(e, in_(e, "lvl"), in_(e, "id")),
+                    _lvl_fork(e, in_(e, "lvl")),
                 ),
             ),
             p(
@@ -932,14 +1237,24 @@ def _obinding_impl(e, x):
                         lambda ob: e.not_(e.eq(e.call_m(ob, "moved", e.tup()), in_(e, "moved"))),
                         "owned value moved in some branches but not others",
                     ),
+                    branch_check(
+                        e,
+                        "__mec",
+                        a(e, "others"),
+                        "obinding",
+                        lambda ob: e.not_(
+                            _loans_eq(e, _loans_of(e, e.call_m(ob, "owned", e.tup())), _loans_of(e, in_(e, "owned")))
+                        ),
+                        "owned value holding different loans in some branches (a call's result assigned in only some)",
+                    ),
                     *inners_let(e, a(e, "others"), "obinding"),
                     *merge_gen(e, tr(e), gen(), in_(e, "id"), a(e, "others"), "obinding"),
                     tm.part_opt(
                         e,
                         "__mec",
                         "mlvl",
-                        e.mb.call(e.mb.types_option(), lv(e, "lvl_rec_t")),
-                        lambda fail: _lvl_merge(e, in_(e, "lvl"), a(e, "others"), in_(e, "id"), fail),
+                        e.list_type(lv(e, "lvl_rec_t")),
+                        lambda fail: _lvl_merge(e, in_(e, "lvl"), a(e, "others"), fail),
                     ),
                     inner_merge(e, "__mec"),
                     tm.fail_gathered(e, "__mec", fail_result(e, binding_t(e))),
@@ -951,7 +1266,13 @@ def _obinding_impl(e, x):
                             _obinding(
                                 e,
                                 e.v("m"),
-                                in_(e, "owned"),
+                                # the merged generation continues one branch's table: that branch's value, whose
+                                # loans' borrows are the ones there
+                                e.call_m(
+                                    _owned_cands(e, in_(e, "owned"), a(e, "others")),
+                                    "get",
+                                    e.call_m(tr(e), "merge_pick", e.tup()),
+                                ),
                                 in_(e, "moved"),
                                 e.v("mgen"),
                                 in_(e, "id"),
@@ -978,7 +1299,7 @@ def _obinding_impl(e, x):
                     lambda cur: _obinding(
                         e,
                         a(e, "new_binding"),
-                        in_(e, "owned"),
+                        e.call_m(cur, "owned", e.tup()),
                         e.call_m(cur, "moved", e.tup()),
                         in_(e, "gen"),
                         in_(e, "id"),
@@ -1001,6 +1322,22 @@ def _owned(e, x):
         )
     )
     x.append(e.impl_interface(e.v("owned"), t(e, "owner_m"), p("under", in_(e, "under"))))
+    x.append(
+        e.impl_interface(
+            e.v("owned"),
+            t(e, "loans_m"),
+            p("loans", in_(e, "loans")),
+            p(
+                "with_loans",
+                e.mb.as_(
+                    mk(
+                        e, "owned", p("under", in_(e, "under")), p("destroy", in_(e, "destroy")), p("loans", e.v("arg"))
+                    ),
+                    ty(e),
+                ),
+            ),
+        )
+    )
     self_type(
         e,
         x,
@@ -1018,13 +1355,24 @@ def _owned(e, x):
                 e.mb.eval_aspect_element_use_dynamic_id(),
                 lv(e, "owned_m_id"),
                 lv(e, "owner_m_id"),
+                lv(e, "loans_m_id"),
             ],
             type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
         ),
         # Only an owned value is the owned type: ownership is taken by `own`, never by a cast or coercion. An
         # adopting type takes an owned value itself (a transfer), as does a leveled type over this one; every other
-        # destination is refused here.
-        can_cast_from_self(e),
+        # destination is refused here. A value holding loans converts only to a type holding them all (it never
+        # sheds a loan: it would outlive the bindings it borrows).
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    is_equal(e, xx(e), outer(e), src_type(e)),
+                    _loans_cover(e, _loans_of(e, src_type(e)), in_(e, "loans")),
+                )
+            ),
+        ),
         cast_from_self(e),
         e.not_(
             or_b(
@@ -1037,7 +1385,11 @@ def _owned(e, x):
             e,
             e.if_only(
                 is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+                e.if_else(
+                    _loans_cover(e, in_(e, "loans"), _loans_of(e, a(e, "dest_type"))),
+                    ret_m(e, ok_cve(e, a(e, "cv"))),
+                    ret_m(e, _loans_err(e, a(e, "dest_type"))),
+                ),
             ),
             e.ret(
                 err_cve(
@@ -1220,7 +1572,7 @@ def _owned(e, x):
             ),
         )
     )
-    # Dropping an owned value held outside a binding (a temporary) destroys it.
+    # Dropping an owned value held outside a binding (a temporary) destroys it; its loans end.
     x.append(
         e.impl_interface(
             e.v("owned"),
@@ -1229,6 +1581,7 @@ def _owned(e, x):
                 "drop",
                 body(
                     e,
+                    _loans_release(e, outer(e), e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
                     # the destroy and the under's drop are independent: the errors of both are the drop's
                     tm.gather_let(e, "__oec"),
                     tm.part_opt(
@@ -1292,7 +1645,11 @@ def _olev(e, x):
                 or_b(
                     e,
                     is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    is_equal(e, xx(e), in_(e, "inner"), a(e, "source_type")),
+                    and_b(
+                        e,
+                        is_equal(e, xx(e), in_(e, "inner"), a(e, "source_type")),
+                        _loans_cover(e, _loans_of(e, a(e, "source_type")), _loans_of(e, in_(e, "inner"))),
+                    ),
                 )
             ),
         ),
@@ -1514,10 +1871,14 @@ def _oref(e, x):
         body(
             e,
             # Where the owned value itself is taken (an owned parameter, a return, a store), it moves out of the
-            # binding (the default move).
+            # binding (the default move), into a type holding its loans only.
             e.if_only(
                 is_equal(e, xx(e), in_(e, "owned"), a(e, "dest_type")),
                 e.seq(
+                    e.if_only(
+                        e.not_(_loans_cover(e, _loans_of(e, in_(e, "owned")), _loans_of(e, a(e, "dest_type")))),
+                        ret_m(e, _loans_err(e, a(e, "dest_type"))),
+                    ),
                     *_moving(e, lambda f: in_(e, f), a(e, "cv"), in_(e, "owned"), cve_t(e)),
                     ret_m(e, ok_cve(e, e.v("moved_v"))),
                 ),
@@ -1575,14 +1936,11 @@ def _oref(e, x):
                     e.let("ll", acc(e, xx(e), a(e, "dest_type"), "lat_m", "level")),
                     e.let("lu", acc(e, xx(e), a(e, "dest_type"), "lat_m", "under")),
                     e.let("__u", use_(bk(e, False), cve_t(e))),
+                    *_lvl_find(e, in_(e, "lvl"), e.v("ls"), "__la"),
                     e.if_else(
-                        e.fld(in_(e, "lvl"), "is_some"),
+                        e.fld(e.v("__la"), "r", "is_some"),
                         e.if_only(
-                            or_b(
-                                e,
-                                e.not_(e.eq(_lvl_v(e, in_(e, "lvl"), "level"), e.v("ll"))),
-                                e.not_(same_set(e, _lvl_v(e, in_(e, "lvl"), "set"), e.v("ls"))),
-                            ),
+                            e.not_(e.eq(e.fld(e.v("__la"), "r", "value", "level"), e.v("ll"))),
                             ret_m(
                                 e,
                                 err_cve(
@@ -1590,7 +1948,7 @@ def _oref(e, x):
                                     loc(e),
                                     e.cat(
                                         e.s("lifetime: this owner already has level "),
-                                        to_str(e, _lvl_v(e, in_(e, "lvl"), "level")),
+                                        to_str(e, e.fld(e.v("__la"), "r", "value", "level")),
                                         e.s(", it cannot also be level "),
                                         to_str(e, e.v("ll")),
                                     ),
@@ -1598,13 +1956,48 @@ def _oref(e, x):
                             ),
                         ),
                         e.seq(
-                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", key_of(e, xx(e), loc(e)))),
+                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", tm.scope_body(e))),
                             e.let(
                                 "__ln",
                                 e.call_m(
                                     e.v("ls"),
                                     "acquire",
                                     e.rec(p("gen", e.v("lg")), p("level", e.v("ll"))),
+                                ),
+                            ),
+                            # the level holds a shared borrow of the binding: no mutable borrow (an assignment
+                            # through one) while a reference at this level is alive
+                            e.let("__hb", e.call_m(tr(e), "next_id", e.tup())),
+                            e.let(
+                                "__hr",
+                                unwrap_m(
+                                    e,
+                                    e.call_m(
+                                        tr(e),
+                                        "borrow",
+                                        e.rec(
+                                            p("loc", loc(e)),
+                                            p("gen", in_(e, "gen")),
+                                            p("root", in_(e, "id")),
+                                            p("path", empty_path(e)),
+                                            p("kind", bk(e, False)),
+                                            p("id", e.v("__hb")),
+                                        ),
+                                    ),
+                                    cve_t(e),
+                                ),
+                            ),
+                            e.let("__lnew", _lvl_none(e)),
+                            e.foreach(in_(e, "lvl"), "__lo", e.push(e.v("__lnew"), e.v("__lo"))),
+                            e.push(
+                                e.v("__lnew"),
+                                _lvl_rec(
+                                    e,
+                                    e.v("ls"),
+                                    e.v("ll"),
+                                    e.v("lg"),
+                                    e.call_m(e.v("ls"), "next_id", e.tup()),
+                                    e.opt_some(int_t(e), e.v("__hb")),
                                 ),
                             ),
                             e.let(
@@ -1619,7 +2012,7 @@ def _oref(e, x):
                                         in_(e, "moved"),
                                         in_(e, "gen"),
                                         in_(e, "id"),
-                                        _lvl_some(e, e.v("ls"), e.v("ll"), e.v("lg")),
+                                        e.v("__lnew"),
                                     ),
                                     e.b(True),
                                 ),
@@ -1730,8 +2123,12 @@ def _oref(e, x):
             ],
         ],
     )
-    # Assigning an owned value: evaluate it, destroy the current value (unless moved), store, and mark live; refused
-    # while the binding is borrowed.
+    # Assigning an owned value: evaluate it, release the binding's levels (unless moved: the move released them;
+    # refused while a value of a higher level is alive, it referenced the value destroyed here), destroy the current
+    # value (unless moved), store, and mark live at its type's declared level holding the new value's loans (the
+    # old value's end with it); refused while the binding is borrowed. The binding is read as it is now, not as the
+    # reference was loaded: the assigned value may have moved it out (`x = f(x.move())`), and then nothing is
+    # destroyed here.
     x.append(
         e.impl_interface(
             e.v("oref"),
@@ -1742,38 +2139,60 @@ def _oref(e, x):
                     e,
                     *_assign_checks(e, in_(e, "owned"), _ref_under(e)),
                     e.let(
+                        "__cur",
+                        e.match_of(
+                            tm.setter_get(e, in_(e, "setter")),
+                            "__g",
+                            None,
+                            p(
+                                "none",
+                                ret_m(
+                                    e, err_cve(e, loc(e), "assignment to an owned binding that is no longer in scope")
+                                ),
+                            ),
+                            p("some", reinterpret(e, e.v("__g"), "obinding")),
+                        ),
+                    ),
+                    e.let("__moved", e.call_m(e.v("__cur"), "moved", e.tup())),
+                    e.let("__gen", e.call_m(e.v("__cur"), "gen", e.tup())),
+                    e.let("__id", e.call_m(e.v("__cur"), "id", e.tup())),
+                    e.if_only(
+                        e.not_(e.v("__moved")),
+                        e.seq(
+                            _loans_release(e, e.call_m(e.v("__cur"), "owned", e.tup()), e.v("__gen")),
+                            _lvl_release(
+                                e, e.call_m(e.v("__cur"), "lvl", e.tup()), e.v("__gen"), e.v("__id"), tm.fail_ret(e)
+                            ),
+                        ),
+                    ),
+                    e.let(
                         "__rd",
-                        root_drop_m(e, in_(e, "gen"), in_(e, "id"), "reassigned", cve_t(e)),
+                        root_drop_m(e, e.v("__gen"), e.v("__id"), "reassigned", cve_t(e)),
                     ),
                     e.let(
                         "c2",
                         e.if_else(
-                            in_(e, "moved"),
+                            e.v("__moved"),
                             code_none(e, loc(e)),
                             _destroy_m(e, in_(e, "owned"), a(e, "target"), cve_t(e)),
                         ),
                     ),
                     _assign_store(e, _ref_under(e), a(e, "target")),
-                    e.if_only(
-                        in_(e, "moved"),
-                        e.seq(
-                            e.let(
-                                "__live",
-                                setter_set(
-                                    e,
-                                    in_(e, "setter"),
-                                    _obinding(
-                                        e,
-                                        in_(e, "inner"),
-                                        in_(e, "owned"),
-                                        e.b(False),
-                                        in_(e, "gen"),
-                                        in_(e, "id"),
-                                        _level_new(e, in_(e, "owned"), cve_t(e)),
-                                    ),
-                                    e.b(True),
-                                ),
-                            )
+                    e.let(
+                        "__live",
+                        setter_set(
+                            e,
+                            in_(e, "setter"),
+                            _obinding(
+                                e,
+                                e.call_m(e.v("__cur"), "inner", e.tup()),
+                                cve_type(e, a(e, "value")),
+                                e.b(False),
+                                e.v("__gen"),
+                                e.v("__id"),
+                                _level_new(e, in_(e, "owned"), cve_t(e)),
+                            ),
+                            e.v("__moved"),
                         ),
                     ),
                     e.let("c12", cat_m(e, e.fld(e.v("br"), "code"), e.v("c2"), cve_t(e))),
@@ -1825,19 +2244,22 @@ def _oref(e, x):
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
-    # `move` yields the owned value, `forget` the plain under value, `drop` destroys the value now (the moved value
-    # bound in a scope that ends at once); all mark the binding moved, none while the binding is borrowed.
-    for obj, desc, result, drop in [
-        ("omove", "owned move", e.v("owned"), False),
-        ("oforget", "owned forget", _under_of(e, e.v("owned")), False),
-        ("odrop", "owned drop", e.v("owned"), True),
+    no = e.mb.as_(e.b(False), bool_t(e))
+    # `move` yields the owned value (holding its loans), `forget` the plain under value (its loans end), `drop`
+    # destroys the value now (the moved value bound in a scope that ends at once); all mark the binding moved, none
+    # while the binding is borrowed.
+    for obj, desc, result, drop, ends_loans in [
+        ("omove", "owned move", e.v("owned"), False, False),
+        ("oforget", "owned forget", _under_of(e, e.v("owned")), False, True),
+        ("odrop", "owned drop", e.v("owned"), True, False),
     ]:
-        _move_like(e, x, obj, desc, result, drop)
+        _move_like(e, x, obj, desc, result, no, drop, ends_loans)
 
 
-def _moving(e, field, cv, result, ret_t, fail=None):
+def _moving(e, field, cv, result, ret_t, fail=None, ends_loans=False):
     """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields,
-    `cv` is the value moved; the binding is marked moved (refused while borrowed; its level released) and
+    `cv` is the value moved; the binding is marked moved (its levels released first, ending the borrows of itself
+    they hold; then refused while borrowed) and
     `moved_v` is `cv` retagged to `result` (`ret_t` the method's result type, for the errors; `fail(message)` the
     error leaving it, a code-value error by default)."""
     fail = fail or (lambda msg: ret_m(e, err_cve(e, loc(e), msg)))
@@ -1846,9 +2268,10 @@ def _moving(e, field, cv, result, ret_t, fail=None):
         e.let("owned", field("owned")),
         e.let("gen", field("gen")),
         e.let("id", field("id")),
-        e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", ret_t)),
         e.let("lvl", field("lvl")),
-        _lvl_release(e, e.v("lvl"), e.v("id"), fail_result(e, ret_t)),
+        *([_loans_release(e, e.v("owned"), e.v("gen"))] if ends_loans else []),
+        _lvl_release(e, e.v("lvl"), e.v("gen"), e.v("id"), fail_result(e, ret_t)),
+        e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", ret_t)),
         e.let(
             "__moved",
             setter_set(
@@ -1862,36 +2285,53 @@ def _moving(e, field, cv, result, ret_t, fail=None):
     ]
 
 
-def _move_like(e, x, obj, desc, result, drop):
-    tm.call_object(
+def _move_like(e, x, obj, desc, result, no, drop, ends_loans):
+    self_type(
         e,
         x,
         obj,
-        desc,
-        body(
-            e,
-            e.let("r", in_(e, "ref")),
-            *_moving(
-                e,
-                lambda f: acc(e, xx(e), e.v("r"), "oref_m", f),
-                in_(e, "self"),
-                result,
-                cve_t(e),
-            ),
-            (
-                e.ret(
-                    ok_cve(
+        e.s(desc),
+        e.aspect_dispatch(asp_id(e, "function")),
+        no,
+        cast_to_panic(e),
+        no,
+        cast_to_panic(e),
+        no,
+    )
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    e.let("r", in_(e, "ref")),
+                    *_moving(
                         e,
-                        staged_in(
-                            e,
-                            e.seq(e.let("__dropped", graft(e, e.v("moved_v")))),
-                        ),
-                    )
-                )
-                if drop
-                else e.ret(ok_cve(e, e.v("moved_v")))
+                        lambda f: acc(e, xx(e), e.v("r"), "oref_m", f),
+                        in_(e, "self"),
+                        result,
+                        cve_t(e),
+                        ends_loans=ends_loans,
+                    ),
+                    (
+                        e.ret(
+                            ok_cve(
+                                e,
+                                staged_in(
+                                    e,
+                                    e.seq(e.let("__dropped", graft(e, e.v("moved_v")))),
+                                ),
+                            )
+                        )
+                        if drop
+                        else e.ret(ok_cve(e, e.v("moved_v")))
+                    ),
+                ),
             ),
-        ),
+            p("exception_type", e.option_type_lowered_none()),
+        )
     )
 
 
@@ -1915,12 +2355,16 @@ def _oadopt(e, x):
                 has(e, xx(e), a(e, "source_type"), "owned_m"),
                 ret_m(
                     e,
-                    type_can_cast_from(
+                    and_b(
                         e,
-                        xx(e),
-                        loc(e),
-                        _under_of(e, in_(e, "owned")),
-                        _under_of(e, a(e, "source_type")),
+                        _loans_cover(e, _loans_of(e, a(e, "source_type")), _loans_of(e, in_(e, "owned"))),
+                        type_can_cast_from(
+                            e,
+                            xx(e),
+                            loc(e),
+                            _under_of(e, in_(e, "owned")),
+                            _under_of(e, a(e, "source_type")),
+                        ),
                     ),
                 ),
             ),
@@ -2415,6 +2859,7 @@ def _derive_fns(e, x):
                         "owned",
                         p("under", e.fld(e.v("arg"), "under")),
                         p("destroy", e.fld(e.v("arg"), "destroy")),
+                        p("loans", e.list_new(lv(e, "loan_t"))),
                     ),
                     e.mb.eval_type(),
                 ),
@@ -2476,6 +2921,7 @@ def _ctor_fns(e, x):
                             "owned",
                             p("under", a(e, "under")),
                             p("destroy", a(e, "destroy")),
+                            p("loans", e.list_new(lv(e, "loan_t"))),
                         ),
                         e.mb.eval_type(),
                     ),
@@ -2564,7 +3010,7 @@ def module(e):
     for n in ["ref", "mut"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
     # The lifetime levels (lifetimes.atz's sets): the level type interface `lat_m`, the set type, a binding's level
-    # (`lvl`: none, or its set, level and generation in that set) and an aggregate's floor (the highest level of a
+    # (`lvl`: a record per set it has a level in: set, level, generation and id there) and an aggregate's floor (the highest level of a
     # reference inside it: a holder of the aggregate must sit above it).
     x.append(e.let("lat_m", e.rec(p("type", e.fld(e.v("lifetimes"), "level_m")))))
     x.append(e.let("lat_m_id", e.fld(e.v("lifetimes"), "level_m_id")))
@@ -2572,11 +3018,19 @@ def module(e):
     x.append(
         e.let(
             "lvl_rec_t",
-            e.rec(p("set", e.v("lset_t")), p("level", int_t(e)), p("gen", int_t(e))),
+            e.rec(
+                p("set", e.v("lset_t")),
+                p("level", int_t(e)),
+                p("gen", int_t(e)),
+                p("id", int_t(e)),
+                p("held", e.call(e.mb.types_option(), int_t(e))),
+            ),
         )
     )
-    x.append(e.let("lvl_t", e.call(e.mb.types_option(), e.v("lvl_rec_t"))))
+    x.append(e.let("lvl_t", e.list_type(e.v("lvl_rec_t"))))
     x.append(e.let("floor_rec_t", e.rec(p("set", e.v("lset_t")), p("level", int_t(e)))))
+    # A loan an owned value holds (lifetimes' `loans_m`: a `lifetimes.call_of` result's on its borrowed arguments).
+    x.append(e.let("loan_t", loan_t(e, module=True)))
     x.append(e.let("floor_t", e.call(e.mb.types_option(), e.v("floor_rec_t"))))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -2606,7 +3060,7 @@ def module(e):
         x,
         "owned",
         "owned type",
-        e.rec(p("under", ty(e)), p("destroy", e.mb.types_expr())),
+        e.rec(p("under", ty(e)), p("destroy", e.mb.types_expr()), p("loans", e.list_type(e.v("loan_t")))),
     )
     def_obj(
         e,
@@ -2649,11 +3103,14 @@ def module(e):
         ("inner", binding_t(e)),
         ("moved", bool_t(e)),
         ("gen", int_t(e)),
+        ("id", int_t(e)),
         ("lvl", e.v("lvl_t")),
+        ("owned", ty(e)),
     ]:
         x.append(e.method_impl(e.v("obinding"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     _host_fns(e, x)
     _floor_join_fn(e, x)
+    _loans_fns(e, x)
     def_iface(e, x, "oadopt_m", p("owned", ty(e)))
     def_obj(e, x, "oadopt", "owned adopt", e.rec(p("owned", ty(e))))
     _owned(e, x)

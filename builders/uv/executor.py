@@ -1,0 +1,1835 @@
+"""executor-uv.atz: a single-threaded executor for llvm coroutines (`llvm.coro_fn`), the typed layer over
+libuv-1.52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
+
+Tasks: `task(co)` checks the coroutine `co` (a `coro_fn` result) can run detached, neither throwing nor returning a
+value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
+(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until
+it suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run`
+once: it blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0),
+when a task called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the
+number of those); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so
+streams close and pending operations are cancelled), and `run` returns once libuv is done with what they released.
+`run` may be called again.
+
+Waiting: an operation is awaited like a coroutine frame through `llvm.await_fn{resume, result}`: the resume is a
+readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
+i64: negative is a libuv error). Releasing an operation before it completes (dropping it: awaiting does once it is
+done) cancels it: a sleep's or signal's handle closes, a read stops, an accept or event wait stops waiting, an fs
+request is cancelled if the thread pool has not started it; a write or shutdown runs on (the bytes are the
+operation's), and libuv's completion frees what was released. `timeout(op, ms)` gives an operation a deadline: past
+it the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same operation
+replaces the deadline. Operations that refer to nothing the caller holds are owned `op` values (awaited with
+`op_ready`/`op_take`):
+- `sleep(ms)` (0), `signal(signum)` (the signal, once delivered: one-shot, the default action is back afterwards);
+- `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(signum)`, owned: the signal is
+  caught while it lives, deliveries nobody waits for are counted);
+- `write(stream, data, len)`, `write_buf(stream, buf, at, len)` (the bytes are copied, so the source is free at
+  once), `write_own(stream, buf, len)` (the owned buffer moves into the write: nothing is copied), `shutdown(stream)`
+  (the write side, once the pending writes are out); closing the stream completes a pending write with
+  `uv.e_canceled`; `stdout_write(data, len)` and `stdout_buf(buf, at, len)` write to fd 1 (copied; blocking writes
+  on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers see
+  whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
+- `fs_open(path, flags, mode)` (awaited with `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the
+  owned file or `err` the status; a result not taken closes with the operation), `fs_fstat(file)` (the size of a
+  regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, data, len, offset)` (copied).
+Operations that use memory or a handle the caller owns are pending values. Each constructor is a lifetime function
+(`lifetimes.call_of`): the resources it is given are borrowed inputs, and the owned pending value it returns holds a
+loan on each (a buffer the operation fills mutably, a stream or event shared) until it is dropped, so the checker
+refuses dropping, moving or reassigning a resource while an operation on it is pending, and any use of a buffer being
+filled; a pending value converts to no type that does not hold its loans, so it never leaves the bindings it
+borrows (bind it where it is made): `read(stream, buf, at, len)` (into `buf` from `at`: the byte count, `uv.e_eof` at
+the end),
+`read_within(stream, buf, at, len, ms)` (with a deadline), `accept(listener, client)` (a connection of `listener`
+accepted into the fresh `client`: 0, or the error), `event_wait(event)` (0, once the event is set; `uv.e_busy` while
+another wait on it is pending), `fs_read(file, buf, at, len, offset)` (the bytes read, 0 at the end),
+`fs_realpath(path, buf)` (the canonical path into `buf`, which must hold it with its NUL: its length, or the error).
+Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
+an operation-owned buffer and copies into `buf` on completion, so a cancelled one that the thread pool had started
+never writes into released memory. A range `at`/`len` past a buffer's end traps (a bug, not an outcome), as does a
+libuv status the executor cannot report (a handle that fails to initialize) and `run()` called from a task.
+
+Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
+backlog)` and `pipe_open(stream, fd)`, each a libuv status; dropping one closes it, its memory freed once libuv has
+closed the handle), `file` (dropping one closes the descriptor, after the last fs operation still using it, so a
+descriptor is never reused under one) and `buf` (`buf_new(len)`, heap bytes; dropping one frees it); operations take
+them as borrows (`stream_ref`, `file_ref`, `buf_ref`); `file_fd(file)` is a file's descriptor, `buf_base(buf)` is the bytes (a plain pointer for libc, whose
+holder keeps the buffer alive), `buf_len(buf)` their count. An `event` (owned, counted: `event_new()`, and
+`event_clone(event)` another owner of the same event for another task; the event goes with its last owner) is an
+auto-reset flag: `event_set(event)` completes the pending `event_wait` or, with none, the next one. One read per
+stream and one accept per listener are pending at a time (another is `uv.e_busy`). A listener error with no accept
+pending is reported by the next accept, once. `now()` is the loop's time in milliseconds (for deadlines).
+"""
+
+from ..llvm.kit import Kit
+from ..eco_mb import p
+from ..memory import destructor
+from ..target_mb import errs_t, loc_t, module_fail
+
+FILE = "executor-uv.atz"
+
+_TASK = [
+    ("resume", "t_pv"),
+    ("destroy", "t_pv"),
+    ("frame", "t_pv"),
+    ("next", "t_pv"),
+    ("all_next", "t_pv"),
+    ("all_prev", "t_pv"),
+    ("queued", "t_i32"),
+]
+_STATE = [
+    ("head", "t_pv"),
+    ("tail", "t_pv"),
+    ("all", "t_pv"),
+    ("current", "t_pv"),
+    ("out_head", "t_pv"),
+    ("out_tail", "t_pv"),
+    ("out_cur", "t_pv"),
+    ("out_cb", "t_pv"),
+    ("running", "t_i32"),
+    ("live", "t_i32"),
+    ("stop", "t_i32"),
+    ("stopping", "t_i32"),
+    ("detached", "t_i32"),
+]
+_OP = [
+    ("task", "t_pv"),
+    ("req", "t_pv"),
+    ("aux", "t_pv"),
+    ("data", "t_pv"),
+    ("target", "t_pv"),
+    ("cancel", "t_pv"),
+    ("ctx", "t_pv"),
+    ("timer", "t_pv"),
+    ("next", "t_pv"),
+    ("cap", "t_u64"),
+    ("off", "t_u64"),
+    ("done", "t_i32"),
+    ("abandoned", "t_i32"),
+    ("timed", "t_i32"),
+    ("result", "t_i64"),
+]
+_STREAM = [
+    ("handle", "t_pv"),
+    ("rop", "t_pv"),
+    ("rbuf", "t_pu8"),
+    ("rlen", "t_u64"),
+    ("aop", "t_pv"),
+    ("conns", "t_i32"),
+    ("lstatus", "t_i32"),
+]
+_EVENT = [("flag", "t_i32"), ("op", "t_pv"), ("refs", "t_i32")]
+_BUF = [("base", "t_pu8"), ("len", "t_u64")]
+_FILE = [("fd", "t_i32"), ("ops", "t_i32"), ("closing", "t_i32")]
+_WATCH = [("handle", "t_pv"), ("op", "t_pv"), ("count", "t_i32"), ("signum", "t_i32"), ("status", "t_i32")]
+
+
+# (name, parameters (name, a resource kind: stream, buf, or a type binding), the pending value's fields (field,
+# parameter), its operation from the parameters): the pending constructors. Every pending value also holds its
+# operation, `o`.
+PENDING_FNS = [
+    (
+        "read",
+        [("s", "stream"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64")],
+        [("s", "s"), ("b", "b")],
+        lambda k, v: k.call("ex_read_start", v("s"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len")),
+    ),
+    (
+        "read_within",
+        [("s", "stream"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64"), ("ms", "t_u64")],
+        [("s", "s"), ("b", "b")],
+        lambda k, v: k.call(
+            "ex_op_arm",
+            k.call("ex_read_start", v("s"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len")),
+            v("ms"),
+        ),
+    ),
+    (
+        "event_wait",
+        [("ev", "event")],
+        [("ev", "ev")],
+        lambda k, v: k.call("ex_event_wait_start", v("ev")),
+    ),
+    (
+        "accept",
+        [("l", "stream"), ("c", "stream")],
+        [("s", "l"), ("c", "c")],
+        lambda k, v: k.call("ex_accept_start", v("l"), v("c")),
+    ),
+    (
+        "fs_read",
+        [("file", "file_ref"), ("b", "buf"), ("at", "t_u64"), ("len", "t_u64"), ("offset", "t_i64")],
+        [("b", "b")],
+        lambda k, v: k.call(
+            "ex_fs_read_start", v("file"), k.call("ex_buf_span", v("b"), v("at"), v("len")), v("len"), v("offset")
+        ),
+    ),
+    (
+        "fs_realpath",
+        [("path", "t_pu8"), ("b", "buf")],
+        [("b", "b")],
+        lambda k, v: k.call("ex_fs_realpath_start", v("path"), k.call("ex_buf_all", v("b")), k.call("ex_buf_cap", v("b"))),
+    ),
+]
+
+# (export, module-level binding): what the module yields besides `task`.
+EXPORTS = [
+    ("run", "ex_run"),
+    ("stop", "ex_stop"),
+    ("timeout", "ex_timeout"),
+    ("signal_watch_new", "ex_signal_watch_new"),
+    ("signal_next", "ex_signal_next"),
+    ("signal_watch", "signal_watch_t"),
+    ("signal_watch_ref", "signal_watch_ref"),
+    ("file_new", "ex_file_new"),
+    ("file_fd", "ex_file_fd"),
+    ("op_ready", "ex_op_ready"),
+    ("op_take", "ex_op_take_ref"),
+    ("now", "ex_now"),
+    ("sleep", "ex_sleep"),
+    ("signal", "ex_signal"),
+    ("event_new", "ex_event_new"),
+    ("event_clone", "ex_event_clone"),
+    ("event_set", "ex_event_set"),
+    ("tcp_new", "ex_tcp_new"),
+    ("tcp_listen", "ex_tcp_listen"),
+    ("pipe_new", "ex_pipe_new"),
+    ("pipe_open", "ex_pipe_open"),
+    ("buf_new", "ex_buf_new"),
+    ("buf_base", "ex_buf_base"),
+    ("buf_len", "ex_buf_len"),
+    ("write", "ex_write"),
+    ("write_buf", "ex_write_buf"),
+    ("write_own", "ex_write_own"),
+    ("stdout_buf", "ex_stdout_buf"),
+    ("shutdown", "ex_shutdown"),
+    ("stdout_write", "ex_stdout_write"),
+    ("fs_open", "ex_fs_open"),
+    ("fs_open_ready", "ex_fs_open_ready"),
+    ("fs_open_take", "ex_fs_open_take"),
+    ("opened", "opened_t"),
+    ("fs_fstat", "ex_fs_fstat"),
+    ("fs_write", "ex_fs_write"),
+    ("op", "op_t"),
+    ("stream", "stream_t"),
+    ("stream_ref", "stream_ref"),
+    ("file", "file_t"),
+    ("file_ref", "file_ref"),
+    ("buf", "buf_t"),
+    ("buf_ref", "buf_ref"),
+    ("event", "event_t"),
+    ("event_ref", "event_ref"),
+]
+
+
+def module(e):
+    k = Kit(e)
+    top = []
+    k.bind(top)
+    top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
+    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
+    top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
+    top.append(e.let("t_p_sockaddr_in", e.fld(e.v("uv"), "p_sockaddr_in")))
+    for name, fields in [
+        ("task", _TASK),
+        ("exec", _STATE),
+        ("op", _OP),
+        ("stream", _STREAM),
+        ("event", _EVENT),
+        ("file", _FILE),
+        ("watch", _WATCH),
+        ("buf", _BUF),
+    ]:
+        top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
+        top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
+    top.append(e.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
+    top.append(e.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
+    top.append(e.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
+    k.global_(top, "ex_state", "t_exec")
+
+    v = e.v
+    seq = e.seq
+    let = e.let
+
+    def uv(name, *args):
+        return k.lib("uv", name, *args)
+
+    def c(name, *args):
+        return k.lib("c", name, *args)
+
+    def kon(name):
+        return k.lof("uv", name)
+
+    def state(name):
+        return k.fld(k.gptr("ex_state"), name)
+
+    def task(t, name):
+        return k.fld(k.cast(t, "t_p_task"), name)
+
+    op = k.fld
+    stream = k.fld
+    watch = k.fld
+
+    def as_op(ptr):
+        return k.cast(ptr, "t_p_op")
+
+    def as_stream(ptr):
+        return k.cast(ptr, "t_p_stream")
+
+    def raw(owned):
+        """The under value of a borrow of an owned value."""
+        return e.call(e.fld(owned, "raw"), e.tup())
+
+    def sizeof(ptr_ty):
+        return k.sizeof(k.lo(ptr_ty))
+
+    def trap():
+        return e.call(k.lof("llvm", "trap"), e.tup())
+
+    def checked(status):
+        """A libuv status the executor has nowhere to report: a failure is a bug (a handle on a live loop
+        initializes), so it traps."""
+        return k.if_(k.lt(status, e.n(0)), trap())
+
+    def malloc(size):
+        return c("malloc", size)
+
+    def free(ptr):
+        return c("free", ptr)
+
+    def loop():
+        return uv("uv_default_loop", e.tup())
+
+    def i32(n):
+        return k.num(n, "t_i32")
+
+    def true():
+        return e.mb.as_(e.b(True), k.lo("t_i1"))
+
+    def false():
+        return e.mb.as_(e.b(False), k.lo("t_i1"))
+
+    def call(f, *args):
+        return k.call(f, *args) if args else k.call(f, e.tup())
+
+    def incr(place, by):
+        return k.set(place, k.add(place, e.n(by)))
+
+    def not_null(ptr):
+        return e.not_(k.is_null(ptr))
+
+    k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
+
+    # --- owned types ---
+    def owned(name, under, destroy):
+        top.append(
+            e.let(
+                name + "_r",
+                e.call(
+                    e.fld(e.v("destructor"), "type"),
+                    e.rec(p("under", e.v(under)), p("destroy", e.stage(destroy))),
+                ),
+            )
+        )
+        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
+        top.append(e.let("own_" + name, e.fld(e.v(name + "_r"), "own")))
+        top.append(e.let(name + "_ref", e.fld(e.v(name + "_r"), "ref")))
+
+    # --- tasks ---
+    k.dep(
+        top,
+        "ex_wake",
+        ["t"],
+        ["t_pv"],
+        "t_void",
+        k.if_(k.is_null(v("t")), k.ret()),
+        # Tasks being destroyed are not run again.
+        k.if_(k.ne(state("stopping"), e.n(0)), k.ret()),
+        k.if_(k.ne(task(v("t"), "queued"), e.n(0)), k.ret()),
+        k.set(task(v("t"), "queued"), i32(1)),
+        k.set(task(v("t"), "next"), k.null()),
+        k.if_else(
+            k.is_null(state("tail")),
+            k.set(state("head"), v("t")),
+            k.set(task(state("tail"), "next"), v("t")),
+        ),
+        k.set(state("tail"), v("t")),
+    )
+    k.dep(
+        top,
+        "ex_spawn",
+        ["frame", "resume", "destroy"],
+        ["t_pv", "t_pv", "t_pv"],
+        "t_void",
+        let("t", malloc(sizeof("t_p_task"))),
+        k.set(task(v("t"), "resume"), v("resume")),
+        k.set(task(v("t"), "destroy"), v("destroy")),
+        k.set(task(v("t"), "frame"), v("frame")),
+        k.set(task(v("t"), "next"), k.null()),
+        k.set(task(v("t"), "queued"), i32(0)),
+        k.set(task(v("t"), "all_prev"), k.null()),
+        k.set(task(v("t"), "all_next"), state("all")),
+        k.if_(not_null(state("all")), k.set(task(state("all"), "all_prev"), v("t"))),
+        k.set(state("all"), v("t")),
+        incr(state("live"), 1),
+        call("ex_wake", v("t")),
+    )
+    k.dep(
+        top,
+        "ex_task_end",
+        ["t"],
+        ["t_pv"],
+        "t_void",
+        let("n", task(v("t"), "all_next")),
+        let("p", task(v("t"), "all_prev")),
+        k.if_(not_null(v("n")), k.set(task(v("n"), "all_prev"), v("p"))),
+        k.if_else(not_null(v("p")), k.set(task(v("p"), "all_next"), v("n")), k.set(state("all"), v("n"))),
+        free(task(v("t"), "frame")),
+        free(v("t")),
+        incr(state("live"), -1),
+    )
+    k.dep(top, "ex_stop", [], [], "t_void", k.set(state("stop"), i32(1)))
+
+    # --- operations ---
+    k.dep(
+        top,
+        "ex_op_new",
+        ["req_size"],
+        ["t_u64"],
+        "t_p_op",
+        let("o", as_op(malloc(sizeof("t_p_op")))),
+        k.set(op(v("o"), "task"), k.null()),
+        k.set(op(v("o"), "req"), malloc(v("req_size"))),
+        k.set(op(v("o"), "aux"), k.null()),
+        k.set(op(v("o"), "data"), k.null()),
+        k.set(op(v("o"), "target"), k.null()),
+        k.set(op(v("o"), "cancel"), k.null()),
+        k.set(op(v("o"), "ctx"), k.null()),
+        k.set(op(v("o"), "timer"), k.null()),
+        k.set(op(v("o"), "next"), k.null()),
+        k.set(op(v("o"), "cap"), k.num(0, "t_u64")),
+        k.set(op(v("o"), "off"), k.num(0, "t_u64")),
+        k.set(op(v("o"), "done"), i32(0)),
+        k.set(op(v("o"), "abandoned"), i32(0)),
+        k.set(op(v("o"), "timed"), i32(0)),
+        k.set(op(v("o"), "result"), k.num(0, "t_i64")),
+        k.ret(v("o")),
+    )
+    k.dep(
+        top,
+        "ex_op_free",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        free(op(v("o"), "req")),
+        k.if_(not_null(op(v("o"), "aux")), free(op(v("o"), "aux"))),
+        k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
+        free(k.cast(v("o"), "t_pv")),
+    )
+    k.dep(
+        top,
+        "ex_timer_closed",
+        ["h"],
+        ["t_pv"],
+        "t_void",
+        free(v("h")),
+        incr(state("detached"), -1),
+    )
+    k.dep(
+        top,
+        "ex_op_disarm",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        let("t", op(v("o"), "timer")),
+        k.if_(k.is_null(v("t")), k.ret()),
+        k.set(op(v("o"), "timer"), k.null()),
+        incr(state("detached"), 1),
+        uv("uv_close", v("t"), k.fn_ptr("ex_timer_closed")),
+    )
+    k.dep(
+        top,
+        "ex_op_finish",
+        ["o", "result"],
+        ["t_p_op", "t_i64"],
+        "t_void",
+        call("ex_op_disarm", v("o")),
+        # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
+        k.if_(
+            k.ne(op(v("o"), "abandoned"), e.n(0)),
+            incr(state("detached"), -1),
+            call("ex_op_free", v("o")),
+            k.ret(),
+        ),
+        k.set(op(v("o"), "result"), v("result")),
+        k.set(op(v("o"), "done"), i32(1)),
+        call("ex_wake", op(v("o"), "task")),
+    )
+    k.dep(
+        top,
+        "ex_op_done",
+        ["o"],
+        ["t_p_op"],
+        "t_i1",
+        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(true())),
+        k.if_(k.ne(op(v("o"), "timed"), e.n(0)), k.ret(true())),
+        k.set(op(v("o"), "task"), state("current")),
+        k.ret(false()),
+    )
+    k.dep(
+        top,
+        "ex_op_take",
+        ["o"],
+        ["t_p_op"],
+        "t_i64",
+        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(op(v("o"), "result"))),
+        k.ret(k.numc(kon("e_timedout"), "t_i64")),
+    )
+    # The deadline of an operation: past `ms` it is ready, its outcome `uv.e_timedout`, and releasing it (as awaiting
+    # does) cancels what is still running.
+    k.dep(
+        top,
+        "ex_on_op_timer",
+        ["h"],
+        ["t_pv"],
+        "t_void",
+        let("o", as_op(uv("uv_handle_get_data", v("h")))),
+        call("ex_op_disarm", v("o")),
+        k.set(op(v("o"), "timed"), i32(1)),
+        call("ex_wake", op(v("o"), "task")),
+    )
+    k.dep(
+        top,
+        "ex_op_arm",
+        ["o", "ms"],
+        ["t_p_op", "t_u64"],
+        "t_p_op",
+        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(v("o"))),
+        # a deadline already set is replaced
+        call("ex_op_disarm", v("o")),
+        let("h", malloc(uv("uv_handle_size", kon("handle_timer")))),
+        checked(uv("uv_timer_init", loop(), v("h"))),
+        uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "timer"), v("h")),
+        checked(uv("uv_timer_start", v("h"), k.fn_ptr("ex_on_op_timer"), v("ms"), k.num(0, "t_u64"))),
+        k.ret(v("o")),
+    )
+    k.dep(
+        top,
+        "ex_op_release",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        call("ex_op_disarm", v("o")),
+        k.if_(k.ne(op(v("o"), "done"), e.n(0)), call("ex_op_free", v("o")), k.ret()),
+        k.set(op(v("o"), "abandoned"), i32(1)),
+        incr(state("detached"), 1),
+        let("c", op(v("o"), "cancel")),
+        k.if_(
+            not_null(v("c")),
+            k.set(op(v("o"), "cancel"), k.null()),
+            e.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
+        ),
+    )
+    owned("op", "t_p_op", call("ex_op_release", v("self")))
+    k.dep(
+        top,
+        "ex_timeout",
+        ["o", "ms"],
+        ["op_t", "t_u64"],
+        "op_t",
+        call("ex_op_arm", raw(v("o")), v("ms")),
+        k.ret(e.call(e.fld(v("o"), "move"), e.tup())),
+    )
+    k.dep(top, "ex_op_ready", ["or"], ["op_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
+    k.dep(top, "ex_op_take_ref", ["or"], ["op_ref"], "t_i64", k.ret(call("ex_op_take", raw(v("or")))))
+
+    def own_op(o):
+        return e.mb.as_(o, k.lo("own_op"))
+
+    # A buffer is `{base, len}`: the bytes and their count, so every operation's range into it is checked.
+    k.dep(
+        top,
+        "ex_buf_free",
+        ["b"],
+        ["t_p_buf"],
+        "t_void",
+        free(k.cast(k.fld(v("b"), "base"), "t_pv")),
+        free(k.cast(v("b"), "t_pv")),
+    )
+    owned("buf", "t_p_buf", call("ex_buf_free", v("self")))
+    k.dep(
+        top,
+        "ex_buf_new",
+        ["len"],
+        ["t_u64"],
+        "buf_t",
+        let("b", k.cast(malloc(sizeof("t_p_buf")), "t_p_buf")),
+        k.set(k.fld(v("b"), "base"), k.cast(malloc(v("len")), "t_pu8")),
+        k.set(k.fld(v("b"), "len"), v("len")),
+        k.ret(e.mb.as_(v("b"), k.lo("own_buf"))),
+    )
+    k.dep(top, "ex_buf_base", ["br"], ["buf_ref"], "t_pu8", k.ret(k.fld(raw(v("br")), "base")))
+    k.dep(top, "ex_buf_len", ["br"], ["buf_ref"], "t_u64", k.ret(k.fld(raw(v("br")), "len")))
+    k.dep(top, "ex_buf_cap", ["b"], ["t_p_buf"], "t_u64", k.ret(k.fld(v("b"), "len")))
+    k.dep(top, "ex_buf_all", ["b"], ["t_p_buf"], "t_pu8", k.ret(k.fld(v("b"), "base")))
+    # The bytes of `b` from `at`, `len` of them: a range past the end is a bug.
+    k.dep(
+        top,
+        "ex_buf_span",
+        ["b", "at", "len"],
+        ["t_p_buf", "t_u64", "t_u64"],
+        "t_pu8",
+        k.if_(k.gt(v("at"), k.fld(v("b"), "len")), trap()),
+        k.if_(k.gt(v("len"), k.sub(k.fld(v("b"), "len"), v("at"))), trap()),
+        k.ret(k.add(k.fld(v("b"), "base"), v("at"))),
+    )
+
+    def finish(o, result):
+        return call("ex_op_finish", o, k.numc(result, "t_i64"))
+
+    def started(status, *undo):
+        """After a libuv call starting the operation `o`: a failure to start runs `undo` and completes it at once."""
+        return seq(let("st", status), k.if_(k.lt(v("st"), e.n(0)), *undo, finish(v("o"), v("st"))))
+
+    def buf_aux(base, len_):
+        """Statements: `o`'s one-element uv_buf array over `base` (a `ptr(u8)`) and `len_`, bound as `b`."""
+        return [
+            let("b", k.cast(malloc(sizeof("t_p_uv_buf")), "t_p_uv_buf")),
+            k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
+            k.set(k.fld(v("b"), "base"), base),
+            k.set(k.fld(v("b"), "len"), len_),
+        ]
+
+    def copied_space(len_):
+        """Statements: `len_` heap bytes the operation `o` owns, bound as `copy`."""
+        return [let("copy", malloc(len_)), k.set(op(v("o"), "data"), v("copy"))]
+
+    def copied(data, len_):
+        """Statements: a heap copy of `len_` bytes at `data` the operation `o` owns, bound as `copy`."""
+        return [
+            let("copy", malloc(len_)),
+            c("memcpy", v("copy"), k.cast(data, "t_pv"), len_),
+            k.set(op(v("o"), "data"), v("copy")),
+        ]
+
+    def handle_op(name, params, param_types, kind, init, start, cb):
+        """An operation over a one-shot handle of `kind` (`o.req`, its data the operation): `init(h)` initializes it,
+        `start(h)` starts it (a libuv status), `cb` (the handle's callback: its parameters after the handle, their
+        types, its statements) closes it, and the operation completes once libuv has closed it, with the stored
+        result; releasing it pending closes it at once."""
+        k.dep(
+            top,
+            name + "_closed",
+            ["h"],
+            ["t_pv"],
+            "t_void",
+            let("o", as_op(uv("uv_handle_get_data", v("h")))),
+            finish(v("o"), op(v("o"), "result")),
+        )
+        cb_params, cb_types, cb_body = cb
+        k.dep(
+            top,
+            "ex_on_" + name[3:],
+            ["h"] + cb_params,
+            ["t_pv"] + cb_types,
+            "t_void",
+            *cb_body,
+            k.set(op(as_op(uv("uv_handle_get_data", v("h"))), "cancel"), k.null()),
+            uv("uv_close", v("h"), k.fn_ptr(name + "_closed")),
+        )
+        k.dep(
+            top,
+            name + "_cancel",
+            ["o"],
+            ["t_p_op"],
+            "t_void",
+            uv("uv_close", op(v("o"), "req"), k.fn_ptr(name + "_closed")),
+        )
+        k.dep(
+            top,
+            name,
+            params,
+            param_types,
+            "op_t",
+            let("o", call("ex_op_new", uv("uv_handle_size", kon(kind)))),
+            let("h", op(v("o"), "req")),
+            # a handle that does not initialize (a signal's pipe: no descriptor) never starts: the operation fails
+            # at once, its memory the operation's
+            let("ist", init(v("h"))),
+            k.if_(k.lt(v("ist"), e.n(0)), finish(v("o"), v("ist")), k.ret(own_op(v("o")))),
+            uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
+            let("st", start(v("h"))),
+            k.if_else(
+                k.lt(v("st"), e.n(0)),
+                seq(
+                    k.set(op(v("o"), "result"), k.numc(v("st"), "t_i64")),
+                    uv("uv_close", v("h"), k.fn_ptr(name + "_closed")),
+                ),
+                k.set(op(v("o"), "cancel"), k.fn_ptr(name + "_cancel")),
+            ),
+            k.ret(own_op(v("o"))),
+        )
+
+    handle_op(
+        "ex_sleep",
+        ["ms"],
+        ["t_u64"],
+        "handle_timer",
+        lambda h: uv("uv_timer_init", loop(), h),
+        lambda h: uv("uv_timer_start", h, k.fn_ptr("ex_on_sleep"), v("ms"), k.num(0, "t_u64")),
+        ([], [], []),
+    )
+    handle_op(
+        "ex_signal",
+        ["signum"],
+        ["t_i32"],
+        "handle_signal",
+        lambda h: uv("uv_signal_init", loop(), h),
+        lambda h: uv("uv_signal_start_oneshot", h, k.fn_ptr("ex_on_signal"), v("signum")),
+        (
+            ["signum"],
+            ["t_i32"],
+            [k.set(op(as_op(uv("uv_handle_get_data", v("h"))), "result"), k.numc(v("signum"), "t_i64"))],
+        ),
+    )
+
+    # --- events: one flag, as many owners as tasks share it (`refs`); a pending wait holds its waiter's owner at
+    # level 0, so the last owner never drops under a wait ---
+    k.dep(
+        top,
+        "ex_event_drop",
+        ["ev"],
+        ["t_p_event"],
+        "t_void",
+        incr(k.fld(v("ev"), "refs"), -1),
+        k.if_(k.gt(k.fld(v("ev"), "refs"), e.n(0)), k.ret()),
+        free(k.cast(v("ev"), "t_pv")),
+    )
+    owned("event", "t_p_event", call("ex_event_drop", v("self")))
+    k.dep(
+        top,
+        "ex_event_new",
+        [],
+        [],
+        "event_t",
+        let("ev", k.cast(malloc(sizeof("t_p_event")), "t_p_event")),
+        k.set(k.fld(v("ev"), "flag"), i32(0)),
+        k.set(k.fld(v("ev"), "op"), k.null()),
+        k.set(k.fld(v("ev"), "refs"), i32(1)),
+        k.ret(e.mb.as_(v("ev"), k.lo("own_event"))),
+    )
+    k.dep(
+        top,
+        "ex_event_clone",
+        ["er"],
+        ["event_ref"],
+        "event_t",
+        let("ev", raw(v("er"))),
+        incr(k.fld(v("ev"), "refs"), 1),
+        k.ret(e.mb.as_(v("ev"), k.lo("own_event"))),
+    )
+    k.dep(
+        top,
+        "ex_event_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        k.set(k.fld(k.cast(op(v("o"), "ctx"), "t_p_event"), "op"), k.null()),
+        finish(v("o"), kon("e_canceled")),
+    )
+    k.dep(
+        top,
+        "ex_event_set",
+        ["er"],
+        ["event_ref"],
+        "t_void",
+        let("ev", raw(v("er"))),
+        let("o", k.fld(v("ev"), "op")),
+        k.if_(k.is_null(v("o")), k.set(k.fld(v("ev"), "flag"), i32(1)), k.ret()),
+        k.set(k.fld(v("ev"), "op"), k.null()),
+        finish(as_op(v("o")), k.num(0, "t_i64")),
+    )
+    k.dep(
+        top,
+        "ex_event_wait_start",
+        ["ev"],
+        ["t_p_event"],
+        "t_p_op",
+        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        k.if_(not_null(k.fld(v("ev"), "op")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
+        k.if_(
+            k.ne(k.fld(v("ev"), "flag"), e.n(0)),
+            k.set(k.fld(v("ev"), "flag"), i32(0)),
+            finish(v("o"), k.num(0, "t_i64")),
+            k.ret(v("o")),
+        ),
+        k.set(k.fld(v("ev"), "op"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "ctx"), k.cast(v("ev"), "t_pv")),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_event_cancel")),
+        k.ret(v("o")),
+    )
+
+    # --- signal watches ---
+    def as_watch(ptr):
+        return k.cast(ptr, "t_p_watch")
+
+    k.dep(
+        top,
+        "ex_watch_closed",
+        ["h"],
+        ["t_pv"],
+        "t_void",
+        free(uv("uv_handle_get_data", v("h"))),
+        free(v("h")),
+        incr(state("detached"), -1),
+    )
+    k.dep(
+        top,
+        "ex_watch_drop",
+        ["w"],
+        ["t_p_watch"],
+        "t_void",
+        let("o", watch(v("w"), "op")),
+        k.if_(not_null(v("o")), k.set(watch(v("w"), "op"), k.null()), finish(as_op(v("o")), kon("e_canceled"))),
+        k.if_(
+            k.lt(watch(v("w"), "status"), e.n(0)),
+            free(watch(v("w"), "handle")),
+            free(k.cast(v("w"), "t_pv")),
+            k.ret(),
+        ),
+        incr(state("detached"), 1),
+        uv("uv_close", watch(v("w"), "handle"), k.fn_ptr("ex_watch_closed")),
+    )
+    owned("signal_watch", "t_p_watch", call("ex_watch_drop", v("self")))
+    k.dep(
+        top,
+        "ex_on_watch",
+        ["h", "signum"],
+        ["t_pv", "t_i32"],
+        "t_void",
+        let("w", as_watch(uv("uv_handle_get_data", v("h")))),
+        let("o", watch(v("w"), "op")),
+        k.if_(k.is_null(v("o")), incr(watch(v("w"), "count"), 1), k.ret()),
+        k.set(watch(v("w"), "op"), k.null()),
+        finish(as_op(v("o")), v("signum")),
+    )
+    # A watch whose handle does not initialize (a signal's pipe: no descriptor) reports that status on every
+    # `signal_next`; its handle memory goes with the watch (nothing to close).
+    k.dep(
+        top,
+        "ex_signal_watch_new",
+        ["signum"],
+        ["t_i32"],
+        "signal_watch_t",
+        let("w", as_watch(malloc(sizeof("t_p_watch")))),
+        let("h", malloc(uv("uv_handle_size", kon("handle_signal")))),
+        k.set(watch(v("w"), "handle"), v("h")),
+        k.set(watch(v("w"), "op"), k.null()),
+        k.set(watch(v("w"), "count"), i32(0)),
+        k.set(watch(v("w"), "signum"), v("signum")),
+        k.set(watch(v("w"), "status"), uv("uv_signal_init", loop(), v("h"))),
+        k.if_(
+            k.ge(watch(v("w"), "status"), e.n(0)),
+            uv("uv_handle_set_data", v("h"), k.cast(v("w"), "t_pv")),
+            k.set(watch(v("w"), "status"), uv("uv_signal_start", v("h"), k.fn_ptr("ex_on_watch"), v("signum"))),
+        ),
+        k.ret(e.mb.as_(v("w"), k.lo("own_signal_watch"))),
+    )
+    k.dep(
+        top,
+        "ex_watch_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        k.set(watch(as_watch(op(v("o"), "ctx")), "op"), k.null()),
+        finish(v("o"), kon("e_canceled")),
+    )
+    k.dep(
+        top,
+        "ex_signal_next",
+        ["wr"],
+        ["signal_watch_ref"],
+        "op_t",
+        let("w", raw(v("wr"))),
+        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        k.if_(k.lt(watch(v("w"), "status"), e.n(0)), finish(v("o"), watch(v("w"), "status")), k.ret(own_op(v("o")))),
+        k.if_(not_null(watch(v("w"), "op")), finish(v("o"), kon("e_busy")), k.ret(own_op(v("o")))),
+        k.if_(
+            k.gt(watch(v("w"), "count"), e.n(0)),
+            incr(watch(v("w"), "count"), -1),
+            finish(v("o"), watch(v("w"), "signum")),
+            k.ret(own_op(v("o"))),
+        ),
+        k.set(watch(v("w"), "op"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "ctx"), k.cast(v("w"), "t_pv")),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_watch_cancel")),
+        k.ret(own_op(v("o"))),
+    )
+
+    # --- streams ---
+    k.dep(
+        top,
+        "ex_stream_closed",
+        ["h"],
+        ["t_pv"],
+        "t_void",
+        let("s", uv("uv_handle_get_data", v("h"))),
+        free(v("h")),
+        free(v("s")),
+        incr(state("detached"), -1),
+    )
+    k.dep(
+        top,
+        "ex_stream_close",
+        ["s"],
+        ["t_p_stream"],
+        "t_void",
+        # libuv never calls back a read or an accept once the handle closes: they complete here.
+        let("r", stream(v("s"), "rop")),
+        k.if_(not_null(v("r")), k.set(stream(v("s"), "rop"), k.null()), finish(as_op(v("r")), kon("e_canceled"))),
+        let("a", stream(v("s"), "aop")),
+        k.if_(not_null(v("a")), k.set(stream(v("s"), "aop"), k.null()), finish(as_op(v("a")), kon("e_canceled"))),
+        incr(state("detached"), 1),
+        uv("uv_close", stream(v("s"), "handle"), k.fn_ptr("ex_stream_closed")),
+    )
+    owned("stream", "t_p_stream", call("ex_stream_close", v("self")))
+    k.dep(
+        top,
+        "ex_stream_alloc",
+        ["handle_size"],
+        ["t_u64"],
+        "t_p_stream",
+        let("s", as_stream(malloc(sizeof("t_p_stream")))),
+        k.set(stream(v("s"), "handle"), malloc(v("handle_size"))),
+        k.set(stream(v("s"), "rop"), k.null()),
+        k.set(stream(v("s"), "rbuf"), k.null("t_pu8")),
+        k.set(stream(v("s"), "rlen"), k.num(0, "t_u64")),
+        k.set(stream(v("s"), "aop"), k.null()),
+        k.set(stream(v("s"), "conns"), i32(0)),
+        k.set(stream(v("s"), "lstatus"), i32(0)),
+        uv("uv_handle_set_data", stream(v("s"), "handle"), k.cast(v("s"), "t_pv")),
+        k.ret(v("s")),
+    )
+    k.dep(
+        top,
+        "ex_tcp_new",
+        [],
+        [],
+        "stream_t",
+        let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_tcp")))),
+        checked(uv("uv_tcp_init", loop(), stream(v("s"), "handle"))),
+        k.ret(e.mb.as_(v("s"), k.lo("own_stream"))),
+    )
+    k.dep(
+        top,
+        "ex_pipe_new",
+        [],
+        [],
+        "stream_t",
+        let("s", call("ex_stream_alloc", uv("uv_handle_size", kon("handle_named_pipe")))),
+        checked(uv("uv_pipe_init", loop(), stream(v("s"), "handle"), i32(0))),
+        k.ret(e.mb.as_(v("s"), k.lo("own_stream"))),
+    )
+    k.dep(
+        top,
+        "ex_pipe_open",
+        ["sr", "fd"],
+        ["stream_ref", "t_i32"],
+        "t_i32",
+        k.ret(uv("uv_pipe_open", stream(raw(v("sr")), "handle"), v("fd"))),
+    )
+
+    # writes
+    k.dep(
+        top,
+        "ex_on_write",
+        ["req", "status"],
+        ["t_pv", "t_i32"],
+        "t_void",
+        finish(as_op(uv("uv_req_get_data", v("req"))), v("status")),
+    )
+    k.dep(
+        top,
+        "ex_write_raw",
+        ["s", "data", "len"],
+        ["t_p_stream", "t_pu8", "t_u64"],
+        "t_p_op",
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
+        *copied(v("data"), v("len")),
+        *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(
+            uv(
+                "uv_write",
+                op(v("o"), "req"),
+                stream(v("s"), "handle"),
+                v("b"),
+                k.num(1, "t_u32"),
+                k.fn_ptr("ex_on_write"),
+            )
+        ),
+        k.ret(v("o")),
+    )
+    k.dep(
+        top,
+        "ex_write",
+        ["sr", "data", "len"],
+        ["stream_ref", "t_pu8", "t_u64"],
+        "op_t",
+        k.ret(own_op(call("ex_write_raw", raw(v("sr")), v("data"), v("len")))),
+    )
+    # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_cur`), the
+    # rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it stopped (`o.off`
+    # of `o.cap`). The completion callback resubmits, so the write stores its address (`out_cb`) for the submit.
+    k.dep(
+        top,
+        "ex_stdout_submit",
+        ["o"],
+        ["t_p_op"],
+        "t_i32",
+        k.set(state("out_cur"), k.cast(v("o"), "t_pv")),
+        let("b", k.cast(op(v("o"), "aux"), "t_p_uv_buf")),
+        k.set(k.fld(v("b"), "base"), k.add(k.cast(op(v("o"), "data"), "t_pu8"), op(v("o"), "off"))),
+        k.set(k.fld(v("b"), "len"), k.sub(op(v("o"), "cap"), op(v("o"), "off"))),
+        let(
+            "st",
+            uv(
+                "uv_fs_write",
+                loop(),
+                op(v("o"), "req"),
+                i32(1),
+                v("b"),
+                k.num(1, "t_u32"),
+                k.num(-1, "t_i64"),
+                state("out_cb"),
+            ),
+        ),
+        k.if_(k.lt(v("st"), e.n(0)), uv("uv_fs_req_cleanup", op(v("o"), "req")), k.set(state("out_cur"), k.null())),
+        k.ret(v("st")),
+    )
+    # The queue runs on until a write is in flight or it is empty.
+    k.dep(
+        top,
+        "ex_stdout_pump",
+        [],
+        [],
+        "t_void",
+        k.loop(
+            "pump",
+            k.if_(not_null(state("out_cur")), k.brk("pump")),
+            let("n", state("out_head")),
+            k.if_(k.is_null(v("n")), k.brk("pump")),
+            k.set(state("out_head"), op(as_op(v("n")), "next")),
+            k.if_(k.is_null(state("out_head")), k.set(state("out_tail"), k.null())),
+            let("st", call("ex_stdout_submit", as_op(v("n")))),
+            k.if_(k.lt(v("st"), e.n(0)), finish(as_op(v("n")), v("st"))),
+        ),
+    )
+    k.dep(
+        top,
+        "ex_on_stdout",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        uv("uv_fs_req_cleanup", v("req")),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        k.set(state("out_cur"), k.null()),
+        k.if_else(
+            k.lt(v("r"), e.n(0)),
+            finish(v("o"), v("r")),
+            seq(
+                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), k.numc(v("r"), "t_u64"))),
+                k.if_else(
+                    k.lt(op(v("o"), "off"), op(v("o"), "cap")),
+                    seq(
+                        let("st", call("ex_stdout_submit", v("o"))),
+                        k.if_(k.lt(v("st"), e.n(0)), finish(v("o"), v("st"))),
+                    ),
+                    finish(v("o"), k.numc(op(v("o"), "cap"), "t_i64")),
+                ),
+            ),
+        ),
+        call("ex_stdout_pump"),
+    )
+    # Released while queued: it leaves the queue; in flight, the write runs on and frees it.
+    k.dep(
+        top,
+        "ex_stdout_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        k.if_(k.eq(k.to_int(state("out_cur")), k.to_int(v("o"))), k.ret()),
+        let("prev", k.null()),
+        let("cur", state("out_head")),
+        k.loop(
+            "unlink",
+            k.if_(k.is_null(v("cur")), k.brk("unlink")),
+            k.if_(
+                k.eq(k.to_int(v("cur")), k.to_int(v("o"))),
+                k.if_else(
+                    k.is_null(v("prev")),
+                    k.set(state("out_head"), op(v("o"), "next")),
+                    k.set(op(as_op(v("prev")), "next"), op(v("o"), "next")),
+                ),
+                k.if_(k.eq(k.to_int(state("out_tail")), k.to_int(v("o"))), k.set(state("out_tail"), v("prev"))),
+                k.brk("unlink"),
+            ),
+            k.set(v("prev"), v("cur")),
+            k.set(v("cur"), op(as_op(v("cur")), "next")),
+        ),
+        finish(v("o"), kon("e_canceled")),
+    )
+    k.dep(
+        top,
+        "ex_stdout_write",
+        ["data", "len"],
+        ["t_pu8", "t_u64"],
+        "op_t",
+        k.set(state("out_cb"), k.fn_ptr("ex_on_stdout")),
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
+        *copied(v("data"), v("len")),
+        *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        k.set(op(v("o"), "cap"), v("len")),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_stdout_cancel")),
+        k.if_else(
+            k.is_null(state("out_tail")),
+            k.set(state("out_head"), k.cast(v("o"), "t_pv")),
+            k.set(op(as_op(state("out_tail")), "next"), k.cast(v("o"), "t_pv")),
+        ),
+        k.set(state("out_tail"), k.cast(v("o"), "t_pv")),
+        call("ex_stdout_pump"),
+        k.ret(own_op(v("o"))),
+    )
+    k.dep(
+        top,
+        "ex_write_buf",
+        ["sr", "br", "at", "len"],
+        ["stream_ref", "buf_ref", "t_u64", "t_u64"],
+        "op_t",
+        k.ret(own_op(call("ex_write_raw", raw(v("sr")), call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len")))),
+    )
+    k.dep(
+        top,
+        "ex_stdout_buf",
+        ["br", "at", "len"],
+        ["buf_ref", "t_u64", "t_u64"],
+        "op_t",
+        k.ret(call("ex_stdout_write", call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len"))),
+    )
+    # A write of an owned buffer: the operation takes its bytes (freed once libuv is done), so nothing is copied.
+    k.dep(
+        top,
+        "ex_write_own",
+        ["sr", "b", "len"],
+        ["stream_ref", "buf_t", "t_u64"],
+        "op_t",
+        let("hb", e.call(e.fld(v("b"), "forget"), e.tup())),
+        k.if_(k.gt(v("len"), k.fld(v("hb"), "len")), trap()),
+        let("base", k.fld(v("hb"), "base")),
+        free(k.cast(v("hb"), "t_pv")),
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
+        k.set(op(v("o"), "data"), k.cast(v("base"), "t_pv")),
+        *buf_aux(v("base"), v("len")),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(
+            uv(
+                "uv_write",
+                op(v("o"), "req"),
+                stream(raw(v("sr")), "handle"),
+                v("b"),
+                k.num(1, "t_u32"),
+                k.fn_ptr("ex_on_write"),
+            )
+        ),
+        k.ret(own_op(v("o"))),
+    )
+    k.dep(
+        top,
+        "ex_shutdown",
+        ["sr"],
+        ["stream_ref"],
+        "op_t",
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_shutdown")))),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(uv("uv_shutdown", op(v("o"), "req"), stream(raw(v("sr")), "handle"), k.fn_ptr("ex_on_write"))),
+        k.ret(own_op(v("o"))),
+    )
+
+    k.dep(
+        top,
+        "ex_settle",
+        [],
+        [],
+        "t_void",
+        k.loop(
+            "settle",
+            k.if_(
+                e.mb.operator_and(k.eq(state("detached"), e.n(0)), k.is_null(state("out_cur"))),
+                k.brk("settle"),
+            ),
+            k.if_(k.eq(uv("uv_run", loop(), kon("run_once")), e.n(0)), k.brk("settle")),
+        ),
+    )
+    k.dep(
+        top,
+        "ex_run",
+        [],
+        [],
+        "t_i32",
+        # from inside a task: a bug
+        k.if_(k.ne(state("running"), e.n(0)), trap()),
+        k.set(state("running"), i32(1)),
+        k.loop(
+            "run",
+            k.loop(
+                "drain",
+                let("t", state("head")),
+                k.if_(k.is_null(v("t")), k.brk("drain")),
+                k.set(state("head"), task(v("t"), "next")),
+                k.if_(k.is_null(state("head")), k.set(state("tail"), k.null())),
+                k.set(task(v("t"), "queued"), i32(0)),
+                k.set(state("current"), v("t")),
+                let("done", e.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
+                k.set(state("current"), k.null()),
+                k.if_(v("done"), call("ex_task_end", v("t"))),
+            ),
+            k.if_(k.ne(state("stop"), e.n(0)), k.brk("run")),
+            k.if_(k.eq(state("live"), e.n(0)), k.brk("run")),
+            let("active", uv("uv_run", loop(), kon("run_once"))),
+            # Nothing pending in libuv and nothing woken: the remaining tasks wait for what never comes.
+            k.if_(e.mb.operator_and(k.eq(v("active"), e.n(0)), k.is_null(state("head"))), k.brk("run")),
+        ),
+        let("stuck", state("live")),
+        k.if_(k.ne(state("stop"), e.n(0)), k.set(v("stuck"), i32(0))),
+        k.if_(
+            k.gt(state("live"), e.n(0)),
+            k.set(state("stopping"), i32(1)),
+            k.loop(
+                "teardown",
+                let("t", state("all")),
+                k.if_(k.is_null(v("t")), k.brk("teardown")),
+                e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
+                call("ex_task_end", v("t")),
+            ),
+            k.set(state("stopping"), i32(0)),
+            k.set(state("head"), k.null()),
+            k.set(state("tail"), k.null()),
+        ),
+        call("ex_settle"),
+        k.set(state("stop"), i32(0)),
+        k.set(state("running"), i32(0)),
+        k.ret(v("stuck")),
+    )
+
+    # reads
+    k.dep(
+        top,
+        "ex_on_alloc",
+        ["h", "suggested", "buf"],
+        ["t_pv", "t_u64", "t_p_uv_buf"],
+        "t_void",
+        let("s", as_stream(uv("uv_handle_get_data", v("h")))),
+        k.set(k.fld(v("buf"), "base"), stream(v("s"), "rbuf")),
+        k.set(k.fld(v("buf"), "len"), stream(v("s"), "rlen")),
+    )
+    k.dep(
+        top,
+        "ex_on_read",
+        ["h", "nread", "buf"],
+        ["t_pv", "t_i64", "t_p_uv_buf"],
+        "t_void",
+        # Nothing read (EAGAIN): libuv calls again when there is.
+        k.if_(k.eq(v("nread"), e.n(0)), k.ret()),
+        let("s", as_stream(uv("uv_handle_get_data", v("h")))),
+        checked(uv("uv_read_stop", v("h"))),
+        let("o", stream(v("s"), "rop")),
+        k.set(stream(v("s"), "rop"), k.null()),
+        finish(as_op(v("o")), v("nread")),
+    )
+    k.dep(
+        top,
+        "ex_read_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        let("s", as_stream(op(v("o"), "ctx"))),
+        checked(uv("uv_read_stop", stream(v("s"), "handle"))),
+        k.set(stream(v("s"), "rop"), k.null()),
+        finish(v("o"), kon("e_canceled")),
+    )
+    k.dep(
+        top,
+        "ex_read_start",
+        ["s", "base", "len"],
+        ["t_p_stream", "t_pu8", "t_u64"],
+        "t_p_op",
+        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        k.if_(not_null(stream(v("s"), "rop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
+        k.set(stream(v("s"), "rbuf"), v("base")),
+        k.set(stream(v("s"), "rlen"), v("len")),
+        k.set(stream(v("s"), "rop"), k.cast(v("o"), "t_pv")),
+        let("st", uv("uv_read_start", stream(v("s"), "handle"), k.fn_ptr("ex_on_alloc"), k.fn_ptr("ex_on_read"))),
+        k.if_(
+            k.lt(v("st"), e.n(0)),
+            k.set(stream(v("s"), "rop"), k.null()),
+            finish(v("o"), v("st")),
+            k.ret(v("o")),
+        ),
+        k.set(op(v("o"), "ctx"), k.cast(v("s"), "t_pv")),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_read_cancel")),
+        k.ret(v("o")),
+    )
+
+    # connections
+    k.dep(
+        top,
+        "ex_accept_into",
+        ["s", "o"],
+        ["t_p_stream", "t_p_op"],
+        "t_void",
+        finish(v("o"), uv("uv_accept", stream(v("s"), "handle"), stream(as_stream(op(v("o"), "target")), "handle"))),
+    )
+    k.dep(
+        top,
+        "ex_on_connection",
+        ["server", "status"],
+        ["t_pv", "t_i32"],
+        "t_void",
+        let("s", as_stream(uv("uv_handle_get_data", v("server")))),
+        let("o", stream(v("s"), "aop")),
+        # Nobody accepting: the connection, or the error, waits for the next accept.
+        k.if_(
+            k.is_null(v("o")),
+            k.if_else(
+                k.lt(v("status"), e.n(0)),
+                k.set(stream(v("s"), "lstatus"), v("status")),
+                incr(stream(v("s"), "conns"), 1),
+            ),
+            k.ret(),
+        ),
+        k.set(stream(v("s"), "aop"), k.null()),
+        k.if_else(
+            k.lt(v("status"), e.n(0)),
+            finish(as_op(v("o")), v("status")),
+            call("ex_accept_into", v("s"), as_op(v("o"))),
+        ),
+    )
+    k.dep(
+        top,
+        "ex_tcp_listen",
+        ["sr", "host", "port", "backlog"],
+        ["stream_ref", "t_pu8", "t_i32", "t_i32"],
+        "t_i32",
+        let("h", stream(raw(v("sr")), "handle")),
+        let("addr", k.cast(malloc(sizeof("t_p_sockaddr_in")), "t_p_sockaddr_in")),
+        let("r", uv("uv_ip4_addr", v("host"), v("port"), v("addr"))),
+        k.if_(k.eq(v("r"), e.n(0)), k.set(v("r"), uv("uv_tcp_bind", v("h"), v("addr"), k.num(0, "t_u32")))),
+        free(k.cast(v("addr"), "t_pv")),
+        k.if_(
+            k.eq(v("r"), e.n(0)),
+            k.set(v("r"), uv("uv_listen", v("h"), v("backlog"), k.fn_ptr("ex_on_connection"))),
+        ),
+        k.ret(v("r")),
+    )
+    k.dep(
+        top,
+        "ex_accept_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        k.set(stream(as_stream(op(v("o"), "ctx")), "aop"), k.null()),
+        finish(v("o"), kon("e_canceled")),
+    )
+    k.dep(
+        top,
+        "ex_accept_start",
+        ["s", "c"],
+        ["t_p_stream", "t_p_stream"],
+        "t_p_op",
+        let("o", call("ex_op_new", k.num(0, "t_u64"))),
+        k.set(op(v("o"), "target"), k.cast(v("c"), "t_pv")),
+        let("lerr", stream(v("s"), "lstatus")),
+        # An error is reported once: the next accept tries again.
+        k.if_(
+            k.lt(v("lerr"), e.n(0)), k.set(stream(v("s"), "lstatus"), i32(0)), finish(v("o"), v("lerr")), k.ret(v("o"))
+        ),
+        k.if_(not_null(stream(v("s"), "aop")), finish(v("o"), kon("e_busy")), k.ret(v("o"))),
+        k.if_(
+            k.gt(stream(v("s"), "conns"), e.n(0)),
+            incr(stream(v("s"), "conns"), -1),
+            call("ex_accept_into", v("s"), v("o")),
+            k.ret(v("o")),
+        ),
+        k.set(stream(v("s"), "aop"), k.cast(v("o"), "t_pv")),
+        k.set(op(v("o"), "ctx"), k.cast(v("s"), "t_pv")),
+        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_accept_cancel")),
+        k.ret(v("o")),
+    )
+
+    # --- files ---
+    # A file is `{fd, ops, closing}`: an operation libuv's thread pool may still be running holds it (`o.ctx`, `ops`), so
+    # the descriptor closes after the last of them and is never reused under one.
+    k.dep(
+        top,
+        "ex_fd_close",
+        ["fd"],
+        ["t_i32"],
+        "t_void",
+        # Synchronously (no callback): a drop cannot wait.
+        let("req", malloc(uv("uv_req_size", kon("req_fs")))),
+        uv("uv_fs_close", loop(), v("req"), v("fd"), k.null()),
+        uv("uv_fs_req_cleanup", v("req")),
+        free(v("req")),
+    )
+    k.dep(
+        top,
+        "ex_file_close",
+        ["f"],
+        ["t_p_file"],
+        "t_void",
+        call("ex_fd_close", k.fld(v("f"), "fd")),
+        free(k.cast(v("f"), "t_pv")),
+    )
+    k.dep(
+        top,
+        "ex_file_drop",
+        ["f"],
+        ["t_p_file"],
+        "t_void",
+        k.set(k.fld(v("f"), "closing"), i32(1)),
+        k.if_(k.eq(k.fld(v("f"), "ops"), e.n(0)), call("ex_file_close", v("f"))),
+    )
+    owned("file", "t_p_file", call("ex_file_drop", v("self")))
+    k.dep(
+        top,
+        "ex_file_raw",
+        ["fd"],
+        ["t_i32"],
+        "t_p_file",
+        let("f", k.cast(malloc(sizeof("t_p_file")), "t_p_file")),
+        k.set(k.fld(v("f"), "fd"), v("fd")),
+        k.set(k.fld(v("f"), "ops"), i32(0)),
+        k.set(k.fld(v("f"), "closing"), i32(0)),
+        k.ret(v("f")),
+    )
+    k.dep(top, "ex_file_new", ["fd"], ["t_i32"], "file_t", k.ret(e.mb.as_(call("ex_file_raw", v("fd")), k.lo("own_file"))))
+    k.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", k.ret(k.fld(raw(v("fr")), "fd")))
+    # `opened`: what `fs_open` yields, the owned file or the status.
+    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(e.let("opened_d", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("file"), e.s("err")))))
+    top.append(
+        e.let(
+            "opened",
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(
+                    p("union", e.fld(e.v("opened_d"), "raw")),
+                    p("payloads", e.rec(p("file", e.v("file_t")), p("err", e.v("t_i32")))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("opened_t", e.fld(e.v("opened"), "type")))
+    top.append(e.let("opened_file", e.call_m(e.fld(e.v("opened"), "make"), "get", e.s("file"))))
+    top.append(e.let("opened_err", e.call_m(e.fld(e.v("opened"), "make"), "get", e.s("err"))))
+    # The open's descriptor waits in the operation (`o.ctx`, a file) until taken; released untaken, it closes.
+    k.dep(
+        top,
+        "ex_fs_open_release",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        let("f", op(v("o"), "ctx")),
+        k.if_(not_null(v("f")), k.set(op(v("o"), "ctx"), k.null()), call("ex_file_drop", k.cast(v("f"), "t_p_file"))),
+        call("ex_op_release", v("o")),
+    )
+    owned("fs_open", "t_p_op", call("ex_fs_open_release", v("self")))
+    k.dep(top, "ex_fs_open_ready", ["or"], ["fs_open_ref"], "t_i1", k.ret(call("ex_op_done", raw(v("or")))))
+    k.dep(
+        top,
+        "ex_fs_open_take",
+        ["or"],
+        ["fs_open_ref"],
+        "opened_t",
+        let("o", raw(v("or"))),
+        let("f", op(v("o"), "ctx")),
+        k.if_(
+            not_null(v("f")),
+            k.set(op(v("o"), "ctx"), k.null()),
+            k.ret(e.call(k.lo("opened_file"), e.mb.as_(k.cast(v("f"), "t_p_file"), k.lo("own_file")))),
+        ),
+        k.ret(e.call(k.lo("opened_err"), k.wrap(call("ex_op_take", v("o")), "t_i32"))),
+    )
+    k.dep(
+        top,
+        "ex_file_op_done",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        k.if_(k.is_null(op(v("o"), "ctx")), k.ret()),
+        let("f", k.cast(op(v("o"), "ctx"), "t_p_file")),
+        k.set(op(v("o"), "ctx"), k.null()),
+        incr(k.fld(v("f"), "ops"), -1),
+        k.if_(
+            e.mb.operator_and(k.ne(k.fld(v("f"), "closing"), e.n(0)), k.eq(k.fld(v("f"), "ops"), e.n(0))),
+            call("ex_file_close", v("f")),
+        ),
+    )
+    k.dep(
+        top,
+        "ex_fs_cancel",
+        ["o"],
+        ["t_p_op"],
+        "t_void",
+        # The callback still comes (`uv.e_canceled`, or the result if the thread pool had started): that frees it.
+        uv("uv_cancel", op(v("o"), "req")),
+    )
+    k.dep(
+        top,
+        "ex_on_fs",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        uv("uv_fs_req_cleanup", v("req")),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        call("ex_file_op_done", v("o")),
+        finish(v("o"), v("r")),
+    )
+    k.dep(
+        top,
+        "ex_on_fs_open",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        uv("uv_fs_req_cleanup", v("req")),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        k.if_(
+            k.ge(v("r"), e.n(0)),
+            # Released while opening: nobody will own the descriptor.
+            k.if_else(
+                k.ne(op(v("o"), "abandoned"), e.n(0)),
+                call("ex_fd_close", k.wrap(v("r"), "t_i32")),
+                k.set(op(v("o"), "ctx"), k.cast(call("ex_file_raw", k.wrap(v("r"), "t_i32")), "t_pv")),
+            ),
+        ),
+        finish(v("o"), v("r")),
+    )
+    k.dep(
+        top,
+        "ex_on_fs_stat",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        k.if_(
+            k.ge(v("r"), e.n(0)),
+            let("st", uv("uv_fs_get_statbuf", v("req"))),
+            k.if_else(
+                k.eq(e.mb.operator_and(k.fld(v("st"), "mode"), kon("s_ifmt")), kon("s_ifreg")),
+                k.set(v("r"), k.numc(k.fld(v("st"), "size"), "t_i64")),
+                k.set(v("r"), kon("e_isdir")),
+            ),
+        ),
+        uv("uv_fs_req_cleanup", v("req")),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        call("ex_file_op_done", v("o")),
+        finish(v("o"), v("r")),
+    )
+    k.dep(
+        top,
+        "ex_on_fs_read",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        uv("uv_fs_req_cleanup", v("req")),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        # The bytes reach the caller's buffer only while the caller still holds the operation.
+        k.if_(
+            e.mb.operator_and(k.eq(op(v("o"), "abandoned"), e.n(0)), k.gt(v("r"), e.n(0))),
+            c("memcpy", op(v("o"), "target"), op(v("o"), "data"), k.numc(v("r"), "t_u64")),
+        ),
+        call("ex_file_op_done", v("o")),
+        finish(v("o"), v("r")),
+    )
+    k.dep(
+        top,
+        "ex_on_fs_realpath",
+        ["req"],
+        ["t_pv"],
+        "t_void",
+        let("r", uv("uv_fs_get_result", v("req"))),
+        let("o", as_op(uv("uv_req_get_data", v("req")))),
+        k.if_(
+            k.ge(v("r"), e.n(0)),
+            let("p", uv("uv_fs_get_ptr", v("req"))),
+            let("n", c("strlen", k.cast(v("p"), "t_pu8"))),
+            k.set(v("r"), k.numc(v("n"), "t_i64")),
+            k.if_else(
+                k.ge(v("n"), op(v("o"), "cap")),
+                k.set(v("r"), kon("e_nametoolong")),
+                k.if_(
+                    k.eq(op(v("o"), "abandoned"), e.n(0)),
+                    c("memcpy", op(v("o"), "target"), v("p"), k.add(v("n"), e.n(1))),
+                ),
+            ),
+        ),
+        uv("uv_fs_req_cleanup", v("req")),
+        finish(v("o"), v("r")),
+    )
+
+    def fs_dep(name, params, param_types, start, cb="ex_on_fs", pre=(), owns=None, file=None):
+        """An fs operation: a request (data: the operation), `pre` statements, then `start(cb)`; owned as the
+        adopting type `owns` when given (it refers to nothing the caller holds), else the raw operation a pending
+        value holds. `file`: the parameter of the file it holds until libuv is done."""
+        holds = (
+            [
+                let("f", raw(v(file))),
+                k.set(op(v("o"), "ctx"), k.cast(v("f"), "t_pv")),
+                incr(k.fld(v("f"), "ops"), 1),
+            ]
+            if file
+            else []
+        )
+        k.dep(
+            top,
+            name,
+            params,
+            param_types,
+            owns + "_t" if owns else "t_p_op",
+            let("o", call("ex_op_new", uv("uv_req_size", kon("req_fs")))),
+            uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+            *pre,
+            *holds,
+            k.set(op(v("o"), "cancel"), k.fn_ptr("ex_fs_cancel")),
+            started(
+                start(k.fn_ptr(cb)),
+                k.set(op(v("o"), "cancel"), k.null()),
+                uv("uv_fs_req_cleanup", op(v("o"), "req")),
+                call("ex_file_op_done", v("o")),
+            ),
+            k.ret(e.mb.as_(v("o"), k.lo("own_" + owns)) if owns else v("o")),
+        )
+
+    def fd():
+        return k.fld(v("f"), "fd")
+
+    fs_dep(
+        "ex_fs_open",
+        ["path", "flags", "mode"],
+        ["t_pu8", "t_i32", "t_i32"],
+        lambda cb: uv("uv_fs_open", loop(), op(v("o"), "req"), v("path"), v("flags"), v("mode"), cb),
+        cb="ex_on_fs_open",
+        owns="fs_open",
+    )
+    fs_dep(
+        "ex_fs_fstat",
+        ["file"],
+        ["file_ref"],
+        lambda cb: uv("uv_fs_fstat", loop(), op(v("o"), "req"), fd(), cb),
+        cb="ex_on_fs_stat",
+        owns="op",
+        file="file",
+    )
+    fs_dep(
+        "ex_fs_read_start",
+        ["file", "base", "len", "offset"],
+        ["file_ref", "t_pu8", "t_u64", "t_i64"],
+        lambda cb: uv("uv_fs_read", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
+        cb="ex_on_fs_read",
+        pre=[
+            k.set(op(v("o"), "target"), k.cast(v("base"), "t_pv")),
+            *copied_space(v("len")),
+            *buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        ],
+        file="file",
+    )
+    fs_dep(
+        "ex_fs_write",
+        ["file", "data", "len", "offset"],
+        ["file_ref", "t_pu8", "t_u64", "t_i64"],
+        lambda cb: uv("uv_fs_write", loop(), op(v("o"), "req"), fd(), v("b"), k.num(1, "t_u32"), v("offset"), cb),
+        pre=copied(v("data"), v("len")) + buf_aux(k.cast(v("copy"), "t_pu8"), v("len")),
+        owns="op",
+        file="file",
+    )
+    fs_dep(
+        "ex_fs_realpath_start",
+        ["path", "base", "cap"],
+        ["t_pu8", "t_pu8", "t_u64"],
+        lambda cb: uv("uv_fs_realpath", loop(), op(v("o"), "req"), v("path"), cb),
+        cb="ex_on_fs_realpath",
+        pre=[k.set(op(v("o"), "target"), k.cast(v("base"), "t_pv")), k.set(op(v("o"), "cap"), v("cap"))],
+    )
+
+    # --- pending values: an operation next to raw pointers to the resources it uses, which it borrows ---
+    # Each constructor is a lifetime function (lifetimes.call_of): a resource is an input borrow of the function (a
+    # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
+    # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
+    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("buf_mut", e.fld(e.v("buf_r"), "mut")))
+    unders = {"stream": "t_p_stream", "buf": "t_p_buf", "event": "t_p_event"}
+    borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref"}
+    for name, params, fields, start in PENDING_FNS:
+        pre = "pd_" + name
+        kinds = dict(params)
+
+        def ptype(pn, kind, pre=pre):
+            return pre + "_in_" + pn if kind in unders else kind
+
+        for level, (pn, kind) in enumerate(params):
+            if kind in unders:
+                top.append(
+                    e.let(
+                        ptype(pn, kind),
+                        e.call(
+                            e.fld(v("lifetimes"), "input"),
+                            e.rec(p("level", e.n(level)), p("type", v(borrowed[kind]))),
+                        ),
+                    )
+                )
+        rec_fields = [p(f, v(unders[kinds[pn]])) for f, pn in fields] + [p("o", v("t_p_op"))]
+        top.append(e.let(pre + "_rec", e.call(k.llvm("record"), e.rec(*rec_fields))))
+        top.append(
+            e.let(
+                pre + "_r",
+                e.call(
+                    e.fld(v("destructor"), "type"),
+                    e.rec(
+                        p("under", v(pre + "_rec")),
+                        p("destroy", e.stage(call("ex_op_release", e.fld(v("self"), "o")))),
+                    ),
+                ),
+            )
+        )
+        top.append(e.let(pre, e.fld(v(pre + "_r"), "type")))
+        top.append(e.let(pre + "_own", e.fld(v(pre + "_r"), "own")))
+        top.append(e.let(pre + "_ref", e.fld(v(pre + "_r"), "ref")))
+        for fn, target, ret in [("ready", "ex_op_done", "t_i1"), ("take", "ex_op_take", "t_i64")]:
+            k.dep(top, pre + "_" + fn, ["q"], [pre + "_ref"], ret, k.ret(call(target, e.fld(v("q"), "o"))))
+        # the body: each borrowed resource as its plain pointer under its parameter's name
+        plain = [let(pn, raw(v(pn + "_in"))) for pn, kind in params if kind in unders]
+        value = e.rec(*[p(f, v(pn)) for f, pn in fields], p("o", start(k, v)))
+        k.dep(
+            top,
+            "ex_" + name,
+            [pn + "_in" if kind in unders else pn for pn, kind in params],
+            [ptype(pn, kind) for pn, kind in params],
+            pre,
+            *plain,
+            k.ret(e.mb.as_(value, k.lo(pre + "_own"))),
+        )
+        top.append(
+            e.let(
+                name + "_fn",
+                e.call(
+                    e.fld(v("lifetimes"), "call_of"),
+                    e.rec(
+                        p("dep", v("ex_" + name)),
+                        p("params", e.tup(*[v(ptype(pn, kind)) for pn, kind in params])),
+                        p("ret", v(pre)),
+                    ),
+                ),
+            )
+        )
+
+    # --- task(co): the checked spawn of a coroutine ---
+    top.append(e.let("d", e.define()))
+    top.append(e.option_type_let())
+    top.append(e.let("task_b", e.def_func(e.v("d"), "task")))
+    co_t = e.rec(
+        p("frame_t", e.mb.eval_type()),
+        p("init", e.mb.eval_value()),
+        p("resume", e.mb.eval_value()),
+        p("destroy", e.mb.eval_value()),
+        p("result", e.mb.eval_value()),
+        p("await", e.mb.eval_value()),
+        p("new", e.mb.eval_value()),
+        p("throws", e.mb.types_bool()),
+        p("returns", e.mb.types_bool()),
+        p("loc", loc_t(e)),
+    )
+    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
+    k2 = Kit(e, depth=2)
+    fr_ptr_t = k2.host("fr_ptr_t")
+    spawn_body = e.seq(
+        let("p", k2.lib("c", "malloc", k2.sizeof(fr_ptr_t))),
+        k2.set(k2.at(k2.cast_to(v("p"), fr_ptr_t)), v("fr")),
+        k2.call(
+            "ex_spawn",
+            v("p"),
+            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("resume")), p("to", k2.lo("t_pv")))),
+            e.call(k2.lof("llvm", "fn_to_ptr"), e.rec(p("value", k2.host("destroy")), p("to", k2.lo("t_pv")))),
+        ),
+    )
+
+    def arg(name):
+        return e.fld(e.v("arg"), name)
+
+    def lo_llvm(name):
+        return e.lower(e.fld(e.v("llvm"), name))
+
+    top.append(
+        e.func_impl(
+            e.v("task_b"),
+            co_t,
+            e.option_type_some(e.mb.eval_value()),
+            # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
+            e.option_type_some(errs_t(e)),
+            e.stage(
+                e.seq(
+                    e.if_only(
+                        arg("throws"),
+                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not throw"),
+                    ),
+                    e.if_only(
+                        arg("returns"),
+                        module_fail(e, arg("loc"), "executor-uv: a spawned coroutine must not return a value"),
+                    ),
+                    e.let("resume", arg("resume")),
+                    e.let("destroy", arg("destroy")),
+                    e.let("fr_ptr_t", e.call(lo_llvm("h_ptr"), arg("frame_t"))),
+                    e.ret(
+                        e.call(
+                            lo_llvm("func_dep"),
+                            e.rec(
+                                p("name", e.s("spawn")),
+                                p("params", e.list_new(e.mb.types_string(), e.s("fr"))),
+                                p(
+                                    "ty",
+                                    e.call(
+                                        lo_llvm("h_fn"),
+                                        e.rec(
+                                            p("params", e.list_new(e.mb.eval_type(), arg("frame_t"))),
+                                            p("ret", e.lower(e.v("t_void"))),
+                                        ),
+                                    ),
+                                ),
+                                p("body", e.stage(spawn_body)),
+                            ),
+                        )
+                    ),
+                )
+            ),
+        )
+    )
+
+    top.append(e.finish(e.v("d")))
+
+    fields = [p("task", e.fld(e.v("task_b"), "func"))]
+    for name, _, _, _ in PENDING_FNS:
+        fields += [
+            p(name, v(name + "_fn")),
+            p(name + "_ready", v("pd_" + name + "_ready")),
+            p(name + "_take", v("pd_" + name + "_take")),
+            p("pending_" + name, v("pd_" + name)),
+        ]
+    fields += [p(name, v(binding)) for name, binding in EXPORTS]
+    top.append(e.ret(e.rec(*fields)))
+    return top

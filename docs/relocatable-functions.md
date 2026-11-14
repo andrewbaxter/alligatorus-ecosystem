@@ -33,9 +33,9 @@ middle of the caller's body (the lifetimes tracker's single `cur` generation the
   impossible by construction (a dependency used inside a body already has its unit).
 
 The target record in the body's `ExprContext` (`ltarget{mod, fret}` / wasm's) points at the unit under
-construction; the 190-odd `_xmod` sites keep their calls, the receiver changes type. Every unit builder implements
-a target-independent `fn_id` (the unit's identity) that the lifetimes tracker keys its generation cursor by, so
-"the current generation" is per function body (module-level code has its own key).
+construction; the 190-odd `_xmod` sites keep their calls, the receiver changes type. A function body compiles in a
+scope of its own, and the lifetimes tracker keys its generation cursor by that scope's body (`eval.scope_body`), so
+"the current generation" is per function body (module-level code has its own).
 
 ### Assembler: the module collects units and renders once
 
@@ -63,9 +63,9 @@ export by their own identity (artifact dedup by id). `types_expr` export stays f
 
 ### Tracker
 
-lifetimes.atz keys `cur` and the fork/merge burst state by the function compile (`fn_id` of `xx.target`, else the
-module key). `ConstEval` skips control-ended branches in match/if/try merges (landed, compiler); exited forks no
-longer need merging for bookkeeping because a body's generations are its own.
+lifetimes.atz keys `cur` by the function body (`eval.scope_body`). `ConstEval` skips control-ended branches in
+match/if/try merges (landed, compiler); exited forks no longer need merging for bookkeeping because a body's
+generations are its own.
 
 ## llvm (landed 2026-11-13, uncommitted)
 
@@ -114,10 +114,9 @@ longer need merging for bookkeeping because a body's generations are its own.
   alignment), places the shadow stack after the data when any unit uses it, renders each unit (`render_insts` over
   the unit's locals; frames resolved against the assembler's table), then the data segments (relocations patched),
   the table, the functions and the public units' exports.
-- A `wtarget`'s function compile is its builder's (`fn_id` = `mod.id`) for module code and the function compiled
-  in it alike (as llvm's), so a parameter's binding and the body's events share one tracker key: raster-brush's
-  `br_step` held `mut(job.strokes)` across `br_dab(job)` and was accepted only because wasm keyed the two apart;
-  fixed to copy the dab out first.
+- A function's body compiles in a scope of its own, so a parameter's binding and the body's events share one tracker
+  key (`eval.scope_body`): raster-brush's `br_step` held `mut(job.strokes)` across `br_dab(job)` and was accepted
+  only because wasm once keyed the two apart; fixed to copy the dab out first.
 - `wfdep{id, name, params, ty, cell, sip}` carries no body; SipHash as llvm's (`c_sip_dep`, the cell handed
   through `new`/`func_dep`/`func_declare`).
 
@@ -132,18 +131,15 @@ longer need merging for bookkeeping because a body's generations are its own.
 - `jmod` is the per-function builder (`child(id)`; `func`/`func_gen` compile into one and take its unit) and, for
   `js()`, the assembler: `render` gathers the needs closure, emits every unit's
   lines, then the other builders' module statements (declared variables), the module's own statements and exports.
-  `jtarget{mod}` implements `fn_id_i` by its builder's id. `jfdep{id, name, params, ty, cell}` carries no body.
+  `jfdep{id, name, params, ty, cell}` carries no body.
 - `target_mb.def_func_once` is deleted; `module_defs`/`def_once` remain for glsl only.
 
 ## Tracker and import (landed with llvm)
 
-- values.atz `fn_id_i`: a target context names the function compile it stands for (`ltarget`: its builder's id;
-  `wtarget`/`jtarget`: the builder's id) and `no_fn_key` for contexts without one.
-  lifetimes.atz keeps `cur` per key, each generation's owner key (`copy_gen{src, key}` sets it; `cur_gen(key)`
-  starts a function's first generation from the empty one) and the fork/merge bursts per key; `event`/`fork_gen`/
-  `merge_gen` find the key from the generation (a merge of generations of different keys is a panic), `cur_gen`
-  from `key_of(xx, loc)` (borrows.py; tagged.py's union bindings too). ConstEval skips control-ended branches in
-  match/if/try merges (compiler).
+- lifetimes.atz keeps `cur` per function body: master's `eval.scope_body` (the unique of the scope a body compiles
+  in, kept by its nested scopes and branches) keys the generation cursor (`cur_gen(body)`, `curs`/`gen_body`);
+  the per-target `fn_id_i` of the first version was dropped in favour of it when the branches merged. ConstEval skips
+  control-ended branches in match/if/try merges (compiler).
 - Compiler: an object instance with an artifact id is imported in two phases (`sourceObjectConstructorEmpty`,
   registered early, data imported, `sourceObjectInstanceAdopt`), so a dependency's cell → unit → needs → cell cycle
   imports.
@@ -158,4 +154,5 @@ longer need merging for bookkeeping because a body's generations are its own.
    tests/postgres, tests/matrix.
 3. wasm: the same two steps; data layout at assembly. Acceptance: tests/wasm, tests/editor, tests/collections,
    tests/memory, tests/matrix, calligraphy.
-4. js. 5. Tracker cursor per function compile; ended-branch merge semantics on for good; postgres test green.
+4. js. 5. Tracker cursor per function body (master's `scope_body`); ended-branch merge semantics on for good;
+   postgres test green.

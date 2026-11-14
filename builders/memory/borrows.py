@@ -55,6 +55,7 @@ from ..target_mb import (
     is_target_code,
     loc,
     lookup,
+    lt,
     lookup_v,
     lv,
     mk,
@@ -290,29 +291,37 @@ def consume_through_cell(e, inner, cell):
     return binding_use(e, inner, mk(e, "cellsetter", p("cell", cell)), code_none(e, loc(e)))
 
 
+def _setter_current(e, setter, obj, none, some):
+    """The wrapper the parent handle `setter` leads to now (as `get` finds it, an object of type `obj`): `some(it)`,
+    or `none` where the parent leads nowhere."""
+    return e.match_of(
+        tm.setter_get(e, setter),
+        "__g",
+        None,
+        p("none", none),
+        p("some", some(reinterpret(e, e.v("__g"), obj))),
+    )
+
+
 def setter_set_inner(e, setter, obj, rebuild, drop_modified):
     """A wrapper binding's part setter `set`: the wrapper the parent handle `setter` leads to now (as `get` finds it,
     an object of type `obj`), rebuilt by `rebuild(current)` around the new inner binding and set through the parent;
     false where the parent leads nowhere. The rebuild reads what changes in the wrapper over its life from `current`,
     not from the fields the setter was made with: a part set after the whole moved must leave it moved."""
-    return e.match_of(
-        tm.setter_get(e, setter),
-        "__g",
-        None,
-        p("none", e.mb.as_(e.b(False), bool_t(e))),
-        p("some", setter_set(e, setter, rebuild(reinterpret(e, e.v("__g"), obj)), drop_modified)),
+    return _setter_current(
+        e, setter, obj, e.mb.as_(e.b(False), bool_t(e)), lambda cur: setter_set(e, setter, rebuild(cur), drop_modified)
     )
 
 
 def setter_get_inner(e, setter, obj):
     """A wrapper binding's part setter `get`: the binding the parent handle `setter` leads to now, a wrapper of
     object type `obj` (its `inner` the wrapped binding), unwrapped; none where the parent leads nowhere."""
-    return e.match_of(
-        tm.setter_get(e, setter),
-        "__g",
-        None,
-        p("none", e.opt_none(binding_t(e))),
-        p("some", e.opt_some(binding_t(e), e.call_m(reinterpret(e, e.v("__g"), obj), "inner", e.tup()))),
+    return _setter_current(
+        e,
+        setter,
+        obj,
+        e.opt_none(binding_t(e)),
+        lambda cur: e.opt_some(binding_t(e), e.call_m(cur, "inner", e.tup())),
     )
 
 
@@ -343,19 +352,6 @@ def dispatch(e, own_ids, fallback):
     for id_ in own_ids:
         branches.append((e.eq(a(e, "key"), id_), e.opt_some(e.mb.types_aspect(), outer(e))))
     return e.mb.if_of(branches, fallback)
-
-
-def key_of(e, xx_, loc_):
-    """The function compile the context `xx_` stands for, as a constkey: its target's `fn_id` (values.atz's
-    `fn_id_i`, the target reinterpreted as it), or the fixed key of a target without one (the dynamic target
-    compiles no function bodies with lifetimes)."""
-    fi = e.lower(e.fld(e.v("values"), "fn_id_i"))
-    return e.match_er(
-        e.call(e.mb.reinterpret(), e.tup(loc_, e.fld(xx_, "target"), fi)),
-        "__ft",
-        e.mb.as_(bim0(e, fi, "fn_id", e.v("__ft")), e.mb.types_constkey()),
-        e.mb.as_(e.lower(e.fld(e.v("values"), "no_fn_key")), e.mb.types_constkey()),
-    )
 
 
 def tr(e):
@@ -499,11 +495,39 @@ def opt_io_level_t(e):
 
 
 def loan_t(e, module=False):
-    """A loan a borrow holds on a root besides its origin's (a function's result on its borrowed arguments' roots):
-    the root, the path borrowed and the kind it is borrowed as (the parameter's: a mutable borrow stays one while the
-    result lives, whatever the result's kind). In a body by default; `module` at module level."""
+    """A loan a value holds on a root besides its origin's (a function's result on its borrowed arguments' roots):
+    the root, the path borrowed, the kind it is borrowed as (the parameter's: a mutable borrow stays one while the
+    result lives, whatever the result's kind) and the id of that borrow in the tracker (registered where the value
+    is made, ended where it is). In a body by default; `module` at module level."""
     kind = bkind_t(e) if module else e.lower(bkind_t(e))
-    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("kind", kind))
+    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("kind", kind), p("id", int_t(e)))
+
+
+def _loan_spec_t(e):
+    """A loan to register (in a body): the root, the path and the kind."""
+    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("kind", e.lower(bkind_t(e))))
+
+
+def loans_end(e, loans):
+    """Statement: the loans `loans` end in the current generation (their value is dropped or consumed)."""
+    return e.foreach(
+        loans,
+        "__le",
+        e.seq(
+            e.let(
+                "__len",
+                e.call_m(
+                    tr(e),
+                    "unborrow",
+                    e.rec(
+                        p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                        p("root", e.fld(e.v("__le"), "root")),
+                        p("id", e.fld(e.v("__le"), "id")),
+                    ),
+                ),
+            )
+        ),
+    )
 
 
 def origin_t(e):
@@ -1443,6 +1467,20 @@ def _lborrow(e, x):
         """Statement: the reservation ends (the value is consumed, converted, bound or dropped)."""
         return _unreserve(e, in_(e, "origin"), in_(e, "held"))
 
+    def release_to(dest):
+        """Statements of a conversion to `dest`: the reservation ends, and the loans too when `dest` is a function's
+        output (the value leaves the function: its loans are on the function's own bindings; the caller's call
+        registers its own on the arguments)."""
+        return e.seq(
+            release(),
+            e.if_only(and_b(e, is_lb(e, dest), is_output(e, lb_acc(e, dest, "level"))), loans_end(e, in_(e, "loans"))),
+        )
+
+    def release_all():
+        """Statements: the reservation and the loans end (the value is dropped, or consumed as a plain value: a
+        conversion to the under, a host import's argument, an assignment through it, a runtime operand)."""
+        return e.seq(release(), loans_end(e, in_(e, "loans")))
+
     def same_lb(other):
         """Whether `other` is a borrow type of this kind over this under (its provenance aside)."""
         return and_b(
@@ -1534,6 +1572,10 @@ def _lborrow(e, x):
                 ),
                 (
                     e.eq(a(e, "key"), lv(e, "lb_m_id")),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
+                    e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "loans_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 (
@@ -1734,7 +1776,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release(),
+                    release_to(a(e, "dest_type")),
                     ret_m(
                         e,
                         ok_cve(
@@ -1760,7 +1802,7 @@ def _lborrow(e, x):
                         ),
                     ),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
-                    release(),
+                    release_to(a(e, "dest_type")),
                     # an element view's place is the viewed type's, an owner's under is what it reads as (both
                     # retagged); another under converts
                     e.let(
@@ -1825,7 +1867,7 @@ def _lborrow(e, x):
                 ),
             ),
             e.let("__u2", use_(bk(e, False), cve_t(e))),
-            release(),
+            release_all(),
             e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
             e.if_only(
                 is_equal(e, xx(e), under(), a(e, "dest_type")),
@@ -1864,7 +1906,7 @@ def _lborrow(e, x):
                 body(
                     e,
                     e.let("__u", use_(bk(e, False), cve_t(e))),
-                    release(),
+                    release_all(),
                     e.ret(ok_cve(e, retag_m(e, a(e, "cv"), under(), cve_t(e)))),
                 ),
             ),
@@ -1933,7 +1975,7 @@ def _lborrow(e, x):
                         ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
                     e.let("__u", use_(bk(e, True), cve_t(e))),
-                    release(),
+                    release_all(),
                     e.let("us", lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
                     e.if_only(
                         e.not_(e.fld(e.v("us"), "is_some")),
@@ -2039,7 +2081,7 @@ def _lborrow(e, x):
                         ),
                         ret_m(e, e.eresult_ok(br_t, e.v("r"))),
                     ),
-                    e.let("gen", e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e)))),
+                    e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.if_only(
                         has_origin(e, in_(e, "origin")),
@@ -2066,35 +2108,9 @@ def _lborrow(e, x):
                         ),
                     ),
                     # The loans it holds besides its origin's (a function's result on its borrowed arguments'
-                    # roots): each a borrow of its own, checked and registered now, ended when the binding drops.
+                    # roots): registered where the value was made, the binding's from now on (it ends them).
                     e.let("lids", e.list_new(int_t(e))),
-                    e.foreach(
-                        in_(e, "loans"),
-                        "__ln",
-                        e.seq(
-                            e.let("lid", e.call_m(tr(e), "next_id", e.tup())),
-                            e.let(
-                                "__lb",
-                                unwrap_m(
-                                    e,
-                                    e.call_m(
-                                        tr(e),
-                                        "borrow",
-                                        e.rec(
-                                            p("loc", loc(e)),
-                                            p("gen", e.v("gen")),
-                                            p("root", e.fld(e.v("__ln"), "root")),
-                                            p("path", e.fld(e.v("__ln"), "path")),
-                                            p("kind", e.fld(e.v("__ln"), "kind")),
-                                            p("id", e.v("lid")),
-                                        ),
-                                    ),
-                                    br_t,
-                                ),
-                            ),
-                            e.push(e.v("lids"), e.v("lid")),
-                        ),
-                    ),
+                    e.foreach(in_(e, "loans"), "__ln", e.push(e.v("lids"), e.fld(e.v("__ln"), "id"))),
                     e.ret(
                         e.eresult_ok(
                             br_t,
@@ -2148,7 +2164,7 @@ def _lborrow(e, x):
                             binding_t(e),
                             lbb(
                                 e.v("r"),
-                                e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e))),
+                                e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
                                 e.call_m(tr(e), "next_id", e.tup()),
                             ),
                         )
@@ -2157,13 +2173,21 @@ def _lborrow(e, x):
             ),
         )
     )
+    # Passed to a call: the loans end once the call has its arguments (target_mb's `fn_call_impl`).
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "loans_i"),
+            p("loans_end", body(e, loans_end(e, in_(e, "loans")), e.ret(e.fld(in_(e, "loans"), "len")))),
+        )
+    )
     x.append(
         e.impl_interface(
             e.v("lborrow"),
             e.v("drop_i"),
             p(
                 "drop",
-                body(e, release(), e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e))))),
+                body(e, release_all(), e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e))))),
             ),
         )
     )
@@ -2177,7 +2201,7 @@ def _lborrow(e, x):
                 "to_dynamic",
                 body(
                     e,
-                    release(),
+                    release_all(),
                     e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
                     e.ret(
                         bim(
@@ -2611,6 +2635,16 @@ def defs(e, x):
     # of an owned record through a reference to it, the payload of a borrowed union), `h_wrap` makes it a borrow of
     # that owner at the root.
     def_iface(e, x, "owner_ref_m", p("owner", ty(e)))
+    # A type whose values hold loans (destructor's owned types; a `lifetimes.call_of` result holds its borrowed
+    # arguments'): `loans`, the roots, paths and kinds borrowed while a value lives, and `with_loans(loans)`, the same
+    # type holding those instead.
+    def_iface(
+        e,
+        x,
+        "loans_m",
+        p("loans", e.list_type(loan_t(e, module=True))),
+        ("with_loans", e.list_type(loan_t(e, module=True)), ty(e)),
+    )
     # A handle of a wrapper's own: a cell holding the inner binding, for a use that consumes it inside the wrapper
     # (its drop: what the destroy moves out of the inner is recorded in the cell, so the inner dropped after is the
     # inner as the destroy left it).
@@ -2709,8 +2743,9 @@ VALUE_EXPORTS = [
     "lborrow_ident_id",
     "owner_m_id",
     "owner_ref_m_id",
+    "loans_m_id",
 ]
-TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m"]
+TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m", "loans_m"]
 NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter"]
 
 
@@ -2762,8 +2797,14 @@ def func_builder(e, x):
     `match`, reborrows); converting to the output checks the level (`_lborrow`'s cast): the result can only be
     reached from a borrowed parameter (a local's borrow carries none), never with a stronger kind. At a call, the
     arguments convert to the inputs without taking a level, and the result is a declared borrow whose loans are the
-    borrowed arguments' roots and paths: while the caller holds it, those roots stay borrowed as the result's kind
-    (dropping, moving or reassigning them, or borrowing them against that kind, is refused). Inside a body with
+    borrowed arguments' roots and paths, each registered at the call as a borrow of its root: while the result lives
+    (bound, moved on, or carried out of a block as a value) those roots stay borrowed as the loan's kind (dropping,
+    moving or reassigning them, or borrowing them against that kind, is refused), until it is dropped or consumed as a
+    plain value. A result of a type
+    holding loans (`loans_m`: an owned type, destructor.atz) holds the same loans, each as its parameter's kind: a
+    pending operation on its arguments keeps them borrowed until it is dropped; such a value only converts to a type
+    holding its loans, so it never outlives the caller's bindings by being passed or returned as a plain owned
+    value. Inside a body with
     levels, the result also carries the latest level its borrowed arguments carry (none when one carries none), so
     a function can return what a call over its parameters returns."""
     def_iface(e, x, "lfn_m", p("dep", e.mb.eval_value()))
@@ -2830,8 +2871,9 @@ def func_builder(e, x):
                             err_cve(e, loc(e), "lifetime function: the call has the wrong number of arguments"),
                         ),
                     ),
-                    # each converted to its parameter type; a borrowed one's provenance is a loan of the result
-                    e.let("loans", e.list_new(loan_t(e))),
+                    # each converted to its parameter type; a borrowed one's provenance is a loan of the result (the
+                    # loans to register: root, path and kind)
+                    e.let("loans", e.list_new(_loan_spec_t(e))),
                     # the latest level the borrowed arguments carry (a result lives no longer than the shortest of
                     # them); none when one carries none
                     e.let(
@@ -2863,7 +2905,8 @@ def func_builder(e, x):
                             ),
                             e.let("at", cve_type(e, e.v("acv"))),
                             # a borrowed argument: its own provenance is a loan (as the parameter's kind), and the
-                            # loans it holds (another call's result passed on) stay the result's
+                            # loans it holds (another call's result passed on) stay the result's (registered anew
+                            # below: the argument's own end as the call consumes it)
                             e.if_only(
                                 and_b(e, is_input(e.v("pt")), is_lb(e, e.v("at"))),
                                 e.seq(
@@ -2878,7 +2921,18 @@ def func_builder(e, x):
                                             ),
                                         ),
                                     ),
-                                    e.foreach(lb_acc(e, e.v("at"), "loans"), "__al", e.push(e.v("loans"), e.v("__al"))),
+                                    e.foreach(
+                                        lb_acc(e, e.v("at"), "loans"),
+                                        "__al",
+                                        e.push(
+                                            e.v("loans"),
+                                            e.rec(
+                                                p("root", e.fld(e.v("__al"), "root")),
+                                                p("path", e.fld(e.v("__al"), "path")),
+                                                p("kind", e.fld(e.v("__al"), "kind")),
+                                            ),
+                                        ),
+                                    ),
                                 ),
                             ),
                             e.if_only(
@@ -2946,6 +3000,76 @@ def func_builder(e, x):
                             ),
                         ),
                     ),
+                    # the result's loans, each a borrow registered now (checked: a conflicting live borrow is an
+                    # error), its id in the loan: the result ends them where it ends
+                    e.let("rloans", e.list_new(loan_t(e))),
+                    e.if_only(
+                        or_b(
+                            e,
+                            has(e, xx(e), in_(e, "ret"), "loans_m"),
+                            and_b(e, is_lb(e, in_(e, "ret")), is_output(e, lb_acc(e, in_(e, "ret"), "level"))),
+                        ),
+                        e.seq(
+                            e.let("lgen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                            e.foreach(
+                                e.v("loans"),
+                                "__nl",
+                                e.seq(
+                                    e.let("lid", e.call_m(tr(e), "next_id", e.tup())),
+                                    e.let(
+                                        "__nlb",
+                                        unwrap_m(
+                                            e,
+                                            e.call_m(
+                                                tr(e),
+                                                "borrow",
+                                                e.rec(
+                                                    p("loc", loc(e)),
+                                                    p("gen", e.v("lgen")),
+                                                    p("root", e.fld(e.v("__nl"), "root")),
+                                                    p("path", e.fld(e.v("__nl"), "path")),
+                                                    p("kind", e.fld(e.v("__nl"), "kind")),
+                                                    p("id", e.v("lid")),
+                                                ),
+                                            ),
+                                            cve_t(e),
+                                        ),
+                                    ),
+                                    e.push(
+                                        e.v("rloans"),
+                                        e.rec(
+                                            p("root", e.fld(e.v("__nl"), "root")),
+                                            p("path", e.fld(e.v("__nl"), "path")),
+                                            p("kind", e.fld(e.v("__nl"), "kind")),
+                                            p("id", e.v("lid")),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    # a result of a type holding loans holds the borrowed arguments'
+                    e.if_only(
+                        has(e, xx(e), in_(e, "ret"), "loans_m"),
+                        ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                retag_m(
+                                    e,
+                                    e.v("r"),
+                                    bim(
+                                        e,
+                                        lt(e, "loans_m"),
+                                        "with_loans",
+                                        e.fld(lookup(e, xx(e), in_(e, "ret"), lt(e, "loans_m")), "value"),
+                                        e.v("rloans"),
+                                    ),
+                                    cve_t(e),
+                                ),
+                            ),
+                        ),
+                    ),
                     # an output result is a declared borrow holding the loans (no origin: a root of its own)
                     e.if_only(
                         e.not_(and_b(e, is_lb(e, in_(e, "ret")), is_output(e, lb_acc(e, in_(e, "ret"), "level")))),
@@ -2977,7 +3101,7 @@ def func_builder(e, x):
                                         ),
                                         e.opt_none(io_level_t(e)),
                                     ),
-                                    loans=e.v("loans"),
+                                    loans=e.v("rloans"),
                                 ),
                                 cve_t(e),
                             ),
