@@ -2895,6 +2895,47 @@ def _region_of(e, depth):
     return e.call_m(outer(e), "region_of", depth)
 
 
+def _pend_above(e):
+    """Statements counting in `pk` the pending values at the top of the stack (above the top value not pending: a
+    call's results are set last first, so the earlier pending ones sit above it)."""
+    return [
+        count_let(e, "pk"),
+        e.mb.labeled(
+            "scan",
+            e.foreach(
+                in_(e, "pn"),
+                "_",
+                e.seq(
+                    count_let(e, "hit"),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(
+                                e,
+                                _pend_active(e, e.v("q")),
+                                e.eq(
+                                    _pend_pos(e, e.v("q")),
+                                    e.mb.operator_sub(
+                                        e.mb.operator_sub(in_(e, "h"), num(e, 1)),
+                                        e.fld(e.v("pk"), "v"),
+                                    ),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("hit"), "v")),
+                        ),
+                    ),
+                    e.if_only(
+                        e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
+                        e.mb.return_label("scan"),
+                    ),
+                    e.incr(e.fld(e.v("pk"), "v")),
+                ),
+            ),
+        ),
+    ]
+
+
 def _def_render_state(e, x):
     def_obj(
         e,
@@ -3187,53 +3228,32 @@ def _def_render_state(e, x):
             ),
             e.call_m(outer(e), "flush_named", e.v("arg")),
             e.call_m(outer(e), "pend_compact", e.tup()),
+            # An unused value is dropped: the pending values above it are set first, so it is the top of the stack.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 0)),
-                e.call_m(
-                    outer(e),
-                    "line",
-                    e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                e.seq(
+                    *_pend_above(e),
+                    e.let("dpos", e.mb.operator_sub(e.mb.operator_sub(in_(e, "h"), num(e, 1)), e.fld(e.v("pk"), "v"))),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(e, _pend_active(e, e.v("q")), e.mb.operator_gt(_pend_pos(e, e.v("q")), e.v("dpos"))),
+                            e.call_m(outer(e), "flush_one", e.v("q")),
+                        ),
+                    ),
+                    e.call_m(
+                        outer(e),
+                        "line",
+                        e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                    ),
                 ),
             ),
-            # A deferred set: the value stays on the stack. It is the top value not already pending (a call's results
-            # are set last first, so the earlier pending ones sit above it).
+            # A deferred set: the value stays on the stack, at the top value not already pending.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 1)),
                 e.seq(
-                    count_let(e, "pk"),
-                    e.mb.labeled(
-                        "scan",
-                        e.foreach(
-                            in_(e, "pn"),
-                            "_",
-                            e.seq(
-                                count_let(e, "hit"),
-                                e.foreach(
-                                    in_(e, "pn"),
-                                    "q",
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            _pend_active(e, e.v("q")),
-                                            e.eq(
-                                                _pend_pos(e, e.v("q")),
-                                                e.mb.operator_sub(
-                                                    e.mb.operator_sub(in_(e, "h"), num(e, 1)),
-                                                    e.fld(e.v("pk"), "v"),
-                                                ),
-                                            ),
-                                        ),
-                                        e.incr(e.fld(e.v("hit"), "v")),
-                                    ),
-                                ),
-                                e.if_only(
-                                    e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
-                                    e.mb.return_label("scan"),
-                                ),
-                                e.incr(e.fld(e.v("pk"), "v")),
-                            ),
-                        ),
-                    ),
+                    *_pend_above(e),
                     push(
                         e,
                         in_(e, "pn"),

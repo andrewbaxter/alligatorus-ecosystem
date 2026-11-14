@@ -21,7 +21,7 @@ data's, and `index`, an `Int32Array` of four per name (tzdb.flat_lets); `tzdb_bu
 a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..eco_mb import p
-from . import kit, spec, tzdb, tzdb_module
+from . import kit, now_js, spec, tzdb, tzdb_module
 
 FILE = "jiff-js.atz"
 
@@ -284,6 +284,7 @@ def _kit_body(e, f):
         "bytes_len": lambda: length("b"),
         "bytes_byte": lambda: byte("b"),
         "bytes_text": lambda: sub("b"),
+        "bytes_sub": lambda: sub("b"),
         "sink_push": lambda: [
             grow(),
             mb.set(e.call_m(items, "at", e.fld(v("w"), "n")), _to_number(e, v("b"))),
@@ -313,8 +314,15 @@ def _kit_body(e, f):
             )
         ],
     }
+    if _has_system():
+        bodies.update(now_js.bodies(e, Body(e, f)))
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
+
+
+def _has_system():
+    """Whether the kit builds the now area (now.py: its kit functions are node's, now_js.py)."""
+    return any(f.name == "system_clock" for f in spec.fns_for(KIT))
 
 
 def _public_ty(tb, ty):
@@ -371,6 +379,8 @@ def module(e):
         x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
     for name, variants in kit.unions(KIT):
         _union(e, x, tb, name, variants)
+    if _has_system():
+        now_js.decls(e, x, _object)
     for f in spec.fns_for(KIT):
         ret = e.v("ut_" + spec.result_name(f.ret)) if f.fallible else kit.ty_of(tb, f.ret)
         x.append(

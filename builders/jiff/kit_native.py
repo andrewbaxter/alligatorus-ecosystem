@@ -24,7 +24,7 @@ appended (it points into the buffer: read it before the buffer grows again); the
 exported."""
 
 from ..eco_mb import p
-from . import core, kit, spec, tzdb, tzdb_module
+from . import core, kit, now_native, spec, tzdb, tzdb_module
 
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
@@ -294,6 +294,7 @@ def _kit_body(e, body, f, kind):
         "bytes_len": lambda: [e.ret(length("b"))],
         "bytes_byte": lambda: byte("b"),
         "bytes_text": lambda: sub("b"),
+        "bytes_sub": lambda: sub("b"),
         "sink_push": lambda: [
             e.call_m(v("w"), "push", e.call_m(v("b"), "wrap", e.lower(v("t_u8")))),
             e.ret(length("w")),
@@ -311,8 +312,15 @@ def _kit_body(e, body, f, kind):
         # the record of views on the kit's data (`_tzdb_data`)
         "tzdb_bundled": lambda: [e.ret(e.mb.as_(e.rec(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb")))],
     }
+    if _has_system(kind):
+        bodies.update(now_native.bodies(e, body, kind))
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(kind) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
+
+
+def _has_system(kind):
+    """Whether the kit builds the now area (now.py: its kit functions are the platform's, now_native.py)."""
+    return any(f.name == "system_clock" for f in spec.fns_for(kind))
 
 
 def _printer_body(e, body, f):
@@ -367,6 +375,8 @@ def module(e, kind):
             )
     for name, variants in kit.unions(kind):
         _union(e, setup, sb, name, variants)
+    if _has_system(kind):
+        now_native.setup(e, setup, kind)
     for f in spec.fns_for(kind):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, _fn_t(e, params, _ret_t(sb, f))))
@@ -380,6 +390,8 @@ def module(e, kind):
     exported += ["o_" + ty for ty in spec.options_for(kind)]
     exported += ["fn_t_" + f.name for f in spec.fns_for(kind)]
     exported += ["fn_tp_" + f.name for f in printers]
+    if _has_system(kind):
+        exported += now_native.SETUP[kind]
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
     x = [*kit.core_imports(e, kind), e.let("lib", e.import_local("lib", LIBS[kind]))]
@@ -411,6 +423,8 @@ def module(e, kind):
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
 
     _tzdb_data(e, x)
+    if _has_system(kind):
+        now_native.top(e, x, kind)
     for f in spec.fns_for(kind):
         if spec.is_kit_fn(f):
             impl("fn_" + f.name, e.seq(*_kit_body(e, body, f, kind)))

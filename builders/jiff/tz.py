@@ -42,7 +42,9 @@ from .timestamp import TS
 from .tzif import BYTES, TZIF, tzif_of
 from .tzif import _transitions as tzif_transitions
 
-TZIF_ZONE = struct("time_zone_tzif_data", ("name", TEXT), ("data", BYTES), ("tzif", TZIF))
+O_TEXT = option(TEXT)
+# `name`: none for an unnamed zone (jiff's `tzif_system`: TZif data read from the system without a name)
+TZIF_ZONE = struct("time_zone_tzif_data", ("name", O_TEXT), ("data", BYTES), ("tzif", TZIF))
 TIME_ZONE = enum("time_zone", "utc", "unknown", ("fixed", OFFSET), ("posix", TZ), ("tzif", TZIF_ZONE))
 ABBREVIATION = enum("time_zone_abbreviation", ("text", TEXT), ("offset", OFFSET))
 INFO = struct("time_zone_info", ("offset", OFFSET), ("abbreviation", ABBREVIATION), ("dst", DST_KIND))
@@ -53,7 +55,6 @@ CONFLICT = enum("offset_conflict", "always_offset", "always_time_zone", "prefer_
 NON_FIXED = enum("time_zone_non_fixed", "iana", "posix")
 REJECT = struct("offset_conflict_reject", ("given", OFFSET), ("before", OFFSET), ("after", OFFSET))
 REJECT_UNAMBIGUOUS = struct("offset_conflict_reject_unambiguous", ("given", OFFSET), ("offset", OFFSET))
-O_TEXT = option(TEXT)
 
 error("time_zone_convert_non_fixed", NON_FIXED)
 error("ambiguous_because_fold", AMBIGUOUS_PAIR)
@@ -124,13 +125,26 @@ def time_zone_posix(c):
 
 @fn("time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=["tzif_parse"])
 def time_zone_tzif(c):
-    zone = lambda: c.new(TZIF_ZONE, name=c.p("name"), data=c.p("data"), tzif=c.v("parsed"))  # noqa: E731
+    return _tzif_zone(c, lambda: c.some(O_TEXT, c.p("name")))
+
+
+def _tzif_zone(c, name):
+    """The body parsing the parameter `data` into a TZif zone named `name()` (an option of the name)."""
+    zone = lambda: c.new(TZIF_ZONE, name=name(), data=c.p("data"), tzif=c.v("parsed"))  # noqa: E731
     return c.seq(c.let("parsed", c.call("tzif_parse", c.p("data"))), c.ret(c.enum(TIME_ZONE, "tzif", zone())))
+
+
+@fn("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=["tzif_parse"])
+def time_zone_tzif_system(c):
+    """jiff's `TimeZone::tzif_system` (crate-private: the system time zone read from a TZif file without a name,
+    now.py): the zone without a name."""
+    return _tzif_zone(c, lambda: c.none(O_TEXT))
 
 
 @fn("time_zone_iana_name", [("tz", TIME_ZONE)], O_TEXT)
 def time_zone_iana_name(c):
-    """A TZif zone's name, `"UTC"` for UTC, else none (the unknown zone's `Etc/Unknown` is no IANA name)."""
+    """A TZif zone's name (none for an unnamed one), `"UTC"` for UTC, else none (the unknown zone's `Etc/Unknown` is
+    no IANA name)."""
     none = lambda *_: c.none(O_TEXT)  # noqa: E731
     return c.ret(
         _kinds(
@@ -138,7 +152,7 @@ def time_zone_iana_name(c):
             lambda: c.some(O_TEXT, c.text_k("UTC")),
             none,
             none,
-            lambda data, parsed: c.some(O_TEXT, c.get(c.v("z"), "name")),
+            lambda data, parsed: c.get(c.v("z"), "name"),
             unknown=none,
         )
     )
@@ -550,7 +564,9 @@ def posix(text):
 
 
 def tzif(fx, name):
-    return {"tzif": {"name": name, "data": fx, "tzif": tzif_of(FIXTURES[fx])}}
+    """The TZif zone of the fixture `fx` named `name` (None: unnamed, `time_zone_tzif_system`)."""
+    named = {"none": None} if name is None else {"some": name}
+    return {"tzif": {"name": named, "data": fx, "tzif": tzif_of(FIXTURES[fx])}}
 
 
 def _transitions(fx):
@@ -612,6 +628,12 @@ for _name, _fx in [("America/New_York", "new_york"), ("", "minimal_v1"), ("x", "
     case("time_zone_tzif", _name, _fx)
 for _fx in ["magic", "footer_posix", "inconsistent_offset", "utf8_ff"]:
     case("time_zone_tzif", "bad", _fx)
+# the unnamed zone (the system's, read without a name: the oracle makes one per run, `tz_unnamed_of`)
+UNNAMED_NY = tzif("fat_new_york", None)
+case("time_zone_tzif_system", "fat_new_york")
+for _fx in ["magic", "footer_posix", "utf8_ff"]:
+    case("time_zone_tzif_system", _fx)
+_lookups(UNNAMED_NY, [], [])
 
 # the kinds without transitions
 for _tz in [UTC, UNKNOWN, fixed(19800), fixed(-M), fixed(M), fixed(-3600 - 30)]:
@@ -762,7 +784,9 @@ def _rust_tz(tz):
     if "posix" in tz:
         return "tz_posix({}, {})".format(rust_str(tz_text(tz["posix"])), rust_str(_json(tz["posix"])))
     z = tz["tzif"]
-    return "tz_tzif({}, FX_{}, {})".format(rust_str(z["name"]), z["data"].upper(), rust_str(_json(z["tzif"])))
+    if "none" in z["name"]:
+        return "tz_unnamed(FX_{}, {})".format(z["data"].upper(), rust_str(_json(z["tzif"])))
+    return "tz_tzif({}, FX_{}, {})".format(rust_str(z["name"]["some"]), z["data"].upper(), rust_str(_json(z["tzif"])))
 
 
 def _rust_abbreviation(a):
@@ -781,6 +805,7 @@ ORACLE = {
     "offset_to_time_zone": "TzOut(tz_simple(&{O0}.to_time_zone()))",
     "time_zone_posix": "tz_posix_out({a0})",
     "time_zone_tzif": 'tz_tzif_out({a0}, "{a1}", {B1})',
+    "time_zone_tzif_system": 'tz_unnamed_out("{a0}", {B0})',
     "time_zone_iana_name": "{TZ0}.iana_name()",
     "time_zone_is_unknown": "{TZ0}.is_unknown()",
     "time_zone_to_fixed_offset": "{TZ0}.to_fixed_offset()",
@@ -869,11 +894,49 @@ fn tz_tzif_out(name: &str, fx: &str, data: &[u8]) -> Result<TzOut, jiff::Error> 
     assert_eq!(tz.iana_name(), Some(name));
     let parsed = jiff_core::tz::tzif::TimeZone::parse(data).unwrap();
     Ok(TzOut(format!(
-        "{{\"tzif\":{{\"name\":{},\"data\":\"{}\",\"tzif\":{}}}}}",
+        "{{\"tzif\":{{\"name\":{{\"some\":{}}},\"data\":\"{}\",\"tzif\":{}}}}}",
         text_json(name),
         fx,
         tzif_summary(data, &parsed)
     )))
+}
+
+// jiff makes an unnamed TZif zone only as the system time zone (`TimeZone::tzif_system` is crate-private): `TZ` set
+// to a file of the data outside any `zoneinfo/` directory, read by `try_system`. jiff caches the system time zone it
+// finds, so a run makes one unnamed zone (its data checked the same at every use); an error isn't cached, and the
+// errors of `tzif_system` are `tzif`'s (both are `tzif::TimeZone::parse`'s, unwrapped).
+static UNNAMED: std::sync::OnceLock<(Vec<u8>, jiff::tz::TimeZone)> = std::sync::OnceLock::new();
+
+fn tz_unnamed_of(data: &[u8]) -> jiff::tz::TimeZone {
+    let (made, tz) = UNNAMED.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("jiff-oracle-unnamed-{}", std::process::id()));
+        assert!(!path.to_str().unwrap().contains("zoneinfo/"));
+        std::fs::write(&path, data).unwrap();
+        std::env::set_var("TZ", &path);
+        let tz = jiff::tz::TimeZone::try_system().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(tz.iana_name(), None);
+        (data.to_vec(), tz)
+    });
+    assert_eq!(made.as_slice(), data, "one unnamed TZif zone per oracle run");
+    tz.clone()
+}
+
+fn tz_unnamed_out(fx: &str, data: &[u8]) -> Result<TzOut, jiff::Error> {
+    jiff::tz::TimeZone::tzif("", data)?;
+    let tz = tz_unnamed_of(data);
+    assert_ne!(tz, jiff::tz::TimeZone::tzif("", data).unwrap(), "unnamed is not named \"\"");
+    let parsed = jiff_core::tz::tzif::TimeZone::parse(data).unwrap();
+    Ok(TzOut(format!(
+        "{{\"tzif\":{{\"name\":{{\"none\":null}},\"data\":\"{}\",\"tzif\":{}}}}}",
+        fx,
+        tzif_summary(data, &parsed)
+    )))
+}
+
+fn tz_unnamed(data: &[u8], summary: &str) -> jiff::tz::TimeZone {
+    assert_eq!(tzif_summary(data, &jiff_core::tz::tzif::TimeZone::parse(data).unwrap()), summary);
+    tz_unnamed_of(data)
 }
 
 fn tz_posix(text: &str, json: &str) -> jiff::tz::TimeZone {

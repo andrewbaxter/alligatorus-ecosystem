@@ -50,7 +50,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-jiff = { version = "=0.2.38", default-features = false, features = ["std", "alloc", "tzdb-bundle-always"] }
+jiff = { version = "=0.2.38", default-features = false, features = ["std", "alloc", "tzdb-bundle-always", "tz-system"] }
 jiff-core = { version = "=0.1.2", default-features = false, features = ["std"] }
 """
 
@@ -219,7 +219,8 @@ def error_of(text):
     m = _CONVERT_DT_RE.match(text)
     if m:
         return ["offset_convert_datetime_to_timestamp", _offset_of(m.group(1))]
-    for prefix, variant in _CONTEXT_ERRORS:
+    # an area's own error texts by prefix (`ORACLE_ERRORS`: system.py)
+    for prefix, variant in _CONTEXT_ERRORS + [x for area in spec.AREAS for x in getattr(area, "ORACLE_ERRORS", [])]:
         if text.startswith(prefix):
             return [variant, None]
     m = _INVALID_DAY_RE.search(text)

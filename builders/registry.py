@@ -293,6 +293,9 @@ PROJECTS = {
         ("jiff-llvm.atz", "kit_native", ("llvm",)),
         ("jiff-js.atz", "kit_js", ()),
         *jiff_table.entries(),
+        ("jiff-wasm-test-now.atz", "now_roots", ("wasm",)),
+        ("jiff-llvm-test-now.atz", "now_roots", ("llvm",)),
+        ("jiff-js-test-now.atz", "now_roots", ("js",)),
     ],
     "json": [
         ("json.atz", "json", ()),

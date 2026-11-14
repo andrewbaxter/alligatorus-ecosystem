@@ -8,9 +8,9 @@ Printing:
   parameter is an i32 byte, so a value outside a `u8` is no ASCII either). A precision is jiff's `Option<u8>`, an
   `option(i16)` here: `datetime_printer_precision` fails with the bound `fmt_precision` (0 to 255) outside a `u8`.
 - `datetime_printer_<x>_to_string(printer, x)` is the printer's `<x>_to_string` (its `print_<x>` writes the same text
-  to a writer: not repeated). `datetime_printer_time_zone_to_string` is `time_zone_to_string`, which can't fail
-  here: jiff fails only for a time zone that has no IANA name and is no fixed offset and no POSIX zone (a TZif zone
-  read from the system without a name), and every TZif zone of the port has its name (`time_zone_tzif_data`).
+  to a writer: not repeated). `datetime_printer_time_zone_to_string` is `time_zone_to_string`, which fails for a
+  time zone that has no IANA name and is no fixed offset and no POSIX zone (an unnamed TZif zone, the system's
+  read without a name: `datetime_printer_time_zone_unnamed`).
 - `<x>_to_string(x)` is each type's `Display` (`{}`): Date, Time, DateTime, Timestamp, Zoned, ISOWeekDate, Pieces,
   Span and SignedDuration, and `timestamp_display_with_offset_to_string` (`Timestamp::display_with_offset`). A
   precision given through Rust's formatter (`{:.3}`) is the printer's precision (jiff passes it on, a `u8`).
@@ -57,6 +57,9 @@ O_OFFSET, O_TIME_ZONE = option(OFFSET), option(TIME_ZONE)
 
 # jiff's `separator` panics for a byte that isn't ASCII
 error("datetime_printer_separator_not_ascii")
+# a time zone without an IANA name that is no fixed offset and no POSIX zone (an unnamed TZif zone: tz.py) can't be
+# printed (jiff's `PrintTimeZoneFailure`)
+error("datetime_printer_time_zone_unnamed")
 
 
 def k8(c, n):
@@ -332,11 +335,12 @@ def datetime_printer_zoned_to_string(c):
     "datetime_printer_time_zone_to_string",
     [("printer", PRINTER), ("tz", TIME_ZONE), ("w", SINK)],
     "i64",
+    fallible=True,
     calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_len"],
 )
 def datetime_printer_time_zone_to_string(c):
     """jiff's `print_time_zone`: the IANA name (`UTC`, a TZif zone's), `Etc/Unknown`, a fixed offset in full
-    precision, or the POSIX time zone."""
+    precision, or the POSIX time zone; an unnamed TZif zone fails."""
     return c.seq(
         c.match(
             c.p("tz"),
@@ -345,7 +349,17 @@ def datetime_printer_time_zone_to_string(c):
                 ("unknown", _text(c, "Etc/Unknown")),
                 ("fixed", _print(c, "offset_print_full_precision", c.v("k"))),
                 ("posix", _print(c, "posix_tz_to_string", c.v("k"))),
-                ("tzif", _print(c, "text_print", c.get(c.v("k"), "name"))),
+                (
+                    "tzif",
+                    c.match(
+                        c.get(c.v("k"), "name"),
+                        [
+                            ("some", _print(c, "text_print", c.v("name"))),
+                            ("none", c.fail("datetime_printer_time_zone_unnamed")),
+                        ],
+                        bind="name",
+                    ),
+                ),
             ],
             bind="k",
         ),
@@ -947,6 +961,8 @@ ZONES = [
     tzif("fat_lord_howe", "Australia/Lord_Howe"),
     tzif("fat_new_york", ""),
     tzif("fat_new_york", "Not/A_Real+Name"),
+    # unnamed (tz.py): no time zone text, the offset as the annotation
+    tzif("fat_new_york", None),
 ]
 for _tz in ZONES:
     case("datetime_printer_time_zone_to_string", DEFAULT, _tz)
@@ -1200,7 +1216,7 @@ ORACLE = {
     "datetime_printer_timestamp_to_string": "{PR0}.timestamp_to_string(&{T1})",
     "datetime_printer_timestamp_with_offset_to_string": "{PR0}.timestamp_with_offset_to_string(&{T1}, {O2})",
     "datetime_printer_zoned_to_string": "{PR0}.zoned_to_string(&{ZD1})",
-    "datetime_printer_time_zone_to_string": "{PR0}.time_zone_to_string(&{TZ1}).unwrap()",
+    "datetime_printer_time_zone_to_string": "{PR0}.time_zone_to_string(&{TZ1})",
     "datetime_printer_pieces_to_string": "{PR0}.pieces_to_string(&{PC1})",
     "time_to_string": "{T0}.to_string()",
     "datetime_to_string": "{DT0}.to_string()",
@@ -1262,6 +1278,12 @@ ORACLE_ARGS = {
 ORACLE_ENUM_ARGS = {}
 
 SEPARATOR_NOT_ASCII = "jiff-port: RFC3339 separator must be ASCII"
+# jiff's `PrintTimeZoneFailure`
+TIME_ZONE_UNNAMED = (
+    "time zones without IANA identifiers that aren't either fixed offsets or a POSIX time zone can't be serialized "
+    "(this typically occurs when this is a system time zone derived from `/etc/localtime` on Unix systems that "
+    "isn't symlinked to an entry in `/usr/share/zoneinfo`)"
+)
 
 # `PrOut`, `SppOut`: a printer as its JSON (jiff gives its options only through `Debug`); `fmt_separator`,
 # `fmt_precision`: the setters over the port's wider parameters (a value outside a `u8` fails as the port's does,
@@ -1420,4 +1442,6 @@ def oracle_error(text):
     """The `[variant, payload]` of a printer's error text, or None for another error's."""
     if text == SEPARATOR_NOT_ASCII:
         return ["datetime_printer_separator_not_ascii", None]
+    if text == TIME_ZONE_UNNAMED:
+        return ["datetime_printer_time_zone_unnamed", None]
     return None

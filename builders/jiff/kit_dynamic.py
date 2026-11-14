@@ -240,6 +240,7 @@ def _kit_body(e, body, f):
         "bytes_len": lambda: long_(e.fld(a("b"), "len")),
         "bytes_byte": lambda: byte("b"),
         "bytes_text": lambda: sub("b"),
+        "bytes_sub": lambda: sub("b"),
         "sink_push": lambda: e.seq(e.call_m(a("w"), "push", a("b")), e.ret(e.call_m0(a("w"), "len"))),
         "sink_len": lambda: e.call_m0(a("w"), "len"),
         # dynamic-only (zic_compiler.py): a `list(i8)` is a `text` and a `bytes` here

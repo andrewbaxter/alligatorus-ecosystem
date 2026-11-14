@@ -580,6 +580,8 @@ from . import (  # noqa: E402
     fmt_friendly_parse,
     unsigned_duration,
     series,
+    system,
+    now,
 )
 
 AREAS = [
@@ -613,6 +615,8 @@ AREAS = [
     fmt_friendly_parse,
     unsigned_duration,
     series,
+    system,
+    now,
 ]
 
 from . import table  # noqa: E402

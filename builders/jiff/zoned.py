@@ -192,14 +192,21 @@ def posix_tz_eq(c):
 @fn("time_zone_eq", [("a", TIME_ZONE), ("b", TIME_ZONE)], "bool", calls=["posix_tz_eq", "text_eq", "tzif_checksum"])
 def time_zone_eq(c):
     """jiff's `PartialEq` of time zones: the same kind, and the same offset (fixed), the same POSIX time zone, or
-    the same name and checksum (TZif)."""
+    the same name (an option: unnamed zones' are equal) and checksum (TZif)."""
     x = lambda *f: c.get(c.v("za"), *f)  # noqa: E731
 
     def checksum(z):
         return c.call("tzif_checksum", c.get(z, "data"), c.get(z, "tzif", "end"))
 
     def tzif_eq(y):
-        name = c.call("text_eq", x("name"), c.get(y(), "name"))
+        # the same name: both none (unnamed), or both some of the same text
+        some = c.match(
+            c.get(y(), "name"),
+            [("some", c.call("text_eq", c.v("na"), c.v("nb"))), ("none", _no(c))],
+            bind="nb",
+        )
+        none = c.match(c.get(y(), "name"), [("some", _no(c)), ("none", _yes(c))], bind="nc")
+        name = c.match(x("name"), [("some", some), ("none", none)], bind="na")
         return c.if_(name, c.eq(checksum(x()), checksum(y())), _no(c))
 
     then = {
@@ -647,7 +654,8 @@ case("posix_tz_eq", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,59,M11.1.0"))
 case("posix_tz_eq", tz_of("EST5EDT,J60,M11.1.0"), tz_of("EST5EDT,J61,M11.1.0"))
 case("posix_tz_eq", tz_of("EST5EDT,59,M11.1.0"), tz_of("EST5EDT,60,M11.1.0"))
 case("posix_tz_eq", tz_of("EST5"), tz_of("EST5EDT,M3.2.0,M11.1.0"))
-_EQ_ZONES = [UTC, UNKNOWN, fixed(3600), EST, NY, NY_SLIM, tzif("new_york", "US/Eastern")]
+# the unnamed zone (tz.py) differs from every named one of the same data
+_EQ_ZONES = [UTC, UNKNOWN, fixed(3600), EST, NY, NY_SLIM, tzif("new_york", "US/Eastern"), tzif("fat_new_york", None)]
 for _a in _EQ_ZONES:
     for _b in _EQ_ZONES:
         case("time_zone_eq", _a, _b)
