@@ -4,7 +4,8 @@ The lib computes, as it compiles, a `list(byte)` of `BYTES` bytes (`i % 100` at 
 `list(list(byte))` of `ROWS` rows of `COLS` bytes (`(r + c) % 100`), and exports them in a record: each becomes a
 constant on export (const-kinds adds a map of boxed ints, which converts and exports packed). The test imports them and casts each to its dynamic list type twice per round of a two-round
 loop, checking lengths and sums, then pushes onto what it got; a later conversion must not see the push (every
-conversion makes a fresh dynamic value, nested lists included). A difference panics."""
+conversion makes a fresh dynamic value, nested lists included), nor a read of the constant itself (`len`, `get` and
+a foreach on the byte list, each round). A difference panics."""
 
 from ..eco_mb import p
 
@@ -72,8 +73,21 @@ def _test(e):
     lib = e.import_local("lib", LIB)
     bytes_sum = sum(i % 100 for i in range(BYTES))
     rows_sum = sum((r + c) % 100 for r in range(ROWS) for c in range(COLS))
+    lib_bytes = lambda: e.fld(e.v("lib"), "bytes")  # noqa: E731
     round_ = [
-        e.let("bytes", mb.as_(e.fld(e.v("lib"), "bytes"), bytes_t)),
+        _check(e, mb.operator_ne(e.fld(lib_bytes(), "len"), e.int_of(BYTES)), "const bytes: length"),
+        _check(
+            e,
+            mb.operator_ne(
+                e.call_m(e.call_m(lib_bytes(), "get", e.int_of(BYTES - 1)), "wrap", mb.types_int()),
+                e.int_of((BYTES - 1) % 100),
+            ),
+            "const bytes: last",
+        ),
+        e.let("const_total", mb.as_(e.int_of(0), mb.types_int())),
+        _sum_into(e, "const_total", lib_bytes()),
+        _check(e, mb.operator_ne(e.v("const_total"), e.int_of(bytes_sum)), "const bytes: sum"),
+        e.let("bytes", mb.as_(lib_bytes(), bytes_t)),
         _check(e, mb.operator_ne(e.fld(e.v("bytes"), "len"), e.int_of(BYTES)), "bytes: length"),
         e.let("total", mb.as_(e.int_of(0), mb.types_int())),
         _sum_into(e, "total", e.v("bytes")),
