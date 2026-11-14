@@ -161,6 +161,10 @@ def module(e):
         """The place of the field `name` of element `i` of the vec `vec_` (samples)."""
         return e.fld(k.m(vec_, "at", i), name)
 
+    def cur_dabs():
+        """The dabs of the job's current stroke (`si`)."""
+        return k.m(j("strokes"), "at", j("si"))
+
     def fld(tup, i):
         return e.mb.field(tup, e.n(i))
 
@@ -636,18 +640,18 @@ def module(e):
         ["job", "img", "dabs"],
         ["job_mut", "img_mut", "t_i32"],
         "t_i32",
+        # The current stroke's dabs are reached through the job each time (no borrow is held: `br_dab` takes the job
+        # mutably, so the dab and its stroke's start time are copied out before the call).
         e.seq(
             e.let("left", v("dabs")),
-            e.let("strokes", k.mut(j("strokes"), "strokes")),
             k.loop(
                 "work",
                 k.if_(
-                    k.ge(j("si"), e.fld(v("strokes"), "len")),
+                    k.ge(j("si"), e.fld(j("strokes"), "len")),
                     k.ret(k.sub(v("dabs"), v("left"))),
                 ),
                 k.if_(k.le(v("left"), e.n(0)), k.ret(k.sub(v("dabs"), v("left")))),
-                e.let("dabs", k.mut(k.m(v("strokes"), "at", j("si")), "dabs")),
-                e.let("n", e.mb.as_(e.fld(v("dabs"), "len"), k.lo("t_i32"))),
+                e.let("n", e.mb.as_(e.fld(cur_dabs(), "len"), k.lo("t_i32"))),
                 k.if_(
                     k.ge(j("ki"), v("n")),
                     # the stroke is done: its time counts toward the run
@@ -658,8 +662,8 @@ def module(e):
                             k.add(
                                 j("before"),
                                 k.sub(
-                                    at(v("dabs"), "t", k.sub(v("n"), e.n(1))),
-                                    at(v("dabs"), "t", e.n(0)),
+                                    at(cur_dabs(), "t", k.sub(v("n"), e.n(1))),
+                                    at(cur_dabs(), "t", e.n(0)),
                                 ),
                             ),
                         ),
@@ -668,13 +672,9 @@ def module(e):
                     k.set(j("ki"), e.n(0)),
                     k.cont("work"),
                 ),
-                k.dcall(
-                    "br_dab",
-                    v("job"),
-                    v("img"),
-                    k.m(v("dabs"), "at", j("ki")),
-                    at(v("dabs"), "t", e.n(0)),
-                ),
+                e.let("dab", k.m(cur_dabs(), "at", j("ki"))),
+                e.let("t0", at(cur_dabs(), "t", e.n(0))),
+                k.dcall("br_dab", v("job"), v("img"), v("dab"), v("t0")),
                 k.set(j("ki"), k.add(j("ki"), e.n(1))),
                 setv("left", k.sub(v("left"), e.n(1))),
             ),

@@ -10,7 +10,8 @@ test's expected log is written from the crate's assertions, not from a run.
   an option that is none);
 - `write(var, value, prefix="")`: binds `var` to the bytes `value` (a mirror value) writes; `write_err(value, code,
   node)`: writing fails with the error code at the node; `read_err(bytes_, code, node, offset)`: reading fails;
-- `check_bytes(var, index, expected)`: a byte of written bytes.
+- `check_bytes(var, index, expected)`: a byte of written bytes; `check_variant(var, path, expected)`: the value at
+`path` is the union variant named; `modify_path(new, var, path, value)`: `modify` at a path of record fields.
 `stmt()` is the case's statement (an unexpected error logs `<label>: error <code> at <node> <offset>`).
 """
 
@@ -151,7 +152,7 @@ class Case:
 
     def modify(self, new, var, field, value):
         """Binds `new` to a copy of the record `var` with `field` set to the mirror value `value`."""
-        modify_path(self, new, var, [field], value)
+        self.modify_path(new, var, [field], value)
 
     def write_var(self, out, var, prefix=""):
         """Binds `out` to the bytes the value `var` writes."""
@@ -200,6 +201,26 @@ class Case:
     def read_err(self, data, code, node, offset, prefix=""):
         self._fails("read", prefix, self._bytes(data), code, node, offset)
 
+    def check_variant(self, var, path, expected):
+        """The value at `path` (as `check`) is a union value of the variant named `expected`."""
+        e = self.e
+        expr, t_ = self._at(e.v(var), self.types[var], path)
+        names = [name for name, _ in self.m.unions[t_[1]]]
+        text = e.mb.match_of(expr, e.s("__vn"), [(e.s(name), e.dstr(name)) for name in names], None)
+        self._log(e.cat(e.s(_path_text(path) + " variant = "), text))
+        self.expected.append(f"{self.label}: {_path_text(path)} variant = {expected}")
+
+    def modify_path(self, new, var, path, value):
+        """`modify` at a path of record fields: binds `new` to a copy of `var` with the field at `path` set to the
+        mirror value `value`."""
+        e = self.e
+        t_ = self.types[var]
+        for f in path:
+            t_ = dict(self.m.records[iby_mirror.data_of(t_)[1]])[f]
+        self.stmts.append(e.let(new, e.v(var)))
+        self.stmts.append(e.mb.set(e.fld(e.v(new), *path), iby_mirror.value(self.m, self.k, t_, value)))
+        self.types[new] = self.types[var]
+
     def stmt(self):
         from .inarybay_dynamic_test import err_text
 
@@ -213,25 +234,3 @@ class Case:
             ),
             None,
         )
-
-
-def check_variant(c, var, path, expected):
-    """The value at `path` (as `Case.check`) is a union value of the variant named `expected`."""
-    e = c.e
-    expr, t_ = c._at(e.v(var), c.types[var], path)
-    names = [name for name, _ in c.m.unions[t_[1]]]
-    text = e.mb.match_of(expr, e.s("__vn"), [(e.s(name), e.dstr(name)) for name in names], None)
-    c._log(e.cat(e.s(_path_text(path) + " variant = "), text))
-    c.expected.append(f"{c.label}: {_path_text(path)} variant = {expected}")
-
-
-def modify_path(c, new, var, path, value):
-    """`Case.modify` at a path of record fields: binds `new` to a copy of `var` with the field at `path` set to the
-    mirror value `value`."""
-    e = c.e
-    t_ = c.types[var]
-    for f in path:
-        t_ = dict(c.m.records[iby_mirror.data_of(t_)[1]])[f]
-    c.stmts.append(e.let(new, e.v(var)))
-    c.stmts.append(e.mb.set(e.fld(e.v(new), *path), iby_mirror.value(c.m, c.k, t_, value)))
-    c.types[new] = c.types[var]

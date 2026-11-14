@@ -20,6 +20,7 @@ import os
 from ..eco_mb import p
 from ..target_mb import body, ret_m
 from . import (
+    iby_fns,
     iby_mirror,
     inarybay,
     inarybay_dynamic,
@@ -27,9 +28,8 @@ from . import (
     themodel,
     themodel_dynamic,
 )
-from . import iby_fns
+from .iby_check import Case, _path_text, text_of
 from .iby_fns import Fns
-from .iby_check import Case, _path_text
 from .iby_mirror import Rec, Var
 
 QUAL = "inarybay_network_test"
@@ -964,7 +964,7 @@ class Checks:
 
     def find(self, c, var, path, variant, sub, label, expected):
         """Logs `label` = the value at `sub` in the payload of the first element of the list at `path` that is the
-        variant `variant`, or `none`."""
+        variant `variant`, or `none` (`expected` the value, as `Case.check` takes it)."""
         e = self.e
         lst, lt = self.at(c, var, path)
         et = iby_mirror.data_of(lt[1])
@@ -985,7 +985,93 @@ class Checks:
                 ),
             )
         )
-        c.expected.append(f"{c.label}: {label} = {expected}")
+        c.expected.append(f"{c.label}: {label} = {text_of(expected)}")
+
+    def contains(self, c, var, path, variant, value, label, expected):
+        """Logs `label` = whether the list payload of the first `variant` element of the list at `path` contains the
+        int `value` (`expected` True or False), `none` without one (`expected` None)."""
+        e = self.e
+        lst, lt = self.at(c, var, path)
+        et = iby_mirror.data_of(iby_mirror.data_of(lt)[1])
+        pt = iby_mirror.data_of(dict(c.m.unions[et[1]])[variant])
+        lbl, el, pv, y = self.fresh("cl"), self.fresh("ce"), self.fresh("cp"), self.fresh("cy")
+        vt = iby_mirror.type_expr(c.m, self.k, pt[1])
+        c._log(
+            e.cat(
+                e.s(label + " = "),
+                e.mb.labeled(
+                    lbl,
+                    e.seq(
+                        e.foreach(
+                            lst,
+                            el,
+                            e.match_of(
+                                e.v(el),
+                                pv,
+                                e.seq(),
+                                p(
+                                    variant,
+                                    e.seq(
+                                        e.foreach(
+                                            e.v(pv),
+                                            y,
+                                            e.if_only(
+                                                e.eq(e.v(y), e.mb.as_(e.n(value), vt)),
+                                                e.mb.return_to(lbl, e.dstr("true")),
+                                            ),
+                                        ),
+                                        e.mb.return_to(lbl, e.dstr("false")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        e.mb.return_to(lbl, e.dstr("none")),
+                    ),
+                ),
+            )
+        )
+        c.expected.append(f"{c.label}: {label} = {text_of(expected)}")
+
+    def selected(self, c, var, path, value):
+        """Logs whether the list at `path` contains the ServerExtension `SelectedVersion(value)`."""
+        e = self.e
+        lst, lt = self.at(c, var, path)
+        et = iby_mirror.data_of(lt[1])
+        pt = iby_mirror.data_of(dict(c.m.unions[et[1]])["SelectedVersion"])
+        lbl, el, pv = self.fresh("sl"), self.fresh("se"), self.fresh("sp")
+        vt = iby_mirror.type_expr(c.m, self.k, pt)
+        c._log(
+            e.cat(
+                e.s(f"selected version {value:04x} = "),
+                e.mb.labeled(
+                    lbl,
+                    e.seq(
+                        e.foreach(
+                            lst,
+                            el,
+                            e.match_of(
+                                e.v(el),
+                                pv,
+                                e.seq(),
+                                p(
+                                    "SelectedVersion",
+                                    e.if_only(
+                                        e.eq(e.v(pv), e.mb.as_(e.n(value), vt)),
+                                        e.mb.return_to(lbl, e.dstr("true")),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        e.mb.return_to(lbl, e.dstr("false")),
+                    ),
+                ),
+            )
+        )
+        c.expected.append(f"{c.label}: selected version {value:04x} = true")
+
+    def shared(self, c, m, label):
+        """A case over the mirror `m` sharing `c`'s statements, bindings and expected lines."""
+        return shared(c, m, label)
 
     def update(self, c, new, var, path, leaf):
         """Binds `new` to the value of `var` with the value at `path` replaced by `leaf(expr, type)` (an expression
@@ -1078,6 +1164,10 @@ class Checks:
 
         return leaf
 
+    def append(self, c, values):
+        """A list with the mirror values `values` appended."""
+        return self.rebuild(c, None, extra_after=values)
+
     def map_(self, c, cond, path, leaf):
         """A list whose elements `cond(x)` holds for are updated at `path` by `leaf`."""
         e = self.e
@@ -1101,7 +1191,7 @@ class Checks:
     def ieq(self, a, b):
         """At the test's level: ASCII case-insensitive equality of the text `a` and the Python text `b`."""
         e, k = self.e, self.k
-        u = lambda x: e.call(e.fld(k, "fn_utf8"), x)  # noqa: E731
+        u = lambda x: e.call(e.fld(k, "fn_utf8"), x)
         return e.call(e.fld(k, "fn_ieq"), e.tup(u(a), u(e.s(b))))
 
     def header(self, c, var, path, name, expected):
@@ -1286,7 +1376,9 @@ def shared(c, m, label):
     return o
 
 
-def network_cases(e, k, mirrors, x, case):
+def network_cases(mirrors, x, case):
+    """The crate's network.rs assertions as case scripts over `case(schema, label)` and the checks `x` (either
+    target's: `Checks` here, iby_llvm_check.Checks)."""
 
     if "ethernet" in mirrors:
         # Each layer is its own reader: the crate's assertions on a frame, made layer by layer (each layer's payload
@@ -1312,7 +1404,7 @@ def network_cases(e, k, mirrors, x, case):
         c.check("udp", ["payload", "len"], 33)
         # lengths are derived when writing: grow the UDP payload, write the layers back from the inside out, and both
         # the UDP and IPv4 lengths follow
-        x.update(c, "udp2", "udp", ["payload"], x.rebuild(c, None, extra_after=[0] * 100))
+        x.update(c, "udp2", "udp", ["payload"], x.append(c, [0] * 100))
         c.write_var("udp2_out", "udp2", "udp")
         x.wrap(c, "ip2", "ip", ["payload"], "udp2_out")
         c.write_var("ip2_out", "ip2", "ipv4")
@@ -1396,7 +1488,7 @@ def network_cases(e, k, mirrors, x, case):
     if "dns_full" in mirrors and "dns_name" in mirrors:
         # dns_response
         c = case("dns_full", "dns_response")
-        cn = shared(c, mirrors["dns_name"], c.label)
+        cn = x.shared(c, mirrors["dns_name"], c.label)
         x.rt(c, "m", DNS_RESPONSE)
         x.bytes_of(c, "msg", DNS_RESPONSE)
         c.check("m", ["id"], 0xBEEF)
@@ -1478,9 +1570,7 @@ def network_cases(e, k, mirrors, x, case):
         "more",
         "r",
         ext,
-        x.rebuild(
-            c, None, extra_after=[Var("Extension", "Other", Rec("OtherExtension", ext_type=0xFF01, data=bytes([0])))]
-        ),
+        x.append(c, [Var("Extension", "Other", Rec("OtherExtension", ext_type=0xFF01, data=bytes([0])))]),
     )
     c.write_var("out", "more")
     c.check("out", ["len"], len(TLS_CLIENT_HELLO) + 5)
@@ -1512,12 +1602,14 @@ def network_cases(e, k, mirrors, x, case):
     x.read_err(c, bytes(bad), "magic", "preface", 24)
 
 
-def real_cases(e, k, mirrors, x, case):
+def real_cases(mirrors, x, case):
+    """The crate's real.rs assertions as case scripts (as `network_cases`)."""
+
     def is_header(name):
-        return lambda h: x.ieq(e.fld(h, "name"), name)
+        return lambda h: x.ieq(x.e.fld(h, "name"), name)
 
     def not_header(name):
-        return lambda h: e.not_(x.ieq(e.fld(h, "name"), name))
+        return lambda h: x.e.not_(x.ieq(x.e.fld(h, "name"), name))
 
     if "http_request" in mirrors:
         # http_request_curl
@@ -1614,15 +1706,13 @@ def real_cases(e, k, mirrors, x, case):
         c.check("rec", exts + ["len"], ext_count)
         x.find(c, "rec", exts, "ServerName", [0, "name"], "sni", "example.com")
         # `versions.map(|v| v.contains(&0x0304))`: some(true) with TLS 1.3, none without the extension
-        _contains_u16(
-            e, x, c, "rec", exts, "SupportedVersions", 0x0304, "versions contain 0304", "true" if tls13 else "none"
-        )
+        x.contains(c, "rec", exts, "SupportedVersions", 0x0304, "versions contain 0304", True if tls13 else None)
 
     def handshake(label, stream):
         c = case("tls_records", label)
         x.rt(c, "records", stream)
         x.plaintext_handshake(c, "hs", "records")
-        h = shared(c, mirrors["tls_handshake"], label)
+        h = x.shared(c, mirrors["tls_handshake"], label)
         h.read_var("h", "hs")
         h.write_var("h_out", "h")
         x.same(h, "h_out", "hs")
@@ -1634,10 +1724,10 @@ def real_cases(e, k, mirrors, x, case):
     x.variant(h, "h", ["messages", 0], "ServerHello")
     sh = ["messages", 0, ("var", "ServerHello")]
     h.check("h", sh + ["version"], 0x0303)
-    _selected(e, x, h, "h", sh + ["extensions"], 0x0304)
+    x.selected(h, "h", sh + ["extensions"], 0x0304)
     # the hybrid post-quantum group (X25519MLKEM768) has a large key share
-    x.find(h, "h", sh + ["extensions"], "KeyShare", ["group"], "key share group", str(0x11EC))
-    x.find(h, "h", sh + ["extensions"], "KeyShare", ["key_exchange", "len"], "key share length", "1120")
+    x.find(h, "h", sh + ["extensions"], "KeyShare", ["group"], "key share group", 0x11EC)
+    x.find(h, "h", sh + ["extensions"], "KeyShare", ["key_exchange", "len"], "key share length", 1120)
 
     # tls12_server_flight_real
     h = handshake("tls12_server_flight_real", TLS12_SERVER)
@@ -1656,80 +1746,6 @@ def real_cases(e, k, mirrors, x, case):
     h.check("h", ["messages", 1, ("var", "Other"), "hs_type"], 16)
 
 
-def _contains_u16(e, x, c, var, path, variant, value, label, expected):
-    """Logs whether the list payload of the first `variant` element of the list at `path` contains `value` (`true`,
-    `false`), `none` without one."""
-    lst, _ = x.at(c, var, path)
-    lbl, el, pv, y = x.fresh("cl"), x.fresh("ce"), x.fresh("cp"), x.fresh("cy")
-    us = e.mb.builtin("types", "ushort")
-    c._log(
-        e.cat(
-            e.s(label + " = "),
-            e.mb.labeled(
-                lbl,
-                e.seq(
-                    e.foreach(
-                        lst,
-                        el,
-                        e.match_of(
-                            e.v(el),
-                            pv,
-                            e.seq(),
-                            p(
-                                variant,
-                                e.seq(
-                                    e.foreach(
-                                        e.v(pv),
-                                        y,
-                                        e.if_only(
-                                            e.eq(e.v(y), e.mb.as_(e.n(value), us)), e.mb.return_to(lbl, e.dstr("true"))
-                                        ),
-                                    ),
-                                    e.mb.return_to(lbl, e.dstr("false")),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.mb.return_to(lbl, e.dstr("none")),
-                ),
-            ),
-        )
-    )
-    c.expected.append(f"{c.label}: {label} = {expected}")
-
-
-def _selected(e, x, c, var, path, value):
-    """Logs whether the list at `path` contains the ServerExtension `SelectedVersion(value)`."""
-    lst, _ = x.at(c, var, path)
-    lbl, el, pv = x.fresh("sl"), x.fresh("se"), x.fresh("sp")
-    us = e.mb.builtin("types", "ushort")
-    c._log(
-        e.cat(
-            e.s(f"selected version {value:04x} = "),
-            e.mb.labeled(
-                lbl,
-                e.seq(
-                    e.foreach(
-                        lst,
-                        el,
-                        e.match_of(
-                            e.v(el),
-                            pv,
-                            e.seq(),
-                            p(
-                                "SelectedVersion",
-                                e.if_only(e.eq(e.v(pv), e.mb.as_(e.n(value), us)), e.mb.return_to(lbl, e.dstr("true"))),
-                            ),
-                        ),
-                    ),
-                    e.mb.return_to(lbl, e.dstr("false")),
-                ),
-            ),
-        )
-    )
-    c.expected.append(f"{c.label}: selected version {value:04x} = true")
-
-
 def cases(e, k, mirrors):
     out = []
 
@@ -1739,8 +1755,8 @@ def cases(e, k, mirrors):
         return c
 
     x = Checks(e, k)
-    network_cases(e, k, mirrors, x, case)
-    real_cases(e, k, mirrors, x, case)
+    network_cases(mirrors, x, case)
+    real_cases(mirrors, x, case)
     return out
 
 

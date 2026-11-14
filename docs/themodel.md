@@ -118,3 +118,56 @@ The target producers for wasm and llvm and the generators over them are not writ
 Decided 2026-11-10: recursive fields are owned heap data; map/set get keys with destructors (owned keys, borrowed
 lookups) and iteration; text-wasm gets 64-bit int text; every model type kind has a declare/impl split on every
 target.
+
+## llvm (2026-11-12)
+
+- `themodel-llvm.atz`: `build(model)` is a constant function (types are made in the caller's context): structs are
+  declared llvm records (`h_record_declare`, then `h_record_impl` by field name), unions declared unions
+  (`union.declare` over the variant names, then `union.impl`), every type declared first and each implemented after
+  the types it holds by value. Refs: `i1`, `i8`..`i64`/`u8`..`u64`, `f32`/`f64`, strings and bytes the owned byte vec
+  (text as UTF-8), lists owned vecs, options option-llvm's, maps map-llvm's (keys need hash and eq; the byte vec has
+  no hash, so strings cannot key a map), named the declared type or its box (below). The graph caches every type by
+  ref text (named refs included); `type_of`/`list_of`/`option_of`/`map_of` make new ones for generators (failing
+  host functions taking the caller's `xx`). Test: tests/model/themodel-llvm-test.att.
+- Recursion (2026-11-14, the 2026-11-10 decision: recursive fields are owned heap data): a type reached again while
+  it is being implemented is *boxed*: every named ref to it (`type_of`: fields, payloads, option/list/map elements)
+  is its box, an owned pointer (destructor.atz over `ptr(T)`, the pointee the type's memory form: the record, or a
+  union's declared view) to a heap block holding one value; the owner's drop takes the value out (`values.elem_take`,
+  so its own drop runs) and frees the block (libc). The box's destroy is a dependency declared when the box is first
+  needed (mid-implementation) and given its body when the type is implemented. Which type of a cycle is boxed follows
+  declaration order (the first implemented is the one reached while busy): `Node{next: option(Node)}` boxes `Node`;
+  `A{b: option(B)}`, `B{a: option(A)}` boxes `A` alone. `g.type(h)` stays the type itself; `g.boxed(h)` says whether
+  it is boxed, `g.box(h)` its `boxinfo` (`type`, `own`, `ref`, `mut`, `raw` = `ptr(T)`: `b.at(0).field`);
+  `box((g, h, value))` is the constant function moving a value into a fresh block (an owned box; a compile error for a
+  type held by value). No pre-pass decides boxing: the busy check in `implement` does, and `type_of(named)` asks the
+  graph after implementing, so every occurrence of a named ref agrees.
+- Zero-field structs: a declared record with no fields (`{}`, size 0). llvm-ir refuses a record literal cast to it
+  ("an empty composite has no llvm value"), so its value is `values.zero(g.type(h))` (the aggregate's
+  `zeroinitializer`); no stand-in type, so each such type keeps its identity.
+- `typeof(x)` is exported as on dynamic (the same target-neutral constant function, `cve_type` of the argument).
+- Compiler: a `match` case's (and the fallback's) value now leaves through the target's `return` hook before the
+  case's payload binding drops: a case yielding a field read of its payload (`pp.points.len`) was read after the
+  payload's drop freed it.
+
+### inarybay-llvm (design)
+
+`inarybay-llvm.atz` generates readers and writers for llvm from an inarybay.atz schema over a themodel-llvm graph,
+consulting inarybay.atz's plan as the dynamic generator does; the per-node code is its own.
+
+- One llvm function per top-level scope and pass (`read_<prefix>`, `write_<prefix>`) and per procedure; nested scopes
+  (variants, options, sized, captured and positioned regions, array elements) are inline blocks of their function.
+- Values: every slot of a scope (a net it owns, a serial node's segment, a custom node's write result) is a local
+  binding named by the slot's unique key, declared when the scope's block opens (an option of the value's type,
+  scalars included), so every node of the scope and of the scopes inside it reaches it by name; the snippets a
+  node's code is made of see the bindings of the blocks around them, as the dynamic generator's nested states do.
+- Reading: the bytes are a borrowed byte vec; the position and the end of the current region are locals; a value is
+  stored when produced and taken (moved out of its slot) by the one structure that holds it (an object's field, a
+  scope's root, a variant's payload, a list's element, an option's value); every other node reads it borrowed.
+- Writing: the value is a borrow parameter; what a scope's structure yields (an object's fields, a variant's payload,
+  an option's value, a list's element, a passed-through region element) is an expression over the borrow, not a
+  stored copy; what nodes compute (custom results, lengths, tags, presence, captured bytes) is stored. Segments are
+  owned byte vecs (a fixed range's zeroed to its length, written in place by its sub-ports), streamed in order after
+  the value phase, nested scopes into buffers of their own, as on the dynamic target.
+- Errors: llvm exceptions (`fn_throws`), the error a plain record `{kind, node, offset}`: `kind` the dynamic
+  generator's union of failures with int payloads, `node` the node's id as a C string, `offset` -1 for a write
+  error.

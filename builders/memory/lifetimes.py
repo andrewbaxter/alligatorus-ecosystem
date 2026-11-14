@@ -1115,7 +1115,6 @@ def _lset(e, x):
     )
 
 
-
 def _lown(e, x):
     """The owner type: binds to a level-tracking binding; its reference is `luref`."""
     x.append(

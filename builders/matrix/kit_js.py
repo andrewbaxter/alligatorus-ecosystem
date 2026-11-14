@@ -233,7 +233,7 @@ def program(e, matrix_file, decls, fns, stmts):
             )
         )
     top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*stmts(Body(e)))))))
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))))
+    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))))))
     top.append(
         e.ret(
             e.call(

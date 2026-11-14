@@ -150,7 +150,7 @@ def _wasm(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(v("wasm"), "build"), e.call_m0(v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(v("wasm"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
     return top
 
 

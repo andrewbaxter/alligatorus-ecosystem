@@ -908,8 +908,13 @@ def _uref_borrow_part(e, sh, j, use):
     place from its binding's use `use`: a plain payload is read as it is; one that drops is cast to the borrow of
     its stored type at the kind (a borrow type itself: a reborrow; an owned type: the owned binding's borrow, checked
     against the part's own borrows; a union: this cast again), then viewed as the stored type for the tuple. A
-    payload moved out of the binding (by a match) is refused."""
+    dropping payload that is neither (a plain composite with owned parts: a target's record) is handed out as its
+    view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved; the use itself without one),
+    like the owned payload's borrow is: the extraction through the union's borrow (`h_wrap` at `*`) makes it a
+    reference derived from that borrow, whose fields come out as borrows of the owner parts and which never becomes
+    a plain copy (the under drops). A payload moved out of the binding (by a match) is refused."""
     ut = in_(e, "ut")
+    vi = e.lower(e.fld(e.v("values"), "view_i"))
     return e.mb.labeled(
         "bp",
         e.seq(
@@ -939,6 +944,31 @@ def _uref_borrow_part(e, sh, j, use):
                             e.s(" (by a match): nothing to borrow"),
                         ),
                     ),
+                ),
+            ),
+            e.if_only(
+                e.not_(or_b(e, is_lb(e, e.v("bes")), has(e, xx(e), e.v("bes"), "owner_m"))),
+                e.seq(
+                    e.let("bvi", lookup(e, xx(e), e.v("bes"), vi)),
+                    e.let(
+                        "bvw",
+                        e.if_else(
+                            e.fld(e.v("bvi"), "is_some"),
+                            unwrap_m(
+                                e,
+                                bim(
+                                    e,
+                                    vi,
+                                    "view",
+                                    e.fld(e.v("bvi"), "value"),
+                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("bpu"))),
+                                ),
+                                cve_t(e),
+                            ),
+                            e.v("bpu"),
+                        ),
+                    ),
+                    e.mb.return_to("bp", retag_values(e, e.v("bvw"), e.v("bes"))),
                 ),
             ),
             e.let(
@@ -976,6 +1006,7 @@ def _bound_ref(e, sh, x):
                     asp_id(e, "union"),
                     asp_id(e, "bind"),
                     asp_id(e, "set"),
+                    asp_id(e, "field"),
                     drop_id(e),
                     lv(e, "uref_m_id"),
                 ]
@@ -1029,6 +1060,49 @@ def _bound_ref(e, sh, x):
                 )
             ),
         ),
+    )
+    # `move()`: the union taken whole as itself (the cast a parameter, a return or a store makes: the binding ends
+    # moved), wherever the reference was reached (a binding, or a field of a record); a union has no other fields
+    tm.def_obj(e, x, "umove", "union move", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
+    tm.call_object(
+        e,
+        x,
+        "umove",
+        "union move",
+        body(
+            e,
+            e.ret(cast_value(e, xx(e), loc(e), acc(e, xx(e), in_(e, "ref"), "uref_m", "ut"), in_(e, "self"))),
+        ),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("uref"),
+            tm.asp_iface(e, "field"),
+            p(
+                "field",
+                body(
+                    e,
+                    e.if_only(
+                        tm.key_eq(e, a(e, "key"), "move"),
+                        tm.ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    code_none(e, loc(e)),
+                                    e.call(
+                                        e.eval_builtin("value_empty"),
+                                        mk(e, "umove", p("ref", outer(e)), p("self", a(e, "value"))),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(tm.err_cve(e, loc(e), "a union has no fields (its payload is read with `match`)")),
+                ),
+            ),
+        )
     )
     # bound: loaded whole into the new binding
     x.append(

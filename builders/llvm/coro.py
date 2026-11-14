@@ -655,8 +655,7 @@ def fn_t(e, params, ret, throws):
 def split_tail(e, rt):
     """`coro_at`'s end (after the body compile: `out` its instructions, `pre` the parameter stores, `sig` the
     parameter signature, `sstart` the first slot index, `glue0` the start's drop glue, `throws` the coroutine's
-    exception type, `suspends` the drop glue by suspension, `outer_strict` the enclosing function's strict state,
-    restored): the frame type, the functions defined."""
+    exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
     loc_ = e.v("loc")
     i32 = e.v("i32")
     i1 = e.v("i1")
@@ -1465,7 +1464,6 @@ def split_tail(e, rt):
         ),
         e.let("iparams", e.list_new(ty(e), e.v("fr_ptr_t"))),
         e.foreach(e.v("ptypes"), "pt", push(e, e.v("iparams"), e.v("pt"))),
-        e.mb.set(in_(e, "strict"), e.v("outer_strict")),
         e.let("init_ft", fn_t(e, e.v("iparams"), mk_arg(e, "lt_void", e.tup()), e.opt_none(ty(e)))),
         # new: a frame by value, `init`ed from the parameters in a stack frame of its own (a frame never resumed
         # moves freely: it holds the parameters and the state 0, nothing addressing itself).
@@ -1578,20 +1576,24 @@ def y_defs(e, y, exported, mod_t):
         body(
             e,
             e.let("m", e.call_m(a(e, "mod"), "m", e.tup())),
+            # the coroutine's functions compile into a builder of their own; the units join the module's
+            e.let("cid", e.call(e.eval_builtin("fresh_unique"), e.tup())),
+            e.let("b", e.call_m(m, "child", e.v("cid"))),
             e.let(
                 "r",
                 module_must(
                     e,
                     e.call_m(
-                        m,
+                        e.v("b"),
                         "coro_at",
                         e.rec(
-                            p("sym", e.call_m(m, "mint", a(e, "name"))),
+                            p("sym", e.call_m(e.v("b"), "mint", a(e, "name"))),
                             *[p(f, a(e, f)) for f in ["name", "params", "ty", "body"]],
                         ),
                     ),
                 ),
             ),
+            e.foreach(e.call_m(e.v("b"), "funcs", e.tup()), "u0", e.push(e.call_m(m, "funcs", e.tup()), e.v("u0"))),
             e.let("init_g", global_t(e.fld(e.v("r"), "init"), e.fld(e.v("r"), "init_t"))),
             e.let("resume_g", global_t(e.fld(e.v("r"), "resume"), e.fld(e.v("r"), "resume_t"))),
             e.let("destroy_g", global_t(e.fld(e.v("r"), "destroy"), e.fld(e.v("r"), "destroy_t"))),

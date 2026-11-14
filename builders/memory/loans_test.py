@@ -174,9 +174,7 @@ def module(e, kind, mode=APP):
             e.if_only(e.eq(cell(), e.n(4)), e.mb.set(e.v("r"), call("pend", e.v("x")))),
         ),
         "tmp": e.seq(e.let("x", block()), call("pend", e.v("x"))),
-        "after": e.seq(
-            e.let("x", block()), e.seq(e.let("r", call("pendm", e.v("x")))), call("bsink", move("x"))
-        ),
+        "after": e.seq(e.let("x", block()), e.seq(e.let("r", call("pendm", e.v("x")))), call("bsink", move("x"))),
         # the errors
         "move": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), call("bsink", move("x"))),
         "set": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.mb.set(e.v("x"), block())),
@@ -188,7 +186,9 @@ def module(e, kind, mode=APP):
         ),
         "pass": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), call("keep", move("r"))),
         "typed": e.seq(
-            e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.let("q", e.mb.as_(move("r"), _lo(e, "prec_type")))
+            e.let("x", block()),
+            e.let("r", call("pend", e.v("x"))),
+            e.let("q", e.mb.as_(move("r"), _lo(e, "prec_type"))),
         ),
         "moved": e.seq(
             e.let("x", block()),
@@ -241,7 +241,7 @@ def module(e, kind, mode=APP):
                 ),
             )
         )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
         return top
     top.append(
         e.let(

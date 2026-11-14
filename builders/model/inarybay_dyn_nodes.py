@@ -22,25 +22,9 @@ from .inarybay_dyn_code import (
     node_prelude,
     tuple_cv,
 )
-from .inarybay_dyn_gen import (
-    G,
-    RT,
-    S,
-    cell_get,
-    cell_set,
-    args,
-    codec_spec,
-    ib_call,
-    key,
-    lo,
-    lo_key,
-    push_code,
-    ret_code,
-    seq_codes,
-    throw,
-    up,
-)
-from .gen import cf_impl
+from .inarybay_dyn_gen import RT, cell_get, cell_set, codec_spec, throw
+from .gen import by_constv, cf_impl
+from .iby_snip import G, S, args, ib_call, key, lo, lo_key, object_read, push_code, ret_code, seq_codes, up, with_len
 
 # gen_args modes: what the function of the node is called for
 ARG_MODES = {
@@ -74,9 +58,6 @@ def _make(e, payload):
     return e.call(up(e, e.fld(e.v("tmd"), "make")), e.tup(lo(e, "g"), lo(e, "vh"), payload))
 
 
-CONSTV_KINDS = ["int", "bool", "str", "bytes"]
-
-
 def _cond_expr(e, kind, value):
     """In a snippet: `value` equals the constant `tvv` (lowered) of the constv kind `kind`."""
     if kind == "int":
@@ -86,23 +67,10 @@ def _cond_expr(e, kind, value):
     return e.eq(value, lo(e, "tvv"))
 
 
-def _by_constv(e, build, L=None):
-    """Host: `build(kind)` (a host expression) for the kind of the constv `tv`, its value bound as `tvv`; with `L`
-    the match yields `build`'s value (a valued block per arm)."""
-
-    def arm(kind):
-        bind = e.let("tvv", e.fld(e.v("__tv"), "v"))
-        if L is None:
-            return e.seq(bind, build(kind))
-        return L.block("__cb", bind, build(kind))
-
-    return e.match_of(e.v("tv"), "__tv", None, *[p(kind, arm(kind)) for kind in CONSTV_KINDS])
-
-
 def _tag_cond(e, L, tag_val):
     """Host: the cve of the condition that the tag value (a self-contained snippet expression) equals the variant's
     tag (`tv` bound, a constv)."""
-    return _by_constv(e, lambda kind: S(e, _cond_expr(e, kind, tag_val)), L)
+    return by_constv(e, e.v("tv"), lambda kind: S(e, _cond_expr(e, kind, tag_val)), L.block)
 
 
 def _tag_literal(e, L, type_var):
@@ -113,7 +81,7 @@ def _tag_literal(e, L, type_var):
         "str": lambda: S(e, e.mb.as_(lo(e, "tvv"), e.mb.types_string())),
         "bytes": lambda: S(e, lo(e, "tvv")),
     }
-    return _by_constv(e, lambda kind: lits[kind](), L)
+    return by_constv(e, e.v("tv"), lambda kind: lits[kind](), L.block)
 
 
 def _checked_len(e, L, nn, port_var, n_expr):
@@ -158,16 +126,6 @@ def _len_lets(e, L, port_var):
             ),
         ),
     ]
-
-
-def _with_len(e, L, base_stmts, len_stmts):
-    """Host: the code of `base_stmts`, plus `len_stmts` when the length port's assignment does anything (the
-    crate drops the check with the assignment)."""
-    return e.if_else(
-        e.eq(e.v("lmode"), e.int_of(0)),
-        ret_code(e, S(e, e.seq(*base_stmts))),
-        ret_code(e, S(e, e.seq(*base_stmts, *len_stmts))),
-    )
 
 
 def _fn_call(e, L, fn_field, mode, io_expr=None, result=True):
@@ -506,8 +464,9 @@ def read_node(e, L, top):
             e.seq(
                 _port(e, "p_in", "input"),
                 e.let("tv", e.fld(k, "value")),
-                _by_constv(
+                by_constv(
                     e,
+                    e.v("tv"),
                     lambda kind: ret_code(
                         e,
                         S(
@@ -903,39 +862,8 @@ def _read_scan(e, L, nn, k, elem):
 
 
 def _read_object(e, L, nn, k):
-    ck = e.mb.types_constkey()
-    return e.seq(
-        _port(e, "p_out", "output"),
-        e.let("fields", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
-        e.foreach(
-            e.fld(e.v("node"), "fields"),
-            "f",
-            e.seq(
-                e.let("fp", e.fld(e.v("f"), "port")),
-                e.call_m(
-                    e.v("fields"),
-                    "put",
-                    e.tup(
-                        key(e, e.call_m0(e.fld(e.v("f"), "field"), "name")),
-                        e.eresult_ok(e.mb.types_cve(), S(e, nn.val("fp"))),
-                    ),
-                ),
-            ),
-        ),
-        e.let(
-            "rec",
-            unwrap_cve_m(
-                e,
-                cast_value(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.call_m(e.v("g"), "type", e.fld(k, "type")),
-                    cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
-                ),
-            ),
-        ),
-        ret_code(e, S(e, e.seq(e.let("__o", graft(e, e.v("rec"))), nn.assign("p_out", e.v("__o"), False)))),
+    return object_read(
+        e, e.v("g"), e.fld(k, "type"), lambda: S(e, nn.val("fp")), lambda v: nn.assign("p_out", v, False), None
     )
 
 
@@ -1046,9 +974,8 @@ def write_node(e, L, top):
                 _port(e, "p_len", "len"),
                 _port(e, "p_out", "output"),
                 *_len_lets(e, L, "p_len"),
-                _with_len(
+                with_len(
                     e,
-                    L,
                     [e.let("__b", nn.val("p_out")), _seg_slot(e, L, st, e.v("__b"))],
                     _checked_len(e, L, nn, "p_len", e.fld(e.v("__b"), "len")),
                 ),
@@ -1129,9 +1056,8 @@ def write_node(e, L, top):
                 _port(e, "p_out", "output"),
                 *elem_lets(e, L, elem),
                 *_len_lets(e, L, "p_len"),
-                _with_len(
+                with_len(
                     e,
-                    L,
                     [
                         e.let("__x", nn.val("p_out")),
                         new_w,
@@ -1378,9 +1304,8 @@ def _write_array(e, L, nn, k, elem, nest_write):
             e.seq(
                 _port(e, "p_len", "len"),
                 *_len_lets(e, L, "p_len"),
-                _with_len(
+                with_len(
                     e,
-                    L,
                     [e.let("__xs", nn.val("p_out")), *body_],
                     _checked_len(e, L, nn, "p_len", e.fld(e.v("__xs"), "len")),
                 ),

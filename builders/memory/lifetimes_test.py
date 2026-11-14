@@ -5,6 +5,7 @@ which must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..apps import llvm_setup
+from .. import target_mb as tm
 
 ERR = "err"
 
@@ -174,7 +175,7 @@ def module(e, mode):
                 ),
             )
         )
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     else:
         raise AssertionError(mode)
     return top

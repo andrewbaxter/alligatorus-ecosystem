@@ -397,10 +397,6 @@ def _floor_of(e, typ, ret):
     )
 
 
-
-
-
-
 def _parts_i(e):
     """values.atz's `parts_i` (the module binds `values`), lowered into host code."""
     return e.lower(e.fld(e.v("values"), "parts_i"))
@@ -409,12 +405,6 @@ def _parts_i(e):
 def _part_types(e, typ):
     """The part types by key of the composite type `typ` (one answering `parts_i`)."""
     return bim0(e, _parts_i(e), "part_types", e.fld(lookup(e, xx(e), typ, _parts_i(e)), "value"))
-
-
-
-
-
-
 
 
 def _floor_join_fn(e, x):
@@ -573,21 +563,20 @@ def _assign_checks(e, owned, under):
 
 
 def _assign_store(e, under, target):
-    """The statement storing `tmp` through the under type's `set` over the place `target` (a code value), binding
-    `r` (the store's code value)."""
+    """The statement storing `tmp` (the new under value) into the place `target` (a code value) through values'
+    `elem_put_fn` (the caller destroyed the old value there: the place holds no value, and storage holding no value
+    is filled by put, never by an assignment, which would drop what it holds), binding `r` (the store's code
+    value)."""
     return e.let(
         "r",
         unwrap_cve_m(
             e,
-            bim(
-                e,
-                e.mb.eval_aspect_set(),
-                "set",
-                e.fld(e.v("us"), "value"),
+            e.call(
+                e.lower(e.fld(e.v("values"), "elem_put_fn")),
                 rec_xl(
                     e,
-                    p("target", retag_m(e, target, under, cve_t(e))),
-                    p("value", e.v("tmp")),
+                    p("place", retag_m(e, target, under, cve_t(e))),
+                    p("cv", e.v("tmp")),
                 ),
             ),
         ),
@@ -613,6 +602,34 @@ def _lat_dest(e, dest):
             type_can_convert(e, xx(e), loc(e), _ref_under(e), acc(e, xx(e), dest, "lat_m", "under")),
         ),
     )
+
+
+def _view_under(e):
+    """Statements in an `oref` method binding `vw` to the reference's value as a plain value of its under type: the
+    under's view (values.atz's `view_i`: a composite's owned parts read as owner-typed values, nothing moved) when it
+    has one, the retagged value otherwise."""
+    vi = e.lower(e.fld(e.v("values"), "view_i"))
+    return [
+        e.let("vu", retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e))),
+        e.let("vwi", lookup(e, xx(e), _ref_under(e), vi)),
+        e.let(
+            "vw",
+            e.if_else(
+                e.fld(e.v("vwi"), "is_some"),
+                unwrap_cve_m(
+                    e,
+                    bim(
+                        e,
+                        vi,
+                        "view",
+                        e.fld(e.v("vwi"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("vu"))),
+                    ),
+                ),
+                e.v("vu"),
+            ),
+        ),
+    ]
 
 
 def _borrow_dest(e, dest):
@@ -648,12 +665,6 @@ def _obinding_new(e, inner, owned, ret_inner):
     )
 
 
-
-
-
-
-
-
 def _owned_cands(e, owned, others):
     """Expression: the owned types of a merged binding's branches, this one's first (`merge_gen`'s candidates'
     order)."""
@@ -662,7 +673,9 @@ def _owned_cands(e, owned, others):
         e.seq(
             e.let("__ocl", e.list_new(ty(e), owned)),
             e.foreach(
-                others, "__oco", e.push(e.v("__ocl"), e.call_m(reinterpret(e, e.v("__oco"), "obinding"), "owned", e.tup()))
+                others,
+                "__oco",
+                e.push(e.v("__ocl"), e.call_m(reinterpret(e, e.v("__oco"), "obinding"), "owned", e.tup())),
             ),
             e.mb.return_to("__oca", e.v("__ocl")),
         ),
@@ -677,8 +690,6 @@ def _loans_of(e, typ):
         acc(e, xx(e), typ, "loans_m", "loans"),
         e.list_new(lv(e, "loan_t")),
     )
-
-
 
 
 def _loans_release(e, owned, gen):
@@ -831,8 +842,6 @@ def _lvl_none(e):
     return e.list_new(lv(e, "lvl_rec_t"))
 
 
-
-
 def _level_new(e, owned, ret_inner):
     """The level of a fresh binding of the owned type `owned`: for a leveled type (`leveled_m`), its declared level
     acquired in its set in the set's current generation; else none. A plain type whose under holds level
@@ -943,7 +952,7 @@ def _lvl_release(e, lvl, gen, root, fail):
                     ),
                     fail,
                 ),
-            )
+            ),
         ),
     )
 
@@ -1258,7 +1267,11 @@ def _obinding_impl(e, x):
                                 e.v("m"),
                                 # the merged generation continues one branch's table: that branch's value, whose
                                 # loans' borrows are the ones there
-                                e.call_m(_owned_cands(e, in_(e, "owned"), a(e, "others")), "get", e.call_m(tr(e), "merge_pick", e.tup())),
+                                e.call_m(
+                                    _owned_cands(e, in_(e, "owned"), a(e, "others")),
+                                    "get",
+                                    e.call_m(tr(e), "merge_pick", e.tup()),
+                                ),
                                 in_(e, "moved"),
                                 e.v("mgen"),
                                 in_(e, "id"),
@@ -1316,7 +1329,9 @@ def _owned(e, x):
             p(
                 "with_loans",
                 e.mb.as_(
-                    mk(e, "owned", p("under", in_(e, "under")), p("destroy", in_(e, "destroy")), p("loans", e.v("arg"))),
+                    mk(
+                        e, "owned", p("under", in_(e, "under")), p("destroy", in_(e, "destroy")), p("loans", e.v("arg"))
+                    ),
                     ty(e),
                 ),
             ),
@@ -1764,6 +1779,27 @@ def _oref(e, x):
             ),
         )
     )
+    # The view: the owned value as a plain value of its owner type (what a borrow of it, or of a composite holding
+    # it, carries): the under's view when it has one (a composite's parts viewed), nothing moved. No use is recorded:
+    # the borrow taking the view records its own.
+    x.append(
+        e.impl_interface(
+            e.v("oref"),
+            e.fld(e.v("values"), "view_i"),
+            p(
+                "view",
+                body(
+                    e,
+                    e.if_only(
+                        in_(e, "moved"),
+                        ret_m(e, err_cve(e, loc(e), "use of a moved owned value")),
+                    ),
+                    *_view_under(e),
+                    e.ret(ok_cve(e, retag_m(e, e.v("vw"), in_(e, "owned"), cve_t(e)))),
+                ),
+            ),
+        )
+    )
     self_type(
         e,
         x,
@@ -1800,7 +1836,7 @@ def _oref(e, x):
                         e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
-                    for aid in ["leaves_id", "plain_id"]
+                    for aid in ["leaves_id", "plain_id", "view_id"]
                 ],
                 lunion_dispatch(
                     e,
@@ -1852,8 +1888,11 @@ def _oref(e, x):
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
-                    # over the under itself or what it reads as (an owner's under), or over a type it converts to (an
-                    # upcast), the binding as the root
+                    # the value the borrow carries is the view (an owned part of a composite reads as an owner-typed
+                    # value: no materialization of the borrow moves it out of its owner); over the under itself or
+                    # what it reads as (an owner's under), or over a type it converts to (an upcast), the binding as
+                    # the root
+                    *_view_under(e),
                     e.let(
                         "uc",
                         e.if_else(
@@ -1862,17 +1901,8 @@ def _oref(e, x):
                                 is_equal(e, xx(e), _ref_under(e), e.v("du")),
                                 is_owner_over(e, _ref_under(e), e.v("du")),
                             ),
-                            retag_m(e, a(e, "cv"), e.v("du"), cve_t(e)),
-                            unwrap_cve_m(
-                                e,
-                                cast_value(
-                                    e,
-                                    xx(e),
-                                    loc(e),
-                                    e.v("du"),
-                                    retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e)),
-                                ),
-                            ),
+                            retag_m(e, e.v("vw"), e.v("du"), cve_t(e)),
+                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("vw"))),
                         ),
                     ),
                     ret_m(
@@ -2115,7 +2145,9 @@ def _oref(e, x):
                             None,
                             p(
                                 "none",
-                                ret_m(e, err_cve(e, loc(e), "assignment to an owned binding that is no longer in scope")),
+                                ret_m(
+                                    e, err_cve(e, loc(e), "assignment to an owned binding that is no longer in scope")
+                                ),
                             ),
                             p("some", reinterpret(e, e.v("__g"), "obinding")),
                         ),
@@ -2722,10 +2754,6 @@ def _leveled_fn(e, x):
         result=("rec", [("type", "type")]),
         arg=("rec", [("type", "type"), ("set", "voc"), ("level", "int")]),
     )
-
-
-
-
 
 
 def _derive_fns(e, x):

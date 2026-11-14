@@ -43,6 +43,7 @@ from ..merman.merman_editor import FILE as EDITOR_FILE
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from ..wasm import math_wasm
 from ..wasm.kit import Kit, as_seq
+from .. import target_mb as tm
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
 
@@ -457,7 +458,7 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), e.call_m0(e.v("m"), "render"))))
+        self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
         return self.fin
 
     # --- staged ---

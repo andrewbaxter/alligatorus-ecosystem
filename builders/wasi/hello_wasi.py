@@ -1,6 +1,6 @@
 """hello-wasi.atz / hello-wasi-wat.atz: wasm module printing a message via WASI fd_write."""
 
-from ..target_mb import conv
+from ..target_mb import conv, module_must
 from ..wasm.wat import bind_types
 
 MESSAGE = "hello wasi!\n"
@@ -52,13 +52,8 @@ def module(e, mode):
                     e.p("mod", e.v("m")),
                     e.p("name", e.s("iov")),
                     e.p("elem", e.v("t_u32")),
-                    e.p(
-                        "values",
-                        e.tup(
-                            e.call_m(e.v("m"), "addr", e.v("hello")),
-                            e.n(len(MESSAGE.encode())),
-                        ),
-                    ),
+                    e.p("values", e.tup(e.n(0), e.n(len(MESSAGE.encode())))),
+                    e.p("relocs", e.tup(e.rec(e.p("index", e.n(0)), e.p("decl", e.v("hello"))))),
                 ),
             ),
         )
@@ -73,6 +68,7 @@ def module(e, mode):
                     e.p("name", e.s("nwritten")),
                     e.p("elem", e.v("t_u32")),
                     e.p("values", e.tup(e.n(0))),
+                    e.p("relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))),
                 ),
             ),
         )
@@ -113,9 +109,9 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), module_must(e, e.call_m0(e.v("m"), "render")))))
     elif mode == WAT:
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("m"), "render"), "wat")))
+        top.append(e.call(e.mb.log(), e.fld(module_must(e, e.call_m0(e.v("m"), "render")), "wat")))
     else:
         raise AssertionError(mode)
     return top
