@@ -25,6 +25,8 @@ PARTS = {
     "zic_compiler": 1,
     "tzdb": 3,
     "tzdb_compile": 0,
+    "fmt_util": 1,
+    "fmt_temporal": 3,
     "fmt_rfc2822": 2,
 }
 

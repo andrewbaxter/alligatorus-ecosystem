@@ -410,6 +410,8 @@ BOUNDS = [
     Bound("span_nanoseconds", "i64", I64_MIN + 1, I64_MAX, "nanoseconds"),
     Bound("span_multiple", "i64", I64_MIN + 1, I64_MAX, "span multiple"),
     Bound("signed_duration_seconds", "i64", I64_MIN, I64_MAX, "signed duration seconds"),
+    # a printer's precision (jiff's `u8`: fmt_temporal.py)
+    Bound("fmt_precision", "i16", 0, 255, "precision"),
 ]
 
 BOUND = {b.name: b for b in BOUNDS}
@@ -564,6 +566,8 @@ from . import (  # noqa: E402
     zic_compiler,
     tzdb,
     tzdb_compile,
+    fmt_util,
+    fmt_temporal,
     fmt_rfc2822,
 )
 
@@ -588,6 +592,8 @@ AREAS = [
     zic_compiler,
     tzdb,
     tzdb_compile,
+    fmt_util,
+    fmt_temporal,
     fmt_rfc2822,
 ]
 

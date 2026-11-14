@@ -21,6 +21,7 @@ import sys
 from . import spec
 from . import (
     fmt_rfc2822,
+    fmt_temporal,
     posix,
     relative,
     round as round_,
@@ -180,7 +181,21 @@ def error_of(text):
     context wraps the others'; fmt_rfc2822.py, whose parse contexts wrap others' errors; tzif.py, whose footer errors
     wrap posix.py's; relative.py, whose context chains wrap errors round.py's and span.py's patterns match; then
     round.py, span.py, posix.py, zic.py, tz.py, tzdb.py)."""
-    for area in [fmt_rfc2822, zoned, zoned_arith, zoned_relative, tzif, relative, round_, span, posix, zic, tz, tzdb]:
+    for area in [
+        fmt_rfc2822,
+        fmt_temporal,
+        zoned,
+        zoned_arith,
+        zoned_relative,
+        tzif,
+        relative,
+        round_,
+        span,
+        posix,
+        zic,
+        tz,
+        tzdb,
+    ]:
         found = area.oracle_error(text)
         if found is not None:
             return found
