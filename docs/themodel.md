@@ -118,3 +118,40 @@ The target producers for wasm and llvm and the generators over them are not writ
 Decided 2026-11-10: recursive fields are owned heap data; map/set get keys with destructors (owned keys, borrowed
 lookups) and iteration; text-wasm gets 64-bit int text; every model type kind has a declare/impl split on every
 target.
+
+## llvm (2026-11-12)
+
+- `themodel-llvm.atz`: `build(model)` is a constant function (types are made in the caller's context): structs are
+  declared llvm records (`h_record_declare`, then `h_record_impl` by field name), unions declared unions
+  (`union.declare` over the variant names, then `union.impl`), every type declared first and each implemented after
+  the types it holds by value (a type holding itself, directly or through options or lists, needs a box and is a
+  compile error of `build`). Refs: `i1`, `i8`..`i64`/`u8`..`u64`, `f32`/`f64`, strings and bytes the owned byte vec
+  (text as UTF-8), lists owned vecs, options option-llvm's, maps map-llvm's (keys need hash and eq), named the declared
+  type. The graph caches every collection type by ref text; `type_of`/`list_of`/`option_of`/`map_of` make new ones
+  for generators (failing host functions taking the caller's `xx`). Test: tests/model/themodel-llvm-test.att.
+- Compiler: a `match` case's (and the fallback's) value now leaves through the target's `return` hook before the
+  case's payload binding drops: a case yielding a field read of its payload (`pp.points.len`) was read after the
+  payload's drop freed it.
+
+### inarybay-llvm (design)
+
+`inarybay-llvm.atz` generates readers and writers for llvm from an inarybay.atz schema over a themodel-llvm graph,
+consulting inarybay.atz's plan as the dynamic generator does; the per-node code is its own.
+
+- One llvm function per top-level scope and pass (`read_<prefix>`, `write_<prefix>`) and per procedure; nested scopes
+  (variants, options, sized, captured and positioned regions, array elements) are inline blocks of their function.
+- Values: every slot of a scope (a net it owns, a serial node's segment, a custom node's write result) is a local
+  binding named by the slot's unique key, declared when the scope's block opens (an option of the value's type,
+  scalars included), so every node of the scope and of the scopes inside it reaches it by name; the snippets a
+  node's code is made of see the bindings of the blocks around them, as the dynamic generator's nested states do.
+- Reading: the bytes are a borrowed byte vec; the position and the end of the current region are locals; a value is
+  stored when produced and taken (moved out of its slot) by the one structure that holds it (an object's field, a
+  scope's root, a variant's payload, a list's element, an option's value); every other node reads it borrowed.
+- Writing: the value is a borrow parameter; what a scope's structure yields (an object's fields, a variant's payload,
+  an option's value, a list's element, a passed-through region element) is an expression over the borrow, not a
+  stored copy; what nodes compute (custom results, lengths, tags, presence, captured bytes) is stored. Segments are
+  owned byte vecs (a fixed range's zeroed to its length, written in place by its sub-ports), streamed in order after
+  the value phase, nested scopes into buffers of their own, as on the dynamic target.
+- Errors: llvm exceptions (`fn_throws`), the error a plain record `{kind, node, offset}`: `kind` the dynamic
+  generator's union of failures with int payloads, `node` the node's id as a C string, `offset` -1 for a write
+  error.

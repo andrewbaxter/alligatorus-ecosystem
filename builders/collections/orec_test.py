@@ -8,7 +8,10 @@ number of the first step whose count was wrong (100 + the number for a count che
   bound out of the record (moved); the record bound to another, passed by value, read from a temporary;
 - the owned type over the record (`orec`): the same, plus `move()`, the field assigned, the value passed to an owned
   parameter; an owned type over a record with no owned field bound to another (nothing drops);
-- owned bindings: bound to another, passed to an owned parameter;
+- owned bindings: bound to another, passed to an owned parameter; an owned block borrowed whole twice; an owned
+  record borrowed whole, read through the borrow (a field, a field borrowed, a field bound: a borrow), the record
+  read after, passed to a function taking its borrow (a field read, a field borrowed there) directly and as a
+  bound borrow, and read after; an owned vec borrowed whole;
 - partial moves: a field moved out in both branches, revived by assignment, moved out of a parameter in the callee;
   the whole record assigned; a record with two owned fields bound and passed;
 - unions: matched with the payload moved into the case, assigned, passed, matched with the payload left alone, a
@@ -23,8 +26,11 @@ number of the first step whose count was wrong (100 + the number for a count che
   temporaries, a nested call's result returned, a result over two inputs.
 
 ERR_<step> (llvm) builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
-moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); a
-union used whole after a case moved its payload out (`umuse`); a vec element bound in place (`vbind`); lifetime
+moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); an
+owned option field moved out with `move()` twice (`fmv2`), in one branch only (`fmvbr1`) or the record used whole
+after it (`fmvw`); a
+union used whole after a case moved its payload out (`umuse`); a field taken as owned (moved out) through a whole borrow of the
+record (`bwmv`) or through a borrowed record parameter (`bpmv`); a vec element bound in place (`vbind`); lifetime
 functions: two mutable results of one owner at once (`lftwo`), the owner reassigned while a result lives (`lfset`), a
 local's borrow returned (`lfbad`), a nested call's result held while the owner is used again (`lfnest2`), one of two
 inputs reassigned while the result lives (`lftwoin2`), a shared input as a mutable result (`lfrefmut`), a call over
@@ -53,6 +59,11 @@ ERR_STEPS = [
     "lftwoin2",
     "lfrefmut",
     "lfchain",
+    "fmv2",
+    "fmvbr1",
+    "fmvw",
+    "bwmv",
+    "bpmv",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -65,6 +76,11 @@ RUN_STEPS = [
     ("tmp", 1),
     ("own", 1),
     ("own_ref", 1),
+    ("blk_wref", 1),
+    ("own_wref", 1),
+    ("own_pref", 1),
+    ("own_prefb", 1),
+    ("vwref", 1),
     ("own_bind", 1),
     ("own_mv", 1),
     ("own_pass", 1),
@@ -90,6 +106,16 @@ RUN_STEPS = [
     ("vec", 1),
     ("opt", 1),
     ("union", 1),
+    ("ubound", 1),
+    ("obound", 1),
+    ("vbound", 1),
+    ("ropt", 1),
+    ("ropt_mv", 1),
+    ("ropt_pass", 1),
+    ("ropt_tu", 1),
+    ("ropt_u", 1),
+    ("ropt_fmv", 1),
+    ("ropt_fmvb", 1),
     ("vown", 1),
     ("vat", 1),
     ("vref", 1),
@@ -189,6 +215,7 @@ def module(e, kind, mode=APP):
     top.append(e.let("rows", e.call(e.fld(e.v("vec"), "type"), e.v("rec_t"))))
     top.append(e.let("rows_new", e.fld(e.v("rows"), "new")))
     top.append(e.let("rows_own", e.fld(e.v("rows"), "own")))
+    top.append(e.let("rows_ref", e.fld(e.v("rows"), "ref")))
     top.append(e.let("option", e.import_local("option", "option-wasm.atz" if wasm else "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
     top.append(e.let("orow_some", e.fld(e.v("orow"), "some")))
@@ -222,8 +249,32 @@ def module(e, kind, mode=APP):
         )
     )
     top.append(e.let("u_b", e.call(e.fld(e.fld(e.v("ui2"), "make"), "get"), e.s("b"))))
+    # a record holding an option of an owned block, and a union over it
+    top.append(e.let("oblk", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
+    top.append(e.let("oblk_some", e.fld(e.v("oblk"), "some")))
+    top.append(
+        e.let(
+            "ropt_t",
+            e.call(e.fld(lib, "record"), e.rec(e.p("o", e.fld(e.v("oblk"), "type")), e.p("n", e.v("t_i32")))),
+        )
+    )
+    top.append(e.let("ud3", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("ro"), e.s("none")))))
+    top.append(
+        e.let(
+            "ui3",
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(
+                    e.p("union", e.fld(e.v("ud3"), "raw")),
+                    e.p("payloads", e.rec(e.p("ro", e.v("ropt_t")), e.p("none", e.fld(lib, "unit")))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("u_ro", e.call(e.fld(e.fld(e.v("ui3"), "make"), "get"), e.s("ro"))))
     top.append(fn_dep("usink", ["q"], ["u_t"], "t_void", e.seq()))
     top.append(fn_dep("sink", ["q"], ["rec_t"], "t_void", e.seq()))
+    top.append(fn_dep("rosink", ["q"], ["ropt_t"], "t_void", e.seq()))
     top.append(fn_dep("take_a", ["q"], ["rec_t"], "t_void", e.seq(e.let("qa", e.fld(e.v("q"), "a")))))
     top.append(fn_dep("bsink", ["q"], ["blk_type"], "t_void", e.seq()))
     top.append(
@@ -252,6 +303,26 @@ def module(e, kind, mode=APP):
     for f in ["type", "own"]:
         top.append(e.let("oprec_" + f, e.fld(e.v("oprec"), f)))
     top.append(fn_dep("osink", ["q"], ["orec_type"], "t_void", e.seq()))
+    top.append(
+        fn_dep(
+            "osinkr",
+            ["q"],
+            ["orec_ref"],
+            "t_void",
+            e.seq(e.let("qn", e.fld(e.v("q"), "n")), e.let("qa", e.mb.as_(e.fld(e.v("q"), "a"), _lo(e, "blk_ref")))),
+        )
+    )
+    if err == "bpmv":
+        # a field taken as owned through a borrowed record parameter
+        top.append(
+            fn_dep(
+                "pmv",
+                ["q"],
+                ["orec_ref"],
+                "t_void",
+                e.seq(e.let("x", e.mb.as_(e.fld(e.v("q"), "a"), _lo(e, "blk_type")))),
+            )
+        )
 
     def block():
         heap = e.fld(_lo(e, "heap"), "malloc") if wasm else e.fld(_lo(e, "c"), "malloc")
@@ -302,6 +373,15 @@ def module(e, kind, mode=APP):
     def ovec():
         return e.let("v", e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own")))
 
+    def fmove():
+        return e.call(e.fld(e.fld(e.v("r"), "o"), "move"), e.tup())
+
+    def ropt():
+        return e.mb.as_(
+            e.rec(e.p("o", e.call(_lo(e, "oblk_some"), block())), e.p("n", e.mb.as_(e.n(1), _lo(e, "t_i32")))),
+            _lo(e, "ropt_t"),
+        )
+
     def push():
         return e.call(e.fld(e.v("v"), "push"), row())
 
@@ -337,6 +417,33 @@ def module(e, kind, mode=APP):
             "own": e.seq(e.let("r", row("orec_own"))),
             "own_ref": e.seq(
                 e.let("r", row("orec_own")), e.let("b", e.mb.as_(e.fld(e.v("r"), "a"), _lo(e, "blk_ref")))
+            ),
+            "own_wref": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                e.let("n", e.fld(e.v("b"), "n")),
+                e.let("ba", e.mb.as_(e.fld(e.v("b"), "a"), _lo(e, "blk_ref"))),
+                e.let("bb", e.fld(e.v("b"), "a")),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            "own_pref": e.seq(e.let("r", row("orec_own")), call("osinkr", e.v("r")), e.let("n2", e.fld(e.v("r"), "n"))),
+            "own_prefb": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                call("osinkr", e.v("b")),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            "bpmv": e.seq(e.let("r", row("orec_own")), call("pmv", e.v("r"))),
+            "bwmv": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                e.let("x", e.mb.as_(e.fld(e.v("b"), "a"), _lo(e, "blk_type"))),
+            ),
+            "vwref": e.seq(ovec(), push(), e.let("b", e.mb.as_(e.v("v"), _lo(e, "rows_ref")))),
+            "blk_wref": e.seq(
+                e.let("x", block()),
+                e.let("p", e.mb.as_(e.v("x"), _lo(e, "blk_ref"))),
+                e.let("p2", e.mb.as_(e.v("x"), _lo(e, "blk_ref"))),
             ),
             "own_bind": e.seq(e.let("r", row("orec_own")), e.let("b", e.fld(e.v("r"), "a"))),
             "own_mv": e.seq(e.let("r", row("orec_own")), e.let("r2", e.v("r"))),
@@ -392,6 +499,29 @@ def module(e, kind, mode=APP):
             "vec": e.seq(e.let("v", call("rows_new")), push()),
             "opt": e.seq(e.let("o", call("orow_some", row()))),
             "union": e.seq(e.let("u", call("u_row", row()))),
+            # a bound record with an owned field moved into a union, an option and a vec
+            "ubound": e.seq(e.let("r", row()), e.let("u", call("u_row", e.v("r")))),
+            "obound": e.seq(e.let("r", row()), e.let("o", call("orow_some", e.v("r")))),
+            "vbound": e.seq(e.let("r", row()), ovec(), e.call(e.fld(e.v("v"), "push"), e.v("r"))),
+            # a record holding an option of an owned value: bound, moved, passed, put in a union
+            "ropt": e.seq(e.let("r", ropt())),
+            "ropt_mv": e.seq(e.let("r", ropt()), e.let("r2", e.v("r"))),
+            "ropt_pass": e.seq(e.let("r", ropt()), call("rosink", e.v("r"))),
+            "ropt_tu": e.seq(e.let("u", call("u_ro", ropt()))),
+            "ropt_u": e.seq(e.let("r", ropt()), e.let("u", call("u_ro", e.v("r")))),
+            # the owned option field moved out (`move()` on the field's reference) and its payload moved into the case
+            "ropt_fmv": e.seq(
+                e.let("r", ropt()),
+                e.match_of(fmove(), "fb", None, e.p("some", e.seq(e.let("fb2", e.v("fb")))), e.p("none", e.seq())),
+            ),
+            # moved out in both branches
+            "ropt_fmvb": e.seq(
+                e.let("r", ropt()),
+                e.if_else(e.eq(cell(), e.n(base)), e.seq(e.let("x", fmove())), e.seq(e.let("y", fmove()))),
+            ),
+            "fmv2": e.seq(e.let("r", ropt()), e.let("x", fmove()), e.let("y", fmove())),
+            "fmvbr1": e.seq(e.let("r", ropt()), e.if_only(e.eq(cell(), e.n(base)), e.seq(e.let("x", fmove())))),
+            "fmvw": e.seq(e.let("r", ropt()), e.let("x", fmove()), call("rosink", e.v("r"))),
             "vown": e.seq(ovec(), push()),
             "vat": e.seq(ovec(), push(), e.let("k", e.fld(at0(), "n"))),
             "vref": e.seq(ovec(), push(), e.let("b", e.mb.as_(e.fld(at0(), "a"), _lo(e, "blk_ref")))),

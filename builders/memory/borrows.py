@@ -17,6 +17,7 @@ from .. import target_mb as tm
 
 from ..eco_mb import p
 from ..target_mb import (
+    value_type,
     drop_i,
     drop_id,
     a,
@@ -109,10 +110,10 @@ def retag_use(e, res, type_):
     return use_then(e, res, lambda u: as_er(e, retag(e, u, type_), cve_t(e)), cve_t(e))
 
 
-def under_bind(e, label, under, br_t, between=()):
+def under_bind(e, label, under, br_t, between=(), value=None):
     """Statements opening a wrapping type's `bind`: `ub` the under type `under`'s bind aspect (an error, as
-    `label`, without one), `between` (statements before the value is handed down), `v` the value retagged to the
-    under type and `r` the under's bind result."""
+    `label`, without one), `between` (statements before the value is handed down), `v` the value handed down (`value`;
+    the value retagged to the under type by default) and `r` the under's bind result."""
     return [
         e.let("ub", lookup(e, xx(e), under, e.mb.eval_aspect_bind())),
         e.if_only(
@@ -127,7 +128,7 @@ def under_bind(e, label, under, br_t, between=()):
             ),
         ),
         *between,
-        e.let("v", retag_m(e, a(e, "cv"), under, br_t)),
+        e.let("v", retag_m(e, a(e, "cv"), under, br_t) if value is None else value),
         e.let(
             "r",
             unwrap_m(
@@ -342,6 +343,19 @@ def dispatch(e, own_ids, fallback):
     for id_ in own_ids:
         branches.append((e.eq(a(e, "key"), id_), e.opt_some(e.mb.types_aspect(), outer(e))))
     return e.mb.if_of(branches, fallback)
+
+
+def key_of(e, xx_, loc_):
+    """The function compile the context `xx_` stands for, as a constkey: its target's `fn_id` (values.atz's
+    `fn_id_i`, the target reinterpreted as it), or the fixed key of a target without one (the dynamic target
+    compiles no function bodies with lifetimes)."""
+    fi = e.lower(e.fld(e.v("values"), "fn_id_i"))
+    return e.match_er(
+        e.call(e.mb.reinterpret(), e.tup(loc_, e.fld(xx_, "target"), fi)),
+        "__ft",
+        e.mb.as_(bim0(e, fi, "fn_id", e.v("__ft")), e.mb.types_constkey()),
+        e.mb.as_(e.lower(e.fld(e.v("values"), "no_fn_key")), e.mb.types_constkey()),
+    )
 
 
 def tr(e):
@@ -1989,7 +2003,10 @@ def _lborrow(e, x):
 
     # Binding: a declared borrow type, or a derived reference to an owned thing (at the kind it allows: cast it to
     # its ref type to hold less), binds as a tracked borrow (registered with its root when it has one; a root itself
-    # for what is derived from it); a derived plain reference binds a copy.
+    # for what is derived from it); a derived plain reference binds a copy. A borrow of an owned composite (an under
+    # with a view, values.atz's `view_i`) hands its value down as the borrow it is: the composite binds a value of its
+    # own type by parts (an owned composite's parts track their moves) and anything else whole, so the owner keeps
+    # its parts.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2004,6 +2021,15 @@ def _lborrow(e, x):
                         under(),
                         br_t,
                         between=[e.let("__u", use_(bk(e, False), br_t)), release()],
+                        value=e.if_else(
+                            and_b(
+                                e,
+                                has_owned(e, in_(e, "owned")),
+                                e.fld(lookup(e, xx(e), under(), e.lower(e.fld(e.v("values"), "view_i"))), "is_some"),
+                            ),
+                            a(e, "cv"),
+                            retag_m(e, a(e, "cv"), under(), br_t),
+                        ),
                     ),
                     e.if_only(
                         and_b(
@@ -2013,7 +2039,7 @@ def _lborrow(e, x):
                         ),
                         ret_m(e, e.eresult_ok(br_t, e.v("r"))),
                     ),
-                    e.let("gen", e.call_m(tr(e), "cur_gen", e.tup())),
+                    e.let("gen", e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e)))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.if_only(
                         has_origin(e, in_(e, "origin")),
@@ -2102,13 +2128,27 @@ def _lborrow(e, x):
                 "initial_bind",
                 body(
                     e,
-                    *under_initial_bind(e, "reference", under(), slot_retagged(e, under())),
+                    # (a borrow of an owned composite hands its slots down as the borrow they are, as `bind` does)
+                    *under_initial_bind(
+                        e,
+                        "reference",
+                        under(),
+                        e.if_else(
+                            and_b(
+                                e,
+                                has_owned(e, in_(e, "owned")),
+                                e.fld(lookup(e, xx(e), under(), e.lower(e.fld(e.v("values"), "view_i"))), "is_some"),
+                            ),
+                            a(e, "slot"),
+                            slot_retagged(e, under()),
+                        ),
+                    ),
                     e.ret(
                         e.eresult_ok(
                             binding_t(e),
                             lbb(
                                 e.v("r"),
-                                e.call_m(tr(e), "cur_gen", e.tup()),
+                                e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e))),
                                 e.call_m(tr(e), "next_id", e.tup()),
                             ),
                         )

@@ -19,6 +19,7 @@ from ..memory.borrows import (
     is_lb_over,
     is_mut,
     is_owner_over,
+    key_of,
     lb,
     lb_acc,
     merge_gen,
@@ -299,7 +300,7 @@ def _bound_of(e, sh, ut, br, br_t):
                                     e.call_m(e.v("btag"), "get", e.int_of(0)),
                                     e.v("bparts"),
                                     _active_all(e, sh, ut),
-                                    e.call_m(tr(e), "cur_gen", e.tup()),
+                                    e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e))),
                                     e.call_m(tr(e), "next_id", e.tup()),
                                 ),
                             ),
@@ -976,6 +977,7 @@ def _bound_ref(e, sh, x):
                     asp_id(e, "union"),
                     asp_id(e, "bind"),
                     asp_id(e, "set"),
+                    asp_id(e, "field"),
                     drop_id(e),
                     lv(e, "uref_m_id"),
                 ]
@@ -1029,6 +1031,49 @@ def _bound_ref(e, sh, x):
                 )
             ),
         ),
+    )
+    # `move()`: the union taken whole as itself (the cast a parameter, a return or a store makes: the binding ends
+    # moved), wherever the reference was reached (a binding, or a field of a record); a union has no other fields
+    tm.def_obj(e, x, "umove", "union move", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
+    tm.call_object(
+        e,
+        x,
+        "umove",
+        "union move",
+        body(
+            e,
+            e.ret(cast_value(e, xx(e), loc(e), acc(e, xx(e), in_(e, "ref"), "uref_m", "ut"), in_(e, "self"))),
+        ),
+    )
+    x.append(
+        e.impl_interface(
+            e.v("uref"),
+            tm.asp_iface(e, "field"),
+            p(
+                "field",
+                body(
+                    e,
+                    e.if_only(
+                        tm.key_eq(e, a(e, "key"), "move"),
+                        tm.ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                cv_of(
+                                    e,
+                                    code_none(e, loc(e)),
+                                    e.call(
+                                        e.eval_builtin("value_empty"),
+                                        mk(e, "umove", p("ref", outer(e)), p("self", a(e, "value"))),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.ret(tm.err_cve(e, loc(e), "a union has no fields (its payload is read with `match`)")),
+                ),
+            ),
+        )
     )
     # bound: loaded whole into the new binding
     x.append(

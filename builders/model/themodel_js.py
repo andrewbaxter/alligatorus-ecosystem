@@ -121,10 +121,7 @@ MAP_PARTS = [("type", "eval_type"), ("entry", "eval_type"), ("new", "eval_value"
 
 def _map_obj(e, top):
     """The map info: an object (so it lifts into the code a generator makes), its parts read by accessor methods."""
-    top.append(e.let("mapinfo", e.def_object(e.v("d"), "themodel-js map")))
-    top.append(e.object_impl(e.v("mapinfo"), e.rec(*[p(n, getattr(e.mb, t_)()) for n, t_ in MAP_PARTS])))
-    for n, t_ in MAP_PARTS:
-        _method(e, top, "mapinfo", n, e.tup(), getattr(e.mb, t_)(), e.seq(e.ret(_in(e, n))))
+    gen.parts_object(e, top, "mapinfo", "themodel-js map", MAP_PARTS)
 
 
 def _new_map(e, key_t, value_t):

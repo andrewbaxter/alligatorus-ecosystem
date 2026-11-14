@@ -48,6 +48,7 @@ def module(e):
                 e.p("name", e.s("pixels")),
                 e.p("elem", e.v("t_u8")),
                 e.p("values", e.tup(*[e.n(b) for b in PIXELS])),
+                e.p("relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))),
             ),
         ),
     )

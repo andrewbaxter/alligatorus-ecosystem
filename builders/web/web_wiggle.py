@@ -345,6 +345,9 @@ def module(e):
                         e.p("name", e.s(name)),
                         e.p("elem", e.v("t_i32")),
                         e.p("values", e.tup(*zeros)),
+                        e.p(
+                            "relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))
+                        ),
                     ),
                 ),
             )

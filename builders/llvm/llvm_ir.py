@@ -174,8 +174,47 @@ RANGE_METHODS = target_mb.ITERATOR_METHODS
 
 
 def _sip_hash(e, *args, **kw):
-    """`target_mb.sip_hash` over the llvm function dependency (its `siphash13_u64` is not strict)."""
-    return sip_hash(e, *args, dep_fields=(e.p("strict", e.b(False)),), **kw)
+    """`target_mb.sip_hash` over the llvm function dependency (its `siphash13_u64` is not strict): the module's identities and
+    its one SipHash cell (held by every builder, `sip_cell`; its unit compiled when the module compiles,
+    `c_sip_dep`)."""
+    return sip_hash(
+        e,
+        *args,
+        key_id=lv(e, "sip_key_id"),
+        fn_id=lv(e, "sip_fn_id"),
+        dep_fields=(
+            e.p("strict", e.b(False)),
+            e.p("cell", e.call_m(e.v("sipmod"), "sip_cell", e.tup())),
+            e.p("sip", e.call_m(e.v("sipmod"), "sip_cell", e.tup())),
+        ),
+        **kw,
+    )
+
+
+def _siphash_t(e):
+    """The SipHash function's type, in a body binding `sh_i64` and `sh_i32`: (i64, i64, i64) -> i32."""
+    return mk(
+        e,
+        "lt_fn",
+        e.p("params", e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64"))),
+        e.p("ret", e.v("sh_i32")),
+        e.p("varargs", e.b(False)),
+        e.p("throws", e.opt_none(ty(e))),
+    )
+
+
+def _sip_fields(e):
+    """The SipHash dependency's fields (`_dep_compile`): the module's identity and cell, its staged body."""
+    return {
+        "id": lv(e, "sip_fn_id"),
+        "name": e.s(target_mb.SIP_NAME),
+        "params": e.list_new(str_(e), *[e.s(n) for n in target_mb.SIP_PARAMS]),
+        "ty": _siphash_t(e),
+        "body": e.stage(target_mb.siphash_body(e)),
+        "strict": e.b(False),
+        "cell": e.v("cell"),
+        "sip": e.v("cell"),
+    }
 
 
 def _unwrap_s(e, res):
@@ -1038,17 +1077,7 @@ def _int_hash_body(e):
                             e.p("count", e.int_of(2)),
                         ),
                     ),
-                    mk(
-                        e,
-                        "lt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                        e.p("varargs", e.b(False)),
-                        e.p("throws", e.opt_none(ty(e))),
-                    ),
+                    _siphash_t(e),
                     _xmod_must(e),
                     [],
                     e.v("keyp"),
@@ -1067,17 +1096,7 @@ def _int_hash_body(e):
                             e.p("count", e.int_of(2)),
                         ),
                     ),
-                    mk(
-                        e,
-                        "lt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                        e.p("varargs", e.b(False)),
-                        e.p("throws", e.opt_none(ty(e))),
-                    ),
+                    _siphash_t(e),
                     _xmod_must(e),
                     [],
                     e.v("keyp"),
@@ -1120,17 +1139,7 @@ def _ptr_hash_body(e):
                         e.p("count", e.int_of(2)),
                     ),
                 ),
-                mk(
-                    e,
-                    "lt_fn",
-                    e.p(
-                        "params",
-                        e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                    ),
-                    e.p("ret", e.v("sh_i32")),
-                    e.p("varargs", e.b(False)),
-                    e.p("throws", e.opt_none(ty(e))),
-                ),
+                _siphash_t(e),
                 _xmod_must(e),
                 [],
                 e.v("keyp"),
@@ -2125,8 +2134,9 @@ def _composite_impls(e, x):
         ),
     )
     # A literal composes when a part is an llvm value: those parts are the components (their code run in literal
-    # order, the aggregate built by an `insertvalue` chain), the constant parts are held in the type (their code
-    # run too); a part without a value, or with errors, keeps the literal a host record.
+    # order, here, so a part's exception landings made while it was evaluated still follow the parts before it; the
+    # aggregate is built by an `insertvalue` chain over their values), the constant parts are held in the type
+    # (their code run too); a part without a value, or with errors, keeps the literal a host record.
     fn_impl(
         e,
         x,
@@ -2139,6 +2149,9 @@ def _composite_impls(e, x):
             e.let("held", _held_new(e)),
             e.let("st", e.map_new(e.mb.types_constkey(), ty(e))),
             e.let("sv", e.map_new(e.mb.types_constkey(), cve_t(e))),
+            # the llvm parts' code, in literal order: carried by the first component (every use of the components
+            # runs their code in component order, so all of it runs first, once, as the literal was evaluated)
+            e.let("lit", _insts_new(e)),
             count_let(e, "n"),
             e.foreach(
                 a(e, "parts"),
@@ -2172,7 +2185,12 @@ def _composite_impls(e, x):
                                     ),
                                 ),
                             ),
-                            e.call_m(e.v("sv"), "put", e.tup(e.v("kn"), e.v("c"))),
+                            append_code(e, e.v("lit"), cve_code(e, e.v("c"))),
+                            e.call_m(
+                                e.v("sv"),
+                                "put",
+                                e.tup(e.v("kn"), cv_of(e, code_none(e, a(e, "loc")), cve_value(e, e.v("c")))),
+                            ),
                             e.incr(e.fld(e.v("n"), "v")),
                         ),
                         e.seq(
@@ -2200,7 +2218,16 @@ def _composite_impls(e, x):
                     e.call_m(e.v("st"), "has", e.v("k")),
                     e.seq(
                         push(e, e.v("elems"), e.call_m(e.v("st"), "get", e.v("k"))),
-                        push(e, e.v("comps"), e.call_m(e.v("sv"), "get", e.v("k"))),
+                        e.let("sc", e.call_m(e.v("sv"), "get", e.v("k"))),
+                        push(
+                            e,
+                            e.v("comps"),
+                            e.if_else(
+                                e.eq(e.fld(e.v("comps"), "len"), e.int_of(0)),
+                                cv_of(e, _code_of(e, e.v("lit")), cve_value(e, e.v("sc"))),
+                                e.v("sc"),
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -2356,6 +2383,7 @@ def _tuple_type(e, x):
                 lv(e, "zero_id"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
+                lv(e, "view_id"),
                 asp_id(e, "initial_bind"),
                 asp_id(e, "bind"),
                 asp_id(e, "set"),
@@ -2576,6 +2604,22 @@ def _tuple_type(e, x):
                             ),
                         ),
                     ),
+                    # a borrow of the composite (no view: a slot of the composite itself has one) binds its slots
+                    # plainly, parts and all: the owner keeps its parts, reads through it borrow them
+                    e.if_only(
+                        e.not_(
+                            has_b(e, xx(e), e.call_m(e.v("ps"), "ty", e.tup()), e.lower(e.fld(e.v("values"), "view_i")))
+                        ),
+                        ret_m(
+                            e,
+                            e.eresult_ok(
+                                e.mb.eval_binding(),
+                                hf_rec(
+                                    e, "h_param_plain", e.p("xx", xx(e)), e.p("slot", e.v("ps")), e.p("ty", outer(e))
+                                ),
+                            ),
+                        ),
+                    ),
                     e.let("ibs", e.list_new(e.mb.eval_binding())),
                     count_let(e, "ibi"),
                     e.foreach(
@@ -2612,8 +2656,20 @@ def _tuple_type(e, x):
         )
     )
     # A composite whose components drop binds part by part (target_mb.composite_binding), so an owned component tracks
-    # its own moves; any other binds whole into one slot.
+    # its own moves; any other binds whole into one slot. A composite value (one with a view, values.atz's `view_i`:
+    # the composite itself, or a slot of it) binds by parts; a borrow of an owned composite (handed down as the
+    # borrow it is, no view) binds whole, the owner keeps its parts.
     br_t = e.mb.types_bind_result()
+    x.append(
+        e.impl_interface(
+            e.v("lt_tuple"),
+            e.fld(e.v("values"), "view_i"),
+            e.p(
+                "view",
+                as_er(e, hf_rec(e, "h_view", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))), cve_t(e)),
+            ),
+        )
+    )
     x.append(
         e.impl_interface(
             e.v("lt_tuple"),
@@ -2623,7 +2679,11 @@ def _tuple_type(e, x):
                 body(
                     e,
                     e.if_only(
-                        any_elem_drops(e),
+                        and_b(
+                            e,
+                            any_elem_drops(e),
+                            has_b(e, xx(e), cve_type(e, a(e, "cv")), e.lower(e.fld(e.v("values"), "view_i"))),
+                        ),
                         e.seq(
                             *_component_cvs(
                                 e, loc(e), _xmod_in(e, br_t), outer(e), in_(e, "elems"), _lval_of(e, a(e, "cv"))
@@ -3436,6 +3496,77 @@ def _lmod_meta_method(e):
 
 
 def _lmod_render(e, x):
+    # `gather{seen, ns, units}` on needs: these and every needs reachable from them (their units' needs, the needs
+    # of the dependencies they use), each once (`seen` their identities): `ns` the needs, `units` their functions
+    # (each symbol once). A dependency used but never implemented is an error here.
+    method(
+        e,
+        x,
+        "lneeds",
+        "gather",
+        e.rec(
+            e.p("seen", e.list_type(target_mb.unique_t(e))),
+            e.p("ns", e.list_type(t(e, "lneeds"))),
+            e.p("units", e.list_type(t(e, "lfunc"))),
+        ),
+        e.tup(),
+        body(
+            e,
+            e.let("hit", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
+                a(e, "seen"),
+                "s0",
+                e.if_only(e.eq(e.v("s0"), in_(e, "id")), e.mb.set(e.fld(e.v("hit"), "v"), e.b(True))),
+            ),
+            e.if_only(e.fld(e.v("hit"), "v"), e.ret(e.tup())),
+            push(e, a(e, "seen"), in_(e, "id")),
+            push(e, a(e, "ns"), outer(e)),
+            e.foreach(
+                in_(e, "funcs"),
+                "u0",
+                e.seq(
+                    # a unit is taken with its own needs (its builder's: a function's child builder, a dependency's);
+                    # a function's unit on its parent's list is reached through them
+                    e.let("un", _value_obj(e, "lneeds", e.call_m(e.v("u0"), "needs", e.tup()))),
+                    e.if_only(
+                        e.eq(e.call_m(e.v("un"), "id", e.tup()), in_(e, "id")), push(e, a(e, "units"), e.v("u0"))
+                    ),
+                    e.call_m(e.v("un"), "gather", e.v("arg")),
+                ),
+            ),
+            e.foreach(
+                in_(e, "uses"),
+                "c0",
+                e.match_of(
+                    e.call_m(e.v("c0"), "unit", e.tup()),
+                    "uv",
+                    None,
+                    e.p(
+                        "none",
+                        e.mb.panic(
+                            e.cat(
+                                e.s("llvm: function dependency "),
+                                e.call_m(e.v("c0"), "name", e.tup()),
+                                e.s(" is used but never implemented"),
+                            )
+                        ),
+                    ),
+                    e.p(
+                        "some",
+                        e.call_m(
+                            _value_obj(e, "lneeds", e.call_m(_value_obj(e, "lfunc", e.v("uv")), "needs", e.tup())),
+                            "gather",
+                            e.v("arg"),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(e.tup()),
+        ),
+    )
+    # `render`: the application assembled from this module's units and everything they need, rendered once: the
+    # structs (declared in dependency order as the types render), the externs and libs, the globals and constants
+    # (each symbol once), every unit as a function under its own debug subprogram, then the debug nodes.
     method(
         e,
         x,
@@ -3443,7 +3574,118 @@ def _lmod_render(e, x):
         "render",
         e.tup(),
         _render_t(e, t(e, "lmeta")),
-        e.seq(
+        body(
+            e,
+            e.let("seen", e.list_new(target_mb.unique_t(e))),
+            e.let("bs", e.list_new(lt(e, "lneeds"))),
+            e.let("units", e.list_new(lt(e, "lfunc"))),
+            e.call_m(
+                e.call_m(outer(e), "needs", e.tup()),
+                "gather",
+                e.rec(e.p("seen", e.v("seen")), e.p("ns", e.v("bs")), e.p("units", e.v("units"))),
+            ),
+            # the other builders' items, merged into this module's: structs through `use_struct` (declaring the
+            # nested ones first), globals and constants by symbol, externs and libs by key
+            e.let("gl", e.list_new(lt(e, "lglobal"))),
+            e.let("cl", e.list_new(lt(e, "lglobal"))),
+            e.let("gnames", e.list_new(str_(e))),
+            e.foreach(
+                e.v("bs"),
+                "b0",
+                e.seq(
+                    e.foreach(
+                        e.call_m(e.v("b0"), "structs", e.tup()), "st", e.call_m(outer(e), "use_struct", e.v("st"))
+                    ),
+                    *[
+                        e.foreach(
+                            e.call_m(e.v("b0"), part, e.tup()),
+                            "g0",
+                            e.seq(
+                                e.let("gn", e.call_m(e.v("g0"), "name", e.tup())),
+                                e.let("dup", e.rec(e.p("v", dfalse(e)))),
+                                e.foreach(
+                                    e.v("gnames"),
+                                    "n0",
+                                    e.if_only(e.eq(e.v("n0"), e.v("gn")), e.mb.set(e.fld(e.v("dup"), "v"), e.b(True))),
+                                ),
+                                e.if_only(
+                                    e.not_(e.fld(e.v("dup"), "v")),
+                                    e.seq(push(e, e.v("gnames"), e.v("gn")), push(e, e.v(dest), e.v("g0"))),
+                                ),
+                            ),
+                        )
+                        for part, dest in [("globals", "gl"), ("constants", "cl")]
+                    ],
+                    e.if_only(
+                        e.not_(e.eq(e.call_m(e.v("b0"), "id", e.tup()), in_(e, "id"))),
+                        e.foreach(e.call_m(e.v("b0"), "meta", e.tup()), "m0", e.call_m(outer(e), "meta", e.v("m0"))),
+                    ),
+                ),
+            ),
+            # the functions (rendering may declare further structs and debug nodes)
+            e.let("fout", e.list_new(str_(e))),
+            e.foreach(
+                e.v("units"),
+                "u",
+                e.seq(
+                    e.mb.set(in_(e, "strict"), e.call_m(e.v("u"), "strict", e.tup())),
+                    e.let("lines", e.list_new(str_(e))),
+                    e.foreach(
+                        e.call_m(e.v("u"), "allocas", e.tup()),
+                        "s0",
+                        push(
+                            e,
+                            e.v("lines"),
+                            e.cat(
+                                e.s("  "),
+                                e.call_m(e.v("s0"), "name", e.tup()),
+                                e.s(" = alloca "),
+                                _ir_of(e, e.call_m(e.v("s0"), "ty", e.tup())),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "fsp",
+                        e.call_m(
+                            outer(e),
+                            "dbg_sub",
+                            e.rec(
+                                e.p("name", e.call_m(e.v("u"), "name", e.tup())),
+                                e.p("loc", e.call_m(e.v("u"), "loc", e.tup())),
+                            ),
+                        ),
+                    ),
+                    e.mb.set(in_(e, "sp"), e.v("fsp")),
+                    e.foreach(
+                        e.call_m(outer(e), "render_insts", e.call_m(e.v("u"), "insts", e.tup())),
+                        "l0",
+                        push(e, e.v("lines"), e.v("l0")),
+                    ),
+                    push(
+                        e,
+                        e.v("fout"),
+                        e.cat(
+                            # Only public functions are linkable symbols; nothing here unwinds.
+                            e.if_else(
+                                e.call_m(e.v("u"), "public", e.tup()), e.dstr("define "), e.dstr("define internal ")
+                            ),
+                            _ir_of(e, e.call_m(e.v("u"), "ret", e.tup())),
+                            e.s(" @"),
+                            e.call_m(e.v("u"), "sym", e.tup()),
+                            e.s("("),
+                            e.join(e.call_m(e.v("u"), "sig", e.tup()), ", "),
+                            e.s(") nounwind"),
+                            _strictfp(e),
+                            e.s(" !dbg !"),
+                            to_str(e, e.v("fsp")),
+                            e.s(" {\n"),
+                            e.join(e.v("lines"), "\n"),
+                            e.s("\n}"),
+                        ),
+                    ),
+                ),
+            ),
+            e.mb.set(in_(e, "strict"), e.b(False)),
             e.let("out", e.list_new(str_(e))),
             e.let("libs", e.list_new(str_(e))),
             push(e, e.v("out"), e.s("declare void @llvm.trap()")),
@@ -3482,37 +3724,25 @@ def _lmod_render(e, x):
                     e.p("other", e.seq()),
                 ),
             ),
-            e.foreach(
-                in_(e, "globals"),
-                "g0",
-                push(
-                    e,
-                    e.v("out"),
-                    e.cat(
-                        e.call_m(e.v("g0"), "name", e.tup()),
-                        e.s(" = internal global "),
-                        _ir_of(e, e.call_m(e.v("g0"), "ty", e.tup())),
-                        e.s(" "),
-                        e.call_m(e.v("g0"), "init", e.tup()),
+            *[
+                e.foreach(
+                    e.v(src),
+                    "g0",
+                    push(
+                        e,
+                        e.v("out"),
+                        e.cat(
+                            e.call_m(e.v("g0"), "name", e.tup()),
+                            e.s(text),
+                            _ir_of(e, e.call_m(e.v("g0"), "ty", e.tup())),
+                            e.s(" "),
+                            e.call_m(e.v("g0"), "init", e.tup()),
+                        ),
                     ),
-                ),
-            ),
-            e.foreach(
-                in_(e, "constants"),
-                "g0",
-                push(
-                    e,
-                    e.v("out"),
-                    e.cat(
-                        e.call_m(e.v("g0"), "name", e.tup()),
-                        e.s(" = private unnamed_addr constant "),
-                        _ir_of(e, e.call_m(e.v("g0"), "ty", e.tup())),
-                        e.s(" "),
-                        e.call_m(e.v("g0"), "init", e.tup()),
-                    ),
-                ),
-            ),
-            e.foreach(in_(e, "funcs"), "f", push(e, e.v("out"), e.v("f"))),
+                )
+                for src, text in [("gl", " = internal global "), ("cl", " = private unnamed_addr constant ")]
+            ],
+            e.foreach(e.v("fout"), "f", push(e, e.v("out"), e.v("f"))),
             push(e, e.v("out"), e.s("!llvm.dbg.cu = !{!0}")),
             push(e, e.v("out"), e.s("!llvm.module.flags = !{!1, !2}")),
             e.let("di", e.rec(e.p("v", e.int_of(0)))),
@@ -3523,12 +3753,7 @@ def _lmod_render(e, x):
                     push(
                         e,
                         e.v("out"),
-                        e.cat(
-                            e.s("!"),
-                            to_str(e, e.fld(e.v("di"), "v")),
-                            e.s(" = "),
-                            e.v("d"),
-                        ),
+                        e.cat(e.s("!"), to_str(e, e.fld(e.v("di"), "v")), e.s(" = "), e.v("d")),
                     ),
                     e.incr(e.fld(e.v("di"), "v")),
                 ),
@@ -3546,6 +3771,81 @@ def _lmod_render(e, x):
             ),
         ),
     )
+
+
+def _obj_value(e, obj_name, obj):
+    """The object `obj` of the object type `obj_name` as an `eval.value` (a constant object value), for a field of
+    a record defined before the object's type (a unit's builder, a cell's unit)."""
+    return e.call(e.eval_builtin("value_object_const"), e.rec(e.p("type", lt(e, obj_name)), e.p("data", obj)))
+
+
+def _value_obj(e, obj_name, value):
+    """The object of the object type `obj_name` an `eval.value` made by `_obj_value` holds."""
+    return e.call(
+        e.mb.must_reinterpret(),
+        e.tup(
+            e.fld(e.call(e.mb.must_reinterpret(), e.tup(value, target_mb.voc_t(e))), "data"),
+            lt(e, obj_name),
+        ),
+    )
+
+
+def _mod_new_stmts(e, id_expr, sip):
+    """Statements binding `m` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope and
+    an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
+    `sip`."""
+    return [
+        e.let(
+            "m",
+            mk(
+                e,
+                "lmod",
+                e.p("id", id_expr),
+                e.p("n", num(e, 0)),
+                e.p("xx", e.opt_none(e.types_expr_context())),
+                e.p("structs", e.list_new(ty(e))),
+                e.p("struct_lines", e.list_new(str_(e))),
+                e.p("meta", e.list_new(lt(e, "lmeta"))),
+                e.p("dep_keys", e.list_new(str_(e))),
+                e.p("globals", e.list_new(lt(e, "lglobal"))),
+                e.p("constants", e.list_new(lt(e, "lglobal"))),
+                e.p("slots", e.list_new(lt(e, "lalloca"))),
+                e.p("funcs", e.list_new(lt(e, "lfunc"))),
+                e.p("uses", e.list_new(lt(e, "lcell"))),
+                e.p("sip_cell", sip),
+                e.p("exc_slots", e.map_new(str_(e), str_(e))),
+                e.p("suspends", e.map_new(str_(e), code_t(e))),
+                e.p("labels", e.list_new(lt(e, "llabel"))),
+                e.p("frames", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
+                e.p("dbg", e.list_new(str_(e), *[e.s(node) for node in DBG_HEADER])),
+                e.p("dbg_keys", e.map_new(str_(e), e.mb.types_int_box())),
+                e.p("sp", e.int_of(0)),
+                e.p("strict", e.b(False)),
+            ),
+        ),
+        e.let("tgt", mk(e, "ltarget", e.p("mod", e.v("m")), e.p("fret", e.opt_none(e.mb.eval_type())))),
+        e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+        e.let(
+            "sc",
+            e.call(
+                e.eval_builtin("scope"),
+                e.rec(e.p("vx", e.v("vx")), e.p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding()))),
+            ),
+        ),
+        e.let(
+            "ctx",
+            e.call(
+                e.eval_builtin("expr_context"),
+                e.rec(
+                    e.p("scope", e.v("sc")),
+                    e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
+                    e.p("vx", e.v("vx")),
+                    e.p("exception_type", e.mb.opt_none_type()),
+                ),
+            ),
+        ),
+        e.call_m(e.v("m"), "set_xx", e.v("ctx")),
+    ]
 
 
 def _lmod_dbg(e, x):
@@ -3871,6 +4171,40 @@ def _declaration_fns(e, y):
     )
 
 
+def _dep_compile(e, field, fail):
+    """Statements compiling the function dependency whose fields `field(name)` reads (its body set) into a builder
+    of the dependency's identity, and storing the unit in its cell; `fail(errs)` is the statement run with the
+    body's compile errors (storing them, or leaving)."""
+    return [
+        *_mod_new_stmts(e, field("id"), field("sip")),
+        e.match_er(
+            e.call_m(
+                e.v("m"),
+                "func_at",
+                e.rec(
+                    e.p("sym", target_mb.sym_of(e, field("name"), field("id"))),
+                    e.p("name", field("name")),
+                    e.p("params", field("params")),
+                    e.p("ty", field("ty")),
+                    e.p("body", field("body")),
+                    e.p("public", e.b(False)),
+                    e.p("strict", field("strict")),
+                ),
+            ),
+            "__r",
+            e.seq(
+                e.call_m(
+                    field("cell"),
+                    "set_unit",
+                    _obj_value(e, "lfunc", e.call_m(e.call_m(e.v("m"), "funcs", e.tup()), "get", e.int_of(0))),
+                ),
+                e.seq(),
+            ),
+            fail(e.v("__r")),
+        ),
+    ]
+
+
 def _plain_tail(e):
     """`func_at`'s end: the function's slots as allocas, its exits lowered to the ABI (`exc.h_fn_exits`), the
     function defined; the symbol is the result. A suspension in the body is an error: only a coroutine (`coro_at`)
@@ -3933,14 +4267,13 @@ def _plain_tail(e):
                 e.p("public", a(e, "public")),
             ),
         ),
-        e.mb.set(in_(e, "strict"), e.v("outer_strict")),
         e.ret(e.eresult_ok(str_(e), e.cat(e.s("@"), e.v("fname")))),
     ]
 
 
 def _define_fn_method(e, x):
-    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public}`: the function `name` defined from its rendered
-    instructions (its allocas first), under its own debug subprogram."""
+    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public}`: the function `name` recorded as a unit of this
+    builder (the assembler renders it)."""
     method(
         e,
         x,
@@ -3957,46 +4290,22 @@ def _define_fn_method(e, x):
         ),
         e.tup(),
         e.seq(
-            e.let("lines", e.list_new(str_(e))),
-            e.foreach(
-                a(e, "allocas"),
-                "s0",
-                push(
-                    e,
-                    e.v("lines"),
-                    e.cat(
-                        e.s("  "),
-                        e.call_m(e.v("s0"), "name", e.tup()),
-                        e.s(" = alloca "),
-                        _ir_of(e, e.call_m(e.v("s0"), "ty", e.tup())),
-                    ),
-                ),
-            ),
-            e.let("fsp", e.call_m(outer(e), "dbg_sub", e.rec(e.p("name", a(e, "name")), e.p("loc", a(e, "loc"))))),
-            e.mb.set(in_(e, "sp"), e.v("fsp")),
-            e.foreach(
-                e.call_m(outer(e), "render_insts", a(e, "insts")),
-                "l0",
-                push(e, e.v("lines"), e.v("l0")),
-            ),
             push(
                 e,
                 in_(e, "funcs"),
-                e.cat(
-                    # Only public functions are linkable symbols; nothing here unwinds.
-                    e.if_else(a(e, "public"), e.dstr("define "), e.dstr("define internal ")),
-                    _ir_of(e, a(e, "ret")),
-                    e.s(" @"),
-                    a(e, "name"),
-                    e.s("("),
-                    e.join(a(e, "sig"), ", "),
-                    e.s(") nounwind"),
-                    _strictfp(e),
-                    e.s(" !dbg !"),
-                    to_str(e, e.v("fsp")),
-                    e.s(" {\n"),
-                    e.join(e.v("lines"), "\n"),
-                    e.s("\n}"),
+                mk(
+                    e,
+                    "lfunc",
+                    e.p("sym", a(e, "name")),
+                    e.p("name", a(e, "name")),
+                    e.p("public", a(e, "public")),
+                    e.p("ret", a(e, "ret")),
+                    e.p("sig", a(e, "sig")),
+                    e.p("insts", a(e, "insts")),
+                    e.p("allocas", a(e, "allocas")),
+                    e.p("loc", a(e, "loc")),
+                    e.p("strict", in_(e, "strict")),
+                    e.p("needs", _obj_value(e, "lneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
             e.ret(e.tup()),
@@ -4038,9 +4347,8 @@ def _fn_method(e, x, is_coro):
             e.let("fname", a(e, "sym")),
             # A strict function (`strictfp`: the floating point environment is the program's, e.g. an x87 control
             # word loaded by inline asm) has every float operation and conversion constrained (round.dynamic,
-            # fpexcept.strict) and every call strictfp; a coroutine is never strict. A function defined while this
-            # one compiles (a dependency on first use) sets its own state and restores this one's.
-            e.let("outer_strict", in_(e, "strict")),
+            # fpexcept.strict) and every call strictfp; a coroutine is never strict (the builder compiles this one
+            # function).
             e.mb.set(in_(e, "strict"), e.b(False) if is_coro else a(e, "strict")),
             e.let("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
             e.let("ptypes", acc(e, in_(e, "xx", "value"), a(e, "ty"), "lfn", "params")),
@@ -4341,8 +4649,11 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id"]:
+    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id", "view_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
+    # The SipHash key block and function are one dependency each for every program: identities minted here, once.
+    x.append(e.let("sip_key_id", target_mb.fresh_unique(e)))
+    x.append(e.let("sip_fn_id", target_mb.fresh_unique(e)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_iface(
@@ -4698,13 +5009,117 @@ def module(e):
     def_obj(e, x, "lcode", "llvm code", e.rec(e.p("insts", e.list_type(t(e, "linst")))))
     x.append(e.impl_interface(e.v("lcode"), e.mb.builtin("eval", "code_dyn")))
     method(e, x, "lcode", "insts", e.tup(), e.list_type(t(e, "linst")), in_(e, "insts"))
-    target_mb.module_defs(e, x, "ldef", "llvm definition")
+    # A function dependency's cell: made when the dependency is declared, holding its unit (an `lfunc`, as an
+    # `eval.value`) once its body is compiled, or the body's compile errors; a body calling the dependency records
+    # the cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler,
+    # which reads the cells.
+    def_obj(
+        e,
+        x,
+        "lcell",
+        "llvm dependency cell",
+        e.rec(
+            e.p("id", target_mb.unique_t(e)),
+            e.p("name", str_(e)),
+            e.p("unit", e.call(e.mb.types_option(), e.mb.eval_value())),
+            # the body's compile errors, when it did not compile: the dependency's first use fails with them
+            e.p("errs", target_mb.errs_t(e)),
+        ),
+    )
+    accessor(e, x, "lcell", "id", target_mb.unique_t(e))
+    accessor(e, x, "lcell", "name", str_(e))
+    accessor(e, x, "lcell", "errs", target_mb.errs_t(e))
+    method(
+        e,
+        x,
+        "lcell",
+        "set_errs",
+        target_mb.errs_t(e),
+        e.tup(),
+        e.seq(e.mb.set(in_(e, "errs"), e.v("arg")), e.ret(e.tup())),
+    )
+    method(
+        e,
+        x,
+        "lcell",
+        "set_unit",
+        e.mb.eval_value(),
+        e.tup(),
+        e.seq(e.mb.set(in_(e, "unit"), e.opt_some(e.mb.eval_value(), e.v("arg"))), e.ret(e.tup())),
+    )
+    accessor(e, x, "lcell", "unit", e.call(e.mb.types_option(), e.mb.eval_value()))
+    # A compiled function (a unit): what the assembler renders, with `needs`, the builder (an `lmod`, as an
+    # `eval.value`) it was compiled in: the structs, globals, constants, externs and dependency cells its
+    # instructions refer to.
+    def_obj(
+        e,
+        x,
+        "lfunc",
+        "llvm function",
+        e.rec(
+            e.p("sym", str_(e)),
+            e.p("name", str_(e)),
+            e.p("public", bool_t(e)),
+            e.p("ret", ty(e)),
+            e.p("sig", e.list_type(str_(e))),
+            e.p("insts", e.list_type(t(e, "linst"))),
+            e.p("allocas", e.list_type(t(e, "lalloca"))),
+            e.p("loc", loc_t(e)),
+            e.p("strict", bool_t(e)),
+            e.p("needs", e.mb.eval_value()),
+        ),
+    )
+    for fld, fty in [
+        ("sym", str_(e)),
+        ("name", str_(e)),
+        ("public", bool_t(e)),
+        ("ret", ty(e)),
+        ("sig", e.list_type(str_(e))),
+        ("insts", e.list_type(t(e, "linst"))),
+        ("allocas", e.list_type(t(e, "lalloca"))),
+        ("loc", loc_t(e)),
+        ("strict", bool_t(e)),
+        ("needs", e.mb.eval_value()),
+    ]:
+        accessor(e, x, "lfunc", fld, fty)
+    # What a unit needs, shared with the builder that compiled it (the same lists): its structs, globals and
+    # constants, externs and libs, the units of its builder and the dependency cells it uses. Plain data: a
+    # dependency exports it with its unit.
+    def_obj(
+        e,
+        x,
+        "lneeds",
+        "llvm needs",
+        e.rec(
+            e.p("id", target_mb.unique_t(e)),
+            e.p("structs", e.list_type(ty(e))),
+            e.p("globals", e.list_type(t(e, "lglobal"))),
+            e.p("constants", e.list_type(t(e, "lglobal"))),
+            e.p("meta", e.list_type(t(e, "lmeta"))),
+            e.p("funcs", e.list_type(t(e, "lfunc"))),
+            e.p("uses", e.list_type(t(e, "lcell"))),
+        ),
+    )
+    for fld, fty in [
+        ("id", target_mb.unique_t(e)),
+        ("structs", e.list_type(ty(e))),
+        ("globals", e.list_type(t(e, "lglobal"))),
+        ("constants", e.list_type(t(e, "lglobal"))),
+        ("meta", e.list_type(t(e, "lmeta"))),
+        ("funcs", e.list_type(t(e, "lfunc"))),
+        ("uses", e.list_type(t(e, "lcell"))),
+    ]:
+        accessor(e, x, "lneeds", fld, fty)
+    # An `lmod` is a function builder (what a function body compiles into: its counters, slots, labels and the
+    # items it needs) and, for the one made by `llvm.new()`, the assembler of the application: `render` collects
+    # the units reachable from its `funcs` through their needs and renders them once.
     def_obj(
         e,
         x,
         "lmod",
         "llvm module",
         e.rec(
+            e.p("id", target_mb.unique_t(e)),
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
             e.p("structs", e.list_type(ty(e))),
@@ -4714,16 +5129,15 @@ def module(e):
             e.p("globals", e.list_type(t(e, "lglobal"))),
             e.p("constants", e.list_type(t(e, "lglobal"))),
             e.p("slots", e.list_type(t(e, "lalloca"))),
-            e.p("funcs", e.list_type(str_(e))),
-            e.p("defs", e.list_type(t(e, "ldef"))),
+            e.p("funcs", e.list_type(t(e, "lfunc"))),
+            e.p("uses", e.list_type(t(e, "lcell"))),
+            # the SipHash function's cell (identities minted once, with this module), compiled on this builder's
+            # first hash
+            e.p("sip_cell", t(e, "lcell")),
             # The slot carrying an exception into each landing, by the landing's label (exc.py), and the drop glue
             # of each coroutine suspension point, by its state number (coro.py).
             e.p("exc_slots", e.map_type(str_(e), str_(e))),
             e.p("suspends", e.map_type(str_(e), code_t(e))),
-            # The SipHash key global and function are one dependency each per module: their identities are minted
-            # with the module, so every hash in it shares them.
-            e.p("sip_key_id", target_mb.unique_t(e)),
-            e.p("sip_fn_id", target_mb.unique_t(e)),
             e.p("labels", e.list_type(t(e, "llabel"))),
             # Debug info: the frame table, the metadata nodes (`!<index> = <node>`; the first six are the compile
             # unit, flags, file and subroutine type), the DILocation node of each (frame, subprogram) pair, and the
@@ -4743,6 +5157,12 @@ def module(e):
         "ltarget",
         "llvm target",
         e.rec(e.p("mod", _lmod_t(e)), e.p("fret", e.call(e.mb.types_option(), e.mb.eval_type()))),
+    )
+    # the function compile a context stands for: its builder's identity (the module's for module code)
+    x.append(
+        e.impl_interface(
+            e.v("ltarget"), e.fld(e.v("values"), "fn_id_i"), e.p("fn_id", e.call_m(in_(e, "mod"), "id", e.tup()))
+        )
     )
     def_obj(
         e,
@@ -5013,6 +5433,15 @@ def module(e):
         cve_t(e),
     )
     _fn_def(e, x, "h_settle", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
+    _fn_def(e, x, "h_view", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
+    fn_fails(e, "h_view")
+    _fn_def(
+        e,
+        x,
+        "h_param_plain",
+        e.rec(e.p("xx", xx_t(e)), e.p("slot", t(e, "lparam")), e.p("ty", ty(e))),
+        e.mb.eval_binding(),
+    )
     _fn_def(
         e,
         x,
@@ -5520,6 +5949,67 @@ def module(e):
             e.ret(mk(e, "lparam", e.p("ty", a(e, "ty")), e.p("ptr", a(e, "ptr")), e.p("parts", e.v("pparts")))),
         ),
     )
+    # `h_param_plain`: a parameter's slots bound plainly as the type `ty` (the composite, not the borrow type of the
+    # slot): a leaf slot as itself, a composite's parts each so (a borrowed composite parameter: nothing of the
+    # caller's is owned here).
+    fn_impl(
+        e,
+        x,
+        "h_param_plain",
+        body(
+            e,
+            e.let("pps", e.call_m(a(e, "slot"), "parts", e.tup())),
+            e.if_only(
+                e.eq(e.fld(e.v("pps"), "len"), e.int_of(0)),
+                e.ret(
+                    e.mb.as_(
+                        mk(
+                            e,
+                            "lbinding",
+                            e.p("ty", a(e, "ty")),
+                            e.p("ptr", e.call_m(a(e, "slot"), "ptr", e.tup())),
+                        ),
+                        e.mb.eval_binding(),
+                    )
+                ),
+            ),
+            e.let("ibs", e.list_new(e.mb.eval_binding())),
+            e.foreach(
+                e.v("pps"),
+                "ipp",
+                push(
+                    e,
+                    e.v("ibs"),
+                    hf_rec(
+                        e,
+                        "h_param_plain",
+                        e.p("xx", xx(e)),
+                        e.p("slot", e.v("ipp")),
+                        e.p("ty", e.call_m(e.v("ipp"), "ty", e.tup())),
+                    ),
+                ),
+            ),
+            e.ret(
+                e.mb.as_(
+                    mk(e, "lcbinding", e.p("ty", a(e, "ty")), e.p("parts", e.v("ibs"))),
+                    e.mb.eval_binding(),
+                )
+            ),
+        ),
+    )
+    # `h_view`: a composite's view (values.atz's `view_i`): its owned parts read as owner-typed values, nothing moved.
+    fn_impl(
+        e,
+        x,
+        "h_view",
+        target_mb.view_body(
+            e,
+            lambda cv: _is_llvm(e, xx(e), cv),
+            lambda cv: _lval_of(e, cv),
+            lambda v: _lv_ty(e, v),
+            lambda ty_, parts: _lval_comps(e, ty_, parts),
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -5543,13 +6033,15 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 fail_err(e, loc(e), "operand has no value"),
             ),
-            e.let(
-                "scv",
-                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))),
-            ),
+            # The parameter type decides how the argument is taken (a borrow views it, an owner moves it) before
+            # anything materializes it: the cast first, then the settled value.
             e.let(
                 "c",
-                must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), e.v("scv"))),
+                must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv"))),
+            ),
+            e.let(
+                "scv",
+                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", e.v("c"))),
             ),
             e.ret(
                 hf_rec(
@@ -5557,7 +6049,7 @@ def module(e):
                     "h_mat",
                     e.p("loc", loc(e)),
                     e.p("mod", a(e, "mod")),
-                    e.p("cv", e.v("c")),
+                    e.p("cv", e.v("scv")),
                 )
             ),
         ),
@@ -6421,7 +6913,7 @@ def module(e):
                 mk(
                     e,
                     "lt_struct",
-                    e.p("name", a(e, "name")),
+                    e.p("name", target_mb.sym_of(e, a(e, "name"), target_mb.fresh_unique(e))),
                     e.p("fields", a(e, "fields")),
                     e.p("tail", e.opt_none(lt(e, "ltail"))),
                 )
@@ -6481,7 +6973,7 @@ def module(e):
                 mk(
                     e,
                     "lt_struct",
-                    e.p("name", a(e, "name")),
+                    e.p("name", target_mb.sym_of(e, a(e, "name"), target_mb.fresh_unique(e))),
                     e.p("fields", a(e, "fields")),
                     e.p("tail", e.opt_some(lt(e, "ltail"), a(e, "tail"))),
                 )
@@ -6612,8 +7104,9 @@ def module(e):
             e.p("name", str_(e)),
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
-            e.p("body", e.call(e.mb.types_option(), e.mb.types_expr())),
             e.p("strict", bool_t(e)),
+            e.p("cell", t(e, "lcell")),
+            e.p("sip", t(e, "lcell")),
             e.p("argument", cve_t(e)),
         ),
         cve_t(e),
@@ -6627,34 +7120,21 @@ def module(e):
             e,
             e.let("mod", _xmod_must(e)),
             e.if_only(
-                e.not_(e.fld(a(e, "body"), "is_some")),
-                fail_err(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("llvm: function dependency "),
-                        a(e, "name"),
-                        e.s(" is declared but not implemented"),
-                    ),
+                e.not_(e.eq(e.fld(e.call_m(a(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
+                target_mb.fail_errs(e, e.call_m(a(e, "cell"), "errs", e.tup())),
+            ),
+            # the builder needs the dependency: its cell, once (the assembler reads the unit from it)
+            e.let("dup", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
+                e.call_m(e.v("mod"), "uses", e.tup()),
+                "c0",
+                e.if_only(
+                    e.eq(e.call_m(e.v("c0"), "id", e.tup()), a(e, "id")),
+                    e.mb.set(e.fld(e.v("dup"), "v"), e.b(True)),
                 ),
             ),
-            e.let(
-                "fref",
-                must_ok(
-                    e,
-                    target_mb.def_func_once(
-                        e,
-                        e.v("mod"),
-                        a(e, "id"),
-                        a(e, "name"),
-                        a(e, "params"),
-                        a(e, "ty"),
-                        a(e, "body"),
-                        "@",
-                        func_fields=(e.p("strict", a(e, "strict")),),
-                    ),
-                ),
-            ),
+            e.if_only(e.not_(e.fld(e.v("dup"), "v")), push(e, e.call_m(e.v("mod"), "uses", e.tup()), a(e, "cell"))),
+            e.let("fref", e.cat(e.s("@"), target_mb.sym_of(e, a(e, "name"), a(e, "id")))),
             e.let(
                 "ref",
                 cv_of(e, code_none(e, loc(e)), _lval_new(e, a(e, "ty"), e.v("fref"))),
@@ -6930,8 +7410,9 @@ def module(e):
             ("name", str_(e)),
             ("params", e.list_type(str_(e))),
             ("ty", ty(e)),
-            ("body", e.call(e.mb.types_option(), e.mb.types_expr())),
             ("strict", bool_t(e)),
+            ("cell", t(e, "lcell")),
+            ("sip", t(e, "lcell")),
         ],
         "h_funcdep_call",
         True,
@@ -7045,6 +7526,7 @@ def module(e):
                 e.p("params", e.list_type(str_(e))),
                 e.p("ty", ty(e)),
                 e.p("body", e.mb.types_expr()),
+                e.p("sip", t(e, "lcell")),
             ),
             e.mb.eval_value(),
         )
@@ -7054,26 +7536,78 @@ def module(e):
             name,
             body(
                 e,
+                e.let("fid", target_mb.fresh_unique(e)),
+                e.let(
+                    "cell",
+                    mk(
+                        e,
+                        "lcell",
+                        e.p("id", e.v("fid")),
+                        e.p("name", a(e, "name")),
+                        e.p("unit", e.opt_none(e.mb.eval_value())),
+                        e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
+                    ),
+                ),
+                *_dep_compile(
+                    e,
+                    lambda f_: {
+                        "id": e.v("fid"),
+                        "name": a(e, "name"),
+                        "params": a(e, "params"),
+                        "ty": a(e, "ty"),
+                        "body": a(e, "body"),
+                        "strict": e.b(strict),
+                        "cell": e.v("cell"),
+                        "sip": a(e, "sip"),
+                    }[f_],
+                    lambda errs: e.seq(e.call_m(e.v("cell"), "set_errs", errs), e.seq()),
+                ),
                 e.ret(
                     target_mb.lower_wrap(
                         e,
                         mk(
                             e,
                             "lfdep",
-                            e.p("id", target_mb.fresh_unique(e)),
+                            e.p("id", e.v("fid")),
                             e.p("name", a(e, "name")),
                             e.p("params", a(e, "params")),
                             e.p("ty", a(e, "ty")),
-                            e.p("body", e.opt_some(e.mb.types_expr(), a(e, "body"))),
                             e.p("strict", e.b(strict)),
+                            e.p("cell", e.v("cell")),
+                            e.p("sip", a(e, "sip")),
                         ),
                     )
                 ),
             ),
         )
     # `func_declare{name, params, ty}` makes the dependency without its body, so bodies can refer to it (self and
-    # mutual recursion); `func_impl{dep, body}` gives it its body, once, and yields the completed dependency.
-    target_mb.dep_declare_impl(e, x, "lfdep", "llvm", declare_fields=(e.p("strict", e.b(False)),))
+    # mutual recursion); `func_impl{dep, body}` gives it its body, once, compiled then, and yields the completed
+    # dependency.
+    target_mb.dep_declare_impl(
+        e,
+        x,
+        "lfdep",
+        "llvm",
+        declare_fields=(
+            e.p("strict", e.b(False)),
+            e.p(
+                "cell",
+                mk(
+                    e,
+                    "lcell",
+                    e.p("id", e.v("__fid")),
+                    e.p("name", a(e, "name")),
+                    e.p("unit", e.opt_none(e.mb.eval_value())),
+                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
+                ),
+            ),
+            e.p("sip", a(e, "sip")),
+        ),
+        compile_body=lambda e, field: _dep_compile(
+            e, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+        ),
+        declare_args=(("sip", t(e, "lcell")),),
+    )
     _fn_def(
         e,
         x,
@@ -7230,8 +7764,13 @@ def module(e):
     accessor(e, x, "lirctx", "mod", _lmod_opt_t(e))
     accessor(e, x, "linst", "k", t(e, "linst_u"))
     accessor(e, x, "linst", "loc", _loc_opt_t(e))
-    accessor(e, x, "lmod", "sip_key_id", target_mb.unique_t(e))
-    accessor(e, x, "lmod", "sip_fn_id", target_mb.unique_t(e))
+    accessor(e, x, "lmod", "id", target_mb.unique_t(e))
+    accessor(e, x, "lmod", "structs", e.list_type(ty(e)))
+    accessor(e, x, "lmod", "globals", e.list_type(t(e, "lglobal")))
+    accessor(e, x, "lmod", "constants", e.list_type(t(e, "lglobal")))
+    accessor(e, x, "lmod", "funcs", e.list_type(t(e, "lfunc")))
+    accessor(e, x, "lmod", "uses", e.list_type(t(e, "lcell")))
+    accessor(e, x, "lmod", "sip_cell", t(e, "lcell"))
     accessor(e, x, "lmod", "exc_slots", e.map_type(str_(e), str_(e)))
     accessor(e, x, "lmod", "suspends", e.map_type(str_(e), code_t(e)))
     accessor(e, x, "lmod", "strict", bool_t(e))
@@ -7911,8 +8450,52 @@ def module(e):
     _lmod_render(e, x)
     _lmod_dbg(e, x)
     x.append(_lmod_meta_method(e))
-    target_mb.module_defs_methods(e, x, "lmod", "ldef")
-    # A zeroed global defined on first use (dependencies ask for it from every use site).
+    # `mint(hint)`: a symbol unique in this builder and across every compile: `<hint>.<this builder's identity>.<n>`
+    # (the hint only makes the output readable).
+    method(
+        e,
+        x,
+        "lmod",
+        "mint",
+        str_(e),
+        str_(e),
+        e.cat(
+            target_mb.sym_of(e, e.v("arg"), in_(e, "id")),
+            e.s("."),
+            to_str(e, e.call_m(outer(e), "fresh_n", e.tup())),
+        ),
+    )
+    # `needs()`: this builder's items as a unit's needs (the same lists).
+    method(
+        e,
+        x,
+        "lmod",
+        "needs",
+        e.tup(),
+        t(e, "lneeds"),
+        mk(
+            e,
+            "lneeds",
+            e.p("id", in_(e, "id")),
+            e.p("structs", in_(e, "structs")),
+            e.p("globals", in_(e, "globals")),
+            e.p("constants", in_(e, "constants")),
+            e.p("meta", in_(e, "meta")),
+            e.p("funcs", in_(e, "funcs")),
+            e.p("uses", in_(e, "uses")),
+        ),
+    )
+    # `child(id)`: a fresh builder of identity `id` (a function's body compiles into one of its own).
+    method(
+        e,
+        x,
+        "lmod",
+        "child",
+        target_mb.unique_t(e),
+        t(e, "lmod"),
+        e.seq(*_mod_new_stmts(e, e.v("arg"), in_(e, "sip_cell")), e.ret(e.v("m"))),
+    )
+    # A zeroed global a dependency defines (named by its identity; once per builder, the assembler merges by name).
     method(
         e,
         x,
@@ -7920,23 +8503,18 @@ def module(e):
         "alloc_once",
         e.rec(e.p("id", target_mb.unique_t(e)), e.p("name", str_(e)), e.p("ty", ty(e))),
         str_(e),
-        target_mb.def_once(
-            e,
+        e.call_m(
             outer(e),
-            a(e, "id"),
-            e.call_m(
-                outer(e),
-                "add_global",
-                e.rec(
-                    e.p("konst", e.b(False)),
-                    e.p("name", a(e, "name")),
-                    e.p("ty", a(e, "ty")),
-                    e.p("init", e.s("zeroinitializer")),
-                ),
+            "global_at",
+            e.rec(
+                e.p("konst", e.b(False)),
+                e.p("name", e.cat(e.s("@"), target_mb.sym_of(e, a(e, "name"), a(e, "id")))),
+                e.p("ty", a(e, "ty")),
+                e.p("init", e.s("zeroinitializer")),
             ),
         ),
     )
-    # A constant global defined on first use (dependencies ask for it from every use site).
+    # A constant global a dependency defines (named by its identity; once per builder).
     method(
         e,
         x,
@@ -7949,20 +8527,51 @@ def module(e):
             e.p("init", str_(e)),
         ),
         str_(e),
-        target_mb.def_once(
-            e,
+        e.call_m(
             outer(e),
-            a(e, "id"),
-            e.call_m(
-                outer(e),
-                "add_global",
-                e.rec(
-                    e.p("konst", e.b(True)),
-                    e.p("name", a(e, "name")),
-                    e.p("ty", a(e, "ty")),
-                    e.p("init", a(e, "init")),
+            "global_at",
+            e.rec(
+                e.p("konst", e.b(True)),
+                e.p("name", e.cat(e.s("@"), target_mb.sym_of(e, a(e, "name"), a(e, "id")))),
+                e.p("ty", a(e, "ty")),
+                e.p("init", a(e, "init")),
+            ),
+        ),
+    )
+    # `global_at{konst, name, ty, init}`: the global `name` (a symbol) in this builder's globals or constants, added
+    # unless it is there already; the name.
+    method(
+        e,
+        x,
+        "lmod",
+        "global_at",
+        e.rec(
+            e.p("konst", bool_t(e)),
+            e.p("name", str_(e)),
+            e.p("ty", ty(e)),
+            e.p("init", str_(e)),
+        ),
+        str_(e),
+        e.seq(
+            e.let("gs", e.if_else(a(e, "konst"), in_(e, "constants"), in_(e, "globals"))),
+            e.let("hit", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
+                e.v("gs"),
+                "g0",
+                e.if_only(
+                    e.eq(e.call_m(e.v("g0"), "name", e.tup()), a(e, "name")),
+                    e.mb.set(e.fld(e.v("hit"), "v"), e.b(True)),
                 ),
             ),
+            e.if_only(
+                e.not_(e.fld(e.v("hit"), "v")),
+                push(
+                    e,
+                    e.v("gs"),
+                    mk(e, "lglobal", e.p("name", a(e, "name")), e.p("ty", a(e, "ty")), e.p("init", a(e, "init"))),
+                ),
+            ),
+            e.ret(a(e, "name")),
         ),
     )
     method(
@@ -7977,21 +8586,15 @@ def module(e):
             e.p("init", str_(e)),
         ),
         str_(e),
-        e.seq(
-            e.let("gname", e.cat(e.s("@"), e.call_m(outer(e), "mint", a(e, "name")))),
-            e.let(
-                "g",
-                mk(
-                    e,
-                    "lglobal",
-                    e.p("name", e.v("gname")),
-                    e.p("ty", a(e, "ty")),
-                    e.p("init", a(e, "init")),
-                ),
+        e.call_m(
+            outer(e),
+            "global_at",
+            e.rec(
+                e.p("konst", a(e, "konst")),
+                e.p("name", e.cat(e.s("@"), e.call_m(outer(e), "mint", a(e, "name")))),
+                e.p("ty", a(e, "ty")),
+                e.p("init", a(e, "init")),
             ),
-            e.if_only(a(e, "konst"), push(e, in_(e, "constants"), e.v("g"))),
-            e.if_only(e.not_(a(e, "konst")), push(e, in_(e, "globals"), e.v("g"))),
-            e.ret(e.v("gname")),
         ),
     )
     method(
@@ -8020,10 +8623,7 @@ def module(e):
                 ),
             ),
             push(e, e.v("parts"), e.s("i8 0")),
-            e.let(
-                "gname",
-                e.cat(e.s("@str"), to_str(e, e.call_m(outer(e), "fresh_n", e.tup()))),
-            ),
+            e.let("gname", e.cat(e.s("@"), e.call_m(outer(e), "mint", e.s("str")))),
             push(
                 e,
                 in_(e, "constants"),
@@ -8066,24 +8666,48 @@ def module(e):
         body(
             e,
             # A public function keeps its name and is exported under it (the name is its interface); any other
-            # function's name is a hint, minted into a module-unique symbol.
-            e.ret(
+            # function's name is a hint, its symbol minted from the function's identity. The body compiles into a
+            # builder of its own; the unit joins this module's.
+            e.let("fid", target_mb.fresh_unique(e)),
+            e.if_only(
+                a(e, "public"),
+                e.foreach(
+                    in_(e, "funcs"),
+                    "u0",
+                    e.if_only(
+                        and_b(
+                            e,
+                            e.call_m(e.v("u0"), "public", e.tup()),
+                            e.eq(e.call_m(e.v("u0"), "sym", e.tup()), a(e, "name")),
+                        ),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                str_(e),
+                                e.call(e.eval_builtin("expr_loc"), a(e, "body")),
+                                e.cat(e.s("public function "), a(e, "name"), e.s(" is defined twice")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("b", e.call_m(outer(e), "child", e.v("fid"))),
+            e.let(
+                "r",
                 e.call_m(
-                    outer(e),
+                    e.v("b"),
                     "func_at",
                     e.rec(
                         e.p(
                             "sym",
-                            e.if_else(
-                                a(e, "public"),
-                                a(e, "name"),
-                                e.call_m(outer(e), "mint", a(e, "name")),
-                            ),
+                            e.if_else(a(e, "public"), a(e, "name"), target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
                         ),
                         *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict"]],
                     ),
-                )
+                ),
             ),
+            e.foreach(e.call_m(e.v("b"), "funcs", e.tup()), "u0", push(e, in_(e, "funcs"), e.v("u0"))),
+            e.ret(e.v("r")),
         ),
     )
     # `func_at`: the function defined under the symbol `sym` (minted by `func`, or recorded before the body compiles
@@ -8094,6 +8718,33 @@ def module(e):
     _define_fn_method(e, x)
     _fn_method(e, x, False)
     _fn_method(e, x, True)
+    # `c_sip_dep`: the SipHash function compiled, when this module compiles, into the module's one cell (the
+    # module's exported entry points give it to every builder: `new`, `func_dep`, `func_declare`).
+    _fn_def(e, x, "c_sip_dep", e.tup(), t(e, "lcell"))
+    target_mb.fn_module_throws(e, "c_sip_dep")
+    fn_impl(
+        e,
+        x,
+        "c_sip_dep",
+        body(
+            e,
+            e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
+            e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
+            e.let(
+                "cell",
+                mk(
+                    e,
+                    "lcell",
+                    e.p("id", lv(e, "sip_fn_id")),
+                    e.p("name", e.s(target_mb.SIP_NAME)),
+                    e.p("unit", e.opt_none(e.mb.eval_value())),
+                    e.p("errs", e.list_new(e.mb.builtin("types", "expr_err"))),
+                ),
+            ),
+            *_dep_compile(e, lambda f_: _sip_fields(e)[f_], lambda errs: e.mb.throw_(errs)),
+            e.ret(e.v("cell")),
+        ),
+    )
     # an integer takes whole bytes in memory: an i1 is one (as the wat target stores it)
     value_aspects(
         e,
@@ -10388,76 +11039,10 @@ def module(e):
     x.append(
         e.func_impl(
             e.v("llvm_b"),
-            e.tup(),
+            t(e, "lcell"),
             e.option_type_some(t(e, "lmod")),
             e.mb.opt_none_type(),
-            e.stage(
-                e.seq(
-                    e.let(
-                        "m",
-                        mk(
-                            e,
-                            "lmod",
-                            e.p("n", num(e, 0)),
-                            e.p("xx", e.opt_none(e.types_expr_context())),
-                            e.p("structs", e.list_new(ty(e))),
-                            e.p("struct_lines", e.list_new(str_(e))),
-                            e.p("meta", e.list_new(lt(e, "lmeta"))),
-                            e.p("dep_keys", e.list_new(str_(e))),
-                            e.p("globals", e.list_new(lt(e, "lglobal"))),
-                            e.p("constants", e.list_new(lt(e, "lglobal"))),
-                            e.p("slots", e.list_new(lt(e, "lalloca"))),
-                            e.p("funcs", e.list_new(str_(e))),
-                            e.p("defs", e.list_new(lt(e, "ldef"))),
-                            e.p("exc_slots", e.map_new(str_(e), str_(e))),
-                            e.p("suspends", e.map_new(str_(e), code_t(e))),
-                            e.p("sip_key_id", target_mb.fresh_unique(e)),
-                            e.p("sip_fn_id", target_mb.fresh_unique(e)),
-                            e.p("labels", e.list_new(lt(e, "llabel"))),
-                            e.p(
-                                "frames",
-                                e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup()),
-                            ),
-                            e.p(
-                                "dbg",
-                                e.list_new(str_(e), *[e.s(node) for node in DBG_HEADER]),
-                            ),
-                            e.p("dbg_keys", e.map_new(str_(e), e.mb.types_int_box())),
-                            e.p("sp", e.int_of(0)),
-                            e.p("strict", e.b(False)),
-                        ),
-                    ),
-                    e.let("tgt", mk(e, "ltarget", e.p("mod", e.v("m")), e.p("fret", e.opt_none(e.mb.eval_type())))),
-                    e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-                    e.let(
-                        "sc",
-                        e.call(
-                            e.eval_builtin("scope"),
-                            e.rec(
-                                e.p("vx", e.v("vx")),
-                                e.p(
-                                    "entries",
-                                    e.map_new(e.mb.types_constkey(), e.mb.eval_binding()),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "ctx",
-                        e.call(
-                            e.eval_builtin("expr_context"),
-                            e.rec(
-                                e.p("scope", e.v("sc")),
-                                e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
-                                e.p("vx", e.v("vx")),
-                                e.p("exception_type", e.mb.opt_none_type()),
-                            ),
-                        ),
-                    ),
-                    e.call_m(e.v("m"), "set_xx", e.v("ctx")),
-                    e.ret(e.v("m")),
-                )
-            ),
+            e.stage(e.seq(*_mod_new_stmts(e, target_mb.fresh_unique(e), e.v("arg")), e.ret(e.v("m")))),
         )
     )
     _data_defs(e, x)
@@ -10745,6 +11330,9 @@ def module(e):
     defs = []
     defs.append(e.p("new", e.fld(e.v("llvm_b"), "func")))
     defs.append(e.p("mod_t", t(e, "lmod")))
+    # the SipHash key block's identity (the module object's `siphash_key`)
+    defs.append(e.p("sip_key_id", e.v("sip_key_id")))
+    defs.append(e.p("c_sip_dep", e.v("c_sip_dep")))
     # the type and integer interface ids, for a type delegating a chosen set of an llvm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("ltype_id")))
     defs.append(e.p("int_id", e.v("lint_id")))
@@ -10791,8 +11379,18 @@ def module(e):
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
+    SIP_FACTORIES = [
+        ("func_dep", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())]),
+        (
+            "func_dep_strict",
+            [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())],
+        ),
+        ("func_declare", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e))]),
+    ]
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
+    # the module's SipHash cell: its unit compiled now, once
+    y.append(e.let("sip_cell", e.call(e.fld(e.v("k"), "c_sip_dep"), e.tup())))
     exported = []
     for spec in INT_SPECS:
         exported.append(spec.name)
@@ -10894,7 +11492,7 @@ def module(e):
                     e.call(
                         e.fld(e.lower_v("k"), "ladep_new"),
                         e.rec(
-                            e.p("id", e.call_m(in_(e, "m"), "sip_key_id", e.tup())),
+                            e.p("id", e.fld(e.lower_v("k"), "sip_key_id")),
                             e.p("name", e.s("siphash_key")),
                             e.p(
                                 "ty",
@@ -11000,6 +11598,30 @@ def module(e):
                     ),
                 ),
             )
+    # The dependency factories that compile a body (`func_dep`, `func_declare` whose `func_impl` does) take the
+    # module's SipHash cell: these wrap the host functions over it.
+    for name, fields in SIP_FACTORIES:
+        _fn_def(
+            e,
+            y,
+            name,
+            e.rec(*[e.p(f, ft) for f, ft in fields]),
+            e.mb.eval_value(),
+        )
+        fn_impl(
+            e,
+            y,
+            name,
+            body(
+                e,
+                e.ret(
+                    e.call(
+                        e.fld(e.lower_v("k"), "h_" + name),
+                        e.rec(*[e.p(f, a(e, f)) for f, _ in fields], e.p("sip", lv(e, "sip_cell"))),
+                    )
+                ),
+            ),
+        )
     _declaration_fns(e, y)
     exc.y_defs(e, y, exported)
     coro.y_defs(e, y, exported, e.fld(e.v("mod_o"), "type"))
@@ -11014,7 +11636,7 @@ def module(e):
                 mk_arg(
                     e,
                     "mod_o",
-                    e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), e.tup()))),
+                    e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), lv(e, "sip_cell")))),
                 )
             ),
         )
@@ -11096,7 +11718,8 @@ def module(e):
     for name in INIT_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + ["type_id", "int_id"]:
-        ydefs.append(e.p(name, e.fld(e.v("k"), name)))
+        base = name[2:] if name.startswith("h_") else name
+        ydefs.append(e.p(name, e.v(base) if base in dict(SIP_FACTORIES) else e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
     y.append(e.ret(e.rec(*ydefs)))

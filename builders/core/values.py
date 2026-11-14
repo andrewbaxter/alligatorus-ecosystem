@@ -374,6 +374,10 @@ def module(e):
         ),
         id_name="drop_id",
     )
+    # `fn_id_i`: a target's context object (`expr_context.target`) names the function compile it stands for (a
+    # module's own identity for module-level code): what state kept per function body is keyed by (the lifetimes
+    # tracker's generation cursor).
+    def_iface(e, top, "fn_id_i", ("fn_id", e.tup(), e.mb.types_unique()))
     def_iface(
         e,
         top,
@@ -440,6 +444,20 @@ def module(e):
             _eres_cve_t(e),
         ),
         id_name="plain_id",
+    )
+    # `view_i`: the value read as a plain value of its own type without taking it: an owned binding's reference reads
+    # as its owner-typed value (nothing moves), a composite as its parts viewed. What a borrow of a value carries: no
+    # later materialization of it can move a part out of its owner.
+    def_iface(
+        e,
+        top,
+        "view_i",
+        (
+            "view",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
+        id_name="view_id",
     )
     def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
     def_iface(
@@ -702,12 +720,16 @@ def module(e):
             ),
         ),
     )
+    # the key of what is not a function compile (a context whose target has no `fn_id_i`)
+    top.append(e.let("no_fn_key", e.call(e.eval_builtin("fresh_unique"), e.tup())))
     top.append(e.finish(e.v("d")))
     exported = [
         p("retag", e.fld(e.v("retag"), "type")),
         p("retag_slot", e.fld(e.v("retag_slot"), "type")),
         p("binding_parts", e.fld(e.v("binding_parts"), "type")),
         p("drop_i", e.fld(e.v("drop_i"), "type")),
+        p("fn_id_i", e.fld(e.v("fn_id_i"), "type")),
+        p("no_fn_key", e.v("no_fn_key")),
         p("elem_i", e.fld(e.v("elem_i"), "type")),
         p("size_i", e.fld(e.v("size_i"), "type")),
         p("align_i", e.fld(e.v("align_i"), "type")),
@@ -717,6 +739,7 @@ def module(e):
         p("ident_i", e.fld(e.v("ident_i"), "type")),
         p("leaves_i", e.fld(e.v("leaves_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
+        p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
         p("deref_i", e.fld(e.v("deref_i"), "type")),
         p("bkind_t", e.fld(e.v("bkind_u"), "type")),
@@ -739,6 +762,7 @@ def module(e):
         p("ident_id", e.v("ident_id")),
         p("leaves_id", e.v("leaves_id")),
         p("plain_id", e.v("plain_id")),
+        p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
         p("deref_id", e.v("deref_id")),
         p("size", e.fld(e.v("size_b"), "func")),

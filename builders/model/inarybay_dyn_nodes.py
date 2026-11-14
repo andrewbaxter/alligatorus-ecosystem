@@ -40,7 +40,8 @@ from .inarybay_dyn_gen import (
     throw,
     up,
 )
-from .gen import cf_impl
+from .gen import by_constv, cf_impl
+from .iby_snip import object_read, with_len
 
 # gen_args modes: what the function of the node is called for
 ARG_MODES = {
@@ -74,9 +75,6 @@ def _make(e, payload):
     return e.call(up(e, e.fld(e.v("tmd"), "make")), e.tup(lo(e, "g"), lo(e, "vh"), payload))
 
 
-CONSTV_KINDS = ["int", "bool", "str", "bytes"]
-
-
 def _cond_expr(e, kind, value):
     """In a snippet: `value` equals the constant `tvv` (lowered) of the constv kind `kind`."""
     if kind == "int":
@@ -87,16 +85,9 @@ def _cond_expr(e, kind, value):
 
 
 def _by_constv(e, build, L=None):
-    """Host: `build(kind)` (a host expression) for the kind of the constv `tv`, its value bound as `tvv`; with `L`
-    the match yields `build`'s value (a valued block per arm)."""
-
-    def arm(kind):
-        bind = e.let("tvv", e.fld(e.v("__tv"), "v"))
-        if L is None:
-            return e.seq(bind, build(kind))
-        return L.block("__cb", bind, build(kind))
-
-    return e.match_of(e.v("tv"), "__tv", None, *[p(kind, arm(kind)) for kind in CONSTV_KINDS])
+    """Host: `build(kind)` (a host expression) for the kind of the constv `tv` (gen.by_constv); with `L` the match
+    yields `build`'s value (a valued block per arm)."""
+    return by_constv(e, e.v("tv"), build, None if L is None else L.block)
 
 
 def _tag_cond(e, L, tag_val):
@@ -161,13 +152,7 @@ def _len_lets(e, L, port_var):
 
 
 def _with_len(e, L, base_stmts, len_stmts):
-    """Host: the code of `base_stmts`, plus `len_stmts` when the length port's assignment does anything (the
-    crate drops the check with the assignment)."""
-    return e.if_else(
-        e.eq(e.v("lmode"), e.int_of(0)),
-        ret_code(e, S(e, e.seq(*base_stmts))),
-        ret_code(e, S(e, e.seq(*base_stmts, *len_stmts))),
-    )
+    return with_len(e, base_stmts, len_stmts)
 
 
 def _fn_call(e, L, fn_field, mode, io_expr=None, result=True):
@@ -903,39 +888,8 @@ def _read_scan(e, L, nn, k, elem):
 
 
 def _read_object(e, L, nn, k):
-    ck = e.mb.types_constkey()
-    return e.seq(
-        _port(e, "p_out", "output"),
-        e.let("fields", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
-        e.foreach(
-            e.fld(e.v("node"), "fields"),
-            "f",
-            e.seq(
-                e.let("fp", e.fld(e.v("f"), "port")),
-                e.call_m(
-                    e.v("fields"),
-                    "put",
-                    e.tup(
-                        key(e, e.call_m0(e.fld(e.v("f"), "field"), "name")),
-                        e.eresult_ok(e.mb.types_cve(), S(e, nn.val("fp"))),
-                    ),
-                ),
-            ),
-        ),
-        e.let(
-            "rec",
-            unwrap_cve_m(
-                e,
-                cast_value(
-                    e,
-                    xx(e),
-                    loc(e),
-                    e.call_m(e.v("g"), "type", e.fld(k, "type")),
-                    cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
-                ),
-            ),
-        ),
-        ret_code(e, S(e, e.seq(e.let("__o", graft(e, e.v("rec"))), nn.assign("p_out", e.v("__o"), False)))),
+    return object_read(
+        e, e.v("g"), e.fld(k, "type"), lambda: S(e, nn.val("fp")), lambda v: nn.assign("p_out", v, False)
     )
 
 

@@ -111,6 +111,7 @@ from ..target_mb import (
 )
 from . import lifetimes
 from .borrows import (
+    key_of,
     field_stmts,
     branch_check,
     inner_merge,
@@ -548,6 +549,34 @@ def _lat_dest(e, dest):
     )
 
 
+def _view_under(e):
+    """Statements in an `oref` method binding `vw` to the reference's value as a plain value of its under type: the
+    under's view (values.atz's `view_i`: a composite's owned parts read as owner-typed values, nothing moved) when it
+    has one, the retagged value otherwise."""
+    vi = e.lower(e.fld(e.v("values"), "view_i"))
+    return [
+        e.let("vu", retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e))),
+        e.let("vwi", lookup(e, xx(e), _ref_under(e), vi)),
+        e.let(
+            "vw",
+            e.if_else(
+                e.fld(e.v("vwi"), "is_some"),
+                unwrap_cve_m(
+                    e,
+                    bim(
+                        e,
+                        vi,
+                        "view",
+                        e.fld(e.v("vwi"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("vu"))),
+                    ),
+                ),
+                e.v("vu"),
+            ),
+        ),
+    ]
+
+
 def _borrow_dest(e, dest):
     """Whether `dest` is a borrow type over this reference's under or over a type it converts to (an upcast)."""
     return is_lb_over(e, _ref_under(e), dest)
@@ -574,7 +603,7 @@ def _obinding_new(e, inner, owned, ret_inner):
         inner,
         owned,
         e.b(False),
-        e.call_m(tr(e), "cur_gen", e.tup()),
+        e.call_m(tr(e), "cur_gen", key_of(e, xx(e), loc(e))),
         e.call_m(tr(e), "next_id", e.tup()),
         _level_new(e, owned, ret_inner),
     )
@@ -639,7 +668,7 @@ def _level_new(e, owned, ret_inner):
             ),
             e.let("__ls", acc(e, xx(e), owned, "leveled_m", "set")),
             e.let("__ll", acc(e, xx(e), owned, "leveled_m", "level")),
-            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", e.tup())),
+            e.let("__lg", e.call_m(e.v("__ls"), "cur_gen", key_of(e, xx(e), loc(e)))),
             e.let(
                 "__ln",
                 e.call_m(
@@ -1394,6 +1423,27 @@ def _oref(e, x):
             ),
         )
     )
+    # The view: the owned value as a plain value of its owner type (what a borrow of it, or of a composite holding
+    # it, carries): the under's view when it has one (a composite's parts viewed), nothing moved. No use is recorded:
+    # the borrow taking the view records its own.
+    x.append(
+        e.impl_interface(
+            e.v("oref"),
+            e.fld(e.v("values"), "view_i"),
+            p(
+                "view",
+                body(
+                    e,
+                    e.if_only(
+                        in_(e, "moved"),
+                        ret_m(e, err_cve(e, loc(e), "use of a moved owned value")),
+                    ),
+                    *_view_under(e),
+                    e.ret(ok_cve(e, retag_m(e, e.v("vw"), in_(e, "owned"), cve_t(e)))),
+                ),
+            ),
+        )
+    )
     self_type(
         e,
         x,
@@ -1430,7 +1480,7 @@ def _oref(e, x):
                         e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
-                    for aid in ["leaves_id", "plain_id"]
+                    for aid in ["leaves_id", "plain_id", "view_id"]
                 ],
                 lunion_dispatch(
                     e,
@@ -1478,8 +1528,11 @@ def _oref(e, x):
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
-                    # over the under itself or what it reads as (an owner's under), or over a type it converts to (an
-                    # upcast), the binding as the root
+                    # the value the borrow carries is the view (an owned part of a composite reads as an owner-typed
+                    # value: no materialization of the borrow moves it out of its owner); over the under itself or
+                    # what it reads as (an owner's under), or over a type it converts to (an upcast), the binding as
+                    # the root
+                    *_view_under(e),
                     e.let(
                         "uc",
                         e.if_else(
@@ -1488,17 +1541,8 @@ def _oref(e, x):
                                 is_equal(e, xx(e), _ref_under(e), e.v("du")),
                                 is_owner_over(e, _ref_under(e), e.v("du")),
                             ),
-                            retag_m(e, a(e, "cv"), e.v("du"), cve_t(e)),
-                            unwrap_cve_m(
-                                e,
-                                cast_value(
-                                    e,
-                                    xx(e),
-                                    loc(e),
-                                    e.v("du"),
-                                    retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e)),
-                                ),
-                            ),
+                            retag_m(e, e.v("vw"), e.v("du"), cve_t(e)),
+                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("vw"))),
                         ),
                     ),
                     ret_m(
@@ -1554,7 +1598,7 @@ def _oref(e, x):
                             ),
                         ),
                         e.seq(
-                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", e.tup())),
+                            e.let("lg", e.call_m(e.v("ls"), "cur_gen", key_of(e, xx(e), loc(e)))),
                             e.let(
                                 "__ln",
                                 e.call_m(
@@ -1781,7 +1825,6 @@ def _oref(e, x):
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
-    no = e.mb.as_(e.b(False), bool_t(e))
     # `move` yields the owned value, `forget` the plain under value, `drop` destroys the value now (the moved value
     # bound in a scope that ends at once); all mark the binding moved, none while the binding is borrowed.
     for obj, desc, result, drop in [
@@ -1789,7 +1832,7 @@ def _oref(e, x):
         ("oforget", "owned forget", _under_of(e, e.v("owned")), False),
         ("odrop", "owned drop", e.v("owned"), True),
     ]:
-        _move_like(e, x, obj, desc, result, no, drop)
+        _move_like(e, x, obj, desc, result, drop)
 
 
 def _moving(e, field, cv, result, ret_t, fail=None):
@@ -1819,76 +1862,36 @@ def _moving(e, field, cv, result, ret_t, fail=None):
     ]
 
 
-def _move_like(e, x, obj, desc, result, no, drop):
-    self_type(
+def _move_like(e, x, obj, desc, result, drop):
+    tm.call_object(
         e,
         x,
         obj,
-        e.s(desc),
-        e.aspect_dispatch(asp_id(e, "function")),
-        no,
-        cast_to_panic(e),
-        no,
-        cast_to_panic(e),
-        no,
-    )
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            asp_iface(e, "function"),
-            p(
-                "call",
-                body(
-                    e,
-                    e.let("r", in_(e, "ref")),
-                    *_moving(
-                        e,
-                        lambda f: acc(e, xx(e), e.v("r"), "oref_m", f),
-                        in_(e, "self"),
-                        result,
-                        cve_t(e),
-                    ),
-                    e.let("owned", acc(e, xx(e), e.v("r"), "oref_m", "owned")),
-                    e.let("gen", acc(e, xx(e), e.v("r"), "oref_m", "gen")),
-                    e.let("id", acc(e, xx(e), e.v("r"), "oref_m", "id")),
-                    e.let("__rd", root_drop_m(e, e.v("gen"), e.v("id"), "moved", cve_t(e))),
-                    e.let("lvl", acc(e, xx(e), e.v("r"), "oref_m", "lvl")),
-                    _lvl_release(e, e.v("lvl"), e.v("id"), tm.fail_ret(e)),
-                    e.let(
-                        "__moved",
-                        setter_set(
-                            e,
-                            acc(e, xx(e), e.v("r"), "oref_m", "setter"),
-                            _obinding(
-                                e,
-                                acc(e, xx(e), e.v("r"), "oref_m", "inner"),
-                                e.v("owned"),
-                                e.b(True),
-                                e.v("gen"),
-                                e.v("id"),
-                                _lvl_none(e),
-                            ),
-                            e.b(True),
-                        ),
-                    ),
-                    e.let("moved_v", retag_m(e, in_(e, "self"), result, cve_t(e))),
-                    (
-                        e.ret(
-                            ok_cve(
-                                e,
-                                staged_in(
-                                    e,
-                                    e.seq(e.let("__dropped", graft(e, e.v("moved_v")))),
-                                ),
-                            )
-                        )
-                        if drop
-                        else e.ret(ok_cve(e, e.v("moved_v")))
-                    ),
-                ),
+        desc,
+        body(
+            e,
+            e.let("r", in_(e, "ref")),
+            *_moving(
+                e,
+                lambda f: acc(e, xx(e), e.v("r"), "oref_m", f),
+                in_(e, "self"),
+                result,
+                cve_t(e),
             ),
-            p("exception_type", e.option_type_lowered_none()),
-        )
+            (
+                e.ret(
+                    ok_cve(
+                        e,
+                        staged_in(
+                            e,
+                            e.seq(e.let("__dropped", graft(e, e.v("moved_v")))),
+                        ),
+                    )
+                )
+                if drop
+                else e.ret(ok_cve(e, e.v("moved_v")))
+            ),
+        ),
     )
 
 

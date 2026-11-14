@@ -52,13 +52,8 @@ def module(e, mode):
                     e.p("mod", e.v("m")),
                     e.p("name", e.s("iov")),
                     e.p("elem", e.v("t_u32")),
-                    e.p(
-                        "values",
-                        e.tup(
-                            e.call_m(e.v("m"), "addr", e.v("hello")),
-                            e.n(len(MESSAGE.encode())),
-                        ),
-                    ),
+                    e.p("values", e.tup(e.n(0), e.n(len(MESSAGE.encode())))),
+                    e.p("relocs", e.tup(e.rec(e.p("index", e.n(0)), e.p("decl", e.v("hello"))))),
                 ),
             ),
         )
@@ -73,6 +68,7 @@ def module(e, mode):
                     e.p("name", e.s("nwritten")),
                     e.p("elem", e.v("t_u32")),
                     e.p("values", e.tup(e.n(0))),
+                    e.p("relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))),
                 ),
             ),
         )
