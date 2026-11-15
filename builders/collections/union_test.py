@@ -1,17 +1,35 @@
 """union-test-wasm.atz / union-test.atz: apps exercising union.atz over the targets' tuple values: a union of a unit
-variant, an i32 variant and a pair variant made by its constructors, read with `match` (exhaustive and with a
-fallback), passed to and returned from a function, assigned through its binding; and a union over an owned block
-(destructor.atz, a destroy counting into a cell) beside a unit variant, declared and implemented with a type made at
-runtime: a consumed temporary's payload is destroyed with the case binding, a bound union destroys its payload at
-its scope's end, `.move()` consumes, an unmatched union destroys its payload when dropped or assigned over, a unit
-variant destroys nothing, a match without `.move()` reads the payload in place. The wasm app exits with the number
-of failed checks; the llvm app prints `pass` or `fail` per check."""
+variant, an i32 variant and a pair variant made by its constructors, read with `match` (exhaustive and with a fallback),
+passed to and returned from a function, assigned through its binding; and a union over an owned block (destructor.atz, a
+destroy counting into a cell) beside a unit variant, declared and implemented with a type made at runtime: a consumed
+temporary's payload is destroyed with the case binding, a bound union destroys its payload at its scope's end, `.move()`
+consumes, an unmatched union destroys its payload when dropped or assigned over, a unit variant destroys nothing, a
+match without `.move()` reads the payload in place; and a union whose variants lay out over different scalar pools, each
+variant read back bound and through a function. The wasm app exits with the number of failed checks; the llvm app prints
+`pass` or `fail` per check. The `ERR_*` apps (llvm) must fail to compile."""
 
 from .. import target_mb as tm
 from ..apps import typed_func_dep
-from .option_test import app_module, owned_checks
+from ..root_mode import APP
+from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
 
-CHECKS = 28
+CHECKS = 55
+# The llvm apps that must fail to compile, each the app with one refused use of an owned union (`_bad`): dropped while
+# borrowed, used after a drop, its payload moved by a match in one branch of an `if` and not the other, taken whole
+# or borrowed after a match moved its payload; and one implementing a union whose payload has a part with no zero.
+ERR_DROP_BORROWED = "err_drop_borrowed"
+ERR_DROP_USE = "err_drop_use"
+ERR_IF_MOVED = "err_if_moved"
+ERR_TAKE_MOVED = "err_take_moved"
+ERR_BORROW_MOVED = "err_borrow_moved"
+ERR_NO_ZERO = "err_no_zero"
+# The layout union: variants over different scalar pools in first-use order (i32, f64 by `p`; i64 by `q`, whose i32
+# shares `p`'s pool; `r` takes a second f64 slot), each payload's components with the type binding they are made of.
+LAYOUT = [
+    ("p", [(3, "t_i32"), (2.5, "lay_f64")]),
+    ("q", [(5000000000, "lay_i64"), (-4, "t_i32")]),
+    ("r", [(1.25, "lay_f64"), (-0.5, "lay_f64"), (7, "t_i32")]),
+]
 
 
 def _checks(e, lo, check, bump):
@@ -67,7 +85,31 @@ def _checks(e, lo, check, bump):
         # returned through a labeled block
         e.let("w", e.mb.labeled("w", e.seq(e.mb.return_to("w", e.call(bump, b(e.n(20))))))),
         check(e.eq(value_of(e.v("w")), e.n(21))),
+        *_layout_checks(e, lo, check),
     ]
+
+
+def _layout_checks(e, lo, check):
+    """Every variant of the layout union made and read back component by component, bound and through `lay_id`;
+    matched for the next variant it takes the fallback."""
+
+    def miss(t_):
+        return -1.5 if t_ == "lay_f64" else -1
+
+    def comp(u, key, i, t_):
+        return e.match_of(u, "v", e.mb.as_(e.n(miss(t_)), lo(t_)), e.p(key, e.mb.field(e.v("v"), e.n(i))))
+
+    out = []
+    for vi, (key, parts) in enumerate(LAYOUT):
+        name = "lay_v" + key
+        out.append(e.let(name, e.call(lo("lay_" + key), e.tup(*[e.mb.as_(e.n(v), lo(t_)) for v, t_ in parts]))))
+        for u in [e.v(name), e.call(lo("lay_id"), e.v(name))]:
+            for i, (v, t_) in enumerate(parts):
+                out.append(check(e.eq(comp(u, key, i, t_), e.n(v))))
+        other, other_parts = LAYOUT[(vi + 1) % len(LAYOUT)]
+        t0 = other_parts[0][1]
+        out.append(check(e.eq(comp(e.v(name), other, 0, t0), e.n(miss(t0)))))
+    return out
 
 
 def _bump_body(e, lo):
@@ -88,20 +130,60 @@ def _bump_body(e, lo):
     )
 
 
-def _owned(e, lo, check, malloc):
+def _owned(e, lo, check, malloc, mode):
     def cell():
         return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
 
-    return owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty") + [
+    def blk(ctor):
+        return e.call(lo(ctor), e.mb.as_(malloc(), lo("blk_own")))
+
+    def drop(o):
+        return e.call(e.fld(o, "drop"), e.tup())
+
+    def eat_case(name):
+        return e.seq(e.let(name, e.call(lo("eat_blk"), e.v("x"))))
+
+    n = OWNED_DESTROYS
+    out = owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty") + [
         # a bound value matched through a shared borrow in a function (`ou_tag`): read in place, nothing moves or
         # drops; the value drops with its scope
         e.seq(
-            e.let("o6", e.call(lo("ou_blk"), e.mb.as_(malloc(), lo("blk_own")))),
+            e.let("o6", blk("ou_blk")),
             check(e.eq(e.call(lo("ou_tag"), e.v("o6")), e.n(1))),
-            check(e.eq(cell(), e.n(6))),
+            check(e.eq(cell(), e.n(n))),
         ),
-        check(e.eq(cell(), e.n(7))),
+        check(e.eq(cell(), e.n(n + 1))),
     ]
+    if mode == APP or mode == ERR_NO_ZERO:
+        return out
+
+    def moved_by_match(o):
+        return e.match_of(e.v(o), "x", None, e.p("blk", eat_case("rb")), e.p("empty", e.seq()))
+
+    bad = {
+        ERR_DROP_BORROWED: [
+            e.let("rb", e.mb.as_(e.v("ob"), lo("ou_ref"))),
+            drop(e.v("ob")),
+            e.let("tb", e.call(lo("ou_tag"), e.v("rb"))),
+        ],
+        ERR_DROP_USE: [
+            drop(e.v("ob")),
+            e.let(
+                "tb",
+                e.match_of(
+                    e.v("ob"),
+                    "x",
+                    None,
+                    e.p("blk", e.mb.as_(e.n(1), lo("t_i32"))),
+                    e.p("empty", e.mb.as_(e.n(0), lo("t_i32"))),
+                ),
+            ),
+        ],
+        ERR_IF_MOVED: [e.if_only(e.eq(cell(), e.n(0)), e.seq(moved_by_match("ob")))],
+        ERR_TAKE_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("eat_own"), e.v("ob")))],
+        ERR_BORROW_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("ou_tag"), e.v("ob")))],
+    }[mode]
+    return out + [e.seq(e.let("ob", blk("ou_blk")), *bad)]
 
 
 def _union(e, top, bind, names, payloads):
@@ -145,11 +227,21 @@ def _union_lets(e, top, lib):
         ("a", "b", "c"),
         [("a", e.fld(e.v(lib), "unit")), ("b", e.v("t_i32")), ("c", e.v("pair_t"))],
     )
+    # the layout union `lay_t` and `lay_id`, its identity function
+    for n in ["i64", "f64"]:
+        top.append(e.let("lay_" + n, e.fld(e.v(lib), n)))
+    payloads = []
+    for key, parts in LAYOUT:
+        top.append(e.let("lay_" + key + "_t", e.call(e.fld(e.v(lib), "tuple"), e.tup(*[e.v(t_) for _, t_ in parts]))))
+        payloads.append((key, e.v("lay_" + key + "_t")))
+    _union(e, top, "lay", tuple(k for k, _ in LAYOUT), payloads)
+    top.append(typed_func_dep(e, e.v(lib), "lay_id", ["u"], ["lay_t"], "lay_t", e.seq(e.ret(e.v("u")))))
 
 
-def _owned_union_lets(e, top, lib):
+def _owned_union_lets(e, top, lib, mode):
     """Top-level statements: the union of an owned block or nothing (from the lowered block type: a type made at
-    runtime, so `impl` takes its host-runtime twin) and its constructors."""
+    runtime, so `impl` takes its host-runtime twin), its constructors and consumers (`eat_lets`); for ERR_NO_ZERO, a
+    union over an llvm array (no zero)."""
     _union(
         e,
         top,
@@ -157,6 +249,10 @@ def _owned_union_lets(e, top, lib):
         ("empty", "blk"),
         [("empty", e.fld(e.v(lib), "unit")), ("blk", e.v("blk_type"))],
     )
+    eat_lets(e, top, lib, "ou_t")
+    if mode == ERR_NO_ZERO:
+        arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
+        _union(e, top, "zu", ("a",), [("a", arr)])
     top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
     top.append(
@@ -180,14 +276,14 @@ def _owned_union_lets(e, top, lib):
     )
 
 
-def module(e, kind):
+def module(e, kind, mode=APP):
     return app_module(
         e,
         kind,
         "union",
         _union_lets,
-        _owned_union_lets,
+        lambda e_, top, lib: _owned_union_lets(e_, top, lib, mode),
         ("bump", "u", "u_t", _bump_body),
         _checks,
-        _owned,
+        lambda e_, lo, check, malloc: _owned(e_, lo, check, malloc, mode),
     )

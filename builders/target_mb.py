@@ -6596,8 +6596,13 @@ FLAT_EXPORTS = ["flat_slots", "flat_split", "flat_join"]
 # `whole(e, ty, parts)`: the type of a built composite's component, one from the built value `v`, and the composite
 # value of `ty` over them; `leaf(e, cv)`, the leaf code value `cv` as a value its view as another type (a slot type or
 # back) reads the same: a value in a place whose read takes its width from the value's type is read out first (its
-# code after `cv`'s), a target whose leaf and slot types share their representation yields `cv`.
-FlatTarget = namedtuple("FlatTarget", ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole", "leaf"])
+# code after `cv`'s), a target whose leaf and slot types share their representation yields `cv`; `scalars`, the slot
+# types a leaf travels as by its target type's ir name ((name, make(e)) pairs); `ir_named(e, ty)`, whether the type
+# `ty` has an ir name, and `ir_of(e, ty)`, that name.
+FlatTarget = namedtuple(
+    "FlatTarget",
+    ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole", "leaf", "scalars", "ir_named", "ir_of"],
+)
 
 
 def _flat_retyped(e, ft, value, type_):
@@ -6614,8 +6619,7 @@ def _flat_code_of(e, insts):
 
 
 def flat_defs(e, x, ft):
-    """The flattening host functions (`flat_impls`); a target defines `h_flat_slot{xx, ty}` (the slot type of a leaf
-    type) and `h_flat_slots{xx, ty}` (those of a type's leaves in order) beside them."""
+    """The flattening host functions (`flat_impls`)."""
     ft.fn_def(e, x, "h_flat_slot", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), ty(e))
     ft.fn_def(e, x, "h_flat_slots", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), e.list_type(ty(e)))
     ft.fn_def(
@@ -6648,12 +6652,55 @@ def flat_defs(e, x, ft):
 
 
 def flat_impls(e, x, ft):
-    """A value flattened to its scalar leaves, for a shared-slot layout (collections/union.py), beside the target's
-    `h_flat_slot`/`h_flat_slots`: `flat_split{xx, loc, cv}` is `{code, leaves}`, the leaves of the value `cv` (each
+    """A value flattened to its scalar leaves, for a shared-slot layout (collections/union.py): `flat_slot{xx, ty}` is
+    the slot type of the leaf type `ty` (the scalar `ft.scalars` names for its ir name, a type with no ir name or none
+    of theirs as itself); `flat_slots{xx, ty}` that of each of `ty`'s leaves in order (the components of a composite,
+    nested); `flat_split{xx, loc, cv}` is `{code, leaves}`, the leaves of the value `cv` (each
     read out of its place, `ft.leaf`, and viewed as its slot type) and the code of `cv`, of its literal parts and of
     their extraction, in order; `flat_join{xx, loc, ty, leaves}` is the value of `ty` over leaves of its slot types
     (each read out of its place and viewed as its leaf type), with the leaves' code in order (`h_flat_build` builds
     it, consuming the leaves from `at`). A view never retypes a place: its read would take the view's width."""
+    fn_impl(
+        e,
+        x,
+        "h_flat_slot",
+        body(
+            e,
+            e.if_only(e.not_(ft.ir_named(e, a(e, "ty"))), ret_m(e, a(e, "ty"))),
+            e.let("ir", ft.ir_of(e, a(e, "ty"))),
+            e.ret(
+                e.mb.if_of(
+                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in ft.scalars], a(e, "ty")
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_slots",
+        body(
+            e,
+            e.let("fs", e.list_new(ty(e))),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), ft.tuple),
+                e.seq(
+                    e.foreach(
+                        acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"),
+                        "fe",
+                        e.foreach(
+                            hf_rec(e, "h_flat_slots", p("xx", xx(e)), p("ty", e.v("fe"))),
+                            "ft",
+                            push(e, e.v("fs"), e.v("ft")),
+                        ),
+                    ),
+                    ret_m(e, e.v("fs")),
+                ),
+            ),
+            push(e, e.v("fs"), hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", a(e, "ty")))),
+            e.ret(e.v("fs")),
+        ),
+    )
     fn_impl(
         e,
         x,

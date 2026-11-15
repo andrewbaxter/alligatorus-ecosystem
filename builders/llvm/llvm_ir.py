@@ -1028,72 +1028,63 @@ def _conv_methods(e, x):
 
 
 def _int_hash_body(e):
-    """values.hash for ints: widened (or kept, at 64 bits) to i64 and SipHashed."""
-    return e.seq(
+    """values.hash for ints: SipHashed a 64-bit word at a time from the low end, so every bit is hashed: the first
+    word is the value widened (or kept, at 64 bits) to i64, or its low 64 bits; each further word (the value shifted
+    down past the words hashed, its low 64 bits) is xored with the hash so far (widened to i64) before it is hashed."""
+    i64 = lambda: e.lower(e.v("sh_i64"))  # noqa: E731
+
+    def sip(to_i64, cv):
+        return _sip_hash(
+            e,
+            to_i64,
+            e.p("ty", mk(e, "lt_arr", e.p("elem", e.v("sh_i64")), e.p("count", e.int_of(2)))),
+            mk(
+                e,
+                "lt_fn",
+                e.p("params", e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64"))),
+                e.p("ret", e.v("sh_i32")),
+                e.p("varargs", e.b(False)),
+                e.p("throws", e.opt_none(ty(e))),
+            ),
+            _xmod_must(e),
+            [],
+            e.v("keyp"),
+            cv=cv,
+        )
+
+    def next_word(x):
+        # the hash so far first: its code (the earlier words', the value's) runs before this word reads the value
+        word = e.call(e.fld(e.mb.operator_shr(x, e.lower(e.v("hw"))), "wrap"), i64())
+        return e.mb.operator_xor(e.call(e.fld(graft(e, e.v("hh")), "wrap"), i64()), word)
+
+    return body(
+        e,
         e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
         e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
         e.let("pi64", mk(e, "lt_ptr", e.p("pointee", e.v("sh_i64")))),
-        e.if_else(
-            e.eq(in_(e, "bits"), num(e, 64)),
-            e.ret(
-                _sip_hash(
-                    e,
-                    lambda x: x,
-                    e.p(
-                        "ty",
-                        mk(
-                            e,
-                            "lt_arr",
-                            e.p("elem", e.v("sh_i64")),
-                            e.p("count", e.int_of(2)),
-                        ),
+        e.if_only(e.eq(in_(e, "bits"), num(e, 64)), e.ret(sip(lambda x: x, a(e, "cv")))),
+        # the value as an SSA value (a place is loaded once): its code runs with the first word, each further word
+        # reads the register
+        e.let(
+            "hx",
+            unwrap_cve_m(e, as_er(e, target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "cv")), cve_t(e))),
+        ),
+        e.let("hh", unwrap_cve_m(e, sip(lambda x: e.call(e.fld(x, "wrap"), i64()), e.v("hx")))),
+        e.let("hw", e.mb.as_(e.int_of(64), e.mb.types_int())),
+        e.mb.labeled(
+            "words",
+            e.mb.loop(
+                e.seq(
+                    e.if_only(e.mb.operator_ge(e.v("hw"), in_(e, "bits")), e.mb.return_label("words")),
+                    e.mb.set(
+                        e.v("hh"),
+                        unwrap_cve_m(e, sip(next_word, cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("hx"))))),
                     ),
-                    mk(
-                        e,
-                        "lt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                        e.p("varargs", e.b(False)),
-                        e.p("throws", e.opt_none(ty(e))),
-                    ),
-                    _xmod_must(e),
-                    [],
-                    e.v("keyp"),
-                )
-            ),
-            e.ret(
-                _sip_hash(
-                    e,
-                    lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
-                    e.p(
-                        "ty",
-                        mk(
-                            e,
-                            "lt_arr",
-                            e.p("elem", e.v("sh_i64")),
-                            e.p("count", e.int_of(2)),
-                        ),
-                    ),
-                    mk(
-                        e,
-                        "lt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                        e.p("varargs", e.b(False)),
-                        e.p("throws", e.opt_none(ty(e))),
-                    ),
-                    _xmod_must(e),
-                    [],
-                    e.v("keyp"),
+                    e.mb.set(e.v("hw"), e.mb.operator_add(e.v("hw"), e.int_of(64))),
                 )
             ),
         ),
+        e.ret(ok_cve(e, e.v("hh"))),
     )
 
 
@@ -1757,9 +1748,11 @@ def _flat_int(e, spec):
 
 
 def _flat_scalars():
-    """The scalar slot types a flattened leaf travels as (`flat_slots`), by the leaf's llvm type: one integer type per
-    width (the signed one; `i1` is the only 1-bit one), the float types and the pointer (to i8: llvm pointers are
-    opaque)."""
+    """The scalar slot types a flattened leaf travels as (`flat_slots`, union-llvm.atz's shared-slot layout), by the
+    leaf's llvm type: one integer type per width (the signed one; `i1` is the only 1-bit one), the float types and the
+    pointer (to i8: llvm pointers are opaque); any other leaf, an array or a type without a first-class value, travels
+    as itself. A register's components are split off by `extractvalue`, a place's by `gep`, and a composite is built
+    as a literal of its components (materialized when used whole)."""
     out = []
     widths = set()
     for spec in LLVM_INT_SPECS:
@@ -1773,6 +1766,9 @@ def _flat_scalars():
     return out
 
 
+FLAT_SCALARS = _flat_scalars()
+
+
 FLAT = tm.FlatTarget(
     fn_def=_fn_def,
     val="lval",
@@ -1784,59 +1780,10 @@ FLAT = tm.FlatTarget(
     whole=_lval_comps,
     # a leaf's slot type is the llvm type of its own representation: a view of a place reads it alike
     leaf=lambda e, cv: cv,
+    scalars=FLAT_SCALARS,
+    ir_named=lambda e, ty_: has(e, xx(e), ty_, "ltype"),
+    ir_of=lambda e, ty_: _ir_fn(e, xx(e), e.opt_none(lt(e, "lmod")), ty_),
 )
-
-
-def _flat_impls(e, x):
-    """A value flattened to its scalar leaves, for a shared-slot layout (union-llvm.atz; `tm.flat_impls`):
-    `flat_slots{xx, ty}` is the slot type of each of `ty`'s leaves in order (the components of a composite, nested; a
-    leaf whose llvm type is an integer, a float or a pointer travels as the slot type of that llvm type,
-    `_flat_scalars`, any other leaf, an array or a type without a first-class value, as itself); a register's
-    components are split off by `extractvalue`, a place's by `gep`, and a composite is built as a literal of its
-    components (materialized when used whole)."""
-    fn_impl(
-        e,
-        x,
-        "h_flat_slot",
-        body(
-            e,
-            e.if_only(e.not_(has(e, xx(e), a(e, "ty"), "ltype")), ret_m(e, a(e, "ty"))),
-            e.let("ir", _ir_fn(e, xx(e), e.opt_none(lt(e, "lmod")), a(e, "ty"))),
-            e.ret(
-                e.mb.if_of(
-                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in _flat_scalars()],
-                    a(e, "ty"),
-                )
-            ),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_slots",
-        body(
-            e,
-            e.let("fs", e.list_new(ty(e))),
-            e.if_only(
-                has(e, xx(e), a(e, "ty"), "ltuple"),
-                e.seq(
-                    e.foreach(
-                        acc(e, xx(e), a(e, "ty"), "ltuple", "elems"),
-                        "fe",
-                        e.foreach(
-                            hf_rec(e, "h_flat_slots", e.p("xx", xx(e)), e.p("ty", e.v("fe"))),
-                            "ft",
-                            push(e, e.v("fs"), e.v("ft")),
-                        ),
-                    ),
-                    ret_m(e, e.v("fs")),
-                ),
-            ),
-            push(e, e.v("fs"), hf_rec(e, "h_flat_slot", e.p("xx", xx(e)), e.p("ty", a(e, "ty")))),
-            e.ret(e.v("fs")),
-        ),
-    )
-    tm.flat_impls(e, x, FLAT)
 
 
 def _xmod_known(e):
@@ -5834,7 +5781,7 @@ def module(e):
         ),
     )
     _composite_impls(e, x)
-    _flat_impls(e, x)
+    tm.flat_impls(e, x, FLAT)
     _f80_hex_fn(e, x)
     _llvm_str_fn(e, x)
     fn_impl(

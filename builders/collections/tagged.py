@@ -4,15 +4,17 @@ among its objects and `bound_type(e, sh, x)` among its type's impls, `sh` the `S
 variants.
 
 Storage and ownership are separate. The storage is the tuple, all plain values: a bound tagged value binds it through
-the tuple's own (plain) binding, so a parameter's binding is a view of its slots and emits no code. The ownership is
-the tagged binding's own: it keeps the variants the value may be (`active`) and, per variant, whether its payload was
-moved out (`moved`); a payload that drops and was not moved is pending its drop, and borrows register against the
-binding itself (a root in the borrow tracker). A use is a reference to the binding: matched, a case's extraction
-narrows it to the case's variant and rebuilds the payload from its slots (the target's `flat_join`); a payload that
-drops is handed to the case as an owned value, the variant marked moved. Taken whole it reads the tuple and marks
-every variant moved; borrowed (cast to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under
-the borrow; dropped, the payload of each active variant that drops and was not moved is rebuilt from its slots and
-dropped under the test of the tag. Matching, taking and assigning it are uses checked against the borrows of it."""
+the tuple's own (plain) binding, so a parameter's binding is a view of its slots and emits no code. The ownership is the
+tagged binding's own: it keeps the variants the value may be (`active`) and, per variant, whether its payload was moved
+out (`moved`, meaningful only for a variant whose payload drops: one that doesn't is never pending a drop, so nothing
+marks it); a payload that drops and was not moved is pending its drop, and borrows register against the binding itself
+(a root in the borrow tracker). A use is a reference to the binding: matched, a case's extraction narrows it to the
+case's variant and rebuilds the payload from its slots (the target's `flat_join`); a payload that drops is handed to the
+case as an owned value, the variant marked moved. Taken whole it reads the tuple and marks every variant whose payload
+drops moved; borrowed (cast to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under the
+borrow; dropped (at its scope's end, or now by the reference's `.drop()`), the payload of each active variant that drops
+and was not moved is rebuilt from its slots and dropped under the test of the tag. Matching, taking, assigning and
+dropping it are uses checked against the borrows of it."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -37,10 +39,12 @@ from ..target_mb import (
     acc,
     and_b,
     asp_id,
+    asp_iface,
     bim,
     bim0,
     body,
     bool_t,
+    cast_to_panic,
     cast_value,
     code_none,
     code_seq,
@@ -59,6 +63,8 @@ from ..target_mb import (
     in_,
     int_t,
     is_equal,
+    key_eq,
+    key_str,
     loc,
     lookup,
     lv,
@@ -67,6 +73,7 @@ from ..target_mb import (
     or_b,
     outer,
     reinterpret,
+    ret_m,
     retag_values,
     self_type,
     t,
@@ -352,24 +359,24 @@ def _bound_of(e, sh, ut, br, br_t):
 
 def bound(e, sh, x):
     """The union binding `ubinding{ut, pair, active, moved, gen, id}` of a union whose payloads drop, its use's
-    reference type `uref{ut, setter}` and the storage setter `usetter{setter}`. `pair` is the plain binding of the
-    tuple (the storage); `active` the variants the value may be (every one when bound; the one a match case
-    extracts, there); `moved` whether each variant's payload was moved out (by a match, or with the whole value);
-    `gen` and `id` make it a root in the borrow tracker (lifetimes.atz): a borrow of the union registers against it,
-    and matching, taking whole, assigning and dropping the binding are uses checked against the live borrows (a
-    match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the extraction of a
-    payload that does not drop are shared).
+    reference type `uref{ut, setter}` and the storage setter `usetter{setter}`. `pair` is the plain binding of the tuple
+    (the storage); `active` the variants the value may be (every one when bound; the one a match case extracts, there);
+    `moved` whether each variant's payload was moved out (by a match, or with the whole value; only a variant whose
+    payload drops is ever marked); `gen` and `id` make it a root in the borrow tracker (lifetimes.atz): a borrow of the
+    union registers against it, and matching, taking whole, assigning and dropping the binding are uses checked against
+    the live borrows (a match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the
+    extraction of a payload that does not drop are shared).
 
     A use is the reference (no runtime value) carrying only the handle to the binding: each operation reads the binding
     through it in its own context, so a match case (a fork of the scope the reference was read in) works on its own
     copy, and the storage's setter is a handle through the union's. Matched, a case's extraction narrows the binding to
     its variant and rebuilds the payload from the slots; a payload that drops is handed out as an owned value (a
-    temporary the case binds) and its variant marked moved, refused when it was moved already; taken whole (converted
-    to the union type, bound, passed) it reads the tuple and marks every variant moved, refused when an active variant
-    was moved; assigned, the old value's live payload drops and the new value binds. Dropping the binding drops, for
-    each active variant whose payload drops and was not moved, its payload rebuilt from the slots when the tag is that
-    variant. Branches merge their active sets and their storage; a variant's moved flag merges over the branches where
-    the variant is active, which must agree."""
+    temporary the case binds) and its variant marked moved, refused when it was moved already; taken whole (converted to
+    the union type, bound, passed) it reads the tuple and marks every variant whose payload drops moved, refused when an
+    active variant was moved; assigned, the old value's live payload drops and the new value binds. Dropping the binding
+    drops, for each active variant whose payload drops and was not moved, its payload rebuilt from the slots when the
+    tag is that variant. Branches merge their active sets and their storage; a variant's moved flag merges over the
+    branches where the variant is active, which must agree."""
     bt = _bt(e)
     st = _st(e)
     ints_t = e.list_type(int_t(e))
@@ -689,7 +696,8 @@ def _refuse_moved(e, sh, ub, ret_t, what):
 def _uref_take(e, sh, ret_t):
     """Inside a `uref` method: statements binding `ub` and `uv`, the union value the reference loads whole (a
     mutable use of the binding, refused when an active variant was moved out): the tuple read from the storage
-    binding and viewed as the union; every variant is marked moved (the binding holds nothing to drop after)."""
+    binding and viewed as the union; every variant whose payload drops is marked moved (the binding holds nothing
+    to drop after)."""
     ut = in_(e, "ut")
     return [
         *_ub_get(e, ret_t),
@@ -701,7 +709,7 @@ def _uref_take(e, sh, ret_t):
             _ub_mark(
                 e,
                 lambda gb: e.call_m(gb, "active", e.tup()),
-                lambda gb: _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(True), bool_t(e)), "mall"),
+                lambda gb: _per_variant(e, sh, ut, lambda i: e.call_m(sh.f(e, ut, "drops"), "get", i), "mall"),
                 True,
             ),
         ),
@@ -863,6 +871,7 @@ def _bound_ref(e, sh, x):
                 (e.eq(a(e, "key"), k), e.opt_some(e.mb.types_aspect(), outer(e)))
                 for k in [
                     asp_id(e, "union"),
+                    asp_id(e, "field"),
                     asp_id(e, "bind"),
                     asp_id(e, "set"),
                     drop_id(e),
@@ -921,6 +930,44 @@ def _bound_ref(e, sh, x):
                 )
             ),
         ),
+    )
+    _udrop(e, sh, x)
+    # fields: `.drop()` (the one the reference answers: a union has no fields)
+    x.append(
+        e.impl_interface(
+            e.v("uref"),
+            asp_iface(e, "field"),
+            p(
+                "field",
+                body(
+                    e,
+                    e.if_only(
+                        e.not_(key_eq(e, a(e, "key"), "drop")),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                cve_t(e),
+                                loc(e),
+                                e.cat(ty_desc(e, ut), e.s(" has no field "), key_str(e, a(e, "key"))),
+                            ),
+                        ),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                code_none(e, loc(e)),
+                                e.call(
+                                    e.eval_builtin("value_empty"),
+                                    mk(e, "udrop", p("ut", ut), p("setter", in_(e, "setter"))),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
     )
     # bound: loaded whole into the new binding
     x.append(
@@ -1132,6 +1179,64 @@ def _bound_ref(e, sh, x):
                     e.ret(e.eresult_ok(cve_t(e), payload_of(e, sh, ut, e.v("xpv"), e.v("xv"), cve_t(e)))),
                 ),
             ),
+        )
+    )
+
+
+def _udrop(e, sh, x):
+    """`udrop{ut, setter}`, the `.drop()` of a reference to a union binding (the owned binding's `odrop`): called, it
+    drops the binding's live payloads now, as its scope's end would (each active variant whose payload drops and was
+    not moved, rebuilt from its slots and dropped under the test of the tag), and marks every variant whose payload
+    drops moved; refused while the binding is borrowed. It yields no value."""
+    def_obj(e, x, "udrop", "union drop", e.rec(p("ut", ty(e)), p("setter", _st(e))))
+    no = e.mb.as_(e.b(False), bool_t(e))
+    self_type(
+        e,
+        x,
+        "udrop",
+        e.s("union drop"),
+        e.aspect_dispatch(asp_id(e, "function")),
+        no,
+        cast_to_panic(e),
+        no,
+        cast_to_panic(e),
+        no,
+    )
+    ub = e.v("ub")
+    x.append(
+        e.impl_interface(
+            e.v("udrop"),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    *_ub_get(e, cve_t(e)),
+                    e.let(
+                        "__rd",
+                        root_drop_m(e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "dropped", cve_t(e)),
+                    ),
+                    *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
+                    e.let("ddc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
+                    e.let(
+                        "__mk",
+                        _ub_mark(
+                            e,
+                            lambda gb: e.call_m(gb, "active", e.tup()),
+                            lambda gb: _per_variant(
+                                e,
+                                sh,
+                                in_(e, "ut"),
+                                lambda i: e.call_m(sh.f(e, in_(e, "ut"), "drops"), "get", i),
+                                "mall",
+                            ),
+                            True,
+                        ),
+                    ),
+                    e.ret(ok_cve(e, cv_no(e, e.v("ddc")))),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
         )
     )
 

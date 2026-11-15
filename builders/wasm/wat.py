@@ -1290,13 +1290,13 @@ def _same_shape(e, xx_, a_, b_):
     return hf_rec(e, "h_same_shape", e.p("xx", xx_), e.p("a", a_), e.p("b", b_))
 
 
-def _component_cvs(e, loc_, wval_tp, other=None):
+def _component_cvs(e, loc_, wval_tp):
     """The components of the composite value `wval_tp` as code values: a literal's own (each with its code), a
-    materialized value's projected (code-less); a value of any other source has `other` (none: no components)."""
+    materialized value's projected (code-less); a composite value has no other source."""
     return e.match_of(
         e.call_m(wval_tp, "source", e.tup()),
         "s",
-        e.list_new(cve_t(e)) if other is None else other,
+        e.mb.panic(e.s("wasm: a composite value that is neither a literal nor a multi-value")),
         e.p("comps", e.v("s")),
         e.p(
             "multi",
@@ -2469,26 +2469,17 @@ def _composite_impls(e, x):
     )
 
 
-# The scalar slot types a flattened leaf travels as (`flat_slots`), by the leaf's wasm value type.
+# The scalar slot types a flattened leaf travels as (`flat_slots`, union-wasm.atz's shared-slot layout), by the
+# leaf's wasm value type: i32, i64, f32 and f64 travel as that integer or float type, any other leaf as itself; a
+# composite is built as a multi-value of its components.
 FLAT_SCALARS = [("i32", lambda e: _int_ty(e, "i32")), ("i64", lambda e: _int_ty(e, "i64"))] + [
     ("f" + str(bits), lambda e, bits=bits: mk(e, "wt_float", e.p("bits", num(e, bits)))) for bits in [32, 64]
 ]
 
 
 def _flat_comps(e, st, wval_tp):
-    """Statements binding `qcs` to the components of the composite value `wval_tp` (a literal's own, a multi-value's
-    projected); a tuple value has no other source."""
-    return [
-        e.let(
-            "qcs",
-            _component_cvs(
-                e,
-                loc(e),
-                wval_tp,
-                e.mb.panic(e.s("wasm: a composite value that is neither a literal nor a multi-value")),
-            ),
-        )
-    ]
+    """Statements binding `qcs` to the components of the composite value `wval_tp` (`_component_cvs`)."""
+    return [e.let("qcs", _component_cvs(e, loc(e), wval_tp))]
 
 
 FLAT = tm.FlatTarget(
@@ -2503,46 +2494,11 @@ FLAT = tm.FlatTarget(
     # a place (a frame slot or memory) is read with its type's width (an i8 field's `load8_s`): a leaf is materialized
     # (a value in no place comes back as it is) before its view as a slot type (an i32) or back
     leaf=lambda e, cv: hf_rec(e, "h_mat", e.p("loc", loc(e)), e.p("mod", _xmod_known(e)), e.p("cv", cv)),
+    scalars=FLAT_SCALARS,
+    # void is a wasm type with no value type
+    ir_named=lambda e, ty_: tm.and_b(e, has(e, xx(e), ty_, "wtype"), e.not_(has(e, xx(e), ty_, "wvoid"))),
+    ir_of=lambda e, ty_: _ir_fn(e, xx(e), ty_),
 )
-
-
-def _flat_impls(e, x):
-    """A value flattened to its scalar leaves, for a shared-slot layout (union-wasm.atz; `tm.flat_impls`):
-    `flat_slots{xx, ty}` is the slot type of each of `ty`'s leaves in order (the components of a composite, nested, as
-    `h_flat_types` gives them; a leaf whose wasm value type is i32, i64, f32 or f64 travels as that integer or float
-    type, any other leaf as itself); a composite is built as a multi-value of its components."""
-    fn_impl(
-        e,
-        x,
-        "h_flat_slot",
-        body(
-            e,
-            e.if_only(has(e, a(e, "xx"), a(e, "ty"), "wvoid"), ret_m(e, a(e, "ty"))),
-            e.if_only(e.not_(has(e, a(e, "xx"), a(e, "ty"), "wtype")), ret_m(e, a(e, "ty"))),
-            e.let("ir", _ir_fn(e, a(e, "xx"), a(e, "ty"))),
-            e.ret(
-                e.mb.if_of(
-                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in FLAT_SCALARS], a(e, "ty")
-                )
-            ),
-        ),
-    )
-    fn_impl(
-        e,
-        x,
-        "h_flat_slots",
-        body(
-            e,
-            e.let("fs", e.list_new(ty(e))),
-            e.foreach(
-                hf_rec(e, "h_flat_types", e.p("xx", a(e, "xx")), e.p("ty", a(e, "ty"))),
-                "ft",
-                push(e, e.v("fs"), hf_rec(e, "h_flat_slot", e.p("xx", a(e, "xx")), e.p("ty", e.v("ft")))),
-            ),
-            e.ret(e.v("fs")),
-        ),
-    )
-    tm.flat_impls(e, x, FLAT)
 
 
 def _val_shape_impls(e, x):
@@ -2650,7 +2606,7 @@ def _val_shape_impls(e, x):
             e.ret(e.v("fl")),
         ),
     )
-    _flat_impls(e, x)
+    tm.flat_impls(e, x, FLAT)
     fn_impl(
         e,
         x,

@@ -2,10 +2,11 @@
 
 The lib computes, as it compiles, a `list(byte)` of `BYTES` bytes (`i % 100` at index `i`) and a
 `list(list(byte))` of `ROWS` rows of `COLS` bytes (`(r + c) % 100`), and exports them in a record: each becomes a
-constant on export (const-kinds adds a map of boxed ints, which converts and exports packed). The test imports them and casts each to its dynamic list type twice per round of a two-round
-loop, checking lengths and sums, then pushes onto what it got; a later conversion must not see the push (every
-conversion makes a fresh dynamic value, nested lists included), nor a read of the constant itself (`len`, `get` and
-a foreach on the byte list, each round). A difference panics."""
+constant on export (const-kinds adds a map of boxed ints, which converts and exports packed). The test imports them
+and casts each to its dynamic list type twice per round of a two-round loop, checking lengths and sums, then pushes
+onto what it got; a later conversion must not see the push (every conversion makes a fresh dynamic value, nested
+lists included), nor a read of the constant itself (`len`, `get` and a foreach on the byte list, each round). A
+difference panics."""
 
 from ..eco_mb import p
 

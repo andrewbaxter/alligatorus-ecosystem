@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/union-test-err-ifmoved.atz",
+  "mode": "build_fail"
+}
