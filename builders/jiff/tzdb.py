@@ -210,50 +210,6 @@ _in_tz("datetime_in_tz", "datetime", DATETIME, "datetime_to_zoned")
 _in_tz("date_in_tz", "date", DATE, "date_to_zoned")
 
 
-# --- the kits' data (the flat form the wat, llvm and js kits embed) ---
-
-
-def flat_lets(e, bundle):
-    """Module-level statements (dynamic code) flattening jiff-tzdb.atz's lists (`bundle()`, a thunk: the module)
-    into three `list(int)`: `tzdb_name_bytes` (the names' bytes, one after another), `tzdb_data_bytes` (each stored
-    TZif data's bytes, one after another) and `tzdb_index` (four per name, in order: its name's start and end in
-    the names' bytes, its data's start and end in the data's bytes)."""
-    mb = e.mb
-    i = lambda: e.call_m(e.v("tzdb_i"), "wrap", mb.types_int())  # noqa: E731
-
-    def byte(list_, b):
-        return e.push(e.v(list_), mb.operator_and(e.call_m(e.v(b), "wrap", mb.types_int()), e.int_of(255)))
-
-    def at(list_, index):
-        return e.call_m(e.v(list_), "get", index)
-
-    def size(list_):
-        return e.call_m(e.fld(e.v(list_), "len"), "wrap", mb.types_int())
-
-    starts = [
-        e.push(e.v("tzdb_starts"), size("tzdb_data_bytes")),
-        e.foreach(e.v("tzdb_t"), "tzdb_b", byte("tzdb_data_bytes", "tzdb_b")),
-    ]
-    data = lambda: e.call_m(at("tzdb_which", i()), "wrap", mb.types_int())  # noqa: E731
-    names = [
-        e.push(e.v("tzdb_index"), size("tzdb_name_bytes")),
-        e.foreach(e.v("tzdb_n"), "tzdb_b", byte("tzdb_name_bytes", "tzdb_b")),
-        e.push(e.v("tzdb_index"), size("tzdb_name_bytes")),
-        e.push(e.v("tzdb_index"), at("tzdb_starts", data())),
-        e.push(e.v("tzdb_index"), at("tzdb_starts", mb.operator_add(data(), e.int_of(1)))),
-        mb.set(e.v("tzdb_i"), mb.operator_add(e.v("tzdb_i"), e.int_of(1))),
-    ]
-    return [
-        e.let("tzdb_which", e.fld(bundle(), "index")),
-        *[e.let(n, e.list_new(mb.types_int())) for n in ["tzdb_name_bytes", "tzdb_data_bytes", "tzdb_index"]],
-        e.let("tzdb_starts", e.list_new(mb.types_int())),
-        e.foreach(e.fld(bundle(), "tzifs"), "tzdb_t", e.seq(*starts)),
-        e.push(e.v("tzdb_starts"), size("tzdb_data_bytes")),
-        e.let("tzdb_i", e.int_of(0)),
-        e.foreach(e.fld(bundle(), "names"), "tzdb_n", e.seq(*names)),
-    ]
-
-
 # --- tests ---
 
 CASES = []
@@ -448,9 +404,7 @@ def _fat_rs():
 
 # `tzdb_get` (jiff's lookup, the found zone remade from the fat data of its name, `tz_tzif_out`), `tzdb_nth` (the
 # `i`th name `available()` yields), `tzdb_cmp` (jiff-tzdb's comparison), `DbOut` (a database as its JSON)
-ORACLE_OUT = (
-    _fat_rs()
-    + r"""
+ORACLE_OUT = _fat_rs() + r"""
 fn tzdb_get(db: &jiff::tz::TimeZoneDatabase, name: &str) -> Result<TzOut, jiff::Error> {
     let tz = db.get(name)?;
     if tz == jiff::tz::TimeZone::UTC || tz.is_unknown() {
@@ -517,7 +471,6 @@ impl Out for DbOut {
     }
 }
 """
-)
 
 
 def oracle_error(text):

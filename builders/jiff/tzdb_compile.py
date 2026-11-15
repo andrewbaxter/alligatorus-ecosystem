@@ -1,7 +1,7 @@
 """The bundled time zone database's build (tzdb.py): the IANA sources compiled by zic_compiler.py's `zic_compile` and
 arranged as jiff-tzdb arranges its table. Dynamic-only (`KITS`): it runs as jiff-tzdb.atz compiles, once (over
-jiff-dynamic-build.atz, kit_dynamic.FILE_BUILD); the dynamic kit copies the result (`tzdb_bundled`, its `tzdb`) and
-the other kits embed it as data (tzdb.flat_lets).
+jiff-dynamic-build.atz, kit_dynamic.FILE_BUILD); jiff-tzdb.atz flattens the result into the three
+primitive lists every kit reads (tzdb_module.flat_lets): the dynamic kit as constants, the others as data.
 
 `tzdb_bundle_compile(files)`: the outputs of `zic_compile(files)` sorted by name ASCII case-insensitively (jiff-tzdb's
 order, which its binary search needs; zic's is by bytes), each name's TZif data stored once per distinct content (a

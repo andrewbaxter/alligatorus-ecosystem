@@ -177,21 +177,23 @@ search, the database's own spelling as the zone's name), `available_len/get`, `i
 are core functions on every target.
 
 - Build, once per compile: jiff-tzdb.atz (registry, tzdb_module.py) runs `tzdb_bundle_compile(files)` (dynamic-only
-  area `tzdb_compile`: zic_compile, jiff's order, dedup) at its module level and exports the resulting
-  `tzdb_bundle{names, tzifs, index}`'s three lists (constants). jiff-dynamic.atz can't build it (it imports
+  area `tzdb_compile`: zic_compile, jiff's order, dedup) at its module level, flattens the resulting
+  `tzdb_bundle{names, tzifs, index}` once (`tzdb_module.flat_lets`) and exports three primitive lists (constants):
+  `tzdb_name_bytes` (the names' bytes), `tzdb_data_bytes` (the stored TZif data's bytes) and `tzdb_index` (four per
+  name: name start/end, data start/end). Kits import exactly these (`tzdb_module.lists`): a constant list of
+  primitives converts as one block, where a list of lists would convert per element (and blew the JVM class size
+  limit of the llvm kit's module). jiff-dynamic.atz can't build it (it imports
   jiff-tzdb.atz, and a definition set's function can't be called at the module level of the module defining it):
   the build uses jiff-dynamic-build.atz, the dynamic kit of `tzdb_bundle_compile` and its callees alone
   (kit_dynamic.module "build", `BUILD_ROOTS`).
-- The default database: the kit function `tzdb_bundled()` on every kit; the dynamic kit's casts jiff-tzdb.atz's
-  constant lists to a fresh `tzdb_bundle` (the compiler converts constant containers as data: one external and a
-  per-type copy), the other kits' make the record of views below. `tz_db()` is jiff's `tz::db()`: `bundled` of it
+- The default database: the kit function `tzdb_bundled()` on every kit; the dynamic kit's is a fieldless record,
+  its `tzdb_len/name/tzif` reading the imported constant lists in place (copying only the returned name or data),
+  the other kits' make the record of views below. `tz_db()` is jiff's `tz::db()`: `bundled` of it
   (a port reads no system zoneinfo: jiff's default without `tzdb-zoneinfo`); `time_zone_get(name)` (`TimeZone::get`)
   and `timestamp_in_tz`, `zoned_in_tz`, `datetime_in_tz`, `date_in_tz` (each type's `in_tz`) look up in it.
   `TimeZone::try_system`/`system` are not ported: they read the OS's configuration (`TZ`, /etc/localtime), which a
   port has none of; they don't reduce to the database.
-- Data on wat, llvm and js: `tzdb.flat_lets` flattens jiff-tzdb.atz's lists (the constants, at the kit's module
-  level) into three integer lists (names' bytes, data bytes,
-  an i32 index of four per name: name start/end, data start/end), each a data dependency: `data_dep` on wat and
+- Data on wat, llvm and js: jiff-tzdb.atz's three flat lists, each a data dependency: `data_dep` on wat and
   llvm (a data segment / constant global), js.atz's `data_dep` on js (a module-level `const` typed array, defined
   once per app by identity, `Uint8Array`/`Int32Array`). `tzdb_bundled()` makes the kit's record of views on them
   (`str`/`slice(i32)` on wat and llvm, `Uint8Array`/`Int32Array` on js); a name or a zone's data is a sub-view, never

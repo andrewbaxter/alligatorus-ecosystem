@@ -24,7 +24,7 @@ appended (it points into the buffer: read it before the buffer grows again); the
 exported."""
 
 from ..eco_mb import p
-from . import core, kit, now_native, spec, tzdb, tzdb_module
+from . import core, kit, now_native, spec, tzdb_module
 
 FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
 LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
@@ -204,7 +204,11 @@ def _union(e, out, sb, name, variants):
         )
     )
     out.append(e.let("ut_" + name, e.fld(e.v("ui_" + name), "type")))
-    ctors = [p(t, e.call_m(e.fld(e.v("ui_" + name), "make"), "get", e.s(t))) for t in tags]
+    # the constructors map (a constant of lowering wrappers) cast to a host map once: each `get` of the constant
+    # would convert the whole map again (a constant container of non-primitive elements converts per element)
+    make_t = e.map_type(e.mb.types_constkey(), e.mb.types_lower_empty())
+    out.append(e.let("um_" + name, e.mb.as_(e.fld(e.v("ui_" + name), "make"), make_t)))
+    ctors = [p(t, e.call_m(e.v("um_" + name), "get", e.s(t))) for t in tags]
     out.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
 
 
@@ -226,7 +230,8 @@ def _text_setup(e, kind, out):
 
 def _tzdb_setup(e, out):
     """Binds TZDB_BINDINGS into the setup block `out`: a `tzdb` is the record of `str` views on the kit's data
-    (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(i32)`, four per name: tzdb.flat_lets)."""
+    (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(i32)`, four per name:
+    tzdb_module.flat_lets)."""
     lib = e.v("lib")
     out.append(e.let("tzdb_index_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_i32"))))
     out.append(e.let("tzdb_index_of", e.fld(e.v("tzdb_index_r"), "of")))
@@ -235,7 +240,8 @@ def _tzdb_setup(e, out):
     out.append(e.call(e.fld(lib, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
 
 
-# The bundled time zone database's data (tzdb.flat_lets's lists): (record field, list, element, view constructor).
+# The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
+# element, view constructor).
 TZDB_DATA = [
     ("names", "tzdb_name_bytes", "u8", "str_of"),
     ("data", "tzdb_data_bytes", "u8", "str_of"),
@@ -244,11 +250,10 @@ TZDB_DATA = [
 
 
 def _tzdb_data(e, x):
-    """The bundled time zone database's data (jiff-tzdb.atz's lists, flattened: tzdb.flat_lets), each list a
+    """The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a
     `data_dep` (`<list>_dep`, its length `<list>_n`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
     lib = e.v("lib")
     x += tzdb_module.lists(e)
-    x += tzdb.flat_lets(e, lambda: e.v("tzdb_lists"))
     for _, values, elem, _ in TZDB_DATA:
         dep = e.rec(p("name", e.s("jiff_" + values)), p("elem", e.fld(lib, elem)), p("values", e.v(values)))
         x.append(e.let(values + "_dep", e.call(e.fld(lib, "data_dep"), dep)))
@@ -275,7 +280,7 @@ def _kit_body(e, body, f, kind):
         return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
 
     def tzdb_at(k):
-        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index (tzdb.flat_lets)."""
+        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index (tzdb_module.flat_lets)."""
         four = e.mb.operator_mul(index("i"), e.mb.as_(e.n(4), body.prim("i32")))
         return e.call_m(e.fld(v("db"), "index"), "at", e.mb.operator_add(four, e.mb.as_(e.n(k), body.prim("i32"))))
 

@@ -17,11 +17,11 @@ struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink function
 
 The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
 (`js.data_dep`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the TZif
-data's, and `index`, an `Int32Array` of four per name (tzdb.flat_lets); `tzdb_bundled()` makes the record over them and
-a name or a zone's data is a `subarray` view, never a copy."""
+data's, and `index`, an `Int32Array` of four per name (jiff-tzdb.atz's flat lists: tzdb_module.flat_lets);
+`tzdb_bundled()` makes the record over them and a name or a zone's data is a `subarray` view, never a copy."""
 
 from ..eco_mb import p
-from . import kit, now_js, spec, tzdb, tzdb_module
+from . import kit, now_js, spec, tzdb_module
 
 FILE = "jiff-js.atz"
 
@@ -175,16 +175,16 @@ def _tzdb_decls(e, x):
     x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("t_tzdb")), p("fields", fields))))
 
 
-# The bundled time zone database's data (tzdb.flat_lets's lists): (record field, list, typed array).
+# The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
+# typed array).
 TZDB_DATA = [("names", "tzdb_name_bytes", "uint8array"), ("data", "tzdb_data_bytes", "uint8array")]
 TZDB_DATA.append(("index", "tzdb_index", "int32array"))
 
 
 def _tzdb_data(e, x):
-    """The bundled database's data (jiff-tzdb.atz's lists, flattened: tzdb.flat_lets), each list a `js.data_dep`
+    """The bundled database's data (jiff-tzdb.atz's flat lists, tzdb_module.lists), each list a `js.data_dep`
     (`<list>_dep`), the kit function `tzdb_bundled`'s (`_kit_body`)."""
     x += tzdb_module.lists(e)
-    x += tzdb.flat_lets(e, lambda: e.v("tzdb_lists"))
     for _, values, array in TZDB_DATA:
         dep = e.rec(p("name", e.s("jiff_" + values)), p("ty", e.fld(_js(e, array), "type")), p("values", e.v(values)))
         x.append(e.let(values + "_dep", e.call(_js(e, "data_dep"), dep)))

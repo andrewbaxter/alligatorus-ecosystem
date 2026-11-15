@@ -237,7 +237,8 @@ def _kit_body(e, body, f):
         return mb.operator_and(int_(e.call_m(a(t), "get", int_(a("i")))), e.int_of(255))
 
     def tzdb_view(values, at):
-        """A copy of the `i`th name's bytes `[at]` to `[at + 1]` of the module's list `values` (tzdb.flat_lets)."""
+        """A copy of the `i`th name's bytes `[at]` to `[at + 1]` of the module's list `values`
+        (tzdb_module.flat_lets)."""
 
         def bound(k):
             index = mb.operator_add(mb.operator_mul(int_(a("i")), e.int_of(4)), e.int_of(at + k))
@@ -359,14 +360,10 @@ def _fns_build():
 
 
 def _tzdb_data(e, x):
-    """The bundled database's data: jiff-tzdb.atz's lists flattened (tzdb.flat_lets) into the module's `list(int)`s
+    """The bundled database's data: jiff-tzdb.atz's flat lists (tzdb_module.lists) bound as the module's `list(int)`s
     `tzdb_name_bytes`, `tzdb_data_bytes` and `tzdb_index`, which the kit functions read as constants: a constant
     list of primitives read (`len`, `get`) is never copied, where a converted one is copied each evaluation."""
-    # imported here: tzdb.py's tests import zic_db.py, which imports this module
-    from . import tzdb
-
     x += tzdb_module.lists(e)
-    x += tzdb.flat_lets(e, lambda: e.v("tzdb_lists"))
 
 
 def module(e, which):
