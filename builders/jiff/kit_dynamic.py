@@ -37,6 +37,9 @@ I128_LIMBS = "i128_limbs"
 
 PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long", "f64": "double"}
 
+# The declared record a `tzdb` is (`Body.prim`).
+TZDB = "tzdb"
+
 
 def _exported(f):
     """Whether the kit exports the function `f`: all but its own sink functions."""
@@ -72,8 +75,8 @@ class Body:
         if prim == "i128":
             return self.struct(I128_LIMBS)
         if prim == "tzdb":
-            # the bundled time zone database (tzdb.py): the bundle tzdb_compile.py makes
-            return self.struct("tzdb_bundle")
+            # the bundled time zone database (tzdb.py): a fieldless record, the data being the module's (`_tzdb_data`)
+            return self.struct(TZDB)
         return self.e.mb.builtin("types", PRIMS[prim])
 
     def struct(self, name):
@@ -233,6 +236,28 @@ def _kit_body(e, body, f):
     def byte(t):
         return mb.operator_and(int_(e.call_m(a(t), "get", int_(a("i")))), e.int_of(255))
 
+    def tzdb_view(values, at):
+        """A copy of the `i`th name's bytes `[at]` to `[at + 1]` of the module's list `values` (tzdb.flat_lets)."""
+
+        def bound(k):
+            index = mb.operator_add(mb.operator_mul(int_(a("i")), e.int_of(4)), e.int_of(at + k))
+            return long_(e.call_m(body._lo("tzdb_index"), "get", index))
+
+        byte_at = e.call_m(body._lo(values), "get", int_(e.v("tz_j")))
+        return e.seq(
+            e.let("tz_out", e.list_new(mb.types_byte())),
+            e.let("tz_j", bound(0)),
+            e.let("tz_end", bound(1)),
+            _bytes_loop(
+                e,
+                "view",
+                "tz_j",
+                lambda: e.v("tz_end"),
+                e.push(e.v("tz_out"), e.call_m(byte_at, "wrap", mb.types_byte())),
+            ),
+            e.ret(e.v("tz_out")),
+        )
+
     bodies = {
         "text_len": lambda: long_(e.fld(a("t"), "len")),
         "text_byte": lambda: byte("t"),
@@ -246,17 +271,11 @@ def _kit_body(e, body, f):
         # dynamic-only (zic_compiler.py): a `list(i8)` is a `text` and a `bytes` here
         "zicc_list_text": lambda: a("l"),
         "zicc_list_bytes": lambda: a("l"),
-        # the bundled time zone database (tzdb.py): a `tzdb_bundle`, its data shared by index
-        "tzdb_len": lambda: long_(e.fld(e.fld(a("db"), "names"), "len")),
-        "tzdb_name": lambda: e.call_m(e.fld(a("db"), "names"), "get", int_(a("i"))),
-        "tzdb_tzif": lambda: e.call_m(
-            e.fld(a("db"), "tzifs"), "get", int_(e.call_m(e.fld(a("db"), "index"), "get", int_(a("i"))))
-        ),
-        # jiff-tzdb.atz's constant lists (`tzdb_lists`, imported by the module) cast to a fresh `tzdb_bundle`
-        "tzdb_bundled": lambda: e.mb.as_(
-            e.rec(*[e.p(n, e.fld(body._lo("tzdb_lists"), n)) for n in ["names", "tzifs", "index"]]),
-            body.prim("tzdb"),
-        ),
+        # the bundled time zone database (tzdb.py): the module's constant lists (`_tzdb_data`), read in place
+        "tzdb_len": lambda: mb.operator_div(long_(e.fld(body._lo("tzdb_index"), "len")), long_(e.int_of(4))),
+        "tzdb_name": lambda: tzdb_view("tzdb_name_bytes", 0),
+        "tzdb_tzif": lambda: tzdb_view("tzdb_data_bytes", 2),
+        "tzdb_bundled": lambda: e.mb.as_(e.rec(), body.prim("tzdb")),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
@@ -339,16 +358,29 @@ def _fns_build():
     return [f for f in spec.fns_for(KIT) if f.name in names]
 
 
+def _tzdb_data(e, x):
+    """The bundled database's data: jiff-tzdb.atz's lists flattened (tzdb.flat_lets) into the module's `list(int)`s
+    `tzdb_name_bytes`, `tzdb_data_bytes` and `tzdb_index`, which the kit functions read as constants: a constant
+    list of primitives read (`len`, `get`) is never copied, where a converted one is copied each evaluation."""
+    # imported here: tzdb.py's tests import zic_db.py, which imports this module
+    from . import tzdb
+
+    x += tzdb_module.lists(e)
+    x += tzdb.flat_lets(e, lambda: e.v("tzdb_lists"))
+
+
 def module(e, which):
     """The kit: `which` is "full" (FILE) or "build" (FILE_BUILD)."""
     fns = {"full": spec.fns_for(KIT), "build": _fns_build()}[which]
     x = [*kit.core_imports(e, KIT), e.let("d", e.define()), e.option_type_let()]
     if any(f.name == "tzdb_bundled" for f in fns):
-        x += tzdb_module.lists(e)
+        _tzdb_data(e, x)
     top = TopBody(e)
     # Every struct is declared before any is given its fields, so a struct may hold any other.
     for s in spec.structs_for(REPR, KIT):
         x.append(e.let("rb_" + s.name, e.call_m(e.v("d"), "record", e.s(s.name))))
+    x.append(e.let("rb_" + TZDB, e.call_m(e.v("d"), "record", e.s(TZDB))))
+    x.append(e.call_m(e.v("rb_" + TZDB), "impl", e.rec()))
     for name, variants in kit.enums(KIT):
         _union(e, x, top, name, variants)
     for s in spec.structs_for(REPR, KIT):
