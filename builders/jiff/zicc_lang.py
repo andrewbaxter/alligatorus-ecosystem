@@ -32,7 +32,6 @@ _TOKEN = re.compile(
 )
 _ESCAPES = {"n": 10, "t": 9, "r": 13, "f": 12, "v": 11, "0": 0, "\\": 92, "'": 39, '"': 34}
 
-BUILTINS = {"len", "newlist", "wrap", "some", "none", "push", "catch", "ctx"}
 
 _BINARY = [
     ["||"],
@@ -316,7 +315,7 @@ class _Parser:
             variant = self.name()
             payload = self.args()[0] if self.at("(") else None
             return ("enum", name, variant, payload)
-        if self.at("{") and name in [s.name for s in spec.STRUCTS]:
+        if self.at("{") and name in spec.STRUCT_OF:
             self.take()
             fields = {}
             while not self.at("}"):

@@ -20,8 +20,6 @@ Evaluation is jiff-core's: `posix_tz_to_offset`, `posix_tz_to_offset_info` (jiff
 a year (`posix_dst_info`, in UTC or wall clock time). They never fail (jiff-core's `expect`s hold on parsed zones).
 """
 
-import calendar
-
 from . import civil
 from .civil import DATE, DATETIME, TIME, WEEKDAY, WEEKDAYS
 from .offset import OFFSET
@@ -36,7 +34,8 @@ from .spec import (
     option,
     struct,
 )
-from .text import SINK, TEXT, byte, done, k64, push
+from .spec import case_ts, case_utc, case_wall
+from .text import SINK, TEXT, byte, done, push
 from .timestamp import TS
 
 # jiff-core's `REASONABLE_ABBREVIATION_MAX` (with `alloc`, as jiff builds it)
@@ -132,10 +131,6 @@ error("posix_offset_std", OFFSET_ERROR)
 error("posix_rule", RULE_ERROR)
 
 
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 # --- the parser's state: the parameter `text`, the i64 locals `pos` (the position) and `len` (the text's length) ---
 
 PARSE_CALLS = ["text_len", "text_byte"]
@@ -162,7 +157,7 @@ def _byte(c):
 def _bump(c):
     """Moves past the byte at the position (the parser isn't done): jiff-core's `bump`, whose result (the parser
     isn't done after it) callers test with `_is_done`."""
-    return c.set(c.v("pos"), c.add(c.v("pos"), k64(c, 1)))
+    return c.set(c.v("pos"), c.add(c.v("pos"), c.k64(1)))
 
 
 def _byte_is(c, pred):
@@ -205,18 +200,18 @@ def _number_upto(c, out, n, fail):
     i = c.fresh("i")
     label = c.fresh("digits")
     return [
-        c.set(c.v(out), k32(c, 0)),
-        c.let(i, k64(c, 0)),
+        c.set(c.v(out), c.k32(0)),
+        c.let(i, c.k64(0)),
         c.loop(
             label,
-            c.if_(c.ge(c.v(i), k64(c, n)), c.brk(label)),
+            c.if_(c.ge(c.v(i), c.k64(n)), c.brk(label)),
             c.if_(
                 c.not_(_byte_is(c, _is_digit(c))),
-                c.seq(c.if_(c.eq(c.v(i), k64(c, 0)), fail("empty")), c.brk(label)),
+                c.seq(c.if_(c.eq(c.v(i), c.k64(0)), fail("empty")), c.brk(label)),
             ),
-            c.set(c.v(out), c.add(c.mul(c.v(out), k32(c, 10)), _digit(c))),
+            c.set(c.v(out), c.add(c.mul(c.v(out), c.k32(10)), _digit(c))),
             _bump(c),
-            c.set(c.v(i), c.add(c.v(i), k64(c, 1))),
+            c.set(c.v(i), c.add(c.v(i), c.k64(1))),
         ),
     ]
 
@@ -224,12 +219,12 @@ def _number_upto(c, out, n, fail):
 def _number_exactly(c, out, n, fail):
     """Statements setting the i32 local `out` (bound already) to a number of exactly `n` digits
     (`parse_number_with_exactly_n_digits`)."""
-    stmts = [c.set(c.v(out), k32(c, 0))]
+    stmts = [c.set(c.v(out), c.k32(0))]
     for _ in range(n):
         stmts += [
             c.if_(_is_done(c), fail("expected_length")),
             c.if_(c.not_(_is_digit(c)(lambda: _byte(c))), fail("invalid_digit")),
-            c.set(c.v(out), c.add(c.mul(c.v(out), k32(c, 10)), _digit(c))),
+            c.set(c.v(out), c.add(c.mul(c.v(out), c.k32(10)), _digit(c))),
             _bump(c),
         ]
     return stmts
@@ -241,7 +236,7 @@ def _field(c, out, digits, exactly, lo, hi, fail):
     `posix_field_error` payload."""
     parse = _number_exactly if exactly else _number_upto
     stmts = parse(c, out, digits, lambda v: fail(c.enum(FIELD_ERROR, "parse", c.enum(NUMBER_ERROR, v))))
-    out_of_range = c.or_(c.lt(c.v(out), k32(c, lo)), c.gt(c.v(out), k32(c, hi)))
+    out_of_range = c.or_(c.lt(c.v(out), c.k32(lo)), c.gt(c.v(out), c.k32(hi)))
     return stmts + [c.if_(out_of_range, fail(c.enum(FIELD_ERROR, "range")))]
 
 
@@ -249,10 +244,10 @@ def _optional_sign(c, out, fail):
     """Statements setting the i32 local `out` (bound already) to the sign at the position, 1 without one
     (`parse_optional_sign(..).unwrap_or(1)`); `fail(variant)` leaves with the `posix_optional_sign_error`."""
     sign = lambda ch, value, variant: c.seq(  # noqa: E731
-        _bump(c), c.if_(_is_done(c), fail(variant)), c.set(c.v(out), k32(c, value))
+        _bump(c), c.if_(_is_done(c), fail(variant)), c.set(c.v(out), c.k32(value))
     )
     return [
-        c.set(c.v(out), k32(c, 1)),
+        c.set(c.v(out), c.k32(1)),
         c.if_(
             c.not_(_is_done(c)),
             c.if_(
@@ -270,10 +265,10 @@ def _hms(c, hour, fail, hour_digits, hour_max, hour_variant):
     payload)` leaves with the error enum's variant (`OffsetError` and `TimeError` share the variant names)."""
     m, s = hour + "_m", hour + "_s"
     return [
-        c.let(hour, k32(c, 0)),
+        c.let(hour, c.k32(0)),
         *_field(c, hour, hour_digits, False, 0, hour_max, lambda e: fail(hour_variant, e)),
-        c.let(m, k32(c, 0)),
-        c.let(s, k32(c, 0)),
+        c.let(m, c.k32(0)),
+        c.let(s, c.k32(0)),
         c.if_(
             _byte_is(c, _is(c, ":")),
             c.seq(
@@ -292,7 +287,7 @@ def _hms(c, hour, fail, hour_digits, hour_max, hour_variant):
         ),
         c.set(
             c.v(hour),
-            c.add(c.add(c.mul(c.v(hour), k32(c, 3600)), c.mul(c.v(m), k32(c, 60))), c.v(s)),
+            c.add(c.add(c.mul(c.v(hour), c.k32(3600)), c.mul(c.v(m), c.k32(60))), c.v(s)),
         ),
     ]
 
@@ -321,7 +316,7 @@ def _abbreviation_fn(name, top):
                 label,
                 c.if_(c.not_(pred(lambda: _byte(c))), c.brk(label)),
                 c.if_(
-                    c.ge(c.sub(_pos(c), c.v("start")), k64(c, ABBREVIATION_MAX)),
+                    c.ge(c.sub(_pos(c), c.v("start")), c.k64(ABBREVIATION_MAX)),
                     fail(kind, "too_long"),
                 ),
                 _bump(c),
@@ -329,7 +324,7 @@ def _abbreviation_fn(name, top):
             )
 
         def short(kind):
-            return c.if_(c.lt(c.sub(c.v("end"), c.v("start")), k64(c, 3)), fail(kind, "too_short"))
+            return c.if_(c.lt(c.sub(c.v("end"), c.v("start")), c.k64(3)), fail(kind, "too_short"))
 
         def abbrev():
             return c.call("text_sub", c.p("text"), c.v("start"), c.v("end"))
@@ -375,11 +370,11 @@ def _offset_fn(name, top):
 
         return c.seq(
             *_start(c),
-            c.let("sign", k32(c, 0)),
+            c.let("sign", c.k32(0)),
             *_optional_sign(c, "sign", lambda v: fail("optional_sign", c.enum(SIGN_ERROR, v))),
             *_hms(c, "secs", fail, 2, 24, "hour_posix"),
             # POSIX is backwards: `EST5` is `-05`
-            c.if_(c.gt(c.v("sign"), k32(c, 0)), c.set(c.v("secs"), c.neg(c.v("secs")))),
+            c.if_(c.gt(c.v("sign"), c.k32(0)), c.set(c.v("secs"), c.neg(c.v("secs")))),
             _parsed(c, PARSED_I32, "value", c.v("secs")),
         )
 
@@ -397,7 +392,7 @@ def _date(c, fail):
     label = "date"
     field = lambda out, digits, exactly, lo, hi, wrap: _field(c, out, digits, exactly, lo, hi, wrap)  # noqa: E731
     julian = lambda kind, lo: c.seq(  # noqa: E731
-        c.let("n", k32(c, 0)),
+        c.let("n", c.k32(0)),
         *field("n", 3, False, lo, 365, lambda e: fail(c.enum(DATE_ERROR, kind, e))),
         c.yield_(
             label, c.enum(DAY, "julian_one" if kind == "julian_no_leap" else "julian_zero", c.wrap(c.v("n"), "i16"))
@@ -419,13 +414,13 @@ def _date(c, fail):
     weekday_of_month = c.seq(
         _bump(c),
         c.if_(_is_done(c), fail(c.enum(DATE_ERROR, "expected_month_week_weekday"))),
-        c.let("month", k32(c, 0)),
+        c.let("month", c.k32(0)),
         *field("month", 2, False, 1, 12, lambda e: wom("month", e)),
         *dot("expected_dot_after_month", "expected_week_after_month"),
-        c.let("week", k32(c, 0)),
+        c.let("week", c.k32(0)),
         *field("week", 1, True, 1, 5, lambda e: wom("week_of_month", e)),
         *dot("expected_dot_after_week", "expected_day_of_week_after_week"),
-        c.let("wd", k32(c, 0)),
+        c.let("wd", c.k32(0)),
         *field("wd", 1, True, 0, 6, lambda e: wom("weekday", e)),
         c.let("mo", monday_one()),
         c.yield_(
@@ -473,7 +468,7 @@ def _datetime_fn(name, side):
         time = c.seq(
             _bump(c),
             c.if_(_is_done(c), fail("expected_time")),
-            c.let("sign", k32(c, 0)),
+            c.let("sign", c.k32(0)),
             *_optional_sign(c, "sign", lambda v: time_fail("optional_sign", c.enum(SIGN_ERROR, v))),
             *_hms(c, "secs", time_fail, 3, 167, "hour_iana"),
             c.set(c.v("time"), c.mul(c.v("secs"), c.v("sign"))),
@@ -481,7 +476,7 @@ def _datetime_fn(name, side):
         return c.seq(
             *_start(c),
             c.let("day", _date(c, lambda e: fail("date", e))),
-            c.let("time", k32(c, TIME_DEFAULT)),
+            c.let("time", c.k32(TIME_DEFAULT)),
             c.if_(_byte_is(c, _is(c, "/")), time),
             _parsed(
                 c,
@@ -539,7 +534,7 @@ def posix_tz_parse_prefix(c):
     rule = c.new(RULE, start=c.get(c.v("start"), "day_time"), end=c.get(c.v("end"), "day_time"))
     dst = c.new(DST, abbrev=c.get(c.v("dst_abbrev"), "text"), offset=c.new(OFFSET, seconds=c.v("dst_secs")), rule=rule)
     return c.seq(
-        c.let("pos", k64(c, 0)),
+        c.let("pos", c.k64(0)),
         c.let("len", c.call("text_len", c.p("text"))),
         c.if_(_is_done(c), c.fail("posix_empty")),
         *part("std_abbrev", "posix_parse_abbreviation_std"),
@@ -548,7 +543,7 @@ def posix_tz_parse_prefix(c):
         *part("dst_abbrev", "posix_parse_abbreviation_dst"),
         c.if_(_is_done(c), c.fail("posix_found_dst_no_rule")),
         # the default: an hour ahead of standard time (parsed offsets are at most 24:59:59, so it fits)
-        c.let("dst_secs", c.add(c.get(c.v("std_offset"), "value"), k32(c, 3600))),
+        c.let("dst_secs", c.add(c.get(c.v("std_offset"), "value"), c.k32(3600))),
         c.if_(c.ne(_byte(c), byte(c, ",")), dst_offset),
         c.if_(c.ne(_byte(c), byte(c, ",")), c.fail("posix_expected_comma_after_dst")),
         _bump(c),
@@ -598,12 +593,12 @@ def posix_print_abbreviation(c):
     return c.seq(
         c.let("n", c.call("text_len", c.p("abbrev"))),
         c.let("quote", c.k(False, "bool")),
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         c.loop(
             "bytes",
             c.if_(c.ge(c.v("i"), c.v("n")), c.brk("bytes")),
             c.if_(c.or_(_is(c, "+")(b), _is(c, "-")(b)), c.set(c.v("quote"), c.k(True, "bool"))),
-            c.set(c.v("i"), c.add(c.v("i"), k64(c, 1))),
+            c.set(c.v("i"), c.add(c.v("i"), c.k64(1))),
         ),
         c.if_(c.v("quote"), push(c, "w", "<")),
         _print(c, "text_print", c.p("abbrev")),
@@ -618,17 +613,17 @@ def posix_print_seconds(c):
     a = lambda: c.v("a")  # noqa: E731
     return c.seq(
         c.let("a", c.wrap(c.p("second"), "i64")),
-        c.if_(c.lt(a(), k64(c, 0)), c.set(a(), c.neg(a()))),
-        c.let("m", c.rem(c.div(a(), k64(c, 60)), k64(c, 60))),
-        c.let("s", c.rem(a(), k64(c, 60))),
-        _print(c, "text_print_int", c.div(a(), k64(c, 3600)), c.k(1, "i8")),
+        c.if_(c.lt(a(), c.k64(0)), c.set(a(), c.neg(a()))),
+        c.let("m", c.rem(c.div(a(), c.k64(60)), c.k64(60))),
+        c.let("s", c.rem(a(), c.k64(60))),
+        _print(c, "text_print_int", c.div(a(), c.k64(3600)), c.k(1, "i8")),
         c.if_(
-            c.or_(c.ne(c.v("m"), k64(c, 0)), c.ne(c.v("s"), k64(c, 0))),
+            c.or_(c.ne(c.v("m"), c.k64(0)), c.ne(c.v("s"), c.k64(0))),
             c.seq(
                 push(c, "w", ":"),
                 _print(c, "text_print_int", c.v("m"), c.k(2, "i8")),
                 c.if_(
-                    c.ne(c.v("s"), k64(c, 0)),
+                    c.ne(c.v("s"), c.k64(0)),
                     c.seq(push(c, "w", ":"), _print(c, "text_print_int", c.v("s"), c.k(2, "i8"))),
                 ),
             ),
@@ -671,10 +666,10 @@ def posix_print_day_time(c):
             bind="d",
         ),
         c.if_(
-            c.ne(second(), k32(c, TIME_DEFAULT)),
+            c.ne(second(), c.k32(TIME_DEFAULT)),
             c.seq(
                 push(c, "w", "/"),
-                c.if_(c.lt(second(), k32(c, 0)), push(c, "w", "-")),
+                c.if_(c.lt(second(), c.k32(0)), push(c, "w", "-")),
                 _print(c, "posix_print_seconds", second()),
             ),
         ),
@@ -685,7 +680,7 @@ def posix_print_day_time(c):
 def _print_offset(c, offset):
     """Statements printing the offset `offset()` (POSIX's backwards sign: `-` when it is positive)."""
     return [
-        c.if_(c.gt(c.get(offset(), "seconds"), k32(c, 0)), push(c, "w", "-")),
+        c.if_(c.gt(c.get(offset(), "seconds"), c.k32(0)), push(c, "w", "-")),
         _print(c, "posix_print_seconds", c.get(offset(), "seconds")),
     ]
 
@@ -702,8 +697,8 @@ def posix_tz_to_string(c):
     std = lambda: c.get(c.p("tz"), "std_offset", "seconds")  # noqa: E731
     d = lambda *f: c.get(c.v("d"), *f)  # noqa: E731
     default = c.and_(
-        c.le(c.add(std(), k32(c, 3600)), k32(c, OFFSET_TOTAL_SECONDS_MAX)),
-        c.eq(d("offset", "seconds"), c.add(std(), k32(c, 3600))),
+        c.le(c.add(std(), c.k32(3600)), c.k32(OFFSET_TOTAL_SECONDS_MAX)),
+        c.eq(d("offset", "seconds"), c.add(std(), c.k32(3600))),
     )
     dst = c.seq(
         _print(c, "posix_print_abbreviation", d("abbrev")),
@@ -740,7 +735,7 @@ def _civil_date(c, year, month, day):
 
 
 def _civil_time(c, h, m, s, ns):
-    return c.new(TIME, hour=c.k(h, "i8"), minute=c.k(m, "i8"), second=c.k(s, "i8"), subsec_nanosecond=k32(c, ns))
+    return c.new(TIME, hour=c.k(h, "i8"), minute=c.k(m, "i8"), second=c.k(s, "i8"), subsec_nanosecond=c.k32(ns))
 
 
 def _year_min(c, year):
@@ -757,11 +752,11 @@ def _div_euclid(c, name, days, m):
     """Statements binding the i64 locals `days` and `name` (which holds an i64) to `name`'s `div_euclid(m)` and
     `rem_euclid(m)`."""
     return [
-        c.let(days, c.div(c.v(name), k64(c, m))),
-        c.set(c.v(name), c.rem(c.v(name), k64(c, m))),
+        c.let(days, c.div(c.v(name), c.k64(m))),
+        c.set(c.v(name), c.rem(c.v(name), c.k64(m))),
         c.if_(
-            c.lt(c.v(name), k64(c, 0)),
-            c.seq(c.set(c.v(name), c.add(c.v(name), k64(c, m))), c.set(c.v(days), c.sub(c.v(days), k64(c, 1)))),
+            c.lt(c.v(name), c.k64(0)),
+            c.seq(c.set(c.v(name), c.add(c.v(name), c.k64(m))), c.set(c.v(days), c.sub(c.v(days), c.k64(1)))),
         ),
     ]
 
@@ -835,7 +830,7 @@ def posix_datetime_checked_add_seconds(c):
 def posix_datetime_saturating_add_seconds(c):
     """jiff-core's `DateTime::saturating_add_seconds`: `DateTime::MIN` or `MAX` when the sum leaves the dates."""
     year = lambda y: lambda: c.k(y, "i16")  # noqa: E731
-    saturated = c.if_(c.lt(c.p("seconds"), k32(c, 0)), _year_min(c, year(-9999)), _year_max(c, year(9999)))
+    saturated = c.if_(c.lt(c.p("seconds"), c.k32(0)), _year_min(c, year(-9999)), _year_max(c, year(9999)))
     return c.ret(
         c.match(
             c.call("posix_datetime_checked_add_seconds", c.p("dt"), c.p("seconds")),
@@ -859,14 +854,14 @@ def posix_datetime_to_timestamp_utc(c):
         c.let(
             "sec",
             c.add(
-                c.mul(_epoch(c, dt("date")), k64(c, 86400)),
+                c.mul(_epoch(c, dt("date")), c.k64(86400)),
                 c.wrap(c.call("ts_time_to_second", dt("time")), "i64"),
             ),
         ),
         c.let("nano", dt("time", "subsec_nanosecond")),
         c.if_(
-            c.and_(c.lt(sec(), k64(c, 0)), c.ne(nano(), k32(c, 0))),
-            c.seq(c.set(sec(), c.add(sec(), k64(c, 1))), c.set(nano(), c.sub(nano(), k32(c, 1_000_000_000)))),
+            c.and_(c.lt(sec(), c.k64(0)), c.ne(nano(), c.k32(0))),
+            c.seq(c.set(sec(), c.add(sec(), c.k64(1))), c.set(nano(), c.sub(nano(), c.k32(1_000_000_000)))),
         ),
         c.if_(c.not_(c.in_bounds(sec, "unix_epoch_seconds")), c.ret(c.none(O_TS))),
         c.ret(c.some(O_TS, c.new(TS, second=sec(), nanosecond=nano()))),
@@ -895,19 +890,19 @@ def posix_day_to_date(c):
     mz = lambda wd: c.wrap(c.call("weekday_to_monday_zero", wd), "i64")  # noqa: E731
 
     def mod7(x):
-        return c.rem(c.add(c.rem(x, k64(c, 7)), k64(c, 7)), k64(c, 7))
+        return c.rem(c.add(c.rem(x, c.k64(7)), c.k64(7)), c.k64(7))
 
     first = lambda: _epoch(c, c.new(DATE, year=year(), month=w("month"), day=c.k(1, "i8")))  # noqa: E731
     first_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(first(), "i32")))  # noqa: E731
-    last = lambda: c.sub(c.add(first(), c.wrap(c.call("days_in_month", year(), w("month")), "i64")), k64(c, 1))  # noqa
+    last = lambda: c.sub(c.add(first(), c.wrap(c.call("days_in_month", year(), w("month")), "i64")), c.k64(1))  # noqa
     last_wd = lambda: mz(c.call("unix_epoch_day_weekday", c.wrap(last(), "i32")))  # noqa: E731
     # the last weekday of the month (week 5), else the `week`th
     last_of = c.sub(last(), mod7(c.sub(last_wd(), mz(w("weekday")))))
     nth = c.add(
         c.add(first(), mod7(c.sub(mz(w("weekday")), first_wd()))),
-        c.mul(c.sub(c.wrap(w("week"), "i64"), k64(c, 1)), k64(c, 7)),
+        c.mul(c.sub(c.wrap(w("week"), "i64"), c.k64(1)), c.k64(7)),
     )
-    leap_skip = c.if_(c.and_(c.call("is_leap_year", year()), c.ge(n(), k64(c, 60))), k64(c, 0), k64(c, -1))
+    leap_skip = c.if_(c.and_(c.call("is_leap_year", year()), c.ge(n(), c.k64(60))), c.k64(0), c.k64(-1))
     return c.seq(
         c.let("jan1", _epoch(c, _civil_date(c, year(), 1, 1))),
         c.ret(
@@ -947,7 +942,7 @@ def posix_day_time_to_datetime(c):
     d = lambda: c.v("d")  # noqa: E731
     on_date = c.seq(
         c.let("s", c.sub(c.wrap(c.get(c.p("day_time"), "time", "second"), "i64"), c.wrap(c.p("offset"), "i64"))),
-        c.let("negative", c.lt(c.v("s"), k64(c, 0))),
+        c.let("negative", c.lt(c.v("s"), c.k64(0))),
         *_div_euclid(c, "s", "days", 86400),
         c.let("day", c.add(_epoch(c, d()), c.v("days"))),
         c.if_(
@@ -986,7 +981,7 @@ def posix_dst_info_utc(c):
     start = lambda *f: c.get(c.v("start"), *f)  # noqa: E731
     midnight = c.and_(
         c.and_(c.eq(start("time", "hour"), c.k(0, "i8")), c.eq(start("time", "minute"), c.k(0, "i8"))),
-        c.and_(c.eq(start("time", "second"), c.k(0, "i8")), c.eq(start("time", "subsec_nanosecond"), k32(c, 0))),
+        c.and_(c.eq(start("time", "second"), c.k(0, "i8")), c.eq(start("time", "subsec_nanosecond"), c.k32(0))),
     )
     jan1 = c.and_(c.eq(start("date", "month"), c.k(1, "i8")), c.eq(start("date", "day"), c.k(1, "i8")))
     return c.seq(
@@ -1009,7 +1004,7 @@ def posix_dst_info_utc(c):
 def posix_dst_info_wall(c):
     """jiff-core's `TimeZone::dst_info_wall`: the year's DST range in wall clock time."""
     rule = lambda f: c.get(c.p("dst"), "rule", f)  # noqa: E731
-    at = lambda f: c.call("posix_day_time_to_datetime", rule(f), c.p("year"), k32(c, 0))  # noqa: E731
+    at = lambda f: c.call("posix_day_time_to_datetime", rule(f), c.p("year"), c.k32(0))  # noqa: E731
     return c.ret(c.new(DST_INFO, start=at("start"), end=at("end")))
 
 
@@ -1040,7 +1035,7 @@ def _std(c):
 
 
 def _utc(c):
-    return c.new(OFFSET, seconds=k32(c, 0))
+    return c.new(OFFSET, seconds=c.k32(0))
 
 
 def _utc_info(c):
@@ -1140,9 +1135,9 @@ def posix_tz_to_ambiguous_offset(c):
     some = c.seq(
         c.let("info", c.call("posix_dst_info_wall", c.v("d"), c.get(dt(), "date", "year"))),
         c.let("diff", c.sub(c.get(dst(), "seconds"), c.get(std(), "seconds"))),
-        c.if_(c.eq(diff(), k32(c, 0)), unambiguous(std())),
+        c.if_(c.eq(diff(), c.k32(0)), unambiguous(std())),
         c.let("in_dst", c.call("posix_dst_info_in_dst", c.v("info"), dt())),
-        c.if_(c.lt(diff(), k32(c, 0)), behind),
+        c.if_(c.lt(diff(), c.k32(0)), behind),
         ahead,
     )
     return c.match(c.get(c.p("tz"), "dst"), [("some", some), ("none", unambiguous(std()))], bind="d")
@@ -1535,181 +1530,186 @@ for _s in VALID:
     case("posix_tz_to_string", tz_of(_s))
 
 
-def _utc_second(y, mo, d, h=0, mi=0, s=0):
-    return calendar.timegm((y, mo, d, h, mi, s))
-
-
-def _ts(second, nanosecond=0):
-    return {"second": second, "nanosecond": nanosecond}
-
-
 def _near(second):
     """The timestamps around the UTC second `second`: a second and a nanosecond before it, it, a second after."""
-    return [_ts(second - 1), _ts(second - 1, 999_999_999), _ts(second), _ts(second + 1)]
-
-
-def _wall(y, mo, d, h=0, mi=0, s=0, ns=0):
-    return {
-        "date": {"year": y, "month": mo, "day": d},
-        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
-    }
+    return [case_ts(second - 1), case_ts(second - 1, 999_999_999), case_ts(second), case_ts(second + 1)]
 
 
 # the timestamps every evaluated time zone gets: the limits, the epoch (and just before it), around 2024
 EVAL_TIMESTAMPS = [
-    _ts(UNIX_EPOCH_SECONDS_MIN),
-    _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
-    _ts(0),
-    _ts(-1, -1),
-    _ts(_utc_second(2024, 1, 1) - 1),
-    _ts(_utc_second(2024, 1, 1)),
-    _ts(_utc_second(2024, 7, 1, 12)),
-    _ts(_utc_second(2024, 12, 31, 23, 59, 59), 999_999_999),
+    case_ts(UNIX_EPOCH_SECONDS_MIN),
+    case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
+    case_ts(0),
+    case_ts(-1, -1),
+    case_ts(case_utc(2024, 1, 1) - 1),
+    case_ts(case_utc(2024, 1, 1)),
+    case_ts(case_utc(2024, 7, 1, 12)),
+    case_ts(case_utc(2024, 12, 31, 23, 59, 59), 999_999_999),
 ]
 # the civil datetimes every evaluated time zone gets: the limits, around 2024
 EVAL_WALLS = [
-    _wall(-9999, 1, 1),
-    _wall(9999, 12, 31, 23, 59, 59, 999_999_999),
-    _wall(2024, 1, 1),
-    _wall(2024, 7, 1, 12),
-    _wall(2024, 12, 31, 23, 30),
+    case_wall(-9999, 1, 1),
+    case_wall(9999, 12, 31, 23, 59, 59, 999_999_999),
+    case_wall(2024, 1, 1),
+    case_wall(2024, 7, 1, 12),
+    case_wall(2024, 12, 31, 23, 30),
 ]
 # (time zone, its own timestamps (around its transitions), its own civil datetimes (around its wall transitions))
 EVAL = [
     ("EST5", [], []),
     (
         "EST5EDT,M3.2.0,M11.1.0",
-        _near(_utc_second(2024, 3, 10, 7)) + _near(_utc_second(2024, 11, 3, 6)),
+        _near(case_utc(2024, 3, 10, 7)) + _near(case_utc(2024, 11, 3, 6)),
         [
-            _wall(2024, 3, 10, 1, 59, 59, 999_999_999),
-            _wall(2024, 3, 10, 2),
-            _wall(2024, 3, 10, 2, 30),
-            _wall(2024, 3, 10, 3),
-            _wall(2024, 11, 3, 0, 59, 59),
-            _wall(2024, 11, 3, 1),
-            _wall(2024, 11, 3, 1, 59, 59, 999_999_999),
-            _wall(2024, 11, 3, 2),
+            case_wall(2024, 3, 10, 1, 59, 59, 999_999_999),
+            case_wall(2024, 3, 10, 2),
+            case_wall(2024, 3, 10, 2, 30),
+            case_wall(2024, 3, 10, 3),
+            case_wall(2024, 11, 3, 0, 59, 59),
+            case_wall(2024, 11, 3, 1),
+            case_wall(2024, 11, 3, 1, 59, 59, 999_999_999),
+            case_wall(2024, 11, 3, 2),
         ],
     ),
     (
         "AEST-10AEDT,M10.1.0,M4.1.0/3",
-        _near(_utc_second(2024, 4, 6, 16)) + _near(_utc_second(2024, 10, 5, 16)),
+        _near(case_utc(2024, 4, 6, 16)) + _near(case_utc(2024, 10, 5, 16)),
         [
-            _wall(2024, 4, 7, 1, 59, 59),
-            _wall(2024, 4, 7, 2),
-            _wall(2024, 4, 7, 2, 30),
-            _wall(2024, 4, 7, 3),
-            _wall(2024, 10, 6, 1, 59, 59),
-            _wall(2024, 10, 6, 2),
-            _wall(2024, 10, 6, 2, 59, 59),
-            _wall(2024, 10, 6, 3),
+            case_wall(2024, 4, 7, 1, 59, 59),
+            case_wall(2024, 4, 7, 2),
+            case_wall(2024, 4, 7, 2, 30),
+            case_wall(2024, 4, 7, 3),
+            case_wall(2024, 10, 6, 1, 59, 59),
+            case_wall(2024, 10, 6, 2),
+            case_wall(2024, 10, 6, 2, 59, 59),
+            case_wall(2024, 10, 6, 3),
         ],
     ),
     (
         "IST-1GMT0,M10.5.0,M3.5.0/1",
-        _near(_utc_second(2024, 3, 31, 1)) + _near(_utc_second(2024, 10, 27, 1)),
+        _near(case_utc(2024, 3, 31, 1)) + _near(case_utc(2024, 10, 27, 1)),
         [
-            _wall(2024, 3, 31, 0, 59, 59),
-            _wall(2024, 3, 31, 1),
-            _wall(2024, 3, 31, 1, 30),
-            _wall(2024, 3, 31, 2),
-            _wall(2024, 10, 27, 0, 59, 59),
-            _wall(2024, 10, 27, 1),
-            _wall(2024, 10, 27, 1, 30),
-            _wall(2024, 10, 27, 2),
+            case_wall(2024, 3, 31, 0, 59, 59),
+            case_wall(2024, 3, 31, 1),
+            case_wall(2024, 3, 31, 1, 30),
+            case_wall(2024, 3, 31, 2),
+            case_wall(2024, 10, 27, 0, 59, 59),
+            case_wall(2024, 10, 27, 1),
+            case_wall(2024, 10, 27, 1, 30),
+            case_wall(2024, 10, 27, 2),
         ],
     ),
     (
         "CET-1CEST,M3.5.0,M10.5.0/3",
-        [_ts(_utc_second(2024, 3, 31, 1)), _ts(_utc_second(2024, 10, 27, 1) - 1), _ts(_utc_second(2024, 10, 27, 1))],
-        [_wall(2024, 3, 31, 2, 30), _wall(2024, 3, 31, 3), _wall(2024, 10, 27, 2, 30), _wall(2024, 10, 27, 3)],
+        [case_ts(case_utc(2024, 3, 31, 1)), case_ts(case_utc(2024, 10, 27, 1) - 1), case_ts(case_utc(2024, 10, 27, 1))],
+        [
+            case_wall(2024, 3, 31, 2, 30),
+            case_wall(2024, 3, 31, 3),
+            case_wall(2024, 10, 27, 2, 30),
+            case_wall(2024, 10, 27, 3),
+        ],
     ),
     (
         "<-04>4<-03>,M9.1.6/24,M4.1.6/24",
         [
-            _ts(_utc_second(2024, 4, 7, 3) - 1),
-            _ts(_utc_second(2024, 4, 7, 3)),
-            _ts(_utc_second(2024, 9, 8, 4) - 1),
-            _ts(_utc_second(2024, 9, 8, 4)),
+            case_ts(case_utc(2024, 4, 7, 3) - 1),
+            case_ts(case_utc(2024, 4, 7, 3)),
+            case_ts(case_utc(2024, 9, 8, 4) - 1),
+            case_ts(case_utc(2024, 9, 8, 4)),
         ],
         [
-            _wall(2024, 4, 6, 22, 59, 59),
-            _wall(2024, 4, 6, 23),
-            _wall(2024, 4, 6, 23, 30),
-            _wall(2024, 4, 7),
-            _wall(2024, 9, 7, 23, 59, 59),
-            _wall(2024, 9, 8),
-            _wall(2024, 9, 8, 0, 30),
-            _wall(2024, 9, 8, 1),
+            case_wall(2024, 4, 6, 22, 59, 59),
+            case_wall(2024, 4, 6, 23),
+            case_wall(2024, 4, 6, 23, 30),
+            case_wall(2024, 4, 7),
+            case_wall(2024, 9, 7, 23, 59, 59),
+            case_wall(2024, 9, 8),
+            case_wall(2024, 9, 8, 0, 30),
+            case_wall(2024, 9, 8, 1),
         ],
     ),
     (
         "NZST-12NZDT,M9.5.0,M4.1.0/3",
-        [_ts(_utc_second(2024, 4, 6, 14)), _ts(_utc_second(2024, 9, 28, 14) - 1), _ts(_utc_second(2024, 9, 28, 14))],
-        [_wall(2024, 4, 7, 2, 30), _wall(2024, 9, 29, 2, 30)],
+        [case_ts(case_utc(2024, 4, 6, 14)), case_ts(case_utc(2024, 9, 28, 14) - 1), case_ts(case_utc(2024, 9, 28, 14))],
+        [case_wall(2024, 4, 7, 2, 30), case_wall(2024, 9, 29, 2, 30)],
     ),
     (
         "EST5EDT,M3.5.0,M11.5.0",
-        [_ts(_utc_second(2024, 3, 31, 7) - 1), _ts(_utc_second(2024, 3, 31, 7)), _ts(_utc_second(2024, 11, 24, 6))],
-        [_wall(2024, 3, 31, 2, 30), _wall(2024, 11, 24, 1, 30)],
+        [case_ts(case_utc(2024, 3, 31, 7) - 1), case_ts(case_utc(2024, 3, 31, 7)), case_ts(case_utc(2024, 11, 24, 6))],
+        [case_wall(2024, 3, 31, 2, 30), case_wall(2024, 11, 24, 1, 30)],
     ),
     # permanent DST, behind standard time
     (
         "XXX-2<+01>-1,0/0,J365/23",
         [
-            _ts(_utc_second(2024, 12, 31, 22) - 1),
-            _ts(_utc_second(2024, 12, 31, 22)),
-            _ts(_utc_second(2023, 12, 31, 23)),
+            case_ts(case_utc(2024, 12, 31, 22) - 1),
+            case_ts(case_utc(2024, 12, 31, 22)),
+            case_ts(case_utc(2023, 12, 31, 23)),
         ],
-        [_wall(2024, 12, 31, 22, 30), _wall(2024, 12, 31, 23), _wall(2024, 1, 1, 0, 30), _wall(2087, 12, 31, 23)],
+        [
+            case_wall(2024, 12, 31, 22, 30),
+            case_wall(2024, 12, 31, 23),
+            case_wall(2024, 1, 1, 0, 30),
+            case_wall(2087, 12, 31, 23),
+        ],
     ),
     (
         "WART4WARST,J1/-3,J365/20",
-        _near(_utc_second(2024, 1, 1, 1)) + _near(_utc_second(2024, 12, 31, 23)),
+        _near(case_utc(2024, 1, 1, 1)) + _near(case_utc(2024, 12, 31, 23)),
         [
-            _wall(2024, 12, 31, 19, 59, 59),
-            _wall(2024, 12, 31, 20),
-            _wall(2024, 12, 31, 20, 30),
-            _wall(2024, 12, 31, 21),
+            case_wall(2024, 12, 31, 19, 59, 59),
+            case_wall(2024, 12, 31, 20),
+            case_wall(2024, 12, 31, 20, 30),
+            case_wall(2024, 12, 31, 21),
         ],
     ),
     (
         "EST5EDT,0/0,J365/25",
-        _near(_utc_second(2024, 1, 1, 5)) + [_ts(_utc_second(2025, 1, 1, 4, 59, 59))],
-        [_wall(2024, 1, 1, 0, 30), _wall(2024, 1, 1, 1), _wall(2024, 12, 31, 23, 59, 59)],
+        _near(case_utc(2024, 1, 1, 5)) + [case_ts(case_utc(2025, 1, 1, 4, 59, 59))],
+        [case_wall(2024, 1, 1, 0, 30), case_wall(2024, 1, 1, 1), case_wall(2024, 12, 31, 23, 59, 59)],
     ),
     (
         "XXX3EDT4,0/0,J365/23",
-        [_ts(_utc_second(2024, 12, 31, 22)), _ts(_utc_second(2025, 1, 1, 2, 59, 59))],
-        [_wall(2024, 12, 31, 23, 30)],
+        [case_ts(case_utc(2024, 12, 31, 22)), case_ts(case_utc(2025, 1, 1, 2, 59, 59))],
+        [case_wall(2024, 12, 31, 23, 30)],
     ),
-    ("XXX3EDT4,J1/-167:59:59,J365/167:59:59", [], [_wall(2024, 3, 1)]),
+    ("XXX3EDT4,J1/-167:59:59,J365/167:59:59", [], [case_wall(2024, 3, 1)]),
     (
         "EST5EDT,59,365",
         [
-            _ts(_utc_second(2024, 2, 29, 7)),
-            _ts(_utc_second(2023, 3, 1, 7)),
-            _ts(_utc_second(2024, 12, 31, 6)),
-            _ts(_utc_second(2023, 12, 31, 6)),
+            case_ts(case_utc(2024, 2, 29, 7)),
+            case_ts(case_utc(2023, 3, 1, 7)),
+            case_ts(case_utc(2024, 12, 31, 6)),
+            case_ts(case_utc(2023, 12, 31, 6)),
         ],
-        [_wall(2024, 2, 29, 2, 30), _wall(2023, 3, 1, 2, 30), _wall(2024, 12, 31, 1, 30), _wall(2023, 12, 31, 1, 30)],
+        [
+            case_wall(2024, 2, 29, 2, 30),
+            case_wall(2023, 3, 1, 2, 30),
+            case_wall(2024, 12, 31, 1, 30),
+            case_wall(2023, 12, 31, 1, 30),
+        ],
     ),
     (
         "EST5EDT,J60,J365",
-        [_ts(_utc_second(2024, 3, 1, 7)), _ts(_utc_second(2023, 3, 1, 7)), _ts(_utc_second(2023, 12, 31, 6))],
-        [_wall(2024, 3, 1, 2, 30), _wall(2024, 2, 29, 2, 30)],
+        [case_ts(case_utc(2024, 3, 1, 7)), case_ts(case_utc(2023, 3, 1, 7)), case_ts(case_utc(2023, 12, 31, 6))],
+        [case_wall(2024, 3, 1, 2, 30), case_wall(2024, 2, 29, 2, 30)],
     ),
     (
         "ABC5DEF5,M3.2.0,M11.1.0",
-        [_ts(_utc_second(2024, 3, 10, 7))],
-        [_wall(2024, 3, 10, 2, 30), _wall(2024, 11, 3, 1, 30)],
+        [case_ts(case_utc(2024, 3, 10, 7))],
+        [case_wall(2024, 3, 10, 2, 30), case_wall(2024, 11, 3, 1, 30)],
     ),
     ("EST24EDT,J1,J365", [], []),
     ("EST-24EDT,J1,J365", [], []),
     (
         "ABC5DEF6:30:01,M12.5.6/-12:30:45,M1.1.0/7",
-        [_ts(_utc_second(2024, 1, 7, 13, 30, 1)), _ts(_utc_second(2024, 12, 27, 16, 29, 15))],
-        [_wall(2024, 12, 27, 11, 29, 15), _wall(2024, 12, 27, 10), _wall(2024, 1, 7, 7), _wall(2024, 1, 7, 8, 30)],
+        [case_ts(case_utc(2024, 1, 7, 13, 30, 1)), case_ts(case_utc(2024, 12, 27, 16, 29, 15))],
+        [
+            case_wall(2024, 12, 27, 11, 29, 15),
+            case_wall(2024, 12, 27, 10),
+            case_wall(2024, 1, 7, 7),
+            case_wall(2024, 1, 7, 8, 30),
+        ],
     ),
 ]
 for _s, _stamps, _walls in EVAL:

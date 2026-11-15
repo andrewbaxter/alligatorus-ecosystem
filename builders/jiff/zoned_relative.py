@@ -45,8 +45,9 @@ from .relative import (
     unit_start_and_end_fn,
 )
 from .spec import Case, enum, error, fn, struct
+from .spec import case_ts, case_utc
 from .timestamp import as_duration
-from .tz import UTC, _ts, _utc, off, posix
+from .tz import UTC, off, posix
 from .zoned import APIA, EST, F_MAX, F_MIN, LORD_HOWE, NY, NY_SLIM, SAO_PAULO, TS_MAX, TS_MIN, ZONED, _rust_zoned, zoned
 from .zoned import _datetime_at
 from .zoned_arith import TIMESTAMP_DIFFERENCE
@@ -70,10 +71,6 @@ error("zoned_until_overshoot_twice")
 error("span_between_zoned_failed", UNIT)
 # `Span::to_duration` with a zoned reference failed (`ToDurationZoned`)
 error("span_to_duration_zoned_failed")
-
-
-def _k(c, n, prim="i64"):
-    return c.k(n, prim)
 
 
 def _or_fail(c, call, variant):
@@ -149,21 +146,21 @@ def zoned_until_outcome(c):
     )
     return c.seq(
         c.let("sign", c.call("zoned_cmp", z2("zoned"), c.p("zoned"))),
-        c.if_(c.eq(sign(), _k(c, 0, "i8")), outcome("span", c.call("span_new"))),
+        c.if_(c.eq(sign(), c.k(0, "i8")), outcome("span", c.call("span_new"))),
         c.let("largest", c.match(o("largest"), [("some", c.v("__lg")), ("none", default)], bind="__lg")),
         c.if_(_rank_cmp(c, c.lt, largest(), "day"), outcome("span", by_timestamps)),
         c.if_(
             c.not_(c.call("time_zone_eq", z1("time_zone"), z2("zoned", "time_zone"))),
             c.fail("zoned_mismatch_time_zone_until", largest()),
         ),
-        c.let("day_correct", c.if_(c.eq(time_sign, sign()), _k(c, 1), _k(c, 0))),
+        c.let("day_correct", c.if_(c.eq(time_sign, sign()), c.k64(1), c.k64(0))),
         c.let("mid", mid()),
         c.let("zmid", zmid()),
         c.if_(
             overshoots(),
             c.seq(
-                c.if_(c.lt(sign(), _k(c, 0, "i8")), outcome("overshoot_negative")),
-                c.set(c.v("day_correct"), c.add(c.v("day_correct"), _k(c, 1))),
+                c.if_(c.lt(sign(), c.k(0, "i8")), outcome("overshoot_negative")),
+                c.set(c.v("day_correct"), c.add(c.v("day_correct"), c.k64(1))),
                 c.set(c.v("mid"), mid()),
                 c.set(c.v("zmid"), zmid()),
                 c.if_(overshoots(), outcome("overshoot_twice")),
@@ -324,9 +321,9 @@ def span_nudge_relative_zoned_time(c):
     day = _unit(c, "day")
     rounded = lambda q: c.call("round_increment_round", c.p("increment"), c.p("mode"), q)  # noqa: E731
     span_call = r.call_result(c, "span_from_invariant_duration", _unit(c, "hour"), c.v("rt"))
-    grows = c.or_(c.eq(_sd_sign(c, beyond), _k(c, 0, "i8")), c.eq(_sd_sign(c, beyond), sign()))
+    grows = c.or_(c.eq(_sd_sign(c, beyond), c.k(0, "i8")), c.eq(_sd_sign(c, beyond), sign()))
     days = c.add(_signed(c, b, "days"), c.v("day_delta"))
-    grew = lambda: c.ne(c.v("day_delta"), _k(c, 0))  # noqa: E731
+    grew = lambda: c.ne(c.v("day_delta"), c.k64(0))  # noqa: E731
     return c.seq(
         c.let("time_dur", c.call("span_to_invariant_duration", c.call("span_only_lower", c.p("balanced"), day))),
         c.let("rt", rounded(c.v("time_dur"))),
@@ -342,7 +339,7 @@ def span_nudge_relative_zoned_time(c):
         ),
         c.let("day_nanos", c.call("relative_duration_sub", bounds("end"), bounds("start"))),
         c.let("beyond", c.call("relative_duration_sub", c.v("rt"), c.v("day_nanos"))),
-        c.let("day_delta", c.if_(grows, _k(c, 1), _k(c, 0))),
+        c.let("day_delta", c.if_(grows, c.k64(1), c.k64(0))),
         c.if_(grew(), c.set(c.v("rt"), rounded(beyond()))),
         c.let("end", c.call("relative_duration_add", c.if_(grew(), bounds("end"), bounds("start")), c.v("rt"))),
         _ctx(c, "s", span_call, "span_convert_nanoseconds", lambda: _unit(c, "hour")),
@@ -370,7 +367,7 @@ S, ZERO, B = sp.span, sp.ZERO, sp.builder
 
 def z(tz, y, mo, dd, h=0, mi=0, sec=0, ns=0):
     """The zoned datetime in `tz` of the UTC instant y-mo-dd h:mi:sec.ns."""
-    return zoned(_ts(_utc(y, mo, dd, h, mi, sec), ns), tz)
+    return zoned(case_ts(case_utc(y, mo, dd, h, mi, sec), ns), tz)
 
 
 def zdiff(other, largest=None, smallest="nanosecond", mode="trunc", inc=1):
@@ -397,7 +394,6 @@ APIA_NEXT = z(APIA, 2011, 12, 30, 10, 30)  # 2011-12-31 00:30 +14
 APIA_AFTER = z(APIA, 2011, 12, 30, 22)  # 2011-12-31 12:00 +14
 LH_EVE = z(LORD_HOWE, 2024, 4, 6, 1)  # 2024-04-06 12:00 +11
 LH_NEXT = z(LORD_HOWE, 2024, 4, 7, 1, 30)  # 2024-04-07 12:00 +10:30
-LH_FOLD = z(LORD_HOWE, 2024, 4, 6, 14, 45)  # 01:45 +11, the fold's first
 SP_EVE = z(SAO_PAULO, 2018, 11, 3, 14)  # 2018-11-03 11:00 -03
 SP_NEXT = z(SAO_PAULO, 2018, 11, 4, 14)  # 2018-11-04 12:00 -02
 EST_EVE = z(EST, 2024, 3, 9, 17)
@@ -413,7 +409,7 @@ WIDE = posix("<-24>24<+24>-24,J100/0,J200/0")
 
 def at_offset(tz, y, mo, dd, h, offset):
     """The zoned datetime in `tz` of the UTC instant y-mo-dd h:00 at its known offset (seconds)."""
-    ts = _ts(_utc(y, mo, dd, h))
+    ts = case_ts(case_utc(y, mo, dd, h))
     return {"timestamp": ts, "datetime": _datetime_at(ts, offset), "offset": off(offset), "time_zone": tz}
 
 

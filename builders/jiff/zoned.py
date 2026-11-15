@@ -35,7 +35,8 @@ from .spec import (
     option,
     struct,
 )
-from .text import bytes_loop, k64
+from .spec import case_ts, case_utc, case_wall
+from .text import bytes_loop
 from .timestamp import TS
 from .tz import (
     AMBIGUOUS_TS,
@@ -48,9 +49,6 @@ from .tz import (
     WALL_MIN,
     _json,
     _rust_tz,
-    _ts,
-    _utc,
-    _w,
     ats,
     fixed,
     fold,
@@ -94,7 +92,7 @@ def _seconds_eq(c, a, b):
 def tzif_checksum(c):
     """jiff-core's `crc32::sum` of the bytes `0..end`: the CRC32C (Castagnoli, reflected polynomial 0x82F63B78,
     bit by bit), rotated right 15 bits and offset by 0xA282EAD8 (Snappy's mask), as a u32."""
-    k = lambda n: k64(c, n)  # noqa: E731
+    k = lambda n: c.k64(n)  # noqa: E731
     crc = lambda: c.v("crc")  # noqa: E731
     byte = c.wrap(c.call("bytes_byte", c.p("data"), c.v("i")), "i64")
     bit = c.if_(
@@ -524,7 +522,7 @@ def case(fn, *args):
 
 
 M = OFFSET_TOTAL_SECONDS_MAX
-TS_MIN, TS_MAX = _ts(UNIX_EPOCH_SECONDS_MIN), _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
+TS_MIN, TS_MAX = case_ts(UNIX_EPOCH_SECONDS_MIN), case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
 
 NY = tzif("fat_new_york", "America/New_York")
 NY_SLIM = tzif("new_york", "America/New_York")
@@ -586,7 +584,7 @@ def _datetime_at(ts, offset):
     if nano < 0:
         day, sec = divmod(day * 86400 + sec - 1, 86400)
         nano += 1_000_000_000
-    return _w(*_civil_from_days(day), sec // 3600, sec // 60 % 60, sec % 60, nano)
+    return case_wall(*_civil_from_days(day), sec // 3600, sec // 60 % 60, sec % 60, nano)
 
 
 def zoned(ts, tz):
@@ -670,18 +668,18 @@ for _a, _b in [
     case("time_zone_eq", _a, _b)
 
 # construction
-_COMMON_TS = [_ts(_utc(2024, 7, 1, 12), 123_456_789), _ts(0), _ts(-1, -1)]
+_COMMON_TS = [case_ts(case_utc(2024, 7, 1, 12), 123_456_789), case_ts(0), case_ts(-1, -1)]
 _ALL_ZONES = [UTC, UNKNOWN, IST, F_MIN, F_MAX, EST, NY, NY_SLIM, LORD_HOWE, APIA, SAO_PAULO]
 for _tz in _ALL_ZONES:
     for _t in _COMMON_TS:
         case("zoned_new", _t, _tz)
 _NY_TS = [
-    _ts(_utc(2024, 3, 10, 7) - 1, 999_999_999),
-    _ts(_utc(2024, 3, 10, 7)),
-    _ts(_utc(2024, 11, 3, 6) - 1),
-    _ts(_utc(2024, 11, 3, 6)),
-    _ts(_utc(1800, 1, 1)),
-    _ts(_utc(2100, 7, 1)),
+    case_ts(case_utc(2024, 3, 10, 7) - 1, 999_999_999),
+    case_ts(case_utc(2024, 3, 10, 7)),
+    case_ts(case_utc(2024, 11, 3, 6) - 1),
+    case_ts(case_utc(2024, 11, 3, 6)),
+    case_ts(case_utc(1800, 1, 1)),
+    case_ts(case_utc(2100, 7, 1)),
 ]
 for _t in _NY_TS:
     case("zoned_new", _t, NY)
@@ -697,27 +695,27 @@ case("zoned_with_time_zone", zoned(_COMMON_TS[0], UTC), UTC)
 
 # civil datetimes in zones: unambiguous, in a gap or fold (at their edges), a skipped day, the extremes
 _WALLS = [
-    (NY, _w(2024, 7, 1, 12)),
-    (NY, _w(2024, 3, 10, 2, 30)),
-    (NY, _w(2024, 3, 10, 1, 59, 59, 999_999_999)),
-    (NY, _w(2024, 3, 10, 3)),
-    (NY, _w(2024, 11, 3, 1, 30)),
-    (NY, _w(2024, 11, 3, 0, 59, 59, 999_999_999)),
-    (NY, _w(2024, 11, 3, 2)),
-    (NY_SLIM, _w(2024, 3, 10, 2, 30)),
-    (EST, _w(2024, 3, 10, 2, 30)),
-    (EST, _w(2024, 11, 3, 1, 30)),
-    (APIA, _w(2011, 12, 30, 12)),
-    (LORD_HOWE, _w(2024, 4, 7, 1, 45)),
-    (LORD_HOWE, _w(2024, 10, 6, 2, 15)),
-    (SAO_PAULO, _w(2018, 11, 4)),
+    (NY, case_wall(2024, 7, 1, 12)),
+    (NY, case_wall(2024, 3, 10, 2, 30)),
+    (NY, case_wall(2024, 3, 10, 1, 59, 59, 999_999_999)),
+    (NY, case_wall(2024, 3, 10, 3)),
+    (NY, case_wall(2024, 11, 3, 1, 30)),
+    (NY, case_wall(2024, 11, 3, 0, 59, 59, 999_999_999)),
+    (NY, case_wall(2024, 11, 3, 2)),
+    (NY_SLIM, case_wall(2024, 3, 10, 2, 30)),
+    (EST, case_wall(2024, 3, 10, 2, 30)),
+    (EST, case_wall(2024, 11, 3, 1, 30)),
+    (APIA, case_wall(2011, 12, 30, 12)),
+    (LORD_HOWE, case_wall(2024, 4, 7, 1, 45)),
+    (LORD_HOWE, case_wall(2024, 10, 6, 2, 15)),
+    (SAO_PAULO, case_wall(2018, 11, 4)),
     (UTC, WALL_MAX),
     (UTC, WALL_MIN),
     (F_MAX, WALL_MAX),
     (F_MAX, WALL_MIN),
     (F_MIN, WALL_MIN),
     (F_MIN, WALL_MAX),
-    (UNKNOWN, _w(2024, 7, 1, 12)),
+    (UNKNOWN, case_wall(2024, 7, 1, 12)),
 ]
 for _tz, _dt in _WALLS:
     case("datetime_to_zoned", _dt, _tz)
@@ -747,9 +745,9 @@ _ZS = [
     zoned(_COMMON_TS[0], NY),
     zoned(TS_MIN, F_MIN),
     zoned(TS_MAX, F_MAX),
-    zoned(_ts(-1, -1), UTC),
-    zoned(_ts(_utc(2024, 3, 10, 12)), EST),
-    zoned(_ts(_utc(2023, 12, 31, 23)), IST),
+    zoned(case_ts(-1, -1), UTC),
+    zoned(case_ts(case_utc(2024, 3, 10, 12)), EST),
+    zoned(case_ts(case_utc(2023, 12, 31, 23)), IST),
 ]
 _ACCESSORS = ["timestamp", "datetime", "date", "time", "offset", "time_zone", "year", "month", "day"]
 _ACCESSORS += ["hour", "minute", "second", "subsec_nanosecond"] + [n for n, _ in QUERIES]
@@ -758,25 +756,25 @@ for _zd in _ZS:
         case("zoned_" + _name, _zd)
 for _a, _b in [
     (_ZS[0], zoned(_COMMON_TS[0], UTC)),
-    (_ZS[0], zoned(_ts(_utc(2024, 7, 1, 12), 123_456_790), NY)),
+    (_ZS[0], zoned(case_ts(case_utc(2024, 7, 1, 12), 123_456_790), NY)),
     (_ZS[1], _ZS[2]),
     (_ZS[2], _ZS[1]),
-    (_ZS[3], zoned(_ts(-1), UTC)),
-    (_ZS[3], zoned(_ts(-1, -2), IST)),
+    (_ZS[3], zoned(case_ts(-1), UTC)),
+    (_ZS[3], zoned(case_ts(-1, -2), IST)),
 ]:
     case("zoned_eq", _a, _b)
     case("zoned_cmp", _a, _b)
 
 # moves: across a gap or fold, into a skipped day or a gap at midnight, past the extremes
 _MOVED = [
-    zoned(_ts(_utc(2024, 7, 1, 12)), NY),
-    zoned(_ts(_utc(2024, 3, 9, 7, 30)), NY),
-    zoned(_ts(_utc(2024, 11, 2, 5, 30)), NY),
-    zoned(_ts(_utc(2024, 3, 9, 7, 30)), EST),
-    zoned(_ts(_utc(2018, 11, 4, 14)), SAO_PAULO),
-    zoned(_ts(_utc(2018, 11, 3, 14)), SAO_PAULO),
-    zoned(_ts(_utc(2011, 12, 28, 22)), APIA),
-    zoned(_ts(_utc(2024, 4, 5, 15, 15)), LORD_HOWE),
+    zoned(case_ts(case_utc(2024, 7, 1, 12)), NY),
+    zoned(case_ts(case_utc(2024, 3, 9, 7, 30)), NY),
+    zoned(case_ts(case_utc(2024, 11, 2, 5, 30)), NY),
+    zoned(case_ts(case_utc(2024, 3, 9, 7, 30)), EST),
+    zoned(case_ts(case_utc(2018, 11, 4, 14)), SAO_PAULO),
+    zoned(case_ts(case_utc(2018, 11, 3, 14)), SAO_PAULO),
+    zoned(case_ts(case_utc(2011, 12, 28, 22)), APIA),
+    zoned(case_ts(case_utc(2024, 4, 5, 15, 15)), LORD_HOWE),
     zoned(TS_MAX, UTC),
     zoned(TS_MIN, UTC),
     zoned(TS_MIN, F_MIN),

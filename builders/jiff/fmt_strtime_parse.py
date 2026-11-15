@@ -35,15 +35,15 @@ from .fmt_strtime import BDT, MONTH_FULL, WEEKDAY_FULL, _between, bdt
 from .fmt_util import byte_of, unescape
 from .offset import OFFSET
 from .spec import UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, struct
+from .spec import case_ts, case_utc
 from .tzdb import BUNDLED, NONE
-from .tz import _ts, _utc
 from .zicc_lang import zfn
 from .zoned import NY, zoned
 
 # the parser's state after a step: the broken down time and the input position (also `parse_prefix`'s result)
-STEP = struct("strptime_step", ("tm", BDT), ("pos", "i64"))
+struct("strptime_step", ("tm", BDT), ("pos", "i64"))
 NUMBER_ERROR = enum("strptime_number_error", "no_digits_found", "too_big", "range")
-NUMBER = enum("strptime_number_result", ("parsed", "fmt_parsed_int"), "no_digits_found", "too_big")
+enum("strptime_number_result", ("parsed", "fmt_parsed_int"), "no_digits_found", "too_big")
 LITERAL_MISMATCH = struct("strptime_literal_mismatch", ("expected", "i32"), ("got", "i32"))
 OFFSET_MISMATCH = struct("strtime_offset_mismatch", ("parsed", OFFSET), ("got", OFFSET))
 
@@ -1174,7 +1174,7 @@ for _fn, _x, _fmt, _text in [
 ]:
     case(_fn, _x, _fmt)
     case(_fn.replace("strftime", "strptime"), _fmt, _text)
-_NY_Z = zoned(_ts(_utc(2024, 7, 14, 20, 24, 59), 123456789), NY)
+_NY_Z = zoned(case_ts(case_utc(2024, 7, 14, 20, 24, 59), 123456789), NY)
 for _fmt, _text in [
     ("%Y-%m-%dT%H:%M:%S%.f%:z[%Q]", "2024-07-14T16:24:59.123456789-04:00[America/New_York]"),
     ("%s%.f %::z", "1720988699.123456789 -04:00:00"),

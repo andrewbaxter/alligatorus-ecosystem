@@ -41,7 +41,7 @@ from .fmt_util import DURATION_UNITS, O_PARSED_OFFSET_KIND, PARSED_OFFSET_KIND, 
 from .fmt_util import zfield, zseparator, zunits
 from .posix import TZ as POSIX_TZ
 from .round import RANK
-from .spec import BOUND, OFFSET_TOTAL_SECONDS_MAX, Case, bound_id, enum, error, option, struct
+from .spec import BOUND, BOUND_ENUM, OFFSET_TOTAL_SECONDS_MAX, Case, enum, error, option, struct
 from .text import TEXT
 from .tz import CONFLICT, DISAMBIGUATION
 from .tzdb import BUNDLED
@@ -51,10 +51,10 @@ from .zicc_lang import zfn
 PARSER = struct("datetime_parser", ("offset_conflict", CONFLICT), ("disambiguation", DISAMBIGUATION))
 O_TIME = option(TIME)
 O_ANNOTATION = option(ANNOTATION)
-PARSED_DATE = struct("temporal_parsed_date", ("date", DATE), ("pos", "i64"))
-PARSED_TIME = struct("temporal_parsed_time", ("time", TIME), ("extended", "bool"), ("pos", "i64"))
-PARSED_CIVIL_TIME = struct("temporal_parsed_civil_time", ("time", TIME), ("pos", "i64"))
-PARSED_DATETIME = struct(
+struct("temporal_parsed_date", ("date", DATE), ("pos", "i64"))
+struct("temporal_parsed_time", ("time", TIME), ("extended", "bool"), ("pos", "i64"))
+struct("temporal_parsed_civil_time", ("time", TIME), ("pos", "i64"))
+struct(
     "temporal_parsed_datetime",
     ("date", DATE),
     ("time", O_TIME),
@@ -62,7 +62,7 @@ PARSED_DATETIME = struct(
     ("time_zone", O_ANNOTATION),
     ("pos", "i64"),
 )
-PARSED_ANNOTATIONS = struct("rfc9557_parsed_annotations", ("time_zone", O_ANNOTATION), ("pos", "i64"))
+struct("rfc9557_parsed_annotations", ("time_zone", O_ANNOTATION), ("pos", "i64"))
 
 # --- errors ---
 
@@ -840,7 +840,7 @@ PARSED_TZ_KIND = enum(
 )
 # a parsed time zone and the count of the input's bytes it leaves unparsed (a POSIX zone's drops the input after
 # the whitespace ending it, as in jiff)
-PARSED_TZ = struct("temporal_parsed_time_zone", ("kind", PARSED_TZ_KIND), ("unparsed", "i64"))
+struct("temporal_parsed_time_zone", ("kind", PARSED_TZ_KIND), ("unparsed", "i64"))
 
 error("temporal_empty_time_zone")
 error("temporal_failed_tzdb_lookup")
@@ -917,7 +917,7 @@ zfn(
 
 # --- ISO 8601 week dates (`parse_iso_week_date`) ---
 
-PARSED_ISO_WEEK_DATE = struct("temporal_parsed_iso_week_date", ("iso", ISO_WEEK_DATE), ("pos", "i64"))
+struct("temporal_parsed_iso_week_date", ("iso", ISO_WEEK_DATE), ("pos", "i64"))
 # the week number prefix's error (jiff's `ExpectedWeekPrefixFoundByte`, `...FoundEndOfInput`)
 WEEK_PREFIX_ERROR = enum("temporal_week_prefix_error", ("found_byte", "i32"), "end_of_input")
 
@@ -926,7 +926,7 @@ error("temporal_expected_two_digit_week_number")
 error("temporal_failed_separator_after_week_number", SEPARATOR_ERROR)
 error("temporal_failed_week_number_prefix_in_date", WEEK_PREFIX_ERROR)
 # `ISOWeekDate::new`'s error (its bound: a week 53 in a short year, a weekday past 9999-W52-5)
-error("temporal_invalid_week_date", "i8")
+error("temporal_invalid_week_date", BOUND_ENUM)
 error("temporal_parse_week_number_two_digit", "fmt_int_error")
 error("temporal_parse_weekday_one_digit", "fmt_int_error")
 
@@ -975,8 +975,8 @@ zfn(
         LEN=LEN,
         SEP_YEAR=_date_separator("temporal_failed_separator_after_year"),
         SEP_WEEK=_date_separator("temporal_failed_separator_after_week_number"),
-        ISO_WEEK=str(bound_id("iso_week")) + "i8",
-        WEEKDAY=str(bound_id("weekday_monday_one")) + "i8",
+        ISO_WEEK=BOUND_ENUM + "::iso_week",
+        WEEKDAY=BOUND_ENUM + "::weekday_monday_one",
         YEAR_MAX=str(BOUND["year"].max) + "i16",
     ),
 )
@@ -1002,7 +1002,7 @@ error("temporal_expected_time_designator_found_byte", "i32")
 error("temporal_expected_time_designator_found_end_of_input")
 error("temporal_expected_time_units")
 
-PARSED_UNITS = struct("temporal_parsed_duration_units", ("units", DURATION_UNITS), ("pos", "i64"))
+struct("temporal_parsed_duration_units", ("units", DURATION_UNITS), ("pos", "i64"))
 
 
 def _designator(var, eoi, found, letters):

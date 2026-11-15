@@ -33,7 +33,7 @@ from .offset import OFFSET
 from .span import SPAN, span
 from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn
 from .spec import option, struct
-from .text import SINK, TEXT, byte, done, k64, push
+from .text import SINK, TEXT, byte, done, push
 from .time import _jiff_time, dt
 from .time import time as civil_time
 from .timestamp import TS, ts
@@ -62,14 +62,6 @@ error("datetime_printer_separator_not_ascii")
 error("datetime_printer_time_zone_unnamed")
 
 
-def k8(c, n):
-    return c.k(n, "i8")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _print(c, name, *args):
     """The statement calling the printer `name` with `args` and the sink `w`."""
     return c.seq(c.call(name, *args, c.p("w")), c.seq())
@@ -77,7 +69,7 @@ def _print(c, name, *args):
 
 def _int(c, n, width):
     """The statement printing the int `n` zero-padded to `width` digits (`write_int_pad<width>`, `write_int`)."""
-    return _print(c, "text_print_int", c.wrap(n, "i64"), k8(c, width))
+    return _print(c, "text_print_int", c.wrap(n, "i64"), c.k8(width))
 
 
 def _text(c, value):
@@ -95,7 +87,7 @@ def _printer_lower(c):
 
 def _magnitude(c, x):
     """`x()` (a thunk, an int of at most 32 bits) as a non-negative i64."""
-    return c.if_(c.lt(c.wrap(x(), "i64"), k64(c, 0)), c.neg(c.wrap(x(), "i64")), c.wrap(x(), "i64"))
+    return c.if_(c.lt(c.wrap(x(), "i64"), c.k64(0)), c.neg(c.wrap(x(), "i64")), c.wrap(x(), "i64"))
 
 
 def _year(c, year):
@@ -108,7 +100,7 @@ def _year(c, year):
 
 @fn("datetime_printer_new", [], PRINTER)
 def datetime_printer_new(c):
-    return c.ret(c.new(PRINTER, lowercase=c.k(False, "bool"), separator=k8(c, ord("T")), precision=c.none(O_PRECISION)))
+    return c.ret(c.new(PRINTER, lowercase=c.k(False, "bool"), separator=c.k8(ord("T")), precision=c.none(O_PRECISION)))
 
 
 def _printer(c, **set_):
@@ -126,7 +118,7 @@ def datetime_printer_lowercase(c):
 def datetime_printer_separator(c):
     ch = lambda: c.p("ascii_char")  # noqa: E731
     return c.seq(
-        c.if_(c.or_(c.lt(ch(), k32(c, 0)), c.gt(ch(), k32(c, 127))), c.fail("datetime_printer_separator_not_ascii")),
+        c.if_(c.or_(c.lt(ch(), c.k32(0)), c.gt(ch(), c.k32(127))), c.fail("datetime_printer_separator_not_ascii")),
         c.ret(_printer(c, separator=lambda: c.wrap(ch(), "i8"))),
     )
 
@@ -195,7 +187,7 @@ def datetime_printer_time_to_string(c):
     precision = lambda: c.get(c.p("printer"), "precision")  # noqa: E731
     fraction = c.match(
         precision(),
-        [("some", c.gt(c.v("p"), c.k(0, "i16"))), ("none", c.ne(t("subsec_nanosecond"), k32(c, 0)))],
+        [("some", c.gt(c.v("p"), c.k(0, "i16"))), ("none", c.ne(t("subsec_nanosecond"), c.k32(0)))],
         bind="p",
     )
     return c.seq(
@@ -217,11 +209,11 @@ def datetime_printer_time_to_string(c):
 )
 def datetime_printer_datetime_to_string(c):
     sep = lambda: c.v("sep")  # noqa: E731
-    upper = c.and_(c.ge(sep(), k32(c, ord("A"))), c.le(sep(), k32(c, ord("Z"))))
+    upper = c.and_(c.ge(sep(), c.k32(ord("A"))), c.le(sep(), c.k32(ord("Z"))))
     return c.seq(
         _print(c, "date_to_string", c.get(c.p("datetime"), "date")),
         c.let("sep", c.wrap(c.get(c.p("printer"), "separator"), "i32")),
-        c.if_(c.and_(_printer_lower(c), upper), c.set(sep(), c.add(sep(), k32(c, 32)))),
+        c.if_(c.and_(_printer_lower(c), upper), c.set(sep(), c.add(sep(), c.k32(32)))),
         push(c, "w", sep()),
         _print(c, "datetime_printer_time_to_string", c.p("printer"), c.get(c.p("datetime"), "time")),
         done(c, "w"),
@@ -238,7 +230,7 @@ def offset_print_rounded(c):
     """jiff's `print_offset_rounded`: `+hh:mm` (`-` for a negative offset), rounded to the nearest minute."""
     hm = lambda f: c.get(c.v("hm"), f)  # noqa: E731
     return c.seq(
-        c.if_(c.lt(c.get(c.p("offset"), "seconds"), k32(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
+        c.if_(c.lt(c.get(c.p("offset"), "seconds"), c.k32(0)), push(c, "w", "-"), push(c, "w", "+")),
         c.let("hm", c.call("offset_round_to_nearest_minute", c.p("offset"))),
         _int(c, hm("hours"), 2),
         push(c, "w", ":"),
@@ -256,14 +248,14 @@ def offset_print_rounded(c):
 def offset_print_full_precision(c):
     """jiff's `print_offset_full_precision`: `+hh:mm`, then `:ss` when the seconds aren't zero."""
     s = lambda: c.wrap(c.get(c.p("offset"), "seconds"), "i64")  # noqa: E731
-    mag = lambda x: c.if_(c.lt(x(), k64(c, 0)), c.neg(x()), x())  # noqa: E731
+    mag = lambda x: c.if_(c.lt(x(), c.k64(0)), c.neg(x()), x())  # noqa: E731
     return c.seq(
-        c.if_(c.lt(s(), k64(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
-        _int(c, mag(lambda: c.div(s(), k64(c, 3600))), 2),
+        c.if_(c.lt(s(), c.k64(0)), push(c, "w", "-"), push(c, "w", "+")),
+        _int(c, mag(lambda: c.div(s(), c.k64(3600))), 2),
         push(c, "w", ":"),
-        _int(c, mag(lambda: c.rem(c.div(s(), k64(c, 60)), k64(c, 60))), 2),
-        c.let("sec", mag(lambda: c.rem(s(), k64(c, 60)))),
-        c.if_(c.gt(c.v("sec"), k64(c, 0)), c.seq(push(c, "w", ":"), _int(c, c.v("sec"), 2))),
+        _int(c, mag(lambda: c.rem(c.div(s(), c.k64(60)), c.k64(60))), 2),
+        c.let("sec", mag(lambda: c.rem(s(), c.k64(60)))),
+        c.if_(c.gt(c.v("sec"), c.k64(0)), c.seq(push(c, "w", ":"), _int(c, c.v("sec"), 2))),
         done(c, "w"),
     )
 
@@ -275,7 +267,7 @@ def offset_print_full_precision(c):
     calls=["offset_to_datetime", "datetime_printer_datetime_to_string", "sink_push", "sink_len"],
 )
 def datetime_printer_timestamp_to_string(c):
-    utc = c.new(OFFSET, seconds=k32(c, 0))
+    utc = c.new(OFFSET, seconds=c.k32(0))
     return c.seq(
         c.let("dt", c.call("offset_to_datetime", utc, c.p("timestamp"))),
         _print(c, "datetime_printer_datetime_to_string", c.p("printer"), c.v("dt")),
@@ -371,7 +363,7 @@ def _pieces_offset(c, po):
     """The statement printing the pieces offset `po` (jiff's `print_pieces_offset`)."""
     n = lambda *f: c.get(c.v("n"), *f)  # noqa: E731
     numeric = c.if_(
-        c.and_(c.eq(n("offset", "seconds"), k32(c, 0)), n("is_negative")),
+        c.and_(c.eq(n("offset", "seconds"), c.k32(0)), n("is_negative")),
         _text(c, "-00:00"),
         _print(c, "offset_print_rounded", n("offset")),
     )
@@ -394,7 +386,7 @@ def _pieces_offset(c, po):
 def datetime_printer_pieces_to_string(c):
     p = lambda f: c.get(c.p("pieces"), f)  # noqa: E731
     midnight = lambda: c.new(  # noqa: E731
-        TIME, hour=k8(c, 0), minute=k8(c, 0), second=k8(c, 0), subsec_nanosecond=k32(c, 0)
+        TIME, hour=c.k8(0), minute=c.k8(0), second=c.k8(0), subsec_nanosecond=c.k32(0)
     )
 
     def datetime(time):
@@ -494,31 +486,31 @@ def span_printer_span_to_string(c):
     units the seconds are their sum (whole seconds, then the nanoseconds as a fraction)."""
     v = c.v
     f = lambda n: c.wrap(c.get(c.p("span"), n), "i64")  # noqa: E731
-    nz = lambda n: c.ne(f(n), k64(c, 0))  # noqa: E731
+    nz = lambda n: c.ne(f(n), c.k64(0))  # noqa: E731
     lower = lambda: _printer_lower(c)  # noqa: E731
 
     def unit(name, ch):
         return c.if_(nz(name), c.seq(_int(c, f(name), 1), _lower(c, lower, ch)))
 
     total = c.add(
-        c.add(c.add(f("seconds"), c.div(f("milliseconds"), k64(c, 1000))), c.div(f("microseconds"), k64(c, 10**6))),
-        c.div(f("nanoseconds"), k64(c, 10**9)),
+        c.add(c.add(f("seconds"), c.div(f("milliseconds"), c.k64(1000))), c.div(f("microseconds"), c.k64(10**6))),
+        c.div(f("nanoseconds"), c.k64(10**9)),
     )
     sub = c.add(
         c.add(
-            c.mul(c.rem(f("milliseconds"), k64(c, 1000)), k64(c, 10**6)),
-            c.mul(c.rem(f("microseconds"), k64(c, 10**6)), k64(c, 1000)),
+            c.mul(c.rem(f("milliseconds"), c.k64(1000)), c.k64(10**6)),
+            c.mul(c.rem(f("microseconds"), c.k64(10**6)), c.k64(1000)),
         ),
-        c.rem(f("nanoseconds"), k64(c, 10**9)),
+        c.rem(f("nanoseconds"), c.k64(10**9)),
     )
     subsecond = c.seq(
         c.let("secs", total),
         c.let("sub", sub),
-        c.set(v("secs"), c.add(v("secs"), c.div(v("sub"), k64(c, 10**9)))),
-        c.set(v("sub"), c.rem(v("sub"), k64(c, 10**9))),
+        c.set(v("secs"), c.add(v("secs"), c.div(v("sub"), c.k64(10**9)))),
+        c.set(v("sub"), c.rem(v("sub"), c.k64(10**9))),
         _int(c, v("secs"), 1),
         c.if_(
-            c.ne(v("sub"), k64(c, 0)),
+            c.ne(v("sub"), c.k64(0)),
             c.seq(push(c, "w", "."), _print(c, "fraction_print", c.none(O_PRECISION), c.wrap(v("sub"), "i32"))),
         ),
         _lower(c, lower, "S"),
@@ -531,7 +523,7 @@ def span_printer_span_to_string(c):
         done(c, "w"),
     )
     return c.seq(
-        c.if_(c.lt(c.get(c.p("span"), "sign"), k8(c, 0)), push(c, "w", "-")),
+        c.if_(c.lt(c.get(c.p("span"), "sign"), c.k8(0)), push(c, "w", "-")),
         push(c, "w", "P"),
         *[unit(n, ch) for n, ch in CALENDAR],
         c.if_(c.not_(_any(c, [nz(n) for n in TIME_UNITS])), no_time),
@@ -561,31 +553,31 @@ def span_printer_duration_to_string(c):
     lower = lambda: _printer_lower(c)  # noqa: E731
     big = c.seq(
         c.set(v("big"), c.k(True, "bool")),
-        c.let("h", c.neg(c.div(v("m"), k64(c, 3600)))),
-        c.let("r", c.rem(v("m"), k64(c, 3600))),
-        c.let("mi", c.neg(c.div(v("r"), k64(c, 60)))),
-        c.set(v("m"), c.rem(v("r"), k64(c, 60))),
-        c.if_(c.ne(v("h"), k64(c, 0)), c.seq(_int(c, v("h"), 1), _lower(c, lower, "H"))),
-        c.if_(c.ne(v("mi"), k64(c, 0)), c.seq(_int(c, v("mi"), 1), _lower(c, lower, "M"))),
+        c.let("h", c.neg(c.div(v("m"), c.k64(3600)))),
+        c.let("r", c.rem(v("m"), c.k64(3600))),
+        c.let("mi", c.neg(c.div(v("r"), c.k64(60)))),
+        c.set(v("m"), c.rem(v("r"), c.k64(60))),
+        c.if_(c.ne(v("h"), c.k64(0)), c.seq(_int(c, v("h"), 1), _lower(c, lower, "H"))),
+        c.if_(c.ne(v("mi"), c.k64(0)), c.seq(_int(c, v("mi"), 1), _lower(c, lower, "M"))),
     )
     seconds = c.seq(
         _int(c, c.neg(v("m")), 1),
         c.if_(
-            c.ne(v("ns"), k32(c, 0)),
+            c.ne(v("ns"), c.k32(0)),
             c.seq(push(c, "w", "."), _print(c, "fraction_print", c.none(O_PRECISION), v("ns"))),
         ),
         _lower(c, lower, "S"),
     )
     return c.seq(
         c.let("ns", c.get(c.p("duration"), "nanos")),
-        c.if_(c.or_(c.lt(secs(), k64(c, 0)), c.lt(v("ns"), k32(c, 0))), push(c, "w", "-")),
-        c.if_(c.lt(v("ns"), k32(c, 0)), c.set(v("ns"), c.neg(v("ns")))),
+        c.if_(c.or_(c.lt(secs(), c.k64(0)), c.lt(v("ns"), c.k32(0))), push(c, "w", "-")),
+        c.if_(c.lt(v("ns"), c.k32(0)), c.set(v("ns"), c.neg(v("ns")))),
         push(c, "w", "P"),
         push(c, "w", "T"),
-        c.let("m", c.if_(c.gt(secs(), k64(c, 0)), c.neg(secs()), secs())),
+        c.let("m", c.if_(c.gt(secs(), c.k64(0)), c.neg(secs()), secs())),
         c.let("big", c.k(False, "bool")),
-        c.if_(c.le(v("m"), k64(c, -60)), big),
-        c.if_(c.or_(c.not_(v("big")), c.or_(c.ne(v("m"), k64(c, 0)), c.ne(v("ns"), k32(c, 0)))), seconds),
+        c.if_(c.le(v("m"), c.k64(-60)), big),
+        c.if_(c.or_(c.not_(v("big")), c.or_(c.ne(v("m"), c.k64(0)), c.ne(v("ns"), c.k32(0)))), seconds),
         done(c, "w"),
     )
 
@@ -628,7 +620,7 @@ def _with(c, **set_):
 
 def _numeric(c, offset):
     """The `pieces_offset` of the offset `offset()` (`PiecesOffset::from(Offset)`)."""
-    neg = c.lt(c.get(offset(), "seconds"), k32(c, 0))
+    neg = c.lt(c.get(offset(), "seconds"), c.k32(0))
     return c.enum(PIECES_OFFSET, "numeric", c.new(NUMERIC_OFFSET, offset=offset(), is_negative=neg))
 
 
@@ -649,7 +641,7 @@ def pieces_from_datetime(c):
 
 @fn("pieces_from_timestamp", [("timestamp", TS)], PIECES, calls=["offset_to_datetime"])
 def pieces_from_timestamp(c):
-    return _pieces_at(c, c.new(OFFSET, seconds=k32(c, 0)), c.enum(PIECES_OFFSET, "zulu"))
+    return _pieces_at(c, c.new(OFFSET, seconds=c.k32(0)), c.enum(PIECES_OFFSET, "zulu"))
 
 
 def _pieces_at(c, offset, pieces_offset):
@@ -713,7 +705,7 @@ def pieces_offset_to_numeric_offset(c):
     return c.ret(
         c.match(
             c.p("offset"),
-            [("zulu", c.new(OFFSET, seconds=k32(c, 0))), ("numeric", c.get(c.v("n"), "offset"))],
+            [("zulu", c.new(OFFSET, seconds=c.k32(0))), ("numeric", c.get(c.v("n"), "offset"))],
             bind="n",
         )
     )
@@ -779,7 +771,7 @@ def pieces_offset_from_numeric(c):
 
 @fn("pieces_numeric_offset_from_offset", [("offset", OFFSET)], NUMERIC_OFFSET)
 def pieces_numeric_offset_from_offset(c):
-    neg = c.lt(c.get(c.p("offset"), "seconds"), k32(c, 0))
+    neg = c.lt(c.get(c.p("offset"), "seconds"), c.k32(0))
     return c.ret(c.new(NUMERIC_OFFSET, offset=c.p("offset"), is_negative=neg))
 
 

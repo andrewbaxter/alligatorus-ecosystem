@@ -32,10 +32,11 @@ from .civil import DATETIME, TIME, WEEKDAY, WEEKDAYS
 from .fmt_util import INT_ERROR, byte_of, int_error_of
 from .offset import OFFSET
 from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, error, fn
+from .spec import case_ts, case_utc
 from .spec import option, struct
-from .text import SINK, TEXT, byte, done, k64, push
+from .text import SINK, TEXT, byte, done, push
 from .timestamp import TS
-from .tz import UTC, _ts, _utc, fixed
+from .tz import UTC, fixed
 from .zoned import EST, LORD_HOWE, NY, ZONED, zoned
 
 PARSER = struct("rfc2822_parser", ("relaxed_weekday", "bool"))
@@ -112,14 +113,6 @@ DEPTH_MAX = 255
 PARSE_CALLS = ["text_len", "text_byte", "rfc2822_skip_whitespace"]
 
 
-def k8(c, n):
-    return c.k(n, "i8")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _no(c):
     return c.k(False, "bool")
 
@@ -142,7 +135,7 @@ def _at(c, i):
 
 
 def _bump(c, n=1):
-    return c.set(c.v("pos"), c.add(c.v("pos"), k64(c, n)))
+    return c.set(c.v("pos"), c.add(c.v("pos"), c.k64(n)))
 
 
 def _left(c):
@@ -169,7 +162,7 @@ def _is_whitespace(c, b):
 
 def _lower(c, b):
     """`u8::to_ascii_lowercase` of the byte `b()` (an i32)."""
-    return c.if_(_in(c, b, "A", "Z"), c.add(b(), k32(c, 32)), b())
+    return c.if_(_in(c, b, "A", "Z"), c.add(b(), c.k32(32)), b())
 
 
 def _letters_are(c, names, word):
@@ -187,7 +180,7 @@ def _lowered(c, prefix, n):
     names = [prefix + str(i) for i in range(n)]
     stmts = []
     for i, name in enumerate(names):
-        stmts.append(c.let(name + "_b", _at(c, c.add(c.v("pos"), k64(c, i)))))
+        stmts.append(c.let(name + "_b", _at(c, c.add(c.v("pos"), c.k64(i)))))
         stmts.append(c.let(name, _lower(c, lambda name=name: c.v(name + "_b"))))
     return stmts, names
 
@@ -213,8 +206,8 @@ def _field(c, out, start, n, hi, variant, lo=0):
     """Statements setting the i64 local `out` (bound already) to the int field of `n` bytes from `start()`, checked
     within `lo..=hi` (jiff's `parse::bi64`); an error leaves with the error `variant` holding the int error."""
     fail = lambda payload: c.fail(variant, payload)  # noqa: E731
-    out_of_range = c.or_(c.lt(c.v(out), k64(c, lo)), c.gt(c.v(out), k64(c, hi)))
-    return _digits(c, out, start, lambda: k64(c, n) if isinstance(n, int) else n(), fail) + [
+    out_of_range = c.or_(c.lt(c.v(out), c.k64(lo)), c.gt(c.v(out), c.k64(hi)))
+    return _digits(c, out, start, lambda: c.k64(n) if isinstance(n, int) else n(), fail) + [
         c.if_(out_of_range, fail(c.enum(INT_ERROR, "range")))
     ]
 
@@ -280,14 +273,14 @@ def rfc2822_parse_weekday(c):
             _is_digit(c, lambda: c.v("b0")),
             c.ret(c.new(PARSED_WEEKDAY, weekday=c.none(O_WEEKDAY), pos=c.v("pos"))),
         ),
-        c.if_(c.lt(_left(c), k64(c, 4)), c.fail("rfc2822_too_short_weekday", short)),
+        c.if_(c.lt(_left(c), c.k64(4)), c.fail("rfc2822_too_short_weekday", short)),
         *letters,
         c.let("wd", weekday),
-        c.set(c.v("pos"), _skip(c, c.add(c.v("pos"), k64(c, 3)))),
+        c.set(c.v("pos"), _skip(c, c.add(c.v("pos"), c.k64(3)))),
         c.if_(c.eq(c.v("pos"), c.v("len")), c.fail("rfc2822_end_of_input_comma")),
         c.let("comma", _at(c, c.v("pos"))),
         c.if_(c.ne(c.v("comma"), byte(c, ",")), c.fail("rfc2822_unexpected_byte_comma", c.v("comma"))),
-        c.ret(c.new(PARSED_WEEKDAY, weekday=c.some(O_WEEKDAY, c.v("wd")), pos=_skip(c, c.add(c.v("pos"), k64(c, 1))))),
+        c.ret(c.new(PARSED_WEEKDAY, weekday=c.some(O_WEEKDAY, c.v("wd")), pos=_skip(c, c.add(c.v("pos"), c.k64(1))))),
     )
 
 
@@ -300,15 +293,13 @@ def rfc2822_parse_weekday(c):
 )
 def rfc2822_parse_day(c):
     """`parse_day`: one digit, or two when the second byte is one, within 1 to 31, then whitespace."""
-    second_is_digit = c.if_(
-        c.ge(_left(c), k64(c, 2)), _is_digit(c, lambda: _at(c, c.add(c.v("pos"), k64(c, 1)))), _no(c)
-    )
+    second_is_digit = c.if_(c.ge(_left(c), c.k64(2)), _is_digit(c, lambda: _at(c, c.add(c.v("pos"), c.k64(1)))), _no(c))
     return c.seq(
         *_start(c),
         c.if_(c.eq(c.v("pos"), c.v("len")), c.fail("rfc2822_end_of_input_day")),
-        c.let("digits", k64(c, 1)),
-        c.if_(second_is_digit, c.set(c.v("digits"), k64(c, 2))),
-        c.let("day", k64(c, 0)),
+        c.let("digits", c.k64(1)),
+        c.if_(second_is_digit, c.set(c.v("digits"), c.k64(2))),
+        c.let("day", c.k64(0)),
         *_field(c, "day", lambda: c.v("pos"), lambda: c.v("digits"), 31, "rfc2822_parse_day", lo=1),
         c.set(c.v("pos"), c.add(c.v("pos"), c.v("digits"))),
         *_whitespace_after(c, "after", "rfc2822_whitespace_after_day"),
@@ -322,13 +313,13 @@ def rfc2822_parse_month(c):
     letters, names = _lowered(c, "l", 3)
     month = c.block(
         "month",
-        *[c.if_(_letters_are(c, names, m), c.yield_("month", k64(c, i + 1))) for i, m in enumerate(MONTHS)],
+        *[c.if_(_letters_are(c, names, m), c.yield_("month", c.k64(i + 1))) for i, m in enumerate(MONTHS)],
         c.fail("rfc2822_invalid_month"),
     )
     return c.seq(
         *_start(c),
         c.if_(c.eq(c.v("pos"), c.v("len")), c.fail("rfc2822_end_of_input_month")),
-        c.if_(c.lt(_left(c), k64(c, 3)), c.fail("rfc2822_too_short_month", c.wrap(_left(c), "i8"))),
+        c.if_(c.lt(_left(c), c.k64(3)), c.fail("rfc2822_too_short_month", c.wrap(_left(c), "i8"))),
         *letters,
         c.let("month", month),
         _bump(c, 3),
@@ -351,24 +342,24 @@ def rfc2822_parse_year(c):
         _is_digit(c, lambda: _at(c, c.add(c.v("pos"), c.v("digits")))),
         _no(c),
     )
-    two, three = c.eq(c.v("digits"), k64(c, 2)), c.eq(c.v("digits"), k64(c, 3))
+    two, three = c.eq(c.v("digits"), c.k64(2)), c.eq(c.v("digits"), c.k64(3))
     return c.seq(
         *_start(c),
-        c.let("digits", k64(c, 0)),
+        c.let("digits", c.k64(0)),
         c.loop(
             "count",
-            c.if_(c.gt(c.v("digits"), k64(c, 3)), c.brk("count")),
+            c.if_(c.gt(c.v("digits"), c.k64(3)), c.brk("count")),
             c.if_(c.not_(at_digit), c.brk("count")),
-            c.set(c.v("digits"), c.add(c.v("digits"), k64(c, 1))),
+            c.set(c.v("digits"), c.add(c.v("digits"), c.k64(1))),
         ),
-        c.if_(c.le(c.v("digits"), k64(c, 1)), c.fail("rfc2822_too_short_year", c.wrap(c.v("digits"), "i8"))),
-        c.let("year", k64(c, 0)),
+        c.if_(c.le(c.v("digits"), c.k64(1)), c.fail("rfc2822_too_short_year", c.wrap(c.v("digits"), "i8"))),
+        c.let("year", c.k64(0)),
         # every byte is a digit and the year's range holds every two to four digits: jiff's `ParseYear` can't occur
         *_digits(c, "year", lambda: c.v("pos"), lambda: c.v("digits"), lambda e: c.fail("rfc2822_parse_year", e)),
         c.if_(
-            c.and_(two, c.le(c.v("year"), k64(c, 49))),
-            c.set(c.v("year"), c.add(c.v("year"), k64(c, 2000))),
-            c.if_(c.or_(c.eq(c.v("digits"), k64(c, 2)), three), c.set(c.v("year"), c.add(c.v("year"), k64(c, 1900)))),
+            c.and_(two, c.le(c.v("year"), c.k64(49))),
+            c.set(c.v("year"), c.add(c.v("year"), c.k64(2000))),
+            c.if_(c.or_(c.eq(c.v("digits"), c.k64(2)), three), c.set(c.v("year"), c.add(c.v("year"), c.k64(1900)))),
         ),
         c.set(c.v("pos"), c.add(c.v("pos"), c.v("digits"))),
         *_whitespace_after(c, "after", "rfc2822_whitespace_after_year"),
@@ -389,10 +380,10 @@ def _two_digits(name, hi, end_variant, parse_variant):
     def gen(c):
         return c.seq(
             *_start(c),
-            c.if_(c.lt(_left(c), k64(c, 2)), c.fail(end_variant)),
-            c.let("value", k64(c, 0)),
+            c.if_(c.lt(_left(c), c.k64(2)), c.fail(end_variant)),
+            c.let("value", c.k64(0)),
             *_field(c, "value", lambda: c.v("pos"), 2, hi, parse_variant),
-            c.ret(_parsed_int(c, c.v("value"), c.add(c.v("pos"), k64(c, 2)))),
+            c.ret(_parsed_int(c, c.v("value"), c.add(c.v("pos"), c.k64(2)))),
         )
 
 
@@ -416,7 +407,7 @@ def rfc2822_parse_time_separator(c):
         c.if_(c.eq(c.v("pos"), c.v("len")), c.fail("rfc2822_end_of_input_time_separator")),
         c.let("b", _at(c, c.v("pos"))),
         c.if_(c.ne(c.v("b"), byte(c, ":")), c.fail("rfc2822_unexpected_byte_time_separator", c.v("b"))),
-        c.ret(c.add(c.v("pos"), k64(c, 1))),
+        c.ret(c.add(c.v("pos"), c.k64(1))),
     )
 
 
@@ -468,12 +459,12 @@ def rfc2822_parse_datetime(c):
         hour=c.wrap(value("hour"), "i8"),
         minute=c.wrap(value("minute"), "i8"),
         second=c.wrap(v("second"), "i8"),
-        subsec_nanosecond=k32(c, 0),
+        subsec_nanosecond=c.k32(0),
     )
     return c.seq(
         c.let("len", c.call("text_len", c.p("input"))),
-        c.if_(c.eq(v("len"), k64(c, 0)), c.fail("rfc2822_empty")),
-        c.let("pos", _skip(c, k64(c, 0))),
+        c.if_(c.eq(v("len"), c.k64(0)), c.fail("rfc2822_empty")),
+        c.let("pos", _skip(c, c.k64(0))),
         c.if_(c.eq(v("pos"), v("len")), c.fail("rfc2822_empty_after_whitespace")),
         c.let("wd", step("rfc2822_parse_weekday", v("pos"))),
         c.let("day", step("rfc2822_parse_day", pos("wd"))),
@@ -482,13 +473,13 @@ def rfc2822_parse_datetime(c):
         c.let("hour", step("rfc2822_parse_hour", pos("year"))),
         c.let("minute", step("rfc2822_parse_minute", _skip(c, sep(_skip(c, pos("hour")))))),
         c.set(v("pos"), _skip(c, pos("minute"))),
-        c.let("second", k64(c, 0)),
+        c.let("second", c.k64(0)),
         c.if_(
             at_colon,
             seconds,
             c.if_(c.eq(v("pos"), pos("minute")), c.fail("rfc2822_whitespace_after_time")),
         ),
-        c.if_(c.eq(v("second"), k64(c, 60)), c.set(v("second"), k64(c, 59))),
+        c.if_(c.eq(v("second"), c.k64(60)), c.set(v("second"), c.k64(59))),
         c.let(
             "date",
             c.call("date_new", c.wrap(value("year"), "i16"), c.wrap(value("month"), "i8"), c.wrap(value("day"), "i8")),
@@ -516,9 +507,9 @@ def rfc2822_parse_offset_obsolete(c):
     names = ["l" + str(i) for i in range(5)]
     lowered = []
     for i, name in enumerate(names):
-        lowered.append(c.let(name, k32(c, 0)))
-        b = lambda i=i: _at(c, c.add(v("pos"), k64(c, i)))  # noqa: E731
-        lowered.append(c.if_(c.gt(v("n"), k64(c, i)), c.set(v(name), _lower(c, b))))
+        lowered.append(c.let(name, c.k32(0)))
+        b = lambda i=i: _at(c, c.add(v("pos"), c.k64(i)))  # noqa: E731
+        lowered.append(c.if_(c.gt(v("n"), c.k64(i)), c.set(v(name), _lower(c, b))))
     at_name = c.if_(
         c.lt(c.add(v("pos"), v("n")), v("len")),
         c.not_(_is_whitespace(c, lambda: _at(c, c.add(v("pos"), v("n"))))),
@@ -526,35 +517,35 @@ def rfc2822_parse_offset_obsolete(c):
     )
     known = [
         c.if_(
-            c.and_(c.eq(v("n"), k64(c, len(word))), _letters_are(c, names, word)),
-            c.ret(_offset_of(c, k32(c, hours * 3600))),
+            c.and_(c.eq(v("n"), c.k64(len(word))), _letters_are(c, names, word)),
+            c.ret(_offset_of(c, c.k32(hours * 3600))),
         )
         for word, hours in OBSOLETE
     ]
     military = c.and_(
-        c.eq(v("n"), k64(c, 1)),
+        c.eq(v("n"), c.k64(1)),
         c.or_(_in(c, lambda: v("l0"), "a", "i"), _in(c, lambda: v("l0"), "k", "z")),
     )
     letters = []
     for i, name in enumerate(names):
         letter = _in(c, lambda name=name: v(name), "a", "z")
-        letters.append(c.if_(c.and_(c.gt(v("n"), k64(c, i)), c.not_(letter)), c.set(v("alpha"), _no(c))))
+        letters.append(c.if_(c.and_(c.gt(v("n"), c.k64(i)), c.not_(letter)), c.set(v("alpha"), _no(c))))
     return c.seq(
         *_start(c),
-        c.let("n", k64(c, 0)),
+        c.let("n", c.k64(0)),
         c.loop(
             "name",
-            c.if_(c.gt(v("n"), k64(c, 4)), c.brk("name")),
+            c.if_(c.gt(v("n"), c.k64(4)), c.brk("name")),
             c.if_(c.not_(at_name), c.brk("name")),
-            c.set(v("n"), c.add(v("n"), k64(c, 1))),
+            c.set(v("n"), c.add(v("n"), c.k64(1))),
         ),
         *lowered,
         c.set(v("pos"), c.add(v("pos"), v("n"))),
         *known,
-        c.if_(military, c.ret(_offset_of(c, k32(c, 0)))),
+        c.if_(military, c.ret(_offset_of(c, c.k32(0)))),
         c.let("alpha", _yes(c)),
         *letters,
-        c.if_(c.and_(c.ge(v("n"), k64(c, 3)), v("alpha")), c.ret(_offset_of(c, k32(c, 0)))),
+        c.if_(c.and_(c.ge(v("n"), c.k64(3)), v("alpha")), c.ret(_offset_of(c, c.k32(0)))),
         c.fail("rfc2822_invalid_obsolete_offset"),
     )
 
@@ -569,26 +560,26 @@ def rfc2822_parse_offset_obsolete(c):
 def rfc2822_parse_offset(c):
     """`parse_offset`: a sign and four digits (hours within 25, minutes within 59), or an obsolete zone name."""
     v = c.v
-    seconds = c.add(c.mul(v("hh"), k64(c, 3600)), c.mul(v("mm"), k64(c, 60)))
+    seconds = c.add(c.mul(v("hh"), c.k64(3600)), c.mul(v("mm"), c.k64(60)))
     return c.seq(
         *_start(c),
         c.if_(c.eq(v("pos"), v("len")), c.fail("rfc2822_end_of_input_offset")),
         c.let("b", _at(c, v("pos"))),
-        c.let("sign", k64(c, 1)),
+        c.let("sign", c.k64(1)),
         c.if_(
             c.eq(v("b"), byte(c, "-")),
-            c.set(v("sign"), k64(c, -1)),
+            c.set(v("sign"), c.k64(-1)),
             c.if_(
                 c.ne(v("b"), byte(c, "+")),
                 c.ret(c.call("rfc2822_parse_offset_obsolete", c.p("input"), v("pos"))),
             ),
         ),
         _bump(c),
-        c.if_(c.lt(_left(c), k64(c, 4)), c.fail("rfc2822_too_short_offset")),
-        c.let("hh", k64(c, 0)),
+        c.if_(c.lt(_left(c), c.k64(4)), c.fail("rfc2822_too_short_offset")),
+        c.let("hh", c.k64(0)),
         *_field(c, "hh", lambda: v("pos"), 2, 25, "rfc2822_parse_offset_hour"),
-        c.let("mm", k64(c, 0)),
-        *_field(c, "mm", lambda: c.add(v("pos"), k64(c, 2)), 2, 59, "rfc2822_parse_offset_minute"),
+        c.let("mm", c.k64(0)),
+        *_field(c, "mm", lambda: c.add(v("pos"), c.k64(2)), 2, 59, "rfc2822_parse_offset_minute"),
         _bump(c, 4),
         c.ret(_offset_of(c, c.wrap(c.mul(v("sign"), seconds), "i32"))),
     )
@@ -609,14 +600,14 @@ def rfc2822_skip_comment(c):
             c.if_(
                 c.eq(v("b"), byte(c, ")")),
                 c.seq(
-                    c.set(v("depth"), c.sub(v("depth"), k64(c, 1))),
-                    c.if_(c.eq(v("depth"), k64(c, 0)), c.brk("comment")),
+                    c.set(v("depth"), c.sub(v("depth"), c.k64(1))),
+                    c.if_(c.eq(v("depth"), c.k64(0)), c.brk("comment")),
                 ),
                 c.if_(
                     c.eq(v("b"), byte(c, "(")),
                     c.seq(
-                        c.if_(c.eq(v("depth"), k64(c, DEPTH_MAX)), c.fail("rfc2822_comment_too_many_nested_parens")),
-                        c.set(v("depth"), c.add(v("depth"), k64(c, 1))),
+                        c.if_(c.eq(v("depth"), c.k64(DEPTH_MAX)), c.fail("rfc2822_comment_too_many_nested_parens")),
+                        c.set(v("depth"), c.add(v("depth"), c.k64(1))),
                     ),
                 ),
             ),
@@ -626,7 +617,7 @@ def rfc2822_skip_comment(c):
         *_start(c),
         c.if_(c.not_(opens), c.ret(v("pos"))),
         _bump(c),
-        c.let("depth", k64(c, 1)),
+        c.let("depth", c.k64(1)),
         c.let("escape", _no(c)),
         c.loop(
             "comment",
@@ -635,7 +626,7 @@ def rfc2822_skip_comment(c):
             _bump(c),
             step,
         ),
-        c.if_(c.gt(v("depth"), k64(c, 0)), c.fail("rfc2822_comment_opening_paren_without_close")),
+        c.if_(c.gt(v("depth"), c.k64(0)), c.fail("rfc2822_comment_opening_paren_without_close")),
         c.ret(_skip(c, v("pos"))),
     )
 
@@ -690,7 +681,7 @@ def rfc2822_parser_relaxed_weekday(c):
 def _into_full(c):
     """The unparsed input after the parsed value is an error (`Parsed::into_full`)."""
     left = c.sub(c.call("text_len", c.p("input")), c.get(c.v("r"), "pos"))
-    return c.if_(c.ne(left, k64(c, 0)), c.fail("fmt_into_full", left))
+    return c.if_(c.ne(left, c.k64(0)), c.fail("fmt_into_full", left))
 
 
 @fn(
@@ -745,7 +736,7 @@ PRINT_CALLS = ["sink_push", "sink_len", "text_print_int", "date_weekday"]
 
 def _print_int(c, value, width):
     """The statement printing the int `value` zero-padded to `width` digits."""
-    return c.seq(c.call("text_print_int", c.wrap(value, "i64"), k8(c, width), c.p("w")), c.seq())
+    return c.seq(c.call("text_print_int", c.wrap(value, "i64"), c.k8(width), c.p("w")), c.seq())
 
 
 def _print_str(c, s):
@@ -757,9 +748,7 @@ def _print_civil(c, day_width):
     and time and the space after them; a negative year is an error."""
     dt = lambda *f: c.get(c.p("datetime"), *f)  # noqa: E731
     weekday = c.match(c.call("date_weekday", dt("date")), [(w, _print_str(c, w[:3].capitalize())) for w in WEEKDAYS])
-    month = [
-        c.if_(c.eq(dt("date", "month"), k8(c, i + 1)), _print_str(c, m.capitalize())) for i, m in enumerate(MONTHS)
-    ]
+    month = [c.if_(c.eq(dt("date", "month"), c.k8(i + 1)), _print_str(c, m.capitalize())) for i, m in enumerate(MONTHS)]
     return [
         c.if_(c.lt(dt("date", "year"), c.k(0, "i16")), c.fail("rfc2822_negative_year")),
         weekday,
@@ -791,7 +780,7 @@ def rfc2822_print_civil_with_offset(c):
     nearest minute (`Offset::round_to_nearest_minute`, fmt_util.py's), or `-0000` without one."""
     hm = lambda f: c.get(c.v("hm"), f)  # noqa: E731
     with_offset = c.seq(
-        c.if_(c.lt(c.get(c.v("o"), "seconds"), k32(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
+        c.if_(c.lt(c.get(c.v("o"), "seconds"), c.k32(0)), push(c, "w", "-"), push(c, "w", "+")),
         c.let("hm", c.call("offset_round_to_nearest_minute", c.v("o"))),
         _print_int(c, hm("hours"), 2),
         _print_int(c, hm("minutes"), 2),
@@ -1085,22 +1074,22 @@ def _offsets():
 
 YEAR0 = -62167219200
 STAMPS = [
-    _ts(0),
-    _ts(_utc(2024, 7, 13, 15, 9, 59), 789_000_000),
-    _ts(_utc(2024, 1, 10, 5, 34, 45)),
-    _ts(_utc(2024, 2, 9, 0, 0, 0)),
-    _ts(_utc(1999, 12, 31, 23, 59, 59)),
-    _ts(YEAR0),
-    _ts(YEAR0 - 1),
-    _ts(YEAR0 - 86400 * 400),
-    _ts(UNIX_EPOCH_SECONDS_MIN),
-    _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
-    _ts(-1, -1),
+    case_ts(0),
+    case_ts(case_utc(2024, 7, 13, 15, 9, 59), 789_000_000),
+    case_ts(case_utc(2024, 1, 10, 5, 34, 45)),
+    case_ts(case_utc(2024, 2, 9, 0, 0, 0)),
+    case_ts(case_utc(1999, 12, 31, 23, 59, 59)),
+    case_ts(YEAR0),
+    case_ts(YEAR0 - 1),
+    case_ts(YEAR0 - 86400 * 400),
+    case_ts(UNIX_EPOCH_SECONDS_MIN),
+    case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
+    case_ts(-1, -1),
 ]
 for _i in range(12):
-    STAMPS.append(_ts(_utc(2023, _i + 1, 1 + 2 * _i, _i, 5 * _i, _i)))
+    STAMPS.append(case_ts(case_utc(2023, _i + 1, 1 + 2 * _i, _i, 5 * _i, _i)))
 for _i in range(7):
-    STAMPS.append(_ts(_utc(2025, 3, 2 + _i, 23, 59, 59)))
+    STAMPS.append(case_ts(case_utc(2025, 3, 2 + _i, 23, 59, 59)))
 for _t in STAMPS:
     case("rfc2822_printer_print_timestamp", _t)
     case("rfc2822_printer_print_timestamp_rfc9110", _t)
@@ -1112,10 +1101,10 @@ for _tz in [NY, LORD_HOWE, EST]:
         case("rfc2822_printer_print_zoned", zoned(_t, _tz))
 for _t in STAMPS[:5]:
     case("rfc2822_to_string", zoned(_t, NY))
-case("rfc2822_to_string", zoned(_ts(YEAR0 - 1), UTC))
-case("rfc2822_to_string", zoned(_ts(YEAR0), fixed(-60)))
-case("rfc2822_to_string", zoned(_ts(YEAR0 + 59), fixed(-60)))
-case("rfc2822_to_string", zoned(_ts(UNIX_EPOCH_SECONDS_MIN), fixed(OFFSET_TOTAL_SECONDS_MAX)))
+case("rfc2822_to_string", zoned(case_ts(YEAR0 - 1), UTC))
+case("rfc2822_to_string", zoned(case_ts(YEAR0), fixed(-60)))
+case("rfc2822_to_string", zoned(case_ts(YEAR0 + 59), fixed(-60)))
+case("rfc2822_to_string", zoned(case_ts(UNIX_EPOCH_SECONDS_MIN), fixed(OFFSET_TOTAL_SECONDS_MAX)))
 
 # --- the oracle (oracle.py) ---
 

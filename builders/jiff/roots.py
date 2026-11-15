@@ -6,6 +6,7 @@ against the oracle (checks.py).
 - llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
 - js: a node app (kit_js)."""
 
+import functools
 import json
 
 from .. import target_mb as tm
@@ -21,10 +22,22 @@ from .cases import CASES
 CHUNK_SIZE = 150000
 
 
+@functools.cache
+def _area_cases():
+    """{area: [(case, expected)]}: every case with its expected result (the oracle's, read once), by its
+    function's area, in case order."""
+    expected = oracle.load()
+    assert len(expected) == len(CASES), (len(expected), len(CASES))
+    out = {}
+    for c, want in zip(CASES, expected):
+        out.setdefault(spec.area_of(spec.fn_named(c.fn)), []).append((c, want))
+    return out
+
+
 def part_cases(area, part):
     """(case, expected) of the part `part` of the area `area`'s cases (table.PARTS: the area's cases in order, split
     into that many runs of nearly equal length)."""
-    pairs = [(c, want) for c, want in zip(CASES, oracle.load()) if spec.area_of(spec.fn_named(c.fn)) == area]
+    pairs = _area_cases()[area]
     parts = table.PARTS[area]
     size = -(-len(pairs) // parts)
     return pairs[part * size : (part + 1) * size]
@@ -79,7 +92,7 @@ class DynamicBody:
             return self.e.mb.types_bool()
         if prim in ("text", "bytes"):
             # a list's or option's element (zic_compiler.py): the kit's `list(byte)`
-            return kit_dynamic._text_t(self.e)
+            return kit_dynamic.text_t(self.e)
         return self.e.mb.builtin("types", kit_dynamic.PRIMS[prim])
 
     def struct(self, name):

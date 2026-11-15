@@ -41,17 +41,7 @@ PRIMS = {"i8": "byte", "i16": "short", "i32": "int", "i64": "long", "f64": "doub
 TZDB = "tzdb"
 
 
-def _exported(f):
-    """Whether the kit exports the function `f`: all but its own sink functions."""
-    return not (spec.is_kit_fn(f) and spec.is_printer(f))
-
-
-def _public(f):
-    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
-    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
-
-
-def _text_t(e):
+def text_t(e):
     return e.list_type(e.mb.types_byte())
 
 
@@ -67,7 +57,7 @@ class Body:
 
     def prim(self, prim):
         if prim in ("text", "bytes"):
-            return _text_t(self.e)
+            return text_t(self.e)
         if prim == "sink":
             return self.sink()
         if prim == "bool":
@@ -176,7 +166,7 @@ def _sink(e, x):
     mb = e.mb
     items = lambda: e.fld(e.v("inner"), "items")  # noqa: E731
     x.append(e.let("ob_sink", e.def_object(e.v("d"), "jiff sink")))
-    x.append(e.object_impl(e.v("ob_sink"), e.rec(e.p("items", _text_t(e)))))
+    x.append(e.object_impl(e.v("ob_sink"), e.rec(e.p("items", text_t(e)))))
 
     def method(name, arg, ret, body):
         ret_t = e.option_type_some(ret) if ret is not None else e.option_type_none()
@@ -198,7 +188,7 @@ def _utf8_string(e, bytes_):
     )
 
 
-def _bytes_loop(e, label, index, end, *stmts):
+def bytes_loop(e, label, index, end, *stmts):
     """`for <index> in <index>..end`: the local `index` (bound already) counting up to `end` (an expression without
     effects, made fresh each use by the thunk `end`), `stmts` run for each."""
     mb = e.mb
@@ -229,7 +219,7 @@ def _kit_body(e, body, f):
         return e.seq(
             e.let("out", e.list_new(mb.types_byte())),
             e.let("i", a("start")),
-            _bytes_loop(e, "sub", "i", lambda: a("end"), e.push(e.v("out"), e.call_m(a(t), "get", int_(e.v("i"))))),
+            bytes_loop(e, "sub", "i", lambda: a("end"), e.push(e.v("out"), e.call_m(a(t), "get", int_(e.v("i"))))),
             e.ret(e.v("out")),
         )
 
@@ -237,11 +227,11 @@ def _kit_body(e, body, f):
         return mb.operator_and(int_(e.call_m(a(t), "get", int_(a("i")))), e.int_of(255))
 
     def tzdb_view(values, at):
-        """A copy of the `i`th name's bytes `[at]` to `[at + 1]` of the module's list `values`
-        (tzdb_module.flat_lets)."""
+        """A copy of the `i`th name's bytes from its index entry `at` to `at + 1` (kit.tzdb_entry) of the module's
+        list `values` (tzdb_module.flat_lets)."""
 
         def bound(k):
-            index = mb.operator_add(mb.operator_mul(int_(a("i")), e.int_of(4)), e.int_of(at + k))
+            index = kit.tzdb_entry(e, int_(a("i")), at + k, e.int_of)
             return long_(e.call_m(body._lo("tzdb_index"), "get", index))
 
         byte_at = e.call_m(body._lo(values), "get", int_(e.v("tz_j")))
@@ -249,7 +239,7 @@ def _kit_body(e, body, f):
             e.let("tz_out", e.list_new(mb.types_byte())),
             e.let("tz_j", bound(0)),
             e.let("tz_end", bound(1)),
-            _bytes_loop(
+            bytes_loop(
                 e,
                 "view",
                 "tz_j",
@@ -273,9 +263,11 @@ def _kit_body(e, body, f):
         "zicc_list_text": lambda: a("l"),
         "zicc_list_bytes": lambda: a("l"),
         # the bundled time zone database (tzdb.py): the module's constant lists (`_tzdb_data`), read in place
-        "tzdb_len": lambda: mb.operator_div(long_(e.fld(body._lo("tzdb_index"), "len")), long_(e.int_of(4))),
-        "tzdb_name": lambda: tzdb_view("tzdb_name_bytes", 0),
-        "tzdb_tzif": lambda: tzdb_view("tzdb_data_bytes", 2),
+        "tzdb_len": lambda: mb.operator_div(
+            long_(e.fld(body._lo("tzdb_index"), "len")), long_(e.int_of(kit.TZDB_STRIDE))
+        ),
+        "tzdb_name": lambda: tzdb_view("tzdb_name_bytes", kit.TZDB_NAME),
+        "tzdb_tzif": lambda: tzdb_view("tzdb_data_bytes", kit.TZDB_TZIF),
         "tzdb_bundled": lambda: e.mb.as_(e.rec(), body.prim("tzdb")),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
@@ -291,8 +283,8 @@ def _conversions(e, x):
         e.ret(e.v("out")),
     )
     for name, arg, ret, code in [
-        ("text_from_string", mb.types_string(), _text_t(e), from_),
-        ("text_to_string", _text_t(e), mb.types_string(), _utf8_string(e, e.v("arg"))),
+        ("text_from_string", mb.types_string(), text_t(e), from_),
+        ("text_to_string", text_t(e), mb.types_string(), _utf8_string(e, e.v("arg"))),
     ]:
         x.append(e.let("fb_" + name, e.def_func(e.v("d"), "jiff." + name)))
         x.append(e.let("fn_" + name, e.fld(e.v("fb_" + name), "func")))
@@ -309,7 +301,7 @@ def e_string(e):
 
 
 def _public_code(e, f, params):
-    """The exported form of `f` (`_public`) over its parameters `params` ({name: expression}): its `text` parameters
+    """The exported form of `f` (`kit.public`) over its parameters `params` ({name: expression}): its `text` parameters
     as texts, a fresh sink for a printer, its `text` result (or the printed text) as a string."""
     lo = lambda name: e.lower(e.v(name))  # noqa: E731
     args = []
@@ -326,12 +318,7 @@ def _public_code(e, f, params):
         if not f.fallible:
             return e.seq(e.let("sink", fresh), call, e.ret(e.call_m0(e.v("sink"), "text")))
 
-        def result(variant, value):
-            r = lambda: lo("u_" + spec.PRINTER_RESULT)  # noqa: E731
-            return e.mb.as_(e.call(e.fld(r(), variant), value), e.fld(r(), "type"))
-
-        ok = result("ok", e.call_m0(e.v("sink"), "text"))
-        printed = e.match_of(call, "__printed", None, e.p("ok", ok), e.p("err", result("err", e.v("__printed"))))
+        printed = kit.printer_result(e, lambda: lo("u_" + spec.PRINTER_RESULT), call, e.call_m0(e.v("sink"), "text"))
         return e.seq(e.let("sink", fresh), e.ret(printed))
     if f.ret == "text":
         return e.call(lo("fn_text_to_string"), call)
@@ -386,12 +373,12 @@ def module(e, which):
         _union(e, x, top, name, variants)
     _sink(e, x)
     _conversions(e, x)
-    public = [f for f in fns if _exported(f)]
+    public = [f for f in fns if kit.exported(f)]
     for f in fns:
         x.append(e.let("fb_" + f.name, e.def_func(e.v("d"), "jiff." + f.name)))
         x.append(e.let("fn_" + f.name, e.fld(e.v("fb_" + f.name), "func")))
     for f in public:
-        if _public(f):
+        if kit.public(f):
             x.append(e.let("fbp_" + f.name, e.def_func(e.v("d"), "jiff.public." + f.name)))
             x.append(e.let("fnp_" + f.name, e.fld(e.v("fbp_" + f.name), "func")))
 
@@ -410,14 +397,14 @@ def module(e, which):
             code = kit.core_call(e, Body(e, params), f, REPR)
         x.append(e.func_impl(e.v("fb_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     for f in public:
-        if not _public(f):
+        if not kit.public(f):
             continue
         arg, params = _arg(e, top, [(n, ty) for n, ty in f.params if ty != "sink"], _public_ty)
         ret = ret_of(f, e_string(e) if spec.is_printer(f) else _public_ty(top, f.ret), public=True)
         code = _public_code(e, f, params)
         x.append(e.func_impl(e.v("fbp_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     x.append(e.finish(e.v("d")))
-    exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
+    exports = [e.p(f.name, e.v(("fnp_" if kit.public(f) else "fn_") + f.name)) for f in public]
     exports += [e.p(n, e.v("fn_" + n)) for n in ["text_from_string", "text_to_string"]]
     exports += [e.p(s.name, e.fld(e.v("rb_" + s.name), "type")) for s in spec.structs_for(REPR, KIT)]
     exports += [e.p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]

@@ -30,12 +30,10 @@ from . import zic_db
 from .civil import DATE, DATETIME
 from .offset import OFFSET
 from .spec import Case, enum, error, fixture_of, fn, kit_fn, option
+from .spec import case_ts, case_utc, case_wall
 from .text import TEXT
 from .timestamp import TS
 from .tz import TIME_ZONE, TS_MAX, TS_MIN, UTC, WALL_MAX, WALL_MIN
-from .tz import _ts as ts_of
-from .tz import _utc as utc_of
-from .tz import _w as wall_of
 from .tzif import BYTES
 from .zoned import ZONED, zoned
 from .zicc_lang import zfn
@@ -43,7 +41,8 @@ from .zicc_lang import zfn
 TZDB = "tzdb"
 DATABASE = enum("time_zone_database", "none", ("bundled", TZDB))
 O_TEXT = option(TEXT)
-O_I64 = option("i64")
+# the option `tzdb_find`'s source names
+option("i64")
 
 # a name the database doesn't hold
 error("tz_db_failed_time_zone")
@@ -55,10 +54,6 @@ kit_fn("tzdb_name", [("db", TZDB), ("i", "i64")], TEXT)
 kit_fn("tzdb_tzif", [("db", TZDB), ("i", "i64")], BYTES)
 # the bundled database (the kit's data: jiff-tzdb.atz's)
 kit_fn("tzdb_bundled", [], TZDB)
-
-
-def k64(c, n):
-    return c.k(n, "i64")
 
 
 zfn(
@@ -140,7 +135,7 @@ def time_zone_database_get(c):
 @fn("time_zone_database_available_len", [("db", DATABASE)], "i64", calls=["tzdb_len"])
 def time_zone_database_available_len(c):
     """The number of names `available()` yields."""
-    return c.ret(c.match(c.p("db"), [("none", k64(c, 0)), ("bundled", c.call("tzdb_len", c.v("db")))], bind="db"))
+    return c.ret(c.match(c.p("db"), [("none", c.k64(0)), ("bundled", c.call("tzdb_len", c.v("db")))], bind="db"))
 
 
 @fn(
@@ -152,7 +147,7 @@ def time_zone_database_available_len(c):
 def time_zone_database_available_get(c):
     """The `i`th name `available()` yields (none outside them)."""
     i = lambda: c.p("i")  # noqa: E731
-    within = c.and_(c.ge(i(), k64(c, 0)), c.lt(i(), c.call("tzdb_len", c.v("db"))))
+    within = c.and_(c.ge(i(), c.k64(0)), c.lt(i(), c.call("tzdb_len", c.v("db"))))
     bundled = c.if_(within, c.some(O_TEXT, c.call("tzdb_name", c.v("db"), i())), c.none(O_TEXT))
     return c.ret(c.match(c.p("db"), [("none", c.none(O_TEXT)), ("bundled", bundled)], bind="db"))
 
@@ -299,10 +294,6 @@ for _name in ["UTC", "America/New_York", "", "Etc/Unknown"]:
     case("time_zone_database_get", NONE, _name)
 
 
-def _ts(second):
-    return {"second": second, "nanosecond": 0}
-
-
 # a few offsets per zone (the data's: a TZif zone's offsets are its transitions and its POSIX rule's)
 _OFFSETS = {
     "America/New_York": [-2208988800 - 86400 * 365 * 70, 0, 1710054000 - 1, 1710054000, 1720000000, 4102444800],
@@ -318,9 +309,9 @@ _OFFSETS = {
 }
 for _name, _seconds in _OFFSETS.items():
     for _s in _seconds:
-        case("time_zone_database_to_offset", BUNDLED, _name, _ts(_s))
-case("time_zone_database_to_offset", BUNDLED, "Nowhere/Never", _ts(0))
-case("time_zone_database_to_offset", NONE, "UTC", _ts(0))
+        case("time_zone_database_to_offset", BUNDLED, _name, case_ts(_s))
+case("time_zone_database_to_offset", BUNDLED, "Nowhere/Never", case_ts(0))
+case("time_zone_database_to_offset", NONE, "UTC", case_ts(0))
 
 for _db in [BUNDLED, NONE]:
     case("time_zone_database_is_definitively_empty", _db)
@@ -337,7 +328,12 @@ _DEFAULT = ["America/New_York", "asia/calcutta", "Europe/Dublin", "Australia/Lor
 _DEFAULT += ["Etc/UTC", "Etc/GMT+12", "Etc/GMT-14", "Nowhere/Never", "", "utc "]
 for _name in _DEFAULT:
     case("time_zone_get", _name)
-_IN_TS = [ts_of(utc_of(2024, 3, 10, 7) - 1, 999_999_999), ts_of(utc_of(2024, 11, 3, 6)), ts_of(0), ts_of(-1, -1)]
+_IN_TS = [
+    case_ts(case_utc(2024, 3, 10, 7) - 1, 999_999_999),
+    case_ts(case_utc(2024, 11, 3, 6)),
+    case_ts(0),
+    case_ts(-1, -1),
+]
 _IN_TS += [TS_MIN, TS_MAX]
 for _name in ["America/New_York", "Australia/Lord_Howe", "Pacific/Apia", "Etc/GMT-14", "utc", "Etc/Unknown", "Mars"]:
     for _t in _IN_TS:
@@ -345,8 +341,14 @@ for _name in ["America/New_York", "Australia/Lord_Howe", "Pacific/Apia", "Etc/GM
 for _name in ["US/Eastern", "Africa/Casablanca", "UTC", "No/Such"]:
     for _t in [_IN_TS[0], TS_MIN, TS_MAX]:
         case("zoned_in_tz", zoned(_t, UTC), _name)
-_IN_WALLS = [wall_of(2024, 7, 1, 12), wall_of(2024, 3, 10, 2, 30), wall_of(2024, 11, 3, 1, 30), WALL_MIN, WALL_MAX]
-_IN_WALLS += [wall_of(2011, 12, 30, 12), wall_of(2024, 10, 6, 2, 15)]
+_IN_WALLS = [
+    case_wall(2024, 7, 1, 12),
+    case_wall(2024, 3, 10, 2, 30),
+    case_wall(2024, 11, 3, 1, 30),
+    WALL_MIN,
+    WALL_MAX,
+]
+_IN_WALLS += [case_wall(2011, 12, 30, 12), case_wall(2024, 10, 6, 2, 15)]
 for _name in ["America/New_York", "Pacific/Apia", "Australia/Lord_Howe", "Etc/GMT+12", "Etc/GMT-14", "UTC", "?"]:
     for _dt in _IN_WALLS:
         case("datetime_in_tz", _dt, _name)

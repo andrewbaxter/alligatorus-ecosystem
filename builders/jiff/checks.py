@@ -19,10 +19,9 @@ fixture's name (spec.FIXTURES), compared with tz.py's `bytes_eq`.
 A root's body gives `prim(prim)`, `struct(name)`, `union(name)`, `fn(name)` (op values, as kit.py),
 `fail(index)` (a statement ending the run) and the text forms above."""
 
-from . import core, spec
+import itertools
 
-# the number of payload bindings made in the current case (`_differs`)
-_N = 0
+from . import core, spec
 
 
 def _i128(e, body, value):
@@ -72,10 +71,10 @@ def const(e, body, ty, value):
     return e.mb.as_(e.rec(*[e.p(n, const(e, body, fty, value[n])) for n, fty in s.fields]), body.struct(ty))
 
 
-def _differs(e, body, ty, got, value, public=False):
+def _differs(e, body, numbers, ty, got, value, public=False):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`
-    (`public`: a text is the target's string, an exported function's result, else the kit's `text`)."""
-    global _N
+    (`public`: a text is the target's string, an exported function's result, else the kit's `text`). `numbers`
+    numbers the payload bindings made (the case's: a root's names depend on its cases alone)."""
     if ty == "text":
         text = got() if public else body.text_out(got())
         return e.not_(e.call(body.fn("text_eq"), e.tup(text, body.string(value))))
@@ -90,27 +89,27 @@ def _differs(e, body, ty, got, value, public=False):
         n = e.mb.operator_ne(e.call_m(e.fld(got(), "len"), "wrap", body.prim("i64")), const(e, body, "i64", len(value)))
         out = e.mb.as_(e.b(False), body.prim("bool"))
         for i in reversed(range(len(value))):
-            d = _differs(e, body, inner, lambda i=i: e.call_m(got(), "get", const(e, body, "i32", i)), value[i])
+            d = _differs(
+                e, body, numbers, inner, lambda i=i: e.call_m(got(), "get", const(e, body, "i32", i)), value[i]
+            )
             out = e.if_else(d, e.mb.as_(e.b(True), body.prim("bool")), out)
         return e.if_else(n, e.mb.as_(e.b(True), body.prim("bool")), out)
     if spec.is_prim(ty):
         return e.mb.operator_ne(got(), const(e, body, ty, value))
     if spec.is_enum(ty):
-        _N += 1
-        name = "__n" + str(_N)
+        name = "__n" + str(next(numbers))
         n = spec.enum_named(ty)
         variant, payload = (value, None) if isinstance(value, str) else next(iter(value.items()))
         if n.payloads[variant] is not None:
-            arm = _differs(e, body, n.payloads[variant], lambda: e.v(name), payload)
+            arm = _differs(e, body, numbers, n.payloads[variant], lambda: e.v(name), payload)
         else:
             arm = e.mb.as_(e.b(False), body.prim("bool"))
         # every other variant differs: the fallback
         return e.match_of(got(), name, e.mb.as_(e.b(True), body.prim("bool")), e.p(variant, arm))
     if spec.is_option(ty):
-        _N += 1
-        name = "__o" + str(_N)
+        name = "__o" + str(next(numbers))
         if "some" in value:
-            some = _differs(e, body, spec.option_inner(ty), lambda: e.v(name), value["some"])
+            some = _differs(e, body, numbers, spec.option_inner(ty), lambda: e.v(name), value["some"])
             none = e.mb.as_(e.b(True), body.prim("bool"))
         else:
             some = e.mb.as_(e.b(True), body.prim("bool"))
@@ -119,34 +118,28 @@ def _differs(e, body, ty, got, value, public=False):
     s = spec.struct_named(ty)
     out = None
     for n, fty in s.fields:
-        d = _differs(e, body, fty, lambda n=n: e.fld(got(), n), value[n])
+        d = _differs(e, body, numbers, fty, lambda n=n: e.fld(got(), n), value[n])
         out = d if out is None else e.mb.operator_or(out, d)
     return out
 
 
-def _payload_ty(variant):
-    (v,) = [v for v in spec.ERROR if v.name == variant]
-    return v.payload
-
-
-def _check_err(e, body, index, name, want):
+def _check_err(e, body, numbers, index, name, want):
     """Statements checking the error local `name` against the expected `[variant, payload]`: the expected variant's
     arm checks the payload, any other variant fails (the match's fallback, so a check's size doesn't grow with the
     error union)."""
     variant, payload = want
-    (v,) = [v for v in spec.ERROR if v.name == variant]
+    v = spec.error_named(variant)
     if v.payload is None:
         arm = e.seq()
     else:
-        arm = e.if_only(_differs(e, body, v.payload, lambda: e.v(name + "_p"), payload), body.fail(index))
+        arm = e.if_only(_differs(e, body, numbers, v.payload, lambda: e.v(name + "_p"), payload), body.fail(index))
     return e.match_of(e.v(name), name + "_p", body.fail(index), e.p(v.name, arm))
 
 
 def case_stmt(e, body, index, case, expected):
     """The statement of the case `case` (index `index`), expecting the JSON value `expected`."""
-    global _N
     # the payload bindings are numbered per case: a root's names depend on its cases alone
-    _N = 0
+    numbers = itertools.count(1)
     f = spec.fn_named(case.fn)
     values = iter(case.args)
     args = []
@@ -166,12 +159,14 @@ def case_stmt(e, body, index, case, expected):
     if not f.fallible:
         return e.seq(
             e.let(name, call),
-            e.if_only(_differs(e, body, ret, lambda: e.v(name), expected, public=True), body.fail(index)),
+            e.if_only(_differs(e, body, numbers, ret, lambda: e.v(name), expected, public=True), body.fail(index)),
         )
     if "ok" in expected:
-        ok = e.if_only(_differs(e, body, ret, lambda: e.v(name + "_v"), expected["ok"], public=True), body.fail(index))
+        ok = e.if_only(
+            _differs(e, body, numbers, ret, lambda: e.v(name + "_v"), expected["ok"], public=True), body.fail(index)
+        )
         err = body.fail(index)
     else:
         ok = body.fail(index)
-        err = _check_err(e, body, index, name + "_v", expected["err"])
+        err = _check_err(e, body, numbers, index, name + "_v", expected["err"])
     return e.match_of(call, name + "_v", None, e.p("ok", ok), e.p("err", err))

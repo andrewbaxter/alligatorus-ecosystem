@@ -24,8 +24,9 @@ kit_fn("sink_push", [("w", SINK), ("b", "i32")], "i64")
 kit_fn("sink_len", [("w", SINK)], "i64")
 
 
+# zic.py's (its module keeps this import; every other area uses Ctx.k64)
 def k64(c, n):
-    return c.k(n, "i64")
+    return c.k64(n)
 
 
 def byte(c, ch):
@@ -51,7 +52,7 @@ def bytes_loop(c, label, index, end, *stmts):
         label,
         c.if_(c.ge(c.v(index), end()), c.brk(label)),
         *stmts,
-        c.set(c.v(index), c.add(c.v(index), k64(c, 1))),
+        c.set(c.v(index), c.add(c.v(index), c.k64(1))),
     )
 
 
@@ -61,7 +62,7 @@ def text_eq(c):
     return c.seq(
         c.let("n", c.call("text_len", c.p("a"))),
         c.if_(c.ne(c.v("n"), c.call("text_len", c.p("b"))), c.ret(c.k(False, "bool"))),
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         bytes_loop(
             c,
             "bytes",
@@ -81,7 +82,7 @@ def text_print(c):
     """Writes the bytes of `t` (jiff's `write_str`)."""
     return c.seq(
         c.let("n", c.call("text_len", c.p("t"))),
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         bytes_loop(c, "bytes", "i", lambda: c.v("n"), push(c, "w", c.call("text_byte", c.p("t"), c.v("i")))),
         done(c, "w"),
     )
@@ -94,24 +95,24 @@ def text_print_int(c):
     magnitude, on the non-positive value (so `i64::MIN` needs no negation)."""
     v = c.v
     return c.seq(
-        c.let("m", c.if_(c.lt(c.p("n"), k64(c, 0)), c.p("n"), c.neg(c.p("n")))),
-        c.if_(c.lt(c.p("n"), k64(c, 0)), push(c, "w", "-")),
+        c.let("m", c.if_(c.lt(c.p("n"), c.k64(0)), c.p("n"), c.neg(c.p("n")))),
+        c.if_(c.lt(c.p("n"), c.k64(0)), push(c, "w", "-")),
         # the digit count of the magnitude and the power of ten of its first digit
-        c.let("digits", k64(c, 1)),
-        c.let("pow", k64(c, 1)),
+        c.let("digits", c.k64(1)),
+        c.let("pow", c.k64(1)),
         c.loop(
             "count",
-            c.if_(c.gt(c.div(v("m"), v("pow")), k64(c, -10)), c.brk("count")),
-            c.set(v("pow"), c.mul(v("pow"), k64(c, 10))),
-            c.set(v("digits"), c.add(v("digits"), k64(c, 1))),
+            c.if_(c.gt(c.div(v("m"), v("pow")), c.k64(-10)), c.brk("count")),
+            c.set(v("pow"), c.mul(v("pow"), c.k64(10))),
+            c.set(v("digits"), c.add(v("digits"), c.k64(1))),
         ),
         c.let("pad", c.wrap(c.p("width"), "i64")),
         bytes_loop(c, "pad", "digits", lambda: v("pad"), push(c, "w", "0")),
         c.loop(
             "digit",
-            push(c, "w", c.wrap(c.sub(k64(c, ord("0")), c.rem(c.div(v("m"), v("pow")), k64(c, 10))), "i32")),
-            c.if_(c.eq(v("pow"), k64(c, 1)), c.brk("digit")),
-            c.set(v("pow"), c.div(v("pow"), k64(c, 10))),
+            push(c, "w", c.wrap(c.sub(c.k64(ord("0")), c.rem(c.div(v("m"), v("pow")), c.k64(10))), "i32")),
+            c.if_(c.eq(v("pow"), c.k64(1)), c.brk("digit")),
+            c.set(v("pow"), c.div(v("pow"), c.k64(10))),
         ),
         done(c, "w"),
     )

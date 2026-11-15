@@ -12,7 +12,49 @@ a kit's `Body`, which gives each op's value where the body is staged:
     param(name)         a parameter of the function the body belongs to
     core(area)          the core module of the area (core.file_of)"""
 
+from ..eco_mb import p
 from . import core, spec, table
+
+
+def exported(f):
+    """Whether a kit exports the function `f`: all but its own sink functions."""
+    return not (spec.is_kit_fn(f) and spec.is_printer(f))
+
+
+def public(f):
+    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
+    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
+
+
+def fn_t(e, lib, params, ret):
+    """The function type over the parameter types `params` returning `ret`, by the target library bound as `lib`'s
+    `fn` (wat/llvm `lib`, js `js`)."""
+    return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+
+
+def printer_result(e, union, call, text):
+    """A fallible printer's exported result (spec.PRINTER_RESULT, the op value `union()`) of its `call`: `ok` with
+    the printed `text` (evaluated once the call succeeded), else the call's error."""
+
+    def result(variant, value):
+        return e.mb.as_(e.call(e.fld(union(), variant), value), e.fld(union(), "type"))
+
+    return e.match_of(
+        call, "__printed", None, e.p("ok", result("ok", text)), e.p("err", result("err", e.v("__printed")))
+    )
+
+
+# A `tzdb`'s index (tzdb_module.flat_lets): `TZDB_STRIDE` entries per name, its name's start and end in the names'
+# bytes (from `TZDB_NAME`), then its TZif data's in the data's (from `TZDB_TZIF`).
+TZDB_STRIDE = 4
+TZDB_NAME = 0
+TZDB_TZIF = 2
+
+
+def tzdb_entry(e, i, k, num):
+    """The position in a `tzdb`'s index of the name `i`'s entry `k` (`i`: the target's index expression; `num(n)`
+    the target's int constant `n`)."""
+    return e.mb.operator_add(e.mb.operator_mul(i, num(TZDB_STRIDE)), num(k))
 
 
 def ty_of(body, ty):

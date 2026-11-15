@@ -95,10 +95,6 @@ error("span_to_duration_civil_failed")
 error("span_relative_unit_zero_length")
 
 
-def _k(c, n, prim="i64"):
-    return c.k(n, prim)
-
-
 def _of(c, local):
     return lambda *f: c.get(c.v(local), *f)
 
@@ -117,14 +113,12 @@ def _rank(c, unit):
 
 def _rank_cmp(c, op, unit, u):
     """A bool: the rank of the unit `unit` (an expression) compared (`op`, a Ctx comparison) with the unit `u`'s."""
-    return op(_rank(c, unit), _k(c, RANK[u], "i8"))
+    return op(_rank(c, unit), c.k(RANK[u], "i8"))
 
 
 def _sign_of(c, x, prim):
     """The sign (an i8: -1, 0, 1) of the `prim` value `x()` (a thunk)."""
-    return c.if_(
-        c.gt(x(), _k(c, 0, prim)), _k(c, 1, "i8"), c.if_(c.lt(x(), _k(c, 0, prim)), _k(c, -1, "i8"), _k(c, 0, "i8"))
-    )
+    return c.if_(c.gt(x(), c.k(0, prim)), c.k(1, "i8"), c.if_(c.lt(x(), c.k(0, prim)), c.k(-1, "i8"), c.k(0, "i8")))
 
 
 def _ctx(c, local, call, variant, payload=None):
@@ -138,7 +132,7 @@ def _ctx(c, local, call, variant, payload=None):
 def _all_zero(c, s, fields):
     out = None
     for f in fields:
-        z = c.eq(s(f), _k(c, 0, sp.PRIM_OF[f]))
+        z = c.eq(s(f), c.k(0, sp.PRIM_OF[f]))
         out = z if out is None else c.and_(out, z)
     return out
 
@@ -155,7 +149,7 @@ def _cmp_sd(c, a, b):
         c.and_(c.eq(c.get(a(), "secs"), c.get(b(), "secs")), c.lt(c.get(a(), "nanos"), c.get(b(), "nanos"))),
     )
     eq = c.and_(c.eq(c.get(a(), "secs"), c.get(b(), "secs")), c.eq(c.get(a(), "nanos"), c.get(b(), "nanos")))
-    return c.if_(lt, _k(c, -1, "i8"), c.if_(eq, _k(c, 0, "i8"), _k(c, 1, "i8")))
+    return c.if_(lt, c.k(-1, "i8"), c.if_(eq, c.k(0, "i8"), c.k(1, "i8")))
 
 
 def _sd_sign(c, x):
@@ -164,9 +158,9 @@ def _sd_sign(c, x):
 
 def _date_cmp(c, a, b):
     """The ordering (an i8) of the dates `a(f)`, `b(f)` (field readers)."""
-    out = _k(c, 0, "i8")
+    out = c.k(0, "i8")
     for f, p in reversed([("year", "i16"), ("month", "i8"), ("day", "i8")]):
-        out = c.if_(c.lt(a(f), b(f)), _k(c, -1, "i8"), c.if_(c.gt(a(f), b(f)), _k(c, 1, "i8"), out))
+        out = c.if_(c.lt(a(f), b(f)), c.k(-1, "i8"), c.if_(c.gt(a(f), b(f)), c.k(1, "i8"), out))
     return out
 
 
@@ -183,7 +177,7 @@ def _time_eq(c, a, b):
 
 
 def _k128(c, n):
-    return c.call("i128_from_i64", _k(c, n))
+    return c.call("i128_from_i64", c.k64(n))
 
 
 def _div_euclid128(c, x, m, q, rr):
@@ -214,7 +208,7 @@ def _round_default(c, mode, smallest, largest=None):
         largest=lo,
         smallest=_unit(c, smallest),
         mode=c.enum(r.ROUND_MODE, mode),
-        increment=_k(c, 1),
+        increment=c.k64(1),
         days_are_24_hours=c.k(False, "bool"),
     )
 
@@ -333,9 +327,9 @@ def _lower_fn(name, keep_below):
         w = _of(c, "w")
         fields = {}
         for f, p, _ in FIELDS:
-            below = c.gt(_rank(c, c.p("unit")), _k(c, RANK[sp.UNIT_OF[f]], "i8"))
-            fields[f] = c.if_(below, s(f), _k(c, 0, p)) if keep_below else c.if_(below, _k(c, 0, p), s(f))
-        sign = c.if_(_all_zero(c, w, [f for f, _, _ in FIELDS]), _k(c, 0, "i8"), w("sign"))
+            below = c.gt(_rank(c, c.p("unit")), c.k(RANK[sp.UNIT_OF[f]], "i8"))
+            fields[f] = c.if_(below, s(f), c.k(0, p)) if keep_below else c.if_(below, c.k(0, p), s(f))
+        sign = c.if_(_all_zero(c, w, [f for f, _, _ in FIELDS]), c.k(0, "i8"), w("sign"))
         return c.seq(
             c.let("w", c.new(SPAN, sign=s("sign"), **fields)),
             c.ret(c.new(SPAN, sign=sign, **{f: w(f) for f, _, _ in FIELDS})),
@@ -491,7 +485,7 @@ def _calendar_units_check(c, s):
     out = c.seq()
     for f in reversed(CALENDAR):
         out = c.if_(
-            c.ne(s(f), _k(c, 0, sp.PRIM_OF[f])),
+            c.ne(s(f), c.k(0, sp.PRIM_OF[f])),
             c.fail("span_calendar_units_not_allowed", _unit(c, sp.UNIT_OF[f])),
             out,
         )
@@ -549,7 +543,7 @@ def time_overflowing_add_duration(c):
             c.new(
                 TIME_DURATION_OVERFLOW,
                 time=c.v("t"),
-                duration=d.sd_value(c, c.mul(days(), _k(c, SECS_PER_CIVIL_DAY)), _k(c, 0, "i32")),
+                duration=d.sd_value(c, c.mul(days(), c.k64(SECS_PER_CIVIL_DAY)), c.k(0, "i32")),
             )
         ),
     )
@@ -561,7 +555,7 @@ def time_checked_add(c):
     o = _of(c, "o")
     return c.seq(
         c.let("o", c.call("time_overflowing_add", c.p("time"), c.p("span"))),
-        c.if_(c.ne(o("span", "days"), _k(c, 0, "i32")), c.fail("time_overflow_nanoseconds")),
+        c.if_(c.ne(o("span", "days"), c.k(0, "i32")), c.fail("time_overflow_nanoseconds")),
         c.ret(o("time")),
     )
 
@@ -624,7 +618,7 @@ def arith_fns(t, ty, param, saturate_min, saturate_max):
             result = r.call_result(c, add_fn, p(c), c.p(arg))
             return c.match(result, [("ok", c.ret(c.v("__s"))), ("err", c.ret(saturated(c, negative(c))))], "__s")
 
-    saturating("", "span", SPAN, add, lambda c: c.lt(c.get(c.p("span"), "sign"), _k(c, 0, "i8")))
+    saturating("", "span", SPAN, add, lambda c: c.lt(c.get(c.p("span"), "sign"), c.k(0, "i8")))
     saturating("_duration", "duration", d.SD, add_d, lambda c: d.is_negative(c, lambda: c.p("duration")))
 
     @fn(t + "_saturating_sub", [(param, ty), ("span", SPAN)], ty, calls=["span_negate", t + "_saturating_add"])
@@ -655,16 +649,16 @@ WRAP_CALLS = ["i128_from_i64", "i128_from_parts", "i128_rem", "i128_add", "i128_
 def _wrap64(c, x):
     """Statements setting the i128 local `x` to its value modulo 2^64 as a signed 64-bit value (Rust's wrapping
     i64 arithmetic, done exactly in i128)."""
-    two64 = lambda: c.call("i128_from_parts", _k(c, 1), _k(c, 0))  # noqa: E731
+    two64 = lambda: c.call("i128_from_parts", c.k64(1), c.k64(0))  # noqa: E731
     xv = lambda: c.v(x)  # noqa: E731
     return c.seq(
         c.set(xv(), c.call("i128_rem", xv(), two64())),
         c.if_(
-            c.call("i128_le", c.call("i128_from_parts", _k(c, 0), _k(c, I64_MIN)), xv()),
+            c.call("i128_le", c.call("i128_from_parts", c.k64(0), c.k64(I64_MIN)), xv()),
             c.set(xv(), c.call("i128_sub", xv(), two64())),
         ),
         c.if_(
-            c.call("i128_lt", xv(), c.call("i128_from_i64", _k(c, I64_MIN))),
+            c.call("i128_lt", xv(), c.call("i128_from_i64", c.k64(I64_MIN))),
             c.set(xv(), c.call("i128_add", xv(), two64())),
         ),
     )
@@ -701,8 +695,8 @@ def time_wrapping_add(c):
     return c.seq(
         c.let("x", sum_),
         _wrap64(c, "x"),
-        c.let("w", c.rem(c.call("i128_as_i64", c.v("x")), _k(c, NANOS_PER_CIVIL_DAY))),
-        c.if_(c.lt(w(), _k(c, 0)), c.set(w(), c.add(w(), _k(c, NANOS_PER_CIVIL_DAY)))),
+        c.let("w", c.rem(c.call("i128_as_i64", c.v("x")), c.k64(NANOS_PER_CIVIL_DAY))),
+        c.if_(c.lt(w(), c.k64(0)), c.set(w(), c.add(w(), c.k64(NANOS_PER_CIVIL_DAY)))),
         c.ret(c.call("time_nanosecond_to_time", w())),
     )
 
@@ -748,8 +742,8 @@ def time_wrapping_sub_duration(c):
     `(2^63 s, |nanos|)`, added (positive) modulo a civil day."""
     dur = lambda: c.p("duration")  # noqa: E731
     nanos = c.get(dur(), "nanos")
-    abs_nanos = c.if_(c.lt(nanos, _k(c, 0, "i32")), c.neg(c.get(dur(), "nanos")), c.get(dur(), "nanos"))
-    two63 = c.call("i128_neg", c.call("i128_from_i64", _k(c, I64_MIN)))
+    abs_nanos = c.if_(c.lt(nanos, c.k(0, "i32")), c.neg(c.get(dur(), "nanos")), c.get(dur(), "nanos"))
+    two63 = c.call("i128_neg", c.call("i128_from_i64", c.k64(I64_MIN)))
     unsigned = c.call(
         "i128_add",
         c.call("i128_mul", two63, _k128(c, NANOS_PER_SEC)),
@@ -827,7 +821,7 @@ def time_difference_until_with_largest_unit(c):
 def _may_change(c, o, calendar_only):
     """jiff's `rounding_may_change_span` (`rounding_calendar_only_may_change_span`: smallest above days)."""
     smallest = "day" if calendar_only else "nanosecond"
-    return c.or_(_rank_cmp(c, c.gt, o("smallest"), smallest), c.ne(o("increment"), _k(c, 1)))
+    return c.or_(_rank_cmp(c, c.gt, o("smallest"), smallest), c.ne(o("increment"), c.k64(1)))
 
 
 @fn(
@@ -921,26 +915,26 @@ def date_checked_add(c):
     s = _pf(c, "span")
     sg = lambda prim: c.wrap(s("sign"), prim)  # noqa: E731
     total, year, days = (lambda: c.v("total")), (lambda: c.v("year")), (lambda: c.v("days"))
-    only_days = c.and_(_all_zero(c, s, [f for f, _, _ in FIELDS if f != "days"]), c.ne(s("days"), _k(c, 0, "i32")))
+    only_days = c.and_(_all_zero(c, s, [f for f, _, _ in FIELDS if f != "days"]), c.ne(s("days"), c.k(0, "i32")))
     time_days = c.div(
         c.get(c.call("span_to_invariant_duration", c.call("span_only_lower", c.p("span"), _unit(c, "day"))), "secs"),
-        _k(c, SECS_PER_CIVIL_DAY),
+        c.k64(SECS_PER_CIVIL_DAY),
     )
     return c.seq(
-        c.if_(c.eq(s("sign"), _k(c, 0, "i8")), c.ret(c.p("date"))),
+        c.if_(c.eq(s("sign"), c.k(0, "i8")), c.ret(c.p("date"))),
         c.if_(only_days, c.ret(c.call("date_checked_add_days", c.p("date"), c.mul(sg("i32"), s("days"))))),
         # `month_add_overflowing`
         c.let(
             "total",
-            c.add(c.sub(c.wrap(c.get(c.p("date"), "month"), "i32"), _k(c, 1, "i32")), c.mul(sg("i32"), s("months"))),
+            c.add(c.sub(c.wrap(c.get(c.p("date"), "month"), "i32"), c.k(1, "i32")), c.mul(sg("i32"), s("months"))),
         ),
-        c.let("years", c.div(total(), _k(c, 12, "i32"))),
-        c.let("month", c.rem(total(), _k(c, 12, "i32"))),
+        c.let("years", c.div(total(), c.k(12, "i32"))),
+        c.let("month", c.rem(total(), c.k(12, "i32"))),
         c.if_(
-            c.lt(c.v("month"), _k(c, 0, "i32")),
+            c.lt(c.v("month"), c.k(0, "i32")),
             c.seq(
-                c.set(c.v("month"), c.add(c.v("month"), _k(c, 12, "i32"))),
-                c.set(c.v("years"), c.sub(c.v("years"), _k(c, 1, "i32"))),
+                c.set(c.v("month"), c.add(c.v("month"), c.k(12, "i32"))),
+                c.set(c.v("years"), c.sub(c.v("years"), c.k(1, "i32"))),
             ),
         ),
         c.let("year", c.add(c.wrap(c.get(c.p("date"), "year"), "i64"), c.wrap(c.v("years"), "i64"))),
@@ -952,7 +946,7 @@ def date_checked_add(c):
             c.call(
                 "date_new_constrain",
                 c.wrap(year(), "i16"),
-                c.wrap(c.add(c.v("month"), _k(c, 1, "i32")), "i8"),
+                c.wrap(c.add(c.v("month"), c.k(1, "i32")), "i8"),
                 c.get(c.p("date"), "day"),
             ),
         ),
@@ -961,7 +955,7 @@ def date_checked_add(c):
             c.call(
                 "unix_epoch_day_checked_add",
                 c.call("date_to_unix_epoch_day", c.v("nd")),
-                c.mul(_k(c, 7, "i32"), c.mul(sg("i32"), s("weeks"))),
+                c.mul(c.k(7, "i32"), c.mul(sg("i32"), s("weeks"))),
             ),
         ),
         c.set(days(), c.call("unix_epoch_day_checked_add", days(), c.mul(sg("i32"), s("days")))),
@@ -987,7 +981,7 @@ def date_checked_add(c):
 def date_checked_add_duration(c):
     """jiff's `Date::checked_add` of a signed duration: its whole civil days."""
     return c.seq(
-        c.let("days", c.div(c.get(c.p("duration"), "secs"), _k(c, SECS_PER_CIVIL_DAY))),
+        c.let("days", c.div(c.get(c.p("duration"), "secs"), c.k64(SECS_PER_CIVIL_DAY))),
         c.if_(c.not_(c.in_bounds(lambda: c.v("days"), "unix_epoch_days")), c.fail("date_overflow_days_duration")),
         c.ret(c.call("date_checked_add_days", c.p("date"), c.wrap(c.v("days"), "i32"))),
     )
@@ -1011,7 +1005,7 @@ def date_difference_since_with_largest_unit(c):
     d1, d2 = (lambda f: c.get(c.p("date"), f)), (lambda f: c.get(c.p("difference"), "date", f))
     v = c.v
     largest = lambda: v("largest")  # noqa: E731
-    i8, i16, i32 = (lambda n: _k(c, n, "i8")), (lambda n: _k(c, n, "i16")), (lambda n: _k(c, n, "i32"))
+    i8, i16, i32 = (lambda n: c.k(n, "i8")), (lambda n: c.k(n, "i16")), (lambda n: c.k(n, "i32"))
     w32 = lambda x: c.wrap(x, "i32")  # noqa: E731
     sign = lambda: v("sign")  # noqa: E731
     weeks_days = c.seq(
@@ -1074,7 +1068,7 @@ def date_difference_since_with_largest_unit(c):
         c.if_(c.ne(v("years"), i16(0)), years_correct),
     )
     to_months = c.seq(
-        c.let("m", c.add(c.wrap(v("months"), "i64"), c.mul(c.wrap(v("years"), "i64"), _k(c, 12)))),
+        c.let("m", c.add(c.wrap(v("months"), "i64"), c.mul(c.wrap(v("years"), "i64"), c.k64(12)))),
         c.check("m", "span_months"),
         c.set(v("months"), c.wrap(v("m"), "i32")),
         c.set(v("years"), i16(0)),
@@ -1123,7 +1117,7 @@ def date_since(c):
 def date_duration_until(c):
     """`SignedDuration::date_until`: 24 hours per day."""
     days = c.wrap(c.call("date_until_days", c.p("date"), c.p("other")), "i64")
-    return c.ret(d.sd_value(c, c.mul(days, _k(c, SECS_PER_CIVIL_DAY)), _k(c, 0, "i32")))
+    return c.ret(d.sd_value(c, c.mul(days, c.k64(SECS_PER_CIVIL_DAY)), c.k(0, "i32")))
 
 
 @fn("date_duration_since", [("date", DATE), ("other", DATE)], d.SD, calls=["date_duration_until"])
@@ -1216,7 +1210,7 @@ def _datetime_duration(c, dt):
     """jiff's `DateTime::to_duration` of the datetime `dt(f...)` (a field reader): not balanced (a sum through
     `sd_add` balances it)."""
     secs = c.add(
-        c.mul(c.wrap(c.call("date_to_unix_epoch_day", dt("date")), "i64"), _k(c, SECS_PER_CIVIL_DAY)),
+        c.mul(c.wrap(c.call("date_to_unix_epoch_day", dt("date")), "i64"), c.k64(SECS_PER_CIVIL_DAY)),
         c.wrap(c.call("time_to_second", dt("time")), "i64"),
     )
     return d.sd_value(c, secs, dt("time", "subsec_nanosecond"))
@@ -1248,7 +1242,7 @@ def datetime_difference_until_with_largest_unit(c):
     dt1, dt2 = _pf(c, "datetime"), (lambda *f: c.get(c.p("difference"), "datetime", *f))
     v = c.v
     largest, sign = (lambda: v("largest")), (lambda: v("sign"))
-    i8 = lambda n: _k(c, n, "i8")  # noqa: E731
+    i8 = lambda n: c.k(n, "i8")  # noqa: E731
     nanos = lambda x: c.call("time_to_nanosecond", x)  # noqa: E731
     invariant = c.seq(
         c.let("diff", c.call("relative_duration_sub", _datetime_duration(c, dt2), _datetime_duration(c, dt1))),
@@ -1269,7 +1263,7 @@ def datetime_difference_until_with_largest_unit(c):
                     c.set(v("d2"), c.call("date_yesterday", v("d2"))),
                     c.if_(c.lt(sign(), i8(0)), c.set(v("d2"), c.call("date_tomorrow", v("d2")))),
                 ),
-                c.set(v("tdiff"), c.add(v("tdiff"), c.mul(_k(c, NANOS_PER_CIVIL_DAY), c.wrap(sign(), "i64")))),
+                c.set(v("tdiff"), c.add(v("tdiff"), c.mul(c.k64(NANOS_PER_CIVIL_DAY), c.wrap(sign(), "i64")))),
             ),
         ),
         c.let("ds", c.call("date_difference_since_with_largest_unit", date_diff, dt1("date"))),
@@ -1353,7 +1347,7 @@ def span_nudge_relative_invariant(c):
     b = _pf(c, "balanced")
     rn, bn = (lambda: c.v("rn")), (lambda: c.v("bn"))
     call = r.call_result(c, "span_from_invariant_duration", c.p("largest"), rn())
-    days = lambda x: c.div(c.get(x(), "secs"), _k(c, SECS_PER_CIVIL_DAY))  # noqa: E731
+    days = lambda x: c.div(c.get(x(), "secs"), c.k64(SECS_PER_CIVIL_DAY))  # noqa: E731
     diff_days = lambda: c.sub(days(rn), days(bn))  # noqa: E731
     return c.seq(
         c.let("bn", c.call("span_to_invariant_duration", c.p("balanced"))),
@@ -1473,7 +1467,7 @@ def nudge_bubble_fn(kind):
         overflow)."""
         n = _pf(c, "nudge")
         balanced, sign = (lambda: c.v("balanced")), (lambda: c.v("sign"))
-        i8 = lambda x: _k(c, x, "i8")  # noqa: E731
+        i8 = lambda x: c.k(x, "i8")  # noqa: E731
         smallest_rank = lambda: c.v("sr")  # noqa: E731
         largest_rank = lambda: _rank(c, c.p("largest"))  # noqa: E731
 
@@ -1580,7 +1574,7 @@ def relative_round_fn(kind):
                     kind_name(kind, "relative_civil_into_relative_span"), c.p("relative"), c.p("largest"), c.p("span")
                 ),
             ),
-            c.if_(c.eq(rs("span", "sign"), _k(c, 0, "i8")), c.ret(rs("span"))),
+            c.if_(c.eq(rs("span", "sign"), c.k(0, "i8")), c.ret(rs("span"))),
             c.let("nudge", kind.nudge(c, inc, lambda: c.p("largest"), calendar, invariant)),
             c.ret(c.call(kind_name(kind, "span_nudge_bubble"), c.v("nudge"), c.v("rs"), inc("unit"), c.p("largest"))),
         )

@@ -221,6 +221,18 @@ class Ctx:
             return self.mb.as_(self.e.n(value), self.ty("f64"))
         return int_const(self.e, value, lambda: self.ty(prim))
 
+    def k8(self, value):
+        return self.k(value, "i8")
+
+    def k16(self, value):
+        return self.k(value, "i16")
+
+    def k32(self, value):
+        return self.k(value, "i32")
+
+    def k64(self, value):
+        return self.k(value, "i64")
+
     def text_k(self, value):
         """The text constant `value` (a str: jiff's static strings, `"UTC"`), as the kit's `text`: the local the
         body binds it to once (`text_lets`; a kit's text is code making it, which can't be placed twice)."""
@@ -388,7 +400,7 @@ class Ctx:
 
     def error(self, variant, payload=None):
         """An error value of the variant `variant`."""
-        (v,) = [v for v in spec.ERROR if v.name == variant]
+        v = spec.error_named(variant)
         assert (payload is None) == (v.payload is None), variant
         err = self.op("e")
         made = self.e.call(self.e.fld(err, variant), self.e.tup() if payload is None else payload)
@@ -400,7 +412,7 @@ class Ctx:
         return self._leave(self._result("err", self.error(variant, payload)))
 
     def fail_bounds(self, bound):
-        return self.fail("bounds", self.k(spec.bound_id(bound), "i8"))
+        return self.fail("bounds", self.enum(spec.BOUND_ENUM, bound))
 
     def in_bounds(self, value, bound):
         """`value()` (a thunk making an expression without effects, an i64) lies within the bound `bound`."""

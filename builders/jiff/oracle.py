@@ -239,7 +239,7 @@ def error_of(text):
         what, lo, hi = m.group(1), int(m.group(2)), int(m.group(3))
         found = [b for b in spec.BOUNDS if (b.what, b.min, b.max) == (what, lo, hi)]
         assert len(found) == 1, (text, found)
-        return ["bounds", spec.bound_id(found[0].name)]
+        return ["bounds", found[0].name]
     raise ValueError("oracle: unknown error text: " + text)
 
 

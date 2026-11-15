@@ -36,8 +36,9 @@ from .relative import (
     difference_result,
 )
 from .spec import OFFSET_TOTAL_SECONDS_MAX, Case, error, fn, option, struct
+from .spec import case_ts, case_utc
 from .timestamp import TS, as_duration, ts_value
-from .tz import CONFLICT, DISAMBIGUATION, UTC, _ts, _utc, off
+from .tz import CONFLICT, DISAMBIGUATION, UTC, off
 from .zoned import APIA, EST, F_MAX, F_MIN, LORD_HOWE, NY, SAO_PAULO, TS_MAX, TS_MIN, ZONED, _rust_zoned, zoned
 
 SPAN, UNIT, ROUND_BUILDER = sp.SPAN, r.UNIT, sp.ROUND_BUILDER
@@ -75,12 +76,8 @@ def _pf(c, param):
     return lambda *f: c.get(c.p(param), *f)
 
 
-def _k(c, n, prim="i64"):
-    return c.k(n, prim)
-
-
 def _negative(c):
-    return c.lt(c.get(c.p("span"), "sign"), _k(c, 0, "i8"))
+    return c.lt(c.get(c.p("span"), "sign"), c.k(0, "i8"))
 
 
 # --- timestamps ---
@@ -100,18 +97,18 @@ def timestamp_checked_add_span(c):
     seconds, else by the span's invariant duration (the sum's timestamp bounds error has no context)."""
     s, t = _pf(c, "span"), _pf(c, "timestamp")
     hms = c.add(
-        c.add(c.mul(_signed(c, s, "hours"), _k(c, 3600)), c.mul(_signed(c, s, "minutes"), _k(c, 60))),
+        c.add(c.mul(_signed(c, s, "hours"), c.k64(3600)), c.mul(_signed(c, s, "minutes"), c.k64(60))),
         _signed(c, s, "seconds"),
     )
     whole = c.seq(
         c.let("sec", c.add(t("second"), hms)),
         c.if_(c.not_(c.in_bounds(lambda: c.v("sec"), "unix_epoch_seconds")), c.fail("timestamp_overflow_add_span")),
-        c.ret(ts_value(c, c.v("sec"), _k(c, 0, "i32"))),
+        c.ret(ts_value(c, c.v("sec"), c.k(0, "i32"))),
     )
     return c.seq(
         _calendar_units_check(c, s),
-        c.if_(c.eq(s("sign"), _k(c, 0, "i8")), c.ret(c.p("timestamp"))),
-        c.if_(c.and_(c.eq(t("nanosecond"), _k(c, 0, "i32")), _all_zero(c, s, SUBSECOND_FIELDS)), whole),
+        c.if_(c.eq(s("sign"), c.k(0, "i8")), c.ret(c.p("timestamp"))),
+        c.if_(c.and_(c.eq(t("nanosecond"), c.k(0, "i32")), _all_zero(c, s, SUBSECOND_FIELDS)), whole),
         c.let("inv", c.call("span_to_invariant_duration", c.p("span"))),
         d.sd_add(
             c,
@@ -220,8 +217,8 @@ _span_forms("offset", OFFSET, False)
 def offset_until(c):
     """jiff's `Offset::until`: a span of the seconds from the offset to the other (`Span::new().seconds(..)`)."""
     diff = lambda: c.v("diff")  # noqa: E731
-    fields = {f: _k(c, 0, p) for f, p, _ in sp.FIELDS}
-    fields["seconds"] = c.if_(c.lt(diff(), _k(c, 0)), c.neg(diff()), diff())
+    fields = {f: c.k(0, p) for f, p, _ in sp.FIELDS}
+    fields["seconds"] = c.if_(c.lt(diff(), c.k64(0)), c.neg(diff()), diff())
     seconds = lambda name: c.wrap(c.get(c.p(name), "seconds"), "i64")  # noqa: E731
     return c.seq(
         c.let("diff", c.sub(seconds("other"), seconds("offset"))),
@@ -242,7 +239,7 @@ def offset_round_new(c):
             OFFSET_ROUND,
             smallest=c.enum(UNIT, "second"),
             mode=c.enum(r.ROUND_MODE, "half_expand"),
-            increment=_k(c, 1),
+            increment=c.k64(1),
         )
     )
 
@@ -326,7 +323,7 @@ def zoned_checked_add(c):
     converted = r.call_result(c, "time_zone_to_timestamp", _z(c, "time_zone"), c.v("dt"))
     return c.seq(
         c.let("cal", c.call("span_without_lower", c.p("span"), day())),
-        c.if_(c.eq(c.get(c.v("cal"), "sign"), _k(c, 0, "i8")), time_only),
+        c.if_(c.eq(c.get(c.v("cal"), "sign"), c.k(0, "i8")), time_only),
         _ctx(c, "dt", dt, "zoned_add_datetime"),
         _ctx(c, "start", converted, "zoned_convert_datetime_to_timestamp"),
         _ctx(c, "end", add_ts(c.v("start"), c.call("span_only_lower", c.p("span"), day())), "zoned_add_timestamp"),
@@ -517,7 +514,15 @@ MAXIMAL_TIME = S(**{f: sp._max(f) for f in ["hours", "minutes", "seconds", "mill
 MAXIMAL_TIME_NEG = S(**{f: -sp._max(f) for f in ["hours", "minutes", "seconds", "nanoseconds"]})
 
 # timestamps: by seconds or by the invariant duration, calendar units, the bounds
-_TS = [_ts(0), _ts(1_700_000_000, 5), _ts(-1, -1), TS_MAX, TS_MIN, _ts(TS_MAX["second"]), _ts(TS_MIN["second"] + 1)]
+_TS = [
+    case_ts(0),
+    case_ts(1_700_000_000, 5),
+    case_ts(-1, -1),
+    TS_MAX,
+    TS_MIN,
+    case_ts(TS_MAX["second"]),
+    case_ts(TS_MIN["second"] + 1),
+]
 _TS_SPANS = [
     ZERO,
     S(hours=1),
@@ -556,7 +561,7 @@ case("timestamp_difference_smallest", _BASE, "minute")
 case("timestamp_difference_largest", _BASE, "hour")
 case("timestamp_difference_mode", _BASE, "half_even")
 case("timestamp_difference_increment", _BASE, 5)
-_T_A, _T_B = _ts(_utc(2024, 3, 10, 6, 59, 30), 250_000_000), _ts(_utc(2024, 3, 11, 9, 1, 2), 999)
+_T_A, _T_B = case_ts(case_utc(2024, 3, 10, 6, 59, 30), 250_000_000), case_ts(case_utc(2024, 3, 11, 9, 1, 2), 999)
 for _o, _t in [
     (tdiff(_T_B), _T_A),
     (tdiff(_T_A), _T_B),
@@ -645,24 +650,26 @@ for _o, _b in [
 # zoned datetimes: across gaps and folds (both edges), 23/25-hour days, Apia's skipped day, Lord Howe's half hour,
 # the extremes and every error
 _NY_FIXED = [
-    zoned(_ts(_utc(2024, 3, 9, 7, 30)), NY),  # 2024-03-09 02:30 EST: + 1 day lands in the gap
-    zoned(_ts(_utc(2024, 3, 10, 6, 30)), NY),  # 01:30 EST, the hour before the gap
-    zoned(_ts(_utc(2024, 3, 10, 6, 59, 59), 999_999_999), NY),  # the last instant before the gap
-    zoned(_ts(_utc(2024, 3, 10, 5)), NY),  # midnight of the 23-hour day
-    zoned(_ts(_utc(2024, 11, 2, 5, 30)), NY),  # 2024-11-02 01:30 EDT: + 1 day lands in the fold
-    zoned(_ts(_utc(2024, 11, 3, 5, 30)), NY),  # 01:30 EDT, the fold's first
-    zoned(_ts(_utc(2024, 11, 3, 6, 30)), NY),  # 01:30 EST, the fold's second
-    zoned(_ts(_utc(2024, 11, 3, 4)), NY),  # midnight of the 25-hour day
-    zoned(_ts(_utc(2024, 1, 31, 17)), NY),
+    zoned(case_ts(case_utc(2024, 3, 9, 7, 30)), NY),  # 2024-03-09 02:30 EST: + 1 day lands in the gap
+    zoned(case_ts(case_utc(2024, 3, 10, 6, 30)), NY),  # 01:30 EST, the hour before the gap
+    zoned(case_ts(case_utc(2024, 3, 10, 6, 59, 59), 999_999_999), NY),  # the last instant before the gap
+    zoned(case_ts(case_utc(2024, 3, 10, 5)), NY),  # midnight of the 23-hour day
+    zoned(case_ts(case_utc(2024, 11, 2, 5, 30)), NY),  # 2024-11-02 01:30 EDT: + 1 day lands in the fold
+    zoned(case_ts(case_utc(2024, 11, 3, 5, 30)), NY),  # 01:30 EDT, the fold's first
+    zoned(case_ts(case_utc(2024, 11, 3, 6, 30)), NY),  # 01:30 EST, the fold's second
+    zoned(case_ts(case_utc(2024, 11, 3, 4)), NY),  # midnight of the 25-hour day
+    zoned(case_ts(case_utc(2024, 1, 31, 17)), NY),
 ]
-_APIA = zoned(_ts(_utc(2011, 12, 29, 22)), APIA)  # 2011-12-29 12:00 -10: the next day is skipped
+_APIA = zoned(case_ts(case_utc(2011, 12, 29, 22)), APIA)  # 2011-12-29 12:00 -10: the next day is skipped
 _LH = [
-    zoned(_ts(_utc(2024, 4, 5, 14, 45)), LORD_HOWE),  # 2024-04-06 01:45 +11: + 1 day lands in the half-hour fold
-    zoned(_ts(_utc(2024, 10, 4, 15, 15)), LORD_HOWE),  # 2024-10-05 02:15 +10:30: + 1 day lands in the gap
-    zoned(_ts(_utc(2024, 4, 6, 14, 45)), LORD_HOWE),  # 01:45 +11, the fold's first
+    zoned(
+        case_ts(case_utc(2024, 4, 5, 14, 45)), LORD_HOWE
+    ),  # 2024-04-06 01:45 +11: + 1 day lands in the half-hour fold
+    zoned(case_ts(case_utc(2024, 10, 4, 15, 15)), LORD_HOWE),  # 2024-10-05 02:15 +10:30: + 1 day lands in the gap
+    zoned(case_ts(case_utc(2024, 4, 6, 14, 45)), LORD_HOWE),  # 01:45 +11, the fold's first
 ]
-_EST = zoned(_ts(_utc(2024, 3, 9, 7, 30)), EST)
-_SP = zoned(_ts(_utc(2018, 11, 3, 14)), SAO_PAULO)  # 2018-11-04 has no midnight
+_EST = zoned(case_ts(case_utc(2024, 3, 9, 7, 30)), EST)
+_SP = zoned(case_ts(case_utc(2018, 11, 3, 14)), SAO_PAULO)  # 2018-11-04 has no midnight
 _EDGE = [
     zoned(TS_MAX, UTC),
     zoned(TS_MIN, UTC),
@@ -670,7 +677,7 @@ _EDGE = [
     zoned(TS_MIN, F_MIN),
     zoned(TS_MAX, F_MIN),
     zoned(TS_MIN, F_MAX),
-    zoned(_ts(_utc(9999, 12, 30, 21)), UTC),
+    zoned(case_ts(case_utc(9999, 12, 30, 21)), UTC),
 ]
 _ZONED_SPANS = [
     S(days=1),
@@ -727,20 +734,20 @@ case("zoned_round_smallest", RB(), "hour")
 case("zoned_round_mode", RB(), "trunc")
 case("zoned_round_increment", RB(), 15)
 _ROUND_ZONED = [
-    zoned(_ts(_utc(2024, 3, 10, 6, 30)), NY),  # 01:30 EST, half an hour before the gap
-    zoned(_ts(_utc(2024, 3, 10, 6, 45)), NY),
-    zoned(_ts(_utc(2024, 11, 3, 5, 40)), NY),  # 01:40 EDT
-    zoned(_ts(_utc(2024, 11, 3, 6, 40)), NY),  # 01:40 EST
-    zoned(_ts(_utc(2024, 3, 10, 16)), NY),  # 12:00 EDT on the 23-hour day: 11 of 23 hours
-    zoned(_ts(_utc(2024, 3, 10, 16, 30)), NY),  # 11.5 of 23 hours
-    zoned(_ts(_utc(2024, 11, 3, 16, 30)), NY),  # 11:30 EST on the 25-hour day: 12.5 of 25 hours
-    zoned(_ts(_utc(2024, 11, 3, 16, 29)), NY),
-    zoned(_ts(_utc(2011, 12, 29, 22)), APIA),
-    zoned(_ts(_utc(2011, 12, 31, 10)), APIA),
-    zoned(_ts(_utc(2024, 4, 6, 14, 50)), LORD_HOWE),  # 01:50 +11 (the fold's first)
-    zoned(_ts(_utc(2024, 4, 6, 15, 20)), LORD_HOWE),  # 01:50 +10:30 (the fold's second)
-    zoned(_ts(_utc(2024, 4, 6, 1)), LORD_HOWE),  # noon of the 24.5-hour day
-    zoned(_ts(_utc(2018, 11, 4, 14)), SAO_PAULO),  # noon of the day starting at 01:00
+    zoned(case_ts(case_utc(2024, 3, 10, 6, 30)), NY),  # 01:30 EST, half an hour before the gap
+    zoned(case_ts(case_utc(2024, 3, 10, 6, 45)), NY),
+    zoned(case_ts(case_utc(2024, 11, 3, 5, 40)), NY),  # 01:40 EDT
+    zoned(case_ts(case_utc(2024, 11, 3, 6, 40)), NY),  # 01:40 EST
+    zoned(case_ts(case_utc(2024, 3, 10, 16)), NY),  # 12:00 EDT on the 23-hour day: 11 of 23 hours
+    zoned(case_ts(case_utc(2024, 3, 10, 16, 30)), NY),  # 11.5 of 23 hours
+    zoned(case_ts(case_utc(2024, 11, 3, 16, 30)), NY),  # 11:30 EST on the 25-hour day: 12.5 of 25 hours
+    zoned(case_ts(case_utc(2024, 11, 3, 16, 29)), NY),
+    zoned(case_ts(case_utc(2011, 12, 29, 22)), APIA),
+    zoned(case_ts(case_utc(2011, 12, 31, 10)), APIA),
+    zoned(case_ts(case_utc(2024, 4, 6, 14, 50)), LORD_HOWE),  # 01:50 +11 (the fold's first)
+    zoned(case_ts(case_utc(2024, 4, 6, 15, 20)), LORD_HOWE),  # 01:50 +10:30 (the fold's second)
+    zoned(case_ts(case_utc(2024, 4, 6, 1)), LORD_HOWE),  # noon of the 24.5-hour day
+    zoned(case_ts(case_utc(2018, 11, 4, 14)), SAO_PAULO),  # noon of the day starting at 01:00
     _EST,
 ]
 for _zd in _ROUND_ZONED:

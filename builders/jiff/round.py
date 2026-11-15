@@ -136,7 +136,7 @@ def unit_rank(c):
 
 @fn("unit_duration", [("unit", UNIT)], d.SD, fallible=True)
 def unit_duration(c):
-    arms = [(u, c.ret(d.sd_value(c, d.k64(c, s), d.k32(c, n)))) for u, (s, n) in UNIT_DURATIONS.items()]
+    arms = [(u, c.ret(d.sd_value(c, c.k64(s), c.k32(n)))) for u, (s, n) in UNIT_DURATIONS.items()]
     arms += [(u, c.fail("unit_duration_variable", c.p("unit"))) for u in ["month", "year"]]
     return c.match(c.p("unit"), arms)
 
@@ -389,7 +389,7 @@ def timestamp_round(c):
 
 def _time_nanos(c, sd):
     """The i64 nanoseconds of the signed duration `sd()` (a thunk) within a civil day."""
-    return c.add(c.mul(c.get(sd(), "secs"), d.k64(c, NANOS_PER_SEC)), c.wrap(c.get(sd(), "nanos"), "i64"))
+    return c.add(c.mul(c.get(sd(), "secs"), c.k64(NANOS_PER_SEC)), c.wrap(c.get(sd(), "nanos"), "i64"))
 
 
 @fn(
@@ -412,7 +412,7 @@ def time_round(c):
     return c.seq(
         _increment(c, "time"),
         _rounded(c, nanos),
-        c.if_(c.eq(c.get(r(), "secs"), d.k64(c, SECS_PER_CIVIL_DAY)), c.ret(c.call("time_min"))),
+        c.if_(c.eq(c.get(r(), "secs"), c.k64(SECS_PER_CIVIL_DAY)), c.ret(c.call("time_min"))),
         c.ret(c.call("time_nanosecond_to_time", _time_nanos(c, r))),
     )
 
@@ -436,7 +436,7 @@ def time_round(c):
 def datetime_round(c):
     """jiff's `DateTimeRound::round`, whose rounded days take the sign of the year (0 in year 0)."""
     o = _options(c)
-    k = lambda n: d.k64(c, n)  # noqa: E731
+    k = lambda n: c.k64(n)  # noqa: E731
     r = lambda: c.v("rounded")  # noqa: E731
     dt_ = lambda *f: c.get(c.p("datetime"), *f)  # noqa: E731
     year = lambda: dt_("date", "year")  # noqa: E731
@@ -633,10 +633,6 @@ def rust_builder(name, b, more=""):
     return "{}::new().smallest(jiff::Unit::{}).mode(jiff::RoundMode::{}).increment({}){}".format(
         name, RUST_UNITS[b["smallest"]], RUST_MODES[b["mode"]], b["increment"], more
     )
-
-
-def _rust_sd(a):
-    return "jiff::SignedDuration::new({secs}, {nanos})".format(**a)
 
 
 ORACLE = {

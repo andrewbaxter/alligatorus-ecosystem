@@ -26,7 +26,6 @@ union can't hold itself). The CRC32 checksum (jiff's equality of time zones) isn
 
 import calendar
 import struct as pystruct
-import time
 
 from . import tzif_data
 from .civil import DATE, DATETIME, TIME
@@ -45,7 +44,8 @@ from .spec import (
     option,
     struct,
 )
-from .text import TEXT, k64
+from .spec import case_ts, case_utc, case_wall, case_wall_of
+from .text import TEXT
 from .timestamp import TS
 
 BYTES = "bytes"
@@ -148,10 +148,6 @@ HEADER_LEN = 44
 FOOTER_SCAN = 1024
 
 
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _byte(c, at):
     """The byte of the parameter `data` at `at` (an i64 within the data), as an i64."""
     return c.wrap(c.call("bytes_byte", c.p("data"), at), "i64")
@@ -169,12 +165,12 @@ def _tz(c, *fields):
 def _for(c, label, index, end, *stmts):
     """`for <index> in 0..end()`: the i64 local `index` (bound here) counting up to `end()` (a thunk)."""
     return c.seq(
-        c.let(index, k64(c, 0)),
+        c.let(index, c.k64(0)),
         c.loop(
             label,
             c.if_(c.ge(c.v(index), end()), c.brk(label)),
             *stmts,
-            c.set(c.v(index), c.add(c.v(index), k64(c, 1))),
+            c.set(c.v(index), c.add(c.v(index), c.k64(1))),
         ),
     )
 
@@ -187,7 +183,7 @@ def tzif_u32(c):
     """The big-endian u32 at `at`."""
     out = _byte(c, c.p("at"))
     for k in range(1, 4):
-        out = c.add(c.mul(out, k64(c, 256)), _byte(c, c.add(c.p("at"), k64(c, k))))
+        out = c.add(c.mul(out, c.k64(256)), _byte(c, c.add(c.p("at"), c.k64(k))))
     return c.ret(out)
 
 
@@ -196,7 +192,7 @@ def tzif_i32(c):
     """The big-endian i32 at `at`, as an i64."""
     return c.seq(
         c.let("u", c.call("tzif_u32", c.p("data"), c.p("at"))),
-        c.ret(c.if_(c.ge(c.v("u"), k64(c, 2**31)), c.sub(c.v("u"), k64(c, 2**32)), c.v("u"))),
+        c.ret(c.if_(c.ge(c.v("u"), c.k64(2**31)), c.sub(c.v("u"), c.k64(2**32)), c.v("u"))),
     )
 
 
@@ -205,8 +201,8 @@ def tzif_i64(c):
     """The big-endian i64 at `at`: its high half (signed) times 2^32 plus its low half, which never overflows."""
     return c.ret(
         c.add(
-            c.mul(c.call("tzif_i32", c.p("data"), c.p("at")), k64(c, 2**32)),
-            c.call("tzif_u32", c.p("data"), c.add(c.p("at"), k64(c, 4))),
+            c.mul(c.call("tzif_i32", c.p("data"), c.p("at")), c.k64(2**32)),
+            c.call("tzif_u32", c.p("data"), c.add(c.p("at"), c.k64(4))),
         )
     )
 
@@ -219,20 +215,20 @@ def tzif_i64(c):
 )
 def tzif_transition_second(c):
     """The Unix second of transition `j` (0 is jiff-core's dummy, `Timestamp::MIN`), clamped to the timestamps."""
-    at = c.add(_tz(c, "block", "times"), c.mul(c.sub(c.p("j"), k64(c, 1)), _tz(c, "block", "time_size")))
+    at = c.add(_tz(c, "block", "times"), c.mul(c.sub(c.p("j"), c.k64(1)), _tz(c, "block", "time_size")))
     return c.seq(
-        c.if_(c.eq(c.p("j"), k64(c, 0)), c.ret(k64(c, UNIX_EPOCH_SECONDS_MIN))),
+        c.if_(c.eq(c.p("j"), c.k64(0)), c.ret(c.k64(UNIX_EPOCH_SECONDS_MIN))),
         c.let("at", at),
         c.let(
             "s",
             c.if_(
-                c.eq(_tz(c, "block", "time_size"), k64(c, 4)),
+                c.eq(_tz(c, "block", "time_size"), c.k64(4)),
                 c.call("tzif_i32", c.p("data"), c.v("at")),
                 c.call("tzif_i64", c.p("data"), c.v("at")),
             ),
         ),
-        c.if_(c.lt(c.v("s"), k64(c, UNIX_EPOCH_SECONDS_MIN)), c.ret(k64(c, UNIX_EPOCH_SECONDS_MIN))),
-        c.if_(c.gt(c.v("s"), k64(c, UNIX_EPOCH_SECONDS_MAX)), c.ret(k64(c, UNIX_EPOCH_SECONDS_MAX))),
+        c.if_(c.lt(c.v("s"), c.k64(UNIX_EPOCH_SECONDS_MIN)), c.ret(c.k64(UNIX_EPOCH_SECONDS_MIN))),
+        c.if_(c.gt(c.v("s"), c.k64(UNIX_EPOCH_SECONDS_MAX)), c.ret(c.k64(UNIX_EPOCH_SECONDS_MAX))),
         c.ret(c.v("s")),
     )
 
@@ -241,8 +237,8 @@ def tzif_transition_second(c):
 def tzif_transition_type(c):
     """The local time type of transition `j` (the dummy's is 0)."""
     return c.seq(
-        c.if_(c.eq(c.p("j"), k64(c, 0)), c.ret(k64(c, 0))),
-        c.ret(_byte(c, c.sub(c.add(_tz(c, "block", "types"), c.p("j")), k64(c, 1)))),
+        c.if_(c.eq(c.p("j"), c.k64(0)), c.ret(c.k64(0))),
+        c.ret(_byte(c, c.sub(c.add(_tz(c, "block", "types"), c.p("j")), c.k64(1)))),
     )
 
 
@@ -256,7 +252,7 @@ def tzif_type_offset(c):
     """The offset of transition `j`'s local time type."""
     return c.seq(
         c.let("t", c.call("tzif_transition_type", c.p("data"), c.p("tz"), c.p("j"))),
-        c.let("at", c.add(_tz(c, "block", "infos"), c.mul(c.v("t"), k64(c, 6)))),
+        c.let("at", c.add(_tz(c, "block", "infos"), c.mul(c.v("t"), c.k64(6)))),
         c.ret(c.new(OFFSET, seconds=c.wrap(c.call("tzif_i32", c.p("data"), c.v("at")), "i32"))),
     )
 
@@ -273,18 +269,18 @@ def tzif_type_info(c):
     chars = lambda: _tz(c, "block", "chars")  # noqa: E731
     return c.seq(
         c.let("t", c.call("tzif_transition_type", c.p("data"), c.p("tz"), c.p("j"))),
-        c.let("at", c.add(_tz(c, "block", "infos"), c.mul(c.v("t"), k64(c, 6)))),
-        c.let("start", c.add(chars(), _byte(c, c.add(c.v("at"), k64(c, 5))))),
+        c.let("at", c.add(_tz(c, "block", "infos"), c.mul(c.v("t"), c.k64(6)))),
+        c.let("start", c.add(chars(), _byte(c, c.add(c.v("at"), c.k64(5))))),
         c.let("end", c.v("start")),
         c.loop(
             "nul",
-            c.if_(c.eq(_byte(c, c.v("end")), k64(c, 0)), c.brk("nul")),
-            c.set(c.v("end"), c.add(c.v("end"), k64(c, 1))),
+            c.if_(c.eq(_byte(c, c.v("end")), c.k64(0)), c.brk("nul")),
+            c.set(c.v("end"), c.add(c.v("end"), c.k64(1))),
         ),
         c.let(
             "dst",
             c.if_(
-                c.eq(_byte(c, c.add(c.v("at"), k64(c, 4))), k64(c, 1)),
+                c.eq(_byte(c, c.add(c.v("at"), c.k64(4))), c.k64(1)),
                 c.enum(DST_KIND, "yes"),
                 c.enum(DST_KIND, "no"),
             ),
@@ -315,7 +311,7 @@ def tzif_transition(c):
         c.ret(
             c.new(
                 TRANSITION,
-                timestamp=c.new(TS, second=c.v("s"), nanosecond=k32(c, 0)),
+                timestamp=c.new(TS, second=c.v("s"), nanosecond=c.k32(0)),
                 offset=info("offset"),
                 abbreviation=info("abbreviation"),
                 dst=info("dst"),
@@ -329,7 +325,7 @@ def _datetime_min(c):
     return c.new(
         DATETIME,
         date=c.new(DATE, year=c.k(-9999, "i16"), month=c.k(1, "i8"), day=c.k(1, "i8")),
-        time=c.new(TIME, hour=c.k(0, "i8"), minute=c.k(0, "i8"), second=c.k(0, "i8"), subsec_nanosecond=k32(c, 0)),
+        time=c.new(TIME, hour=c.k(0, "i8"), minute=c.k(0, "i8"), second=c.k(0, "i8"), subsec_nanosecond=c.k32(0)),
     )
 
 
@@ -342,7 +338,7 @@ def tzif_datetime_second(c):
         c.new(
             DATETIME,
             date=c.new(DATE, year=d("year"), month=d("month"), day=d("day")),
-            time=c.new(TIME, hour=t("hour"), minute=t("minute"), second=t("second"), subsec_nanosecond=k32(c, 0)),
+            time=c.new(TIME, hour=t("hour"), minute=t("minute"), second=t("second"), subsec_nanosecond=c.k32(0)),
         )
     )
 
@@ -376,13 +372,13 @@ def tzif_civil(c):
         return c.ret(c.new(CIVIL, kind=c.enum(KIND, kind), start=start, end=end))
 
     return c.seq(
-        c.if_(c.eq(c.p("j"), k64(c, 0)), civil("unambiguous", _datetime_min(c), _datetime_min(c))),
+        c.if_(c.eq(c.p("j"), c.k64(0)), civil("unambiguous", _datetime_min(c), _datetime_min(c))),
         c.let(
             "ts",
-            c.new(TS, second=c.call("tzif_transition_second", c.p("data"), c.p("tz"), c.p("j")), nanosecond=k32(c, 0)),
+            c.new(TS, second=c.call("tzif_transition_second", c.p("data"), c.p("tz"), c.p("j")), nanosecond=c.k32(0)),
         ),
         c.let("off", c.call("tzif_type_offset", c.p("data"), c.p("tz"), c.p("j"))),
-        c.let("prev", c.call("tzif_type_offset", c.p("data"), c.p("tz"), c.sub(c.p("j"), k64(c, 1)))),
+        c.let("prev", c.call("tzif_type_offset", c.p("data"), c.p("tz"), c.sub(c.p("j"), c.k64(1)))),
         c.if_(c.eq(off("prev"), off("off")), civil("unambiguous", at("prev"), at("prev"))),
         c.if_(c.lt(off("prev"), off("off")), civil("gap", at("prev"), at("off"))),
         civil("fold", at("off"), at("prev")),
@@ -407,12 +403,12 @@ def _search(c, cmp):
     """Rust's `binary_search_by` over the transitions (`timecnt + 1`, the dummy first) with `cmp(index)` (an i8 or
     i64 expression: the element's order against the target), as it is written in Rust 1.99's core."""
     return c.seq(
-        c.let("size", c.add(_tz(c, "header", "timecnt"), k64(c, 1))),
-        c.let("base", k64(c, 0)),
+        c.let("size", c.add(_tz(c, "header", "timecnt"), c.k64(1))),
+        c.let("base", c.k64(0)),
         c.loop(
             "search",
-            c.if_(c.le(c.v("size"), k64(c, 1)), c.brk("search")),
-            c.let("half", c.div(c.v("size"), k64(c, 2))),
+            c.if_(c.le(c.v("size"), c.k64(1)), c.brk("search")),
+            c.let("half", c.div(c.v("size"), c.k64(2))),
             c.let("mid", c.add(c.v("base"), c.v("half"))),
             c.if_(c.le(cmp(c.v("mid")), c.v("zero")), c.set(c.v("base"), c.v("mid"))),
             c.set(c.v("size"), c.sub(c.v("size"), c.v("half"))),
@@ -423,7 +419,7 @@ def _search(c, cmp):
             c.new(
                 SEARCH,
                 found=c.k(False, "bool"),
-                index=c.if_(c.lt(c.v("last"), c.v("zero")), c.add(c.v("base"), k64(c, 1)), c.v("base")),
+                index=c.if_(c.lt(c.v("last"), c.v("zero")), c.add(c.v("base"), c.k64(1)), c.v("base")),
             )
         ),
     )
@@ -439,7 +435,7 @@ def tzif_search_second(c):
     """`timestamps.binary_search(&second)` (the element's order is its difference with `second`, which can't
     overflow: both are timestamps' seconds)."""
     return c.seq(
-        c.let("zero", k64(c, 0)),
+        c.let("zero", c.k64(0)),
         _search(c, lambda j: c.sub(c.call("tzif_transition_second", c.p("data"), c.p("tz"), j), c.p("second"))),
     )
 
@@ -480,7 +476,7 @@ def tzif_local_index(c):
             c.if_(
                 c.get(c.v("s"), "found"),
                 c.get(c.v("s"), "index"),
-                c.sub(c.get(c.v("s"), "index"), k64(c, 1)),
+                c.sub(c.get(c.v("s"), "index"), c.k64(1)),
             )
         ),
     )
@@ -538,7 +534,7 @@ def tzif_to_ambiguous_offset(c):
     this = lambda: c.v("this")  # noqa: E731
 
     def ambiguous(kind):
-        before = c.call("tzif_type_offset", c.p("data"), c.p("tz"), c.sub(this(), k64(c, 1)))
+        before = c.call("tzif_type_offset", c.p("data"), c.p("tz"), c.sub(this(), c.k64(1)))
         pair = c.new(AMBIGUOUS_PAIR, before=before, after=c.v("off"))
         return c.if_(
             c.call("posix_datetime_lt", c.v("dtt"), c.get(c.v("civil"), "end")),
@@ -550,7 +546,7 @@ def tzif_to_ambiguous_offset(c):
         c.let("s", c.call("tzif_search_civil", c.p("data"), c.p("tz"), c.v("dtt"))),
         c.let(
             "this",
-            c.if_(c.get(c.v("s"), "found"), c.get(c.v("s"), "index"), c.sub(c.get(c.v("s"), "index"), k64(c, 1))),
+            c.if_(c.get(c.v("s"), "found"), c.get(c.v("s"), "index"), c.sub(c.get(c.v("s"), "index"), c.k64(1))),
         ),
         c.let("civil", c.call("tzif_civil", c.p("data"), c.p("tz"), this())),
         c.let("off", c.call("tzif_type_offset", c.p("data"), c.p("tz"), this())),
@@ -581,16 +577,16 @@ def tzif_previous_transition(c):
     return c.seq(
         c.let("second", ts("second")),
         c.if_(
-            c.ne(ts("nanosecond"), k32(c, 0)),
+            c.ne(ts("nanosecond"), c.k32(0)),
             c.if_(
-                c.ge(c.v("second"), k64(c, UNIX_EPOCH_SECONDS_MAX)),
-                c.set(c.v("second"), k64(c, UNIX_EPOCH_SECONDS_MAX)),
-                c.set(c.v("second"), c.add(c.v("second"), k64(c, 1))),
+                c.ge(c.v("second"), c.k64(UNIX_EPOCH_SECONDS_MAX)),
+                c.set(c.v("second"), c.k64(UNIX_EPOCH_SECONDS_MAX)),
+                c.set(c.v("second"), c.add(c.v("second"), c.k64(1))),
             ),
         ),
         c.let("s", c.call("tzif_search_second", c.p("data"), c.p("tz"), c.v("second"))),
-        c.let("index", c.sub(c.get(c.v("s"), "index"), k64(c, 1))),
-        c.if_(c.le(c.v("index"), k64(c, 0)), c.ret(c.none(O_TRANSITION))),
+        c.let("index", c.sub(c.get(c.v("s"), "index"), c.k64(1))),
+        c.if_(c.le(c.v("index"), c.k64(0)), c.ret(c.none(O_TRANSITION))),
         c.if_(
             c.eq(c.v("index"), _tz(c, "header", "timecnt")),
             c.match(_tz(c, "posix_tz"), [("some", posix_prev), ("none", c.seq())], bind="posix"),
@@ -613,9 +609,9 @@ def tzif_next_transition(c):
         c.let("s", c.call("tzif_search_second", c.p("data"), c.p("tz"), c.get(c.p("timestamp"), "second"))),
         c.let(
             "index",
-            c.if_(c.get(c.v("s"), "found"), c.add(c.get(c.v("s"), "index"), k64(c, 1)), c.get(c.v("s"), "index")),
+            c.if_(c.get(c.v("s"), "found"), c.add(c.get(c.v("s"), "index"), c.k64(1)), c.get(c.v("s"), "index")),
         ),
-        c.if_(c.eq(c.v("index"), k64(c, 0)), c.ret(c.none(O_TRANSITION))),
+        c.if_(c.eq(c.v("index"), c.k64(0)), c.ret(c.none(O_TRANSITION))),
         c.if_(
             c.gt(c.v("index"), n()),
             c.match(
@@ -637,9 +633,9 @@ def tzif_next_transition(c):
 @fn("tzif_is_possibly_tzif", [("data", BYTES)], "bool", calls=["bytes_len", "bytes_byte"])
 def tzif_is_possibly_tzif(c):
     """jiff-core's `is_possibly_tzif`: the data starts with `TZif`."""
-    stmts = [c.if_(c.lt(_len(c), k64(c, 4)), c.ret(c.k(False, "bool")))]
+    stmts = [c.if_(c.lt(_len(c), c.k64(4)), c.ret(c.k(False, "bool")))]
     for i, ch in enumerate("TZif"):
-        stmts.append(c.if_(c.ne(_byte(c, k64(c, i)), k64(c, ord(ch))), c.ret(c.k(False, "bool"))))
+        stmts.append(c.if_(c.ne(_byte(c, c.k64(i)), c.k64(ord(ch))), c.ret(c.k(False, "bool"))))
     return c.seq(*stmts, c.ret(c.k(True, "bool")))
 
 
@@ -652,28 +648,26 @@ def _header_fn(name, variant):
             return c.fail(variant, c.enum(HEADER_ERROR, kind))
 
         def count(k):
-            return c.call("tzif_u32", c.p("data"), c.add(c.p("at"), k64(c, 20 + 4 * k)))
+            return c.call("tzif_u32", c.p("data"), c.add(c.p("at"), c.k64(20 + 4 * k)))
 
         magic = [
-            c.if_(c.ne(_byte(c, c.add(c.p("at"), k64(c, i))), k64(c, ord(ch))), fail("mismatch_magic"))
+            c.if_(c.ne(_byte(c, c.add(c.p("at"), c.k64(i))), c.k64(ord(ch))), fail("mismatch_magic"))
             for i, ch in enumerate("TZif")
         ]
         names = ["isutcnt", "isstdcnt", "leapcnt", "timecnt", "typecnt", "charcnt"]
         typecnt = lambda: c.v("typecnt")  # noqa: E731
         return c.seq(
-            c.if_(c.lt(c.sub(_len(c), c.p("at")), k64(c, HEADER_LEN)), fail("too_short")),
+            c.if_(c.lt(c.sub(_len(c), c.p("at")), c.k64(HEADER_LEN)), fail("too_short")),
             *magic,
             *[c.let(n, count(k)) for k, n in enumerate(names)],
-            c.if_(c.and_(c.ne(c.v("isutcnt"), k64(c, 0)), c.ne(c.v("isutcnt"), typecnt())), fail("mismatch_ut_type")),
-            c.if_(
-                c.and_(c.ne(c.v("isstdcnt"), k64(c, 0)), c.ne(c.v("isstdcnt"), typecnt())), fail("mismatch_std_type")
-            ),
-            c.if_(c.lt(typecnt(), k64(c, 1)), fail("zero_type")),
-            c.if_(c.lt(c.v("charcnt"), k64(c, 1)), fail("zero_char")),
+            c.if_(c.and_(c.ne(c.v("isutcnt"), c.k64(0)), c.ne(c.v("isutcnt"), typecnt())), fail("mismatch_ut_type")),
+            c.if_(c.and_(c.ne(c.v("isstdcnt"), c.k64(0)), c.ne(c.v("isstdcnt"), typecnt())), fail("mismatch_std_type")),
+            c.if_(c.lt(typecnt(), c.k64(1)), fail("zero_type")),
+            c.if_(c.lt(c.v("charcnt"), c.k64(1)), fail("zero_char")),
             c.ret(
                 c.new(
                     HEADER,
-                    version=c.call("bytes_byte", c.p("data"), c.add(c.p("at"), k64(c, 4))),
+                    version=c.call("bytes_byte", c.p("data"), c.add(c.p("at"), c.k64(4))),
                     **{n: c.v(n) for n in names},
                 )
             ),
@@ -692,17 +686,17 @@ def tzif_utf8_valid(c):
     b = lambda: v("b")  # noqa: E731
 
     def within(x, lo, hi):
-        return c.and_(c.ge(x, k64(c, lo)), c.le(x, k64(c, hi)))
+        return c.and_(c.ge(x, c.k64(lo)), c.le(x, c.k64(hi)))
 
     def lead(cond, width, lo=0x80, hi=0xBF):
         return c.if_(
             cond,
-            c.seq(c.set(v("w"), k64(c, width)), c.set(v("lo"), k64(c, lo)), c.set(v("hi"), k64(c, hi))),
+            c.seq(c.set(v("w"), c.k64(width)), c.set(v("lo"), c.k64(lo)), c.set(v("hi"), c.k64(hi))),
         )
 
     def cont(k):
         return c.if_(
-            c.and_(c.gt(v("w"), k64(c, k)), c.not_(within(_byte(c, c.add(v("i"), k64(c, k))), 0x80, 0xBF))),
+            c.and_(c.gt(v("w"), c.k64(k)), c.not_(within(_byte(c, c.add(v("i"), c.k64(k))), 0x80, 0xBF))),
             c.ret(c.k(False, "bool")),
         )
 
@@ -712,26 +706,26 @@ def tzif_utf8_valid(c):
             "chars",
             c.if_(c.ge(v("i"), c.p("end")), c.brk("chars")),
             c.let("b", _byte(c, v("i"))),
-            c.let("w", k64(c, 0)),
-            c.let("lo", k64(c, 0x80)),
-            c.let("hi", k64(c, 0xBF)),
-            lead(c.lt(b(), k64(c, 0x80)), 1),
+            c.let("w", c.k64(0)),
+            c.let("lo", c.k64(0x80)),
+            c.let("hi", c.k64(0xBF)),
+            lead(c.lt(b(), c.k64(0x80)), 1),
             lead(within(b(), 0xC2, 0xDF), 2),
-            lead(c.eq(b(), k64(c, 0xE0)), 3, lo=0xA0),
+            lead(c.eq(b(), c.k64(0xE0)), 3, lo=0xA0),
             lead(c.or_(within(b(), 0xE1, 0xEC), within(b(), 0xEE, 0xEF)), 3),
-            lead(c.eq(b(), k64(c, 0xED)), 3, hi=0x9F),
-            lead(c.eq(b(), k64(c, 0xF0)), 4, lo=0x90),
+            lead(c.eq(b(), c.k64(0xED)), 3, hi=0x9F),
+            lead(c.eq(b(), c.k64(0xF0)), 4, lo=0x90),
             lead(within(b(), 0xF1, 0xF3), 4),
-            lead(c.eq(b(), k64(c, 0xF4)), 4, hi=0x8F),
-            c.if_(c.eq(v("w"), k64(c, 0)), c.ret(c.k(False, "bool"))),
+            lead(c.eq(b(), c.k64(0xF4)), 4, hi=0x8F),
+            c.if_(c.eq(v("w"), c.k64(0)), c.ret(c.k(False, "bool"))),
             c.if_(c.gt(c.add(v("i"), v("w")), c.p("end")), c.ret(c.k(False, "bool"))),
             c.if_(
                 c.and_(
-                    c.gt(v("w"), k64(c, 1)),
+                    c.gt(v("w"), c.k64(1)),
                     c.not_(
                         c.and_(
-                            c.ge(_byte(c, c.add(v("i"), k64(c, 1))), v("lo")),
-                            c.le(_byte(c, c.add(v("i"), k64(c, 1))), v("hi")),
+                            c.ge(_byte(c, c.add(v("i"), c.k64(1))), v("lo")),
+                            c.le(_byte(c, c.add(v("i"), c.k64(1))), v("hi")),
                         )
                     ),
                 ),
@@ -779,12 +773,12 @@ def tzif_block_parse(c):
         return c.fail(variant, c.enum(enum_, kind))
 
     def info(k):
-        return c.add(c.add(v("infos"), c.mul(v("t"), k64(c, 6))), k64(c, k))
+        return c.add(c.add(v("infos"), c.mul(v("t"), c.k64(6))), c.k64(k))
 
     def designation():
         start = lambda: v("dstart")  # noqa: E731
         bad = lambda kind: fail("tzif_time_zone_designator", DESIGNATOR_ERROR, kind)  # noqa: E731
-        cont = c.eq(c.rem(c.div(_byte(c, c.add(v("chars"), start())), k64(c, 64)), k64(c, 4)), k64(c, 2))
+        cont = c.eq(c.rem(c.div(_byte(c, c.add(v("chars"), start())), c.k64(64)), c.k64(4)), c.k64(2))
         return c.seq(
             c.let("dstart", _byte(c, info(5))),
             c.if_(c.gt(start(), h("charcnt")), bad("invalid_start")),
@@ -793,10 +787,10 @@ def tzif_block_parse(c):
             c.loop(
                 "nul",
                 c.if_(c.ge(v("dend"), h("charcnt")), bad("missing_nul")),
-                c.if_(c.eq(_byte(c, c.add(v("chars"), v("dend"))), k64(c, 0)), c.brk("nul")),
-                c.set(v("dend"), c.add(v("dend"), k64(c, 1))),
+                c.if_(c.eq(_byte(c, c.add(v("chars"), v("dend"))), c.k64(0)), c.brk("nul")),
+                c.set(v("dend"), c.add(v("dend"), c.k64(1))),
             ),
-            c.if_(c.gt(v("dend"), k64(c, 255)), bad("invalid_end")),
+            c.if_(c.gt(v("dend"), c.k64(255)), bad("invalid_end")),
         )
 
     def indicator(kind):
@@ -804,13 +798,13 @@ def tzif_block_parse(c):
 
     std = lambda: _byte(c, c.add(v("isstd"), v("i")))  # noqa: E731
     ut = lambda: _byte(c, c.add(v("isut"), v("i")))  # noqa: E731
-    is_ = lambda x, n: c.eq(x, k64(c, n))  # noqa: E731
+    is_ = lambda x, n: c.eq(x, c.k64(n))  # noqa: E731
     std_only = _for(
         c,
         "std",
         "i",
         lambda: h("isstdcnt"),
-        c.if_(c.and_(c.ne(std(), k64(c, 0)), c.ne(std(), k64(c, 1))), indicator("invalid_std_wall_indicator")),
+        c.if_(c.and_(c.ne(std(), c.k64(0)), c.ne(std(), c.k64(1))), indicator("invalid_std_wall_indicator")),
     )
     both = _for(
         c,
@@ -833,7 +827,7 @@ def tzif_block_parse(c):
             ),
         ),
     )
-    ut_only = _for(c, "ut", "i", lambda: h("isutcnt"), c.if_(c.ne(ut(), k64(c, 0)), indicator("ut_local_non_zero")))
+    ut_only = _for(c, "ut", "i", lambda: h("isutcnt"), c.if_(c.ne(ut(), c.k64(0)), indicator("ut_local_non_zero")))
     no_std, no_ut = is_(h("isstdcnt"), 0), is_(h("isutcnt"), 0)
     return c.seq(
         c.let("len", _len(c)),
@@ -854,7 +848,7 @@ def tzif_block_parse(c):
                 fail("tzif_transition_type", TRANSITION_TYPE_ERROR, "exceeds_local_time_types"),
             ),
         ),
-        *section("infos", lambda: c.mul(h("typecnt"), k64(c, 6)), split("tzif_split_at", "local_time_types")),
+        *section("infos", lambda: c.mul(h("typecnt"), c.k64(6)), split("tzif_split_at", "local_time_types")),
         _for(
             c,
             "offsets",
@@ -878,7 +872,7 @@ def tzif_block_parse(c):
         _for(c, "designations", "t", lambda: h("typecnt"), designation()),
         *section(
             "leaps",
-            lambda: c.mul(h("leapcnt"), c.add(c.p("time_size"), k64(c, 4))),
+            lambda: c.mul(h("leapcnt"), c.add(c.p("time_size"), c.k64(4))),
             split("tzif_split_at", "leap_seconds"),
         ),
         *section(
@@ -919,19 +913,19 @@ def tzif_footer_parse(c):
     return c.seq(
         c.let("len", _len(c)),
         c.if_(c.ge(c.p("at"), v("len")), fail("unexpected_end")),
-        c.if_(c.ne(_byte(c, c.p("at")), k64(c, 10)), fail("mismatch_end")),
-        c.let("start", c.add(c.p("at"), k64(c, 1))),
+        c.if_(c.ne(_byte(c, c.p("at")), c.k64(10)), fail("mismatch_end")),
+        c.let("start", c.add(c.p("at"), c.k64(1))),
         c.let("scan", c.sub(v("len"), v("start"))),
-        c.if_(c.gt(v("scan"), k64(c, FOOTER_SCAN)), c.set(v("scan"), k64(c, FOOTER_SCAN))),
-        c.let("k", k64(c, 0)),
+        c.if_(c.gt(v("scan"), c.k64(FOOTER_SCAN)), c.set(v("scan"), c.k64(FOOTER_SCAN))),
+        c.let("k", c.k64(0)),
         c.loop(
             "nl",
             c.if_(c.ge(v("k"), v("scan")), fail("terminator_not_found")),
-            c.if_(c.eq(_byte(c, c.add(v("start"), v("k"))), k64(c, 10)), c.brk("nl")),
-            c.set(v("k"), c.add(v("k"), k64(c, 1))),
+            c.if_(c.eq(_byte(c, c.add(v("start"), v("k"))), c.k64(10)), c.brk("nl")),
+            c.set(v("k"), c.add(v("k"), c.k64(1))),
         ),
-        c.let("end", c.add(c.add(v("start"), v("k")), k64(c, 1))),
-        c.if_(c.eq(v("k"), k64(c, 0)), c.ret(c.new(FOOTER, posix_tz=c.none(O_TZ), end=v("end")))),
+        c.let("end", c.add(c.add(v("start"), v("k")), c.k64(1))),
+        c.if_(c.eq(v("k"), c.k64(0)), c.ret(c.new(FOOTER, posix_tz=c.none(O_TZ), end=v("end")))),
         c.let(
             "posix", c.call("posix_tz_parse", c.call("bytes_text", c.p("data"), v("start"), c.add(v("start"), v("k"))))
         ),
@@ -956,25 +950,21 @@ def tzif_parse_blocks(c):
         return c.ret(c.new(TZIF, header=header, block=v("block"), posix_tz=posix_tz, end=end))
 
     v1_len = c.add(
-        c.add(c.add(c.mul(h("timecnt"), k64(c, 5)), c.mul(h("typecnt"), k64(c, 6))), h("charcnt")),
-        c.add(c.add(c.mul(h("leapcnt"), k64(c, 8)), h("isstdcnt")), h("isutcnt")),
+        c.add(c.add(c.mul(h("timecnt"), c.k64(5)), c.mul(h("typecnt"), c.k64(6))), h("charcnt")),
+        c.add(c.add(c.mul(h("leapcnt"), c.k64(8)), h("isstdcnt")), h("isutcnt")),
     )
     v1 = c.seq(
-        c.let("block", c.call("tzif_block_parse", c.p("data"), v("h32"), k64(c, HEADER_LEN), k64(c, 4))),
+        c.let("block", c.call("tzif_block_parse", c.p("data"), v("h32"), c.k64(HEADER_LEN), c.k64(4))),
         tzif(v("h32"), c.none(O_TZ), c.get(v("block"), "end")),
     )
     return c.seq(
-        c.let("h32", c.call("tzif_header32_parse", c.p("data"), k64(c, 0))),
-        c.if_(c.eq(h("version"), k32(c, 0)), v1),
+        c.let("h32", c.call("tzif_header32_parse", c.p("data"), c.k64(0))),
+        c.if_(c.eq(h("version"), c.k32(0)), v1),
         c.let("v1_len", v1_len),
-        c.if_(
-            c.gt(v("v1_len"), c.sub(_len(c), k64(c, HEADER_LEN))), c.fail("tzif_split_at", c.enum(SPLIT_ERROR, "v1"))
-        ),
-        c.let("at", c.add(k64(c, HEADER_LEN), v("v1_len"))),
+        c.if_(c.gt(v("v1_len"), c.sub(_len(c), c.k64(HEADER_LEN))), c.fail("tzif_split_at", c.enum(SPLIT_ERROR, "v1"))),
+        c.let("at", c.add(c.k64(HEADER_LEN), v("v1_len"))),
         c.let("h64", c.call("tzif_header64_parse", c.p("data"), v("at"))),
-        c.let(
-            "block", c.call("tzif_block_parse", c.p("data"), v("h64"), c.add(v("at"), k64(c, HEADER_LEN)), k64(c, 8))
-        ),
+        c.let("block", c.call("tzif_block_parse", c.p("data"), v("h64"), c.add(v("at"), c.k64(HEADER_LEN)), c.k64(8))),
         c.let("footer", c.call("tzif_footer_parse", c.p("data"), c.get(v("block"), "end"))),
         tzif(v("h64"), c.get(v("footer"), "posix_tz"), c.get(v("footer"), "end")),
     )
@@ -1006,7 +996,7 @@ def tzif_parse(c):
         c.let("second", c.call("tzif_transition_second", c.p("data"), v("tz"), n())),
         c.let("tinfo", c.call("tzif_type_info", c.p("data"), v("tz"), n())),
         c.let(
-            "pinfo", c.call("posix_tz_to_offset_info", v("posix"), c.new(TS, second=v("second"), nanosecond=k32(c, 0)))
+            "pinfo", c.call("posix_tz_to_offset_info", v("posix"), c.new(TS, second=v("second"), nanosecond=c.k32(0)))
         ),
         c.if_(c.ne(c.get(p("offset"), "seconds"), c.get(t("offset"), "seconds")), fail("offset")),
         c.let("pdst", is_dst(p("dst"))),
@@ -1017,7 +1007,7 @@ def tzif_parse(c):
     return c.seq(
         c.let("tz", c.call("tzif_parse_blocks", c.p("data"))),
         c.if_(
-            c.gt(n(), k64(c, 0)),
+            c.gt(n(), c.k64(0)),
             c.match(c.get(v("tz"), "posix_tz"), [("some", check), ("none", c.seq())], bind="posix"),
         ),
         c.ret(v("tz")),
@@ -1214,25 +1204,8 @@ for _name in list(REAL) + list(GOOD) + list(BAD):
     case("tzif_parse", _name)
 
 
-def _ts(second, nanosecond=0):
-    """A timestamp as jiff-core's `Timestamp::new(second, nanosecond)` makes it: a negative second's subsecond is
-    negative (the value is the struct's, which the port takes as it is)."""
-    if second < 0 < nanosecond:
-        second, nanosecond = second + 1, nanosecond - 1_000_000_000
-    return {"second": second, "nanosecond": nanosecond}
-
-
-def _wall(second, offset):
-    """The civil datetime of the Unix second `second` at the offset `offset` (seconds)."""
-    y, mo, d, h, mi, s = time.gmtime(second + offset)[:6]
-    return {
-        "date": {"year": y, "month": mo, "day": d},
-        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": 0},
-    }
-
-
 def _shift(dt, seconds, nanos=0):
-    out = _wall(calendar.timegm(_parts(dt)) + seconds, 0)
+    out = case_wall_of(calendar.timegm(_parts(dt)) + seconds)
     out["time"]["subsec_nanosecond"] = nanos
     return out
 
@@ -1243,8 +1216,8 @@ def _parts(dt):
     )
 
 
-TS_MIN = _ts(UNIX_EPOCH_SECONDS_MIN)
-TS_MAX = _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
+TS_MIN = case_ts(UNIX_EPOCH_SECONDS_MIN)
+TS_MAX = case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
 WALL_MIN = {
     "date": {"year": -9999, "month": 1, "day": 1},
     "time": {"hour": 0, "minute": 0, "second": 0, "subsec_nanosecond": 0},
@@ -1253,7 +1226,7 @@ WALL_MAX = {
     "date": {"year": 9999, "month": 12, "day": 31},
     "time": {"hour": 23, "minute": 59, "second": 59, "subsec_nanosecond": 999_999_999},
 }
-_EVERY = [TS_MIN, TS_MAX, _ts(0), _ts(-1, -1)]
+_EVERY = [TS_MIN, TS_MAX, case_ts(0), case_ts(-1, -1)]
 
 
 def _transitions(data, t):
@@ -1280,8 +1253,8 @@ def _cases_of(name, picks, extra_ts=(), extra_walls=()):
         s, off, prev = trans[i]
         if not UNIX_EPOCH_SECONDS_MIN < s < UNIX_EPOCH_SECONDS_MAX:
             continue
-        stamps += [_ts(s - 1, 999_999_999), _ts(s), _ts(s + 1)]
-        lo, hi = _wall(s, min(off, prev)), _wall(s, max(off, prev))
+        stamps += [case_ts(s - 1, 999_999_999), case_ts(s), case_ts(s + 1)]
+        lo, hi = case_wall_of(s + min(off, prev)), case_wall_of(s + max(off, prev))
         walls += [_shift(lo, -1, 999_999_999), lo, hi, _shift(hi, -1)] if off != prev else [lo]
     stamps += list(extra_ts)
     walls += list(extra_walls)
@@ -1296,39 +1269,38 @@ def _cases_of(name, picks, extra_ts=(), extra_walls=()):
         case("tzif_to_ambiguous_offset", name, t, dt)
 
 
-def _utc(y, mo, d, h=0, mi=0, s=0):
-    return calendar.timegm((y, mo, d, h, mi, s))
-
-
-def _w(y, mo, d, h=0, mi=0, s=0, ns=0):
-    return {
-        "date": {"year": y, "month": mo, "day": d},
-        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
-    }
-
-
 _cases_of(
     "new_york",
     [0, 1, 100, 173, 174],
-    [_ts(_utc(2024, 3, 10, 7)), _ts(_utc(2024, 11, 3, 6) - 1), _ts(_utc(2024, 7, 1))],
-    [_w(2024, 3, 10, 2, 30), _w(2024, 11, 3, 1, 30), _w(2024, 7, 1)],
+    [case_ts(case_utc(2024, 3, 10, 7)), case_ts(case_utc(2024, 11, 3, 6) - 1), case_ts(case_utc(2024, 7, 1))],
+    [case_wall(2024, 3, 10, 2, 30), case_wall(2024, 11, 3, 1, 30), case_wall(2024, 7, 1)],
 )
 _cases_of(
     "london",
     [0, 158],
-    [_ts(_utc(2024, 3, 31, 1)), _ts(_utc(2024, 10, 27, 1) - 1)],
-    [_w(2024, 3, 31, 1, 30), _w(2024, 10, 27, 1, 30)],
+    [case_ts(case_utc(2024, 3, 31, 1)), case_ts(case_utc(2024, 10, 27, 1) - 1)],
+    [case_wall(2024, 3, 31, 1, 30), case_wall(2024, 10, 27, 1, 30)],
 )
-_cases_of("lord_howe", [1, 55], [_ts(_utc(2024, 10, 5, 15, 30))], [_w(2024, 10, 6, 2, 15), _w(2024, 4, 7, 1, 45)])
+_cases_of(
+    "lord_howe",
+    [1, 55],
+    [case_ts(case_utc(2024, 10, 5, 15, 30))],
+    [case_wall(2024, 10, 6, 2, 15), case_wall(2024, 4, 7, 1, 45)],
+)
 _cases_of("kolkata", [0, 6])
 _cases_of("utc", [])
-_cases_of("honolulu", [5, 6], [], [_w(1947, 6, 8, 2, 15)])
-_cases_of("sao_paulo", [89, 90], [_ts(_utc(2024, 1, 1))], [_w(2019, 2, 16, 23, 30)])
-_cases_of("v1_new_york", [0, 172], [_ts(_utc(2024, 1, 1))], [_w(2024, 11, 3, 1, 30)])
+_cases_of("honolulu", [5, 6], [], [case_wall(1947, 6, 8, 2, 15)])
+_cases_of("sao_paulo", [89, 90], [case_ts(case_utc(2024, 1, 1))], [case_wall(2019, 2, 16, 23, 30)])
+_cases_of("v1_new_york", [0, 172], [case_ts(case_utc(2024, 1, 1))], [case_wall(2024, 11, 3, 1, 30)])
 _cases_of("minimal_v2", [])
-_cases_of("v2_dst_rule_only", [], [_ts(_utc(2024, 3, 10, 7))], [_w(2024, 3, 10, 2, 30), _w(2024, 11, 3, 1, 30)])
-_cases_of("v3_clamped", [2], [_ts(_utc(2024, 7, 1))])
-_cases_of("v4_unsorted", [0, 1, 2, 3, 4], [_ts(250), _ts(1750), _ts(2500)])
+_cases_of(
+    "v2_dst_rule_only",
+    [],
+    [case_ts(case_utc(2024, 3, 10, 7))],
+    [case_wall(2024, 3, 10, 2, 30), case_wall(2024, 11, 3, 1, 30)],
+)
+_cases_of("v3_clamped", [2], [case_ts(case_utc(2024, 7, 1))])
+_cases_of("v4_unsorted", [0, 1, 2, 3, 4], [case_ts(250), case_ts(1750), case_ts(2500)])
 _cases_of("vx_utf8", [0, 1])
 
 # --- the oracle (oracle.py) ---

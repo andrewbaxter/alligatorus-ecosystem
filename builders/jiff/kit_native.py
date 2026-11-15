@@ -169,10 +169,6 @@ def _by_value_order(structs, kind):
     return out
 
 
-def _fn_t(e, params, ret):
-    return e.call(e.fld(e.v("lib"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
-
-
 def _ret_t(sb, f):
     if f.fallible:
         return sb.e.v("ut_" + spec.result_name(f.ret))
@@ -279,10 +275,12 @@ def _kit_body(e, body, f, kind):
     def sub(t):
         return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
 
+    def i32(n):
+        return e.mb.as_(e.n(n), body.prim("i32"))
+
     def tzdb_at(k):
-        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index (tzdb_module.flat_lets)."""
-        four = e.mb.operator_mul(index("i"), e.mb.as_(e.n(4), body.prim("i32")))
-        return e.call_m(e.fld(v("db"), "index"), "at", e.mb.operator_add(four, e.mb.as_(e.n(k), body.prim("i32"))))
+        """The name `i`'s entry `k` in a `tzdb`'s index (kit.tzdb_entry)."""
+        return e.call_m(e.fld(v("db"), "index"), "at", kit.tzdb_entry(e, index("i"), k, i32))
 
     def tzdb_view(field, k):
         return [e.ret(e.call_m(e.fld(v("db"), field), "sub", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
@@ -306,14 +304,10 @@ def _kit_body(e, body, f, kind):
         ],
         "sink_len": lambda: [e.ret(length("w"))],
         "tzdb_len": lambda: [
-            e.ret(
-                wrap(
-                    e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), e.mb.as_(e.n(4), body.prim("i32"))), "i64"
-                )
-            )
+            e.ret(wrap(e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), i32(kit.TZDB_STRIDE)), "i64"))
         ],
-        "tzdb_name": lambda: tzdb_view("names", 0),
-        "tzdb_tzif": lambda: tzdb_view("data", 2),
+        "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
+        "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
         # the record of views on the kit's data (`_tzdb_data`)
         "tzdb_bundled": lambda: [e.ret(e.mb.as_(e.rec(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb")))],
     }
@@ -341,19 +335,8 @@ def _printer_body(e, body, f):
     if not f.fallible:
         return e.seq(e.let("start", e.fld(e.v(w), "len")), call, e.ret(view()))
 
-    def result(variant, value):
-        r = body.union(spec.PRINTER_RESULT)
-        return e.mb.as_(e.call(e.fld(r, variant), value), e.fld(body.union(spec.PRINTER_RESULT), "type"))
-
-    printed = e.match_of(
-        call, "__printed", None, e.p("ok", result("ok", view())), e.p("err", result("err", e.v("__printed")))
-    )
+    printed = kit.printer_result(e, lambda: body.union(spec.PRINTER_RESULT), call, view())
     return e.seq(e.let("start", e.fld(e.v(w), "len")), e.ret(printed))
-
-
-def _exported(f):
-    """Whether the kit exports the function `f`: all but its own sink functions."""
-    return not (spec.is_kit_fn(f) and spec.is_printer(f))
 
 
 def module(e, kind):
@@ -384,11 +367,12 @@ def module(e, kind):
         now_native.setup(e, setup, kind)
     for f in spec.fns_for(kind):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
-        setup.append(e.let("fn_t_" + f.name, _fn_t(e, params, _ret_t(sb, f))))
-        if spec.is_printer(f) and _exported(f):
+        setup.append(e.let("fn_t_" + f.name, kit.fn_t(e, "lib", params, _ret_t(sb, f))))
+        if spec.is_printer(f) and kit.exported(f):
             printed = e.v("ut_" + spec.PRINTER_RESULT) if f.fallible else e.v("t_text")
-            setup.append(e.let("fn_tp_" + f.name, _fn_t(e, [kit.ty_of(sb, ty) for _, ty in f.params], printed)))
-    printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and _exported(f)]
+            params = [kit.ty_of(sb, ty) for _, ty in f.params]
+            setup.append(e.let("fn_tp_" + f.name, kit.fn_t(e, "lib", params, printed)))
+    printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and kit.exported(f)]
     exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS
     exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums(kind) + kit.unions(kind)]
@@ -443,7 +427,7 @@ def module(e, kind):
         )
         x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
         impl("fnp_" + f.name, _printer_body(e, body, f))
-    public = [f for f in spec.fns_for(kind) if _exported(f)]
+    public = [f for f in spec.fns_for(kind) if kit.exported(f)]
     exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
     exports += [p("tzdb", e.v("t_tzdb"))]

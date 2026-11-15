@@ -38,11 +38,11 @@ def ts_value(c, second, nanosecond):
 
 
 def ts_min(c):
-    return ts_value(c, d.k64(c, UNIX_EPOCH_SECONDS_MIN), d.k32(c, 0))
+    return ts_value(c, c.k64(UNIX_EPOCH_SECONDS_MIN), c.k32(0))
 
 
 def ts_max(c):
-    return ts_value(c, d.k64(c, UNIX_EPOCH_SECONDS_MAX), d.k32(c, NANOS_PER_SEC - 1))
+    return ts_value(c, c.k64(UNIX_EPOCH_SECONDS_MAX), c.k32(NANOS_PER_SEC - 1))
 
 
 def as_duration(c, t):
@@ -65,7 +65,7 @@ def ts_parts(c, s, n, out_of_range):
     sv, nv = (lambda: c.v(s)), (lambda: c.v(n))
     return c.seq(
         c.if_(c.not_(c.in_bounds(sv, "unix_epoch_seconds")), out_of_range()),
-        c.if_(c.and_(c.eq(sv(), d.k64(c, UNIX_EPOCH_SECONDS_MIN)), c.lt(nv(), d.k32(c, 0))), out_of_range()),
+        c.if_(c.and_(c.eq(sv(), c.k64(UNIX_EPOCH_SECONDS_MIN)), c.lt(nv(), c.k32(0))), out_of_range()),
         d.balance(c, s, n),
     )
 
@@ -81,14 +81,14 @@ def _fail_seconds(c):
 def ts_time_from_second(c):
     """`TimeSecond::to_time`: the time `second` seconds (in a civil day) after midnight."""
     s = lambda: c.p("second")  # noqa: E731
-    m = c.rem(s(), d.k32(c, 3600))
+    m = c.rem(s(), c.k32(3600))
     return c.ret(
         c.new(
             TIME,
-            hour=c.wrap(c.div(s(), d.k32(c, 3600)), "i8"),
-            minute=c.wrap(c.div(m, d.k32(c, 60)), "i8"),
-            second=c.wrap(c.rem(s(), d.k32(c, 60)), "i8"),
-            subsec_nanosecond=d.k32(c, 0),
+            hour=c.wrap(c.div(s(), c.k32(3600)), "i8"),
+            minute=c.wrap(c.div(m, c.k32(60)), "i8"),
+            second=c.wrap(c.rem(s(), c.k32(60)), "i8"),
+            subsec_nanosecond=c.k32(0),
         )
     )
 
@@ -97,8 +97,8 @@ def ts_time_from_second(c):
 def ts_time_to_second(c):
     """`Time::to_second`: the seconds from midnight to the time (its subsecond part dropped)."""
     t = lambda f: c.wrap(c.get(c.p("time"), f), "i32")  # noqa: E731
-    hours = c.mul(t("hour"), d.k32(c, 3600))
-    return c.ret(c.add(c.add(hours, c.mul(t("minute"), d.k32(c, 60))), t("second")))
+    hours = c.mul(t("hour"), c.k32(3600))
+    return c.ret(c.add(c.add(hours, c.mul(t("minute"), c.k32(60))), t("second")))
 
 
 # --- offsets and datetimes (jiff-core tz/offset.rs) ---
@@ -113,28 +113,28 @@ def ts_time_to_second(c):
 def offset_to_datetime(c):
     t = _ts(c)
     day, sec, nano = (lambda: c.v("day")), (lambda: c.v("sec")), (lambda: c.v("nano"))
-    shifted = c.add(c.add(c.get(t(), "second"), c.wrap(c.get(c.p("offset"), "seconds"), "i64")), d.k64(c, SEC_SHIFT))
+    shifted = c.add(c.add(c.get(t(), "second"), c.wrap(c.get(c.p("offset"), "seconds"), "i64")), c.k64(SEC_SHIFT))
     hms = lambda f: c.get(c.v("hms"), f)  # noqa: E731
     return c.seq(
         c.let("pos", shifted),
-        c.let("day", c.wrap(c.div(c.v("pos"), d.k64(c, SECS_PER_CIVIL_DAY)), "i32")),
-        c.let("sec", c.wrap(c.rem(c.v("pos"), d.k64(c, SECS_PER_CIVIL_DAY)), "i32")),
+        c.let("day", c.wrap(c.div(c.v("pos"), c.k64(SECS_PER_CIVIL_DAY)), "i32")),
+        c.let("sec", c.wrap(c.rem(c.v("pos"), c.k64(SECS_PER_CIVIL_DAY)), "i32")),
         c.let("nano", c.get(t(), "nanosecond")),
         c.if_(
-            c.lt(nano(), d.k32(c, 0)),
+            c.lt(nano(), c.k32(0)),
             c.seq(
                 c.if_(
-                    c.gt(sec(), d.k32(c, 0)),
-                    c.set(sec(), c.sub(sec(), d.k32(c, 1))),
+                    c.gt(sec(), c.k32(0)),
+                    c.set(sec(), c.sub(sec(), c.k32(1))),
                     c.seq(
-                        c.set(day(), c.sub(day(), d.k32(c, 1))),
-                        c.set(sec(), c.add(sec(), d.k32(c, SECS_PER_CIVIL_DAY - 1))),
+                        c.set(day(), c.sub(day(), c.k32(1))),
+                        c.set(sec(), c.add(sec(), c.k32(SECS_PER_CIVIL_DAY - 1))),
                     ),
                 ),
-                c.set(nano(), c.add(nano(), d.k32(c, NANOS_PER_SEC))),
+                c.set(nano(), c.add(nano(), c.k32(NANOS_PER_SEC))),
             ),
         ),
-        c.set(day(), c.sub(day(), d.k32(c, DAY_SHIFT))),
+        c.set(day(), c.sub(day(), c.k32(DAY_SHIFT))),
         c.let("hms", c.call("ts_time_from_second", sec())),
         c.ret(
             c.new(
@@ -158,14 +158,14 @@ def offset_to_datetime(c):
 def offset_to_timestamp(c):
     dt = lambda *f: c.get(c.p("datetime"), *f)  # noqa: E731
     sec, nano = (lambda: c.v("sec")), (lambda: c.v("nano"))
-    days = c.mul(c.wrap(c.call("date_to_unix_epoch_day", dt("date")), "i64"), d.k64(c, SECS_PER_CIVIL_DAY))
+    days = c.mul(c.wrap(c.call("date_to_unix_epoch_day", dt("date")), "i64"), c.k64(SECS_PER_CIVIL_DAY))
     return c.seq(
         c.let("sec", c.add(days, c.wrap(c.call("ts_time_to_second", dt("time")), "i64"))),
         c.let("nano", dt("time", "subsec_nanosecond")),
         c.set(sec(), c.sub(sec(), c.wrap(c.get(c.p("offset"), "seconds"), "i64"))),
         c.if_(
-            c.and_(c.lt(sec(), d.k64(c, 0)), c.ne(nano(), d.k32(c, 0))),
-            c.seq(c.set(sec(), c.add(sec(), d.k64(c, 1))), c.set(nano(), c.sub(nano(), d.k32(c, NANOS_PER_SEC)))),
+            c.and_(c.lt(sec(), c.k64(0)), c.ne(nano(), c.k32(0))),
+            c.seq(c.set(sec(), c.add(sec(), c.k64(1))), c.set(nano(), c.sub(nano(), c.k32(NANOS_PER_SEC)))),
         ),
         c.if_(
             c.not_(c.in_bounds(sec, "unix_epoch_seconds")),
@@ -199,7 +199,7 @@ def timestamp_new(c):
 
 @fn("timestamp_unix_epoch", [], TS)
 def timestamp_unix_epoch(c):
-    return c.ret(ts_value(c, d.k64(c, 0), d.k32(c, 0)))
+    return c.ret(ts_value(c, c.k64(0), c.k32(0)))
 
 
 @fn("timestamp_min", [], TS)
@@ -214,16 +214,14 @@ def timestamp_max(c):
 
 @fn("timestamp_from_second", [("second", "i64")], TS, fallible=True)
 def timestamp_from_second(c):
-    return c.seq(
-        c.let("s", c.p("second")), c.check("s", "unix_epoch_seconds"), c.ret(ts_value(c, c.v("s"), d.k32(c, 0)))
-    )
+    return c.seq(c.let("s", c.p("second")), c.check("s", "unix_epoch_seconds"), c.ret(ts_value(c, c.v("s"), c.k32(0))))
 
 
 def _from_units(c, name, bound, per_sec):
     """`Timestamp::from_<unit>` for the i64 parameter `name` (checked against `bound`) of `per_sec` to the second."""
     x = lambda: c.v("x")  # noqa: E731
-    nanos = c.mul(c.wrap(c.rem(x(), d.k64(c, per_sec)), "i32"), d.k32(c, NANOS_PER_SEC // per_sec))
-    return c.seq(c.let("x", c.p(name)), c.check("x", bound), c.ret(ts_value(c, c.div(x(), d.k64(c, per_sec)), nanos)))
+    nanos = c.mul(c.wrap(c.rem(x(), c.k64(per_sec)), "i32"), c.k32(NANOS_PER_SEC // per_sec))
+    return c.seq(c.let("x", c.p(name)), c.check("x", bound), c.ret(ts_value(c, c.div(x(), c.k64(per_sec)), nanos)))
 
 
 @fn("timestamp_from_millisecond", [("millisecond", "i64")], TS, fallible=True)
@@ -243,9 +241,7 @@ def timestamp_from_nanosecond(c):
             c.let("s", secs),
             c.check("s", "unix_epoch_seconds"),
             c.let("n", c.wrap(rem, "i32")),
-            c.if_(
-                c.and_(c.eq(c.v("s"), d.k64(c, UNIX_EPOCH_SECONDS_MIN)), c.lt(c.v("n"), d.k32(c, 0))), _fail_seconds(c)
-            ),
+            c.if_(c.and_(c.eq(c.v("s"), c.k64(UNIX_EPOCH_SECONDS_MIN)), c.lt(c.v("n"), c.k32(0))), _fail_seconds(c)),
             c.ret(ts_value(c, c.v("s"), c.v("n"))),
         )
 
@@ -267,8 +263,8 @@ def timestamp_as_second(c):
 
 def _as_units(c, per_sec):
     t = _ts(c)
-    sub = c.wrap(c.div(c.get(t(), "nanosecond"), d.k32(c, NANOS_PER_SEC // per_sec)), "i64")
-    return c.ret(c.add(c.mul(c.get(t(), "second"), d.k64(c, per_sec)), sub))
+    sub = d.subsec_units(c, c.get(t(), "nanosecond"), per_sec)
+    return c.ret(c.add(c.mul(c.get(t(), "second"), c.k64(per_sec)), sub))
 
 
 @fn("timestamp_as_millisecond", [("timestamp", TS)], "i64")
@@ -295,12 +291,12 @@ def timestamp_subsec_nanosecond(c):
 
 @fn("timestamp_subsec_microsecond", [("timestamp", TS)], "i32")
 def timestamp_subsec_microsecond(c):
-    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), d.k32(c, 1000)))
+    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), c.k32(1000)))
 
 
 @fn("timestamp_subsec_millisecond", [("timestamp", TS)], "i32")
 def timestamp_subsec_millisecond(c):
-    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), d.k32(c, 1_000_000)))
+    return c.ret(c.div(c.get(c.p("timestamp"), "nanosecond"), c.k32(1_000_000)))
 
 
 @fn("timestamp_as_duration", [("timestamp", TS)], d.SD)
@@ -316,7 +312,7 @@ def timestamp_signum(c):
 @fn("timestamp_is_zero", [("timestamp", TS)], "bool")
 def timestamp_is_zero(c):
     t = _ts(c)
-    return c.ret(c.and_(c.eq(c.get(t(), "second"), d.k64(c, 0)), c.eq(c.get(t(), "nanosecond"), d.k32(c, 0))))
+    return c.ret(c.and_(c.eq(c.get(t(), "second"), c.k64(0)), c.eq(c.get(t(), "nanosecond"), c.k32(0))))
 
 
 # --- arithmetic ---

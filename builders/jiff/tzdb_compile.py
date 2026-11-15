@@ -18,7 +18,7 @@ KITS = ["dynamic"]
 L_TEXT = list_(TEXT)
 L_BYTES = list_(BYTES)
 L_I64 = list_("i64")
-BUNDLE = struct("tzdb_bundle", ("names", L_TEXT), ("tzifs", L_BYTES), ("index", L_I64))
+struct("tzdb_bundle", ("names", L_TEXT), ("tzifs", L_BYTES), ("index", L_I64))
 
 zfn(
     "tzdb_bundle_sorted(out: list_zicc_output) -> list_i64",

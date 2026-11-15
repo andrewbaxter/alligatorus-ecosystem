@@ -62,7 +62,7 @@ def module(e):
     x = [
         e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)),
         e.let("tz", e.import_git("tz", TZ_REPO, TZ_COMMIT)),
-        e.let("files", e.list_new(kit_dynamic._text_t(e))),
+        e.let("files", e.list_new(kit_dynamic.text_t(e))),
     ]
     for name in TZ_FILES:
         f = lambda name=name: e.fld(e.v("tz"), name)  # noqa: E731

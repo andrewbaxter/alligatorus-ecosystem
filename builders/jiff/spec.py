@@ -19,8 +19,12 @@ ops). What such an area registers (structs, enums, errors, options and lists fir
 alone (`fns_for`, `structs_for`, `enums_for`, `errors_for`, `options_for`, `results_for`, `lists_for`); a function
 or declaration of another area reaching one is rejected (the closure checks at the end), never skipped."""
 
+import calendar
+import functools
 import hashlib
+import importlib
 import sys
+import time as pytime
 from collections import namedtuple
 
 # The abstract prims every kit maps to a type of its target.
@@ -51,6 +55,33 @@ Fn = namedtuple("Fn", ["name", "params", "ret", "fallible", "calls", "gen"])
 # A test case: a function and its arguments (JSON values of its parameters' types: an int, a bool, an object of a
 # struct's fields).
 Case = namedtuple("Case", ["fn", "args"])
+
+
+def case_ts(second, nanosecond=0):
+    """A timestamp argument as jiff-core's `Timestamp::new(second, nanosecond)` makes it: a negative second's
+    subsecond is negative."""
+    if second < 0 < nanosecond:
+        second, nanosecond = second + 1, nanosecond - 1_000_000_000
+    return {"second": second, "nanosecond": nanosecond}
+
+
+def case_utc(y, mo, d, h=0, mi=0, s=0):
+    """The Unix second of the UTC civil datetime."""
+    return calendar.timegm((y, mo, d, h, mi, s))
+
+
+def case_wall(y, mo, d, h=0, mi=0, s=0, ns=0):
+    """A civil datetime argument."""
+    return {
+        "date": {"year": y, "month": mo, "day": d},
+        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
+    }
+
+
+def case_wall_of(second, ns=0):
+    """The civil datetime argument of the Unix second `second` (a wall clock's: a second plus an offset)."""
+    return case_wall(*pytime.gmtime(second)[:6], ns)
+
 
 # The test fixtures, {name: bytes}: a case's argument of a `bytes` parameter names one (checks.py), and a test root
 # makes each fixture it uses once (roots.py), so data kilobytes long isn't repeated per case.
@@ -85,9 +116,11 @@ def kits_of_area(area):
     own declarations) is every kit's."""
     if area is None:
         return KITS
-    kits = getattr(sys.modules[__package__ + "." + area], "KITS", KITS)
-    assert all(k in KITS for k in kits), (area, kits)
-    return kits
+    return _KITS_OF[area]
+
+
+# {area: its kits}, as each area's import ends (spec's import loop)
+_KITS_OF = {}
 
 
 def in_kit(area, kit):
@@ -103,6 +136,11 @@ OPTION_AREAS = {}
 LIST_AREAS = {}
 
 STRUCTS = []
+# {name: declaration} of the structs, enums, error variants and functions (each registration adds its own)
+STRUCT_OF = {}
+ENUM_OF = {}
+ERROR_OF = {}
+FN_OF = {}
 # (name, [variant]): a Rust enum without payloads, a union of payload-less variants on every target.
 # `variants`: the variant names in order; `payloads`: {variant: payload ty or None} (a Rust enum's variants may carry
 # a value: a union with payloads).
@@ -113,7 +151,9 @@ FNS = []
 
 def struct(name, *fields, repr=None):
     assert repr is None or repr in REPRS, repr
-    STRUCTS.append(Struct(name, list(fields), repr))
+    assert name not in STRUCT_OF, name
+    STRUCT_OF[name] = Struct(name, list(fields), repr)
+    STRUCTS.append(STRUCT_OF[name])
     STRUCT_AREA[name] = _registering_area(optional=True)
     return name
 
@@ -127,7 +167,9 @@ def enum(name, *variants):
     """Registers the enum `name`: each variant a name, or (name, payload ty) for one carrying a value."""
     names = [v if isinstance(v, str) else v[0] for v in variants]
     payloads = {v if isinstance(v, str) else v[0]: None if isinstance(v, str) else v[1] for v in variants}
-    ENUMS.append(Enum(name, names, payloads))
+    assert name not in ENUM_OF, name
+    ENUM_OF[name] = Enum(name, names, payloads)
+    ENUMS.append(ENUM_OF[name])
     ENUM_AREA[name] = _registering_area(optional=True)
     return name
 
@@ -137,12 +179,9 @@ def enums_for(kit):
 
 
 def _record_use(uses, ty):
-    """Records in `uses` ({type ref: [areas]}) that the registering area uses `ty` (a use outside an area's import,
+    """Records in `uses` ({type ref: [areas]}) that the registering area uses `ty` (a use after the areas' imports,
     by a body generator, is of a type registered already)."""
-    frame = sys._getframe(2)
-    while frame is not None and frame.f_code.co_name != "<module>":
-        frame = frame.f_back
-    if frame is None or not frame.f_globals.get("__name__", "").startswith(__package__ + "."):
+    if _registering is _DONE:
         assert ty in uses, ty
         return
     area = _registering_area(optional=True)
@@ -207,46 +246,46 @@ def lists_for(kit):
 
 
 def is_enum(ty):
-    return ty in [n.name for n in ENUMS]
+    return ty in ENUM_OF
 
 
 def enum_named(name):
-    (n,) = [n for n in ENUMS if n.name == name]
-    return n
+    return ENUM_OF[name]
 
 
 # {function name: the area registering it}
 AREA_OF = {}
 
 
+# The area whose import is running (spec's import loop sets it around each area's import: a helper of another
+# area's module may make the registration): None during spec.py's own declarations, `_DONE` after the imports.
+_DONE = object()
+_registering = None
+
+
 def _registering_area(optional=False):
-    """The area module whose top level is running (the module importing as the function registers: a helper of
-    another area's module may make the registration). `optional`: None when it is spec.py's own top level."""
-    frame = sys._getframe(1)
-    while frame is not None:
-        name = frame.f_globals.get("__name__", "")
-        if frame.f_code.co_name == "<module>" and name.startswith(__package__ + "."):
-            if name != __name__:
-                return name.rsplit(".", 1)[1]
-            if optional:
-                return None
-        frame = frame.f_back
-    raise AssertionError("a function registered outside an area module's import")
+    """The area registering a declaration now (`_registering`). `optional`: None when it is spec.py's own."""
+    assert _registering is not _DONE, "a declaration registered after the areas' imports"
+    assert optional or _registering is not None, "a function registered outside an area module's import"
+    return _registering
+
+
+def _register_fn(f):
+    assert f.name not in FN_OF, f.name
+    FN_OF[f.name] = f
+    FNS.append(f)
+    AREA_OF[f.name] = _registering_area()
 
 
 def repr_fn(name, params, ret, gens, calls=()):
     """Registers the function `name` with a body per i128 representation (`gens`: {repr: gen})."""
     assert sorted(gens) == sorted(REPRS), name
-    assert all(f.name != name for f in FNS), name
-    FNS.append(Fn(name, list(params), ret, False, list(calls), dict(gens)))
-    AREA_OF[name] = _registering_area()
+    _register_fn(Fn(name, list(params), ret, False, list(calls), dict(gens)))
 
 
 def kit_fn(name, params, ret):
     """Registers the kit function `name` (over the kit types, KIT_TYPES): no core body, each kit writes its own."""
-    assert all(f.name != name for f in FNS), name
-    FNS.append(Fn(name, list(params), ret, False, [], None))
-    AREA_OF[name] = _registering_area()
+    _register_fn(Fn(name, list(params), ret, False, [], None))
 
 
 def fns_for(kit):
@@ -286,9 +325,7 @@ def fn(name, params, ret, fallible=False, calls=()):
     """Registers the decorated body generator as the function `name`."""
 
     def register(gen):
-        assert all(f.name != name for f in FNS), name
-        FNS.append(Fn(name, list(params), ret, fallible, list(calls), gen))
-        AREA_OF[name] = _registering_area()
+        _register_fn(Fn(name, list(params), ret, fallible, list(calls), gen))
         return gen
 
     return register
@@ -302,7 +339,6 @@ SECS_PER_HOUR = 3600
 SECS_PER_CIVIL_DAY = 86400
 SECS_PER_CIVIL_WEEK = 7 * SECS_PER_CIVIL_DAY
 NANOS_PER_CIVIL_DAY = SECS_PER_CIVIL_DAY * NANOS_PER_SEC
-NANOS_PER_MICRO = 1000
 MICROS_PER_MILLI = 1000
 MILLIS_PER_SEC = 1000
 
@@ -419,11 +455,9 @@ BOUNDS = [
 ]
 
 BOUND = {b.name: b for b in BOUNDS}
-
-
-def bound_id(name):
-    """The `bounds` error's payload naming the bound `name`: its index in `BOUNDS`."""
-    return [b.name for b in BOUNDS].index(name)
+# The bounds' enum, a variant per bound by its name (the `bounds` error's payload: a bound's identity, not its
+# position in `BOUNDS`).
+BOUND_ENUM = enum("bound", *[b.name for b in BOUNDS])
 
 
 # --- the error union ---
@@ -435,8 +469,9 @@ ERROR = []
 
 def error(name, payload=None):
     """Registers the error union's variant `name` (an area module's own errors, in definition order)."""
-    assert all(v.name != name for v in ERROR), name
-    ERROR.append(Variant(name, payload))
+    assert name not in ERROR_OF, name
+    ERROR_OF[name] = Variant(name, payload)
+    ERROR.append(ERROR_OF[name])
     ERROR_AREA[name] = _registering_area(optional=True)
 
 
@@ -445,8 +480,8 @@ def errors_for(kit):
     return [v for v in ERROR if in_kit(ERROR_AREA[v.name], kit)]
 
 
-# a quantity outside its bound; the payload is the bound (`bound_id`)
-error("bounds", "i8")
+# a quantity outside its bound; the payload is the bound (`BOUND_ENUM`)
+error("bounds", BOUND_ENUM)
 # a day past the end of the month
 error("date_invalid_day", "date_ym")
 # a day of year past the end of the year (the year)
@@ -455,8 +490,11 @@ error("date_invalid_day_of_year", "i16")
 error("unix_epoch_nanoseconds")
 
 
+@functools.cache
 def results():
-    """The result unions' value types: one per distinct return type of a fallible function, in definition order."""
+    """The result unions' value types: one per distinct return type of a fallible function, in definition order
+    (after the areas' imports: every function is registered)."""
+    assert _registering is _DONE
     out = []
     for f in FNS:
         if f.fallible and f.ret not in out:
@@ -464,8 +502,11 @@ def results():
     return out
 
 
+@functools.cache
 def results_for(kit):
-    """The result unions' value types on the kit `kit` (those of its functions), in definition order."""
+    """The result unions' value types on the kit `kit` (those of its functions), in definition order (after the
+    areas' imports)."""
+    assert _registering is _DONE
     out = []
     for f in fns_for(kit):
         if f.fallible and f.ret not in out:
@@ -484,8 +525,7 @@ def area_of(f):
 
 
 def fn_named(name):
-    (f,) = [f for f in FNS if f.name == name]
-    return f
+    return FN_OF[name]
 
 
 def is_prim(ty):
@@ -493,8 +533,12 @@ def is_prim(ty):
 
 
 def struct_named(name):
-    (s,) = [s for s in STRUCTS if s.name == name]
-    return s
+    return STRUCT_OF[name]
+
+
+def error_named(name):
+    """The error union's variant `name`."""
+    return ERROR_OF[name]
 
 
 def types_used():
@@ -507,7 +551,7 @@ def types_used():
         inner = ty
         while is_option(inner) or is_list(inner):
             inner = option_inner(inner) if is_option(inner) else list_inner(inner)
-        assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in [s.name for s in STRUCTS], ty
+        assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in STRUCT_OF, ty
     return refs
 
 
@@ -548,76 +592,49 @@ def check_kits():
         assert all(kits_of_area(a) == DYNAMIC_ONLY for a in areas), ("a list outside a dynamic-only area", ty, areas)
 
 
-# The area modules, in definition order (each registers its declarations when imported).
-from . import (  # noqa: E402
-    int128,
-    text,
-    civil,
-    time,
-    duration,
-    offset,
-    timestamp,
-    round,
-    span,
-    relative,
-    posix,
-    tzif,
-    zic,
-    tz,
-    zoned,
-    zoned_arith,
-    zoned_relative,
-    zic_compiler,
-    tzdb,
-    tzdb_compile,
-    fmt_util,
-    fmt_temporal,
-    fmt_rfc2822,
-    fmt_temporal_parse,
-    fmt_strtime,
-    fmt_strtime_parse,
-    fmt_friendly,
-    fmt_friendly_parse,
-    unsigned_duration,
-    series,
-    system,
-    now,
-)
-
-AREAS = [
-    int128,
-    text,
-    civil,
-    time,
-    duration,
-    offset,
-    timestamp,
-    round,
-    span,
-    relative,
-    posix,
-    tzif,
-    zic,
-    tz,
-    zoned,
-    zoned_arith,
-    zoned_relative,
-    zic_compiler,
-    tzdb,
-    tzdb_compile,
-    fmt_util,
-    fmt_temporal,
-    fmt_rfc2822,
-    fmt_temporal_parse,
-    fmt_strtime,
-    fmt_strtime_parse,
-    fmt_friendly,
-    fmt_friendly_parse,
-    unsigned_duration,
-    series,
-    system,
-    now,
-]
+# The area modules, in definition order: each registers its declarations as its import runs, as the area
+# `_registering` (an area module is first imported here, in its turn).
+AREAS = []
+for _name in [
+    "int128",
+    "text",
+    "civil",
+    "time",
+    "duration",
+    "offset",
+    "timestamp",
+    "round",
+    "span",
+    "relative",
+    "posix",
+    "tzif",
+    "zic",
+    "tz",
+    "zoned",
+    "zoned_arith",
+    "zoned_relative",
+    "zic_compiler",
+    "tzdb",
+    "tzdb_compile",
+    "fmt_util",
+    "fmt_temporal",
+    "fmt_rfc2822",
+    "fmt_temporal_parse",
+    "fmt_strtime",
+    "fmt_strtime_parse",
+    "fmt_friendly",
+    "fmt_friendly_parse",
+    "unsigned_duration",
+    "series",
+    "system",
+    "now",
+]:
+    assert __package__ + "." + _name not in sys.modules, (_name, "imported before its turn")
+    _registering = _name
+    AREAS.append(importlib.import_module("." + _name, __package__))
+    _KITS_OF[_name] = getattr(AREAS[-1], "KITS", KITS)
+    assert all(k in KITS for k in _KITS_OF[_name]), (_name, _KITS_OF[_name])
+_registering = _DONE
 
 from . import table  # noqa: E402
 

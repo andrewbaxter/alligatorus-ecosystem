@@ -42,7 +42,7 @@ from . import spec
 from .offset import OFFSET
 from .round import RANK, UNIT, UNITS
 from .spec import BOUND, OFFSET_TOTAL_SECONDS_MAX, Case, enum, error, fn, option, struct
-from .text import SINK, done, k64, push
+from .text import SINK, done, push
 from .zicc_lang import zfn
 
 O_PRECISION = option("i16")
@@ -59,10 +59,10 @@ O_I32 = option("i32")
 O_I64 = option("i64")
 O_UNIT = option(UNIT)
 # a split field's value (`fmt_digits`), and a field's error (jiff's `ParseIntError::InvalidDigit`, or its bounds)
-DIGITS = enum("fmt_digits_result", ("value", "i64"), ("invalid_digit", "i32"))
+enum("fmt_digits_result", ("value", "i64"), ("invalid_digit", "i32"))
 INT_ERROR = enum("fmt_int_error", ("invalid_digit", "i32"), "range")
-PARSED_INT = struct("fmt_parsed_int", ("value", "i64"), ("pos", "i64"))
-PARSED_FRACTION = struct("fmt_parsed_fraction", ("nanos", O_I32), ("pos", "i64"))
+struct("fmt_parsed_int", ("value", "i64"), ("pos", "i64"))
+struct("fmt_parsed_fraction", ("nanos", O_I32), ("pos", "i64"))
 
 OFFSET_COLON = enum("fmt_offset_colon", "optional", "required", "absent")
 OFFSET_PARSER = struct(
@@ -79,10 +79,10 @@ OFFSET_NUMERIC = struct(
 )
 PARSED_OFFSET_KIND = enum("fmt_parsed_offset_kind", "zulu", ("numeric", OFFSET_NUMERIC))
 O_PARSED_OFFSET_KIND = option(PARSED_OFFSET_KIND)
-PARSED_OFFSET_NUMERIC = struct("fmt_parsed_offset_numeric", ("numeric", OFFSET_NUMERIC), ("pos", "i64"))
-PARSED_OFFSET = struct("fmt_parsed_offset", ("kind", PARSED_OFFSET_KIND), ("pos", "i64"))
-PARSED_OFFSET_OPTIONAL = struct("fmt_parsed_offset_optional", ("kind", O_PARSED_OFFSET_KIND), ("pos", "i64"))
-PARSED_OFFSET_VALUE = struct("fmt_parsed_offset_value", ("offset", OFFSET), ("pos", "i64"))
+struct("fmt_parsed_offset_numeric", ("numeric", OFFSET_NUMERIC), ("pos", "i64"))
+struct("fmt_parsed_offset", ("kind", PARSED_OFFSET_KIND), ("pos", "i64"))
+struct("fmt_parsed_offset_optional", ("kind", O_PARSED_OFFSET_KIND), ("pos", "i64"))
+struct("fmt_parsed_offset_value", ("offset", OFFSET), ("pos", "i64"))
 
 OFFSET_SIGN_ERROR = enum("fmt_offset_sign_error", "end_of_input", "not_plus_or_minus")
 OFFSET_FIELD_ERROR = enum("fmt_offset_field_error", "end_of_input", ("parse", INT_ERROR))
@@ -323,7 +323,7 @@ zfn(
 # --- the unit values of a duration's text (jiff's `parse::u64_prefix`, `DurationUnits`) ---
 
 # a parsed u64 (`parse::u64_prefix`): the u64 as the i64 of its bits (none: no digit)
-PARSED_U64 = struct("fmt_parsed_u64", ("value", O_I64), ("pos", "i64"))
+struct("fmt_parsed_u64", ("value", O_I64), ("pos", "i64"))
 # the parsed values of a duration's units (jiff's `DurationUnits`): each unit's u64 (as the i64 of its bits), the
 # fraction of the smallest unit (nanoseconds), the sign (-1, 0 or 1), the smallest and largest units set, and whether
 # any value (or the fraction) is nonzero
@@ -811,24 +811,24 @@ def fraction_print(c):
     v = c.v
     trim = c.loop(
         "trim",
-        c.if_(c.or_(c.eq(v("end"), k64(c, 0)), c.ne(c.rem(v("m"), k64(c, 10)), k64(c, 0))), c.brk("trim")),
-        c.set(v("m"), c.div(v("m"), k64(c, 10))),
-        c.set(v("end"), c.sub(v("end"), k64(c, 1))),
+        c.if_(c.or_(c.eq(v("end"), c.k64(0)), c.ne(c.rem(v("m"), c.k64(10)), c.k64(0))), c.brk("trim")),
+        c.set(v("m"), c.div(v("m"), c.k64(10))),
+        c.set(v("end"), c.sub(v("end"), c.k64(1))),
     )
-    given = c.if_(c.lt(c.wrap(v("p"), "i64"), k64(c, MAX_PRECISION)), c.set(v("end"), c.wrap(v("p"), "i64")))
+    given = c.if_(c.lt(c.wrap(v("p"), "i64"), c.k64(MAX_PRECISION)), c.set(v("end"), c.wrap(v("p"), "i64")))
     return c.seq(
         c.let("n", c.wrap(c.p("nanos"), "i64")),
         c.let("m", c.wrap(c.p("nanos"), "i64")),
-        c.let("end", k64(c, MAX_PRECISION)),
+        c.let("end", c.k64(MAX_PRECISION)),
         c.match(c.p("precision"), [("some", given), ("none", trim)], bind="p"),
-        c.let("pow", k64(c, 10 ** (MAX_PRECISION - 1))),
-        c.let("i", k64(c, 0)),
+        c.let("pow", c.k64(10 ** (MAX_PRECISION - 1))),
+        c.let("i", c.k64(0)),
         c.loop(
             "digits",
             c.if_(c.ge(v("i"), v("end")), c.brk("digits")),
-            push(c, "w", c.wrap(c.add(k64(c, ord("0")), c.rem(c.div(v("n"), v("pow")), k64(c, 10))), "i32")),
-            c.set(v("pow"), c.div(v("pow"), k64(c, 10))),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            push(c, "w", c.wrap(c.add(c.k64(ord("0")), c.rem(c.div(v("n"), v("pow")), c.k64(10))), "i32")),
+            c.set(v("pow"), c.div(v("pow"), c.k64(10))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
         done(c, "w"),
     )
@@ -840,18 +840,18 @@ def offset_round_to_nearest_minute(c):
     hm = lambda: c.new(OFFSET_HOURS_MINUTES, hours=c.wrap(v("h"), "i8"), minutes=c.wrap(v("m"), "i8"))  # noqa: E731
     return c.seq(
         c.let("total", c.wrap(c.get(c.p("offset"), "seconds"), "i64")),
-        c.if_(c.lt(v("total"), k64(c, 0)), c.set(v("total"), c.neg(v("total")))),
-        c.let("h", c.div(v("total"), k64(c, 3600))),
-        c.let("m", c.rem(c.div(v("total"), k64(c, 60)), k64(c, 60))),
-        c.if_(c.lt(c.rem(v("total"), k64(c, 60)), k64(c, 30)), c.ret(hm())),
+        c.if_(c.lt(v("total"), c.k64(0)), c.set(v("total"), c.neg(v("total")))),
+        c.let("h", c.div(v("total"), c.k64(3600))),
+        c.let("m", c.rem(c.div(v("total"), c.k64(60)), c.k64(60))),
+        c.if_(c.lt(c.rem(v("total"), c.k64(60)), c.k64(30)), c.ret(hm())),
         c.if_(
-            c.eq(v("m"), k64(c, 59)),
+            c.eq(v("m"), c.k64(59)),
             c.seq(
-                c.set(v("h"), c.add(v("h"), k64(c, 1))),
-                c.set(v("m"), k64(c, 0)),
-                c.if_(c.gt(v("h"), k64(c, 25)), c.seq(c.set(v("h"), k64(c, 25)), c.set(v("m"), k64(c, 59)))),
+                c.set(v("h"), c.add(v("h"), c.k64(1))),
+                c.set(v("m"), c.k64(0)),
+                c.if_(c.gt(v("h"), c.k64(25)), c.seq(c.set(v("h"), c.k64(25)), c.set(v("m"), c.k64(59)))),
             ),
-            c.set(v("m"), c.add(v("m"), k64(c, 1))),
+            c.set(v("m"), c.add(v("m"), c.k64(1))),
         ),
         c.ret(hm()),
     )

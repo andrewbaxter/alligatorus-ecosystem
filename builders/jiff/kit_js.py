@@ -44,16 +44,6 @@ def prim_name(prim):
 SINK_CAPACITY = 16
 
 
-def _public(f):
-    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
-    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
-
-
-def _exported(f):
-    """Whether the kit exports the function `f`: all but its own sink functions."""
-    return not (spec.is_kit_fn(f) and spec.is_printer(f))
-
-
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
@@ -120,7 +110,8 @@ class TopBody:
 
 
 def _fn_t(e, params, ret):
-    return e.call(_js(e, "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+    """js's function type (kit.fn_t of js-es2020.atz's)."""
+    return kit.fn_t(e, "js", params, ret)
 
 
 def _union(e, x, tb, name, variants):
@@ -177,8 +168,11 @@ def _tzdb_decls(e, x):
 
 # The bundled time zone database's data (jiff-tzdb.atz's flat lists, tzdb_module.FLAT): (record field, list,
 # typed array).
-TZDB_DATA = [("names", "tzdb_name_bytes", "uint8array"), ("data", "tzdb_data_bytes", "uint8array")]
-TZDB_DATA.append(("index", "tzdb_index", "int32array"))
+TZDB_DATA = [
+    ("names", "tzdb_name_bytes", "uint8array"),
+    ("data", "tzdb_data_bytes", "uint8array"),
+    ("index", "tzdb_index", "int32array"),
+]
 
 
 def _tzdb_data(e, x):
@@ -264,9 +258,10 @@ def _kit_body(e, f):
         return [e.ret(_to_bigint(e, e.fld(v(t), "length")))]
 
     def tzdb_at(k):
-        """The `k`th entry (0 to 3) of the name `i`'s four in a `tzdb`'s index."""
-        four = mb.operator_mul(_to_number(e, v("i")), _num(e, 4))
-        return e.call_m(e.fld(v("db"), "index"), "at", mb.operator_add(four, _num(e, k)))
+        """The name `i`'s entry `k` in a `tzdb`'s index (kit.tzdb_entry)."""
+        return e.call_m(
+            e.fld(v("db"), "index"), "at", kit.tzdb_entry(e, _to_number(e, v("i")), k, lambda n: _num(e, n))
+        )
 
     def tzdb_view(field, k):
         return [e.ret(e.call_m(e.fld(v("db"), field), "subarray", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
@@ -294,10 +289,10 @@ def _kit_body(e, f):
         "sink_len": lambda: [e.ret(_to_bigint(e, e.fld(v("w"), "n")))],
         # the bundled time zone database (`_tzdb_data`): `index` holds four per name
         "tzdb_len": lambda: [
-            e.ret(_to_bigint(e, mb.operator_div(e.fld(e.fld(v("db"), "index"), "length"), _num(e, 4))))
+            e.ret(_to_bigint(e, mb.operator_div(e.fld(e.fld(v("db"), "index"), "length"), _num(e, kit.TZDB_STRIDE))))
         ],
-        "tzdb_name": lambda: tzdb_view("names", 0),
-        "tzdb_tzif": lambda: tzdb_view("data", 2),
+        "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
+        "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
         # the record of the kit's data (`_tzdb_data`), each dependency taken as its typed array (a record literal
         # converts values of its field types only)
         "tzdb_bundled": lambda: [
@@ -331,7 +326,7 @@ def _public_ty(tb, ty):
 
 
 def _public_body(e, body, f):
-    """The exported form of `f` (`_public`): its `text` parameters encoded, a fresh sink for a printer, its `text`
+    """The exported form of `f` (`kit.public`): its `text` parameters encoded, a fresh sink for a printer, its `text`
     result (or the printed text) decoded."""
     args = []
     for name, ty in f.params:
@@ -348,13 +343,7 @@ def _public_body(e, body, f):
         if not f.fallible:
             return e.seq(fresh, call, e.ret(text))
 
-        def result(variant, value):
-            r = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
-            return e.mb.as_(e.call(e.fld(r(), variant), value), e.fld(r(), "type"))
-
-        printed = e.match_of(
-            call, "__printed", None, e.p("ok", result("ok", text)), e.p("err", result("err", e.v("__printed")))
-        )
+        printed = kit.printer_result(e, lambda: body.union(spec.PRINTER_RESULT), call, text)
         return e.seq(fresh, e.ret(printed))
     if f.ret == "text":
         return e.seq(e.ret(e.call(e.lower(e.v("text_to_string")), call)))
@@ -408,9 +397,9 @@ def module(e):
                 e.call(_js(e, "func_impl"), e.rec(p("dep", e.v("fn_" + f.name)), p("body", e.stage(code)))),
             )
         )
-    public = [f for f in spec.fns_for(KIT) if _exported(f)]
+    public = [f for f in spec.fns_for(KIT) if kit.exported(f)]
     for f in public:
-        if not _public(f):
+        if not kit.public(f):
             continue
         params = [(n, ty) for n, ty in f.params if ty != "sink"]
         ret = _js(e, "string") if spec.is_printer(f) else _public_ty(tb, f.ret)
@@ -420,7 +409,7 @@ def module(e):
         _dep(
             e, x, "fnp_" + f.name, "jiff_" + f.name + "_str", [n for n, _ in params], ty, _public_body(e, Body(e, f), f)
         )
-    exports = [e.p(f.name, e.v(("fnp_" if _public(f) else "fn_") + f.name)) for f in public]
+    exports = [e.p(f.name, e.v(("fnp_" if kit.public(f) else "fn_") + f.name)) for f in public]
     exports += [p(n, e.v(n)) for n in ["text_from_string", "text_to_string"]]
     exports += [p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in spec.structs_for(REPR, KIT)]

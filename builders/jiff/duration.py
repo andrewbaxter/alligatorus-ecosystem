@@ -19,28 +19,20 @@ error("signed_duration_overflow")
 SUBSEC_MAX = NANOS_PER_SEC - 1
 
 
-def k64(c, n):
-    return c.k(n, "i64")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def add_overflows(c, a, b):
     """A bool: the i64 sum `a() + b()` (thunks, without effects) overflows (the bound is computed only on the side
     where it can't overflow itself)."""
-    below = c.if_(c.lt(b(), k64(c, 0)), c.lt(a(), c.sub(k64(c, I64_MIN), b())), c.k(False, "bool"))
-    return c.if_(c.gt(b(), k64(c, 0)), c.gt(a(), c.sub(k64(c, I64_MAX), b())), below)
+    below = c.if_(c.lt(b(), c.k64(0)), c.lt(a(), c.sub(c.k64(I64_MIN), b())), c.k(False, "bool"))
+    return c.if_(c.gt(b(), c.k64(0)), c.gt(a(), c.sub(c.k64(I64_MAX), b())), below)
 
 
 def is_negative(c, d):
     """The signed duration `d()` (a thunk) is negative."""
-    return c.or_(c.lt(c.get(d(), "secs"), k64(c, 0)), c.lt(c.get(d(), "nanos"), k32(c, 0)))
+    return c.or_(c.lt(c.get(d(), "secs"), c.k64(0)), c.lt(c.get(d(), "nanos"), c.k32(0)))
 
 
 def is_positive(c, d):
-    return c.or_(c.gt(c.get(d(), "secs"), k64(c, 0)), c.gt(c.get(d(), "nanos"), k32(c, 0)))
+    return c.or_(c.gt(c.get(d(), "secs"), c.k64(0)), c.gt(c.get(d(), "nanos"), c.k32(0)))
 
 
 def balance(c, s, n):
@@ -49,12 +41,12 @@ def balance(c, s, n):
     sv, nv = (lambda: c.v(s)), (lambda: c.v(n))
     return c.seq(
         c.if_(
-            c.and_(c.lt(sv(), k64(c, 0)), c.gt(nv(), k32(c, 0))),
-            c.seq(c.set(sv(), c.add(sv(), k64(c, 1))), c.set(nv(), c.sub(nv(), k32(c, NANOS_PER_SEC)))),
+            c.and_(c.lt(sv(), c.k64(0)), c.gt(nv(), c.k32(0))),
+            c.seq(c.set(sv(), c.add(sv(), c.k64(1))), c.set(nv(), c.sub(nv(), c.k32(NANOS_PER_SEC)))),
         ),
         c.if_(
-            c.and_(c.gt(sv(), k64(c, 0)), c.lt(nv(), k32(c, 0))),
-            c.seq(c.set(sv(), c.sub(sv(), k64(c, 1))), c.set(nv(), c.add(nv(), k32(c, NANOS_PER_SEC)))),
+            c.and_(c.gt(sv(), c.k64(0)), c.lt(nv(), c.k32(0))),
+            c.seq(c.set(sv(), c.sub(sv(), c.k64(1))), c.set(nv(), c.add(nv(), c.k32(NANOS_PER_SEC)))),
         ),
     )
 
@@ -64,11 +56,11 @@ def sd_value(c, secs, nanos):
 
 
 def sd_min(c):
-    return sd_value(c, k64(c, I64_MIN), k32(c, -SUBSEC_MAX))
+    return sd_value(c, c.k64(I64_MIN), c.k32(-SUBSEC_MAX))
 
 
 def sd_max(c):
-    return sd_value(c, k64(c, I64_MAX), k32(c, SUBSEC_MAX))
+    return sd_value(c, c.k64(I64_MAX), c.k32(SUBSEC_MAX))
 
 
 def sd_neg(c, d):
@@ -77,7 +69,7 @@ def sd_neg(c, d):
 
 
 def secs_is_min(c, d):
-    return c.eq(c.get(d(), "secs"), k64(c, I64_MIN))
+    return c.eq(c.get(d(), "secs"), c.k64(I64_MIN))
 
 
 def sd_add(c, a, b, overflow, done):
@@ -86,24 +78,24 @@ def sd_add(c, a, b, overflow, done):
     s, n = (lambda: c.v("__ss")), (lambda: c.v("__sn"))
     sa, sb = (lambda: c.get(a(), "secs")), (lambda: c.get(b(), "secs"))
     checks = [] if overflow is None else [c.if_(add_overflows(c, sa, sb), overflow())]
-    carry_up = [] if overflow is None else [c.if_(c.eq(s(), k64(c, I64_MAX)), overflow())]
-    carry_down = [] if overflow is None else [c.if_(c.eq(s(), k64(c, I64_MIN)), overflow())]
+    carry_up = [] if overflow is None else [c.if_(c.eq(s(), c.k64(I64_MAX)), overflow())]
+    carry_down = [] if overflow is None else [c.if_(c.eq(s(), c.k64(I64_MIN)), overflow())]
     return c.seq(
         *checks,
         c.let("__ss", c.add(sa(), sb())),
         c.let("__sn", c.add(c.get(a(), "nanos"), c.get(b(), "nanos"))),
         c.if_(
-            c.ne(n(), k32(c, 0)),
+            c.ne(n(), c.k32(0)),
             c.seq(
                 c.if_(
-                    c.ge(n(), k32(c, NANOS_PER_SEC)),
-                    c.seq(c.set(n(), c.sub(n(), k32(c, NANOS_PER_SEC))), *carry_up, c.set(s(), c.add(s(), k64(c, 1)))),
+                    c.ge(n(), c.k32(NANOS_PER_SEC)),
+                    c.seq(c.set(n(), c.sub(n(), c.k32(NANOS_PER_SEC))), *carry_up, c.set(s(), c.add(s(), c.k64(1)))),
                     c.if_(
-                        c.le(n(), k32(c, -NANOS_PER_SEC)),
+                        c.le(n(), c.k32(-NANOS_PER_SEC)),
                         c.seq(
-                            c.set(n(), c.add(n(), k32(c, NANOS_PER_SEC))),
+                            c.set(n(), c.add(n(), c.k32(NANOS_PER_SEC))),
                             *carry_down,
-                            c.set(s(), c.sub(s(), k64(c, 1))),
+                            c.set(s(), c.sub(s(), c.k64(1))),
                         ),
                     ),
                 ),
@@ -145,12 +137,12 @@ def signed_duration_new(c):
         c.let("s", c.p("secs")),
         c.let("n", c.p("nanos")),
         c.if_(
-            c.not_(c.and_(c.gt(n(), k32(c, -NANOS_PER_SEC)), c.lt(n(), k32(c, NANOS_PER_SEC)))),
+            c.not_(c.and_(c.gt(n(), c.k32(-NANOS_PER_SEC)), c.lt(n(), c.k32(NANOS_PER_SEC)))),
             c.seq(
-                c.let("add", c.wrap(c.div(n(), k32(c, NANOS_PER_SEC)), "i64")),
+                c.let("add", c.wrap(c.div(n(), c.k32(NANOS_PER_SEC)), "i64")),
                 c.if_(add_overflows(c, s, lambda: c.v("add")), _overflow(c)),
                 c.set(s(), c.add(s(), c.v("add"))),
-                c.set(n(), c.rem(n(), k32(c, NANOS_PER_SEC))),
+                c.set(n(), c.rem(n(), c.k32(NANOS_PER_SEC))),
             ),
         ),
         balance(c, "s", "n"),
@@ -160,7 +152,7 @@ def signed_duration_new(c):
 
 @fn("signed_duration_zero", [], SD)
 def signed_duration_zero(c):
-    return c.ret(sd_value(c, k64(c, 0), k32(c, 0)))
+    return c.ret(sd_value(c, c.k64(0), c.k32(0)))
 
 
 @fn("signed_duration_min", [], SD)
@@ -175,7 +167,7 @@ def signed_duration_max(c):
 
 @fn("signed_duration_from_secs", [("secs", "i64")], SD)
 def signed_duration_from_secs(c):
-    return c.ret(sd_value(c, c.p("secs"), k32(c, 0)))
+    return c.ret(sd_value(c, c.p("secs"), c.k32(0)))
 
 
 def _from_units(c, name, per_sec, nanos_per):
@@ -183,8 +175,8 @@ def _from_units(c, name, per_sec, nanos_per):
     return c.ret(
         sd_value(
             c,
-            c.div(c.p(name), k64(c, per_sec)),
-            c.mul(c.wrap(c.rem(c.p(name), k64(c, per_sec)), "i32"), k32(c, nanos_per)),
+            c.div(c.p(name), c.k64(per_sec)),
+            c.mul(c.wrap(c.rem(c.p(name), c.k64(per_sec)), "i32"), c.k32(nanos_per)),
         )
     )
 
@@ -209,8 +201,8 @@ def _try_from(c, name, per):
     lo, hi = -((-I64_MIN) // per), I64_MAX // per
     x = lambda: c.p(name)  # noqa: E731
     return c.seq(
-        c.if_(c.or_(c.lt(x(), k64(c, lo)), c.gt(x(), k64(c, hi))), _none(c)),
-        _some(c, sd_value(c, c.mul(x(), k64(c, per)), k32(c, 0))),
+        c.if_(c.or_(c.lt(x(), c.k64(lo)), c.gt(x(), c.k64(hi))), _none(c)),
+        _some(c, sd_value(c, c.mul(x(), c.k64(per)), c.k32(0))),
     )
 
 
@@ -230,7 +222,7 @@ def signed_duration_try_from_mins(c):
 @fn("signed_duration_is_zero", [("duration", SD)], "bool")
 def signed_duration_is_zero(c):
     d = _d(c)
-    return c.ret(c.and_(c.eq(c.get(d(), "secs"), k64(c, 0)), c.eq(c.get(d(), "nanos"), k32(c, 0))))
+    return c.ret(c.and_(c.eq(c.get(d(), "secs"), c.k64(0)), c.eq(c.get(d(), "nanos"), c.k32(0))))
 
 
 @fn("signed_duration_is_positive", [("duration", SD)], "bool")
@@ -246,8 +238,8 @@ def signed_duration_is_negative(c):
 def signum_of(c, d):
     """The i8 signum of `d()` (a thunk of a struct with the i64 field `secs` and the i32 field `nanos` of one
     sign)."""
-    zero = c.and_(c.eq(c.get(d(), "secs"), k64(c, 0)), c.eq(c.get(d(), "nanos"), k32(c, 0)))
-    pos = c.or_(c.gt(c.get(d(), "secs"), k64(c, 0)), c.gt(c.get(d(), "nanos"), k32(c, 0)))
+    zero = c.and_(c.eq(c.get(d(), "secs"), c.k64(0)), c.eq(c.get(d(), "nanos"), c.k32(0)))
+    pos = c.or_(c.gt(c.get(d(), "secs"), c.k64(0)), c.gt(c.get(d(), "nanos"), c.k32(0)))
     return c.if_(zero, c.k(0, "i8"), c.if_(pos, c.k(1, "i8"), c.k(-1, "i8")))
 
 
@@ -263,12 +255,12 @@ def signed_duration_as_secs(c):
 
 @fn("signed_duration_as_mins", [("duration", SD)], "i64")
 def signed_duration_as_mins(c):
-    return c.ret(c.div(c.get(c.p("duration"), "secs"), k64(c, 60)))
+    return c.ret(c.div(c.get(c.p("duration"), "secs"), c.k64(60)))
 
 
 @fn("signed_duration_as_hours", [("duration", SD)], "i64")
 def signed_duration_as_hours(c):
-    return c.ret(c.div(c.get(c.p("duration"), "secs"), k64(c, 3600)))
+    return c.ret(c.div(c.get(c.p("duration"), "secs"), c.k64(3600)))
 
 
 @fn("signed_duration_subsec_nanos", [("duration", SD)], "i32")
@@ -278,12 +270,12 @@ def signed_duration_subsec_nanos(c):
 
 @fn("signed_duration_subsec_micros", [("duration", SD)], "i32")
 def signed_duration_subsec_micros(c):
-    return c.ret(c.div(c.get(c.p("duration"), "nanos"), k32(c, 1000)))
+    return c.ret(c.div(c.get(c.p("duration"), "nanos"), c.k32(1000)))
 
 
 @fn("signed_duration_subsec_millis", [("duration", SD)], "i32")
 def signed_duration_subsec_millis(c):
-    return c.ret(c.div(c.get(c.p("duration"), "nanos"), k32(c, 1_000_000)))
+    return c.ret(c.div(c.get(c.p("duration"), "nanos"), c.k32(1_000_000)))
 
 
 # --- arithmetic ---
@@ -298,10 +290,12 @@ def signed_duration_checked_neg(c):
 def signed_duration_abs(c):
     d = _d(c)
 
-    def abs_of(field, k):
-        return c.if_(c.lt(c.get(d(), field), k(c, 0)), c.neg(c.get(d(), field)), c.get(d(), field))
+    def abs_of(field, prim):
+        return c.if_(c.lt(c.get(d(), field), c.k(0, prim)), c.neg(c.get(d(), field)), c.get(d(), field))
 
-    return c.seq(c.if_(secs_is_min(c, d), _overflow(c)), c.ret(sd_value(c, abs_of("secs", k64), abs_of("nanos", k32))))
+    return c.seq(
+        c.if_(secs_is_min(c, d), _overflow(c)), c.ret(sd_value(c, abs_of("secs", "i64"), abs_of("nanos", "i32")))
+    )
 
 
 def _lhs_rhs(c):
@@ -348,23 +342,23 @@ def _mul(c, overflow, done):
     the product `v`."""
     d = _d(c)
     r, secs, add = (lambda: c.v("r")), (lambda: c.get(d(), "secs")), (lambda: c.v("addsecs"))
-    nps = lambda: k64(c, NANOS_PER_SEC)  # noqa: E731
+    nps = lambda: c.k64(NANOS_PER_SEC)  # noqa: E731
     return c.seq(
         c.let("r", c.wrap(c.p("rhs"), "i64")),
         c.let("n64", c.mul(c.wrap(c.get(d(), "nanos"), "i64"), r())),
         c.let("addsecs", c.div(c.v("n64"), nps())),
         c.let("nanos", c.wrap(c.rem(c.v("n64"), nps()), "i32")),
         c.if_(
-            c.gt(r(), k64(c, 0)),
+            c.gt(r(), c.k64(0)),
             c.if_(
-                c.or_(c.gt(secs(), c.div(k64(c, I64_MAX), r())), c.lt(secs(), c.div(k64(c, I64_MIN), r()))), overflow()
+                c.or_(c.gt(secs(), c.div(c.k64(I64_MAX), r())), c.lt(secs(), c.div(c.k64(I64_MIN), r()))), overflow()
             ),
         ),
-        c.if_(c.eq(r(), k64(c, -1)), c.if_(c.eq(secs(), k64(c, I64_MIN)), overflow())),
+        c.if_(c.eq(r(), c.k64(-1)), c.if_(c.eq(secs(), c.k64(I64_MIN)), overflow())),
         c.if_(
-            c.lt(r(), k64(c, -1)),
+            c.lt(r(), c.k64(-1)),
             c.if_(
-                c.or_(c.lt(secs(), c.div(k64(c, I64_MAX), r())), c.gt(secs(), c.div(k64(c, I64_MIN), r()))), overflow()
+                c.or_(c.lt(secs(), c.div(c.k64(I64_MAX), r())), c.gt(secs(), c.div(c.k64(I64_MIN), r()))), overflow()
             ),
         ),
         c.let("product", c.mul(secs(), r())),
@@ -380,7 +374,7 @@ def signed_duration_checked_mul(c):
 
 @fn("signed_duration_saturating_mul", [("duration", SD), ("rhs", "i32")], SD)
 def signed_duration_saturating_mul(c):
-    rhs_neg = lambda: c.lt(c.p("rhs"), k32(c, 0))  # noqa: E731
+    rhs_neg = lambda: c.lt(c.p("rhs"), c.k32(0))  # noqa: E731
     negative = lambda: c.if_(is_negative(c, _d(c)), c.not_(rhs_neg()), rhs_neg())  # noqa: E731
     return _mul(c, lambda: _saturated(c, negative()), c.ret)
 
@@ -390,14 +384,14 @@ def signed_duration_checked_div(c):
     d = _d(c)
     r = lambda: c.v("r")  # noqa: E731
     return c.seq(
-        c.if_(c.eq(c.p("rhs"), k32(c, 0)), _none(c)),
-        c.if_(c.and_(secs_is_min(c, d), c.eq(c.p("rhs"), k32(c, -1))), _none(c)),
+        c.if_(c.eq(c.p("rhs"), c.k32(0)), _none(c)),
+        c.if_(c.and_(secs_is_min(c, d), c.eq(c.p("rhs"), c.k32(-1))), _none(c)),
         c.let("r", c.wrap(c.p("rhs"), "i64")),
         c.let("secs", c.div(c.get(d(), "secs"), r())),
         c.let("addsecs", c.rem(c.get(d(), "secs"), r())),
         c.let("nanos", c.div(c.get(d(), "nanos"), c.p("rhs"))),
         c.let("addnanos", c.rem(c.get(d(), "nanos"), c.p("rhs"))),
-        c.let("left", c.add(c.mul(c.v("addsecs"), k64(c, NANOS_PER_SEC)), c.wrap(c.v("addnanos"), "i64"))),
+        c.let("left", c.add(c.mul(c.v("addsecs"), c.k64(NANOS_PER_SEC)), c.wrap(c.v("addnanos"), "i64"))),
         c.set(c.v("nanos"), c.add(c.v("nanos"), c.wrap(c.div(c.v("left"), r()), "i32"))),
         _some(c, sd_value(c, c.v("secs"), c.v("nanos"))),
     )
@@ -412,12 +406,17 @@ def i128_total(c, secs, sub, per_sec):
     """`secs * per_sec + sub` as an i128 (`secs()`, `sub()` thunks of i64 values): jiff's `as_<unit>` totals, which
     never overflow an i128."""
     wide = lambda x: c.call("i128_from_i64", x)  # noqa: E731
-    return c.call("i128_add", c.call("i128_mul", wide(secs()), wide(k64(c, per_sec))), wide(sub()))
+    return c.call("i128_add", c.call("i128_mul", wide(secs()), wide(c.k64(per_sec))), wide(sub()))
+
+
+def subsec_units(c, nanos, per_sec):
+    """The subsecond nanoseconds `nanos` (an i32) in whole units of `1 / per_sec` seconds, as an i64."""
+    return c.wrap(c.div(nanos, c.k32(NANOS_PER_SEC // per_sec)), "i64")
 
 
 def _as_total(c, per_sec):
     d = _d(c)
-    sub = lambda: c.wrap(c.div(c.get(d(), "nanos"), k32(c, NANOS_PER_SEC // per_sec)), "i64")  # noqa: E731
+    sub = lambda: subsec_units(c, c.get(d(), "nanos"), per_sec)  # noqa: E731
     return c.ret(i128_total(c, lambda: c.get(d(), "secs"), sub, per_sec))
 
 
@@ -443,7 +442,7 @@ def i128_split(c, name, per_sec, out_of_range, done):
     """Splits the i128 parameter `name` of a unit `per_sec` to the second into whole seconds and the remainder:
     `out_of_range()` leaves when the seconds don't fit an i64, else `done(secs, rem)` (expressions: i64 seconds, i64
     remainder, `|rem| < per_sec`)."""
-    per = lambda: c.call("i128_from_i64", k64(c, per_sec))  # noqa: E731
+    per = lambda: c.call("i128_from_i64", c.k64(per_sec))  # noqa: E731
     rem = c.call("i128_as_i64", c.call("i128_rem", c.p(name), per()))
     return c.match(
         c.call("i128_to_i64", c.call("i128_div", c.p(name), per())),
@@ -454,7 +453,7 @@ def i128_split(c, name, per_sec, out_of_range, done):
 
 def _try_from_i128(c, name, per_sec, out_of_range, done):
     """`SignedDuration::try_from_<unit>_i128` of the i128 parameter `name`: `done(v)` with the duration."""
-    nanos = lambda rem: c.mul(c.wrap(rem, "i32"), k32(c, NANOS_PER_SEC // per_sec))  # noqa: E731
+    nanos = lambda rem: c.mul(c.wrap(rem, "i32"), c.k32(NANOS_PER_SEC // per_sec))  # noqa: E731
     return i128_split(c, name, per_sec, out_of_range, lambda secs, rem: done(sd_value(c, secs, nanos(rem))))
 
 
@@ -486,7 +485,7 @@ def f64k(c, x):
 
 def _f64_i64_bound(c):
     """`i64::MIN as f64` (-2^63, exact), built from an i64 constant."""
-    return c.to_float(k64(c, I64_MIN))
+    return c.to_float(c.k64(I64_MIN))
 
 
 def _as_f64(c, d, secs_scale, nanos_per):
@@ -531,15 +530,15 @@ def signed_duration_try_from_secs_f64(c):
             c.not_(c.and_(c.le(_f64_i64_bound(c), x()), c.le(x(), c.neg(_f64_i64_bound(c))))),
             c.fail("signed_duration_float_out_of_range"),
         ),
-        c.let("s", c.if_(c.ge(x(), c.neg(_f64_i64_bound(c))), k64(c, I64_MAX), c.trunc(x(), "i64"))),
+        c.let("s", c.if_(c.ge(x(), c.neg(_f64_i64_bound(c))), c.k64(I64_MAX), c.trunc(x(), "i64"))),
         c.let("y", c.mul(c.sub(x(), c.to_float(s())), f64k(c, NANOS_PER_SEC))),
         c.let("t", c.trunc(y(), "i64")),
         c.let("r", c.sub(y(), c.to_float(t()))),
-        c.if_(c.ge(r(), f64k(c, 0.5)), c.set(t(), c.add(t(), k64(c, 1)))),
-        c.if_(c.le(r(), f64k(c, -0.5)), c.set(t(), c.sub(t(), k64(c, 1)))),
+        c.if_(c.ge(r(), f64k(c, 0.5)), c.set(t(), c.add(t(), c.k64(1)))),
+        c.if_(c.le(r(), f64k(c, -0.5)), c.set(t(), c.sub(t(), c.k64(1)))),
         c.let("n", c.wrap(t(), "i32")),
-        c.if_(c.eq(n(), k32(c, NANOS_PER_SEC)), c.seq(c.set(s(), c.add(s(), k64(c, 1))), c.set(n(), k32(c, 0)))),
-        c.if_(c.eq(n(), k32(c, -NANOS_PER_SEC)), c.seq(c.set(s(), c.sub(s(), k64(c, 1))), c.set(n(), k32(c, 0)))),
+        c.if_(c.eq(n(), c.k32(NANOS_PER_SEC)), c.seq(c.set(s(), c.add(s(), c.k64(1))), c.set(n(), c.k32(0)))),
+        c.if_(c.eq(n(), c.k32(-NANOS_PER_SEC)), c.seq(c.set(s(), c.sub(s(), c.k64(1))), c.set(n(), c.k32(0)))),
         c.ret(sd_value(c, s(), n())),
     )
 

@@ -25,7 +25,7 @@ from .fmt_util import NONE, O_PRECISION, some
 from .round import RANK, RUST_UNITS, UNIT, UNITS
 from .span import FIELDS, SPAN, UNIT_OF, span
 from .spec import I64_MAX, I64_MIN, Case, enum, fn, option, struct
-from .text import SINK, done, k64, push
+from .text import SINK, done, push
 
 DESIGNATORS = ["verbose", "short", "compact", "human_time"]
 SPACINGS = ["none", "between_units", "between_units_and_designators"]
@@ -79,18 +79,6 @@ PADDING_MAX = 20
 NANOS = 10**9
 
 
-def k8(c, n):
-    return c.k(n, "i8")
-
-
-def k16(c, n):
-    return c.k(n, "i16")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _print(c, name, *args):
     """The statement calling the printer `name` with `args` and the sink `w`."""
     return c.seq(c.call(name, *args, c.p("w")), c.seq())
@@ -111,8 +99,8 @@ def _true(c):
 def _pad(c, default):
     """The printer's padding (`default` when unset), at most `PADDING_MAX` (an i8)."""
     b = c.fresh("pd")
-    some_ = c.if_(c.gt(c.v(b), k16(c, PADDING_MAX)), k8(c, PADDING_MAX), c.wrap(c.v(b), "i8"))
-    return c.match(_printer(c, "padding"), [("some", some_), ("none", k8(c, default))], bind=b)
+    some_ = c.if_(c.gt(c.v(b), c.k16(PADDING_MAX)), c.k8(PADDING_MAX), c.wrap(c.v(b), "i8"))
+    return c.match(_printer(c, "padding"), [("some", some_), ("none", c.k8(default))], bind=b)
 
 
 def _spacing(c, spaced):
@@ -237,8 +225,8 @@ def friendly_designator_print(c):
 )
 def friendly_direction_get_sign(c):
     """jiff's `Direction::sign`: whether a sign leads (its byte), the text ends with ` ago`, or neither."""
-    neg = lambda: c.lt(c.p("signum"), k8(c, 0))  # noqa: E731
-    minus = lambda: c.ret(c.enum(DIRECTION_SIGN, "prefix", k32(c, ord("-"))))  # noqa: E731
+    neg = lambda: c.lt(c.p("signum"), c.k8(0))  # noqa: E731
+    minus = lambda: c.ret(c.enum(DIRECTION_SIGN, "prefix", c.k32(ord("-"))))  # noqa: E731
     suffix = lambda: c.ret(c.enum(DIRECTION_SIGN, "suffix"))  # noqa: E731
     none = lambda: c.ret(c.enum(DIRECTION_SIGN, "none"))  # noqa: E731
 
@@ -247,7 +235,7 @@ def friendly_direction_get_sign(c):
         return c.if_(c.and_(_printer(c, "hms"), c.not_(c.p("has_calendar"))), minus(), suffix())
 
     auto = c.match(_printer(c, "spacing"), [("none", minus())] + [(s, spaced()) for s in SPACINGS[1:]])
-    force = c.if_(neg(), minus(), c.ret(c.enum(DIRECTION_SIGN, "prefix", k32(c, ord("+")))))
+    force = c.if_(neg(), minus(), c.ret(c.enum(DIRECTION_SIGN, "prefix", c.k32(ord("+")))))
     return c.match(
         _printer(c, "direction"),
         [
@@ -297,7 +285,7 @@ def friendly_write_unit(c):
         _print(c, "friendly_finish_preceding", c.p("printer"), c.p("wrote")),
         _print(c, "text_print_int", c.p("value"), _pad(c, 0)),
         _between_designators(c),
-        _print(c, "friendly_designator_print", _printer(c, "designator"), c.p("unit"), c.ne(c.p("value"), k64(c, 1))),
+        _print(c, "friendly_designator_print", _printer(c, "designator"), c.p("unit"), c.ne(c.p("value"), c.k64(1))),
         done(c, "w"),
     )
 
@@ -320,8 +308,8 @@ def friendly_fraction_print(c):
         c.match(
             c.p("precision"),
             [
-                ("some", c.if_(c.gt(c.v("p"), k16(c, 0)), digits())),
-                ("none", c.if_(c.ne(c.p("fraction"), k32(c, 0)), digits())),
+                ("some", c.if_(c.gt(c.v("p"), c.k16(0)), digits())),
+                ("none", c.if_(c.ne(c.p("fraction"), c.k32(0)), digits())),
             ],
             bind="p",
         ),
@@ -332,10 +320,10 @@ def friendly_fraction_print(c):
 @fn("friendly_fraction_must_write", [("printer", PRINTER), ("integer", "i64"), ("fraction", "i32")], "bool")
 def friendly_fraction_must_write(c):
     """jiff's `must_write_digits`: a nonzero fraction, or a fixed precision above zero."""
-    nonzero = lambda: c.or_(c.ne(c.p("integer"), k64(c, 0)), c.ne(c.p("fraction"), k32(c, 0)))  # noqa: E731
+    nonzero = lambda: c.or_(c.ne(c.p("integer"), c.k64(0)), c.ne(c.p("fraction"), c.k32(0)))  # noqa: E731
     return c.match(
         _printer(c, "precision"),
-        [("some", c.ret(c.or_(nonzero(), c.gt(c.v("p"), k16(c, 0))))), ("none", c.ret(nonzero()))],
+        [("some", c.ret(c.or_(nonzero(), c.gt(c.v("p"), c.k16(0))))), ("none", c.ret(nonzero()))],
         bind="p",
     )
 
@@ -364,9 +352,9 @@ def friendly_write_fractional(c):
     """jiff's `write_fractional_duration` of a fraction to write (`friendly_fraction_must_write`): plural unless the
     integer is one and the fraction is zero or hidden (a precision of zero)."""
     zero_precision = c.match(
-        _printer(c, "precision"), [("some", c.eq(c.v("p"), k16(c, 0))), ("none", c.k(False, "bool"))], bind="p"
+        _printer(c, "precision"), [("some", c.eq(c.v("p"), c.k16(0))), ("none", c.k(False, "bool"))], bind="p"
     )
-    plural = c.or_(c.ne(c.p("integer"), k64(c, 1)), c.and_(c.ne(c.p("fraction"), k32(c, 0)), c.not_(zero_precision)))
+    plural = c.or_(c.ne(c.p("integer"), c.k64(1)), c.and_(c.ne(c.p("fraction"), c.k32(0)), c.not_(zero_precision)))
     unit = c.call("friendly_fractional_unit_to_unit", c.p("unit"))
     return c.seq(
         _print(c, "friendly_finish_preceding", c.p("printer"), c.p("wrote")),
@@ -391,7 +379,7 @@ def friendly_write_zero(c):
 
     unit = c.call("friendly_fractional_unit_to_unit", c.v("u"))
     return c.seq(
-        _print(c, "text_print_int", k64(c, 0), _pad(c, 0)),
+        _print(c, "text_print_int", c.k64(0), _pad(c, 0)),
         _between_designators(c),
         c.match(
             _printer(c, "fractional"), [("some", label(unit)), ("none", label(_printer(c, "zero_unit")))], bind="u"
@@ -403,7 +391,7 @@ def friendly_write_zero(c):
 def _write(c, unit, value):
     """The statement writing the nonzero i64 `value()` (a thunk) of the unit `unit`, recording it in `wrote`."""
     write = _print(c, "friendly_write_unit", c.p("printer"), c.v("wrote"), c.enum(UNIT, unit), value())
-    return c.if_(c.ne(value(), k64(c, 0)), c.seq(write, c.set(c.v("wrote"), _true(c))))
+    return c.if_(c.ne(value(), c.k64(0)), c.seq(write, c.set(c.v("wrote"), _true(c))))
 
 
 def _write_fraction(c, unit, integer, fraction):
@@ -435,7 +423,7 @@ def _zero_and_suffix(c, signum):
 def _from_duration(c, unit, secs, nanos):
     """jiff's `FractionalPrinter::from_duration` of the duration `secs()` (an i64 of whole seconds, not negative)
     and `nanos()` (an i64 below a second): its (integer, fraction) thunks in the fractional unit `unit`."""
-    k = lambda n: k64(c, n)  # noqa: E731
+    k = lambda n: c.k64(n)  # noqa: E731
     per = {"hour": 3600, "minute": 60}
     if unit in per:
         return (
@@ -463,7 +451,7 @@ def _span_duration(c, fields):
     """Statements binding `secs` and `nanos` (i64s) to the duration of the span's units `fields` (magnitudes:
     jiff's `to_invariant_duration().unsigned_abs()` of a span of those units, all below a day)."""
     f = lambda n: c.wrap(c.get(c.p("span"), n), "i64")  # noqa: E731
-    k = lambda n: k64(c, n)  # noqa: E731
+    k = lambda n: c.k64(n)  # noqa: E731
     secs, nanos = k(0), k(0)
     for name in fields:
         if name in _SPAN_SECS:
@@ -515,14 +503,14 @@ def friendly_print_span_designators(c):
         integer, fraction = _from_duration(c, u, lambda: c.v("secs"), lambda: c.v("nanos"))
         return c.seq(*_span_duration(c, lower), _write_fraction(c, u, integer, fraction))
 
-    above = c.add(c.call("unit_rank", c.call("friendly_fractional_unit_to_unit", c.v("u"))), k8(c, 1))
+    above = c.add(c.call("unit_rank", c.call("friendly_fractional_unit_to_unit", c.v("u"))), c.k8(1))
     return c.seq(
         c.let("wrote", c.k(False, "bool")),
         _sign(c, c.k(False, "bool"), _span_sign(c), False),
         # the rank of the smallest unit written as it is
-        c.let("split", c.match(_printer(c, "fractional"), [("some", above), ("none", k8(c, 0))], bind="u")),
+        c.let("split", c.match(_printer(c, "fractional"), [("some", above), ("none", c.k8(0))], bind="u")),
         *[
-            c.if_(c.ge(k8(c, RANK[UNIT_OF[name]]), c.v("split")), _write(c, UNIT_OF[name], _span_field(c, name)))
+            c.if_(c.ge(c.k8(RANK[UNIT_OF[name]]), c.v("split")), _write(c, UNIT_OF[name], _span_field(c, name)))
             for name, _, _ in FIELDS
         ],
         c.match(
@@ -545,7 +533,7 @@ def friendly_print_span_hms(c):
     """jiff's `print_span_hms`: the calendar units with their designators (then a space, even without spacing),
     then `HH:MM:SS` (padded to two digits unless the padding is set), the seconds' fraction being the sub-second
     units'."""
-    has_calendar = lambda: _any(c, [c.ne(_span_field(c, n)(), k64(c, 0)) for n in CALENDAR])  # noqa: E731
+    has_calendar = lambda: _any(c, [c.ne(_span_field(c, n)(), c.k64(0)) for n in CALENDAR])  # noqa: E731
     calendar = c.seq(
         *[_write(c, UNIT_OF[n], _span_field(c, n)) for n in CALENDAR],
         _print(c, "friendly_finish_preceding", c.p("printer"), c.v("wrote")),
@@ -599,12 +587,12 @@ def _magnitude(c):
     v = c.v
     return [
         c.let("ns", c.get(c.p("duration"), "nanos")),
-        c.if_(c.lt(v("ns"), k32(c, 0)), c.set(v("ns"), c.neg(v("ns")))),
-        c.let("m", c.if_(c.gt(secs(), k64(c, 0)), c.neg(secs()), secs())),
-        c.let("h", c.neg(c.div(v("m"), k64(c, 3600)))),
-        c.let("r", c.rem(v("m"), k64(c, 3600))),
-        c.let("mi", c.neg(c.div(v("r"), k64(c, 60)))),
-        c.let("s", c.neg(c.rem(v("r"), k64(c, 60)))),
+        c.if_(c.lt(v("ns"), c.k32(0)), c.set(v("ns"), c.neg(v("ns")))),
+        c.let("m", c.if_(c.gt(secs(), c.k64(0)), c.neg(secs()), secs())),
+        c.let("h", c.neg(c.div(v("m"), c.k64(3600)))),
+        c.let("r", c.rem(v("m"), c.k64(3600))),
+        c.let("mi", c.neg(c.div(v("r"), c.k64(60)))),
+        c.let("s", c.neg(c.rem(v("r"), c.k64(60)))),
         c.let("ns64", c.wrap(v("ns"), "i64")),
     ]
 
@@ -612,7 +600,7 @@ def _magnitude(c):
 def _duration_arm(c, unit):
     """The statements of `print_duration_designators` for the fractional unit `unit` (None: no fraction)."""
     v = c.v
-    k = lambda n: k64(c, n)  # noqa: E731
+    k = lambda n: c.k64(n)  # noqa: E731
     lit = lambda name: (lambda: v(name))  # noqa: E731
     ms, us = (lambda: c.div(v("ns64"), k(10**6))), (lambda: c.div(c.rem(v("ns64"), k(10**6)), k(1000)))
     whole = [("hour", lit("h")), ("minute", lit("mi")), ("second", lit("s")), ("millisecond", ms)]
@@ -671,7 +659,7 @@ def friendly_print_duration_hms(c):
     writes ` ago` after it), `+` before any other with `force_sign`, then `HH:MM:SS` and the fraction."""
     v = c.v
     secs = c.get(c.p("duration"), "secs")
-    neg = c.or_(c.lt(secs, k64(c, 0)), c.lt(c.get(c.p("duration"), "nanos"), k32(c, 0)))
+    neg = c.or_(c.lt(secs, c.k64(0)), c.lt(c.get(c.p("duration"), "nanos"), c.k32(0)))
 
     def direction(arms):
         return c.match(_printer(c, "direction"), [(d, arms.get(d, c.seq())) for d in DIRECTIONS])
@@ -829,8 +817,6 @@ DURATIONS = [
     sd(I64_MIN),
     sd(I64_MAX),
 ]
-FEW_SPANS = [span(), ALL, ONES_NEG, span(seconds=-1, nanoseconds=-500_000_000), SPAN_MIN]
-FEW_DURATIONS = [sd(0), SD_ALL, sd(-3661, -1_001_001), sd(-1), sd(I64_MIN, -999_999_999)]
 
 
 def _print_cases(p, spans, durations):

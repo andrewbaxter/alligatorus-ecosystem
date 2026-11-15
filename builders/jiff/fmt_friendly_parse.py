@@ -27,8 +27,9 @@ from .spec import I64_MAX, I64_MIN, Case, error, option, struct
 from .zicc_lang import zfn
 
 PARSED_UNIT = struct("friendly_parsed_unit", ("unit", UNIT), ("pos", "i64"))
-O_PARSED_UNIT = option(PARSED_UNIT)
-PARSED_HMS = struct("friendly_parsed_hms", ("minute", "i64"), ("second", "i64"), ("fraction", O_I32), ("pos", "i64"))
+# the options the zfn sources name (`option_<ty>`)
+option(PARSED_UNIT)
+struct("friendly_parsed_hms", ("minute", "i64"), ("second", "i64"), ("fraction", O_I32), ("pos", "i64"))
 
 error("friendly_empty")
 error("friendly_expected_colon_after_minute")

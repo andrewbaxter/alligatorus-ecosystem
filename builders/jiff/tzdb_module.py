@@ -94,7 +94,7 @@ def build(e):
 def source_files(e, tz):
     """Module-level statements binding `tzdb_files`, a `list(byte)` per source file (`text`s of the dynamic kit) of
     the git import `tz()` (a thunk), in zic_db.TZ_FILES's order."""
-    out = [e.let("tzdb_files", e.list_new(kit_dynamic._text_t(e)))]
+    out = [e.let("tzdb_files", e.list_new(kit_dynamic.text_t(e)))]
     for name in zic_db.TZ_FILES:
         f = lambda name=name: e.fld(tz(), name)  # noqa: E731
         out.append(

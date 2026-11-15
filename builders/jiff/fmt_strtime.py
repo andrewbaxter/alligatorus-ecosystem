@@ -40,10 +40,11 @@ from .fmt_util import byte_of
 from .offset import OFFSET
 from .round import call_result
 from .spec import I64_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn, option, option_inner
+from .spec import case_ts, case_utc
 from .spec import struct
-from .text import SINK, TEXT, byte, done, k64, push
+from .text import SINK, TEXT, byte, done, push
 from .timestamp import TS
-from .tz import TIME_ZONE, UTC, _ts, _utc, fixed
+from .tz import TIME_ZONE, UTC, fixed
 from .tz import _json as _tz_json
 from .zoned import EST, LORD_HOWE, NY, ZONED, _rust_reg_tz, zoned
 
@@ -184,18 +185,6 @@ CUSTOM_FORMATS = {
 PAD_MAX = 20
 
 
-def k8(c, n):
-    return c.k(n, "i8")
-
-
-def k16(c, n):
-    return c.k(n, "i16")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _no(c):
     return c.k(False, "bool")
 
@@ -223,8 +212,8 @@ def _keep(c, **fields):
 
 def _adjust(c, meridiem, hour):
     """`Meridiem::adjust_hour`: the hour `hour()` (an i8 thunk) on the meridiem `meridiem` (an expression)."""
-    twelve = lambda: c.rem(hour(), k8(c, 12))  # noqa: E731
-    return c.match(meridiem, [("am", twelve()), ("pm", c.add(twelve(), k8(c, 12)))])
+    twelve = lambda: c.rem(hour(), c.k8(12))  # noqa: E731
+    return c.match(meridiem, [("am", twelve()), ("pm", c.add(twelve(), c.k8(12)))])
 
 
 # --- BrokenDownTime: construction, accessors, setters ---
@@ -239,7 +228,7 @@ def broken_down_time_default(c):
 @fn("meridiem_from_time", [("time", TIME)], MERIDIEM)
 def meridiem_from_time(c):
     """`Meridiem::from(Time)`: AM before noon."""
-    return c.ret(c.if_(c.lt(c.get(c.p("time"), "hour"), k8(c, 12)), c.enum(MERIDIEM, "am"), c.enum(MERIDIEM, "pm")))
+    return c.ret(c.if_(c.lt(c.get(c.p("time"), "hour"), c.k8(12)), c.enum(MERIDIEM, "am"), c.enum(MERIDIEM, "pm")))
 
 
 def _time_fields(c, time):
@@ -399,7 +388,7 @@ def broken_down_time_to_date_from_iso(c):
 )
 def broken_down_time_to_date_from_day_of_year(c):
     """`to_date_from_day_of_year`: the year's day, if set."""
-    first = c.call("date_new", c.p("year"), k8(c, 1), k8(c, 1))
+    first = c.call("date_new", c.p("year"), c.k8(1), c.k8(1))
     built = c.call("date_with_build", c.call("date_with_day_of_year", c.call("date_with", first), c.v("doy")))
     return c.ret(c.match(_tm(c, "day_of_year"), [("some", c.some(O_DATE, built)), ("none", c.none(O_DATE))], "doy"))
 
@@ -418,11 +407,11 @@ def _to_date_from_week(name, field, start, offset_fn, invalid):
     )
     def gen(c):
         v = c.v
-        first = lambda: c.call("date_new", c.p("year"), k8(c, 1), k8(c, 1))  # noqa: E731
-        nth = c.call("date_nth_weekday_of_month", first(), k8(c, 1), c.enum(WEEKDAY, start))
-        week0 = lambda: c.eq(v("week"), k16(c, 0))  # noqa: E731
-        before = c.sub(v("first_day"), c.sub(k16(c, 7), v("wday")))
-        after = c.add(v("first_day"), c.add(c.mul(c.sub(v("week"), k16(c, 1)), k16(c, 7)), v("wday")))
+        first = lambda: c.call("date_new", c.p("year"), c.k8(1), c.k8(1))  # noqa: E731
+        nth = c.call("date_nth_weekday_of_month", first(), c.k8(1), c.enum(WEEKDAY, start))
+        week0 = lambda: c.eq(v("week"), c.k16(0))  # noqa: E731
+        before = c.sub(v("first_day"), c.sub(c.k16(7), v("wday")))
+        after = c.add(v("first_day"), c.add(c.mul(c.sub(v("week"), c.k16(1)), c.k16(7)), v("wday")))
         built = c.call("date_with_build", c.call("date_with_day_of_year", c.call("date_with", first()), v("doy")))
         body = c.seq(
             c.let("week", c.wrap(v("week_n"), "i16")),
@@ -430,7 +419,7 @@ def _to_date_from_week(name, field, start, offset_fn, invalid):
             c.let("first_day", c.call("date_day_of_year", nth)),
             c.let("doy", c.if_(week0(), before, after)),
             # the day before week 1's first can be zero: no day of the year (a negative one is out of range)
-            c.if_(c.and_(week0(), c.eq(v("doy"), k16(c, 0))), c.fail(invalid, v("weekday"))),
+            c.if_(c.and_(week0(), c.eq(v("doy"), c.k16(0))), c.fail(invalid, v("weekday"))),
             c.ret(c.some(O_DATE, built)),
         )
         with_weekday = c.match(_tm(c, "weekday"), [("some", body), ("none", c.seq())], bind="weekday")
@@ -536,14 +525,14 @@ def broken_down_time_to_time(c):
     def time(h, m, s, ns):
         return c.ret(c.call("time_new", h, m, s, ns))
 
-    zero8 = lambda: k8(c, 0)  # noqa: E731
+    zero8 = lambda: c.k8(0)  # noqa: E731
     with_second = c.match(
         _tm(c, "subsec"),
-        [("some", time(v("h"), v("m"), v("s"), v("ns"))), ("none", time(v("h"), v("m"), v("s"), k32(c, 0)))],
+        [("some", time(v("h"), v("m"), v("s"), v("ns"))), ("none", time(v("h"), v("m"), v("s"), c.k32(0)))],
         bind="ns",
     )
     without_second = c.seq(
-        *none_of(("subsec", "strtime_missing_time_second_for_fractional")), time(v("h"), v("m"), zero8(), k32(c, 0))
+        *none_of(("subsec", "strtime_missing_time_second_for_fractional")), time(v("h"), v("m"), zero8(), c.k32(0))
     )
     with_minute = c.match(_tm(c, "second"), [("some", with_second), ("none", without_second)], bind="s")
     without_minute = c.seq(
@@ -551,7 +540,7 @@ def broken_down_time_to_time(c):
             ("second", "strtime_missing_time_minute_for_second"),
             ("subsec", "strtime_missing_time_minute_for_fractional"),
         ),
-        time(v("h"), zero8(), zero8(), k32(c, 0)),
+        time(v("h"), zero8(), zero8(), c.k32(0)),
     )
     with_hour = c.match(_tm(c, "minute"), [("some", with_minute), ("none", without_minute)], bind="m")
     without_hour = c.seq(
@@ -560,7 +549,7 @@ def broken_down_time_to_time(c):
             ("second", "strtime_missing_time_hour_for_second"),
             ("subsec", "strtime_missing_time_hour_for_fractional"),
         ),
-        time(zero8(), zero8(), zero8(), k32(c, 0)),
+        time(zero8(), zero8(), zero8(), c.k32(0)),
     )
     return c.match(_tm(c, "hour"), [("some", with_hour), ("none", without_hour)], bind="h")
 
@@ -661,7 +650,7 @@ def _one_of(c, b, chars):
 
 
 def _bump(c, name="pos"):
-    return c.set(c.v(name), c.add(c.v(name), k64(c, 1)))
+    return c.set(c.v(name), c.add(c.v(name), c.k64(1)))
 
 
 def _width(c, label):
@@ -670,10 +659,10 @@ def _width(c, label):
     (`RangeWidth`), or when the format string ends after it."""
     v = c.v
     digit = lambda: c.wrap(c.sub(_at(c, v("pos")), byte(c, "0")), "i64")  # noqa: E731
-    big = c.gt(v("value"), c.div(c.sub(c.k(I64_MAX, "i64"), digit()), k64(c, 10)))
+    big = c.gt(v("value"), c.div(c.sub(c.k(I64_MAX, "i64"), digit()), c.k64(10)))
     return [
         c.let(label + "_start", v("pos")),
-        c.let("value", k64(c, 0)),
+        c.let("value", c.k64(0)),
         c.let("big", _no(c)),
         c.loop(
             label,
@@ -682,7 +671,7 @@ def _width(c, label):
             c.if_(
                 big,
                 c.set(v("big"), _yes(c)),
-                c.if_(c.not_(v("big")), c.set(v("value"), c.add(c.mul(v("value"), k64(c, 10)), digit()))),
+                c.if_(c.not_(v("big")), c.set(v("value"), c.add(c.mul(v("value"), c.k64(10)), digit()))),
             ),
             _bump(c),
         ),
@@ -690,7 +679,7 @@ def _width(c, label):
             c.gt(v("pos"), v(label + "_start")),
             c.seq(
                 c.if_(v("big"), c.fail("strftime_failed_width")),
-                c.if_(c.gt(v("value"), k64(c, 255)), c.fail("strftime_range_width")),
+                c.if_(c.gt(v("value"), c.k64(255)), c.fail("strftime_range_width")),
                 c.if_(c.ge(v("pos"), v("len")), c.fail("strftime_expected_directive_after_width")),
                 c.set(v("width"), c.some(O_I16, c.wrap(v("value"), "i16"))),
             ),
@@ -722,13 +711,13 @@ def strtime_extension_parse(c):
     colons = [
         c.loop(
             "colons",
-            c.if_(c.ge(v("colons"), k8(c, 3)), c.brk("colons")),
+            c.if_(c.ge(v("colons"), c.k8(3)), c.brk("colons")),
             c.if_(c.not_(c.if_(c.lt(v("pos"), v("len")), colon_at, _no(c))), c.brk("colons")),
-            c.set(v("colons"), c.add(v("colons"), k8(c, 1))),
+            c.set(v("colons"), c.add(v("colons"), c.k8(1))),
             _bump(c),
         ),
         c.if_(
-            c.and_(c.gt(v("colons"), k8(c, 0)), c.ge(v("pos"), v("len"))),
+            c.and_(c.gt(v("colons"), c.k8(0)), c.ge(v("pos"), v("len"))),
             c.fail("strftime_expected_directive_after_colons"),
         ),
     ]
@@ -743,7 +732,7 @@ def strtime_extension_parse(c):
         *_width(c, "dot_width"),
         c.let("f", _at(c, v("pos"))),
         c.if_(c.ne(v("f"), byte(c, "f")), c.fail("strftime_unknown_directive_after_dot", v("f"))),
-        c.ret(_ext(c, d(), c.add(v("pos"), k64(c, 1)))),
+        c.ret(_ext(c, d(), c.add(v("pos"), c.k64(1)))),
     )
     return c.seq(
         c.let("pos", c.p("pos")),
@@ -751,14 +740,14 @@ def strtime_extension_parse(c):
         c.let("b", _at(c, v("pos"))),
         c.let("flag", c.none(O_FLAG)),
         c.let("width", c.none(O_I16)),
-        c.let("colons", k8(c, 0)),
+        c.let("colons", c.k8(0)),
         extension,
         c.let("d", _at(c, v("pos"))),
         c.if_(c.eq(d(), byte(c, ".")), dot),
         c.if_(c.not_(_one_of(c, d, DIRECTIVES)), c.fail("strftime_unknown_directive", d())),
         # `%z` takes up to three colons, as many as are parsed
-        c.if_(c.and_(c.eq(d(), byte(c, "Q")), c.gt(v("colons"), k8(c, 1))), c.fail("strftime_colon_count", d())),
-        c.ret(_ext(c, d(), c.add(v("pos"), k64(c, 1)))),
+        c.if_(c.and_(c.eq(d(), byte(c, "Q")), c.gt(v("colons"), c.k8(1))), c.fail("strftime_colon_count", d())),
+        c.ret(_ext(c, d(), c.add(v("pos"), c.k64(1)))),
     )
 
 
@@ -772,13 +761,13 @@ def strtime_utf8_len(c):
 
     def seq_of(second_lo, second_hi, n):
         """The sequence's length: its lead byte takes `n` bytes, the second within `second_lo..=second_hi`."""
-        stmts = [c.let("n", k64(c, n))]
+        stmts = [c.let("n", c.k64(n))]
         for i in range(1, n):
             lo, hi = (second_lo, second_hi) if i == 1 else (0x80, 0xBF)
-            at = lambda i=i: _at(c, c.add(c.p("pos"), k64(c, i)))  # noqa: E731
-            ok = c.and_(c.ge(at(), k32(c, lo)), c.le(at(), k32(c, hi)))
-            stmts.append(c.if_(c.ge(c.add(c.p("pos"), k64(c, i)), v("len")), c.ret(k64(c, -i))))
-            stmts.append(c.if_(c.not_(ok), c.ret(k64(c, -i))))
+            at = lambda i=i: _at(c, c.add(c.p("pos"), c.k64(i)))  # noqa: E731
+            ok = c.and_(c.ge(at(), c.k32(lo)), c.le(at(), c.k32(hi)))
+            stmts.append(c.if_(c.ge(c.add(c.p("pos"), c.k64(i)), v("len")), c.ret(c.k64(-i))))
+            stmts.append(c.if_(c.not_(ok), c.ret(c.k64(-i))))
         stmts.append(c.ret(v("n")))
         return c.seq(*stmts)
 
@@ -796,11 +785,11 @@ def strtime_utf8_len(c):
         c.let("len", c.call("text_len", c.p("fmt"))),
         c.let("b0", _at(c, c.p("pos"))),
         *[
-            c.if_(c.and_(c.ge(b0(), k32(c, lo)), c.le(b0(), k32(c, hi))), seq_of(s_lo, s_hi, n))
+            c.if_(c.and_(c.ge(b0(), c.k32(lo)), c.le(b0(), c.k32(hi))), seq_of(s_lo, s_hi, n))
             for lo, hi, s_lo, s_hi, n in leads
         ],
         # a continuation byte or one no sequence starts with
-        c.ret(k64(c, -1)),
+        c.ret(c.k64(-1)),
     )
 
 
@@ -814,13 +803,13 @@ INT_CALLS = ["sink_push", "sink_len", "text_print_int", "strtime_digits"]
 def strtime_digits(c):
     """The count of decimal digits of `n` (not negative; one for zero)."""
     return c.seq(
-        c.let("d", k64(c, 1)),
-        c.let("m", c.div(c.p("n"), k64(c, 10))),
+        c.let("d", c.k64(1)),
+        c.let("m", c.div(c.p("n"), c.k64(10))),
         c.loop(
             "digits",
-            c.if_(c.eq(c.v("m"), k64(c, 0)), c.brk("digits")),
-            c.set(c.v("d"), c.add(c.v("d"), k64(c, 1))),
-            c.set(c.v("m"), c.div(c.v("m"), k64(c, 10))),
+            c.if_(c.eq(c.v("m"), c.k64(0)), c.brk("digits")),
+            c.set(c.v("d"), c.add(c.v("d"), c.k64(1))),
+            c.set(c.v("m"), c.div(c.v("m"), c.k64(10))),
         ),
         c.ret(c.v("d")),
     )
@@ -830,7 +819,7 @@ def _pads(c, label, count, pad):
     """The statements writing `count()` (an i64 thunk) bytes `pad()` (an i32 thunk)."""
     i = c.fresh("i")
     return c.seq(
-        c.let(i, k64(c, 0)),
+        c.let(i, c.k64(0)),
         c.loop(label, c.if_(c.ge(c.v(i), count()), c.brk(label)), push(c, "w", pad()), _bump(c, i)),
     )
 
@@ -846,10 +835,10 @@ def strtime_write_int_pad(c):
     20) bytes in all."""
     v = c.v
     return c.seq(
-        c.let("pad", c.if_(c.gt(c.p("pad_width"), k64(c, PAD_MAX)), k64(c, PAD_MAX), c.p("pad_width"))),
+        c.let("pad", c.if_(c.gt(c.p("pad_width"), c.k64(PAD_MAX)), c.k64(PAD_MAX), c.p("pad_width"))),
         c.let("d", c.call("strtime_digits", c.p("n"))),
         _pads(c, "pad", lambda: c.sub(v("pad"), v("d")), lambda: c.p("pad_byte")),
-        c.seq(c.call("text_print_int", c.p("n"), k8(c, 1), c.p("w")), c.seq()),
+        c.seq(c.call("text_print_int", c.p("n"), c.k8(1), c.p("w")), c.seq()),
         done(c, "w"),
     )
 
@@ -876,14 +865,14 @@ def strtime_write_int(c):
     )
     pad = lambda n: c.call("strtime_write_int_pad", n, v("pad_byte"), v("pad_width"), c.p("w"))  # noqa: E731
     negative = c.seq(
-        c.set(v("pad_width"), c.sub(v("pad_width"), k64(c, 1))),
+        c.set(v("pad_width"), c.sub(v("pad_width"), c.k64(1))),
         c.if_(
             c.eq(v("pad_byte"), byte(c, " ")),
             c.seq(
                 _pads(
                     c, "spaces", lambda: c.sub(v("pad_width"), c.call("strtime_digits", v("m"))), lambda: byte(c, " ")
                 ),
-                c.set(v("pad_width"), k64(c, 0)),
+                c.set(v("pad_width"), c.k64(0)),
             ),
         ),
         push(c, "w", "-"),
@@ -892,14 +881,14 @@ def strtime_write_int(c):
     )
     return c.seq(
         c.let("n", item("number")),
-        c.let("m", c.if_(c.lt(v("n"), k64(c, 0)), c.neg(v("n")), v("n"))),
+        c.let("m", c.if_(c.lt(v("n"), c.k64(0)), c.neg(v("n")), v("n"))),
         c.let("pad_byte", item("pad_byte")),
         c.if_(flag_is("pad_zero"), c.set(v("pad_byte"), byte(c, "0"))),
         c.if_(flag_is("pad_space"), c.set(v("pad_byte"), byte(c, " "))),
-        c.let("pad_width", c.if_(flag_is("no_pad"), k64(c, 0), width)),
+        c.let("pad_width", c.if_(flag_is("no_pad"), c.k64(0), width)),
         c.if_(
-            c.lt(v("n"), k64(c, 0)),
-            c.if_(c.gt(v("pad_width"), k64(c, 0)), negative, push(c, "w", "-")),
+            c.lt(v("n"), c.k64(0)),
+            c.if_(c.gt(v("pad_width"), c.k64(0)), negative, push(c, "w", "-")),
         ),
         c.seq(pad(v("m")), c.seq()),
         done(c, "w"),
@@ -921,26 +910,26 @@ def strtime_write_str(c):
     v = c.v
     b = lambda: v("b")  # noqa: E731
     swap = c.if_(
-        c.eq(c.p("letter_case"), k8(c, CASE_UPPER)),
-        k8(c, CASE_LOWER),
-        c.if_(c.eq(c.p("letter_case"), k8(c, CASE_LOWER)), k8(c, CASE_UPPER), k8(c, CASE_AS_IS)),
+        c.eq(c.p("letter_case"), c.k8(CASE_UPPER)),
+        c.k8(CASE_LOWER),
+        c.if_(c.eq(c.p("letter_case"), c.k8(CASE_LOWER)), c.k8(CASE_UPPER), c.k8(CASE_AS_IS)),
     )
     by_flag = c.match(
         c.v("fl"),
         [
-            (f, k8(c, CASE_UPPER) if f == "uppercase" else (swap if f == "swapcase" else c.p("letter_case")))
+            (f, c.k8(CASE_UPPER) if f == "uppercase" else (swap if f == "swapcase" else c.p("letter_case")))
             for f in FLAG_VARIANTS
         ],
     )
     mapped = c.if_(
-        c.and_(c.eq(v("cs"), k8(c, CASE_UPPER)), _in(c, b, "a", "z")),
-        c.sub(b(), k32(c, 32)),
-        c.if_(c.and_(c.eq(v("cs"), k8(c, CASE_LOWER)), _in(c, b, "A", "Z")), c.add(b(), k32(c, 32)), b()),
+        c.and_(c.eq(v("cs"), c.k8(CASE_UPPER)), _in(c, b, "a", "z")),
+        c.sub(b(), c.k32(32)),
+        c.if_(c.and_(c.eq(v("cs"), c.k8(CASE_LOWER)), _in(c, b, "A", "Z")), c.add(b(), c.k32(32)), b()),
     )
     return c.seq(
         c.let("cs", c.match(c.p("flag"), [("some", by_flag), ("none", c.p("letter_case"))], bind="fl")),
         c.let("n", c.call("text_len", c.p("text"))),
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         c.loop(
             "bytes",
             c.if_(c.ge(v("i"), v("n")), c.brk("bytes")),
@@ -962,20 +951,20 @@ def strtime_write_offset(c):
     """printer.rs `write_offset`: the sign and the hours, the minutes when `minute` or not zero, the seconds when
     `second` or not zero, `:` between them when `colon`."""
     v = c.v
-    pad2 = lambda x: c.seq(c.call("text_print_int", x, k8(c, 2), c.p("w")), c.seq())  # noqa: E731
+    pad2 = lambda x: c.seq(c.call("text_print_int", x, c.k8(2), c.p("w")), c.seq())  # noqa: E731
     colon = c.if_(c.p("colon"), push(c, "w", ":"))
-    seconds = c.seq(colon, pad2(c.rem(v("total"), k64(c, 60))))
+    seconds = c.seq(colon, pad2(c.rem(v("total"), c.k64(60))))
     minutes = c.seq(
         c.if_(c.p("colon"), push(c, "w", ":")),
-        pad2(c.rem(c.div(v("total"), k64(c, 60)), k64(c, 60))),
-        c.if_(c.or_(c.p("second"), c.ne(c.rem(v("total"), k64(c, 60)), k64(c, 0))), seconds),
+        pad2(c.rem(c.div(v("total"), c.k64(60)), c.k64(60))),
+        c.if_(c.or_(c.p("second"), c.ne(c.rem(v("total"), c.k64(60)), c.k64(0))), seconds),
     )
     return c.seq(
         c.let("s", c.wrap(c.get(c.p("offset"), "seconds"), "i64")),
-        c.let("total", c.if_(c.lt(v("s"), k64(c, 0)), c.neg(v("s")), v("s"))),
-        c.if_(c.lt(v("s"), k64(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
-        pad2(c.div(v("total"), k64(c, 3600))),
-        c.if_(c.or_(c.p("minute"), c.ne(c.rem(v("total"), k64(c, 3600)), k64(c, 0))), minutes),
+        c.let("total", c.if_(c.lt(v("s"), c.k64(0)), c.neg(v("s")), v("s"))),
+        c.if_(c.lt(v("s"), c.k64(0)), push(c, "w", "-"), push(c, "w", "+")),
+        pad2(c.div(v("total"), c.k64(3600))),
+        c.if_(c.or_(c.p("minute"), c.ne(c.rem(v("total"), c.k64(3600)), c.k64(0))), minutes),
         done(c, "w"),
     )
 
@@ -987,18 +976,18 @@ def _require(c, directive, requirement, colons=0):
     """Fails with the directive's failure (jiff's `DirectiveFailure` context of the directive byte jiff names and
     the colons, around the requirement), inside a custom directive (the parameter `custom`, unless zero) the custom
     directive's failure around it (`%c failed: strftime formatting failed: %Y failed: ...`)."""
-    directive_ = lambda: k32(c, ord(directive)) if isinstance(directive, str) else directive()  # noqa: E731
-    colons_ = lambda: k8(c, colons) if isinstance(colons, int) else colons()  # noqa: E731
+    directive_ = lambda: c.k32(ord(directive)) if isinstance(directive, str) else directive()  # noqa: E731
+    colons_ = lambda: c.k8(colons) if isinstance(colons, int) else colons()  # noqa: E731
     requirement_ = lambda: c.enum(REQUIREMENT, requirement)  # noqa: E731
     top = c.new(
         DIRECTIVE_FAILURE, directive=directive_(), colons=colons_(), cause=c.enum(CAUSE, "format", requirement_())
     )
     inner = c.new(FAILURE, directive=directive_(), colons=colons_(), requirement=requirement_())
     nested = c.new(
-        DIRECTIVE_FAILURE, directive=c.p("custom"), colons=k8(c, 0), cause=c.enum(CAUSE, "failed_strftime", inner)
+        DIRECTIVE_FAILURE, directive=c.p("custom"), colons=c.k8(0), cause=c.enum(CAUSE, "failed_strftime", inner)
     )
     return c.if_(
-        c.eq(c.p("custom"), k32(c, 0)),
+        c.eq(c.p("custom"), c.k32(0)),
         c.fail("strftime_directive_failure", top),
         c.fail("strftime_directive_failure", nested),
     )
@@ -1056,9 +1045,7 @@ def _time_unit(c, field, directive):
 
 
 def _hour12(c, hour):
-    return c.if_(
-        c.eq(hour(), k64(c, 0)), k64(c, 12), c.if_(c.gt(hour(), k64(c, 12)), c.sub(hour(), k64(c, 12)), hour())
-    )
+    return c.if_(c.eq(hour(), c.k64(0)), c.k64(12), c.if_(c.gt(hour(), c.k64(12)), c.sub(hour(), c.k64(12)), hour()))
 
 
 def _week_number(c, directive, field, monday):
@@ -1066,8 +1053,8 @@ def _week_number(c, directive, field, monday):
     x = c.fresh("x")
     wd = c.wrap(c.call("weekday_to_sunday_zero", _weekday(c, directive)), "i64")
     if monday:
-        wd = c.rem(c.add(wd, k64(c, 6)), k64(c, 7))
-    computed = c.div(c.sub(c.add(_day_of_year(c, directive), k64(c, 6)), wd), k64(c, 7))
+        wd = c.rem(c.add(wd, c.k64(6)), c.k64(7))
+    computed = c.div(c.sub(c.add(_day_of_year(c, directive), c.k64(6)), wd), c.k64(7))
     return c.match(_tm(c, field), [("some", c.wrap(c.v(x), "i64")), ("none", computed)], bind=x)
 
 
@@ -1080,11 +1067,11 @@ def _ints(c):
         bind="ts",
     )
     return {
-        "C": (lambda: c.div(_year(c, "C"), k64(c, 100)), " ", 0),
+        "C": (lambda: c.div(_year(c, "C"), c.k64(100)), " ", 0),
         "d": (lambda: _day(c, "d"), "0", 2),
         "e": (lambda: _day(c, "e"), " ", 2),
         "G": (lambda: _iso(c, "G", "year"), "0", 4),
-        "g": (lambda: c.rem(_iso(c, "g", "year"), k64(c, 100)), "0", 2),
+        "g": (lambda: c.rem(_iso(c, "g", "year"), c.k64(100)), "0", 2),
         "H": (lambda: hour("H"), "0", 2),
         "I": (lambda: _hour12(c, lambda: c.v("hour")), "0", 2),
         "j": (lambda: _day_of_year(c, "j"), "0", 3),
@@ -1092,7 +1079,7 @@ def _ints(c):
         "l": (lambda: _hour12(c, lambda: c.v("hour")), " ", 2),
         "M": (lambda: _time_unit(c, "minute", "M"), "0", 2),
         "m": (lambda: _month(c, "m"), "0", 2),
-        "q": (lambda: c.div(c.add(_month(c, "q"), k64(c, 2)), k64(c, 3)), "0", 0),
+        "q": (lambda: c.div(c.add(_month(c, "q"), c.k64(2)), c.k64(3)), "0", 0),
         "S": (lambda: _time_unit(c, "second", "S"), "0", 2),
         "s": (instant, " ", 0),
         "U": (lambda: _week_number(c, "U", "week_sun", False), "0", 2),
@@ -1101,7 +1088,7 @@ def _ints(c):
         "W": (lambda: _week_number(c, "W", "week_mon", True), "0", 2),
         "w": (lambda: c.wrap(c.call("weekday_to_sunday_zero", _weekday(c, "w")), "i64"), " ", 0),
         "Y": (lambda: _year(c, "Y"), "0", 4),
-        "y": (lambda: c.rem(_year(c, "y"), k64(c, 100)), "0", 2),
+        "y": (lambda: c.rem(_year(c, "y"), c.k64(100)), "0", 2),
     }
 
 
@@ -1131,7 +1118,7 @@ def strtime_int_item(c):
 
     def arm(ch):
         number, pad_byte, pad_width = ints[ch]
-        item = c.new(INT_ITEM, number=number(), pad_byte=byte(c, pad_byte), pad_width=k8(c, pad_width))
+        item = c.new(INT_ITEM, number=number(), pad_byte=byte(c, pad_byte), pad_width=c.k8(pad_width))
         if ch in "Il":
             # `%I` names `H` in its failure (jiff's context), `%l` itself
             return c.seq(c.let("hour", _time_unit(c, "hour", "H" if ch == "I" else "l")), c.ret(item))
@@ -1145,7 +1132,7 @@ def _meridiem(c, directive):
     by_hour = c.match(
         _tm(c, "hour"),
         [
-            ("some", c.if_(c.lt(c.v("h"), k8(c, 12)), c.enum(MERIDIEM, "am"), c.enum(MERIDIEM, "pm"))),
+            ("some", c.if_(c.lt(c.v("h"), c.k8(12)), c.enum(MERIDIEM, "am"), c.enum(MERIDIEM, "pm"))),
             ("none", _require(c, directive, "requires_time")),
         ],
         bind="h",
@@ -1163,7 +1150,7 @@ def _strs(c):
     def month(d, n):
         out = c.text_k(MONTH_FULL[11][:n] if n else MONTH_FULL[11])
         for i in reversed(range(11)):
-            out = c.if_(c.eq(c.v("mo"), k64(c, i + 1)), c.text_k(MONTH_FULL[i][:n] if n else MONTH_FULL[i]), out)
+            out = c.if_(c.eq(c.v("mo"), c.k64(i + 1)), c.text_k(MONTH_FULL[i][:n] if n else MONTH_FULL[i]), out)
         return [c.let("mo", _month(c, d))], out
 
     swap = c.match(
@@ -1206,7 +1193,7 @@ def strtime_str_item(c):
 
     def arm(ch):
         stmts, text = strs[ch]()
-        return c.seq(*stmts, c.ret(c.new(STR_ITEM, case=k8(c, CASE_AS_IS), text=text)))
+        return c.seq(*stmts, c.ret(c.new(STR_ITEM, case=c.k8(CASE_AS_IS), text=text)))
 
     return c.seq(*_dispatch(c, STR_DIRECTIVES, arm))
 
@@ -1218,11 +1205,11 @@ def _w(c, call):
 
 def _pad_n(c, n, width):
     """`write_int_pad2` / `write_int_pad4` of the i64 `n` (not negative, within the width)."""
-    return _w(c, c.call("text_print_int", n, k8(c, width), c.p("w")))
+    return _w(c, c.call("text_print_int", n, c.k8(width), c.p("w")))
 
 
 def _abs(c, name):
-    return c.if_(c.lt(c.v(name), k64(c, 0)), c.neg(c.v(name)), c.v(name))
+    return c.if_(c.lt(c.v(name), c.k64(0)), c.neg(c.v(name)), c.v(name))
 
 
 DIRECTIVE_CALLS = (
@@ -1263,7 +1250,7 @@ def strtime_directive(c):
 
     _tm_subsec = lambda: v("ss")  # noqa: E731
     width_is = lambda n: c.match(  # noqa: E731
-        ext("width"), [("some", c.eq(v("wd"), k16(c, n))), ("none", _no(c))], bind="wd"
+        ext("width"), [("some", c.eq(v("wd"), c.k16(n))), ("none", _no(c))], bind="wd"
     )
     width_none = lambda: c.match(ext("width"), [("some", _no(c)), ("none", _yes(c))], bind="wn")  # noqa: E731
     subsec = lambda body, missing: c.match(  # noqa: E731
@@ -1279,15 +1266,15 @@ def strtime_directive(c):
                 c.let("dd", _day(c, "D")),
                 _pad_n(c, v("dd"), 2),
                 push(c, "w", "/"),
-                c.let("y", c.rem(_year(c, "D"), k64(c, 100))),
-                c.if_(c.lt(v("y"), k64(c, 0)), push(c, "w", "-")),
+                c.let("y", c.rem(_year(c, "D"), c.k64(100))),
+                c.if_(c.lt(v("y"), c.k64(0)), push(c, "w", "-")),
                 _pad_n(c, _abs(c, "y"), 2),
                 done(c, "w"),
             )
         if ch == "F":
             return c.seq(
                 c.let("y", _year(c, "F")),
-                c.if_(c.lt(v("y"), k64(c, 0)), push(c, "w", "-")),
+                c.if_(c.lt(v("y"), c.k64(0)), push(c, "w", "-")),
                 _pad_n(c, _abs(c, "y"), 4),
                 push(c, "w", "-"),
                 c.let("mo", _month(c, "F")),
@@ -1312,7 +1299,7 @@ def strtime_directive(c):
                     (
                         "some",
                         c.ret(
-                            c.call("strtime_write_offset", v("o"), c.ne(colons(), k8(c, 0)), _yes(c), _no(c), c.p("w"))
+                            c.call("strtime_write_offset", v("o"), c.ne(colons(), c.k8(0)), _yes(c), _no(c), c.p("w"))
                         ),
                     ),
                     ("none", _require(c, "Q", "requires_time_zone_or_offset", colons)),
@@ -1326,13 +1313,13 @@ def strtime_directive(c):
             )
         if ch == "z":
             kinds = [(0, False, True, False), (1, True, True, False), (2, True, True, True)]
-            out = [c.if_(c.eq(colons(), k8(c, n)), offset_item("z", *k, "requires_offset")) for n, *k in kinds]
+            out = [c.if_(c.eq(colons(), c.k8(n)), offset_item("z", *k, "requires_offset")) for n, *k in kinds]
             return c.seq(*out, offset_item("z", True, False, False, "requires_offset"))
         if ch == "Z":
             abbreviation = c.match(
                 c.get(c.call("time_zone_to_offset_info", v("tz"), v("ts")), "abbreviation"),
                 [
-                    ("text", c.ret(c.call("strtime_write_str", ext("flag"), k8(c, CASE_UPPER), v("ab"), c.p("w")))),
+                    ("text", c.ret(c.call("strtime_write_str", ext("flag"), c.k8(CASE_UPPER), v("ab"), c.p("w")))),
                     ("offset", c.ret(c.call("offset_print", v("ab"), c.p("w")))),
                 ],
                 bind="ab",
@@ -1344,24 +1331,24 @@ def strtime_directive(c):
             )
             return c.match(_tm(c, "tz"), [("some", at), ("none", _require(c, "Z", "requires_time_zone"))], bind="tz")
         if ch == "f":
-            zero = c.ret(c.call("strtime_write_str", ext("flag"), k8(c, CASE_AS_IS), c.text_k("0"), c.p("w")))
+            zero = c.ret(c.call("strtime_write_str", ext("flag"), c.k8(CASE_AS_IS), c.text_k("0"), c.p("w")))
             body = c.seq(
                 c.if_(width_is(0), _require(c, "f", "zero_precision_float")),
-                c.if_(c.and_(c.eq(v("ss"), k32(c, 0)), width_none()), zero),
+                c.if_(c.and_(c.eq(v("ss"), c.k32(0)), width_none()), zero),
                 fraction(ext("width")),
             )
             return subsec(body, _require(c, "f", "requires_time"))
         assert ch == "N"
         body = c.seq(
             c.if_(width_is(0), _require(c, "N", "zero_precision_nano")),
-            c.if_(width_none(), fraction(c.some(O_I16, k16(c, 9)))),
+            c.if_(width_none(), fraction(c.some(O_I16, c.k16(9)))),
             fraction(ext("width")),
         )
         return subsec(body, _require(c, "N", "requires_time"))
 
     def dot():
         """`%.f`: nothing without a fraction (or with a zero one and no width, or a zero width), else `.` and it."""
-        empty = c.or_(c.and_(c.eq(v("ss"), k32(c, 0)), width_none()), width_is(0))
+        empty = c.or_(c.and_(c.eq(v("ss"), c.k32(0)), width_none()), width_is(0))
         body = c.seq(c.if_(empty, done(c, "w")), push(c, "w", "."), fraction(ext("width")))
         return subsec(body, done(c, "w"))
 
@@ -1424,7 +1411,7 @@ def _format_loop(c, top):
     directives by their `Custom` format (`strtime_format_custom`); else a custom format's (`custom`, its directive)."""
     v = c.v
     lenient = lambda: c.get(c.p("config"), "lenient")  # noqa: E731
-    custom = (lambda: k32(c, 0)) if top else (lambda: c.p("custom"))  # noqa: E731
+    custom = (lambda: c.k32(0)) if top else (lambda: c.p("custom"))  # noqa: E731
     is_custom = lambda: _one_of(c, lambda: c.get(v("ext"), "directive"), CUSTOM_DIRECTIVES)  # noqa: E731
 
     def directive(result):
@@ -1460,7 +1447,7 @@ def _format_loop(c, top):
         c.if_(lenient(), leniently, strict),
     )
     copy = c.seq(
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         c.loop(
             "copy",
             c.if_(c.ge(v("i"), v("n")), c.brk("copy")),
@@ -1470,19 +1457,19 @@ def _format_loop(c, top):
         c.set(v("pos"), c.add(v("pos"), v("n"))),
     )
     # lenient: the maximal invalid prefix is U+FFFD
-    replace = c.seq(*[push(c, "w", k32(c, b)) for b in "�".encode()], c.set(v("pos"), c.sub(v("pos"), v("n"))))
+    replace = c.seq(*[push(c, "w", c.k32(b)) for b in "�".encode()], c.set(v("pos"), c.sub(v("pos"), v("n"))))
     unicode = c.seq(
         c.let("n", c.call("strtime_utf8_len", c.p("fmt"), v("pos"))),
         c.if_(
-            c.gt(v("n"), k64(c, 0)),
+            c.gt(v("n"), c.k64(0)),
             copy,
             c.if_(lenient(), replace, c.fail("strftime_invalid_utf8")),
         ),
     )
-    literal = c.if_(c.lt(v("b"), k32(c, 0x80)), c.seq(push(c, "w", v("b")), _bump(c)), unicode)
+    literal = c.if_(c.lt(v("b"), c.k32(0x80)), c.seq(push(c, "w", v("b")), _bump(c)), unicode)
     return c.seq(
         c.let("len", c.call("text_len", c.p("fmt"))),
-        c.let("pos", k64(c, 0)),
+        c.let("pos", c.k64(0)),
         c.loop(
             "fmt",
             c.if_(c.ge(v("pos"), v("len")), c.brk("fmt")),
@@ -1635,25 +1622,25 @@ DATETIMES = [
     _dt(_d(2021, 1, 3), _t(7, 8, 9, 10)),
 ]
 STAMPS = [
-    _ts(0),
-    _ts(-1, -1),
-    _ts(UNIX_EPOCH_SECONDS_MIN),
-    _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
-    _ts(1_700_000_000, 123_456_789),
-    _ts(-1_577_923_200, 5),
+    case_ts(0),
+    case_ts(-1, -1),
+    case_ts(UNIX_EPOCH_SECONDS_MIN),
+    case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999),
+    case_ts(1_700_000_000, 123_456_789),
+    case_ts(-1_577_923_200, 5),
 ]
 # offsets with minutes and seconds, the widest ones
 OFFSETS = [19800, -5415, 93599, -93599, 45, -3600]
 ZONEDS = [
-    zoned(_ts(_utc(2024, 7, 14, 16, 30, 9), 5), NY),
-    zoned(_ts(_utc(2024, 1, 14, 16, 30)), NY),
-    zoned(_ts(_utc(2024, 1, 14, 16, 30)), LORD_HOWE),
-    zoned(_ts(_utc(2024, 7, 14)), LORD_HOWE),
-    zoned(_ts(_utc(2024, 7, 14, 3)), EST),
-    zoned(_ts(_utc(2024, 1, 14, 3)), EST),
-    zoned(_ts(0), UTC),
-    zoned(_ts(_utc(1850, 1, 1)), NY),
-    *[zoned(_ts(_utc(2024, 7, 14, 1, 2, 3), 400), fixed(o)) for o in OFFSETS],
+    zoned(case_ts(case_utc(2024, 7, 14, 16, 30, 9), 5), NY),
+    zoned(case_ts(case_utc(2024, 1, 14, 16, 30)), NY),
+    zoned(case_ts(case_utc(2024, 1, 14, 16, 30)), LORD_HOWE),
+    zoned(case_ts(case_utc(2024, 7, 14)), LORD_HOWE),
+    zoned(case_ts(case_utc(2024, 7, 14, 3)), EST),
+    zoned(case_ts(case_utc(2024, 1, 14, 3)), EST),
+    zoned(case_ts(0), UTC),
+    zoned(case_ts(case_utc(1850, 1, 1)), NY),
+    *[zoned(case_ts(case_utc(2024, 7, 14, 1, 2, 3), 400), fixed(o)) for o in OFFSETS],
 ]
 
 for _f in F_TYPED:
@@ -1716,8 +1703,8 @@ PARTIAL = [
     bdt(offset=_off(0)),
     bdt(iana="America/New_York"),
     bdt(iana="Etc/Unknown", offset=_off(3600)),
-    bdt(timestamp=_ts(1_700_000_000, 5)),
-    bdt(timestamp=_ts(-1, -1), offset=_off(3600), year=2024),
+    bdt(timestamp=case_ts(1_700_000_000, 5)),
+    bdt(timestamp=case_ts(-1, -1), offset=_off(3600), year=2024),
     bdt(year=2024, month=7, day=14, hour=16, minute=30, second=9, subsec=0, offset=_off(3600)),
     bdt(year=2024, month=7, day=14, offset=_off(3600)),
     bdt(year=9999, month=12, day=31, hour=23, minute=59, second=59, offset=_off(-93599)),
@@ -1725,9 +1712,9 @@ PARTIAL = [
     bdt(year=-42, month=3, day=5, hour=13, minute=7, second=1),
     bdt(year=2024, month=7, day=14, hour=16, minute=30, tz=NY_TZ),
     bdt(year=2024, month=7, day=14, hour=16, minute=30, offset=_off(-14400), tz=NY_TZ),
-    bdt(timestamp=_ts(_utc(2024, 1, 14, 3)), tz=EST),
-    bdt(timestamp=_ts(_utc(2024, 1, 14, 3)), tz=fixed(-5415)),
-    bdt(timestamp=_ts(_utc(2024, 1, 14, 3)), tz=UTC),
+    bdt(timestamp=case_ts(case_utc(2024, 1, 14, 3)), tz=EST),
+    bdt(timestamp=case_ts(case_utc(2024, 1, 14, 3)), tz=fixed(-5415)),
+    bdt(timestamp=case_ts(case_utc(2024, 1, 14, 3)), tz=UTC),
 ]
 LENIENT = {"custom": "default", "lenient": True}
 POSIX_LENIENT = {"custom": "posix", "lenient": True}
@@ -1752,14 +1739,14 @@ FULL = bdt(
     meridiem="pm",
     iana="America/New_York",
 )
-for _x in [bdt(), bdt(year=2024, month=7, day=14), bdt(hour=16, minute=30, second=9), bdt(timestamp=_ts(5)), FULL]:
+for _x in [bdt(), bdt(year=2024, month=7, day=14), bdt(hour=16, minute=30, second=9), bdt(timestamp=case_ts(5)), FULL]:
     for _s in SPECS:
         case("broken_down_time_format", _x, "%" + _s)
 for _x in [bdt(), bdt(year=2024, month=7, day=14), bdt(hour=16, minute=30, second=9), FULL]:
     for _cf in [STRICT, POSIX]:
         for _s in ["c", "x", "X", "r", "^c", "^r", "#c", "_c", "5x"]:
             case("broken_down_time_format_with_config", _x, _cf, "<%" + _s + ">")
-for _x in [bdt(year=2024, month=7, day=14, hour=16, minute=30, tz=NY_TZ), bdt(timestamp=_ts(5), tz=NY_TZ)]:
+for _x in [bdt(year=2024, month=7, day=14, hour=16, minute=30, tz=NY_TZ), bdt(timestamp=case_ts(5), tz=NY_TZ)]:
     case("broken_down_time_format", _x, "%Z")
     case("broken_down_time_format", _x, "%s|%Z")
 for _s in ["%f", "%N", "%5f", "%5N", "%.f", "%.5f"]:
@@ -1858,7 +1845,7 @@ EVERY = bdt(
     offset=_off(-14400),
     weekday="sunday",
     meridiem="pm",
-    timestamp=_ts(1_720_989_009, 5),
+    timestamp=case_ts(1_720_989_009, 5),
     iana="America/New_York",
 )
 for _field, _ty, _name, _bound in FIELDS:
@@ -1871,13 +1858,13 @@ for _field, _ty, _name, _bound in FIELDS:
     if _name is None or _field in ("hour", "meridiem"):
         continue
     if _bound is not None:
-        (_b,) = [b for b in spec.BOUNDS if b.name == _bound]
+        _b = spec.BOUND[_bound]
         values = [_b.min, _b.max, _b.min - 1, _b.max + 1, None]
     else:
         values = {
             "offset": [_off(-93599), _off(93599), _off(0), None],
             "weekday": ["monday", "sunday", None],
-            "timestamp": [_ts(UNIX_EPOCH_SECONDS_MIN), _ts(-1, -1), None],
+            "timestamp": [case_ts(UNIX_EPOCH_SECONDS_MIN), case_ts(-1, -1), None],
             "iana": ["Europe/Paris", "", None],
         }[_field]
     for _v in values:

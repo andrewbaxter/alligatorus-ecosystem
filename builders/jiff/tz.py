@@ -37,7 +37,8 @@ from .spec import (
     option,
     struct,
 )
-from .text import SINK, TEXT, done, k64, push
+from .spec import case_ts, case_utc, case_wall, case_wall_of
+from .text import SINK, TEXT, done, push
 from .timestamp import TS
 from .tzif import BYTES, TZIF, tzif_of
 from .tzif import _transitions as tzif_transitions
@@ -64,12 +65,8 @@ error("offset_resolve_reject_gap", REJECT)
 error("offset_resolve_reject_unambiguous", REJECT_UNAMBIGUOUS)
 
 
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _zero(c):
-    return c.new(OFFSET, seconds=k32(c, 0))
+    return c.new(OFFSET, seconds=c.k32(0))
 
 
 def _kinds(c, utc, fixed, posix, tzif, unknown=None):
@@ -106,7 +103,7 @@ def time_zone_unknown(c):
 def time_zone_fixed(c):
     """`TimeZone::fixed`: a zero offset is UTC."""
     return c.seq(
-        c.if_(c.eq(c.get(c.p("offset"), "seconds"), k32(c, 0)), c.ret(c.enum(TIME_ZONE, "utc"))),
+        c.if_(c.eq(c.get(c.p("offset"), "seconds"), c.k32(0)), c.ret(c.enum(TIME_ZONE, "utc"))),
         c.ret(c.enum(TIME_ZONE, "fixed", c.p("offset"))),
     )
 
@@ -435,22 +432,22 @@ def offset_print(c):
     aren't zero, then the seconds when they aren't zero or the minutes are (each part's magnitude, two digits)."""
     v = c.v
     s = lambda: c.wrap(c.get(c.p("offset"), "seconds"), "i64")  # noqa: E731
-    zero = lambda name: c.eq(v(name), k64(c, 0))  # noqa: E731
+    zero = lambda name: c.eq(v(name), c.k64(0))  # noqa: E731
 
     def part(name):
         return c.seq(c.call("text_print_int", v(name), c.k(2, "i8"), c.p("w")), c.seq())
 
     parts = []
-    for name, value in [("h", c.div(s(), k64(c, 3600))), ("m", c.rem(c.div(s(), k64(c, 60)), k64(c, 60)))]:
-        parts += [c.let(name, value), c.if_(c.lt(v(name), k64(c, 0)), c.set(v(name), c.neg(v(name))))]
-    parts += [c.let("sec", c.rem(s(), k64(c, 60))), c.if_(c.lt(v("sec"), k64(c, 0)), c.set(v("sec"), c.neg(v("sec"))))]
+    for name, value in [("h", c.div(s(), c.k64(3600))), ("m", c.rem(c.div(s(), c.k64(60)), c.k64(60)))]:
+        parts += [c.let(name, value), c.if_(c.lt(v(name), c.k64(0)), c.set(v(name), c.neg(v(name))))]
+    parts += [c.let("sec", c.rem(s(), c.k64(60))), c.if_(c.lt(v("sec"), c.k64(0)), c.set(v("sec"), c.neg(v("sec"))))]
     return c.seq(
         *parts,
         c.if_(
             c.and_(zero("h"), c.and_(zero("m"), zero("sec"))),
             c.seq(push(c, "w", "+"), push(c, "w", "0"), push(c, "w", "0"), done(c, "w")),
         ),
-        c.if_(c.lt(s(), k64(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
+        c.if_(c.lt(s(), c.k64(0)), push(c, "w", "-"), push(c, "w", "+")),
         part("h"),
         c.if_(c.and_(c.not_(zero("h")), c.and_(zero("m"), zero("sec"))), done(c, "w")),
         push(c, "w", ":"),
@@ -489,8 +486,8 @@ def bytes_eq(c):
         c.if_(c.ne(i(), c.call("bytes_len", c.p("b"))), c.ret(c.k(False, "bool"))),
         c.loop(
             "down",
-            c.if_(c.le(i(), k64(c, 0)), c.ret(c.k(True, "bool"))),
-            c.set(i(), c.sub(i(), k64(c, 1))),
+            c.if_(c.le(i(), c.k64(0)), c.ret(c.k(True, "bool"))),
+            c.set(i(), c.sub(i(), c.k64(1))),
             c.if_(
                 c.ne(c.call("bytes_byte", c.p("a"), i()), c.call("bytes_byte", c.p("b"), i())),
                 c.ret(c.k(False, "bool")),
@@ -514,32 +511,9 @@ def case(fn, *args):
     CASES.append(Case(fn, list(args)))
 
 
-def _ts(second, nanosecond=0):
-    """A timestamp as `Timestamp::new` makes it (a negative second's subsecond is negative)."""
-    if second < 0 < nanosecond:
-        second, nanosecond = second + 1, nanosecond - 1_000_000_000
-    return {"second": second, "nanosecond": nanosecond}
-
-
-def _w(y, mo, d, h=0, mi=0, s=0, ns=0):
-    return {
-        "date": {"year": y, "month": mo, "day": d},
-        "time": {"hour": h, "minute": mi, "second": s, "subsec_nanosecond": ns},
-    }
-
-
-def _wall(second, ns=0):
-    """The civil datetime of the second `second` (a wall clock's: the second plus an offset)."""
-    return _w(*time.gmtime(second)[:6], ns)
-
-
 def _sec(dt):
     d, t = dt["date"], dt["time"]
     return calendar.timegm((d["year"], d["month"], d["day"], t["hour"], t["minute"], t["second"]))
-
-
-def _utc(y, mo, d, h=0, mi=0, s=0):
-    return calendar.timegm((y, mo, d, h, mi, s))
 
 
 def off(seconds):
@@ -547,10 +521,10 @@ def off(seconds):
 
 
 M = OFFSET_TOTAL_SECONDS_MAX
-TS_MIN, TS_MAX = _ts(UNIX_EPOCH_SECONDS_MIN), _ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
-WALL_MIN, WALL_MAX = _w(-9999, 1, 1), _w(9999, 12, 31, 23, 59, 59, 999_999_999)
-EVERY_TS = [TS_MIN, TS_MAX, _ts(0), _ts(-1, -1), _ts(_utc(2024, 7, 1, 12))]
-EVERY_WALL = [WALL_MIN, WALL_MAX, _w(2024, 7, 1, 12)]
+TS_MIN, TS_MAX = case_ts(UNIX_EPOCH_SECONDS_MIN), case_ts(UNIX_EPOCH_SECONDS_MAX, 999_999_999)
+WALL_MIN, WALL_MAX = case_wall(-9999, 1, 1), case_wall(9999, 12, 31, 23, 59, 59, 999_999_999)
+EVERY_TS = [TS_MIN, TS_MAX, case_ts(0), case_ts(-1, -1), case_ts(case_utc(2024, 7, 1, 12))]
+EVERY_WALL = [WALL_MIN, WALL_MAX, case_wall(2024, 7, 1, 12)]
 
 UTC, UNKNOWN = "utc", "unknown"
 
@@ -582,9 +556,13 @@ def _edges(trans):
     for s, o, prev in trans:
         if not UNIX_EPOCH_SECONDS_MIN < s < UNIX_EPOCH_SECONDS_MAX:
             continue
-        stamps += [_ts(s - 1, 999_999_999), _ts(s), _ts(s + 1)]
+        stamps += [case_ts(s - 1, 999_999_999), case_ts(s), case_ts(s + 1)]
         lo, hi = s + min(o, prev), s + max(o, prev)
-        walls += [_wall(lo - 1, 999_999_999), _wall(lo), _wall(hi - 1, 999_999_999), _wall(hi)] if o != prev else []
+        walls += (
+            [case_wall_of(lo - 1, 999_999_999), case_wall_of(lo), case_wall_of(hi - 1, 999_999_999), case_wall_of(hi)]
+            if o != prev
+            else []
+        )
     return stamps, walls
 
 
@@ -604,7 +582,7 @@ def _zone_cases(fx, name, picks, after=()):
     """A TZif zone's cases: its transitions `picks` (indices), the timestamps `after` (past its last)."""
     trans = _transitions(fx)
     stamps, walls = _edges([trans[i] for i in picks])
-    _lookups(tzif(fx, name), stamps + [_ts(s) for s in after], walls)
+    _lookups(tzif(fx, name), stamps + [case_ts(s) for s in after], walls)
 
 
 def _year_picks(fx, years, extra=()):
@@ -641,27 +619,30 @@ for _tz in [UTC, UNKNOWN, fixed(19800), fixed(-M), fixed(M), fixed(-3600 - 30)]:
 
 # POSIX time zones: the edges of their 2024 transitions (the rule's), and the first and last years'
 for _text, _stamps in [
-    ("EST5EDT,M3.2.0,M11.1.0", [(_utc(2024, 3, 10, 7), -18000, -14400), (_utc(2024, 11, 3, 6), -14400, -18000)]),
+    (
+        "EST5EDT,M3.2.0,M11.1.0",
+        [(case_utc(2024, 3, 10, 7), -18000, -14400), (case_utc(2024, 11, 3, 6), -14400, -18000)],
+    ),
     (
         "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0",
-        [(_utc(2024, 4, 6, 15), 37800, 39600), (_utc(2024, 10, 5, 15, 30), 39600, 37800)],
+        [(case_utc(2024, 4, 6, 15), 37800, 39600), (case_utc(2024, 10, 5, 15, 30), 39600, 37800)],
     ),
-    ("IST-1GMT0,M10.5.0,M3.5.0/1", [(_utc(2024, 3, 31, 1), 3600, 0), (_utc(2024, 10, 27, 1), 0, 3600)]),
+    ("IST-1GMT0,M10.5.0,M3.5.0/1", [(case_utc(2024, 3, 31, 1), 3600, 0), (case_utc(2024, 10, 27, 1), 0, 3600)]),
     ("JST-9", []),
 ]:
     _st, _wl = _edges([(s, o, p) for s, p, o in _stamps])
-    _lookups(posix(_text), _st + [_ts(_utc(9999, 6, 1)), _ts(_utc(1800, 6, 1))], _wl)
+    _lookups(posix(_text), _st + [case_ts(case_utc(9999, 6, 1)), case_ts(case_utc(1800, 6, 1))], _wl)
 
 # TZif zones: fat (zic -b fat) and slim (jiff-tzdb), the first and last transitions, past the last (the footer's
 # rule), a half-hour DST, a skipped day, a negative DST
-_zone_cases("fat_new_york", "America/New_York", _year_picks("fat_new_york", [2024], [0, -1]), [_utc(2040, 7, 1)])
-_zone_cases("fat_london", "Europe/London", _year_picks("fat_london", [1996, 2024], [0, -1]), [_utc(2040, 1, 1)])
-_zone_cases("fat_lord_howe", "Australia/Lord_Howe", _year_picks("fat_lord_howe", [2024], [-1]), [_utc(2040, 1, 1)])
-_zone_cases("fat_apia", "Pacific/Apia", _year_picks("fat_apia", [2011], [0, -1]), [_utc(2040, 1, 1)])
-_zone_cases("fat_casablanca", "Africa/Casablanca", _year_picks("fat_casablanca", [2024], [-1]), [_utc(2040, 1, 1)])
-_zone_cases("new_york", "America/New_York", [0, 173, 174], [_utc(2024, 3, 10, 7), _utc(2040, 11, 4, 6)])
-_zone_cases("v2_dst_rule_only", "x", [], [_utc(2024, 3, 10, 7)])
-_zone_cases("v1_new_york", "America/New_York", [172], [_utc(2040, 1, 1)])
+_zone_cases("fat_new_york", "America/New_York", _year_picks("fat_new_york", [2024], [0, -1]), [case_utc(2040, 7, 1)])
+_zone_cases("fat_london", "Europe/London", _year_picks("fat_london", [1996, 2024], [0, -1]), [case_utc(2040, 1, 1)])
+_zone_cases("fat_lord_howe", "Australia/Lord_Howe", _year_picks("fat_lord_howe", [2024], [-1]), [case_utc(2040, 1, 1)])
+_zone_cases("fat_apia", "Pacific/Apia", _year_picks("fat_apia", [2011], [0, -1]), [case_utc(2040, 1, 1)])
+_zone_cases("fat_casablanca", "Africa/Casablanca", _year_picks("fat_casablanca", [2024], [-1]), [case_utc(2040, 1, 1)])
+_zone_cases("new_york", "America/New_York", [0, 173, 174], [case_utc(2024, 3, 10, 7), case_utc(2040, 11, 4, 6)])
+_zone_cases("v2_dst_rule_only", "x", [], [case_utc(2024, 3, 10, 7)])
+_zone_cases("v1_new_york", "America/New_York", [172], [case_utc(2040, 1, 1)])
 _zone_cases("minimal_v1", "", [])
 
 
@@ -685,17 +666,17 @@ def fold(before, after):
 # the last second whose wall clock time at offset 0 is a timestamp's
 _LAST = UNIX_EPOCH_SECONDS_MAX
 ATS = [
-    ats(_w(2024, 7, 1, 12), unambiguous(0)),
-    ats(_w(2024, 7, 1, 12), unambiguous(-14400)),
+    ats(case_wall(2024, 7, 1, 12), unambiguous(0)),
+    ats(case_wall(2024, 7, 1, 12), unambiguous(-14400)),
     ats(WALL_MAX, unambiguous(-18000)),
     ats(WALL_MIN, unambiguous(3600)),
     ats(WALL_MIN, unambiguous(-M)),
-    ats(_w(2024, 3, 10, 2, 30), gap(-18000, -14400)),
-    ats(_w(2024, 11, 3, 1, 30), fold(-14400, -18000)),
-    ats(_w(2024, 10, 6, 2, 15), gap(37800, 39600)),
+    ats(case_wall(2024, 3, 10, 2, 30), gap(-18000, -14400)),
+    ats(case_wall(2024, 11, 3, 1, 30), fold(-14400, -18000)),
+    ats(case_wall(2024, 10, 6, 2, 15), gap(37800, 39600)),
     # near the last timestamp: one offset of each converts, the other doesn't
-    ats(_wall(_LAST - 3600, 5), gap(-7200, 0)),
-    ats(_wall(_LAST - 3600, 5), fold(0, -7200)),
+    ats(case_wall_of(_LAST - 3600, 5), gap(-7200, 0)),
+    ats(case_wall_of(_LAST - 3600, 5), fold(0, -7200)),
 ]
 for _a in ATS:
     for _name in ["datetime", "offset", "is_ambiguous", "compatible", "earlier", "later", "unambiguous"]:
@@ -707,16 +688,16 @@ for _a in ATS[5:7] + ATS[8:]:
 # offset conflicts: New York's gap, fold and an unambiguous datetime, with offsets agreeing or not
 _NY = tzif("fat_new_york", "America/New_York")
 for _dt, _given in [
-    (_w(2024, 3, 10, 2, 30), [-18000, -14400, 0]),
-    (_w(2024, 11, 3, 1, 30), [-14400, -18000, 3600]),
-    (_w(2024, 7, 1, 12), [-14400, -18000]),
+    (case_wall(2024, 3, 10, 2, 30), [-18000, -14400, 0]),
+    (case_wall(2024, 11, 3, 1, 30), [-14400, -18000, 3600]),
+    (case_wall(2024, 7, 1, 12), [-14400, -18000]),
 ]:
     for _g in _given:
         for _cf in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
             case("offset_conflict_resolve", _cf, _dt, off(_g), _NY)
 for _cf in ["always_offset", "always_time_zone", "prefer_offset", "reject"]:
     case("offset_conflict_resolve", _cf, WALL_MAX, off(-3600), UTC)
-    case("offset_conflict_resolve", _cf, _w(2024, 1, 1), off(0), UTC)
+    case("offset_conflict_resolve", _cf, case_wall(2024, 1, 1), off(0), UTC)
 
 for _d in ["yes", "no"]:
     case("dst_is_dst", _d)

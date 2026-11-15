@@ -18,22 +18,18 @@ OI64 = option("i64")
 M32 = 2**32 - 1
 
 
-def _k(c, n):
-    return c.k(n, "i64")
-
-
 def _limbs(c, hi, lo):
     return c.new(LIMBS, hi=hi, lo=lo)
 
 
 def _ult(c, a, b):
     """The unsigned comparison `a < b` of the i64 bit patterns `a()` and `b()` (thunks)."""
-    return c.lt(c.xor(a(), _k(c, I64_MIN)), c.xor(b(), _k(c, I64_MIN)))
+    return c.lt(c.xor(a(), c.k64(I64_MIN)), c.xor(b(), c.k64(I64_MIN)))
 
 
 def _half(c, x, upper):
     """The lower or upper 32 bits of the i64 `x()` (a thunk), as a non-negative i64."""
-    return c.and_(c.shr(x(), _k(c, 32)) if upper else x(), _k(c, M32))
+    return c.and_(c.shr(x(), c.k64(32)) if upper else x(), c.k64(M32))
 
 
 def _parts(c, name, value):
@@ -53,10 +49,10 @@ def _neg_into(c, out, name):
     """Statements binding `<out>_hi`/`<out>_lo` to the negation of the limbs `<name>_hi`/`<name>_lo`."""
     hi, lo = _hl(c, name)
     return [
-        c.let(out + "_lo", c.sub(_k(c, 0), lo())),
+        c.let(out + "_lo", c.sub(c.k64(0), lo())),
         c.let(
             out + "_hi",
-            c.if_(c.eq(lo(), _k(c, 0)), c.sub(_k(c, 0), hi()), c.sub(c.sub(_k(c, 0), hi()), _k(c, 1))),
+            c.if_(c.eq(lo(), c.k64(0)), c.sub(c.k64(0), hi()), c.sub(c.sub(c.k64(0), hi()), c.k64(1))),
         ),
     ]
 
@@ -66,7 +62,7 @@ def _sub_into(c, out, a, b):
     ahi, alo = _hl(c, a)
     bhi, blo = _hl(c, b)
     return [
-        c.let(out + "_borrow", c.if_(_ult(c, alo, blo), _k(c, 1), _k(c, 0))),
+        c.let(out + "_borrow", c.if_(_ult(c, alo, blo), c.k64(1), c.k64(0))),
         c.set(c.v(out + "_lo"), c.sub(alo(), blo())),
         c.set(c.v(out + "_hi"), c.sub(c.sub(ahi(), bhi()), c.v(out + "_borrow"))),
     ]
@@ -119,14 +115,14 @@ def _from_i64_native(c):
 
 
 def _from_i64_limbs(c):
-    return c.ret(_limbs(c, c.shr(c.p("x"), _k(c, 63)), c.p("x")))
+    return c.ret(_limbs(c, c.shr(c.p("x"), c.k64(63)), c.p("x")))
 
 
 repr_fn("i128_from_i64", [("x", "i64")], "i128", {"native": _from_i64_native, "limbs": _from_i64_limbs})
 
 
 def _to_i64_native(c):
-    fits = c.and_(c.ge(c.p("x"), c.wrap(_k(c, I64_MIN), "i128")), c.le(c.p("x"), c.wrap(_k(c, I64_MAX), "i128")))
+    fits = c.and_(c.ge(c.p("x"), c.wrap(c.k64(I64_MIN), "i128")), c.le(c.p("x"), c.wrap(c.k64(I64_MAX), "i128")))
     return c.ret(c.if_(fits, c.some(OI64, c.wrap(c.p("x"), "i64")), c.none(OI64)))
 
 
@@ -134,7 +130,7 @@ def _to_i64_limbs(c):
     hi, lo = _hl(c, "x")
     return c.seq(
         *_parts(c, "x", lambda: c.p("x")),
-        c.ret(c.if_(c.eq(hi(), c.shr(lo(), _k(c, 63))), c.some(OI64, lo()), c.none(OI64))),
+        c.ret(c.if_(c.eq(hi(), c.shr(lo(), c.k64(63))), c.some(OI64, lo()), c.none(OI64))),
     )
 
 
@@ -197,15 +193,15 @@ def _add_limbs(c):
     bhi, blo = _hl(c, "b")
     return [
         c.let("lo", c.add(alo(), blo())),
-        c.let("carry", c.if_(_ult(c, lambda: c.v("lo"), alo), _k(c, 1), _k(c, 0))),
+        c.let("carry", c.if_(_ult(c, lambda: c.v("lo"), alo), c.k64(1), c.k64(0))),
         c.ret(_limbs(c, c.add(c.add(ahi(), bhi()), c.v("carry")), c.v("lo"))),
     ]
 
 
 def _sub_limbs(c):
     return [
-        c.let("d_hi", _k(c, 0)),
-        c.let("d_lo", _k(c, 0)),
+        c.let("d_hi", c.k64(0)),
+        c.let("d_lo", c.k64(0)),
         *_sub_into(c, "d", "a", "b"),
         c.ret(_limbs(c, c.v("d_hi"), c.v("d_lo"))),
     ]
@@ -247,14 +243,14 @@ def _divmod_limbs(c, want):
             ),
         ]
 
-    neg_a = lambda: c.lt(ahi(), _k(c, 0))  # noqa: E731
-    neg_b = lambda: c.lt(bhi(), _k(c, 0))  # noqa: E731
+    neg_a = lambda: c.lt(ahi(), c.k64(0))  # noqa: E731
+    neg_b = lambda: c.lt(bhi(), c.k64(0))  # noqa: E731
     i = lambda: v("i")  # noqa: E731
-    i_hi = lambda: c.sub(i(), _k(c, 64))  # noqa: E731
+    i_hi = lambda: c.sub(i(), c.k64(64))  # noqa: E731
     bit = c.if_(
-        c.ge(i(), _k(c, 64)),
-        c.and_(c.shr(v("ua_hi"), i_hi()), _k(c, 1)),
-        c.and_(c.shr(v("ua_lo"), i()), _k(c, 1)),
+        c.ge(i(), c.k64(64)),
+        c.and_(c.shr(v("ua_hi"), i_hi()), c.k64(1)),
+        c.and_(c.shr(v("ua_lo"), i()), c.k64(1)),
     )
     # r >= ub, unsigned: ub's upper limb below r's, or equal with the lower limb not below
     rh, rl = _hl(c, "r")
@@ -262,31 +258,31 @@ def _divmod_limbs(c, want):
     r_ge = c.or_(_ult(c, uh, rh), c.and_(c.eq(rh(), uh()), c.not_(_ult(c, rl, ul))))
     step = c.loop(
         "bits",
-        c.if_(c.lt(i(), _k(c, 0)), c.brk("bits")),
-        c.set(v("r_hi"), c.or_(c.shl(v("r_hi"), _k(c, 1)), c.and_(c.shr(v("r_lo"), _k(c, 63)), _k(c, 1)))),
-        c.set(v("r_lo"), c.or_(c.shl(v("r_lo"), _k(c, 1)), bit)),
+        c.if_(c.lt(i(), c.k64(0)), c.brk("bits")),
+        c.set(v("r_hi"), c.or_(c.shl(v("r_hi"), c.k64(1)), c.and_(c.shr(v("r_lo"), c.k64(63)), c.k64(1)))),
+        c.set(v("r_lo"), c.or_(c.shl(v("r_lo"), c.k64(1)), bit)),
         c.if_(
             r_ge,
             c.seq(
                 *_sub_into(c, "r", "r", "ub"),
                 c.if_(
-                    c.ge(i(), _k(c, 64)),
-                    c.set(v("q_hi"), c.or_(v("q_hi"), c.shl(_k(c, 1), i_hi()))),
-                    c.set(v("q_lo"), c.or_(v("q_lo"), c.shl(_k(c, 1), i()))),
+                    c.ge(i(), c.k64(64)),
+                    c.set(v("q_hi"), c.or_(v("q_hi"), c.shl(c.k64(1), i_hi()))),
+                    c.set(v("q_lo"), c.or_(v("q_lo"), c.shl(c.k64(1), i()))),
                 ),
             ),
         ),
-        c.set(v("i"), c.sub(i(), _k(c, 1))),
+        c.set(v("i"), c.sub(i(), c.k64(1))),
     )
     negative = (lambda: c.ne(neg_a(), neg_b())) if want == "q" else neg_a
     return [
         *magnitude("ua", "a", neg_a),
         *magnitude("ub", "b", neg_b),
-        c.let("q_hi", _k(c, 0)),
-        c.let("q_lo", _k(c, 0)),
-        c.let("r_hi", _k(c, 0)),
-        c.let("r_lo", _k(c, 0)),
-        c.let("i", _k(c, 127)),
+        c.let("q_hi", c.k64(0)),
+        c.let("q_lo", c.k64(0)),
+        c.let("r_hi", c.k64(0)),
+        c.let("r_lo", c.k64(0)),
+        c.let("i", c.k64(127)),
         step,
         c.if_(negative(), c.seq(*_neg_into(c, want + "n", want), c.ret(_limbs(c, v(want + "n_hi"), v(want + "n_lo"))))),
         c.ret(_limbs(c, v(want + "_hi"), v(want + "_lo"))),

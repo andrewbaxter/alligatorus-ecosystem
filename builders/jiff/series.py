@@ -23,18 +23,14 @@ from . import span as sp
 from .round import call_result
 from .civil import DATE, DATETIME, TIME, date, jiff_date
 from .spec import I64_MAX, Case, fn, option, struct
+from .spec import case_ts, case_utc
 from .time import _jiff_datetime, _jiff_time
 from .timestamp import TS
-from .tz import _ts, _utc
 from .zoned import APIA, LORD_HOWE, NY, TS_MAX, TS_MIN, UTC, ZONED, _rust_zoned, _timestamp_cmp, zoned
 
 SPAN = sp.SPAN
 O_TS = option(TS)
 O_SD = option(d.SD)
-
-
-def _k(c, n):
-    return c.k(n, "i64")
 
 
 # --- the civil series and Zoned's: `start + period * step` ---
@@ -76,8 +72,8 @@ def _stepped(c, ty, add, accept):
             (
                 "ok",
                 c.seq(
-                    c.if_(c.eq(c.v("step"), _k(c, I64_MAX)), c.ret(c.none(o))),
-                    c.set(c.v("step"), c.add(c.v("step"), _k(c, 1))),
+                    c.if_(c.eq(c.v("step"), c.k64(I64_MAX)), c.ret(c.none(o))),
+                    c.set(c.v("step"), c.add(c.v("step"), c.k64(1))),
                     c.match(
                         call_result(c, add, _s(c, "start"), c.v("span")),
                         [("err", c.ret(c.none(o))), ("ok", c.seq(*on_value))],
@@ -107,7 +103,7 @@ def _state(c, ty):
 def _civil_fns(ty, param, add):
     @fn(ty + "_series", [(param, ty), ("period", SPAN)], ITERS[ty])
     def series(c):
-        return c.ret(c.new(ITERS[ty], start=c.p(param), period=c.p("period"), step=_k(c, 0)))
+        return c.ret(c.new(ITERS[ty], start=c.p(param), period=c.p("period"), step=c.k64(0)))
 
     @fn(ty + "_series_next", [("series", ITERS[ty])], O_ITEMS[ty], calls=["span_checked_mul", add])
     def series_next(c):
@@ -130,15 +126,15 @@ def _nth_fn(ty):
                     c.seq(
                         c.if_(c.eq(c.v("i"), c.p("n")), c.ret(c.some(o, c.v("it")))),
                         c.set(c.v("cur"), c.call(ty + "_series_next", c.get(c.v("it"), "series"))),
-                        c.set(c.v("i"), c.add(c.v("i"), _k(c, 1))),
+                        c.set(c.v("i"), c.add(c.v("i"), c.k64(1))),
                     ),
                 ),
             ],
             bind="it",
         )
         return c.seq(
-            c.if_(c.lt(c.p("n"), _k(c, 0)), c.ret(c.none(o))),
-            c.let("i", _k(c, 0)),
+            c.if_(c.lt(c.p("n"), c.k64(0)), c.ret(c.none(o))),
+            c.let("i", c.k64(0)),
             c.let("cur", c.call(ty + "_series_next", c.p("series"))),
             c.loop("items", step),
         )
@@ -150,7 +146,7 @@ for _ty, _param, _add in CIVIL:
 
 @fn("zoned_series", [("zoned", ZONED), ("period", SPAN)], ITERS[ZONED])
 def zoned_series(c):
-    return c.ret(c.new(ITERS[ZONED], start=c.p("zoned"), prev=c.none(O_TS), period=c.p("period"), step=_k(c, 0)))
+    return c.ret(c.new(ITERS[ZONED], start=c.p("zoned"), prev=c.none(O_TS), period=c.p("period"), step=c.k64(0)))
 
 
 @fn("zoned_series_next", [("series", ITERS[ZONED])], O_ITEMS[ZONED], calls=["span_checked_mul", "zoned_checked_add"])
@@ -291,24 +287,24 @@ _civil_cases(
 
 _SD_HOUR, _SD_NEG = d.sd(3600), d.sd(-1, -500_000_000)
 for _t, _period in [
-    (_ts(1_700_000_000), S(hours=1)),
-    (_ts(-1, -1), S(seconds=-1, milliseconds=-500)),
-    (_ts(0), S(days=1)),
-    (_ts(0), S(months=1)),
-    (_ts(0), sp.ZERO),
+    (case_ts(1_700_000_000), S(hours=1)),
+    (case_ts(-1, -1), S(seconds=-1, milliseconds=-500)),
+    (case_ts(0), S(days=1)),
+    (case_ts(0), S(months=1)),
+    (case_ts(0), sp.ZERO),
     (TS_MAX, S(nanoseconds=1)),
-    (_ts(TS_MAX["second"] - 2), S(seconds=1)),
-    (_ts(TS_MIN["second"] + 3), S(seconds=-1)),
+    (case_ts(TS_MAX["second"] - 2), S(seconds=1)),
+    (case_ts(TS_MIN["second"] + 3), S(seconds=-1)),
 ]:
     case("timestamp_series", _t, _period)
 for _t, _dur in [
-    (_ts(1_700_000_000), {"some": _SD_HOUR}),
-    (_ts(-1, -1), {"some": _SD_NEG}),
-    (_ts(0), {"none": None}),
-    (_ts(5), {"some": d.sd(0)}),
+    (case_ts(1_700_000_000), {"some": _SD_HOUR}),
+    (case_ts(-1, -1), {"some": _SD_NEG}),
+    (case_ts(0), {"none": None}),
+    (case_ts(5), {"some": d.sd(0)}),
     (TS_MAX, {"some": d.sd(0, 1)}),
-    (_ts(TS_MAX["second"] - 2), {"some": d.sd(1)}),  # the last second isn't yielded: its successor overflows
-    (_ts(TS_MIN["second"] + 3), {"some": d.sd(-1)}),
+    (case_ts(TS_MAX["second"] - 2), {"some": d.sd(1)}),  # the last second isn't yielded: its successor overflows
+    (case_ts(TS_MIN["second"] + 3), {"some": d.sd(-1)}),
 ]:
     _it = {"ts": _t, "duration": _dur}
     case("timestamp_series_next", _it)
@@ -316,17 +312,17 @@ for _t, _dur in [
         case("timestamp_series_nth", _it, _n)
 
 _ZONED = [
-    (zoned(_ts(_utc(2024, 3, 9, 7, 30)), NY), S(days=1)),  # 2024-03-09 02:30 EST: the next day's is in the gap
-    (zoned(_ts(_utc(2024, 3, 10, 5)), NY), S(minutes=30)),  # through the gap by the clock's time
-    (zoned(_ts(_utc(2024, 11, 3, 4, 30)), NY), S(minutes=30)),  # through the fold: both 01:30s
-    (zoned(_ts(_utc(2024, 11, 2, 5, 30)), NY), S(days=1)),  # 01:30 EDT: the next day's is the fold's first
-    (zoned(_ts(_utc(2011, 12, 28, 10)), APIA), S(days=1)),  # 2011-12-28 00:00 -10: 12-30 is skipped
-    (zoned(_ts(_utc(2012, 1, 1, 10) - 86400 * 1), APIA), S(days=-1)),  # back over the skipped day
-    (zoned(_ts(_utc(2011, 12, 28, 10)), APIA), sp.ZERO),
-    (zoned(_ts(_utc(2024, 4, 5, 14, 45)), LORD_HOWE), S(days=1)),  # the half-hour fold
-    (zoned(_ts(_utc(2024, 1, 31, 17)), NY), S(months=1)),
-    (zoned(_ts(TS_MAX["second"] - 3600 * 2), UTC), S(hours=1)),  # ends at the timestamp's end
-    (zoned(_ts(TS_MIN["second"] + 3600 * 2), UTC), S(hours=-1)),
+    (zoned(case_ts(case_utc(2024, 3, 9, 7, 30)), NY), S(days=1)),  # 2024-03-09 02:30 EST: the next day's is in the gap
+    (zoned(case_ts(case_utc(2024, 3, 10, 5)), NY), S(minutes=30)),  # through the gap by the clock's time
+    (zoned(case_ts(case_utc(2024, 11, 3, 4, 30)), NY), S(minutes=30)),  # through the fold: both 01:30s
+    (zoned(case_ts(case_utc(2024, 11, 2, 5, 30)), NY), S(days=1)),  # 01:30 EDT: the next day's is the fold's first
+    (zoned(case_ts(case_utc(2011, 12, 28, 10)), APIA), S(days=1)),  # 2011-12-28 00:00 -10: 12-30 is skipped
+    (zoned(case_ts(case_utc(2012, 1, 1, 10) - 86400 * 1), APIA), S(days=-1)),  # back over the skipped day
+    (zoned(case_ts(case_utc(2011, 12, 28, 10)), APIA), sp.ZERO),
+    (zoned(case_ts(case_utc(2024, 4, 5, 14, 45)), LORD_HOWE), S(days=1)),  # the half-hour fold
+    (zoned(case_ts(case_utc(2024, 1, 31, 17)), NY), S(months=1)),
+    (zoned(case_ts(TS_MAX["second"] - 3600 * 2), UTC), S(hours=1)),  # ends at the timestamp's end
+    (zoned(case_ts(TS_MIN["second"] + 3600 * 2), UTC), S(hours=-1)),
 ]
 for _z, _period in _ZONED:
     case("zoned_series", _z, _period)

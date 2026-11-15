@@ -89,10 +89,6 @@ ROUND_BUILDER = struct(
 )
 
 
-def _k(c, n):
-    return c.k(n, "i64")
-
-
 def _f(c, param="span"):
     """The field reader of the span parameter `param`."""
     return lambda field: c.get(c.p(param), field)
@@ -151,15 +147,15 @@ def _try_fn(field, prim, bound):
                 z = c.eq(s(g), c.k(0, gp))
                 others_zero = z if others_zero is None else c.and_(others_zero, z)
         sign = c.if_(
-            c.lt(v(), _k(c, 0)),
+            c.lt(v(), c.k64(0)),
             c.k(-1, "i8"),
             c.if_(
-                c.and_(c.eq(v(), _k(c, 0)), others_zero),
+                c.and_(c.eq(v(), c.k64(0)), others_zero),
                 c.k(0, "i8"),
                 c.if_(c.eq(s("sign"), c.k(0, "i8")), c.k(1, "i8"), s("sign")),
             ),
         )
-        mag = c.wrap(c.if_(c.lt(v(), _k(c, 0)), c.neg(v()), v()), prim)
+        mag = c.wrap(c.if_(c.lt(v(), c.k64(0)), c.neg(v()), v()), prim)
         fields = {g: (mag if g == field else s(g)) for g, _, _ in FIELDS}
         return c.seq(c.let("v", c.p(field)), c.check("v", bound), c.ret(c.new(SPAN, sign=sign, **fields)))
 
@@ -236,21 +232,21 @@ def span_checked_mul(c):
     s = _f(c)
     m = lambda: c.v("m")  # noqa: E731
     stmts = [
-        c.if_(c.eq(c.p("rhs"), _k(c, 0)), c.ret(c.call("span_new"))),
-        c.if_(c.eq(c.p("rhs"), _k(c, 1)), c.ret(c.p("span"))),
-        c.if_(c.eq(c.p("rhs"), _k(c, I64_MIN)), c.fail_bounds("span_multiple")),
-        c.let("m", c.if_(c.lt(c.p("rhs"), _k(c, 0)), c.neg(c.p("rhs")), c.p("rhs"))),
+        c.if_(c.eq(c.p("rhs"), c.k64(0)), c.ret(c.call("span_new"))),
+        c.if_(c.eq(c.p("rhs"), c.k64(1)), c.ret(c.p("span"))),
+        c.if_(c.eq(c.p("rhs"), c.k64(I64_MIN)), c.fail_bounds("span_multiple")),
+        c.let("m", c.if_(c.lt(c.p("rhs"), c.k64(0)), c.neg(c.p("rhs")), c.p("rhs"))),
     ]
     out = {}
     for f, p, bound in FIELDS:
         mag = lambda f=f: c.wrap(s(f), "i64")  # noqa: E731
         checks = []
         if p != "i64":
-            checks.append(c.if_(c.gt(m(), _k(c, BOUND[bound].max)), c.fail_bounds(bound)))
-        checks.append(c.if_(c.gt(mag(), c.div(_k(c, BOUND[bound].max), m())), c.fail_bounds(bound)))
+            checks.append(c.if_(c.gt(m(), c.k64(BOUND[bound].max)), c.fail_bounds(bound)))
+        checks.append(c.if_(c.gt(mag(), c.div(c.k64(BOUND[bound].max), m())), c.fail_bounds(bound)))
         stmts.append(c.if_(c.ne(s(f), c.k(0, p)), c.seq(*checks)))
         out[f] = c.wrap(c.mul(mag(), m()), p)
-    rhs_sign = c.if_(c.lt(c.p("rhs"), _k(c, 0)), c.k(-1, "i8"), c.k(1, "i8"))
+    rhs_sign = c.if_(c.lt(c.p("rhs"), c.k64(0)), c.k(-1, "i8"), c.k(1, "i8"))
     stmts.append(c.ret(c.new(SPAN, sign=c.mul(s("sign"), rhs_sign), **out)))
     return c.seq(*stmts)
 
@@ -266,27 +262,27 @@ def span_to_invariant_duration(c):
     m = lambda f: c.wrap(s(f), "i64")  # noqa: E731
     secs = c.add(
         c.add(
-            c.add(c.mul(m("weeks"), _k(c, SECS_PER_CIVIL_WEEK)), c.mul(m("days"), _k(c, SECS_PER_CIVIL_DAY))),
-            c.add(c.mul(m("hours"), _k(c, 3600)), c.mul(m("minutes"), _k(c, 60))),
+            c.add(c.mul(m("weeks"), c.k64(SECS_PER_CIVIL_WEEK)), c.mul(m("days"), c.k64(SECS_PER_CIVIL_DAY))),
+            c.add(c.mul(m("hours"), c.k64(3600)), c.mul(m("minutes"), c.k64(60))),
         ),
         c.add(
-            c.add(m("seconds"), c.div(m("milliseconds"), _k(c, 1000))),
-            c.add(c.div(m("microseconds"), _k(c, 10**6)), c.div(m("nanoseconds"), _k(c, NANOS_PER_SEC))),
+            c.add(m("seconds"), c.div(m("milliseconds"), c.k64(1000))),
+            c.add(c.div(m("microseconds"), c.k64(10**6)), c.div(m("nanoseconds"), c.k64(NANOS_PER_SEC))),
         ),
     )
     nanos = c.add(
         c.add(
-            c.mul(c.rem(m("milliseconds"), _k(c, 1000)), _k(c, 10**6)),
-            c.mul(c.rem(m("microseconds"), _k(c, 10**6)), _k(c, 1000)),
+            c.mul(c.rem(m("milliseconds"), c.k64(1000)), c.k64(10**6)),
+            c.mul(c.rem(m("microseconds"), c.k64(10**6)), c.k64(1000)),
         ),
-        c.rem(m("nanoseconds"), _k(c, NANOS_PER_SEC)),
+        c.rem(m("nanoseconds"), c.k64(NANOS_PER_SEC)),
     )
     n, sg = (lambda: c.v("n")), (lambda: c.v("sg"))
     return c.seq(
         c.let("sg", c.wrap(s("sign"), "i64")),
         c.let("n", nanos),
-        c.let("secs", c.add(secs, c.div(n(), _k(c, NANOS_PER_SEC)))),
-        c.ret(d.sd_value(c, c.mul(c.v("secs"), sg()), c.wrap(c.mul(c.rem(n(), _k(c, NANOS_PER_SEC)), sg()), "i32"))),
+        c.let("secs", c.add(secs, c.div(n(), c.k64(NANOS_PER_SEC)))),
+        c.ret(d.sd_value(c, c.mul(c.v("secs"), sg()), c.wrap(c.mul(c.rem(n(), c.k64(NANOS_PER_SEC)), sg()), "i32"))),
     )
 
 
@@ -315,25 +311,25 @@ def span_from_invariant_duration(c):
 
     def split(field, per):
         return c.seq(
-            c.set(span(), c.call("span_try_" + field, span(), c.div(secs(), _k(c, per)))),
-            c.set(secs(), c.rem(secs(), _k(c, per))),
+            c.set(span(), c.call("span_try_" + field, span(), c.div(secs(), c.k64(per)))),
+            c.set(secs(), c.rem(secs(), c.k64(per))),
         )
 
     def sub(field, per_sec, nanos_per):
         """Milliseconds or microseconds: `secs * per_sec + nanos / nanos_per` (an i128), then `nanos % nanos_per`."""
         total = lambda: c.call(  # noqa: E731
             "i128_add",
-            c.call("i128_mul", i(secs()), i(_k(c, per_sec))),
+            c.call("i128_mul", i(secs()), i(c.k64(per_sec))),
             i(c.wrap(c.div(nanos(), c.k(nanos_per, "i32")), "i64")),
         )
         return c.seq(
             _fits(c, total, BOUND_OF[field], lambda v: c.set(span(), c.call("span_try_" + field, span(), v))),
-            c.set(secs(), _k(c, 0)),
+            c.set(secs(), c.k64(0)),
             c.set(nanos(), c.rem(nanos(), c.k(nanos_per, "i32"))),
         )
 
     nanos_total = lambda: c.call(  # noqa: E731
-        "i128_add", c.call("i128_mul", i(secs()), i(_k(c, NANOS_PER_SEC))), i(c.wrap(nanos(), "i64"))
+        "i128_add", c.call("i128_mul", i(secs()), i(c.k64(NANOS_PER_SEC))), i(c.wrap(nanos(), "i64"))
     )
     at_least = lambda u: _rank_at_least(c, largest, u)  # noqa: E731
     return c.seq(
@@ -365,9 +361,9 @@ def span_try_from_signed_duration(c):
     sp = lambda: c.v("span")  # noqa: E731
     return c.seq(
         c.let("span", c.call("span_try_seconds", c.call("span_new"), c.get(c.p("duration"), "secs"))),
-        c.set(sp(), c.call("span_try_milliseconds", sp(), c.div(n(), _k(c, 10**6)))),
-        c.set(sp(), c.call("span_try_microseconds", sp(), c.div(c.rem(n(), _k(c, 10**6)), _k(c, 1000)))),
-        c.set(sp(), c.call("span_try_nanoseconds", sp(), c.rem(n(), _k(c, 1000)))),
+        c.set(sp(), c.call("span_try_milliseconds", sp(), c.div(n(), c.k64(10**6)))),
+        c.set(sp(), c.call("span_try_microseconds", sp(), c.div(c.rem(n(), c.k64(10**6)), c.k64(1000)))),
+        c.set(sp(), c.call("span_try_nanoseconds", sp(), c.rem(n(), c.k64(1000)))),
         c.ret(sp()),
     )
 
@@ -521,12 +517,12 @@ TWO62 = 2**62
 def i128_to_f64(c):
     """Rust's `x as f64`: the magnitude halved until it fits 62 bits (a nonzero bit shifted out sets the lowest
     bit: below the 53 kept, it only breaks ties), converted (rounding to nearest) and doubled back (exact)."""
-    k128 = lambda n: c.call("i128_from_i64", _k(c, n))  # noqa: E731
+    k128 = lambda n: c.call("i128_from_i64", c.k64(n))  # noqa: E731
     n, scale, sticky = (lambda: c.v("n")), (lambda: c.v("scale")), (lambda: c.v("sticky"))
     q = lambda: c.v("q")  # noqa: E731
     fits = c.match(
         c.call("i128_to_i64", n()),
-        [("some", c.if_(c.lt(c.v("__v"), _k(c, TWO62)), c.yield_("fit", c.v("__v")))), ("none", c.seq())],
+        [("some", c.if_(c.lt(c.v("__v"), c.k64(TWO62)), c.yield_("fit", c.v("__v")))), ("none", c.seq())],
         bind="__v",
     )
     odd = c.not_(c.call("i128_eq", c.call("i128_rem", n(), k128(2)), k128(0)))
@@ -548,7 +544,7 @@ def i128_to_f64(c):
                 ),
             ),
         ),
-        c.if_(sticky(), c.set(q(), c.or_(q(), _k(c, 1)))),
+        c.if_(sticky(), c.set(q(), c.or_(q(), c.k64(1)))),
         c.let("mag", c.mul(c.to_float(q()), scale())),
         c.ret(c.if_(c.v("neg"), c.neg(c.v("mag")), c.v("mag"))),
     )
@@ -572,7 +568,7 @@ def span_total(c):
         c.let("unit_dur", c.call("unit_duration", c.p("unit"))),
         c.let(
             "unit_nanos",
-            c.add(c.mul(unit("secs"), _k(c, NANOS_PER_SEC)), c.wrap(unit("nanos"), "i64")),
+            c.add(c.mul(unit("secs"), c.k64(NANOS_PER_SEC)), c.wrap(unit("nanos"), "i64")),
         ),
         c.ret(c.div(c.call("i128_to_f64", r.sd_nanos(c, lambda: c.v("dur"))), c.to_float(c.v("unit_nanos")))),
     )

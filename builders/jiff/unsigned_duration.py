@@ -58,13 +58,12 @@ from .spec import (
     NANOS_PER_SEC,
     OFFSET_TOTAL_SECONDS_MAX,
     Case,
-    bound_id,
     error,
     fn,
     option,
     struct,
 )
-from .text import SINK, done, k64, push
+from .text import SINK, done, push
 from .time import time as civil_time
 from .timestamp import TS, TS_MAX, TS_MIN, ts
 from .zicc_lang import zfn
@@ -73,8 +72,9 @@ from .zoned_arith import _EDGE, _NY_FIXED, _saturated
 from .zoned_relative import NY_GAP_EVE, UTC_MAX
 
 UD = struct("unsigned_duration", ("secs", "i64"), ("nanos", "i32"))
-OUD = option(UD)
-O_I64 = option("i64")
+# the options the zfn sources name (`option_<ty>`)
+option(UD)
+option("i64")
 
 # `Duration::new` overflowed its seconds (a panic in Rust)
 error("unsigned_duration_overflow")
@@ -249,10 +249,10 @@ zfn(
 
 zfn(
     "signed_duration_try_from_unsigned_duration(duration: unsigned_duration) -> signed_duration !",
-    f"""
+    """
     // `TryFrom<Duration> for SignedDuration`: the seconds within an i64
-    if (duration.secs < 0) {{ fail bounds({bound_id("signed_duration_seconds")}i8); }}
-    return signed_duration{{secs: duration.secs, nanos: duration.nanos}};
+    if (duration.secs < 0) { fail bounds(bound::signed_duration_seconds); }
+    return signed_duration{secs: duration.secs, nanos: duration.nanos};
     """,
 )
 zfn(
@@ -283,10 +283,10 @@ zfn(
 )
 zfn(
     "span_try_from_unsigned_duration(duration: unsigned_duration) -> span !",
-    f"""
+    """
     // `TryFrom<Duration> for Span`: a signed duration's (its failure as the span's seconds bound), then the span's
-    if (duration.secs < 0) {{ fail bounds({bound_id("delta_seconds")}i8); }}
-    return span_try_from_signed_duration(signed_duration{{secs: duration.secs, nanos: duration.nanos}});
+    if (duration.secs < 0) { fail bounds(bound::delta_seconds); }
+    return span_try_from_signed_duration(signed_duration{secs: duration.secs, nanos: duration.nanos});
     """,
 )
 zfn(
@@ -499,10 +499,10 @@ def _magnitude(c):
     v = c.v
     return [
         c.let("ns", c.get(c.p("duration"), "nanos")),
-        c.let("h", c.call("u64_div", c.get(c.p("duration"), "secs"), k64(c, 3600))),
-        c.let("r", c.call("u64_rem", c.get(c.p("duration"), "secs"), k64(c, 3600))),
-        c.let("mi", c.div(v("r"), k64(c, 60))),
-        c.let("s", c.rem(v("r"), k64(c, 60))),
+        c.let("h", c.call("u64_div", c.get(c.p("duration"), "secs"), c.k64(3600))),
+        c.let("r", c.call("u64_rem", c.get(c.p("duration"), "secs"), c.k64(3600))),
+        c.let("mi", c.div(v("r"), c.k64(60))),
+        c.let("s", c.rem(v("r"), c.k64(60))),
         c.let("ns64", c.wrap(v("ns"), "i64")),
     ]
 
@@ -596,12 +596,12 @@ def span_printer_unsigned_duration_to_string(c):
     secs = lambda: c.get(c.p("duration"), "secs")  # noqa: E731
     lower = lambda: _printer_lower(c)  # noqa: E731
     big = c.seq(
-        c.let("h", c.call("u64_div", secs(), k64(c, 3600))),
-        c.let("r", c.call("u64_rem", secs(), k64(c, 3600))),
-        c.let("mi", c.div(v("r"), k64(c, 60))),
-        c.set(v("s"), c.rem(v("r"), k64(c, 60))),
-        c.if_(c.ne(v("h"), k64(c, 0)), c.seq(_int(c, v("h"), 1), _lower(c, lower, "H"))),
-        c.if_(c.ne(v("mi"), k64(c, 0)), c.seq(_int(c, v("mi"), 1), _lower(c, lower, "M"))),
+        c.let("h", c.call("u64_div", secs(), c.k64(3600))),
+        c.let("r", c.call("u64_rem", secs(), c.k64(3600))),
+        c.let("mi", c.div(v("r"), c.k64(60))),
+        c.set(v("s"), c.rem(v("r"), c.k64(60))),
+        c.if_(c.ne(v("h"), c.k64(0)), c.seq(_int(c, v("h"), 1), _lower(c, lower, "H"))),
+        c.if_(c.ne(v("mi"), c.k64(0)), c.seq(_int(c, v("mi"), 1), _lower(c, lower, "M"))),
     )
     seconds = c.seq(
         _int(c, v("s"), 1),
@@ -616,9 +616,9 @@ def span_printer_unsigned_duration_to_string(c):
         push(c, "w", "P"),
         push(c, "w", "T"),
         c.let("s", secs()),
-        c.let("big", c.or_(c.lt(secs(), k64(c, 0)), c.ge(secs(), k64(c, 60)))),
+        c.let("big", c.or_(c.lt(secs(), c.k64(0)), c.ge(secs(), c.k64(60)))),
         c.if_(v("big"), big),
-        c.if_(c.or_(c.not_(v("big")), c.or_(c.ne(v("s"), k64(c, 0)), c.ne(v("ns"), c.k(0, "i32")))), seconds),
+        c.if_(c.or_(c.not_(v("big")), c.or_(c.ne(v("s"), c.k64(0)), c.ne(v("ns"), c.k(0, "i32")))), seconds),
         done(c, "w"),
     )
 

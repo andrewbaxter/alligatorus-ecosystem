@@ -36,8 +36,8 @@ error("time_with_microsecond")
 error("time_with_nanosecond")
 
 # jiff-core's `(TimeSecond, i32)` / `(TimeNanosecond, i64)` of `overflowing_add`
-TIME_SECOND_OVERFLOW = struct("time_second_overflow", ("second", "i32"), ("days", "i32"))
-TIME_NANOSECOND_OVERFLOW = struct("time_nanosecond_overflow", ("nanosecond", "i64"), ("days", "i64"))
+struct("time_second_overflow", ("second", "i32"), ("days", "i32"))
+struct("time_nanosecond_overflow", ("nanosecond", "i64"), ("days", "i64"))
 
 TIME_WITH_FIELDS = [
     ("hour", "i8"),
