@@ -464,6 +464,7 @@ def _reserve(e, gen, root, path):
         tr(e),
         "reserve",
         e.rec(
+            p("loc", loc(e)),
             p("gen", gen),
             p("root", root),
             p("path", path),
@@ -690,9 +691,9 @@ def _is_runtime(e, cv):
     )
 
 
-def use_m(e, origin, path, kind, held, ret_inner):
+def use_m(e, origin, path, kind, held, ret_inner, what=""):
     """Statement value: the borrow check of a temporary `kind` use (h_use) by the holder of reservation `held` (an
-    option), leaving the method on an error."""
+    option), leaving the method on an error; `what` names the operation in the error."""
     return unwrap_m(
         e,
         as_er(
@@ -706,6 +707,7 @@ def use_m(e, origin, path, kind, held, ret_inner):
                 p("path", path),
                 p("kind", kind),
                 p("held", held),
+                p("what", e.s(what)),
             ),
             e.mb.types_int_box(),
         ),
@@ -808,7 +810,8 @@ def fail_result(e, ret_inner):
 
 
 def root_drop_er(e, gen, id_, what):
-    """The tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`), an eresult."""
+    """The tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`: a Python string or a
+    string expression), an eresult."""
     return e.call_m(
         tr(e),
         "root_drop",
@@ -817,7 +820,7 @@ def root_drop_er(e, gen, id_, what):
             p("gen", gen),
             p("root", id_),
             p("id", id_),
-            p("what", e.s(what)),
+            p("what", e.s(what) if isinstance(what, str) else what),
         ),
     )
 
@@ -899,6 +902,7 @@ def _braw(e, x):
                             bk(e, False),
                             in_(e, "held"),
                             cve_t(e),
+                            "raw call",
                         ),
                     ),
                     _unreserve(e, in_(e, "origin"), in_(e, "held")),
@@ -1115,6 +1119,7 @@ def _host_fns(e, x):
             p("path", path_t(e)),
             p("kind", bkind_t(e)),
             p("held", opt_int_t(e)),
+            p("what", e.mb.types_string()),
         ),
         int_t(e),
     )
@@ -1134,11 +1139,14 @@ def _host_fns(e, x):
                         "use_check",
                         e.rec(
                             p("loc", loc(e)),
-                            p("gen", origin_gen(e, a(e, "origin"))),
+                            # checked in the body's current generation: a reference made before a fork is used
+                            # inside a branch against that branch's state, never the state it was made in
+                            p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
                             p("root", origin_root(e, a(e, "origin"))),
                             p("path", a(e, "path")),
                             p("kind", a(e, "kind")),
                             p("except", a(e, "held")),
+                            p("what", a(e, "what")),
                         ),
                     ),
                 )
@@ -1192,7 +1200,7 @@ def _host_fns(e, x):
                             int_t(e),
                             _reserve(
                                 e,
-                                origin_gen(e, a(e, "origin")),
+                                e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
                                 origin_root(e, a(e, "origin")),
                                 path,
                             ),
@@ -1486,8 +1494,8 @@ def _lborrow(e, x):
     def under():
         return in_(e, "under")
 
-    def use_(kind, ret_inner):
-        return use_m(e, in_(e, "origin"), in_(e, "path"), kind, in_(e, "held"), ret_inner)
+    def use_(kind, ret_inner, what=""):
+        return use_m(e, in_(e, "origin"), in_(e, "path"), kind, in_(e, "held"), ret_inner, what)
 
     def release():
         """Statement: the reservation ends (the value is consumed, converted, bound or dropped)."""
@@ -1664,8 +1672,11 @@ def _lborrow(e, x):
             type_aspect(e, xx(e), under(), a(e, "key")),
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
-        # plain value of its under type (a raw handle kept in a record, a host import's result; not one that drops:
-        # nothing would destroy it) or an element view of it (the element's place, elem-view.atz): an unchecked root.
+        # value of its under type: a plain one (a raw handle kept in a record, a host import's result; not one that
+        # drops: nothing would destroy it), a dropping composite (a record with owned parts: the payload of a union
+        # read in place) as its view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved, so
+        # no later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where
+        # it is derived), or an element view of it (the element's place, elem-view.atz): an unchecked root.
         body(
             e,
             # an output (a `lifetimes.func` result) is made only from a reference (its cast checks the level)
@@ -1682,14 +1693,43 @@ def _lborrow(e, x):
                         and_b(
                             e,
                             is_equal(e, xx(e), under(), a(e, "source_type")),
-                            e.not_(has_b(e, xx(e), a(e, "source_type"), drop_i(e))),
+                            or_b(
+                                e,
+                                e.not_(has_b(e, xx(e), a(e, "source_type"), drop_i(e))),
+                                e.fld(
+                                    lookup(e, xx(e), a(e, "source_type"), e.lower(e.fld(e.v("values"), "view_i"))),
+                                    "is_some",
+                                ),
+                            ),
                         ),
                     ),
                     is_view_of(e, a(e, "source_type"), under()),
                 )
             ),
         ),
-        body(e, e.ret(ok_cve(e, retag_m(e, a(e, "cv"), outer(e), cve_t(e))))),
+        body(
+            e,
+            e.let("cft", cve_type(e, a(e, "cv"))),
+            e.let("cfvi", lookup(e, xx(e), e.v("cft"), e.lower(e.fld(e.v("values"), "view_i")))),
+            e.let(
+                "cfv",
+                e.if_else(
+                    and_b(e, has_b(e, xx(e), e.v("cft"), drop_i(e)), e.fld(e.v("cfvi"), "is_some")),
+                    unwrap_cve_m(
+                        e,
+                        bim(
+                            e,
+                            e.lower(e.fld(e.v("values"), "view_i")),
+                            "view",
+                            e.fld(e.v("cfvi"), "value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", a(e, "cv"))),
+                        ),
+                    ),
+                    a(e, "cv"),
+                ),
+            ),
+            e.ret(ok_cve(e, retag_m(e, e.v("cfv"), outer(e), cve_t(e)))),
+        ),
         # A reference casts to a borrow type whose kind it allows over the same under (a reborrow) or over a type the
         # under converts to (an upcast, the provenance kept) and, unless it is a borrow of an owned thing with a root
         # (the plain value could outlive the borrow), to the under type itself (a shared use) and to whatever the
@@ -1898,7 +1938,7 @@ def _lborrow(e, x):
                     ),
                 ),
             ),
-            e.let("__u2", use_(bk(e, False), cve_t(e))),
+            e.let("__u2", use_(bk(e, False), cve_t(e), "borrow to under")),
             release_all(),
             e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
             e.if_only(
@@ -1937,7 +1977,7 @@ def _lborrow(e, x):
                 "plain",
                 body(
                     e,
-                    e.let("__u", use_(bk(e, False), cve_t(e))),
+                    e.let("__u", use_(bk(e, False), cve_t(e), "borrow plain")),
                     release_all(),
                     e.ret(ok_cve(e, retag_m(e, a(e, "cv"), under(), cve_t(e)))),
                 ),
@@ -2047,7 +2087,7 @@ def _lborrow(e, x):
                         e.not_(cve_has(e, a(e, "value"))),
                         ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
                     ),
-                    e.let("__u", use_(bk(e, True), cve_t(e))),
+                    e.let("__u", use_(bk(e, True), cve_t(e), "borrow set")),
                     release_all(),
                     e.let("us", lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
                     e.if_only(
@@ -2118,14 +2158,14 @@ def _lborrow(e, x):
 
     # Binding: a declared borrow type, or a derived reference to an owned thing (at the kind it allows: cast it to
     # its ref type to hold less), binds as a tracked borrow (registered with its root when it has one; a root itself
-    # for what is derived from it); a derived plain reference binds a copy, unless its under drops (a plain composite
-    # with owned parts read through a borrow: a copy would own the parts again). A borrow of a dropping composite (an
-    # under with a view, values.atz's `view_i`, whose parts drop) holds its value as it is (`lheld`: the place
-    # borrowed, or the view the reference carries, whose parts are the owner's), never the under's binding of it: that
-    # would own the parts again (an owned part bound as a fresh owner, a union payload as a fresh union binding) and a
-    # whole copy would take writes through a mutable borrow. Reads through the binding derive from the borrow
-    # (`h_wrap`). A composite of plain parts binds as before (a target's tuple answers `view_i` whatever its parts):
-    # a derived reference to one is a copy, read once where it is bound.
+    # for what is derived from it); a derived plain reference binds a copy, unless its under drops. One question
+    # decides it, the one Rust's Copy answers: a type that drops (values.atz's `drop_i`: an owner, or a composite
+    # with owned parts) is a place, never copied; a borrow of it holds its value as it is (`lheld`: the place
+    # borrowed, or the view the reference carries (`view_i`), whose parts are the owner's), never the under's binding
+    # of it: that would own the parts again (an owned part bound as a fresh owner, a union payload as a fresh union
+    # binding) and a whole copy would take writes through a mutable borrow. Reads through the binding derive from the
+    # borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy, read once where
+    # it is bound.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2140,16 +2180,9 @@ def _lborrow(e, x):
                             "__lbr",
                             e.seq(
                                 e.if_only(
-                                    and_b(
-                                        e,
-                                        e.fld(
-                                            lookup(e, xx(e), under(), e.lower(e.fld(e.v("values"), "view_i"))),
-                                            "is_some",
-                                        ),
-                                        has_b(e, xx(e), under(), drop_i(e)),
-                                    ),
+                                    has_b(e, xx(e), under(), drop_i(e)),
                                     e.seq(
-                                        e.let("__u", use_(bk(e, False), br_t)),
+                                        e.let("__u", use_(bk(e, False), br_t, "borrow bind held")),
                                         release(),
                                         e.mb.return_to(
                                             "__lbr",
@@ -2180,7 +2213,7 @@ def _lborrow(e, x):
                                     "reference",
                                     under(),
                                     br_t,
-                                    between=[e.let("__u", use_(bk(e, False), br_t)), release()],
+                                    between=[e.let("__u", use_(bk(e, False), br_t, "borrow bind")), release()],
                                 ),
                                 e.mb.return_to("__lbr", e.v("r")),
                             ),
@@ -2454,7 +2487,13 @@ def _lbb_impl(e, x):
                     e,
                     e.let(
                         "__rd",
-                        root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped", code_t(e)),
+                        root_drop_m(
+                            e,
+                            in_(e, "gen"),
+                            in_(e, "id"),
+                            e.cat(e.s("dropped (borrow of "), ty_desc(e, lb_f("under")), e.s(")")),
+                            code_t(e),
+                        ),
                     ),
                     e.if_only(
                         has_origin(e, lb_f("origin")),
@@ -2706,7 +2745,9 @@ def _lmeth(e, x):
 def _derive_fns(e, x):
     """`lifetimes.ref({xx, loc, type})` / `lifetimes.mut(...)`: host functions (callable from host code with a
     context, like option.types) yielding the shared / mutable borrow type of `type` (an owner type, `owner_m`: the
-    reference reads as its under; any other type: as itself)."""
+    reference reads as its under; any other type: as itself); `lifetimes.ref_type(T)` / `lifetimes.mut_type(T)`:
+    the same as constant functions, for a module's own bindings (`ropt_ref = lt.ref_type(ropt_t)`: a borrow type of
+    a plain record, a union or an owner, declared where the module declares its types)."""
     for name, mut in [("c_ref", False), ("c_mut", True)]:
         fn_def(
             e,
@@ -2757,6 +2798,48 @@ def _derive_fns(e, x):
                     )
                 ),
             ),
+        )
+    for name, mut in [("ref_type", False), ("mut_type", True)]:
+        label = "lifetimes." + name
+        tm.const_fn(
+            e,
+            x,
+            name + "_b",
+            label,
+            body(
+                e,
+                e.let("argv", a(e, "argument")),
+                e.if_only(
+                    e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), label + ": argument has no value"))
+                ),
+                *tm.const_type_arg(e, label, e.v("argv"), "under"),
+                e.ret(
+                    ok_cve(
+                        e,
+                        unwrap_cve_m(
+                            e,
+                            tm.const_eval_in(
+                                e,
+                                xx(e),
+                                loc(e),
+                                e.stage(
+                                    e.lower(
+                                        tm.hf_rec(
+                                            e,
+                                            "c_mut" if mut else "c_ref",
+                                            p("xx", xx(e)),
+                                            p("loc", loc(e)),
+                                            p("type", e.v("under")),
+                                        )
+                                    )
+                                ),
+                            ),
+                        ),
+                    )
+                ),
+            ),
+            result="type",
+            arg="type",
         )
 
 

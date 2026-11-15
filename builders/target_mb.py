@@ -5268,8 +5268,9 @@ def needs_gather(e, x, needs_obj, func_obj, target):
     every needs reachable through the units' needs and the used cells' units, once each (`seen` by id), in `ns`;
     the units met (each symbol once) in `units`. A unit is taken with its own needs (its builder's: a function's
     child builder, a dependency's); a function's unit on its parent's list is reached through them. Fails
-    (`eresult(())`) with every dependency used but never implemented, at its use: a library author's mistake only
-    an application's assembly can find."""
+    (`eresult(())`) with every dependency used but never implemented, at its use (a library author's mistake only
+    an application's assembly can find), or with the errors of its body when that failed to compile (kept on its
+    cell by `c_func_impl`)."""
 
     def push_errs(errs):
         return e.foreach(errs, "__ce", e.push(e.v("__gc"), e.v("__ce")))
@@ -5320,17 +5321,22 @@ def needs_gather(e, x, needs_obj, func_obj, target):
                         e.call_m(e.v("cell"), "unit", e.tup()),
                         "uv",
                         None,
+                        # (a body that failed to compile left its errors on the cell: those are the cause)
                         p(
                             "none",
-                            _err_out(
-                                e,
-                                e.call_m(e.v("c0"), "loc", e.tup()),
-                                e.cat(
-                                    e.s(target + ": function dependency "),
-                                    e.call_m(e.v("cell"), "name", e.tup()),
-                                    e.s(" is used but never implemented"),
+                            e.if_else(
+                                e.eq(e.fld(e.call_m(e.v("cell"), "errs", e.tup()), "len"), e.int_of(0)),
+                                _err_out(
+                                    e,
+                                    e.call_m(e.v("c0"), "loc", e.tup()),
+                                    e.cat(
+                                        e.s(target + ": function dependency "),
+                                        e.call_m(e.v("cell"), "name", e.tup()),
+                                        e.s(" is used but never implemented"),
+                                    ),
+                                    push_errs,
                                 ),
-                                push_errs,
+                                push_errs(e.call_m(e.v("cell"), "errs", e.tup())),
                             ),
                         ),
                         p(

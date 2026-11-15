@@ -106,7 +106,7 @@ INT_TYPES = {(True, 8): "i8", (True, 16): "i16", (True, 32): "i32", (True, 64): 
 INT_TYPES.update({(False, 8): "u8", (False, 16): "u16", (False, 32): "u32", (False, 64): "u64"})
 FLOAT_TYPES = {32: "f32", 64: "f64"}
 
-FUNCTIONS = ["type_of", "list_of", "option_of", "map_of", "box_of", "implement", "build_h"]
+FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box_of", "implement", "build_h"]
 
 # The collection info objects: their parts, read by accessor methods (`eval_type` parts are types the library's
 # constant function yields, `types_lower_empty` parts its constructors).
@@ -429,6 +429,39 @@ def _ref_fns(e, top):
             fails=True,
             declare=False,
         )
+
+    # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
+    # value as the type itself (inarybay-llvm's slots: the value a pass makes, boxed only when a field, payload or
+    # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
+    opt_types, opt_values = _info_parts("optinfo")
+    set_func(
+        e,
+        top,
+        "themodel_llvm",
+        "option_of_type",
+        e.rec(
+            p("xx", tm.xx_t(e)),
+            p("loc", tm.loc_t(e)),
+            p("graph", t(e, "graph")),
+            p("type", e.mb.eval_type()),
+        ),
+        t(e, "optinfo"),
+        e.seq(
+            e.let("__elem", a(e, "type")),
+            *_macro(
+                e,
+                "themodel-llvm",
+                e.fld(e.v("option"), "type"),
+                e.lower(e.v("__elem")),
+                "ct",
+                opt_types,
+                opt_values,
+            ),
+            e.ret(_info_new(e, "optinfo", "ct")),
+        ),
+        fails=True,
+        declare=False,
+    )
 
     def int_type():
         return e.mb.if_of(
@@ -1007,7 +1040,7 @@ def module(e):
                 p("box", e.fld(e.v("box_b"), "func")),
                 p("make", e.fld(e.v("make_b"), "func")),
                 p("typeof", e.fld(e.v("typeof_b"), "func")),
-                *[p(n, e.v(n)) for n in ["type_of", "list_of", "option_of", "map_of"]],
+                *[p(n, e.v(n)) for n in ["type_of", "list_of", "option_of", "option_of_type", "map_of"]],
                 *[p(obj, e.rec(p("type", t(e, obj)))) for obj in INFOS],
             )
         )

@@ -120,6 +120,8 @@ RUN_STEPS = [
     ("ubm", 1),
     ("ubv", 1),
     ("uwref", 1),
+    ("uwmut", 1),
+    ("uwmut_own", 2),
     ("vuref", 1),
     ("vuwref", 1),
     ("uuwref", 1),
@@ -135,6 +137,7 @@ RUN_STEPS = [
     ("ropt_mv", 1),
     ("ropt_pass", 1),
     ("ropt_tu", 1),
+    ("ropt_wref", 1),
     ("ropt_u", 1),
     ("ropt_fmv", 1),
     ("ropt_fmvb", 1),
@@ -259,6 +262,7 @@ def module(e, kind, mode=APP):
     top.append(e.let("u_t", e.fld(e.v("ui"), "type")))
     # the union's whole borrow (lifetimes.atz's `ref` over it: it reads as its tuple) and a vec of unions
     top.append(e.let("u_ref", e.fld(e.v("ui"), "ref")))
+    top.append(e.let("u_mut", e.fld(e.v("ui"), "mut")))
     top.append(e.let("urows", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
     top.append(e.let("urows_new", e.fld(e.v("urows"), "new")))
     top.append(e.let("urows_own", e.fld(e.v("urows"), "own")))
@@ -385,6 +389,7 @@ def module(e, kind, mode=APP):
     top.append(fn_dep("mkr", [], [], "rec_t", e.seq(e.let("r", row()), e.ret(e.v("r")))))
     # lifetime functions (lifetimes.atz)
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("ropt_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("ropt_t"))))
     # a borrow type over the plain record holding an owned option field
 
     def lfunc(name, params, types, ret, body_):
@@ -591,6 +596,24 @@ def module(e, kind, mode=APP):
                 ),
                 match_row(e.v("u"), e.seq()),
             ),
+            # a union matched through a mutable whole borrow: the payload's plain field assigned, its owned field
+            # replaced (the old block destroyed at once), in place: the union read after holds the new values
+            "uwmut": e.seq(
+                e.let("u", call("u_row", row())),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_mut"))),
+                    match_row(e.v("b"), e.mb.set(e.fld(e.v("it"), "n"), e.mb.as_(e.n(7), _lo(e, "t_i32")))),
+                ),
+                match_row(e.v("u"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            "uwmut_own": e.seq(
+                e.let("u", call("u_row", row())),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_mut"))),
+                    match_row(e.v("b"), e.seq(e.mb.set(e.fld(e.v("it"), "a"), block()), mid(1))),
+                ),
+                match_row(e.v("u"), e.seq()),
+            ),
             # the payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through the borrow: refused
             "ubwmv": e.seq(
                 e.let("u", call("u_row", row())),
@@ -663,6 +686,14 @@ def module(e, kind, mode=APP):
             "ropt_mv": e.seq(e.let("r", ropt()), e.let("r2", e.v("r"))),
             "ropt_pass": e.seq(e.let("r", ropt()), call("rosink", e.v("r"))),
             "ropt_tu": e.seq(e.let("u", call("u_ro", ropt()))),
+            # a module-level borrow type of a plain record holding an owner (`lt.ref_type`): the whole record read
+            # through it, a field of it a borrow of the owner part
+            "ropt_wref": e.seq(
+                e.let("r", ropt()),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "ropt_ref"))),
+                e.let("bn", e.fld(e.v("b"), "n")),
+                e.let("bo", e.fld(e.v("b"), "o")),
+            ),
             "ropt_u": e.seq(e.let("r", ropt()), e.let("u", call("u_ro", e.v("r")))),
             # the owned option field moved out (`move()` on the field's reference) and its payload moved into the case
             "ropt_fmv": e.seq(

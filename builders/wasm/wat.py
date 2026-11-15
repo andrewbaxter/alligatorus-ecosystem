@@ -2103,6 +2103,13 @@ def _composite_defs(e, x):
     _fn_def(
         e,
         x,
+        "h_parts_once",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("out", _insts_t(e)), e.p("cv", cve_t(e))),
+        cve_t(e),
+    )
+    _fn_def(
+        e,
+        x,
         "h_cast_parts",
         e.rec(
             e.p("xx", xx_t(e)),
@@ -2164,6 +2171,51 @@ def _composite_impls(e, x):
     """The composite helpers: part types and parts by key, shape equality, casts from any record, field
     access, and the composition of a literal whose parts are wasm values."""
     part_types_of = composite_shape_impls(e, x, "wtuple", "wasm")
+    # `h_parts_once{loc, out, cv}`: the value `cv` with the code that makes it, and its parts' at every depth (a
+    # composite of parts carries each part's code), appended to `out` once, and the value left code-free: a composite
+    # kept as its parts past the cast that made it (h_cast_parts) may be read more than once. A constant part (no code)
+    # is left as it is.
+    fn_impl(
+        e,
+        x,
+        "h_parts_once",
+        body(
+            e,
+            e.if_only(e.not_(_is_wasm(e, a(e, "xx"), a(e, "cv"))), ret_m(e, a(e, "cv"))),
+            e.let("plv", _wval_of(e, a(e, "cv"))),
+            append_code(e, a(e, "out"), cve_code(e, a(e, "cv"))),
+            e.match_of(
+                e.call_m(e.v("plv"), "source", e.tup()),
+                "ps",
+                ret_m(e, cv_of(e, code_none(e, a(e, "loc")), cve_value(e, a(e, "cv")))),
+                e.p(
+                    "comps",
+                    e.seq(
+                        e.let("pps", e.list_new(cve_t(e))),
+                        e.foreach(
+                            e.v("ps"),
+                            "pc",
+                            push(
+                                e,
+                                e.v("pps"),
+                                hf_rec(
+                                    e,
+                                    "h_parts_once",
+                                    e.p("xx", a(e, "xx")),
+                                    e.p("loc", a(e, "loc")),
+                                    e.p("out", a(e, "out")),
+                                    e.p("cv", e.v("pc")),
+                                ),
+                            ),
+                        ),
+                        ret_m(
+                            e, cv_of(e, code_none(e, a(e, "loc")), _wval_comps(e, _wv_ty(e, e.v("plv")), e.v("pps")))
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -2174,6 +2226,103 @@ def _composite_impls(e, x):
             append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
             e.let("own", part_types_of(a(e, "ty"))),
             e.let("held", acc(e, a(e, "xx"), a(e, "ty"), "wtuple", "held")),
+            # A literal whose every part is already a runtime value of its component type (a borrowed union's
+            # parts, read in place) is the composite of those parts as they are: a place stays a place (an
+            # assignment through it reaches the part), and the whole materializes only where it is used whole. The
+            # parts' code (every depth of it) is carried by the first part, as h_compose carries a literal's: it runs
+            # once, where the parts are used, and the composite's own code stays the prefix it was.
+            e.let("__all", e.rec(e.p("v", e.mb.as_(e.b(True), bool_t(e))))),
+            e.let("__lit", _insts_new(e)),
+            e.let("__pcs", e.list_new(cve_t(e))),
+            e.foreach(
+                e.v("own"),
+                "en",
+                e.seq(
+                    e.let("__pe", e.call_m(a(e, "parts"), "get", e.fld(e.v("en"), "key"))),
+                    e.match_of(
+                        e.v("__pe"),
+                        "__pv",
+                        None,
+                        e.p("errs", e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e)))),
+                        e.p("mixed", e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e)))),
+                        e.p(
+                            "ok",
+                            e.if_else(
+                                and_b(
+                                    e,
+                                    e.not_(e.call_m(e.v("held"), "has", e.fld(e.v("en"), "key"))),
+                                    and_b(
+                                        e,
+                                        _is_wasm(e, a(e, "xx"), e.v("__pv")),
+                                        is_equal(e, a(e, "xx"), e.fld(e.v("en"), "value"), cve_type(e, e.v("__pv"))),
+                                    ),
+                                ),
+                                push(
+                                    e,
+                                    e.v("__pcs"),
+                                    hf_rec(
+                                        e,
+                                        "h_parts_once",
+                                        e.p("xx", a(e, "xx")),
+                                        e.p("loc", a(e, "loc")),
+                                        e.p("out", e.v("__lit")),
+                                        e.p("cv", e.v("__pv")),
+                                    ),
+                                ),
+                                e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.if_only(
+                e.fld(e.v("__all"), "v"),
+                e.seq(
+                    # A place or a register of the same layout is itself, as the new type: the parts read for the
+                    # check are not kept (a composite of parts read out of a place would read them again at every
+                    # use of the value). A literal (a composite of parts, or a constant record of them) is the
+                    # composite of its parts.
+                    e.if_only(
+                        _is_wasm(e, a(e, "xx"), a(e, "cv")),
+                        e.seq(
+                            e.let("__slv", _wval_of(e, a(e, "cv"))),
+                            e.match_of(
+                                e.call_m(e.v("__slv"), "source", e.tup()),
+                                "__ss",
+                                ret_m(
+                                    e,
+                                    cv_of(
+                                        e,
+                                        _code_of(e, e.v("out")),
+                                        mk(
+                                            e,
+                                            "wval",
+                                            e.p("ty", a(e, "ty")),
+                                            e.p("source", e.call_m(e.v("__slv"), "source", e.tup())),
+                                        ),
+                                    ),
+                                ),
+                                e.p("comps", e.seq()),
+                            ),
+                        ),
+                    ),
+                    e.let("__pcs2", e.list_new(cve_t(e))),
+                    e.foreach(
+                        e.v("__pcs"),
+                        "__q",
+                        push(
+                            e,
+                            e.v("__pcs2"),
+                            e.if_else(
+                                e.eq(e.fld(e.v("__pcs2"), "len"), e.int_of(0)),
+                                cv_of(e, _code_of(e, e.v("__lit")), cve_value(e, e.v("__q"))),
+                                e.v("__q"),
+                            ),
+                        ),
+                    ),
+                    ret_m(e, cv_of(e, _code_of(e, e.v("out")), _wval_comps(e, a(e, "ty"), e.v("__pcs2")))),
+                ),
+            ),
             e.let("wvals", e.list_new(lt(e, "wval"))),
             *cast_parts_deferred(
                 e,

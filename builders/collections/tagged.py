@@ -156,7 +156,7 @@ def _ub_origin(e, ub):
 
 def _ub_use(e, ub, kind, ret_t):
     """Statement: a `kind` use of the union binding `ub` (a temporary one, checked against the borrows of it)."""
-    return e.let("__u", use_m(e, _ub_origin(e, ub), empty_path(e), kind, e.opt_none(int_t(e)), ret_t))
+    return e.let("__u", use_m(e, _ub_origin(e, ub), empty_path(e), kind, e.opt_none(int_t(e)), ret_t, "union use"))
 
 
 def _ub_get(e, ret_t):
@@ -542,7 +542,7 @@ def bound(e, sh, x):
                 "drop",
                 body(
                     e,
-                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped", code_t(e))),
+                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped (union binding)", code_t(e))),
                     *_ub_drop_parts(e, sh, lambda f: in_(e, f), code_t(e)),
                     e.ret(_ub_codes(e, e.v("dcodes"))),
                 ),
@@ -905,16 +905,13 @@ def elem_impl(e, sh, x):
 
 def _uref_borrow_part(e, sh, j, use):
     """Inside the `uref` borrow cast (`bk` the borrow's kind): the payload component of variant `j` borrowed in
-    place from its binding's use `use`: a plain payload is read as it is; one that drops is cast to the borrow of
-    its stored type at the kind (a borrow type itself: a reborrow; an owned type: the owned binding's borrow, checked
-    against the part's own borrows; a union: this cast again), then viewed as the stored type for the tuple. A
-    dropping payload that is neither (a plain composite with owned parts: a target's record) is handed out as its
-    view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved; the use itself without one),
-    like the owned payload's borrow is: the extraction through the union's borrow (`h_wrap` at `*`) makes it a
-    reference derived from that borrow, whose fields come out as borrows of the owner parts and which never becomes
-    a plain copy (the under drops). A payload moved out of the binding (by a match) is refused."""
+    place from its binding's use `use`. Two paths, Rust's Copy and reborrow: a plain payload is read as it is (a
+    copy); one that drops is cast to the borrow of its stored type at the kind (a borrow type itself: a reborrow; an
+    owned type, a union or a composite with owned parts: lifetimes' `c_ref`/`c_mut` of it, a reference derived from
+    the union's borrow once the extraction wraps it at `*`, whose binding holds the place (borrows.atz `lheld`) and
+    whose fields come out as borrows of the owner parts), then viewed as the stored type for the tuple. A payload
+    moved out of the binding (by a match) is refused."""
     ut = in_(e, "ut")
-    vi = e.lower(e.fld(e.v("values"), "view_i"))
     return e.mb.labeled(
         "bp",
         e.seq(
@@ -944,31 +941,6 @@ def _uref_borrow_part(e, sh, j, use):
                             e.s(" (by a match): nothing to borrow"),
                         ),
                     ),
-                ),
-            ),
-            e.if_only(
-                e.not_(or_b(e, is_lb(e, e.v("bes")), has(e, xx(e), e.v("bes"), "owner_m"))),
-                e.seq(
-                    e.let("bvi", lookup(e, xx(e), e.v("bes"), vi)),
-                    e.let(
-                        "bvw",
-                        e.if_else(
-                            e.fld(e.v("bvi"), "is_some"),
-                            unwrap_m(
-                                e,
-                                bim(
-                                    e,
-                                    vi,
-                                    "view",
-                                    e.fld(e.v("bvi"), "value"),
-                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("bpu"))),
-                                ),
-                                cve_t(e),
-                            ),
-                            e.v("bpu"),
-                        ),
-                    ),
-                    e.mb.return_to("bp", retag_values(e, e.v("bvw"), e.v("bes"))),
                 ),
             ),
             e.let(

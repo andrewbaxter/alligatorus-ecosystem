@@ -93,6 +93,183 @@ def module(e, mode=APP):
         )
     )
     top.append(e.let("own_tok", e.fld(e.v("tok_r"), "own")))
+    # An owned pointer block whose destroy counts into `drops` too (a union payload needs a zero: pointers have one).
+    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
+    top.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
+    top.append(e.let("t_i8", e.fld(e.v("llvm"), "i8")))
+    top.append(
+        e.let(
+            "blk",
+            e.call(
+                e.fld(e.v("destructor"), "type"),
+                e.rec(
+                    e.p("under", e.v("t_pv")),
+                    e.p("destroy", e.stage(e.mb.set(drops(), e.mb.operator_add(drops(), e.n(1))))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("blk_type", e.fld(e.v("blk"), "type")))
+    top.append(e.let("blk_own", e.fld(e.v("blk"), "own")))
+    # A union whose `Part` payload is an owned byte vec, a vec of it, and an owned record holding the vec and a block
+    # (the element place borrowed shared and matched through the borrow, inside a throwing function taking the record).
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    top.append(e.let("bv", e.call(e.fld(e.v("vec"), "type"), e.v("t_i8"))))
+    for f in ["type", "new", "own"]:
+        top.append(e.let("bv_" + f, e.fld(e.v("bv"), f)))
+    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(e.let("ud", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("Part"), e.s("End")))))
+    top.append(
+        e.let(
+            "ui",
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(
+                    e.p("union", e.fld(e.v("ud"), "raw")),
+                    e.p("payloads", e.rec(e.p("Part", e.v("bv_type")), e.p("End", e.fld(e.v("llvm"), "unit")))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("u_part", e.call(e.fld(e.fld(e.v("ui"), "make"), "get"), e.s("Part"))))
+    top.append(e.let("u_end", e.call(e.fld(e.fld(e.v("ui"), "make"), "get"), e.s("End"))))
+    top.append(e.let("u_t", e.fld(e.v("ui"), "type")))
+    top.append(e.let("u_ref", e.fld(e.v("ui"), "ref")))
+    top.append(e.let("uv", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
+    for f in ["type", "new", "own", "ref"]:
+        top.append(e.let("uv_" + f, e.fld(e.v("uv"), f)))
+    top.append(
+        e.let(
+            "name_t",
+            e.call(
+                e.fld(e.v("llvm"), "record"),
+                e.rec(e.p("labels", e.v("uv_type")), e.p("tok", e.v("blk_type"))),
+            ),
+        )
+    )
+    top.append(
+        e.let(
+            "tvec_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn_throws"),
+                e.rec(
+                    e.p("params", e.tup(e.v("name_t"), e.v("t_i32"))),
+                    e.p("ret", e.v("t_i32")),
+                    e.p("throws", e.v("t_i32")),
+                ),
+            ),
+        )
+    )
+
+    def labels_at():
+        return e.mb.as_(e.call(e.fld(e.fld(e.v("v"), "labels"), "at"), e.v("i")), lo("u_ref"))
+
+    def i1(b):
+        return e.mb.as_(e.b(b), lo("t_i1"))
+
+    # tvec(v, n): takes the record; for each label, matched through a shared borrow of its place: whether it is the
+    # end (a match with a fallback), then by variant: holding the `Part` payload reference (its fields read), throws
+    # n when n is over 2. The record (its vec, the payloads and the block) drops once on either path.
+    top.append(
+        func(
+            e,
+            "llvm",
+            "ll",
+            "tvec",
+            ["v", "n"],
+            "tvec_fn_t",
+            e.seq(
+                e.let("i", i32(0)),
+                e.let("an", e.fld(e.fld(e.v("v"), "labels"), "len")),
+                e.mb.labeled(
+                    "al",
+                    e.foreach(
+                        lof("llvm", "loop"),
+                        "_",
+                        e.seq(
+                            e.if_only(e.not_(e.mb.operator_lt(e.v("i"), e.v("an"))), e.mb.return_label("al")),
+                            e.let("is_end", e.match_of(labels_at(), "__lb", i1(False), e.p("End", i1(True)))),
+                            e.match_of(
+                                labels_at(),
+                                "p",
+                                None,
+                                e.p(
+                                    "Part",
+                                    e.seq(
+                                        e.let("vs", e.v("p")),
+                                        e.let("sn", e.fld(e.v("vs"), "len")),
+                                        e.let("sd", e.fld(e.v("vs"), "data")),
+                                        e.if_only(e.mb.operator_gt(n, e.n(2)), throw(n)),
+                                    ),
+                                ),
+                                e.p("End", e.seq()),
+                            ),
+                            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
+                        ),
+                    ),
+                ),
+                e.ret(n),
+            ),
+        )
+    )
+    top.append(
+        e.let(
+            "tvec2_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn_throws"),
+                e.rec(
+                    e.p("params", e.tup(e.v("uv_type"), e.v("t_i32"))),
+                    e.p("ret", e.v("t_i32")),
+                    e.p("throws", e.v("t_i32")),
+                ),
+            ),
+        )
+    )
+
+    def vec_at():
+        return e.mb.as_(e.call(e.fld(e.v("v"), "at"), e.v("i")), lo("u_ref"))
+
+    # tvec2(v, n): the same over the vec itself taken (its elements matched through a borrow of their place).
+    top.append(
+        func(
+            e,
+            "llvm",
+            "ll",
+            "tvec2",
+            ["v", "n"],
+            "tvec2_fn_t",
+            e.seq(
+                e.let("i", i32(0)),
+                e.let("an", e.fld(e.v("v"), "len")),
+                e.mb.labeled(
+                    "al",
+                    e.foreach(
+                        lof("llvm", "loop"),
+                        "_",
+                        e.seq(
+                            e.if_only(e.not_(e.mb.operator_lt(e.v("i"), e.v("an"))), e.mb.return_label("al")),
+                            e.match_of(
+                                vec_at(),
+                                "p",
+                                None,
+                                e.p(
+                                    "Part",
+                                    e.seq(
+                                        e.let("vs", e.v("p")),
+                                        e.let("sn", e.fld(e.v("vs"), "len")),
+                                        e.if_only(e.mb.operator_gt(n, e.n(2)), throw(n)),
+                                    ),
+                                ),
+                                e.p("End", e.seq()),
+                            ),
+                            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
+                        ),
+                    ),
+                ),
+                e.ret(n),
+            ),
+        )
+    )
     # mid(n): holds a token while calling check(n) (no catch: the token drops as the exception unwinds); check(n) + 1.
     top.append(
         func(
@@ -156,6 +333,45 @@ def module(e, mode=APP):
         )
     )
     check = fails_check(e)
+
+    def tvec_call(k):
+        """A fresh record holding a vec of one `Part` (a byte vec) and one `End`, and a block, taken by tvec(k) (the
+        record bound inside the try body: the catch does not see it)."""
+        return e.mb.labeled(
+            "tv",
+            e.seq(
+                e.let("sb", e.mb.as_(e.call(lo("bv_new"), e.tup()), lo("bv_own"))),
+                e.call(e.fld(e.v("sb"), "push"), e.mb.as_(e.n(7), lo("t_i8"))),
+                e.let("va", e.mb.as_(e.call(lo("uv_new"), e.tup()), lo("uv_own"))),
+                e.call(e.fld(e.v("va"), "push"), e.call(lo("u_part"), e.v("sb"))),
+                e.call(e.fld(e.v("va"), "push"), e.call(lo("u_end"), e.tup())),
+                e.let(
+                    "nm",
+                    e.mb.as_(
+                        e.rec(
+                            e.p("labels", e.v("va")),
+                            e.p("tok", e.mb.as_(e.call(lof("c", "malloc"), e.n(16)), lo("blk_own"))),
+                        ),
+                        lo("name_t"),
+                    ),
+                ),
+                e.mb.return_to("tv", e.call(lo("tvec"), e.tup(e.v("nm"), i32(k)))),
+            ),
+        )
+
+    def tvec2_call(k):
+        return e.mb.labeled(
+            "tv2",
+            e.seq(
+                e.let("sb", e.mb.as_(e.call(lo("bv_new"), e.tup()), lo("bv_own"))),
+                e.call(e.fld(e.v("sb"), "push"), e.mb.as_(e.n(7), lo("t_i8"))),
+                e.let("va", e.mb.as_(e.call(lo("uv_new"), e.tup()), lo("uv_own"))),
+                e.call(e.fld(e.v("va"), "push"), e.call(lo("u_part"), e.v("sb"))),
+                e.call(e.fld(e.v("va"), "push"), e.call(lo("u_end"), e.tup())),
+                e.mb.return_to("tv2", e.call(lo("tvec2"), e.tup(e.v("va"), i32(k)))),
+            ),
+        )
+
     body = e.seq(
         e.let("fails", i32(0)),
         # A valued try: the body's value, or the catch's.
@@ -202,6 +418,19 @@ def module(e, mode=APP):
         check(e.eq(e.v("v7"), e.n(4))),
         e.let("v8", try_(e.call(lo("rethrow"), i32(1)), "err", lo("t_i32"), e.v("err"))),
         check(e.eq(e.v("v8"), e.n(0))),
+        # The taken vec of unions drops once (its token with it) whether tvec throws from inside the match arm or not.
+        e.mb.set(drops(), i32(0)),
+        e.let("v9", try_(tvec_call(9), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v9"), e.n(9))),
+        check(e.eq(drops(), e.n(1))),
+        e.let("v10", try_(tvec_call(1), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v10"), e.n(1))),
+        check(e.eq(drops(), e.n(2))),
+        e.mb.set(drops(), i32(0)),
+        e.let("v11", try_(tvec2_call(9), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v11"), e.n(9))),
+        e.let("v12", try_(tvec2_call(1), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v12"), e.n(1))),
         e.ret(e.v("fails")),
     )
     top.append(
