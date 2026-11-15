@@ -59,8 +59,10 @@ overflow rather than wrapping) is written as range checks before the operation, 
 jiff's `Error` is a chain of messages; the port keeps the error *kinds* as the `error` union (a range error names the
 bounded quantity and its value and bounds; special bounds errors name their inputs; parse errors name the format
 and position), so callers match on them (`bounds` carries the bound's index in `spec.BOUNDS`, jiff-core's table, with its
-`what` text and range). Error text (the messages jiff prints) comes with the formatting phase. Tests check kinds,
-never text.
+`what` text and range). Error text (the messages jiff prints) is not ported: an error is its kind. A context jiff
+adds is kept as its own variant where it tells errors apart, otherwise the function names it and the wrapped error is
+returned (each area module's docstring lists its choices, and the variants on jiff's paths that no input reaches).
+Tests check kinds, never text.
 
 ## Testing: oracle values
 
@@ -74,53 +76,61 @@ run them.
 
 ## Scope
 
-Ported, in phases:
+jiff's public API, implemented with jiff-core's algorithms (spec.AREAS, one area module each):
 
-1. civil: `Date`, `Time`, `DateTime`, `Weekday`, `ISOWeekDate`, eras; `Timestamp`, `SignedDuration`, `Offset`
-   (jiff-core's primitives and their jiff wrappers)
-2. `Span`, units, rounding, calendar arithmetic (`checked_add`, `until`/`since`, `round`, `total`)
-3. time zones: fixed offsets, POSIX TZ strings, TZif data, the zoneinfo database (read from the filesystem where
-   the target has one; embedded at compile time by a const function where it doesn't), ambiguity resolution,
-   transitions; `Zoned`
-4. formatting and parsing: Temporal / RFC 9557 / ISO 8601, RFC 2822, `strftime`/`strptime`, the friendly duration
-   format
+- civil: `Date`, `Time`, `DateTime`, `Weekday`, `ISOWeekDate`, eras, the `with` builders; `Timestamp`,
+  `SignedDuration`, `Offset`; `i128` arithmetic (int128.py) and `std::time::Duration` (jiff's unsigned durations:
+  unsigned_duration.py, its API, conversions, `*_unsigned_duration` arithmetic and formats)
+- `Span`, units, rounding, totals, calendar arithmetic relative to civil (relative.py) and zoned (zoned_relative.py)
+  datetimes; series (`series(period)` and the iterators, series.py)
+- time zones: fixed offsets, POSIX TZ strings, TZif data, ambiguity resolution and transitions (tz.py); `Zoned` and
+  its arithmetic; jiff's zic (zic.py, the source parser) and IANA's zic.c (zic_compiler.py), and the bundled database
+  (tzdb.py: `TimeZone::get`, the types' `in_tz`)
+- formats: Temporal / RFC 9557 / ISO 8601 (printer and parser), RFC 2822, `strftime`/`strptime`, the friendly
+  duration format (printer and parser), and the `Display`/`FromStr` forms over them
 
-Not ported: serde, `std::time` interop beyond `Duration` (jiff's `UnsignedDuration`: unsigned_duration.py; no
-`SystemTime`), Windows/Android system time zone discovery, `jiff-static`'s proc macros (the compile-time database
-embedding replaces them), logging.
+Not ported: serde, `std::time::SystemTime` interop, the system clock and zone (`Timestamp::now`, `Zoned::now`,
+`TimeZone::system`/`try_system`), Windows/Android system time zone discovery, `jiff-static`'s proc macros (the
+compile-time database build replaces them), logging, error text, f32 methods (no f32 prim), the panicking forms whose
+fallible twin is identical once panics are errors, the `into_*` forms (the `to_*` ones without ownership).
 
 ## Compiler changes
 
-None in this branch. The one the port needed (dynamic records over 255 JVM parameter slots failed with
-`ClassFormatError`: a record's class now has a no-argument constructor and its fields are set after) landed on
-master in 98621952.
+The port needed, on the compiler (all on master or the jiff branch): dynamic records over 255 JVM parameter slots
+(98621952: a no-argument constructor, fields set after); constant containers cast to dynamic types as data, not
+per-element code (constlist, the tzdb's lists); composite class names bounded (eabed1b0: the dynamic export record of
+about 1100 slots made a class name past 65535 bytes). Ecosystem-side: the wat target's trap after an `if`/`loop` all
+of whose arms leave, and `target_mb`'s flat split/join reading a struct local's leaves out of their places
+(matrix cases C7, D10).
 
 ## Compiler limits worked around (to review)
 
 - one staged body can't exceed what a root method chunk holds ("method body cannot be split: no chunk boundary
-  within 32000 bytes"): test cases are staged 25 per function (`roots.CHUNK`);
-- a module's root class can't exceed the JVM class size (`ClassTooLargeException`): one test root per target,
-  area and part (`table.py`);
+  within 32000 bytes"): the wat/llvm/js test roots spread their cases over functions of at most
+  `roots.CHUNK_SIZE` bytes of case expressions each;
+- a module's root class can't exceed the JVM class size: one test root per target, area and part (`table.PARTS`, at
+  most `table.PART_CASES` cases a part);
+- the whole tests/jiff suite needs a larger runner heap (`AT_JAVA_OPTS=-Xmx10g`);
 - on wasm (wasi `proc_exit`) a failing case index above 125 shows as an invalid exit status (still a failure).
 
 ## Status
 
-2026-11-11 (eco branch `jiff`): int128 (target-specific i128), civil (Date, Weekday, ISOWeekDate, Era, `with`
-builders), Time, DateTime, SignedDuration (incl. i128 and f64 methods), Offset, Timestamp, Unit/RoundMode and the
-round builders, Span without a relative: about 300 functions, about 3900 oracle cases, all green on dynamic, wat, llvm
-and js (52 test roots). In progress: Span arithmetic relative to civil values (`relative.py`). Not yet: time zones and
-Zoned, formatting and parsing. Not ported by design: f32 methods (no f32 prim), panicking forms whose fallible twin is
-identical once panics are errors. 2026-11-14: UnsignedDuration (`std::time::Duration`) ported
-(`unsigned_duration.py`: its API, the conversions, the `*_unsigned_duration` arithmetic and formats).
+2026-11-14: every area of the scope above ported, about 1200 functions, 342 error variants and 21187 oracle cases,
+green on dynamic, wat, llvm and js (one test root per target, area and part; zic_compiler and tzdb_compile are
+dynamic-only: they run where the compiler does).
 
 ## Layout
 
-`builders/jiff/`: `spec.py` (declarations, bounds table), `core.py` (jiff.atz, `Ctx`), `kit.py` + `kit_dynamic.py`,
+`builders/jiff/`: `spec.py` (declarations, bounds table, `AREAS`), `core.py` (jiff.atz, `Ctx`), `zicc_lang.py` (a
+C-like statement language compiled to `Ctx` calls, for the larger bodies), `kit.py` + `kit_dynamic.py`,
 `kit_native.py` (wat, llvm), `kit_js.py`, `checks.py` + `roots.py` + `table.py` (test roots), `cases.py` +
-`oracle.py`; the areas (`spec.AREAS`, in definition order): `int128.py`, `civil.py`, `time.py`, `duration.py`,
-`offset.py`, `timestamp.py`, `round.py`, `span.py`, `relative.py`, ... (the time zone and format areas),
-`unsigned_duration.py`. Test roots: one per target, area and part (`table.PARTS`, at most
-`PART_CASES` cases a part: a root's module has a size limit).
+`oracle.py` (expected.json). The areas, in definition order: `int128.py`, `text.py`, `civil.py`, `time.py`,
+`duration.py`, `offset.py`, `timestamp.py`, `round.py`, `span.py`, `relative.py`, `posix.py`, `tzif.py`, `zic.py`,
+`tz.py`, `zoned.py`, `zoned_arith.py`, `zoned_relative.py`, `zic_compiler.py`, `tzdb.py`, `tzdb_compile.py`,
+`fmt_util.py` (the formats' shared helpers), `fmt_temporal.py`, `fmt_rfc2822.py`, `fmt_temporal_parse.py`,
+`fmt_strtime.py`, `fmt_strtime_parse.py`, `fmt_friendly.py`, `fmt_friendly_parse.py`, `unsigned_duration.py`,
+`series.py`. Data and other modules: `tz_data.py`, `tzif_data.py` (TZif test data), `zic_db.py` (the whole-database
+zic root), `tzdb_module.py` (jiff-tzdb.atz). Test roots: `tests/jiff/jiff-<target>-test-<area>-<part>.att`.
 
 ## Text
 

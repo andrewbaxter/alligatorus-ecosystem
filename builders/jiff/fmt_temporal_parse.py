@@ -18,7 +18,8 @@ for dates, times, datetimes and timestamps, and their `FromStr` forms.
   whitespace hold a digit and parse as one; as in jiff, the input after that whitespace is dropped for a POSIX zone),
   `iso_week_date_from_str` (`parse_iso_week_date`), and the `SpanParser`'s `span_parser_parse_span` /
   `span_parser_parse_duration` over fmt_util.py's duration units. `Span`/`SignedDuration`'s `FromStr` is jiff's
-  ISO-or-friendly hybrid: it comes with the friendly format.
+  ISO-or-friendly hybrid: fmt_friendly_parse.py's; unsigned_duration.py's `span_parser_parse_unsigned_duration` is
+  the parser's unsigned form.
 - Order as jiff's: the parse, then the unparsed input (`fmt_into_full`, fmt_util.py), then the conversion (a Zulu
   offset for a civil value, the timestamp's missing time or offset, `Offset::to_timestamp`).
 
@@ -28,7 +29,8 @@ and the fraction's are fmt_util.py's. The int fields' contexts (`ParseMonthTwoDi
 error's year and month (its only error once the fields are within their bounds: the day past the month's last);
 `ConvertDateTimeToTimestamp` the offset; `FailedFractionalSecondInTime`'s cause is always the missing digits.
 Not reachable on these paths (so not ported): `InvalidMonthDay`/`InvalidYearMonth` (only inside the ambiguity
-checks, which keep whether they succeed)."""
+checks, which keep whether they succeed). `temporal_failed_separator_after_year` is on jiff's path but no input reaches
+it: the format is extended exactly when a `-` follows the year, so the separator after it can't fail."""
 
 import re
 
@@ -1727,6 +1729,8 @@ SPAN_INPUTS = [
     "PT153722867280912930M",
     "PT153722867280912931M",
     "PT153722867280912930.9M",
+    # hours past the span's bound spread over the smaller units, the fraction's nanoseconds past an i64
+    "PT879100127.9H",
     "PT9223372036854775807S",
     "PT9223372036854775807.999999999S",
     "PT9223372036854775808S",

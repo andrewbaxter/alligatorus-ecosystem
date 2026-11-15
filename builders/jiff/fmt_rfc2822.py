@@ -15,21 +15,23 @@ the position after it (`rfc2822_parsed_*`).
 
 Errors: jiff's `fmt::rfc2822::Error`, a variant each (`rfc2822_<kind>`, payloads as jiff's fields). The contexts
 `FailedZoned`/`FailedTimestamp` wrap every error of the parse but the unparsed input's: the function names them.
-The int fields' contexts (`ParseDay`, `ParseHour`, ...) carry the inner error (`rfc2822_int_error`: an invalid digit
-or a value out of the field's range); `InvalidDate` wraps `Date::new`'s error, which is returned itself (it can only
-be `date_invalid_day`), as is `Offset::to_timestamp`'s. Unparsed input after the datetime (and its comment) is the
+The int fields' contexts (`ParseDay`, `ParseHour`, ...) carry the inner error (fmt_util.py's `fmt_int_error`: an
+invalid digit or a value out of the field's range; the fields are read with fmt_util.py's `fmt_digits`, jiff's
+`parse::bi64` as every format reads them); `InvalidDate` wraps `Date::new`'s error, which is returned itself (it can
+only be `date_invalid_day`), as is `Offset::to_timestamp`'s. Unparsed input after the datetime (and its comment) is the
 error `fmt_into_full` (fmt_util.py; jiff's `fmt::Error::IntoFull`), its payload the count of unparsed bytes (jiff's
 message also displays the parsed value, which the count recovers by parsing the prefix again).
 
-Not ported, as jiff can't produce them on these paths: `ParseYear` (a year is two to four digits, always within the
-year's range), `WhitespaceAfterTimeForObsoleteOffset` (the offset always starts at a non-whitespace byte: the time is
+`rfc2822_parse_year` (`ParseYear`) is on jiff's path but no input reaches it: a year is two to four bytes counted as
+digits, always within the year's range. Not ported, as jiff can't produce them and the port has no check where they
+sit: `WhitespaceAfterTimeForObsoleteOffset` (the offset always starts at a non-whitespace byte: the time is
 followed by skipped whitespace), `CommentClosingParenWithoutOpen` (the comment ends at depth zero) and the int
 errors `NoDigitsFound`/`TooBig` (every int field is one to four bytes)."""
 
 from .civil import DATETIME, TIME, WEEKDAY, WEEKDAYS
-from .fmt_util import unescape
+from .fmt_util import INT_ERROR, byte_of, int_error_of
 from .offset import OFFSET
-from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn
+from .spec import OFFSET_TOTAL_SECONDS_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, error, fn
 from .spec import option, struct
 from .text import SINK, TEXT, byte, done, k64, push
 from .timestamp import TS
@@ -51,8 +53,6 @@ PARSED_DATETIME_OFFSET = struct(
 
 # --- errors (jiff's error/fmt/rfc2822.rs `Error`) ---
 
-# an int field's error: jiff's `ParseIntError::InvalidDigit` (the byte), or its bounds check
-INT_ERROR = enum("rfc2822_int_error", ("invalid_digit", "i32"), "range")
 SHORT_WEEKDAY = struct("rfc2822_short_weekday", ("got_non_digit", "i32"), ("len", "i8"))
 WEEKDAY_PAIR = struct("rfc2822_weekday_pair", ("parsed", WEEKDAY), ("from_date", WEEKDAY))
 
@@ -79,6 +79,7 @@ error("rfc2822_parse_minute", INT_ERROR)
 error("rfc2822_parse_offset_hour", INT_ERROR)
 error("rfc2822_parse_offset_minute", INT_ERROR)
 error("rfc2822_parse_second", INT_ERROR)
+error("rfc2822_parse_year", INT_ERROR)
 error("rfc2822_too_short_month", "i8")
 error("rfc2822_too_short_offset")
 error("rfc2822_too_short_weekday", SHORT_WEEKDAY)
@@ -193,20 +194,18 @@ def _lowered(c, prefix, n):
 
 def _digits(c, out, start, n, fail):
     """Statements setting the i64 local `out` (bound already) to the decimal value of the `n` bytes (an i64
-    expression thunk; all within the input) from the position `start()` (jiff's `util::parse::i64`); a byte that
-    isn't a digit leaves with `fail(payload)`, the `rfc2822_int_error`."""
-    i, b, label = c.fresh("i"), c.fresh("b"), c.fresh("digits")
+    expression thunk; all within the input) from the position `start()` (jiff's `util::parse::i64`, fmt_util.py's
+    `fmt_digits`); a byte that isn't a digit leaves with `fail(payload)`, the `fmt_int_error`."""
+    d = c.fresh("d")
     return [
-        c.set(c.v(out), k64(c, 0)),
-        c.let(i, k64(c, 0)),
-        c.loop(
-            label,
-            c.if_(c.ge(c.v(i), n()), c.brk(label)),
-            c.let(b, _at(c, c.add(start(), c.v(i)))),
-            c.if_(c.not_(_is_digit(c, lambda: c.v(b))), fail(c.enum(INT_ERROR, "invalid_digit", c.v(b)))),
-            c.set(c.v(out), c.add(c.mul(c.v(out), k64(c, 10)), c.wrap(c.sub(c.v(b), byte(c, "0")), "i64"))),
-            c.set(c.v(i), c.add(c.v(i), k64(c, 1))),
-        ),
+        c.match(
+            c.call("fmt_digits", c.p("input"), start(), n()),
+            [
+                ("value", c.set(c.v(out), c.v(d))),
+                ("invalid_digit", fail(c.enum(INT_ERROR, "invalid_digit", c.v(d)))),
+            ],
+            bind=d,
+        )
     ]
 
 
@@ -292,7 +291,13 @@ def rfc2822_parse_weekday(c):
     )
 
 
-@fn("rfc2822_parse_day", [("input", TEXT), ("pos", "i64")], PARSED_INT, fallible=True, calls=PARSE_CALLS)
+@fn(
+    "rfc2822_parse_day",
+    [("input", TEXT), ("pos", "i64")],
+    PARSED_INT,
+    fallible=True,
+    calls=PARSE_CALLS + ["fmt_digits"],
+)
 def rfc2822_parse_day(c):
     """`parse_day`: one digit, or two when the second byte is one, within 1 to 31, then whitespace."""
     second_is_digit = c.if_(
@@ -332,7 +337,13 @@ def rfc2822_parse_month(c):
     )
 
 
-@fn("rfc2822_parse_year", [("input", TEXT), ("pos", "i64")], PARSED_INT, fallible=True, calls=PARSE_CALLS)
+@fn(
+    "rfc2822_parse_year",
+    [("input", TEXT), ("pos", "i64")],
+    PARSED_INT,
+    fallible=True,
+    calls=PARSE_CALLS + ["fmt_digits"],
+)
 def rfc2822_parse_year(c):
     """`parse_year`: two to four digits (two below 50 are 20xx, two or three otherwise 19xx), then whitespace."""
     at_digit = c.if_(
@@ -352,8 +363,8 @@ def rfc2822_parse_year(c):
         ),
         c.if_(c.le(c.v("digits"), k64(c, 1)), c.fail("rfc2822_too_short_year", c.wrap(c.v("digits"), "i8"))),
         c.let("year", k64(c, 0)),
-        # every byte is a digit: no error
-        *_digits(c, "year", lambda: c.v("pos"), lambda: c.v("digits"), lambda payload: c.seq()),
+        # every byte is a digit and the year's range holds every two to four digits: jiff's `ParseYear` can't occur
+        *_digits(c, "year", lambda: c.v("pos"), lambda: c.v("digits"), lambda e: c.fail("rfc2822_parse_year", e)),
         c.if_(
             c.and_(two, c.le(c.v("year"), k64(c, 49))),
             c.set(c.v("year"), c.add(c.v("year"), k64(c, 2000))),
@@ -368,7 +379,13 @@ def rfc2822_parse_year(c):
 def _two_digits(name, hi, end_variant, parse_variant):
     """`parse_hour`, `parse_minute`, `parse_second`: two digits within `0..=hi`."""
 
-    @fn(name, [("input", TEXT), ("pos", "i64")], PARSED_INT, fallible=True, calls=["text_len", "text_byte"])
+    @fn(
+        name,
+        [("input", TEXT), ("pos", "i64")],
+        PARSED_INT,
+        fallible=True,
+        calls=["text_len", "fmt_digits"],
+    )
     def gen(c):
         return c.seq(
             *_start(c),
@@ -547,7 +564,7 @@ def rfc2822_parse_offset_obsolete(c):
     [("input", TEXT), ("pos", "i64")],
     PARSED_OFFSET,
     fallible=True,
-    calls=["text_len", "text_byte", "rfc2822_parse_offset_obsolete"],
+    calls=["text_len", "text_byte", "fmt_digits", "rfc2822_parse_offset_obsolete"],
 )
 def rfc2822_parse_offset(c):
     """`parse_offset`: a sign and four digits (hours within 25, minutes within 59), or an obsolete zone name."""
@@ -767,30 +784,17 @@ def _print_civil(c, day_width):
     [("datetime", DATETIME), ("offset", O_OFFSET), ("w", SINK)],
     "i64",
     fallible=True,
-    calls=PRINT_CALLS,
+    calls=PRINT_CALLS + ["offset_round_to_nearest_minute"],
 )
 def rfc2822_print_civil_with_offset(c):
     """`print_civil_with_offset`: the datetime, then the offset's sign and its hours and minutes rounded to the
-    nearest minute (`Offset::round_to_nearest_minute`, clamped to 25:59), or `-0000` without one."""
-    v = c.v
-    round_up = c.if_(
-        c.eq(v("m"), k64(c, 59)),
-        c.seq(
-            c.set(v("h"), c.add(v("h"), k64(c, 1))),
-            c.set(v("m"), k64(c, 0)),
-            c.if_(c.gt(v("h"), k64(c, 25)), c.seq(c.set(v("h"), k64(c, 25)), c.set(v("m"), k64(c, 59)))),
-        ),
-        c.set(v("m"), c.add(v("m"), k64(c, 1))),
-    )
+    nearest minute (`Offset::round_to_nearest_minute`, fmt_util.py's), or `-0000` without one."""
+    hm = lambda f: c.get(c.v("hm"), f)  # noqa: E731
     with_offset = c.seq(
-        c.let("s", c.wrap(c.get(v("o"), "seconds"), "i64")),
-        c.if_(c.lt(v("s"), k64(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
-        c.let("total", c.if_(c.lt(v("s"), k64(c, 0)), c.neg(v("s")), v("s"))),
-        c.let("h", c.div(v("total"), k64(c, 3600))),
-        c.let("m", c.rem(c.div(v("total"), k64(c, 60)), k64(c, 60))),
-        c.if_(c.ge(c.rem(v("total"), k64(c, 60)), k64(c, 30)), round_up),
-        _print_int(c, v("h"), 2),
-        _print_int(c, v("m"), 2),
+        c.if_(c.lt(c.get(c.v("o"), "seconds"), k32(c, 0)), push(c, "w", "-"), push(c, "w", "+")),
+        c.let("hm", c.call("offset_round_to_nearest_minute", c.v("o"))),
+        _print_int(c, hm("hours"), 2),
+        _print_int(c, hm("minutes"), 2),
     )
     return c.seq(
         *_print_civil(c, 1),
@@ -1057,6 +1061,8 @@ PARSE_ERR = [
     "Fri, 31 Dec 9999 23:59:59 -0001",
     "31 Dec 9999 23:59:59 -2559",
     "31 Dec 9999 23:00 EST",
+    # the input ending after the day's whitespace
+    "Wed, 10 ",
 ]
 for _s in PARSE_OK + PARSE_ERR:
     case("rfc2822_parser_parse_zoned", STRICT, _s)
@@ -1211,20 +1217,9 @@ _INT = {
     "failed to parse second (expects a two digit integer): ": "rfc2822_parse_second",
     "failed to parse hours from time zone offset: ": "rfc2822_parse_offset_hour",
     "failed to parse minutes from time zone offset: ": "rfc2822_parse_offset_minute",
+    "failed to parse year (expects a two, three or four digit integer): ": "rfc2822_parse_year",
 }
 _WEEKDAY_START = "expected day at beginning of RFC 2822 datetime since first non-whitespace byte, `"
-
-
-def _byte_of(text):
-    (b,) = unescape(text)
-    return b
-
-
-def _int_error(text):
-    if text.startswith("invalid digit, expected 0-9 but got "):
-        return {"invalid_digit": _byte_of(text[len("invalid digit, expected 0-9 but got ") :])}
-    assert "is not in the required range" in text, text
-    return "range"
 
 
 def oracle_error(text):
@@ -1246,14 +1241,14 @@ def oracle_error(text):
             return [variant, None]
     for prefix, variant in _INT.items():
         if text.startswith(prefix):
-            return [variant, _int_error(text[len(prefix) :])]
+            return [variant, int_error_of(text[len(prefix) :])]
     if text.startswith(_WEEKDAY_START):
         first, rest = text[len(_WEEKDAY_START) :].split("`, is not a digit, but ", 1)
         if rest.startswith("given string is too short (length is "):
             n = int(rest[len("given string is too short (length is ") : -1])
-            return ["rfc2822_too_short_weekday", {"got_non_digit": _byte_of(first), "len": n}]
+            return ["rfc2822_too_short_weekday", {"got_non_digit": byte_of(first), "len": n}]
         assert rest == "did not recognize a valid weekday abbreviation", rest
-        return ["rfc2822_invalid_weekday", _byte_of(first)]
+        return ["rfc2822_invalid_weekday", byte_of(first)]
     found = _fixed_payload(text)
     if found is not None:
         return found
@@ -1274,10 +1269,10 @@ def _fixed_payload(text):
         return ["rfc2822_too_short_year", int(m[0])]
     m = _between(text, "expected comma after parsed weekday in RFC 2822 datetime, but found `", "` instead")
     if m is not None:
-        return ["rfc2822_unexpected_byte_comma", _byte_of(m[0])]
+        return ["rfc2822_unexpected_byte_comma", byte_of(m[0])]
     m = _between(text, "expected time separator of `:`, but found `", "`")
     if m is not None:
-        return ["rfc2822_unexpected_byte_time_separator", _byte_of(m[0])]
+        return ["rfc2822_unexpected_byte_time_separator", byte_of(m[0])]
     return None
 
 

@@ -15,9 +15,8 @@ the intermediate datetime of the other's date at this one's time, corrected by a
 panics where the correction fails (`this should be an error`, a negative span; `... too`, twice): those are
 `zoned_until_overshoot_negative` and `zoned_until_overshoot_twice` here.
 
-Untested (no case found reaching them): `zoned_add_days` and `zoned_convert_intermediate_datetime` (the
-intermediate date and datetime lie near the two zoned datetimes', within the ranges unless a gap of days sits at a
-range's end)."""
+`zoned_add_days` and `zoned_convert_intermediate_datetime` need the intermediate date or datetime past the range's
+end: a zone whose offset drops on the last day (the cases' POSIX zones END_12, END_02)."""
 
 from . import duration as d
 from . import round as r
@@ -412,13 +411,26 @@ UTC_A = z(UTC, 2024, 2, 29, 12)
 WIDE = posix("<-24>24<+24>-24,J100/0,J200/0")
 
 
-def wide(y, mo, dd, h, offset):
+def at_offset(tz, y, mo, dd, h, offset):
+    """The zoned datetime in `tz` of the UTC instant y-mo-dd h:00 at its known offset (seconds)."""
     ts = _ts(_utc(y, mo, dd, h))
-    return {"timestamp": ts, "datetime": _datetime_at(ts, offset), "offset": off(offset), "time_zone": WIDE}
+    return {"timestamp": ts, "datetime": _datetime_at(ts, offset), "offset": off(offset), "time_zone": tz}
+
+
+def wide(y, mo, dd, h, offset):
+    return at_offset(WIDE, y, mo, dd, h, offset)
 
 
 WIDE_BEFORE = wide(2024, 4, 10, 23, -86400)  # 2024-04-09 23:00 -24
 WIDE_AFTER = wide(2024, 4, 11, 0, 86400)  # 2024-04-12 00:00 +24: both intermediate datetimes lie in the gap
+
+
+# POSIX zones whose DST (+20) ends at 9999-12-31 15:00 (19:00Z, three hours before the last timestamp), to +12 or +02:
+# the intermediate date past the last date (+12: 14:00 to a later 09:00 corrects to the next day), or the intermediate
+# datetime past the last timestamp (+02: from 14:00 to the later 9999-12-30 23:00, the 31st at 23:00)
+END_12, END_02 = posix("<+12>-12<+20>-20,J1/0,J365/15"), posix("<+02>-2<+20>-20,J1/0,J365/15")
+END_12_DST, END_12_STD = at_offset(END_12, 9999, 12, 30, 18, 72000), at_offset(END_12, 9999, 12, 30, 21, 43200)
+END_02_DST, END_02_STD = at_offset(END_02, 9999, 12, 30, 18, 72000), at_offset(END_02, 9999, 12, 30, 21, 7200)
 
 # `ZonedDifference`
 case("zoned_difference_new", NY_JAN)
@@ -468,6 +480,8 @@ for _o, _zd in [
     (zdiff(WIDE_AFTER, "day"), WIDE_BEFORE),
     (zdiff(WIDE_AFTER, "hour"), WIDE_BEFORE),
     (zdiff(WIDE_BEFORE, "day"), WIDE_AFTER),
+    (zdiff(END_12_DST, "day"), END_12_STD),
+    (zdiff(END_02_DST, "day"), END_02_STD),
 ]:
     case("zoned_difference_until_with_largest_unit", _o, _zd)
 

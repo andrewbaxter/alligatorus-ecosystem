@@ -12,8 +12,9 @@ Time zones are equal when of the same kind: UTC, unknown, fixed zones of the sam
 field (`posix_tz_eq`), TZif zones of the same name and checksum (`tzif_checksum`: jiff-core's masked CRC32C of the
 TZif bytes its parse consumed, `tzif`'s `end`).
 
-Not ported: `Zoned::now`, `in_tz`, `TimeZone::get`/`in_tz` forms (they need a time zone database), the `into_*`
-forms (the same as the `to_*` ones without ownership), `memory_usage`."""
+The forms looking a zone up in the time zone database (`TimeZone::get`, the types' `in_tz`) are tzdb.py's; the
+arithmetic is zoned_arith.py's and zoned_relative.py's, the series series.py's. Not ported: `Zoned::now` (it reads the
+system's clock and zone), the `into_*` forms (the same as the `to_*` ones without ownership), `memory_usage`."""
 
 import datetime as pydt
 import io

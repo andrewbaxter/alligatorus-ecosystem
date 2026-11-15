@@ -21,9 +21,10 @@ format leniently, as jiff's `Display` does (it returns `fmt::Result`: an error i
 Errors: jiff's `FailedStrftime` context wraps every format error: the function names it. A format string's errors
 are a variant each (`strftime_<kind>`, found by `strtime_extension_parse` before anything is written); a directive
 lacking what it formats fails `strftime_directive_failure` (jiff's `DirectiveFailure` context: the directive byte
-jiff names, which is `H` for `%I` and `b` for `%h`, the colons and the cause, `strftime_requirement`), inside `%c`,
-`%x`, `%X` or `%r` `strftime_custom_failure` (that custom directive and the failure: jiff's chain `%c failed:
-strftime formatting failed: %Y failed: ...`). The conversions' errors are `strtime_<kind>`; their
+jiff names, which is `H` for `%I` and `b` for `%h`, the colons, and the error it wraps, `strftime_failure_cause`:
+the requirement, jiff's `FormatError`; or, for `%c`, `%x`, `%X` and `%r`, `failed_strftime`, the `FailedStrftime` of
+their format's own directive failure, `strftime_failure`: jiff's chain `%c failed: strftime formatting failed: %Y
+failed: ...`). The conversions' errors are `strtime_<kind>`; their
 contexts (`InvalidDate`, `InvalidISOWeekDate`, `RequiredDateForDateTime`, `RequiredTimeForDateTime`,
 `RequiredDateTimeForTimestamp`, `RangeTimestamp`) return the error they wrap (its variant tells them apart).
 
@@ -34,7 +35,8 @@ string)."""
 
 from . import spec
 from .civil import DATE, DATETIME, ISO_WEEK_DATE, TIME, WEEKDAY, WEEKDAYS
-from .fmt_rfc2822 import _between, _byte_of
+from .fmt_rfc2822 import _between
+from .fmt_util import byte_of
 from .offset import OFFSET
 from .round import call_result
 from .spec import I64_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn, option, option_inner
@@ -109,13 +111,15 @@ REQUIREMENT = enum(
     "zero_precision_float",
     "zero_precision_nano",
 )
+# jiff's `DirectiveFailure { directive, colons }` context and the error it wraps: a directive's `FormatError`, or (a
+# custom directive's) the `FailedStrftime` of its format's own directive failure, which wraps a `FormatError`
 FAILURE = struct("strftime_failure", ("directive", "i32"), ("colons", "i8"), ("requirement", REQUIREMENT))
-CUSTOM_FAILURE = struct("strftime_custom_failure", ("custom", "i32"), ("failure", FAILURE))
+CAUSE = enum("strftime_failure_cause", ("format", REQUIREMENT), ("failed_strftime", FAILURE))
+DIRECTIVE_FAILURE = struct("strftime_directive_failure", ("directive", "i32"), ("colons", "i8"), ("cause", CAUSE))
 WEEKDAY_MISMATCH = struct("strtime_weekday_mismatch", ("parsed", WEEKDAY), ("got", WEEKDAY))
 
 error("strftime_colon_count", "i32")
-error("strftime_directive_failure", FAILURE)
-error("strftime_custom_failure", CUSTOM_FAILURE)
+error("strftime_directive_failure", DIRECTIVE_FAILURE)
 error("strftime_expected_directive_after_colons")
 error("strftime_expected_directive_after_flag", "i32")
 error("strftime_expected_directive_after_width")
@@ -178,8 +182,6 @@ CUSTOM_FORMATS = {
 }
 # buffer.rs `MAX_INTEGER_LEN`: an integer's padding is clamped to it
 PAD_MAX = 20
-# the most digits of a fraction (`MAX_PRECISION`)
-PRECISION_MAX = 9
 
 
 def k8(c, n):
@@ -802,7 +804,8 @@ def strtime_utf8_len(c):
     )
 
 
-# --- the printer's writers (jiff's `Extension::write_int`, `write_str`, buffer.rs `write_fraction`) ---
+# --- the printer's writers (jiff's `Extension::write_int`, `write_str`; buffer.rs `write_fraction` is fmt_util.py's
+# `fraction_print`) ---
 
 INT_CALLS = ["sink_push", "sink_len", "text_print_int", "strtime_digits"]
 
@@ -950,52 +953,6 @@ def strtime_write_str(c):
 
 
 @fn(
-    "strtime_write_fraction",
-    [("precision", O_I16), ("subsec", "i32"), ("w", SINK)],
-    "i64",
-    calls=["sink_push", "sink_len"],
-)
-def strtime_write_fraction(c):
-    """buffer.rs `write_fraction`: the nine digits of `subsec`, the first `precision` of them (clamped to 9), or
-    without trailing zeros when absent."""
-    v = c.v
-    trimmed = c.seq(
-        c.let("t", k64(c, PRECISION_MAX)),
-        c.let("rest", c.wrap(c.p("subsec"), "i64")),
-        c.loop(
-            "trim",
-            c.if_(c.eq(v("t"), k64(c, 0)), c.brk("trim")),
-            c.if_(c.ne(c.rem(v("rest"), k64(c, 10)), k64(c, 0)), c.brk("trim")),
-            c.set(v("rest"), c.div(v("rest"), k64(c, 10))),
-            c.set(v("t"), c.sub(v("t"), k64(c, 1))),
-        ),
-        c.yield_("end", v("t")),
-    )
-    end = c.match(
-        c.p("precision"),
-        [
-            ("some", c.if_(c.gt(v("p"), k16(c, PRECISION_MAX)), k64(c, PRECISION_MAX), c.wrap(v("p"), "i64"))),
-            ("none", c.block("end", trimmed)),
-        ],
-        bind="p",
-    )
-    digit = c.wrap(c.add(c.rem(c.div(c.wrap(c.p("subsec"), "i64"), v("pow")), k64(c, 10)), k64(c, ord("0"))), "i32")
-    return c.seq(
-        c.let("end", end),
-        c.let("pow", k64(c, 10 ** (PRECISION_MAX - 1))),
-        c.let("i", k64(c, 0)),
-        c.loop(
-            "digits",
-            c.if_(c.ge(v("i"), v("end")), c.brk("digits")),
-            push(c, "w", digit),
-            c.set(v("pow"), c.div(v("pow"), k64(c, 10))),
-            _bump(c, "i"),
-        ),
-        done(c, "w"),
-    )
-
-
-@fn(
     "strtime_write_offset",
     [("offset", OFFSET), ("colon", "bool"), ("minute", "bool"), ("second", "bool"), ("w", SINK)],
     "i64",
@@ -1028,20 +985,22 @@ def strtime_write_offset(c):
 
 def _require(c, directive, requirement, colons=0):
     """Fails with the directive's failure (jiff's `DirectiveFailure` context of the directive byte jiff names and
-    the colons), wrapped in the custom directive the parameter `custom` names (unless zero: `%c failed: ...`)."""
-
-    def failure():
-        return c.new(
-            FAILURE,
-            directive=k32(c, ord(directive)) if isinstance(directive, str) else directive(),
-            colons=k8(c, colons) if isinstance(colons, int) else colons(),
-            requirement=c.enum(REQUIREMENT, requirement),
-        )
-
+    the colons, around the requirement), inside a custom directive (the parameter `custom`, unless zero) the custom
+    directive's failure around it (`%c failed: strftime formatting failed: %Y failed: ...`)."""
+    directive_ = lambda: k32(c, ord(directive)) if isinstance(directive, str) else directive()  # noqa: E731
+    colons_ = lambda: k8(c, colons) if isinstance(colons, int) else colons()  # noqa: E731
+    requirement_ = lambda: c.enum(REQUIREMENT, requirement)  # noqa: E731
+    top = c.new(
+        DIRECTIVE_FAILURE, directive=directive_(), colons=colons_(), cause=c.enum(CAUSE, "format", requirement_())
+    )
+    inner = c.new(FAILURE, directive=directive_(), colons=colons_(), requirement=requirement_())
+    nested = c.new(
+        DIRECTIVE_FAILURE, directive=c.p("custom"), colons=k8(c, 0), cause=c.enum(CAUSE, "failed_strftime", inner)
+    )
     return c.if_(
         c.eq(c.p("custom"), k32(c, 0)),
-        c.fail("strftime_directive_failure", failure()),
-        c.fail("strftime_custom_failure", c.new(CUSTOM_FAILURE, custom=c.p("custom"), failure=failure())),
+        c.fail("strftime_directive_failure", top),
+        c.fail("strftime_directive_failure", nested),
     )
 
 
@@ -1269,7 +1228,7 @@ def _abs(c, name):
 DIRECTIVE_CALLS = (
     ["broken_down_time_date_ok"]
     + ["sink_push", "sink_len", "text_print_int", "text_print", "strtime_int_item", "strtime_str_item"]
-    + ["strtime_write_int", "strtime_write_str", "strtime_write_fraction", "strtime_write_offset"]
+    + ["strtime_write_int", "strtime_write_str", "fraction_print", "strtime_write_offset"]
     + ["broken_down_time_timestamp_ok", "time_zone_to_offset_info", "offset_print"]
 )
 
@@ -1300,7 +1259,7 @@ def strtime_directive(c):
         )
 
     def fraction(precision):
-        return c.ret(c.call("strtime_write_fraction", precision, _tm_subsec(), c.p("w")))
+        return c.ret(c.call("fraction_print", precision, _tm_subsec(), c.p("w")))
 
     _tm_subsec = lambda: v("ss")  # noqa: E731
     width_is = lambda n: c.match(  # noqa: E731
@@ -2163,7 +2122,7 @@ def _failure(text):
     assert text.startswith("%"), text
     colons = len(text) - len(text[1:].lstrip(":")) - 1
     directive, rest = text[1 + colons :].split(" failed: ", 1)
-    return {"directive": _byte_of(directive), "colons": colons, "requirement": _REQUIREMENTS[rest]}
+    return {"directive": byte_of(directive), "colons": colons, "requirement": _REQUIREMENTS[rest]}
 
 
 def oracle_error(text):
@@ -2176,9 +2135,12 @@ def oracle_error(text):
         if text.startswith("%") and " failed: " + _FAILED_STRFTIME in text:
             head, inner = text.split(" failed: " + _FAILED_STRFTIME, 1)
             assert len(head) == 2, text
-            return ["strftime_custom_failure", {"custom": _byte_of(head[1]), "failure": _failure(inner)}]
+            cause = {"failed_strftime": _failure(inner)}
+            return ["strftime_directive_failure", {"directive": byte_of(head[1]), "colons": 0, "cause": cause}]
         if text.startswith("%") and " failed: " in text:
-            return ["strftime_directive_failure", _failure(text)]
+            f = _failure(text)
+            cause = {"format": f["requirement"]}
+            return ["strftime_directive_failure", {"directive": f["directive"], "colons": f["colons"], "cause": cause}]
         if text in _FIXED_ERRORS:
             return [_FIXED_ERRORS[text], None]
         if text.startswith(_FAILED_WIDTH):
@@ -2197,16 +2159,16 @@ def oracle_error(text):
 def _payload_error(text):
     m = _between(text, "invalid number of `:` in `%", "` directive")
     if m is not None:
-        return ["strftime_colon_count", _byte_of(m[0])]
+        return ["strftime_colon_count", byte_of(m[0])]
     m = _between(text, "expected to find specifier directive after flag `", "`, but found end of format string")
     if m is not None:
-        return ["strftime_expected_directive_after_flag", _byte_of(m[0])]
+        return ["strftime_expected_directive_after_flag", byte_of(m[0])]
     m = _between(text, "found unrecognized specifier directive `", "` following `%.`")
     if m is not None:
-        return ["strftime_unknown_directive_after_dot", _byte_of(m[0])]
+        return ["strftime_unknown_directive_after_dot", byte_of(m[0])]
     m = _between(text, "found unrecognized specifier directive `", "`")
     if m is not None:
-        return ["strftime_unknown_directive", _byte_of(m[0])]
+        return ["strftime_unknown_directive", byte_of(m[0])]
     for kind in ["monday", "sunday"]:
         m = _between(text, "weekday `", "` is not valid for " + kind.capitalize() + " based week number")
         if m is not None:

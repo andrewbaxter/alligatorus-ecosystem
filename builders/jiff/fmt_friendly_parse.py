@@ -2,8 +2,8 @@
 `FromStr` of `Span` and `SignedDuration` (jiff span.rs and signed_duration.rs `parse_iso_or_friendly`).
 
 - `friendly_span_parser_parse_span`, `friendly_span_parser_parse_duration` are jiff's friendly
-  `SpanParser::parse_span` / `parse_duration` (the parser has no options: `SpanParser::new()` is no value here).
-  Unsigned durations aren't ported.
+  `SpanParser::parse_span` / `parse_duration` (the parser has no options: `SpanParser::new()` is no value here);
+  `parse_unsigned_duration` is unsigned_duration.py's `friendly_span_parser_parse_unsigned_duration`.
 - The parse (`friendly_parse`, jiff's `SpanParser::parse`): an optional prefix sign, then units
   (`friendly_parse_duration_units`): each a value (`fmt_u64_prefix`), an optional fraction (`.`/`,`, ending the
   units), optional whitespace, a unit label (`friendly_label_find`, jiff's generated `parser_label::find`: the longest

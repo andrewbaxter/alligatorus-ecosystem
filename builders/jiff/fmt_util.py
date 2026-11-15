@@ -1,5 +1,6 @@
 """The helpers jiff's text formats share (jiff src/fmt/buffer.rs, src/tz/offset.rs), with generic names: every
-format area (fmt_temporal.py, and the others to come) builds on these rather than on its own copies.
+format area (fmt_temporal, fmt_temporal_parse, fmt_rfc2822, fmt_strtime, fmt_strtime_parse, fmt_friendly,
+fmt_friendly_parse) builds on these rather than on its own copies.
 
 - `fraction_print(precision, nanos, w)` is jiff's `write_fraction`: the nine digits of `nanos` (0 to 999,999,999),
   the first `min(precision, 9)` of them when a precision is given, else all but the trailing zeros (none for zero).
@@ -14,7 +15,8 @@ a position, giving the value parsed with the position after it (`fmt_parsed_*`):
 - `fmt_digits(input, start, n)`: the decimal value of the `n` bytes from `start` (jiff's `parse::i64` of a split
   field), or the first byte that isn't a digit. A field's error is `fmt_int_error`: that byte, or the field's range.
 - `fmt_fraction_parse` is jiff's `parse_temporal_fraction`: nothing unless a `.` or `,` follows, else one to nine
-  digits as nanoseconds (`fmt_missing_fractional_digits` when none).
+  digits as nanoseconds (`fmt_missing_fractional_digits` when none), their value `fmt_fraction` (jiff's
+  `parse::fraction`, strtime's `%f` too).
 - `fmt_offset_parse` (and `fmt_offset_parse_optional`) is jiff's offset `Parser` with its configuration
   `fmt_offset_parser` (Zulu, required minute/second, subminute/subsecond precision, the colon); the parsed offset
   (`fmt_parsed_offset_kind`: Zulu or its numeric parts) converts with `fmt_parsed_offset_kind_to_offset`
@@ -29,7 +31,12 @@ a position, giving the value parsed with the position after it (`fmt_parsed_*`):
   hour-or-smaller value past its span bound over the smaller units, `fmt_fractional_time_to_span`). `set_hms` is
   fmt_friendly_parse.py's, `to_unsigned_duration` unsigned_duration.py's.
 - `fmt_into_full` (jiff's `fmt::Error::IntoFull`) is the error of input remaining after a parsed value, its payload
-  the count of the unparsed bytes."""
+  the count of the unparsed bytes.
+
+Errors on jiff's paths that no input reaches through the public API, kept as jiff has them: `fmt_offset_end_of_input`
+(every caller of the offset parser sees a byte first: a `+`/`-`/`Z`, or strtime's non-empty input check) and
+`fmt_conversion_to_seconds_failed` (only in `fractional_time_to_span`'s fallback, under the `FailedValueSet` context,
+which the port reports: `fmt_failed_value_set`)."""
 
 from . import spec
 from .offset import OFFSET
@@ -136,6 +143,18 @@ zfn(
 )
 
 zfn(
+    "fmt_fraction(input: text, start: i64, end: i64) -> i32",
+    f"""
+    // jiff's `parse::fraction` of the digits `start..end` (one to nine, all digits: none of its errors can occur), as
+    // nanoseconds
+    let v = 0;
+    for value (let i = start; i < end; i = i + 1) {{ v = v * 10 + wrap(text_byte(input, i) - '0', i64); }}
+    for pad (let k = end - start; k < {MAX_PRECISION}; k = k + 1) {{ v = v * 10; }}
+    return wrap(v, i32);
+    """,
+)
+
+zfn(
     "fmt_fraction_parse(input: text, pos: i64) -> fmt_parsed_fraction !",
     f"""
     // jiff's `parse_temporal_fraction`: a `.` or `,`, then up to nine digits (at least one) as nanoseconds
@@ -147,10 +166,7 @@ zfn(
     let p = start;
     while digits (p - start <= 8 && p < len && {zis_digit("text_byte(input, p)")}) {{ p = p + 1; }}
     if (p == start) {{ fail fmt_missing_fractional_digits; }}
-    let v = 0;
-    for value (let i = start; i < p; i = i + 1) {{ v = v * 10 + wrap(text_byte(input, i) - '0', i64); }}
-    for pad (let k = p - start; k < {MAX_PRECISION}; k = k + 1) {{ v = v * 10; }}
-    return fmt_parsed_fraction{{nanos: some(option_i32, wrap(v, i32)), pos: p}};
+    return fmt_parsed_fraction{{nanos: some(option_i32, fmt_fraction(input, start, p)), pos: p}};
     """,
 )
 

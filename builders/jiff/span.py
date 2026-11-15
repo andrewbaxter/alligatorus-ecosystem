@@ -1,6 +1,6 @@
 """Spans (jiff src/span.rs) without a relative date: what jiff computes from the span alone, or with
 `SpanRelativeTo::days_are_24_hours()` (the `days_are_24_hours` parameters, a bool where jiff takes an optional
-relative reference; the relative dates come with the zoned phase).
+relative reference; the forms relative to a civil or zoned datetime are relative.py's and zoned_relative.py's).
 
 - `span` is jiff's `Span` as jiff represents it: a sign (-1, 0, 1) and the magnitudes of its ten units (the sign is 0
   exactly when every magnitude is). jiff's unit set is the set of nonzero magnitudes, so it isn't stored.

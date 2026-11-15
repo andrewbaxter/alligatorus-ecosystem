@@ -115821,6 +115821,18 @@ null
 }
 },
 {
+"err": [
+"zoned_add_days",
+null
+]
+},
+{
+"err": [
+"zoned_convert_intermediate_datetime",
+null
+]
+},
+{
 "ok": {
 "span": {
 "sign": 1,
@@ -141499,6 +141511,18 @@ null
 ]
 },
 {
+"err": [
+"rfc2822_end_of_input_month",
+null
+]
+},
+{
+"err": [
+"rfc2822_end_of_input_month",
+null
+]
+},
+{
 "ok": {
 "timestamp": {
 "second": 1704882885,
@@ -141921,6 +141945,12 @@ null
 {
 "seconds": -18000
 }
+]
+},
+{
+"err": [
+"rfc2822_end_of_input_month",
+null
 ]
 },
 {
@@ -170799,6 +170829,18 @@ null
 },
 {
 "err": [
+"fmt_invalid_fraction_nanos",
+null
+]
+},
+{
+"ok": {
+"secs": 3164760460440,
+"nanos": 0
+}
+},
+{
+"err": [
 "fmt_failed_value_set",
 "second"
 ]
@@ -173008,7 +173050,9 @@ null
 {
 "directive": 67,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173018,7 +173062,9 @@ null
 {
 "directive": 100,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173028,7 +173074,9 @@ null
 {
 "directive": 101,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173038,7 +173086,9 @@ null
 {
 "directive": 71,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173048,7 +173098,9 @@ null
 {
 "directive": 103,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173058,7 +173110,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173068,7 +173122,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173078,7 +173134,9 @@ null
 {
 "directive": 106,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173088,7 +173146,9 @@ null
 {
 "directive": 107,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173098,7 +173158,9 @@ null
 {
 "directive": 108,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173108,7 +173170,9 @@ null
 {
 "directive": 77,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173118,7 +173182,9 @@ null
 {
 "directive": 109,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173128,7 +173194,9 @@ null
 {
 "directive": 113,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173138,7 +173206,9 @@ null
 {
 "directive": 83,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173148,7 +173218,9 @@ null
 {
 "directive": 115,
 "colons": 0,
-"requirement": "requires_instant"
+"cause": {
+"format": "requires_instant"
+}
 }
 ]
 },
@@ -173158,7 +173230,9 @@ null
 {
 "directive": 85,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173168,7 +173242,9 @@ null
 {
 "directive": 117,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173178,7 +173254,9 @@ null
 {
 "directive": 86,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173188,7 +173266,9 @@ null
 {
 "directive": 87,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173198,7 +173278,9 @@ null
 {
 "directive": 119,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173208,7 +173290,9 @@ null
 {
 "directive": 89,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173218,7 +173302,9 @@ null
 {
 "directive": 121,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173237,7 +173323,9 @@ null
 {
 "directive": 65,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173247,7 +173335,9 @@ null
 {
 "directive": 97,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173257,7 +173347,9 @@ null
 {
 "directive": 66,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173267,7 +173359,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173277,7 +173371,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173287,7 +173383,9 @@ null
 {
 "directive": 80,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173297,58 +173395,72 @@ null
 {
 "directive": 112,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
-]
-},
-{
-"err": [
-"strftime_custom_failure",
-{
-"custom": 88,
-"failure": {
-"directive": 72,
-"colons": 0,
-"requirement": "requires_time"
-}
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
+}
+}
+]
+},
+{
+"err": [
+"strftime_directive_failure",
+{
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
+"directive": 72,
+"colons": 0,
+"requirement": "requires_time"
+}
 }
 }
 ]
@@ -173359,7 +173471,9 @@ null
 {
 "directive": 68,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173369,7 +173483,9 @@ null
 {
 "directive": 70,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173379,7 +173495,9 @@ null
 {
 "directive": 82,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173389,7 +173507,9 @@ null
 {
 "directive": 84,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173399,7 +173519,9 @@ null
 {
 "directive": 81,
 "colons": 0,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -173409,7 +173531,9 @@ null
 {
 "directive": 122,
 "colons": 0,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173419,7 +173543,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_time_zone"
+"cause": {
+"format": "requires_time_zone"
+}
 }
 ]
 },
@@ -173429,7 +173555,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173439,7 +173567,9 @@ null
 {
 "directive": 78,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173452,7 +173582,9 @@ null
 {
 "directive": 122,
 "colons": 1,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173462,7 +173594,9 @@ null
 {
 "directive": 122,
 "colons": 2,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173472,7 +173606,9 @@ null
 {
 "directive": 122,
 "colons": 3,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173482,7 +173618,9 @@ null
 {
 "directive": 81,
 "colons": 1,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -173507,7 +173645,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173517,7 +173657,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173530,7 +173672,9 @@ null
 {
 "directive": 107,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173540,7 +173684,9 @@ null
 {
 "directive": 108,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173550,7 +173696,9 @@ null
 {
 "directive": 77,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173566,7 +173714,9 @@ null
 {
 "directive": 83,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173576,7 +173726,9 @@ null
 {
 "directive": 115,
 "colons": 0,
-"requirement": "requires_instant"
+"cause": {
+"format": "requires_instant"
+}
 }
 ]
 },
@@ -173631,7 +173783,9 @@ null
 {
 "directive": 80,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173641,19 +173795,24 @@ null
 {
 "directive": 112,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -173663,26 +173822,32 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -173699,7 +173864,9 @@ null
 {
 "directive": 82,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173709,7 +173876,9 @@ null
 {
 "directive": 84,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173719,7 +173888,9 @@ null
 {
 "directive": 81,
 "colons": 0,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -173729,7 +173900,9 @@ null
 {
 "directive": 122,
 "colons": 0,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173739,7 +173912,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_time_zone"
+"cause": {
+"format": "requires_time_zone"
+}
 }
 ]
 },
@@ -173749,7 +173924,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173759,7 +173936,9 @@ null
 {
 "directive": 78,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -173772,7 +173951,9 @@ null
 {
 "directive": 122,
 "colons": 1,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173782,7 +173963,9 @@ null
 {
 "directive": 122,
 "colons": 2,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173792,7 +173975,9 @@ null
 {
 "directive": 122,
 "colons": 3,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -173802,7 +173987,9 @@ null
 {
 "directive": 81,
 "colons": 1,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -173812,7 +173999,9 @@ null
 {
 "directive": 67,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173822,7 +174011,9 @@ null
 {
 "directive": 100,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173832,7 +174023,9 @@ null
 {
 "directive": 101,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173842,7 +174035,9 @@ null
 {
 "directive": 71,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173852,7 +174047,9 @@ null
 {
 "directive": 103,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173868,7 +174065,9 @@ null
 {
 "directive": 106,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173887,7 +174086,9 @@ null
 {
 "directive": 109,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173897,7 +174098,9 @@ null
 {
 "directive": 113,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173910,7 +174113,9 @@ null
 {
 "directive": 115,
 "colons": 0,
-"requirement": "requires_instant"
+"cause": {
+"format": "requires_instant"
+}
 }
 ]
 },
@@ -173920,7 +174125,9 @@ null
 {
 "directive": 85,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173930,7 +174137,9 @@ null
 {
 "directive": 117,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173940,7 +174149,9 @@ null
 {
 "directive": 86,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173950,7 +174161,9 @@ null
 {
 "directive": 87,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173960,7 +174173,9 @@ null
 {
 "directive": 119,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173970,7 +174185,9 @@ null
 {
 "directive": 89,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173980,7 +174197,9 @@ null
 {
 "directive": 121,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -173999,7 +174218,9 @@ null
 {
 "directive": 65,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174009,7 +174230,9 @@ null
 {
 "directive": 97,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174019,7 +174242,9 @@ null
 {
 "directive": 66,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174029,7 +174254,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174039,7 +174266,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174051,26 +174280,32 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -174087,7 +174322,9 @@ null
 {
 "directive": 68,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174097,7 +174334,9 @@ null
 {
 "directive": 70,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174113,7 +174352,9 @@ null
 {
 "directive": 81,
 "colons": 0,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -174123,7 +174364,9 @@ null
 {
 "directive": 122,
 "colons": 0,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174133,7 +174376,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_time_zone"
+"cause": {
+"format": "requires_time_zone"
+}
 }
 ]
 },
@@ -174143,7 +174388,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174153,7 +174400,9 @@ null
 {
 "directive": 78,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174166,7 +174415,9 @@ null
 {
 "directive": 122,
 "colons": 1,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174176,7 +174427,9 @@ null
 {
 "directive": 122,
 "colons": 2,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174186,7 +174439,9 @@ null
 {
 "directive": 122,
 "colons": 3,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174196,7 +174451,9 @@ null
 {
 "directive": 81,
 "colons": 1,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -174206,7 +174463,9 @@ null
 {
 "directive": 67,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174216,7 +174475,9 @@ null
 {
 "directive": 100,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174226,7 +174487,9 @@ null
 {
 "directive": 101,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174236,7 +174499,9 @@ null
 {
 "directive": 71,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174246,7 +174511,9 @@ null
 {
 "directive": 103,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174256,7 +174523,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174266,7 +174535,9 @@ null
 {
 "directive": 72,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174276,7 +174547,9 @@ null
 {
 "directive": 106,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174286,7 +174559,9 @@ null
 {
 "directive": 107,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174296,7 +174571,9 @@ null
 {
 "directive": 108,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174306,7 +174583,9 @@ null
 {
 "directive": 77,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174316,7 +174595,9 @@ null
 {
 "directive": 109,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174326,7 +174607,9 @@ null
 {
 "directive": 113,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174336,7 +174619,9 @@ null
 {
 "directive": 83,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174349,7 +174634,9 @@ null
 {
 "directive": 85,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174359,7 +174646,9 @@ null
 {
 "directive": 117,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174369,7 +174658,9 @@ null
 {
 "directive": 86,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174379,7 +174670,9 @@ null
 {
 "directive": 87,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174389,7 +174682,9 @@ null
 {
 "directive": 119,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174399,7 +174694,9 @@ null
 {
 "directive": 89,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174409,7 +174706,9 @@ null
 {
 "directive": 121,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174428,7 +174727,9 @@ null
 {
 "directive": 65,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174438,7 +174739,9 @@ null
 {
 "directive": 97,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174448,7 +174751,9 @@ null
 {
 "directive": 66,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174458,7 +174763,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174468,7 +174775,9 @@ null
 {
 "directive": 98,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174478,7 +174787,9 @@ null
 {
 "directive": 80,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174488,58 +174799,72 @@ null
 {
 "directive": 112,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
-]
-},
-{
-"err": [
-"strftime_custom_failure",
-{
-"custom": 88,
-"failure": {
-"directive": 72,
-"colons": 0,
-"requirement": "requires_time"
-}
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
+}
+}
+]
+},
+{
+"err": [
+"strftime_directive_failure",
+{
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
+"directive": 72,
+"colons": 0,
+"requirement": "requires_time"
+}
 }
 }
 ]
@@ -174550,7 +174875,9 @@ null
 {
 "directive": 68,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174560,7 +174887,9 @@ null
 {
 "directive": 70,
 "colons": 0,
-"requirement": "requires_date"
+"cause": {
+"format": "requires_date"
+}
 }
 ]
 },
@@ -174570,7 +174899,9 @@ null
 {
 "directive": 82,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174580,7 +174911,9 @@ null
 {
 "directive": 84,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174590,7 +174923,9 @@ null
 {
 "directive": 81,
 "colons": 0,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -174600,7 +174935,9 @@ null
 {
 "directive": 122,
 "colons": 0,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174610,7 +174947,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_time_zone"
+"cause": {
+"format": "requires_time_zone"
+}
 }
 ]
 },
@@ -174620,7 +174959,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174630,7 +174971,9 @@ null
 {
 "directive": 78,
 "colons": 0,
-"requirement": "requires_time"
+"cause": {
+"format": "requires_time"
+}
 }
 ]
 },
@@ -174643,7 +174986,9 @@ null
 {
 "directive": 122,
 "colons": 1,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174653,7 +174998,9 @@ null
 {
 "directive": 122,
 "colons": 2,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174663,7 +175010,9 @@ null
 {
 "directive": 122,
 "colons": 3,
-"requirement": "requires_offset"
+"cause": {
+"format": "requires_offset"
+}
 }
 ]
 },
@@ -174673,7 +175022,9 @@ null
 {
 "directive": 81,
 "colons": 1,
-"requirement": "requires_time_zone_or_offset"
+"cause": {
+"format": "requires_time_zone_or_offset"
+}
 }
 ]
 },
@@ -174809,7 +175160,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_time_zone"
+"cause": {
+"format": "requires_time_zone"
+}
 }
 ]
 },
@@ -174836,247 +175189,304 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 109,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 109,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -175086,78 +175496,96 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -175167,13 +175595,16 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -175183,78 +175614,96 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 114,
-"failure": {
+"directive": 114,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]
@@ -175264,26 +175713,32 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -175296,13 +175751,16 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -175312,65 +175770,80 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 89,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
 }
 }
+}
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 109,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -175383,13 +175856,16 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -175399,39 +175875,48 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 97,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 120,
-"failure": {
+"directive": 120,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 109,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
@@ -175496,7 +175981,9 @@ null
 {
 "directive": 90,
 "colons": 0,
-"requirement": "requires_instant"
+"cause": {
+"format": "requires_instant"
+}
 }
 ]
 },
@@ -175506,7 +175993,9 @@ null
 {
 "directive": 115,
 "colons": 0,
-"requirement": "requires_instant"
+"cause": {
+"format": "requires_instant"
+}
 }
 ]
 },
@@ -175558,7 +176047,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "zero_precision_float"
+"cause": {
+"format": "zero_precision_float"
+}
 }
 ]
 },
@@ -175577,7 +176068,9 @@ null
 {
 "directive": 78,
 "colons": 0,
-"requirement": "zero_precision_nano"
+"cause": {
+"format": "zero_precision_nano"
+}
 }
 ]
 },
@@ -175602,7 +176095,9 @@ null
 {
 "directive": 102,
 "colons": 0,
-"requirement": "zero_precision_float"
+"cause": {
+"format": "zero_precision_float"
+}
 }
 ]
 },
@@ -176103,26 +176598,32 @@ null
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 99,
-"failure": {
+"directive": 99,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 109,
 "colons": 0,
 "requirement": "requires_date"
+}
 }
 }
 ]
 },
 {
 "err": [
-"strftime_custom_failure",
+"strftime_directive_failure",
 {
-"custom": 88,
-"failure": {
+"directive": 88,
+"colons": 0,
+"cause": {
+"failed_strftime": {
 "directive": 72,
 "colons": 0,
 "requirement": "requires_time"
+}
 }
 }
 ]

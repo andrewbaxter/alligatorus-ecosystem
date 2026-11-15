@@ -23,8 +23,8 @@ Printing:
 `Pieces` (pieces.rs) is the struct `pieces`: a date, an optional time, an optional `pieces_offset` (`zulu` or
 `numeric(pieces_numeric_offset{offset, is_negative})`, `-00:00` being a zero offset that is negative) and an optional
 `time_zone_annotation{kind, critical}` (`kind`: `named(text)` or `offset(offset)`). Accessors named as a declared
-type are `<type>_get_<field>` (`pieces_get_offset`, `time_zone_annotation_get_kind`). Parsing is fmt_temporal's
-parser (not yet ported)."""
+type are `<type>_get_<field>` (`pieces_get_offset`, `time_zone_annotation_get_kind`). Parsing is
+fmt_temporal_parse.py's (`datetime_parser_parse_pieces`, `pieces_parse`)."""
 
 from .civil import DATE, DATETIME, ISO_WEEK_DATE, TIME, date, iso, jiff_date
 from .duration import SD, sd

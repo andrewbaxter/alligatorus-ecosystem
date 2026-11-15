@@ -31,8 +31,8 @@ fmt_strtime's `strftime_<kind>`; the offset directives' are fmt_util's offset pa
 import re
 
 from .civil import WEEKDAYS
-from .fmt_strtime import BDT, MONTH_FULL, WEEKDAY_FULL, _between, _byte_of, bdt
-from .fmt_util import unescape
+from .fmt_strtime import BDT, MONTH_FULL, WEEKDAY_FULL, _between, bdt
+from .fmt_util import byte_of, unescape
 from .offset import OFFSET
 from .spec import UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, struct
 from .tzdb import BUNDLED, NONE
@@ -370,14 +370,10 @@ zfn(
     // jiff's `parse_fractional` (`%f`, `%N`): one to nine digits as nanoseconds (no whitespace skipped)
     let len = text_len(input);
     let p = pos;
-    let n = 0;
-    while digits (p - pos < 9 && p < len && text_byte(input, p) >= '0' && text_byte(input, p) <= '9') {
-        n = n * 10 + wrap(text_byte(input, p) - '0', i64);
-        p = p + 1;
-    }
+    while digits (p - pos < 9 && p < len && text_byte(input, p) >= '0' && text_byte(input, p) <= '9') { p = p + 1; }
     if (p == pos) { fail strptime_expected_fractional_digit; }
-    for scale (let k = p - pos; k < 9; k = k + 1) { n = n * 10; }
-    return strptime_step{tm: broken_down_time_set_subsec_nanosecond(tm, some(option_i32, wrap(n, i32))), pos: p};
+    let n = fmt_fraction(input, pos, p);
+    return strptime_step{tm: broken_down_time_set_subsec_nanosecond(tm, some(option_i32, n)), pos: p};
     """,
 )
 
@@ -1324,13 +1320,13 @@ def oracle_error(text):
             return found
         m = _between(text, "expected to match literal byte `", "` from format string, but found byte `", "` in input")
         if m is not None:
-            return ["strptime_expected_match_literal_byte", {"expected": _byte_of(m[0]), "got": _byte_of(m[1])}]
+            return ["strptime_expected_match_literal_byte", {"expected": byte_of(m[0]), "got": byte_of(m[1])}]
         m = _between(text, "expected to match literal byte `", "` from format string, but found end of input")
         if m is not None:
-            return ["strptime_expected_match_literal_end_of_input", _byte_of(m[0])]
+            return ["strptime_expected_match_literal_end_of_input", byte_of(m[0])]
         m = _between(text, "expected non-empty input for directive `%", "`, but found end of input")
         if m is not None:
-            return ["strptime_expected_non_empty", _byte_of(m[0])]
+            return ["strptime_expected_non_empty", byte_of(m[0])]
         return error_of(text)
     m = _between(text, "strptime expects to consume the entire input, but `", "` remains unparsed")
     if m is not None:
