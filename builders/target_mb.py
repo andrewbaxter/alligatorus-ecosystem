@@ -174,6 +174,17 @@ def member_find(e, members, elem_t, key_of, key):
     )
 
 
+def any_of(e, list_, var, cond, lbl):
+    """Whether an element of `list_` (bound to `var`) satisfies `cond` (a valued block labeled `lbl`)."""
+    return e.mb.labeled(
+        lbl,
+        e.seq(
+            e.foreach(list_, var, e.if_only(cond, e.mb.return_to(lbl, e.mb.as_(e.b(True), bool_t(e))))),
+            e.mb.return_to(lbl, e.mb.as_(e.b(False), bool_t(e))),
+        ),
+    )
+
+
 def keys_equal(e, la, lb):
     """Host expression: whether the constkey lists `la` and `lb` are equal (same keys in the same order)."""
     return e.mb.labeled(
@@ -6915,4 +6926,280 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
             ),
         ),
         e.ret(a(e, "cv")),
+    )
+
+
+# The flattening host functions a shared-slot layout uses (`flat_impls`), exported under these names.
+FLAT_EXPORTS = ["flat_slots", "flat_split", "flat_join"]
+
+# What `flat_defs`/`flat_impls` need of a target: its `fn_def(e, out, name, arg_type, ret)`, its value object
+# (`val`, e.g. "wval"), instruction object (`inst`) and tuple aspect (`tuple`); `comps(e, st, val)`, statements binding
+# `qcs` to the components (code values) of the composite value `val` of type `st`; `part_t(e)`, `part_of(e, v)` and
+# `whole(e, ty, parts)`: the type of a built composite's component, one from the built value `v`, and the composite
+# value of `ty` over them; `leaf(e, cv)`, the leaf code value `cv` as a value its view as another type (a slot type or
+# back) reads the same: a value in a place whose read takes its width from the value's type is read out first (its
+# code after `cv`'s), a target whose leaf and slot types share their representation yields `cv`; `scalars`, the slot
+# types a leaf travels as by its target type's ir name ((name, make(e)) pairs); `ir_named(e, ty)`, whether the type
+# `ty` has an ir name, and `ir_of(e, ty)`, that name.
+FlatTarget = namedtuple(
+    "FlatTarget",
+    ["fn_def", "val", "inst", "tuple", "comps", "part_t", "part_of", "whole", "leaf", "scalars", "ir_named", "ir_of"],
+)
+
+
+def _flat_retyped(e, ft, value, type_):
+    """The target value `value` viewed as `type_` (what its `retag` yields)."""
+    return mk(e, ft.val, p("ty", type_), p("source", e.call_m(value, "source", e.tup())))
+
+
+def _flat_val_of(e, ft, cve_tp):
+    return reinterpret(e, cve_value(e, cve_tp), ft.val)
+
+
+def _flat_code_of(e, insts):
+    return hf(e, "h_code", insts)
+
+
+def flat_defs(e, x, ft):
+    """The flattening host functions (`flat_impls`)."""
+    ft.fn_def(e, x, "h_flat_slot", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), ty(e))
+    ft.fn_def(e, x, "h_flat_slots", e.rec(p("xx", xx_t(e)), p("ty", ty(e))), e.list_type(ty(e)))
+    ft.fn_def(
+        e,
+        x,
+        "h_flat_split",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+        e.rec(p("code", code_t(e)), p("leaves", e.list_type(cve_t(e)))),
+    )
+    ft.fn_def(
+        e,
+        x,
+        "h_flat_build",
+        e.rec(
+            p("xx", xx_t(e)),
+            p("loc", loc_t(e)),
+            p("ty", ty(e)),
+            p("vals", e.list_type(t(e, ft.val))),
+            p("at", int_t(e)),
+        ),
+        e.rec(p("v", t(e, ft.val)), p("at", int_t(e))),
+    )
+    ft.fn_def(
+        e,
+        x,
+        "h_flat_join",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("ty", ty(e)), p("leaves", e.list_type(cve_t(e)))),
+        cve_t(e),
+    )
+
+
+def flat_impls(e, x, ft):
+    """A value flattened to its scalar leaves, for a shared-slot layout (collections/union.py): `flat_slot{xx, ty}` is
+    the slot type of the leaf type `ty` (the scalar `ft.scalars` names for its ir name, a type with no ir name or none
+    of theirs as itself); `flat_slots{xx, ty}` that of each of `ty`'s leaves in order (the components of a composite,
+    nested); `flat_split{xx, loc, cv}` is `{code, leaves}`, the leaves of the value `cv` (each
+    read out of its place, `ft.leaf`, and viewed as its slot type) and the code of `cv`, of its literal parts and of
+    their extraction, in order; `flat_join{xx, loc, ty, leaves}` is the value of `ty` over leaves of its slot types
+    (each viewed as its leaf type where it is), with the leaves' code in order (`h_flat_build` builds it, consuming
+    the leaves from `at`). Splitting materializes a leaf before its view as the slot type: a place read through a
+    wider view would take the view's width. Joining views the slot in place: the slot holds the leaf's bits at its
+    start (a store of the widened leaf), so a narrower view reads them, and a payload read out of its slots keeps its
+    places (assignable through a mutable borrow of the union)."""
+    fn_impl(
+        e,
+        x,
+        "h_flat_slot",
+        body(
+            e,
+            e.if_only(e.not_(ft.ir_named(e, a(e, "ty"))), ret_m(e, a(e, "ty"))),
+            e.let("ir", ft.ir_of(e, a(e, "ty"))),
+            e.ret(
+                e.mb.if_of(
+                    [(e.eq(e.v("ir"), e.s(name)), e.mb.as_(make(e), ty(e))) for name, make in ft.scalars], a(e, "ty")
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_slots",
+        body(
+            e,
+            e.let("fs", e.list_new(ty(e))),
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), ft.tuple),
+                e.seq(
+                    e.foreach(
+                        acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"),
+                        "fe",
+                        e.foreach(
+                            hf_rec(e, "h_flat_slots", p("xx", xx(e)), p("ty", e.v("fe"))),
+                            "ft",
+                            push(e, e.v("fs"), e.v("ft")),
+                        ),
+                    ),
+                    ret_m(e, e.v("fs")),
+                ),
+            ),
+            push(e, e.v("fs"), hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", a(e, "ty")))),
+            e.ret(e.v("fs")),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_split",
+        body(
+            e,
+            e.let("fo", e.list_new(lt(e, ft.inst))),
+            append_code(e, e.v("fo"), cve_code(e, a(e, "cv"))),
+            e.let("lv", e.list_new(cve_t(e))),
+            e.let("st", cve_type(e, a(e, "cv"))),
+            e.if_only(
+                has(e, xx(e), e.v("st"), ft.tuple),
+                e.seq(
+                    *ft.comps(e, e.v("st"), _flat_val_of(e, ft, a(e, "cv"))),
+                    e.foreach(
+                        e.v("qcs"),
+                        "pc",
+                        e.seq(
+                            e.let(
+                                "r",
+                                hf_rec(e, "h_flat_split", p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("pc"))),
+                            ),
+                            append_code(e, e.v("fo"), e.fld(e.v("r"), "code")),
+                            e.foreach(e.fld(e.v("r"), "leaves"), "rl", push(e, e.v("lv"), e.v("rl"))),
+                        ),
+                    ),
+                    ret_m(e, e.rec(p("code", _flat_code_of(e, e.v("fo"))), p("leaves", e.v("lv")))),
+                ),
+            ),
+            # `cv`'s code is in `fo` already: the leaf is read out of a place from its bare value
+            e.let("fl", ft.leaf(e, cv_of(e, code_none(e, loc(e)), _flat_val_of(e, ft, a(e, "cv"))))),
+            append_code(e, e.v("fo"), cve_code(e, e.v("fl"))),
+            push(
+                e,
+                e.v("lv"),
+                cv_of(
+                    e,
+                    code_none(e, loc(e)),
+                    _flat_retyped(
+                        e,
+                        ft,
+                        _flat_val_of(e, ft, e.v("fl")),
+                        hf_rec(e, "h_flat_slot", p("xx", xx(e)), p("ty", e.v("st"))),
+                    ),
+                ),
+            ),
+            e.ret(e.rec(p("code", _flat_code_of(e, e.v("fo"))), p("leaves", e.v("lv")))),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_build",
+        body(
+            e,
+            e.if_only(
+                has(e, xx(e), a(e, "ty"), ft.tuple),
+                e.seq(
+                    # a composite with no leaves (a zero-field struct) is its zero: a composite of no parts has no value
+                    e.if_only(
+                        e.eq(e.fld(acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"), "len"), e.int_of(0)),
+                        e.seq(
+                            e.let("zi", e.lower(e.fld(e.v("values"), "zero_i"))),
+                            ret_m(
+                                e,
+                                e.rec(
+                                    p(
+                                        "v",
+                                        _flat_val_of(
+                                            e,
+                                            ft,
+                                            e.match_er(
+                                                bim(
+                                                    e,
+                                                    e.v("zi"),
+                                                    "zero",
+                                                    e.fld(lookup(e, xx(e), a(e, "ty"), e.v("zi")), "value"),
+                                                    e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                                                ),
+                                                "__z",
+                                                e.v("__z"),
+                                                e.mb.panic(e.s("flat: the zero of a composite without leaves failed")),
+                                            ),
+                                        ),
+                                    ),
+                                    p("at", a(e, "at")),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let("bparts", e.list_new(ft.part_t(e))),
+                    e.let("bat", e.rec(p("v", a(e, "at")))),
+                    e.foreach(
+                        acc(e, xx(e), a(e, "ty"), ft.tuple, "elems"),
+                        "be",
+                        e.seq(
+                            e.let(
+                                "br",
+                                hf_rec(
+                                    e,
+                                    "h_flat_build",
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("ty", e.v("be")),
+                                    p("vals", a(e, "vals")),
+                                    p("at", e.fld(e.v("bat"), "v")),
+                                ),
+                            ),
+                            push(e, e.v("bparts"), ft.part_of(e, e.fld(e.v("br"), "v"))),
+                            e.mb.set(e.fld(e.v("bat"), "v"), e.fld(e.v("br"), "at")),
+                        ),
+                    ),
+                    ret_m(
+                        e,
+                        e.rec(p("v", ft.whole(e, a(e, "ty"), e.v("bparts"))), p("at", e.fld(e.v("bat"), "v"))),
+                    ),
+                ),
+            ),
+            e.ret(
+                e.rec(
+                    p("v", _flat_retyped(e, ft, e.call_m(a(e, "vals"), "get", a(e, "at")), a(e, "ty"))),
+                    p("at", e.mb.operator_add(a(e, "at"), e.int_of(1))),
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_flat_join",
+        body(
+            e,
+            e.let("jo", e.list_new(lt(e, ft.inst))),
+            e.let("jv", e.list_new(lt(e, ft.val))),
+            e.foreach(
+                a(e, "leaves"),
+                "jl",
+                e.seq(
+                    append_code(e, e.v("jo"), cve_code(e, e.v("jl"))),
+                    push(e, e.v("jv"), _flat_val_of(e, ft, e.v("jl"))),
+                ),
+            ),
+            e.let(
+                "jr",
+                hf_rec(
+                    e,
+                    "h_flat_build",
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("ty", a(e, "ty")),
+                    p("vals", e.v("jv")),
+                    p("at", e.int_of(0)),
+                ),
+            ),
+            e.ret(cv_of(e, _flat_code_of(e, e.v("jo")), e.fld(e.v("jr"), "v"))),
+        ),
     )

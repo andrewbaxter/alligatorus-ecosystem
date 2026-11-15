@@ -23,8 +23,10 @@ Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
 
-Floats are `f32`, `f64` and `f80` (x87 `x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its
-constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
+Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
+(a constant of it is a number literal within ±2^53, as for every integer). Floats are `f32`, `f64` and `f80` (x87
+`x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its constants the `0xK` spelling of the host
+double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
 (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
 constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and f80
 arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
@@ -43,6 +45,7 @@ from ..target_mb import (
     drop_id,
     elem_id,
     INT_SPECS,
+    IntSpec,
     er_str_t,
     composite_shape_impls,
     composite_parts_impl,
@@ -243,6 +246,10 @@ DEP_FACTORIES = [
     "data_dep",
     "cstr_dep",
 ]
+
+# The integer types: the register targets' shared ones (target_mb.INT_SPECS) and llvm's own i128 (wasm has no
+# 128-bit integer).
+LLVM_INT_SPECS = INT_SPECS + [IntSpec("i128", 128, True, -(2.0**127), 2.0**127 - 1)]
 
 LlvmPrim = namedtuple("LlvmPrim", ["llvm", "ir", "host", "bits", "signed", "is_float"])
 
@@ -1026,54 +1033,57 @@ def _conv_methods(e, x):
 
 
 def _int_hash_body(e):
-    """values.hash for ints: widened (or kept, at 64 bits) to i64 and SipHashed."""
-    return e.seq(
+    """values.hash for ints: SipHashed a 64-bit word at a time from the low end, so every bit is hashed: the first
+    word is the value widened (or kept, at 64 bits) to i64, or its low 64 bits; each further word (the value shifted
+    down past the words hashed, its low 64 bits) is xored with the hash so far (widened to i64) before it is hashed."""
+    i64 = lambda: e.lower(e.v("sh_i64"))  # noqa: E731
+
+    def sip(to_i64, cv):
+        return target_mb.sip_hash_dep(
+            e,
+            False,
+            to_i64,
+            e.p("ty", mk(e, "lt_arr", e.p("elem", e.v("sh_i64")), e.p("count", e.int_of(2)))),
+            _siphash_t(e),
+            _xmod_must(e),
+            [],
+            e.v("keyp"),
+            cv=cv,
+        )
+
+    def next_word(x):
+        # the hash so far first: its code (the earlier words', the value's) runs before this word reads the value
+        word = e.call(e.fld(e.mb.operator_shr(x, e.lower(e.v("hw"))), "wrap"), i64())
+        return e.mb.operator_xor(e.call(e.fld(graft(e, e.v("hh")), "wrap"), i64()), word)
+
+    return body(
+        e,
         e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
         e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
         e.let("pi64", mk(e, "lt_ptr", e.p("pointee", e.v("sh_i64")))),
-        e.if_else(
-            e.eq(in_(e, "bits"), num(e, 64)),
-            e.ret(
-                target_mb.sip_hash_dep(
-                    e,
-                    False,
-                    lambda x: x,
-                    e.p(
-                        "ty",
-                        mk(
-                            e,
-                            "lt_arr",
-                            e.p("elem", e.v("sh_i64")),
-                            e.p("count", e.int_of(2)),
-                        ),
+        e.if_only(e.eq(in_(e, "bits"), num(e, 64)), e.ret(sip(lambda x: x, a(e, "cv")))),
+        # the value as an SSA value (a place is loaded once): its code runs with the first word, each further word
+        # reads the register
+        e.let(
+            "hx",
+            unwrap_cve_m(e, as_er(e, target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "cv")), cve_t(e))),
+        ),
+        e.let("hh", unwrap_cve_m(e, sip(lambda x: e.call(e.fld(x, "wrap"), i64()), e.v("hx")))),
+        e.let("hw", e.mb.as_(e.int_of(64), e.mb.types_int())),
+        e.mb.labeled(
+            "words",
+            e.mb.loop(
+                e.seq(
+                    e.if_only(e.mb.operator_ge(e.v("hw"), in_(e, "bits")), e.mb.return_label("words")),
+                    e.mb.set(
+                        e.v("hh"),
+                        unwrap_cve_m(e, sip(next_word, cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("hx"))))),
                     ),
-                    _siphash_t(e),
-                    _xmod_must(e),
-                    [],
-                    e.v("keyp"),
-                )
-            ),
-            e.ret(
-                target_mb.sip_hash_dep(
-                    e,
-                    False,
-                    lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
-                    e.p(
-                        "ty",
-                        mk(
-                            e,
-                            "lt_arr",
-                            e.p("elem", e.v("sh_i64")),
-                            e.p("count", e.int_of(2)),
-                        ),
-                    ),
-                    _siphash_t(e),
-                    _xmod_must(e),
-                    [],
-                    e.v("keyp"),
+                    e.mb.set(e.v("hw"), e.mb.operator_add(e.v("hw"), e.int_of(64))),
                 )
             ),
         ),
+        e.ret(ok_cve(e, e.v("hh"))),
     )
 
 
@@ -1722,6 +1732,56 @@ def _part_types(e):
         e.p("elems", in_(e, "elems")),
         e.p("held", in_(e, "held")),
     )
+
+
+def _flat_int(e, spec):
+    return mk(
+        e,
+        "lt_int",
+        e.p("bits", num(e, spec.bits)),
+        e.p("signed", e.b(spec.signed)),
+        e.p("min", e.n(spec.min)),
+        e.p("max", e.n(spec.max)),
+    )
+
+
+def _flat_scalars():
+    """The scalar slot types a flattened leaf travels as (`flat_slots`, union-llvm.atz's shared-slot layout), by the
+    leaf's llvm type: one integer type per width (the signed one; `i1` is the only 1-bit one), the float types and the
+    pointer (to i8: llvm pointers are opaque); any other leaf, an array or a type without a first-class value, travels
+    as itself. A register's components are split off by `extractvalue`, a place's by `gep`, and a composite is built
+    as a literal of its components (materialized when used whole)."""
+    out = []
+    widths = set()
+    for spec in LLVM_INT_SPECS:
+        if spec.bits in widths or (spec.bits != 1 and not spec.signed):
+            continue
+        widths.add(spec.bits)
+        out.append(("i" + str(spec.bits), lambda e, spec=spec: _flat_int(e, spec)))
+    for ir, bits in [("float", 32), ("double", 64), ("x86_fp80", 80)]:
+        out.append((ir, lambda e, bits=bits: mk(e, "lt_float", e.p("bits", num(e, bits)))))
+    out.append(("ptr", lambda e: mk(e, "lt_ptr", e.p("pointee", _int_ty(e, "i8")))))
+    return out
+
+
+FLAT_SCALARS = _flat_scalars()
+
+
+FLAT = tm.FlatTarget(
+    fn_def=_fn_def,
+    val="lval",
+    inst="linst",
+    tuple="ltuple",
+    comps=lambda e, st, lval: _component_cvs(e, loc(e), _xmod_known(e), st, acc(e, xx(e), st, "ltuple", "elems"), lval),
+    part_t=cve_t,
+    part_of=lambda e, v: cv_of(e, code_none(e, loc(e)), v),
+    whole=_lval_comps,
+    # a leaf's slot type is the llvm type of its own representation: a view of a place reads it alike
+    leaf=lambda e, cv: cv,
+    scalars=FLAT_SCALARS,
+    ir_named=lambda e, ty_: has(e, xx(e), ty_, "ltype"),
+    ir_of=lambda e, ty_: _ir_fn(e, xx(e), e.opt_none(lt(e, "lmod")), ty_),
+)
 
 
 def _xmod_known(e):
@@ -5475,6 +5535,7 @@ def module(e):
         e.mb.types_bool(),
     )
     _composite_defs(e, x)
+    tm.flat_defs(e, x, FLAT)
     _fn_def(
         e,
         x,
@@ -6293,6 +6354,7 @@ def module(e):
         ),
     )
     _composite_impls(e, x)
+    tm.flat_impls(e, x, FLAT)
     _f80_hex_fn(e, x)
     _llvm_str_fn(e, x)
     fn_impl(
@@ -11420,6 +11482,8 @@ def module(e):
         defs.append(e.p("h_" + name, e.v("c_" + name)))
     for name in CONV_NAMES + coro.CONST_FNS:
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
+    for name in tm.FLAT_EXPORTS:
+        defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "lt_int",
         "lt_float",
@@ -11456,7 +11520,7 @@ def module(e):
     # the module's SipHash cell: its unit compiled now, once
     y.append(e.let("sip_cell", e.call(e.fld(e.v("k"), "c_sip_dep"), e.tup())))
     exported = []
-    for spec in INT_SPECS:
+    for spec in LLVM_INT_SPECS:
         exported.append(spec.name)
         y.append(
             e.let(
@@ -11783,7 +11847,14 @@ def module(e):
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in INIT_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
+    for name in (
+        passthrough
+        + ["h_" + n for n in passthrough[1:]]
+        + CONV_NAMES
+        + coro.CONST_FNS
+        + ["type_id", "int_id"]
+        + tm.FLAT_EXPORTS
+    ):
         base = name[2:] if name.startswith("h_") else name
         ydefs.append(e.p(name, e.v(base) if base in dict(SIP_FACTORIES) else e.fld(e.v("k"), name)))
     for name in exported:
@@ -11800,7 +11871,14 @@ def module(e):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for factory in DATA_FACTORIES:
         exports.append(e.p(factory, e.fld(e.v("k"), factory)))
-    for name in passthrough + ["h_" + n for n in passthrough[1:]] + CONV_NAMES + coro.CONST_FNS + ["type_id", "int_id"]:
+    for name in (
+        passthrough
+        + ["h_" + n for n in passthrough[1:]]
+        + CONV_NAMES
+        + coro.CONST_FNS
+        + ["type_id", "int_id"]
+        + tm.FLAT_EXPORTS
+    ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))

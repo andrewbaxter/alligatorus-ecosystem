@@ -96,6 +96,7 @@ per float the first type of each integer category too wide for it), or *once*.
 | C4 | nested loops, the inner one leaving the outer one with a value | numeric |
 | C5 | a labeled block (not a loop) left early with a value | numeric |
 | C6 | `return` from inside a loop | numeric |
+| C7 | a valued `if` whose arm never falls through: an `if` both of whose branches return, a loop left only by a return | numeric |
 | F1 | functions of 0, 1 and 3 parameters; a bool parameter | numeric |
 | F2 | a function with no return value | numeric |
 | F3 | recursion | numeric |
@@ -109,6 +110,7 @@ per float the first type of each integer category too wide for it), or *once*.
 | D7 | option: `some`, `none`, `match` | numeric |
 | D8 | self-referential type: a three-node list walked | numeric |
 | D9 | mutually recursive types walked across | numeric |
+| D10 | option made of a struct local's field, matched unbound where made and as a function's result | numeric |
 | K1 | bindings named by each kind of key: an int, a bool, a unique, a tuple, a record, a string | numeric |
 | K2 | a struct whose fields are keyed by each kind of key: constructed from a record literal, read, a field assigned | numeric |
 | K3 | a tuple and a record keyed `1` then `0` cast to the struct keyed `0`, `1` (a tuple is the record of its indices) | numeric |

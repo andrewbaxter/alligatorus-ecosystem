@@ -1,0 +1,5 @@
+{
+  "module": "../../code/llvm/llvm-i128-test.atz",
+  "mode": "run",
+  "stdout": ""
+}

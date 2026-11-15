@@ -663,22 +663,20 @@ def _results(e, res):
 
 
 def node(e, top):
-    """`gen_node((codec, scope, node, pass))`."""
+    """`gen_node((codec, scope, node, pass))`: the node's code in the pass; the read and write passes each dispatch
+    in a constant function of their own (`gen_node_read`, `gen_node_write`: one function holding every arm is too
+    large a JVM method)."""
     lit_fn(e, top)
     nothing = ret_code(e, S(e, e.seq()))
 
     def dispatch(arms):
         return e.match_of(e.fld(e.v("node"), "kind"), "__k", nothing, *[p(tag, b) for tag, b in arms])
 
-    cf_impl(
-        e,
-        top,
-        "gen_node",
-        body(
-            e,
+    def lets(label):
+        return [
             *args(
                 e,
-                "gen_node",
+                label,
                 [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("pass", "int")],
             ),
             e.let("nid", e.call_m(e.v("codec"), "id_by", key(e, e.fld(e.v("node"), "uid")))),
@@ -689,8 +687,28 @@ def node(e, top):
             *bytes_lets(e),
             e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
             e.let("bmut", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "mut")),
-            e.if_only(e.eq(e.v("pass"), e.int_of(READ)), dispatch(_read_arms(e))),
-            e.if_only(e.eq(e.v("pass"), e.int_of(WRITE)), dispatch(_write_arms(e))),
+        ]
+
+    def delegate(name):
+        # a constant function of the same (unfinished) set is called through its `func_impl`
+        return e.ret(
+            e.call(
+                e.lower(e.fld(e.v(name + "_b"), "func_impl")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("argument", a(e, "argument"))),
+            )
+        )
+
+    cf_impl(e, top, "gen_node_read", body(e, *lets("gen_node_read"), dispatch(_read_arms(e))))
+    cf_impl(e, top, "gen_node_write", body(e, *lets("gen_node_write"), dispatch(_write_arms(e))))
+    cf_impl(
+        e,
+        top,
+        "gen_node",
+        body(
+            e,
+            *lets("gen_node"),
+            e.if_only(e.eq(e.v("pass"), e.int_of(READ)), delegate("gen_node_read")),
+            e.if_only(e.eq(e.v("pass"), e.int_of(WRITE)), delegate("gen_node_write")),
             dispatch(_stream_arms(e)),
         ),
     )

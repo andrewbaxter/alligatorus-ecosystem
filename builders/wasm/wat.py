@@ -927,6 +927,15 @@ def _xmod_must(e):
     )
 
 
+def _xmod_known(e):
+    """The current wasm module from `arg.xx` in a host function with no error channel (the target is this one)."""
+    return e.call_m(
+        e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx(e), "target"), lt(e, "wtarget"))),
+        "mod",
+        e.tup(),
+    )
+
+
 def _fresh(e, mod, ty_):
     return e.call_m(mod, "fresh", ty_)
 
@@ -1174,6 +1183,9 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                 e.if_only(not_skipped("ei"), push(e, e.v("out"), _inst0_bare(e, "end"))),
             ),
         ),
+        # every arm ended: control never reaches past the `end`s, which wasm's validator doesn't see (an `if` falls
+        # through by its type), so `unreachable` makes the stack after them polymorphic, as any value position needs
+        e.if_only(e.fld(e.v("st"), "ended"), push(e, e.v("out"), _inst0(e, loc(e), "trap"))),
         *tm.arms_finish(e, _code_of(e, e.v("out")), "if"),
         e.let("rv", _fresh_val(e, e.v("mod"), e.fld(e.v("st"), "ty", "value"))),
         _setl_val(e, loc(e), e.v("out"), e.v("rv")),
@@ -1247,11 +1259,11 @@ def _same_shape(e, xx_, a_, b_):
 
 def _component_cvs(e, loc_, wval_tp):
     """The components of the composite value `wval_tp` as code values: a literal's own (each with its code), a
-    materialized value's projected (code-less)."""
+    materialized value's projected (code-less); a composite value has no other source."""
     return e.match_of(
         e.call_m(wval_tp, "source", e.tup()),
         "s",
-        e.list_new(cve_t(e)),
+        e.mb.panic(e.s("wasm: a composite value that is neither a literal nor a multi-value")),
         e.p("comps", e.v("s")),
         e.p(
             "multi",
@@ -2590,6 +2602,38 @@ def _composite_impls(e, x):
     )
 
 
+# The scalar slot types a flattened leaf travels as (`flat_slots`, union-wasm.atz's shared-slot layout), by the
+# leaf's wasm value type: i32, i64, f32 and f64 travel as that integer or float type, any other leaf as itself; a
+# composite is built as a multi-value of its components.
+FLAT_SCALARS = [("i32", lambda e: _int_ty(e, "i32")), ("i64", lambda e: _int_ty(e, "i64"))] + [
+    ("f" + str(bits), lambda e, bits=bits: mk(e, "wt_float", e.p("bits", num(e, bits)))) for bits in [32, 64]
+]
+
+
+def _flat_comps(e, st, wval_tp):
+    """Statements binding `qcs` to the components of the composite value `wval_tp` (`_component_cvs`)."""
+    return [e.let("qcs", _component_cvs(e, loc(e), wval_tp))]
+
+
+FLAT = tm.FlatTarget(
+    fn_def=_fn_def,
+    val="wval",
+    inst="winst",
+    tuple="wtuple",
+    comps=_flat_comps,
+    part_t=lambda e: lt(e, "wval"),
+    part_of=lambda e, v: v,
+    whole=_wval_multi,
+    # a place (a frame slot or memory) is read with its type's width (an i8 field's `load8_s`): a leaf is materialized
+    # (a value in no place comes back as it is) before its view as a slot type (an i32)
+    leaf=lambda e, cv: hf_rec(e, "h_mat", e.p("loc", loc(e)), e.p("mod", _xmod_known(e)), e.p("cv", cv)),
+    scalars=FLAT_SCALARS,
+    # void is a wasm type with no value type
+    ir_named=lambda e, ty_: tm.and_b(e, has(e, xx(e), ty_, "wtype"), e.not_(has(e, xx(e), ty_, "wvoid"))),
+    ir_of=lambda e, ty_: _ir_fn(e, xx(e), ty_),
+)
+
+
 def _val_shape_impls(e, x):
     """The multi-value helpers: fresh locals or slots shaped like a type (a tuple gets one per component, nested),
     the flattened component types of a type, the flattened local names of a value, and stores into a shaped target
@@ -2695,6 +2739,7 @@ def _val_shape_impls(e, x):
             e.ret(e.v("fl")),
         ),
     )
+    tm.flat_impls(e, x, FLAT)
     fn_impl(
         e,
         x,
@@ -3020,6 +3065,47 @@ def _siphash_t(e):
     )
 
 
+def _pend_above(e):
+    """Statements counting in `pk` the pending values at the top of the stack (above the top value not pending: a
+    call's results are set last first, so the earlier pending ones sit above it)."""
+    return [
+        count_let(e, "pk"),
+        e.mb.labeled(
+            "scan",
+            e.foreach(
+                in_(e, "pn"),
+                "_",
+                e.seq(
+                    count_let(e, "hit"),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(
+                                e,
+                                _pend_active(e, e.v("q")),
+                                e.eq(
+                                    _pend_pos(e, e.v("q")),
+                                    e.mb.operator_sub(
+                                        e.mb.operator_sub(in_(e, "h"), num(e, 1)),
+                                        e.fld(e.v("pk"), "v"),
+                                    ),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("hit"), "v")),
+                        ),
+                    ),
+                    e.if_only(
+                        e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
+                        e.mb.return_label("scan"),
+                    ),
+                    e.incr(e.fld(e.v("pk"), "v")),
+                ),
+            ),
+        ),
+    ]
+
+
 def _def_render_state(e, x):
     def_obj(
         e,
@@ -3061,7 +3147,8 @@ def _def_render_state(e, x):
             e.p("mod", _wmod_t(e)),
             e.p("out", e.list_type(str_(e))),
             e.p("used", e.list_type(str_(e))),
-            e.p("uses", e.list_type(t(e, "wuse"))),
+            # by local name
+            e.p("uses", e.map_type(str_(e), t(e, "wuse"))),
             e.p("pn", e.list_type(t(e, "wpend"))),
             e.p("sets", e.list_type(t(e, "wblock"))),
             e.p("blocks", e.list_type(t(e, "wblock"))),
@@ -3099,34 +3186,41 @@ def _def_render_state(e, x):
         "wrs",
         "add_use",
         str_(e),
-        push(
-            e,
+        e.call_m(
             in_(e, "uses"),
-            mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0))),
+            "put",
+            e.tup(e.v("arg"), mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0)))),
         ),
     )
-    for find in [["use_of", "uses", "wuse", "name"]]:
-        method(
-            e,
-            x,
-            "wrs",
-            find[0],
-            str_(e),
-            t(e, find[2]),
-            e.seq(
-                e.let("hit", e.list_new(lt(e, find[2]))),
-                e.foreach(
-                    in_(e, find[1]),
-                    "q",
-                    e.if_only(
-                        e.eq(e.call_m(e.v("q"), find[3], e.tup()), e.v("arg")),
-                        push(e, e.v("hit"), e.v("q")),
-                    ),
-                ),
-                e.foreach(e.v("hit"), "q", e.ret(e.v("q"))),
-                e.mb.panic(e.cat(e.s("wasm: no " + find[2] + " entry for "), e.v("arg"))),
+    method(
+        e,
+        x,
+        "wrs",
+        "use_of",
+        str_(e),
+        t(e, "wuse"),
+        e.seq(
+            e.if_only(
+                e.not_(e.call_m(in_(e, "uses"), "has", e.v("arg"))),
+                e.mb.panic(e.cat(e.s("wasm: no wuse entry for "), e.v("arg"))),
             ),
-        )
+            e.ret(e.call_m(in_(e, "uses"), "get", e.v("arg"))),
+        ),
+    )
+    # The deferred local.sets still pending: a set done is dropped, so the scans over them (each instruction's)
+    # stay as long as the values pending on the stack, not the function's sets so far.
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "pend_compact",
+        e.tup(),
+        e.seq(
+            e.let("live", e.list_new(lt(e, "wpend"))),
+            e.foreach(in_(e, "pn"), "q", e.if_only(_pend_active(e, e.v("q")), push(e, e.v("live"), e.v("q")))),
+            e.mb.set(in_(e, "pn"), e.v("live")),
+        ),
+    )
     method(
         e,
         x,
@@ -3249,10 +3343,13 @@ def _def_render_state(e, x):
         "wrs",
         "flush_all",
         e.tup(),
-        e.foreach(
-            in_(e, "pn"),
-            "q0",
-            e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+        e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            e.foreach(
+                in_(e, "pn"),
+                "q0",
+                e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+            ),
         ),
     )
     _vmethod(
@@ -3272,16 +3369,19 @@ def _def_render_state(e, x):
         "wrs",
         "flush_named",
         str_(e),
-        e.foreach(
-            in_(e, "pn"),
-            "q",
-            e.if_only(
-                and_b(
-                    e,
-                    _pend_active(e, e.v("q")),
-                    e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+        e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            e.foreach(
+                in_(e, "pn"),
+                "q",
+                e.if_only(
+                    and_b(
+                        e,
+                        _pend_active(e, e.v("q")),
+                        e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+                    ),
+                    e.call_m(outer(e), "flush_one", e.v("q")),
                 ),
-                e.call_m(outer(e), "flush_one", e.v("q")),
             ),
         ),
     )
@@ -3297,53 +3397,33 @@ def _def_render_state(e, x):
                 e.call_m(e.call_m(outer(e), "use_of", e.v("arg")), "n", e.tup()),
             ),
             e.call_m(outer(e), "flush_named", e.v("arg")),
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            # An unused value is dropped: the pending values above it are set first, so it is the top of the stack.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 0)),
-                e.call_m(
-                    outer(e),
-                    "line",
-                    e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                e.seq(
+                    *_pend_above(e),
+                    e.let("dpos", e.mb.operator_sub(e.mb.operator_sub(in_(e, "h"), num(e, 1)), e.fld(e.v("pk"), "v"))),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(e, _pend_active(e, e.v("q")), e.mb.operator_gt(_pend_pos(e, e.v("q")), e.v("dpos"))),
+                            e.call_m(outer(e), "flush_one", e.v("q")),
+                        ),
+                    ),
+                    e.call_m(
+                        outer(e),
+                        "line",
+                        e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                    ),
                 ),
             ),
-            # A deferred set: the value stays on the stack. It is the top value not already pending (a call's results
-            # are set last first, so the earlier pending ones sit above it).
+            # A deferred set: the value stays on the stack, at the top value not already pending.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 1)),
                 e.seq(
-                    count_let(e, "pk"),
-                    e.mb.labeled(
-                        "scan",
-                        e.foreach(
-                            in_(e, "pn"),
-                            "_",
-                            e.seq(
-                                count_let(e, "hit"),
-                                e.foreach(
-                                    in_(e, "pn"),
-                                    "q",
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            _pend_active(e, e.v("q")),
-                                            e.eq(
-                                                _pend_pos(e, e.v("q")),
-                                                e.mb.operator_sub(
-                                                    e.mb.operator_sub(in_(e, "h"), num(e, 1)),
-                                                    e.fld(e.v("pk"), "v"),
-                                                ),
-                                            ),
-                                        ),
-                                        e.incr(e.fld(e.v("hit"), "v")),
-                                    ),
-                                ),
-                                e.if_only(
-                                    e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
-                                    e.mb.return_label("scan"),
-                                ),
-                                e.incr(e.fld(e.v("pk"), "v")),
-                            ),
-                        ),
-                    ),
+                    *_pend_above(e),
                     push(
                         e,
                         in_(e, "pn"),
@@ -3406,6 +3486,7 @@ def _def_render_state(e, x):
         "ops",
         e.list_type(t(e, "wval")),
         e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
             e.let("flat", e.list_new(lt(e, "wval"))),
             e.foreach(
                 e.v("arg"),
@@ -3877,28 +3958,41 @@ def _def_render_state(e, x):
                 e.not_(e.eq(in_(e, "depth"), num(e, 0))),
                 e.mb.panic(e.s("wasm: unbalanced structured instructions")),
             ),
+            # The sets and the block openings by the index of the line they go before, in the order they were made.
+            *[
+                stmt
+                for name, src in [("sets_at", "sets"), ("blocks_at", "blocks")]
+                for stmt in [
+                    e.let(name, e.map_new(str_(e), e.list_type(str_(e)))),
+                    e.foreach(
+                        in_(e, src),
+                        "bx",
+                        e.seq(
+                            e.let("bk", to_str(e, e.call_m(e.v("bx"), "at", e.tup()))),
+                            e.if_only(
+                                e.not_(e.call_m(e.v(name), "has", e.v("bk"))),
+                                e.call_m(e.v(name), "put", e.tup(e.v("bk"), e.list_new(str_(e)))),
+                            ),
+                            push(e, e.call_m(e.v(name), "get", e.v("bk")), e.call_m(e.v("bx"), "name", e.tup())),
+                        ),
+                    ),
+                ]
+            ],
             e.let("lines", e.list_new(str_(e))),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
                 in_(e, "out"),
                 "line",
                 e.seq(
-                    e.foreach(
-                        in_(e, "sets"),
-                        "sx",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                        ),
+                    e.let("ki", to_str(e, e.fld(e.v("k"), "i"))),
+                    e.if_only(
+                        e.call_m(e.v("sets_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("sets_at"), "get", e.v("ki")), "sx", push(e, e.v("lines"), e.v("sx"))),
                     ),
                     e.let("opens", e.list_new(str_(e))),
-                    e.foreach(
-                        in_(e, "blocks"),
-                        "b",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("b"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("opens"), e.call_m(e.v("b"), "name", e.tup())),
-                        ),
+                    e.if_only(
+                        e.call_m(e.v("blocks_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("blocks_at"), "get", e.v("ki")), "bx", push(e, e.v("opens"), e.v("bx"))),
                     ),
                     e.let("rev", e.list_new(str_(e))),
                     e.let("on", e.rec(e.p("v", e.int_of(0)))),
@@ -3931,13 +4025,10 @@ def _def_render_state(e, x):
                     e.incr(e.fld(e.v("k"), "i")),
                 ),
             ),
-            e.foreach(
-                in_(e, "sets"),
-                "sx",
-                e.if_only(
-                    e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                    push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                ),
+            e.let("kn", to_str(e, e.fld(e.v("k"), "i"))),
+            e.if_only(
+                e.call_m(e.v("sets_at"), "has", e.v("kn")),
+                e.foreach(e.call_m(e.v("sets_at"), "get", e.v("kn")), "sx", push(e, e.v("lines"), e.v("sx"))),
             ),
             e.ret(e.rec(e.p("lines", e.v("lines")), e.p("used", in_(e, "used")))),
         ),
@@ -6173,6 +6264,7 @@ def module(e):
         e.list_type(ty(e)),
     )
     _fn_def(e, x, "h_names", _wval_t(e), e.list_type(str_(e)))
+    tm.flat_defs(e, x, FLAT)
     _fn_def(
         e,
         x,
@@ -6655,7 +6747,31 @@ def module(e):
             gather_let(e, "__hsc"),
             e.if_only(
                 e.not_(_wv_is_mem(e, e.v("sl"))),
-                e.seq(*tm.err_push(e, "__hsc", "value is not assignable")),
+                e.seq(
+                    *tm.err_push(
+                        e,
+                        "__hsc",
+                        e.cat(
+                            e.s("value is not assignable: not a slot but "),
+                            e.match_of(
+                                e.call_m(e.v("sl"), "source", e.tup()),
+                                "__ss",
+                                None,
+                                e.p("slot", e.dstr("a slot")),
+                                e.p("local", e.dstr("a local")),
+                                e.p("konst", e.dstr("a constant")),
+                                e.p("func", e.dstr("a function")),
+                                e.p("addr", e.dstr("an address")),
+                                e.p("tbl", e.dstr("a table entry")),
+                                e.p("mem", e.dstr("memory")),
+                                e.p("multi", e.dstr("a multi-value")),
+                                e.p("comps", e.dstr("a composite of parts")),
+                            ),
+                            e.s(" of "),
+                            ty_desc(e, _wv_ty(e, e.v("sl"))),
+                        ),
+                    )
+                ),
             ),
             e.let("v__r", as_er(e, _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "value")), cve_t(e))),
             e.call(errs_fn(e, "add"), e.tup(e.v("__hsc"), e.v("v__r"))),
@@ -8539,7 +8655,7 @@ def module(e):
                     e.p("mod", outer(e)),
                     e.p("out", e.list_new(str_(e))),
                     e.p("used", e.list_new(str_(e))),
-                    e.p("uses", e.list_new(lt(e, "wuse"))),
+                    e.p("uses", e.map_new(str_(e), lt(e, "wuse"))),
                     e.p("pn", e.list_new(lt(e, "wpend"))),
                     e.p("sets", e.list_new(lt(e, "wblock"))),
                     e.p("blocks", e.list_new(lt(e, "wblock"))),
@@ -12025,6 +12141,9 @@ def module(e):
                         push(e, e.v("out"), _br_inst(e, e.v("head"))),
                     ),
                     push(e, e.v("out"), _inst0_bare(e, "end")),
+                    # a loop is left only by a branch out of it: past its `end` (which wasm's validator takes to fall
+                    # through) the stack is made polymorphic, as any value position needs
+                    push(e, e.v("out"), _inst0(e, loc(e), "trap")),
                     e.ret(
                         ok_cve(
                             e,
@@ -12155,6 +12274,8 @@ def module(e):
     defs.append(e.p("key_fn", e.v("h_key_fn")))
     defs.append(e.p("fnref_dep_keys", e.v("c_fnref_dep_keys")))
     defs.append(e.p("fnkey_t", t(e, "wfkey")))
+    for name in tm.FLAT_EXPORTS:
+        defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "wt_int",
         "wt_float",
@@ -12369,6 +12490,7 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
         base = name[2:] if name.startswith("h_") else name
         ydefs.append(e.p(name, e.v(base) if base in dict(SIP_FACTORIES) else e.fld(e.v("k"), name)))
@@ -12398,6 +12520,7 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

@@ -138,24 +138,6 @@ def _ints_t(e):
     return e.list_type(int_t(e))
 
 
-def _contains(e, list_, n):
-    """Whether the int list `list_` holds `n` (a block yielding the answer)."""
-    return e.mb.labeled(
-        "__has",
-        e.seq(
-            e.foreach(
-                list_,
-                "__x",
-                e.if_only(
-                    e.eq(e.v("__x"), n),
-                    e.mb.return_to("__has", e.mb.as_(e.b(True), bool_t(e))),
-                ),
-            ),
-            e.mb.return_to("__has", e.mb.as_(e.b(False), bool_t(e))),
-        ),
-    )
-
-
 def _bkey(e, gen, root):
     return e.cat(to_str(e, gen), e.s("/"), to_str(e, root))
 
@@ -929,7 +911,7 @@ def _lset(e, x):
                         e.fld(in_(e, "open_fork_src"), "is_some"),
                         e.eq(e.fld(in_(e, "open_fork_src"), "value"), a(e, "src")),
                     ),
-                    e.not_(_contains(e, in_(e, "open_fork_ids"), a(e, "id"))),
+                    e.not_(tm.any_of(e, in_(e, "open_fork_ids"), "__x", e.eq(e.v("__x"), a(e, "id")), "__has")),
                 ),
             ),
             e.if_only(e.v("same"), e.push(in_(e, "open_fork_ids"), a(e, "id"))),
@@ -961,7 +943,7 @@ def _lset(e, x):
                 and_b(
                     e,
                     e.fld(in_(e, "open_merge"), "is_some"),
-                    e.not_(_contains(e, in_(e, "open_merge_ids"), a(e, "id"))),
+                    e.not_(tm.any_of(e, in_(e, "open_merge_ids"), "__x", e.eq(e.v("__x"), a(e, "id")), "__has")),
                 ),
             ),
             e.if_only(e.v("same"), e.push(in_(e, "open_merge_ids"), a(e, "id"))),

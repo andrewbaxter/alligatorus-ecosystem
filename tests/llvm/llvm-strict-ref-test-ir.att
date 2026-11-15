@@ -1,0 +1,9 @@
+{
+  "module": "../../code/llvm/llvm-strict-ref-test-ir.atz",
+  "mode": "build",
+  "log": "app.ll",
+  "check": [
+    "sh",
+    "llvm-strict-ref-test-ir.sh"
+  ]
+}

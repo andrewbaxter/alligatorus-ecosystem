@@ -46,6 +46,8 @@ CONST_FNS = [
     "gen_take",
     "gen_assign",
     "gen_eq",
+    "gen_node_read",
+    "gen_node_write",
     "gen_node",
     "gen_args",
     "gen_results",
@@ -1257,20 +1259,14 @@ def values(e, top):
 
     def held(place, raw):
         """In a snippet: the payload of the option at `place` (a state's slot) left in it: a plain value copied; a
-        value that drops (`raw`) read as a reference derived from the option's borrow (`ref`, a borrow of the slot:
-        the pair's part 1 through it, after its tag is checked), so a union payload is matched and a struct's fields
-        are read through the borrow, nothing moving (a match through the borrow would end at its arm, and the raw
-        value of a borrowed owned thing is its bare tuple). Each slot is assigned once, before every read of it, the
-        state outliving the reads: a net read after a structure took its value is the schema's error (`var_val`)."""
+        value that drops (`raw`) matched through the option's borrow (`ref`, a borrow of the slot): the payload comes
+        out as a reference derived from the borrow, in place (its leaves the slot's places, collections/tagged.py's
+        `payload_of` through the borrow's union aspect), so a union payload is matched and a struct's fields are read
+        through it, nothing moving. Each slot is assigned once, before every read of it, the state outliving the
+        reads: a net read after a structure took its value is the schema's error (`var_val`)."""
         if not raw:
             return e.match_of(place, "__bw", None, p("some", e.v("__bw")), p("none", trap(e)))
-        return e.mb.labeled(
-            "__hv",
-            e.seq(
-                e.if_only(e.eq(e.mb.field(e.mb.as_(place, lo(e, "ref")), e.n(0)), i32(e, e.n(0))), trap(e)),
-                e.mb.return_to("__hv", e.mb.field(e.mb.as_(place, lo(e, "ref")), e.n(1))),
-            ),
-        )
+        return e.match_of(e.mb.as_(place, lo(e, "ref")), "__hx", None, p("some", e.v("__hx")), p("none", trap(e)))
 
     info = [
         e.let("ni", e.call_m(e.v("codec"), "info", e.v("net"))),
