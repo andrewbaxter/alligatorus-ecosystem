@@ -2,9 +2,10 @@
 
 The lib computes, as it compiles, a `list(byte)` of `BYTES` bytes (`i % 100` at index `i`) and a
 `list(list(byte))` of `ROWS` rows of `COLS` bytes (`(r + c) % 100`), and exports them in a record: each becomes a
-constant on export. The test imports them and casts each to its dynamic list type twice per round of a two-round
+constant on export (const-kinds adds a map of boxed ints, which converts and exports packed). The test imports them and casts each to its dynamic list type twice per round of a two-round
 loop, checking lengths and sums, then pushes onto what it got; a later conversion must not see the push (every
-conversion makes a fresh dynamic value, nested lists included). A difference panics."""
+conversion makes a fresh dynamic value, nested lists included), nor a read of the constant itself (`len`, `get` and
+a foreach on the byte list, each round). A difference panics."""
 
 from ..eco_mb import p
 
@@ -72,8 +73,21 @@ def _test(e):
     lib = e.import_local("lib", LIB)
     bytes_sum = sum(i % 100 for i in range(BYTES))
     rows_sum = sum((r + c) % 100 for r in range(ROWS) for c in range(COLS))
+    lib_bytes = lambda: e.fld(e.v("lib"), "bytes")  # noqa: E731
     round_ = [
-        e.let("bytes", mb.as_(e.fld(e.v("lib"), "bytes"), bytes_t)),
+        _check(e, mb.operator_ne(e.fld(lib_bytes(), "len"), e.int_of(BYTES)), "const bytes: length"),
+        _check(
+            e,
+            mb.operator_ne(
+                e.call_m(e.call_m(lib_bytes(), "get", e.int_of(BYTES - 1)), "wrap", mb.types_int()),
+                e.int_of((BYTES - 1) % 100),
+            ),
+            "const bytes: last",
+        ),
+        e.let("const_total", mb.as_(e.int_of(0), mb.types_int())),
+        _sum_into(e, "const_total", lib_bytes()),
+        _check(e, mb.operator_ne(e.v("const_total"), e.int_of(bytes_sum)), "const bytes: sum"),
+        e.let("bytes", mb.as_(lib_bytes(), bytes_t)),
         _check(e, mb.operator_ne(e.fld(e.v("bytes"), "len"), e.int_of(BYTES)), "bytes: length"),
         e.let("total", mb.as_(e.int_of(0), mb.types_int())),
         _sum_into(e, "total", e.v("bytes")),
@@ -129,6 +143,21 @@ def _kinds_lib(e):
     top.append(e.let("m", e.map_new(mb.types_string(), bytes_t)))
     for key in ["a", "b"]:
         top.append(e.call_m(e.v("m"), "put", e.tup(e.s(key), e.v(key))))
+    box_t = mb.types_int_box()
+    top.append(e.let("pm", e.map_new(box_t, box_t)))
+    top += _count(
+        e,
+        "pm_fill",
+        "pm_i",
+        e.int_of(KIND_LEN),
+        [
+            e.call_m(
+                e.v("pm"),
+                "put",
+                e.tup(mb.as_(e.v("pm_i"), box_t), mb.as_(mb.operator_mul(e.v("pm_i"), e.int_of(3)), box_t)),
+            )
+        ],
+    )
     top.append(e.let("recs", e.list_new(e.lower(_rec_t(e)))))
     for key in ["a", "b", "c"]:
         top.append(e.push(e.v("recs"), mb.as_(e.rec(p("name", e.s(key)), p("data", e.v(key))), e.lower(_rec_t(e)))))
@@ -137,6 +166,7 @@ def _kinds_lib(e):
             e.rec(
                 p("m", e.v("m")),
                 p("o", e.opt_some(bytes_t, e.v("a"))),
+                p("pm", e.v("pm")),
                 p("r", e.eresult_ok(bytes_t, e.v("b"))),
                 p("recs", e.v("recs")),
                 p("tup", e.tup(e.v("c"), e.s("tail"))),
@@ -162,6 +192,7 @@ def _len_check(e, list_, offset, what):
 def _kinds_test(e):
     mb = e.mb
     bytes_t = e.list_type(mb.types_byte())
+    box_t = mb.types_int_box()
     lib = lambda name: e.fld(e.v("lib"), name)  # noqa: E731
     round_ = [
         e.let("m", mb.as_(lib("m"), e.map_type(mb.types_string(), bytes_t))),
@@ -169,6 +200,16 @@ def _kinds_test(e):
         _len_check(e, e.call_m(e.v("m"), "get", e.s("b")), 2, "map b"),
         _check(e, e.call_m(e.v("m"), "has", e.s("z")), "map: an earlier put shows"),
         e.call_m(e.v("m"), "put", e.tup(e.s("z"), e.list_new(mb.types_byte()))),
+        e.let("pm", mb.as_(lib("pm"), e.map_type(box_t, box_t))),
+        _check(
+            e,
+            mb.operator_ne(
+                mb.as_(e.call_m(e.v("pm"), "get", mb.as_(e.int_of(17), box_t)), mb.types_int()), e.int_of(51)
+            ),
+            "primitive map: value",
+        ),
+        _check(e, e.call_m(e.v("pm"), "has", mb.as_(e.int_of(KIND_LEN), box_t)), "primitive map: an earlier put shows"),
+        e.call_m(e.v("pm"), "put", e.tup(mb.as_(e.int_of(KIND_LEN), box_t), mb.as_(e.int_of(1), box_t))),
         e.let("o", mb.as_(lib("o"), mb.call(mb.types_option(), bytes_t))),
         e.match_of(
             e.v("o"), "x", None, ("some", _len_check(e, e.v("x"), 1, "option")), ("none", mb.panic(e.s("none")))
