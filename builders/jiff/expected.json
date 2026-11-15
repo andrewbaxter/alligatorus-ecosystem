@@ -43033,44 +43033,32 @@ null
 },
 {
 "some": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 },
 {
 "some": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 },
 {
 "some": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 },
 {
 "some": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 },
 {
 "some": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 },
 {
 "some": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 },
 {
@@ -43096,9 +43084,7 @@ null
 },
 {
 "ok": {
-"named": {
-"name": "foo"
-}
+"named": "foo"
 }
 },
 {
@@ -43164,9 +43150,7 @@ null
 },
 {
 "ok": {
-"named": {
-"name": "US"
-}
+"named": "US"
 }
 },
 {
@@ -43296,9 +43280,7 @@ null
 },
 {
 "ok": {
-"fixed": {
-"format": "GMT"
-}
+"static": "GMT"
 }
 },
 {
@@ -43344,9 +43326,7 @@ null
 },
 {
 "ok": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 }
 },
 {
@@ -43359,16 +43339,12 @@ null
 },
 {
 "ok": {
-"fixed": {
-"format": "-03"
-}
+"static": "-03"
 }
 },
 {
 "ok": {
-"fixed": {
-"format": "+0530"
-}
+"static": "+0530"
 }
 },
 {
@@ -44602,9 +44578,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "none": null
@@ -44620,9 +44594,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "some": {
@@ -44655,9 +44627,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44681,9 +44651,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44716,9 +44684,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44742,9 +44708,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44768,9 +44732,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "UTC"
-}
+"static": "UTC"
 },
 "until": {
 "none": null
@@ -44786,9 +44748,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "-00"
-}
+"static": "-00"
 },
 "until": {
 "some": {
@@ -44812,9 +44772,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44832,9 +44790,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44855,9 +44811,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44875,9 +44829,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44901,9 +44853,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -44926,9 +44876,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "US"
-}
+"named": "US"
 },
 "format": {
 "variable": {
@@ -44950,9 +44898,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -45000,9 +44946,7 @@ null
 "zic_zone_first",
 {
 "name": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 }
 ]
@@ -45108,9 +45052,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "some": {
@@ -45142,9 +45084,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "EU"
-}
+"named": "EU"
 },
 "format": {
 "variable": {
@@ -45176,9 +45116,7 @@ null
 }
 },
 "format": {
-"fixed": {
-"format": "CEST"
-}
+"static": "CEST"
 },
 "until": {
 "some": {
@@ -45260,9 +45198,7 @@ null
 "zic_zone_first",
 {
 "name": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 }
 ]
@@ -45272,9 +45208,7 @@ null
 "zic_zone_first",
 {
 "name": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 }
 ]
@@ -45288,9 +45222,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "none": null
@@ -45306,9 +45238,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -45337,9 +45267,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "none": null
@@ -45354,9 +45282,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "some": {
@@ -45387,9 +45313,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "US"
-}
+"named": "US"
 },
 "format": {
 "variable": {
@@ -45410,9 +45334,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "BMT"
-}
+"static": "BMT"
 },
 "until": {
 "some": {
@@ -45431,9 +45353,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "Swiss"
-}
+"named": "Swiss"
 },
 "format": {
 "variable": {
@@ -45455,9 +45375,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "EU"
-}
+"named": "EU"
 },
 "format": {
 "variable": {
@@ -45477,9 +45395,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "NYC"
-}
+"named": "NYC"
 },
 "format": {
 "variable": {
@@ -45501,9 +45417,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "Troll"
-}
+"named": "Troll"
 },
 "format": "offset",
 "until": {
@@ -45519,9 +45433,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "IST"
-}
+"static": "IST"
 },
 "until": {
 "none": null
@@ -45535,9 +45447,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "Brazil"
-}
+"named": "Brazil"
 },
 "format": {
 "pair": {
@@ -45568,9 +45478,7 @@ null
 }
 },
 "format": {
-"fixed": {
-"format": "IST"
-}
+"static": "IST"
 },
 "until": {
 "some": {
@@ -45602,9 +45510,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "GMT"
-}
+"static": "GMT"
 },
 "until": {
 "some": {
@@ -45722,9 +45628,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "EST"
-}
+"static": "EST"
 },
 "until": {
 "none": null
@@ -45788,9 +45692,7 @@ null
 "zic_link_line",
 {
 "target": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 }
 ]
@@ -45800,9 +45702,7 @@ null
 "zic_link_line",
 {
 "name": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 }
 ]
@@ -45818,9 +45718,7 @@ null
 "zic_link_line",
 {
 "target": {
-"component_dots": {
-"component": "."
-}
+"component_dots": "."
 }
 }
 ]
@@ -46328,9 +46226,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -46356,9 +46252,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "America/New_York"
-}
+"some": "America/New_York"
 }
 }
 },
@@ -46374,9 +46268,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -46393,9 +46285,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "Europe/London"
-}
+"some": "Europe/London"
 }
 }
 },
@@ -46411,9 +46301,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "UTC"
-}
+"static": "UTC"
 },
 "until": {
 "none": null
@@ -46438,9 +46326,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -46457,9 +46343,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "Asia/Kolkata"
-}
+"some": "Asia/Kolkata"
 }
 }
 },
@@ -46475,9 +46359,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "LMT"
-}
+"static": "LMT"
 },
 "until": {
 "some": {
@@ -46491,9 +46373,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "Australia/Lord_Howe"
-}
+"some": "Australia/Lord_Howe"
 }
 }
 },
@@ -46595,9 +46475,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "-05"
-}
+"static": "-05"
 },
 "until": {
 "none": null
@@ -46801,9 +46679,7 @@ null
 "zic_link_line",
 {
 "target": {
-"component_dots": {
-"component": ".."
-}
+"component_dots": ".."
 }
 }
 ]
@@ -46854,9 +46730,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "US"
-}
+"named": "US"
 },
 "format": {
 "variable": {
@@ -46873,9 +46747,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "America/New_York"
-}
+"some": "America/New_York"
 }
 }
 },
@@ -46889,9 +46761,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "NYC"
-}
+"named": "NYC"
 },
 "format": {
 "variable": {
@@ -46920,9 +46790,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "US"
-}
+"named": "US"
 },
 "format": {
 "variable": {
@@ -46951,9 +46819,7 @@ null
 "nanos": 0
 },
 "rules": {
-"named": {
-"name": "Swiss"
-}
+"named": "Swiss"
 },
 "format": {
 "variable": {
@@ -46970,9 +46836,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "America/New_York"
-}
+"some": "America/New_York"
 }
 }
 },
@@ -46987,9 +46851,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "BMT"
-}
+"static": "BMT"
 },
 "until": {
 "some": {
@@ -47003,21 +46865,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "America/New_York"
-}
-}
-}
-},
-{
-"ok": {
-"entry": {
-"none": null
-},
-"continuation_zone_for": {
-"some": {
-"name": "America/New_York"
-}
+"some": "America/New_York"
 }
 }
 },
@@ -47027,9 +46875,17 @@ null
 "none": null
 },
 "continuation_zone_for": {
-"some": {
-"name": "America/New_York"
+"some": "America/New_York"
 }
+}
+},
+{
+"ok": {
+"entry": {
+"none": null
+},
+"continuation_zone_for": {
+"some": "America/New_York"
 }
 }
 },
@@ -47104,9 +46960,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "UTC"
-}
+"static": "UTC"
 },
 "until": {
 "some": {
@@ -47117,9 +46971,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": ""
-}
+"some": ""
 }
 }
 },
@@ -47134,9 +46986,7 @@ null
 },
 "rules": "none",
 "format": {
-"fixed": {
-"format": "UTC"
-}
+"static": "UTC"
 },
 "until": {
 "some": {
@@ -47147,9 +46997,7 @@ null
 }
 },
 "continuation_zone_for": {
-"some": {
-"name": "Europe/Z\u00fcrich"
-}
+"some": "Europe/Z\u00fcrich"
 }
 }
 },

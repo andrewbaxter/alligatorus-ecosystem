@@ -22,8 +22,8 @@ def exported(f):
 
 
 def public(f):
-    """Whether the function `f`'s exported form converts: it takes or returns a `text`, or prints."""
-    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params) or f.ret == "text"
+    """Whether the function `f`'s exported form converts: it takes a `text`, or prints."""
+    return spec.is_printer(f) or any(ty == "text" for _, ty in f.params)
 
 
 def fn_t(e, lib, params, ret):

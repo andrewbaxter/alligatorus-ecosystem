@@ -1,5 +1,11 @@
 {
  "zoned_at": 1700000000,
+ "report_seconds": [
+  0,
+  1700000000,
+  1720000000
+ ],
+ "unknown_zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]",
  "files": {
   "unnamed": "fat_new_york",
   "zoneinfo/Asia/Tokyo": "fat_new_york"
@@ -12,27 +18,6 @@
   "fat_new_york": "545a696632000000000000000000000000000000000000060000000600000000000000ec0000000600000014800000009ea61e709fbaeb60a0860070a19acd60a265e270a383e9e0a46aae70a535a760a653caf0a7158960a833acf0a8fea5e0aa138ef0aade87e0abf370f0acbe69e0add352f0ae9e4be0afb334f0b07e2de0b19c5170b2674a60b37c3370b4472c60b55c1570b6270e60b73bf770b806f060b91bd970b9e6d260bb04f5f0bbc6b460bce4d7f0bdafd0e0bec4b9f0bf8fb2e0c0a49bf0c16f94e0c2847df0c34f76e0c4645ff0c52f58e0c64d7c70c70f3ae0c82d5e70c8f85760ca0d4070cad83960cb88f070d223f470d260fbe0d375e4f0d440dde0d555c6f0d620bfe0d735a8f0d800a1e0d9158af0d9e083e0dafea770dbc065e0dcde8970dda98260debe6b70df896460e09e4d70e1694660e27e2f70e3492860e45e1170e5572ee0e6472df0e73710e0e8270ff0e916f2e0ea06f1f0eaf6d4e0ebe6d3f0ecd6b6e0edc6b5f0eebfd360efafd270f09fb560f18fb470f27f9760f36f9670f45f7960f54f7870f63f5b60f72f5a70f82877e0f90f3c70fa0859e0faf858f0fbe83be0fcd83af0fdc81de0feb81cf0ffa7ffe00097fef00187e1e00277e0f00370fe600460fd700550e0600640df700730c260078d19700910a46009ad94f00af086600be085700cd9a2e00dc067700eb984e00fa983f0109966e0118965f0127948e0136947f014592ae0154929f016390ce017290bf0182229601908edf01a020b601af20a701be1ed601cd1ec701dc1cf601eb1ce701fa1b160207600f0218193602255e2f0236aafe02435c4f0254a91e02615a6f0272a73e027fec370290a55e029dea5702aea37e02bbe87702cd354602d9e69702eb336602f7e4b7030931860316767f03272fa60334749f03452dc6035272bf03632be6037070df0381bdae038e6eff039fbbce03ac6d1f03bdb9ee03cafee703dbb80e03e8fd0703f9b62e0406fb27041847f60424f947043646160442f76704544436045f3a8f0472d5fe047d38af0490d41e049b36cf04aed23e04b9c89704cd640604d7c6b704eb622604f5c4d7050960460513c2f705275e660531c11705455c86054fbf3705635aa6056e50ff0581ec6e058c4f1f059fea8e05aa4d3f05bde8ae05c84b5f05dbe6ce05e6497f05f9e4ee0604db47061876b60622d967063674d60640d787065472f6065ed5a706727116067cd3c706906f36069ad1e706ae6d5606b963af06ccff1e06d761cf06eafd3e06f55fef0708fb5e07135e0f0726f97e07315c2f0744f79e074fedf707638966076dec1707818786078bea37079f85a607a9e85707bd83c607c7e67707db81e607e5e49707f9800600301020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010204050201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102ffffba9e0000ffffc7c00104ffffb9b00008ffffb9b00008ffffc7c0010cffffc7c001104c4d540045445400455354004557540045505400000000010001000000010001545a696632000000000000000000000000000000000000060000000600000000000000ec0000000600000014ffffffff5e03f090ffffffff9ea61e70ffffffff9fbaeb60ffffffffa0860070ffffffffa19acd60ffffffffa265e270ffffffffa383e9e0ffffffffa46aae70ffffffffa535a760ffffffffa653caf0ffffffffa7158960ffffffffa833acf0ffffffffa8fea5e0ffffffffaa138ef0ffffffffaade87e0ffffffffabf370f0ffffffffacbe69e0ffffffffadd352f0ffffffffae9e4be0ffffffffafb334f0ffffffffb07e2de0ffffffffb19c5170ffffffffb2674a60ffffffffb37c3370ffffffffb4472c60ffffffffb55c1570ffffffffb6270e60ffffffffb73bf770ffffffffb806f060ffffffffb91bd970ffffffffb9e6d260ffffffffbb04f5f0ffffffffbbc6b460ffffffffbce4d7f0ffffffffbdafd0e0ffffffffbec4b9f0ffffffffbf8fb2e0ffffffffc0a49bf0ffffffffc16f94e0ffffffffc2847df0ffffffffc34f76e0ffffffffc4645ff0ffffffffc52f58e0ffffffffc64d7c70ffffffffc70f3ae0ffffffffc82d5e70ffffffffc8f85760ffffffffca0d4070ffffffffcad83960ffffffffcb88f070ffffffffd223f470ffffffffd260fbe0ffffffffd375e4f0ffffffffd440dde0ffffffffd555c6f0ffffffffd620bfe0ffffffffd735a8f0ffffffffd800a1e0ffffffffd9158af0ffffffffd9e083e0ffffffffdafea770ffffffffdbc065e0ffffffffdcde8970ffffffffdda98260ffffffffdebe6b70ffffffffdf896460ffffffffe09e4d70ffffffffe1694660ffffffffe27e2f70ffffffffe3492860ffffffffe45e1170ffffffffe5572ee0ffffffffe6472df0ffffffffe73710e0ffffffffe8270ff0ffffffffe916f2e0ffffffffea06f1f0ffffffffeaf6d4e0ffffffffebe6d3f0ffffffffecd6b6e0ffffffffedc6b5f0ffffffffeebfd360ffffffffefafd270fffffffff09fb560fffffffff18fb470fffffffff27f9760fffffffff36f9670fffffffff45f7960fffffffff54f7870fffffffff63f5b60fffffffff72f5a70fffffffff82877e0fffffffff90f3c70fffffffffa0859e0fffffffffaf858f0fffffffffbe83be0fffffffffcd83af0fffffffffdc81de0fffffffffeb81cf0ffffffffffa7ffe0000000000097fef0000000000187e1e0000000000277e0f0000000000370fe60000000000460fd70000000000550e060000000000640df70000000000730c26000000000078d1970000000000910a4600000000009ad94f0000000000af08660000000000be08570000000000cd9a2e0000000000dc06770000000000eb984e0000000000fa983f000000000109966e000000000118965f000000000127948e000000000136947f00000000014592ae000000000154929f00000000016390ce00000000017290bf00000000018222960000000001908edf0000000001a020b60000000001af20a70000000001be1ed60000000001cd1ec70000000001dc1cf60000000001eb1ce70000000001fa1b16000000000207600f00000000021819360000000002255e2f000000000236aafe0000000002435c4f000000000254a91e0000000002615a6f000000000272a73e00000000027fec37000000000290a55e00000000029dea570000000002aea37e0000000002bbe8770000000002cd35460000000002d9e6970000000002eb33660000000002f7e4b70000000003093186000000000316767f0000000003272fa6000000000334749f0000000003452dc600000000035272bf0000000003632be600000000037070df000000000381bdae00000000038e6eff00000000039fbbce0000000003ac6d1f0000000003bdb9ee0000000003cafee70000000003dbb80e0000000003e8fd070000000003f9b62e000000000406fb2700000000041847f6000000000424f9470000000004364616000000000442f767000000000454443600000000045f3a8f000000000472d5fe00000000047d38af000000000490d41e00000000049b36cf0000000004aed23e0000000004b9c8970000000004cd64060000000004d7c6b70000000004eb62260000000004f5c4d70000000005096046000000000513c2f70000000005275e66000000000531c1170000000005455c8600000000054fbf370000000005635aa600000000056e50ff000000000581ec6e00000000058c4f1f00000000059fea8e0000000005aa4d3f0000000005bde8ae0000000005c84b5f0000000005dbe6ce0000000005e6497f0000000005f9e4ee000000000604db4700000000061876b6000000000622d96700000000063674d6000000000640d78700000000065472f600000000065ed5a7000000000672711600000000067cd3c70000000006906f3600000000069ad1e70000000006ae6d560000000006b963af0000000006ccff1e0000000006d761cf0000000006eafd3e0000000006f55fef000000000708fb5e0000000007135e0f000000000726f97e0000000007315c2f000000000744f79e00000000074fedf7000000000763896600000000076dec17000000000781878600000000078bea3700000000079f85a60000000007a9e8570000000007bd83c60000000007c7e6770000000007db81e60000000007e5e4970000000007f9800600301020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010204050201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102010201020102ffffba9e0000ffffc7c00104ffffb9b00008ffffb9b00008ffffc7c0010cffffc7c001104c4d5400454454004553540045575400455054000000000100010000000100010a455354354544542c4d332e322e302c4d31312e312e300a"
  },
  "runs": [
-  {
-   "label": "unset",
-   "tz": null,
-   "expect": {
-    "llvm": {
-     "try_system": "err tz_system_failed_system_time_zone",
-     "system": "Etc/Unknown",
-     "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
-    },
-    "wasm": {
-     "try_system": "err tz_system_failed_system_time_zone",
-     "system": "Etc/Unknown",
-     "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
-    },
-    "js": {
-     "try_system": "ok UTC +00 +00 +00",
-     "system": "UTC",
-     "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
-    }
-   }
-  },
   {
    "label": "empty",
    "tz": {
@@ -370,5 +355,2403 @@
     }
    }
   }
- ]
+ ],
+ "zones": {
+  "Africa/Abidjan": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Abidjan]"
+  },
+  "Africa/Accra": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Accra]"
+  },
+  "Africa/Addis_Ababa": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Addis_Ababa]"
+  },
+  "Africa/Algiers": {
+   "offsets": "+00 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Algiers]"
+  },
+  "Africa/Asmara": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Asmara]"
+  },
+  "Africa/Asmera": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Asmera]"
+  },
+  "Africa/Bamako": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Bamako]"
+  },
+  "Africa/Bangui": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Bangui]"
+  },
+  "Africa/Banjul": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Banjul]"
+  },
+  "Africa/Bissau": {
+   "offsets": "-01 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Bissau]"
+  },
+  "Africa/Blantyre": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Blantyre]"
+  },
+  "Africa/Brazzaville": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Brazzaville]"
+  },
+  "Africa/Bujumbura": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Bujumbura]"
+  },
+  "Africa/Cairo": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Cairo]"
+  },
+  "Africa/Casablanca": {
+   "offsets": "+00 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Casablanca]"
+  },
+  "Africa/Ceuta": {
+   "offsets": "+00 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Ceuta]"
+  },
+  "Africa/Conakry": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Conakry]"
+  },
+  "Africa/Dakar": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Dakar]"
+  },
+  "Africa/Dar_es_Salaam": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Dar_es_Salaam]"
+  },
+  "Africa/Djibouti": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Djibouti]"
+  },
+  "Africa/Douala": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Douala]"
+  },
+  "Africa/El_Aaiun": {
+   "offsets": "-01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/El_Aaiun]"
+  },
+  "Africa/Freetown": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Freetown]"
+  },
+  "Africa/Gaborone": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Gaborone]"
+  },
+  "Africa/Harare": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Harare]"
+  },
+  "Africa/Johannesburg": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Johannesburg]"
+  },
+  "Africa/Juba": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Juba]"
+  },
+  "Africa/Kampala": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Kampala]"
+  },
+  "Africa/Khartoum": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Khartoum]"
+  },
+  "Africa/Kigali": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Kigali]"
+  },
+  "Africa/Kinshasa": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Kinshasa]"
+  },
+  "Africa/Lagos": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Lagos]"
+  },
+  "Africa/Libreville": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Libreville]"
+  },
+  "Africa/Lome": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Lome]"
+  },
+  "Africa/Luanda": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Luanda]"
+  },
+  "Africa/Lubumbashi": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Lubumbashi]"
+  },
+  "Africa/Lusaka": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Lusaka]"
+  },
+  "Africa/Malabo": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Malabo]"
+  },
+  "Africa/Maputo": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Maputo]"
+  },
+  "Africa/Maseru": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Maseru]"
+  },
+  "Africa/Mbabane": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Mbabane]"
+  },
+  "Africa/Mogadishu": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Mogadishu]"
+  },
+  "Africa/Monrovia": {
+   "offsets": "-00:44:30 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Monrovia]"
+  },
+  "Africa/Nairobi": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Africa/Nairobi]"
+  },
+  "Africa/Ndjamena": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Ndjamena]"
+  },
+  "Africa/Niamey": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Niamey]"
+  },
+  "Africa/Nouakchott": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Nouakchott]"
+  },
+  "Africa/Ouagadougou": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Ouagadougou]"
+  },
+  "Africa/Porto-Novo": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Porto-Novo]"
+  },
+  "Africa/Sao_Tome": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Sao_Tome]"
+  },
+  "Africa/Timbuktu": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Africa/Timbuktu]"
+  },
+  "Africa/Tripoli": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Tripoli]"
+  },
+  "Africa/Tunis": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Africa/Tunis]"
+  },
+  "Africa/Windhoek": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Africa/Windhoek]"
+  },
+  "America/Adak": {
+   "offsets": "-11 -10 -09",
+   "zoned_at": "2023-11-14T12:13:20-10:00[America/Adak]"
+  },
+  "America/Anchorage": {
+   "offsets": "-10 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Anchorage]"
+  },
+  "America/Anguilla": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Anguilla]"
+  },
+  "America/Antigua": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Antigua]"
+  },
+  "America/Araguaina": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Araguaina]"
+  },
+  "America/Argentina/Buenos_Aires": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Buenos_Aires]"
+  },
+  "America/Argentina/Catamarca": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Catamarca]"
+  },
+  "America/Argentina/ComodRivadavia": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/ComodRivadavia]"
+  },
+  "America/Argentina/Cordoba": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Cordoba]"
+  },
+  "America/Argentina/Jujuy": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Jujuy]"
+  },
+  "America/Argentina/La_Rioja": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/La_Rioja]"
+  },
+  "America/Argentina/Mendoza": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Mendoza]"
+  },
+  "America/Argentina/Rio_Gallegos": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Rio_Gallegos]"
+  },
+  "America/Argentina/Salta": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Salta]"
+  },
+  "America/Argentina/San_Juan": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/San_Juan]"
+  },
+  "America/Argentina/San_Luis": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/San_Luis]"
+  },
+  "America/Argentina/Tucuman": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Tucuman]"
+  },
+  "America/Argentina/Ushuaia": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Argentina/Ushuaia]"
+  },
+  "America/Aruba": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Aruba]"
+  },
+  "America/Asuncion": {
+   "offsets": "-04 -03 -04",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Asuncion]"
+  },
+  "America/Atikokan": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Atikokan]"
+  },
+  "America/Atka": {
+   "offsets": "-11 -10 -09",
+   "zoned_at": "2023-11-14T12:13:20-10:00[America/Atka]"
+  },
+  "America/Bahia": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Bahia]"
+  },
+  "America/Bahia_Banderas": {
+   "offsets": "-07 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Bahia_Banderas]"
+  },
+  "America/Barbados": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Barbados]"
+  },
+  "America/Belem": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Belem]"
+  },
+  "America/Belize": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Belize]"
+  },
+  "America/Blanc-Sablon": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Blanc-Sablon]"
+  },
+  "America/Boa_Vista": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Boa_Vista]"
+  },
+  "America/Bogota": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Bogota]"
+  },
+  "America/Boise": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Boise]"
+  },
+  "America/Buenos_Aires": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Buenos_Aires]"
+  },
+  "America/Cambridge_Bay": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Cambridge_Bay]"
+  },
+  "America/Campo_Grande": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Campo_Grande]"
+  },
+  "America/Cancun": {
+   "offsets": "-06 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Cancun]"
+  },
+  "America/Caracas": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Caracas]"
+  },
+  "America/Catamarca": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Catamarca]"
+  },
+  "America/Cayenne": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Cayenne]"
+  },
+  "America/Cayman": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Cayman]"
+  },
+  "America/Chicago": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Chicago]"
+  },
+  "America/Chihuahua": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Chihuahua]"
+  },
+  "America/Ciudad_Juarez": {
+   "offsets": "-06 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Ciudad_Juarez]"
+  },
+  "America/Coral_Harbour": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Coral_Harbour]"
+  },
+  "America/Cordoba": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Cordoba]"
+  },
+  "America/Costa_Rica": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Costa_Rica]"
+  },
+  "America/Coyhaique": {
+   "offsets": "-03 -03 -04",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Coyhaique]"
+  },
+  "America/Creston": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Creston]"
+  },
+  "America/Cuiaba": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Cuiaba]"
+  },
+  "America/Curacao": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Curacao]"
+  },
+  "America/Danmarkshavn": {
+   "offsets": "-03 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[America/Danmarkshavn]"
+  },
+  "America/Dawson": {
+   "offsets": "-09 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Dawson]"
+  },
+  "America/Dawson_Creek": {
+   "offsets": "-08 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Dawson_Creek]"
+  },
+  "America/Denver": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Denver]"
+  },
+  "America/Detroit": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Detroit]"
+  },
+  "America/Dominica": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Dominica]"
+  },
+  "America/Edmonton": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Edmonton]"
+  },
+  "America/Eirunepe": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Eirunepe]"
+  },
+  "America/El_Salvador": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/El_Salvador]"
+  },
+  "America/Ensenada": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[America/Ensenada]"
+  },
+  "America/Fort_Nelson": {
+   "offsets": "-08 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Fort_Nelson]"
+  },
+  "America/Fort_Wayne": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Fort_Wayne]"
+  },
+  "America/Fortaleza": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Fortaleza]"
+  },
+  "America/Glace_Bay": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Glace_Bay]"
+  },
+  "America/Godthab": {
+   "offsets": "-03 -02 -01",
+   "zoned_at": "2023-11-14T20:13:20-02:00[America/Godthab]"
+  },
+  "America/Goose_Bay": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Goose_Bay]"
+  },
+  "America/Grand_Turk": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Grand_Turk]"
+  },
+  "America/Grenada": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Grenada]"
+  },
+  "America/Guadeloupe": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Guadeloupe]"
+  },
+  "America/Guatemala": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Guatemala]"
+  },
+  "America/Guayaquil": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Guayaquil]"
+  },
+  "America/Guyana": {
+   "offsets": "-03:45 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Guyana]"
+  },
+  "America/Halifax": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Halifax]"
+  },
+  "America/Havana": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Havana]"
+  },
+  "America/Hermosillo": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Hermosillo]"
+  },
+  "America/Indiana/Indianapolis": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Indianapolis]"
+  },
+  "America/Indiana/Knox": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Indiana/Knox]"
+  },
+  "America/Indiana/Marengo": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Marengo]"
+  },
+  "America/Indiana/Petersburg": {
+   "offsets": "-06 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Petersburg]"
+  },
+  "America/Indiana/Tell_City": {
+   "offsets": "-05 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Indiana/Tell_City]"
+  },
+  "America/Indiana/Vevay": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Vevay]"
+  },
+  "America/Indiana/Vincennes": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Vincennes]"
+  },
+  "America/Indiana/Winamac": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indiana/Winamac]"
+  },
+  "America/Indianapolis": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Indianapolis]"
+  },
+  "America/Inuvik": {
+   "offsets": "-08 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Inuvik]"
+  },
+  "America/Iqaluit": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Iqaluit]"
+  },
+  "America/Jamaica": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Jamaica]"
+  },
+  "America/Jujuy": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Jujuy]"
+  },
+  "America/Juneau": {
+   "offsets": "-08 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Juneau]"
+  },
+  "America/Kentucky/Louisville": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Kentucky/Louisville]"
+  },
+  "America/Kentucky/Monticello": {
+   "offsets": "-06 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Kentucky/Monticello]"
+  },
+  "America/Knox_IN": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Knox_IN]"
+  },
+  "America/Kralendijk": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Kralendijk]"
+  },
+  "America/La_Paz": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/La_Paz]"
+  },
+  "America/Lima": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Lima]"
+  },
+  "America/Los_Angeles": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[America/Los_Angeles]"
+  },
+  "America/Louisville": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Louisville]"
+  },
+  "America/Lower_Princes": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Lower_Princes]"
+  },
+  "America/Maceio": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Maceio]"
+  },
+  "America/Managua": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Managua]"
+  },
+  "America/Manaus": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Manaus]"
+  },
+  "America/Marigot": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Marigot]"
+  },
+  "America/Martinique": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Martinique]"
+  },
+  "America/Matamoros": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Matamoros]"
+  },
+  "America/Mazatlan": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Mazatlan]"
+  },
+  "America/Mendoza": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Mendoza]"
+  },
+  "America/Menominee": {
+   "offsets": "-05 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Menominee]"
+  },
+  "America/Merida": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Merida]"
+  },
+  "America/Metlakatla": {
+   "offsets": "-08 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Metlakatla]"
+  },
+  "America/Mexico_City": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Mexico_City]"
+  },
+  "America/Miquelon": {
+   "offsets": "-04 -03 -02",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Miquelon]"
+  },
+  "America/Moncton": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Moncton]"
+  },
+  "America/Monterrey": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Monterrey]"
+  },
+  "America/Montevideo": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Montevideo]"
+  },
+  "America/Montreal": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Montreal]"
+  },
+  "America/Montserrat": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Montserrat]"
+  },
+  "America/Nassau": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Nassau]"
+  },
+  "America/New_York": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
+  },
+  "America/Nipigon": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Nipigon]"
+  },
+  "America/Nome": {
+   "offsets": "-11 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Nome]"
+  },
+  "America/Noronha": {
+   "offsets": "-02 -02 -02",
+   "zoned_at": "2023-11-14T20:13:20-02:00[America/Noronha]"
+  },
+  "America/North_Dakota/Beulah": {
+   "offsets": "-07 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/North_Dakota/Beulah]"
+  },
+  "America/North_Dakota/Center": {
+   "offsets": "-07 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/North_Dakota/Center]"
+  },
+  "America/North_Dakota/New_Salem": {
+   "offsets": "-07 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/North_Dakota/New_Salem]"
+  },
+  "America/Nuuk": {
+   "offsets": "-03 -02 -01",
+   "zoned_at": "2023-11-14T20:13:20-02:00[America/Nuuk]"
+  },
+  "America/Ojinaga": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Ojinaga]"
+  },
+  "America/Panama": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Panama]"
+  },
+  "America/Pangnirtung": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Pangnirtung]"
+  },
+  "America/Paramaribo": {
+   "offsets": "-03:30 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Paramaribo]"
+  },
+  "America/Phoenix": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Phoenix]"
+  },
+  "America/Port-au-Prince": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Port-au-Prince]"
+  },
+  "America/Port_of_Spain": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Port_of_Spain]"
+  },
+  "America/Porto_Acre": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Porto_Acre]"
+  },
+  "America/Porto_Velho": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Porto_Velho]"
+  },
+  "America/Puerto_Rico": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Puerto_Rico]"
+  },
+  "America/Punta_Arenas": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Punta_Arenas]"
+  },
+  "America/Rainy_River": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Rainy_River]"
+  },
+  "America/Rankin_Inlet": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Rankin_Inlet]"
+  },
+  "America/Recife": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Recife]"
+  },
+  "America/Regina": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Regina]"
+  },
+  "America/Resolute": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Resolute]"
+  },
+  "America/Rio_Branco": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Rio_Branco]"
+  },
+  "America/Rosario": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Rosario]"
+  },
+  "America/Santa_Isabel": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[America/Santa_Isabel]"
+  },
+  "America/Santarem": {
+   "offsets": "-04 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Santarem]"
+  },
+  "America/Santiago": {
+   "offsets": "-03 -03 -04",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Santiago]"
+  },
+  "America/Santo_Domingo": {
+   "offsets": "-04:30 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Santo_Domingo]"
+  },
+  "America/Sao_Paulo": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[America/Sao_Paulo]"
+  },
+  "America/Scoresbysund": {
+   "offsets": "-02 -01 -01",
+   "zoned_at": "2023-11-14T21:13:20-01:00[America/Scoresbysund]"
+  },
+  "America/Shiprock": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Shiprock]"
+  },
+  "America/Sitka": {
+   "offsets": "-08 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Sitka]"
+  },
+  "America/St_Barthelemy": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/St_Barthelemy]"
+  },
+  "America/St_Johns": {
+   "offsets": "-03:30 -03:30 -02:30",
+   "zoned_at": "2023-11-14T18:43:20-03:30[America/St_Johns]"
+  },
+  "America/St_Kitts": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/St_Kitts]"
+  },
+  "America/St_Lucia": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/St_Lucia]"
+  },
+  "America/St_Thomas": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/St_Thomas]"
+  },
+  "America/St_Vincent": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/St_Vincent]"
+  },
+  "America/Swift_Current": {
+   "offsets": "-07 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Swift_Current]"
+  },
+  "America/Tegucigalpa": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Tegucigalpa]"
+  },
+  "America/Thule": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Thule]"
+  },
+  "America/Thunder_Bay": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Thunder_Bay]"
+  },
+  "America/Tijuana": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[America/Tijuana]"
+  },
+  "America/Toronto": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[America/Toronto]"
+  },
+  "America/Tortola": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Tortola]"
+  },
+  "America/Vancouver": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[America/Vancouver]"
+  },
+  "America/Virgin": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[America/Virgin]"
+  },
+  "America/Whitehorse": {
+   "offsets": "-08 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Whitehorse]"
+  },
+  "America/Winnipeg": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[America/Winnipeg]"
+  },
+  "America/Yakutat": {
+   "offsets": "-09 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[America/Yakutat]"
+  },
+  "America/Yellowknife": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[America/Yellowknife]"
+  },
+  "Antarctica/Casey": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Antarctica/Casey]"
+  },
+  "Antarctica/Davis": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Antarctica/Davis]"
+  },
+  "Antarctica/DumontDUrville": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Antarctica/DumontDUrville]"
+  },
+  "Antarctica/Macquarie": {
+   "offsets": "+11 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Antarctica/Macquarie]"
+  },
+  "Antarctica/Mawson": {
+   "offsets": "+06 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Antarctica/Mawson]"
+  },
+  "Antarctica/McMurdo": {
+   "offsets": "+12 +13 +12",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Antarctica/McMurdo]"
+  },
+  "Antarctica/Palmer": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Antarctica/Palmer]"
+  },
+  "Antarctica/Rothera": {
+   "offsets": "+00 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Antarctica/Rothera]"
+  },
+  "Antarctica/South_Pole": {
+   "offsets": "+12 +13 +12",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Antarctica/South_Pole]"
+  },
+  "Antarctica/Syowa": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Antarctica/Syowa]"
+  },
+  "Antarctica/Troll": {
+   "offsets": "+00 +00 +02",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Antarctica/Troll]"
+  },
+  "Antarctica/Vostok": {
+   "offsets": "+07 +07 +05",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Antarctica/Vostok]"
+  },
+  "Arctic/Longyearbyen": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Arctic/Longyearbyen]"
+  },
+  "Asia/Aden": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Aden]"
+  },
+  "Asia/Almaty": {
+   "offsets": "+06 +06 +05",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Almaty]"
+  },
+  "Asia/Amman": {
+   "offsets": "+02 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Amman]"
+  },
+  "Asia/Anadyr": {
+   "offsets": "+13 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Asia/Anadyr]"
+  },
+  "Asia/Aqtau": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Aqtau]"
+  },
+  "Asia/Aqtobe": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Aqtobe]"
+  },
+  "Asia/Ashgabat": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Ashgabat]"
+  },
+  "Asia/Ashkhabad": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Ashkhabad]"
+  },
+  "Asia/Atyrau": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Atyrau]"
+  },
+  "Asia/Baghdad": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Baghdad]"
+  },
+  "Asia/Bahrain": {
+   "offsets": "+04 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Bahrain]"
+  },
+  "Asia/Baku": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Asia/Baku]"
+  },
+  "Asia/Bangkok": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Bangkok]"
+  },
+  "Asia/Barnaul": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Barnaul]"
+  },
+  "Asia/Beirut": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Beirut]"
+  },
+  "Asia/Bishkek": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Bishkek]"
+  },
+  "Asia/Brunei": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Brunei]"
+  },
+  "Asia/Calcutta": {
+   "offsets": "+05:30 +05:30 +05:30",
+   "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Calcutta]"
+  },
+  "Asia/Chita": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Chita]"
+  },
+  "Asia/Choibalsan": {
+   "offsets": "+07 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Choibalsan]"
+  },
+  "Asia/Chongqing": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Chongqing]"
+  },
+  "Asia/Chungking": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Chungking]"
+  },
+  "Asia/Colombo": {
+   "offsets": "+05:30 +05:30 +05:30",
+   "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Colombo]"
+  },
+  "Asia/Dacca": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Dacca]"
+  },
+  "Asia/Damascus": {
+   "offsets": "+02 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Damascus]"
+  },
+  "Asia/Dhaka": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Dhaka]"
+  },
+  "Asia/Dili": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Dili]"
+  },
+  "Asia/Dubai": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Asia/Dubai]"
+  },
+  "Asia/Dushanbe": {
+   "offsets": "+06 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Dushanbe]"
+  },
+  "Asia/Famagusta": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Famagusta]"
+  },
+  "Asia/Gaza": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Gaza]"
+  },
+  "Asia/Harbin": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Harbin]"
+  },
+  "Asia/Hebron": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Hebron]"
+  },
+  "Asia/Ho_Chi_Minh": {
+   "offsets": "+08 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Ho_Chi_Minh]"
+  },
+  "Asia/Hong_Kong": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Hong_Kong]"
+  },
+  "Asia/Hovd": {
+   "offsets": "+06 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Hovd]"
+  },
+  "Asia/Irkutsk": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Irkutsk]"
+  },
+  "Asia/Istanbul": {
+   "offsets": "+02 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Istanbul]"
+  },
+  "Asia/Jakarta": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Jakarta]"
+  },
+  "Asia/Jayapura": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Jayapura]"
+  },
+  "Asia/Jerusalem": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Jerusalem]"
+  },
+  "Asia/Kabul": {
+   "offsets": "+04:30 +04:30 +04:30",
+   "zoned_at": "2023-11-15T02:43:20+04:30[Asia/Kabul]"
+  },
+  "Asia/Kamchatka": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Asia/Kamchatka]"
+  },
+  "Asia/Karachi": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Karachi]"
+  },
+  "Asia/Kashgar": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Kashgar]"
+  },
+  "Asia/Kathmandu": {
+   "offsets": "+05:30 +05:45 +05:45",
+   "zoned_at": "2023-11-15T03:58:20+05:45[Asia/Kathmandu]"
+  },
+  "Asia/Katmandu": {
+   "offsets": "+05:30 +05:45 +05:45",
+   "zoned_at": "2023-11-15T03:58:20+05:45[Asia/Katmandu]"
+  },
+  "Asia/Khandyga": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Khandyga]"
+  },
+  "Asia/Kolkata": {
+   "offsets": "+05:30 +05:30 +05:30",
+   "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Kolkata]"
+  },
+  "Asia/Krasnoyarsk": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Krasnoyarsk]"
+  },
+  "Asia/Kuala_Lumpur": {
+   "offsets": "+07:30 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Kuala_Lumpur]"
+  },
+  "Asia/Kuching": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Kuching]"
+  },
+  "Asia/Kuwait": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Kuwait]"
+  },
+  "Asia/Macao": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Macao]"
+  },
+  "Asia/Macau": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Macau]"
+  },
+  "Asia/Magadan": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Asia/Magadan]"
+  },
+  "Asia/Makassar": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Makassar]"
+  },
+  "Asia/Manila": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Manila]"
+  },
+  "Asia/Muscat": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Asia/Muscat]"
+  },
+  "Asia/Nicosia": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Nicosia]"
+  },
+  "Asia/Novokuznetsk": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Novokuznetsk]"
+  },
+  "Asia/Novosibirsk": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Novosibirsk]"
+  },
+  "Asia/Omsk": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Omsk]"
+  },
+  "Asia/Oral": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Oral]"
+  },
+  "Asia/Phnom_Penh": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Phnom_Penh]"
+  },
+  "Asia/Pontianak": {
+   "offsets": "+08 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Pontianak]"
+  },
+  "Asia/Pyongyang": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Pyongyang]"
+  },
+  "Asia/Qatar": {
+   "offsets": "+04 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Qatar]"
+  },
+  "Asia/Qostanay": {
+   "offsets": "+05 +06 +05",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Qostanay]"
+  },
+  "Asia/Qyzylorda": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Qyzylorda]"
+  },
+  "Asia/Rangoon": {
+   "offsets": "+06:30 +06:30 +06:30",
+   "zoned_at": "2023-11-15T04:43:20+06:30[Asia/Rangoon]"
+  },
+  "Asia/Riyadh": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Asia/Riyadh]"
+  },
+  "Asia/Saigon": {
+   "offsets": "+08 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Saigon]"
+  },
+  "Asia/Sakhalin": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Asia/Sakhalin]"
+  },
+  "Asia/Samarkand": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Samarkand]"
+  },
+  "Asia/Seoul": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Seoul]"
+  },
+  "Asia/Shanghai": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Shanghai]"
+  },
+  "Asia/Singapore": {
+   "offsets": "+07:30 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Singapore]"
+  },
+  "Asia/Srednekolymsk": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Asia/Srednekolymsk]"
+  },
+  "Asia/Taipei": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Taipei]"
+  },
+  "Asia/Tashkent": {
+   "offsets": "+06 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Tashkent]"
+  },
+  "Asia/Tbilisi": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Asia/Tbilisi]"
+  },
+  "Asia/Tehran": {
+   "offsets": "+03:30 +03:30 +03:30",
+   "zoned_at": "2023-11-15T01:43:20+03:30[Asia/Tehran]"
+  },
+  "Asia/Tel_Aviv": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Asia/Tel_Aviv]"
+  },
+  "Asia/Thimbu": {
+   "offsets": "+05:30 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Thimbu]"
+  },
+  "Asia/Thimphu": {
+   "offsets": "+05:30 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Thimphu]"
+  },
+  "Asia/Tokyo": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Tokyo]"
+  },
+  "Asia/Tomsk": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Tomsk]"
+  },
+  "Asia/Ujung_Pandang": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Ujung_Pandang]"
+  },
+  "Asia/Ulaanbaatar": {
+   "offsets": "+07 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Ulaanbaatar]"
+  },
+  "Asia/Ulan_Bator": {
+   "offsets": "+07 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Asia/Ulan_Bator]"
+  },
+  "Asia/Urumqi": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Asia/Urumqi]"
+  },
+  "Asia/Ust-Nera": {
+   "offsets": "+09 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Asia/Ust-Nera]"
+  },
+  "Asia/Vientiane": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Asia/Vientiane]"
+  },
+  "Asia/Vladivostok": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Asia/Vladivostok]"
+  },
+  "Asia/Yakutsk": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Yakutsk]"
+  },
+  "Asia/Yangon": {
+   "offsets": "+06:30 +06:30 +06:30",
+   "zoned_at": "2023-11-15T04:43:20+06:30[Asia/Yangon]"
+  },
+  "Asia/Yekaterinburg": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Asia/Yekaterinburg]"
+  },
+  "Asia/Yerevan": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Asia/Yerevan]"
+  },
+  "Atlantic/Azores": {
+   "offsets": "-01 -01 +00",
+   "zoned_at": "2023-11-14T21:13:20-01:00[Atlantic/Azores]"
+  },
+  "Atlantic/Bermuda": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[Atlantic/Bermuda]"
+  },
+  "Atlantic/Canary": {
+   "offsets": "+00 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/Canary]"
+  },
+  "Atlantic/Cape_Verde": {
+   "offsets": "-02 -01 -01",
+   "zoned_at": "2023-11-14T21:13:20-01:00[Atlantic/Cape_Verde]"
+  },
+  "Atlantic/Faeroe": {
+   "offsets": "+00 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/Faeroe]"
+  },
+  "Atlantic/Faroe": {
+   "offsets": "+00 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/Faroe]"
+  },
+  "Atlantic/Jan_Mayen": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Atlantic/Jan_Mayen]"
+  },
+  "Atlantic/Madeira": {
+   "offsets": "+00 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/Madeira]"
+  },
+  "Atlantic/Reykjavik": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/Reykjavik]"
+  },
+  "Atlantic/South_Georgia": {
+   "offsets": "-02 -02 -02",
+   "zoned_at": "2023-11-14T20:13:20-02:00[Atlantic/South_Georgia]"
+  },
+  "Atlantic/St_Helena": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Atlantic/St_Helena]"
+  },
+  "Atlantic/Stanley": {
+   "offsets": "-04 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Atlantic/Stanley]"
+  },
+  "Australia/ACT": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/ACT]"
+  },
+  "Australia/Adelaide": {
+   "offsets": "+09:30 +10:30 +09:30",
+   "zoned_at": "2023-11-15T08:43:20+10:30[Australia/Adelaide]"
+  },
+  "Australia/Brisbane": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Australia/Brisbane]"
+  },
+  "Australia/Broken_Hill": {
+   "offsets": "+09:30 +10:30 +09:30",
+   "zoned_at": "2023-11-15T08:43:20+10:30[Australia/Broken_Hill]"
+  },
+  "Australia/Canberra": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Canberra]"
+  },
+  "Australia/Currie": {
+   "offsets": "+11 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Currie]"
+  },
+  "Australia/Darwin": {
+   "offsets": "+09:30 +09:30 +09:30",
+   "zoned_at": "2023-11-15T07:43:20+09:30[Australia/Darwin]"
+  },
+  "Australia/Eucla": {
+   "offsets": "+08:45 +08:45 +08:45",
+   "zoned_at": "2023-11-15T06:58:20+08:45[Australia/Eucla]"
+  },
+  "Australia/Hobart": {
+   "offsets": "+11 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Hobart]"
+  },
+  "Australia/LHI": {
+   "offsets": "+10 +11 +10:30",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/LHI]"
+  },
+  "Australia/Lindeman": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Australia/Lindeman]"
+  },
+  "Australia/Lord_Howe": {
+   "offsets": "+10 +11 +10:30",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Lord_Howe]"
+  },
+  "Australia/Melbourne": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Melbourne]"
+  },
+  "Australia/NSW": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/NSW]"
+  },
+  "Australia/North": {
+   "offsets": "+09:30 +09:30 +09:30",
+   "zoned_at": "2023-11-15T07:43:20+09:30[Australia/North]"
+  },
+  "Australia/Perth": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Australia/Perth]"
+  },
+  "Australia/Queensland": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Australia/Queensland]"
+  },
+  "Australia/South": {
+   "offsets": "+09:30 +10:30 +09:30",
+   "zoned_at": "2023-11-15T08:43:20+10:30[Australia/South]"
+  },
+  "Australia/Sydney": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Sydney]"
+  },
+  "Australia/Tasmania": {
+   "offsets": "+11 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Tasmania]"
+  },
+  "Australia/Victoria": {
+   "offsets": "+10 +11 +10",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Australia/Victoria]"
+  },
+  "Australia/West": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Australia/West]"
+  },
+  "Australia/Yancowinna": {
+   "offsets": "+09:30 +10:30 +09:30",
+   "zoned_at": "2023-11-15T08:43:20+10:30[Australia/Yancowinna]"
+  },
+  "Brazil/Acre": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Brazil/Acre]"
+  },
+  "Brazil/DeNoronha": {
+   "offsets": "-02 -02 -02",
+   "zoned_at": "2023-11-14T20:13:20-02:00[Brazil/DeNoronha]"
+  },
+  "Brazil/East": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Brazil/East]"
+  },
+  "Brazil/West": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[Brazil/West]"
+  },
+  "CET": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[CET]"
+  },
+  "CST6CDT": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[CST6CDT]"
+  },
+  "Canada/Atlantic": {
+   "offsets": "-04 -04 -03",
+   "zoned_at": "2023-11-14T18:13:20-04:00[Canada/Atlantic]"
+  },
+  "Canada/Central": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[Canada/Central]"
+  },
+  "Canada/Eastern": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Canada/Eastern]"
+  },
+  "Canada/Mountain": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[Canada/Mountain]"
+  },
+  "Canada/Newfoundland": {
+   "offsets": "-03:30 -03:30 -02:30",
+   "zoned_at": "2023-11-14T18:43:20-03:30[Canada/Newfoundland]"
+  },
+  "Canada/Pacific": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[Canada/Pacific]"
+  },
+  "Canada/Saskatchewan": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[Canada/Saskatchewan]"
+  },
+  "Canada/Yukon": {
+   "offsets": "-08 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[Canada/Yukon]"
+  },
+  "Chile/Continental": {
+   "offsets": "-03 -03 -04",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Chile/Continental]"
+  },
+  "Chile/EasterIsland": {
+   "offsets": "-06 -05 -06",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Chile/EasterIsland]"
+  },
+  "Cuba": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Cuba]"
+  },
+  "EET": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[EET]"
+  },
+  "EST": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[EST]"
+  },
+  "EST5EDT": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[EST5EDT]"
+  },
+  "Egypt": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Egypt]"
+  },
+  "Eire": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Eire]"
+  },
+  "Etc/GMT": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/GMT]"
+  },
+  "Etc/GMT+0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/GMT+0]"
+  },
+  "Etc/GMT+1": {
+   "offsets": "-01 -01 -01",
+   "zoned_at": "2023-11-14T21:13:20-01:00[Etc/GMT+1]"
+  },
+  "Etc/GMT+10": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[Etc/GMT+10]"
+  },
+  "Etc/GMT+11": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[Etc/GMT+11]"
+  },
+  "Etc/GMT+12": {
+   "offsets": "-12 -12 -12",
+   "zoned_at": "2023-11-14T10:13:20-12:00[Etc/GMT+12]"
+  },
+  "Etc/GMT+2": {
+   "offsets": "-02 -02 -02",
+   "zoned_at": "2023-11-14T20:13:20-02:00[Etc/GMT+2]"
+  },
+  "Etc/GMT+3": {
+   "offsets": "-03 -03 -03",
+   "zoned_at": "2023-11-14T19:13:20-03:00[Etc/GMT+3]"
+  },
+  "Etc/GMT+4": {
+   "offsets": "-04 -04 -04",
+   "zoned_at": "2023-11-14T18:13:20-04:00[Etc/GMT+4]"
+  },
+  "Etc/GMT+5": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Etc/GMT+5]"
+  },
+  "Etc/GMT+6": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[Etc/GMT+6]"
+  },
+  "Etc/GMT+7": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[Etc/GMT+7]"
+  },
+  "Etc/GMT+8": {
+   "offsets": "-08 -08 -08",
+   "zoned_at": "2023-11-14T14:13:20-08:00[Etc/GMT+8]"
+  },
+  "Etc/GMT+9": {
+   "offsets": "-09 -09 -09",
+   "zoned_at": "2023-11-14T13:13:20-09:00[Etc/GMT+9]"
+  },
+  "Etc/GMT-0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/GMT-0]"
+  },
+  "Etc/GMT-1": {
+   "offsets": "+01 +01 +01",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Etc/GMT-1]"
+  },
+  "Etc/GMT-10": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Etc/GMT-10]"
+  },
+  "Etc/GMT-11": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Etc/GMT-11]"
+  },
+  "Etc/GMT-12": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Etc/GMT-12]"
+  },
+  "Etc/GMT-13": {
+   "offsets": "+13 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Etc/GMT-13]"
+  },
+  "Etc/GMT-14": {
+   "offsets": "+14 +14 +14",
+   "zoned_at": "2023-11-15T12:13:20+14:00[Etc/GMT-14]"
+  },
+  "Etc/GMT-2": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Etc/GMT-2]"
+  },
+  "Etc/GMT-3": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Etc/GMT-3]"
+  },
+  "Etc/GMT-4": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Etc/GMT-4]"
+  },
+  "Etc/GMT-5": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Etc/GMT-5]"
+  },
+  "Etc/GMT-6": {
+   "offsets": "+06 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Etc/GMT-6]"
+  },
+  "Etc/GMT-7": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Etc/GMT-7]"
+  },
+  "Etc/GMT-8": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Etc/GMT-8]"
+  },
+  "Etc/GMT-9": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Etc/GMT-9]"
+  },
+  "Etc/GMT0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/GMT0]"
+  },
+  "Etc/Greenwich": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/Greenwich]"
+  },
+  "Etc/UCT": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/UCT]"
+  },
+  "Etc/UTC": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/UTC]"
+  },
+  "Etc/Universal": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/Universal]"
+  },
+  "Etc/Zulu": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Etc/Zulu]"
+  },
+  "Europe/Amsterdam": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Amsterdam]"
+  },
+  "Europe/Andorra": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Andorra]"
+  },
+  "Europe/Astrakhan": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Europe/Astrakhan]"
+  },
+  "Europe/Athens": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Athens]"
+  },
+  "Europe/Belfast": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Belfast]"
+  },
+  "Europe/Belgrade": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Belgrade]"
+  },
+  "Europe/Berlin": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Berlin]"
+  },
+  "Europe/Bratislava": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Bratislava]"
+  },
+  "Europe/Brussels": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Brussels]"
+  },
+  "Europe/Bucharest": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Bucharest]"
+  },
+  "Europe/Budapest": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Budapest]"
+  },
+  "Europe/Busingen": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Busingen]"
+  },
+  "Europe/Chisinau": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Chisinau]"
+  },
+  "Europe/Copenhagen": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Copenhagen]"
+  },
+  "Europe/Dublin": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Dublin]"
+  },
+  "Europe/Gibraltar": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Gibraltar]"
+  },
+  "Europe/Guernsey": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Guernsey]"
+  },
+  "Europe/Helsinki": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Helsinki]"
+  },
+  "Europe/Isle_of_Man": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Isle_of_Man]"
+  },
+  "Europe/Istanbul": {
+   "offsets": "+02 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Istanbul]"
+  },
+  "Europe/Jersey": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Jersey]"
+  },
+  "Europe/Kaliningrad": {
+   "offsets": "+03 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Kaliningrad]"
+  },
+  "Europe/Kiev": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Kiev]"
+  },
+  "Europe/Kirov": {
+   "offsets": "+04 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Kirov]"
+  },
+  "Europe/Kyiv": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Kyiv]"
+  },
+  "Europe/Lisbon": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/Lisbon]"
+  },
+  "Europe/Ljubljana": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Ljubljana]"
+  },
+  "Europe/London": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Europe/London]"
+  },
+  "Europe/Luxembourg": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Luxembourg]"
+  },
+  "Europe/Madrid": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Madrid]"
+  },
+  "Europe/Malta": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Malta]"
+  },
+  "Europe/Mariehamn": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Mariehamn]"
+  },
+  "Europe/Minsk": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Minsk]"
+  },
+  "Europe/Monaco": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Monaco]"
+  },
+  "Europe/Moscow": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Moscow]"
+  },
+  "Europe/Nicosia": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Nicosia]"
+  },
+  "Europe/Oslo": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Oslo]"
+  },
+  "Europe/Paris": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Paris]"
+  },
+  "Europe/Podgorica": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Podgorica]"
+  },
+  "Europe/Prague": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Prague]"
+  },
+  "Europe/Riga": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Riga]"
+  },
+  "Europe/Rome": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Rome]"
+  },
+  "Europe/Samara": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Europe/Samara]"
+  },
+  "Europe/San_Marino": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/San_Marino]"
+  },
+  "Europe/Sarajevo": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Sarajevo]"
+  },
+  "Europe/Saratov": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Europe/Saratov]"
+  },
+  "Europe/Simferopol": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Simferopol]"
+  },
+  "Europe/Skopje": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Skopje]"
+  },
+  "Europe/Sofia": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Sofia]"
+  },
+  "Europe/Stockholm": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Stockholm]"
+  },
+  "Europe/Tallinn": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Tallinn]"
+  },
+  "Europe/Tirane": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Tirane]"
+  },
+  "Europe/Tiraspol": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Tiraspol]"
+  },
+  "Europe/Ulyanovsk": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Europe/Ulyanovsk]"
+  },
+  "Europe/Uzhgorod": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Uzhgorod]"
+  },
+  "Europe/Vaduz": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Vaduz]"
+  },
+  "Europe/Vatican": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Vatican]"
+  },
+  "Europe/Vienna": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Vienna]"
+  },
+  "Europe/Vilnius": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Vilnius]"
+  },
+  "Europe/Volgograd": {
+   "offsets": "+04 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Europe/Volgograd]"
+  },
+  "Europe/Warsaw": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Warsaw]"
+  },
+  "Europe/Zagreb": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Zagreb]"
+  },
+  "Europe/Zaporozhye": {
+   "offsets": "+03 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Europe/Zaporozhye]"
+  },
+  "Europe/Zurich": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Zurich]"
+  },
+  "Factory": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Factory]"
+  },
+  "GB": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GB]"
+  },
+  "GB-Eire": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GB-Eire]"
+  },
+  "GMT": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GMT]"
+  },
+  "GMT+0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GMT+0]"
+  },
+  "GMT-0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GMT-0]"
+  },
+  "GMT0": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[GMT0]"
+  },
+  "Greenwich": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Greenwich]"
+  },
+  "HST": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[HST]"
+  },
+  "Hongkong": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Hongkong]"
+  },
+  "Iceland": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Iceland]"
+  },
+  "Indian/Antananarivo": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Indian/Antananarivo]"
+  },
+  "Indian/Chagos": {
+   "offsets": "+05 +06 +06",
+   "zoned_at": "2023-11-15T04:13:20+06:00[Indian/Chagos]"
+  },
+  "Indian/Christmas": {
+   "offsets": "+07 +07 +07",
+   "zoned_at": "2023-11-15T05:13:20+07:00[Indian/Christmas]"
+  },
+  "Indian/Cocos": {
+   "offsets": "+06:30 +06:30 +06:30",
+   "zoned_at": "2023-11-15T04:43:20+06:30[Indian/Cocos]"
+  },
+  "Indian/Comoro": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Indian/Comoro]"
+  },
+  "Indian/Kerguelen": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Indian/Kerguelen]"
+  },
+  "Indian/Mahe": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Indian/Mahe]"
+  },
+  "Indian/Maldives": {
+   "offsets": "+05 +05 +05",
+   "zoned_at": "2023-11-15T03:13:20+05:00[Indian/Maldives]"
+  },
+  "Indian/Mauritius": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Indian/Mauritius]"
+  },
+  "Indian/Mayotte": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Indian/Mayotte]"
+  },
+  "Indian/Reunion": {
+   "offsets": "+04 +04 +04",
+   "zoned_at": "2023-11-15T02:13:20+04:00[Indian/Reunion]"
+  },
+  "Iran": {
+   "offsets": "+03:30 +03:30 +03:30",
+   "zoned_at": "2023-11-15T01:43:20+03:30[Iran]"
+  },
+  "Israel": {
+   "offsets": "+02 +02 +03",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Israel]"
+  },
+  "Jamaica": {
+   "offsets": "-05 -05 -05",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Jamaica]"
+  },
+  "Japan": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Japan]"
+  },
+  "Kwajalein": {
+   "offsets": "-12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Kwajalein]"
+  },
+  "Libya": {
+   "offsets": "+02 +02 +02",
+   "zoned_at": "2023-11-15T00:13:20+02:00[Libya]"
+  },
+  "MET": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[MET]"
+  },
+  "MST": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[MST]"
+  },
+  "MST7MDT": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[MST7MDT]"
+  },
+  "Mexico/BajaNorte": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[Mexico/BajaNorte]"
+  },
+  "Mexico/BajaSur": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[Mexico/BajaSur]"
+  },
+  "Mexico/General": {
+   "offsets": "-06 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[Mexico/General]"
+  },
+  "NZ": {
+   "offsets": "+12 +13 +12",
+   "zoned_at": "2023-11-15T11:13:20+13:00[NZ]"
+  },
+  "NZ-CHAT": {
+   "offsets": "+12:45 +13:45 +12:45",
+   "zoned_at": "2023-11-15T11:58:20+13:45[NZ-CHAT]"
+  },
+  "Navajo": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[Navajo]"
+  },
+  "PRC": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[PRC]"
+  },
+  "PST8PDT": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[PST8PDT]"
+  },
+  "Pacific/Apia": {
+   "offsets": "-11 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Apia]"
+  },
+  "Pacific/Auckland": {
+   "offsets": "+12 +13 +12",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Auckland]"
+  },
+  "Pacific/Bougainville": {
+   "offsets": "+10 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Bougainville]"
+  },
+  "Pacific/Chatham": {
+   "offsets": "+12:45 +13:45 +12:45",
+   "zoned_at": "2023-11-15T11:58:20+13:45[Pacific/Chatham]"
+  },
+  "Pacific/Chuuk": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Chuuk]"
+  },
+  "Pacific/Easter": {
+   "offsets": "-06 -05 -06",
+   "zoned_at": "2023-11-14T17:13:20-05:00[Pacific/Easter]"
+  },
+  "Pacific/Efate": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Efate]"
+  },
+  "Pacific/Enderbury": {
+   "offsets": "-12 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Enderbury]"
+  },
+  "Pacific/Fakaofo": {
+   "offsets": "-11 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Fakaofo]"
+  },
+  "Pacific/Fiji": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Fiji]"
+  },
+  "Pacific/Funafuti": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Funafuti]"
+  },
+  "Pacific/Galapagos": {
+   "offsets": "-05 -06 -06",
+   "zoned_at": "2023-11-14T16:13:20-06:00[Pacific/Galapagos]"
+  },
+  "Pacific/Gambier": {
+   "offsets": "-09 -09 -09",
+   "zoned_at": "2023-11-14T13:13:20-09:00[Pacific/Gambier]"
+  },
+  "Pacific/Guadalcanal": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Guadalcanal]"
+  },
+  "Pacific/Guam": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Guam]"
+  },
+  "Pacific/Honolulu": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[Pacific/Honolulu]"
+  },
+  "Pacific/Johnston": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[Pacific/Johnston]"
+  },
+  "Pacific/Kanton": {
+   "offsets": "-12 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Kanton]"
+  },
+  "Pacific/Kiritimati": {
+   "offsets": "-10:40 +14 +14",
+   "zoned_at": "2023-11-15T12:13:20+14:00[Pacific/Kiritimati]"
+  },
+  "Pacific/Kosrae": {
+   "offsets": "+12 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Kosrae]"
+  },
+  "Pacific/Kwajalein": {
+   "offsets": "-12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Kwajalein]"
+  },
+  "Pacific/Majuro": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Majuro]"
+  },
+  "Pacific/Marquesas": {
+   "offsets": "-09:30 -09:30 -09:30",
+   "zoned_at": "2023-11-14T12:43:20-09:30[Pacific/Marquesas]"
+  },
+  "Pacific/Midway": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[Pacific/Midway]"
+  },
+  "Pacific/Nauru": {
+   "offsets": "+11:30 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Nauru]"
+  },
+  "Pacific/Niue": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[Pacific/Niue]"
+  },
+  "Pacific/Norfolk": {
+   "offsets": "+11:30 +12 +11",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Norfolk]"
+  },
+  "Pacific/Noumea": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Noumea]"
+  },
+  "Pacific/Pago_Pago": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[Pacific/Pago_Pago]"
+  },
+  "Pacific/Palau": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[Pacific/Palau]"
+  },
+  "Pacific/Pitcairn": {
+   "offsets": "-08:30 -08 -08",
+   "zoned_at": "2023-11-14T14:13:20-08:00[Pacific/Pitcairn]"
+  },
+  "Pacific/Pohnpei": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Pohnpei]"
+  },
+  "Pacific/Ponape": {
+   "offsets": "+11 +11 +11",
+   "zoned_at": "2023-11-15T09:13:20+11:00[Pacific/Ponape]"
+  },
+  "Pacific/Port_Moresby": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Port_Moresby]"
+  },
+  "Pacific/Rarotonga": {
+   "offsets": "-10:30 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[Pacific/Rarotonga]"
+  },
+  "Pacific/Saipan": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Saipan]"
+  },
+  "Pacific/Samoa": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[Pacific/Samoa]"
+  },
+  "Pacific/Tahiti": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[Pacific/Tahiti]"
+  },
+  "Pacific/Tarawa": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Tarawa]"
+  },
+  "Pacific/Tongatapu": {
+   "offsets": "+13 +13 +13",
+   "zoned_at": "2023-11-15T11:13:20+13:00[Pacific/Tongatapu]"
+  },
+  "Pacific/Truk": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Truk]"
+  },
+  "Pacific/Wake": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Wake]"
+  },
+  "Pacific/Wallis": {
+   "offsets": "+12 +12 +12",
+   "zoned_at": "2023-11-15T10:13:20+12:00[Pacific/Wallis]"
+  },
+  "Pacific/Yap": {
+   "offsets": "+10 +10 +10",
+   "zoned_at": "2023-11-15T08:13:20+10:00[Pacific/Yap]"
+  },
+  "Poland": {
+   "offsets": "+01 +01 +02",
+   "zoned_at": "2023-11-14T23:13:20+01:00[Poland]"
+  },
+  "Portugal": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Portugal]"
+  },
+  "ROC": {
+   "offsets": "+08 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[ROC]"
+  },
+  "ROK": {
+   "offsets": "+09 +09 +09",
+   "zoned_at": "2023-11-15T07:13:20+09:00[ROK]"
+  },
+  "Singapore": {
+   "offsets": "+07:30 +08 +08",
+   "zoned_at": "2023-11-15T06:13:20+08:00[Singapore]"
+  },
+  "Turkey": {
+   "offsets": "+02 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[Turkey]"
+  },
+  "UCT": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[UCT]"
+  },
+  "US/Alaska": {
+   "offsets": "-10 -09 -08",
+   "zoned_at": "2023-11-14T13:13:20-09:00[US/Alaska]"
+  },
+  "US/Aleutian": {
+   "offsets": "-11 -10 -09",
+   "zoned_at": "2023-11-14T12:13:20-10:00[US/Aleutian]"
+  },
+  "US/Arizona": {
+   "offsets": "-07 -07 -07",
+   "zoned_at": "2023-11-14T15:13:20-07:00[US/Arizona]"
+  },
+  "US/Central": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[US/Central]"
+  },
+  "US/East-Indiana": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[US/East-Indiana]"
+  },
+  "US/Eastern": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[US/Eastern]"
+  },
+  "US/Hawaii": {
+   "offsets": "-10 -10 -10",
+   "zoned_at": "2023-11-14T12:13:20-10:00[US/Hawaii]"
+  },
+  "US/Indiana-Starke": {
+   "offsets": "-06 -06 -05",
+   "zoned_at": "2023-11-14T16:13:20-06:00[US/Indiana-Starke]"
+  },
+  "US/Michigan": {
+   "offsets": "-05 -05 -04",
+   "zoned_at": "2023-11-14T17:13:20-05:00[US/Michigan]"
+  },
+  "US/Mountain": {
+   "offsets": "-07 -07 -06",
+   "zoned_at": "2023-11-14T15:13:20-07:00[US/Mountain]"
+  },
+  "US/Pacific": {
+   "offsets": "-08 -08 -07",
+   "zoned_at": "2023-11-14T14:13:20-08:00[US/Pacific]"
+  },
+  "US/Samoa": {
+   "offsets": "-11 -11 -11",
+   "zoned_at": "2023-11-14T11:13:20-11:00[US/Samoa]"
+  },
+  "UTC": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
+  },
+  "Universal": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Universal]"
+  },
+  "W-SU": {
+   "offsets": "+03 +03 +03",
+   "zoned_at": "2023-11-15T01:13:20+03:00[W-SU]"
+  },
+  "WET": {
+   "offsets": "+01 +00 +01",
+   "zoned_at": "2023-11-14T22:13:20+00:00[WET]"
+  },
+  "Zulu": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20+00:00[Zulu]"
+  },
+  "Etc/Unknown": {
+   "offsets": "+00 +00 +00",
+   "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
+  }
+ }
 }

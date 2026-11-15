@@ -32,14 +32,6 @@ error("signed_duration_convert_system_time")
 error("tz_env_colon_invalid_utf8")
 
 
-def k64(c, n):
-    return c.k(n, "i64")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 @fn(
     "signed_duration_system_until",
     [("time1", SYSTEM_TIME), ("time2", SYSTEM_TIME)],
@@ -52,7 +44,7 @@ def signed_duration_system_until(c):
     i64s' difference exceeds an i64), the nanoseconds' given its sign, and its seconds within a signed duration's
     (`-i64::MAX` to `i64::MAX`: the unsigned duration of either direction is at most `i64::MAX` seconds)."""
     t = lambda which, f: c.get(c.p(which), f)  # noqa: E731
-    i128 = lambda n: c.call("i128_from_i64", k64(c, n))  # noqa: E731
+    i128 = lambda n: c.call("i128_from_i64", c.k64(n))  # noqa: E731
     v = c.v
     return c.seq(
         c.let(
@@ -66,17 +58,17 @@ def signed_duration_system_until(c):
         c.let("dn", c.sub(t("time2", "nanoseconds"), t("time1", "nanoseconds"))),
         # the nanoseconds take the seconds' sign (a signed duration's parts share it)
         c.if_(
-            c.and_(c.call("i128_lt", i128(0), v("ds")), c.lt(v("dn"), k32(c, 0))),
+            c.and_(c.call("i128_lt", i128(0), v("ds")), c.lt(v("dn"), c.k32(0))),
             c.seq(
                 c.set(v("ds"), c.call("i128_sub", v("ds"), i128(1))),
-                c.set(v("dn"), c.add(v("dn"), k32(c, NANOS_PER_SEC))),
+                c.set(v("dn"), c.add(v("dn"), c.k32(NANOS_PER_SEC))),
             ),
         ),
         c.if_(
-            c.and_(c.call("i128_lt", v("ds"), i128(0)), c.gt(v("dn"), k32(c, 0))),
+            c.and_(c.call("i128_lt", v("ds"), i128(0)), c.gt(v("dn"), c.k32(0))),
             c.seq(
                 c.set(v("ds"), c.call("i128_add", v("ds"), i128(1))),
-                c.set(v("dn"), c.sub(v("dn"), k32(c, NANOS_PER_SEC))),
+                c.set(v("dn"), c.sub(v("dn"), c.k32(NANOS_PER_SEC))),
             ),
         ),
         c.match(
@@ -85,7 +77,7 @@ def signed_duration_system_until(c):
                 (
                     "some",
                     c.seq(
-                        c.if_(c.eq(v("secs"), k64(c, I64_MIN)), c.fail("signed_duration_convert_system_time")),
+                        c.if_(c.eq(v("secs"), c.k64(I64_MIN)), c.fail("signed_duration_convert_system_time")),
                         c.ret(c.new(SD, secs=v("secs"), nanos=v("dn"))),
                     ),
                 ),
@@ -97,7 +89,7 @@ def signed_duration_system_until(c):
 
 
 def _epoch(c):
-    return c.new(SYSTEM_TIME, seconds=k64(c, 0), nanoseconds=k32(c, 0))
+    return c.new(SYSTEM_TIME, seconds=c.k64(0), nanoseconds=c.k32(0))
 
 
 @fn(
@@ -118,12 +110,12 @@ def _from_timestamp(c, ts):
     """The system time of the timestamp `ts()` (a thunk): the Unix epoch plus or minus its duration, whose
     nanoseconds a `timespec` keeps non-negative."""
     return c.if_(
-        c.lt(c.get(ts(), "nanosecond"), k32(c, 0)),
+        c.lt(c.get(ts(), "nanosecond"), c.k32(0)),
         c.ret(
             c.new(
                 SYSTEM_TIME,
-                seconds=c.sub(c.get(ts(), "second"), k64(c, 1)),
-                nanoseconds=c.add(c.get(ts(), "nanosecond"), k32(c, NANOS_PER_SEC)),
+                seconds=c.sub(c.get(ts(), "second"), c.k64(1)),
+                nanoseconds=c.add(c.get(ts(), "nanosecond"), c.k32(NANOS_PER_SEC)),
             )
         ),
         c.ret(c.new(SYSTEM_TIME, seconds=c.get(ts(), "second"), nanoseconds=c.get(ts(), "nanosecond"))),
@@ -149,15 +141,15 @@ def zoned_to_system_time(c):
 )
 def tz_env_parse(c):
     n = lambda: c.call("bytes_len", c.p("value"))  # noqa: E731
-    colon = c.and_(c.gt(n(), k64(c, 0)), c.eq(c.call("bytes_byte", c.p("value"), k64(c, 0)), c.k(ord(":"), "i32")))
+    colon = c.and_(c.gt(n(), c.k64(0)), c.eq(c.call("bytes_byte", c.p("value"), c.k64(0)), c.k(ord(":"), "i32")))
     implementation = c.seq(
         c.if_(
-            c.not_(c.call("tzif_utf8_valid", c.p("value"), k64(c, 1), n())),
+            c.not_(c.call("tzif_utf8_valid", c.p("value"), c.k64(1), n())),
             c.fail("tz_env_colon_invalid_utf8"),
         ),
-        c.ret(c.enum(TZ_ENV, "implementation", c.call("bytes_text", c.p("value"), k64(c, 1), n()))),
+        c.ret(c.enum(TZ_ENV, "implementation", c.call("bytes_text", c.p("value"), c.k64(1), n()))),
     )
-    rule = c.ret(c.enum(TZ_ENV, "rule", c.call("posix_tz_parse", c.call("bytes_text", c.p("value"), k64(c, 0), n()))))
+    rule = c.ret(c.enum(TZ_ENV, "rule", c.call("posix_tz_parse", c.call("bytes_text", c.p("value"), c.k64(0), n()))))
     return c.if_(colon, implementation, rule)
 
 

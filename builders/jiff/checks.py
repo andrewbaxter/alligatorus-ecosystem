@@ -8,10 +8,11 @@ An expected value is a JSON value of the function's return type (an int, a float
 a fallible function's is `{"ok": value}` or `{"err": [variant, payload]}` (payload null without one).
 
 A text (spec.KIT_TYPES) is a JSON string: the root's `string(value)` is the target's string of it (what a kit's
-exported function takes and returns), `text(value)` the kit's `text` of it (what a struct holds) and `text_out(x)`
-a kit `text` as the target's string; texts compare by the kit's `text_eq`. A printer's case has no argument for its
-sink: the root's `sink()` is the target's buffer argument (None where the exported form has no sink parameter) and
-the expected value is the printed text.
+exported function takes, and a printer's returns), `text(value)` the kit's `text` of it (what a struct holds and a
+function returns) and `text_out(x)` the kit's `text_to_string` of a kit `text` (the result union of the target's
+string, or the error `text_invalid_utf8`); texts compare by the kit's `text_eq` (a text not UTF-8 differs). A
+printer's case has no argument for its sink: the root's `sink()` is the target's buffer argument (None where the
+exported form has no sink parameter) and the expected value is the printed text.
 
 A list (dynamic-only: spec.list_) is a JSON array (the root's `list_type(ty)` makes its type); a `bytes` value is a
 fixture's name (spec.FIXTURES), compared with tz.py's `bytes_eq`.
@@ -73,11 +74,16 @@ def const(e, body, ty, value):
 
 def _differs(e, body, numbers, ty, got, value, public=False):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`
-    (`public`: a text is the target's string, an exported function's result, else the kit's `text`). `numbers`
+    (`public`: a text is the target's string, a printer's result, else the kit's `text`). `numbers`
     numbers the payload bindings made (the case's: a root's names depend on its cases alone)."""
     if ty == "text":
-        text = got() if public else body.text_out(got())
-        return e.not_(e.call(body.fn("text_eq"), e.tup(text, body.string(value))))
+        if public:
+            return e.not_(e.call(body.fn("text_eq"), e.tup(got(), body.string(value))))
+        name = "__t" + str(next(numbers))
+        same = e.not_(e.call(body.fn("text_eq"), e.tup(e.v(name), body.string(value))))
+        return e.match_of(
+            body.text_out(got()), name, None, e.p("ok", same), e.p("err", e.mb.as_(e.b(True), body.prim("bool")))
+        )
     if ty == "i128":
         return e.not_(e.call(body.fn("i128_eq"), e.tup(got(), _i128(e, body, value))))
     if ty == "bytes":
@@ -156,17 +162,59 @@ def case_stmt(e, body, index, case, expected):
     call = e.call(body.fn(f.name), args[0] if len(args) == 1 else e.tup(*args))
     name = "c" + str(index)
     ret = "text" if spec.is_printer(f) else f.ret
+    public = spec.is_printer(f)
     if not f.fallible:
         return e.seq(
             e.let(name, call),
-            e.if_only(_differs(e, body, numbers, ret, lambda: e.v(name), expected, public=True), body.fail(index)),
+            e.if_only(_differs(e, body, numbers, ret, lambda: e.v(name), expected, public=public), body.fail(index)),
         )
     if "ok" in expected:
         ok = e.if_only(
-            _differs(e, body, numbers, ret, lambda: e.v(name + "_v"), expected["ok"], public=True), body.fail(index)
+            _differs(e, body, numbers, ret, lambda: e.v(name + "_v"), expected["ok"], public=public), body.fail(index)
         )
         err = body.fail(index)
     else:
         ok = body.fail(index)
         err = _check_err(e, body, numbers, index, name + "_v", expected["err"])
     return e.match_of(call, name + "_v", None, e.p("ok", ok), e.p("err", err))
+
+
+# The kits' `text_to_string` checks, after the cases of the root UTF8_ROOT (numbered on from them): each fixture's
+# bytes as a text (`bytes_text`) converted, the string when they are UTF-8 (Rust's `str::from_utf8`, which Python's
+# strict decoding agrees with: no overlong forms, surrogates or code points past U+10FFFF), else the error
+# `text_invalid_utf8`.
+UTF8_ROOT = ("text", 0)
+UTF8_BYTES = [
+    b"abc",
+    "é日本語".encode(),
+    "\U0001f600\U0010ffff\ud7ff\ue000".encode(),
+    b"\xc3",
+    b"\xa9",
+    b"a\xe6\x97",
+    b"\xc0\xaf",
+    b"\xe0\x80\xaf",
+    b"\xed\xa0\x80",
+    b"\xf4\x90\x80\x80",
+    b"\xf8\x88\x80\x80\x80",
+    b"\xff",
+]
+UTF8_FIXTURES = [spec.fixture_of(data) for data in UTF8_BYTES]
+
+
+def utf8_stmt(e, body, index, fx):
+    """The statement of the `text_to_string` check (index `index`) of the fixture `fx`."""
+    data = spec.FIXTURES[fx]
+    n = lambda value: core.int_const(e, value, lambda: body.prim("i64"))  # noqa: E731
+    text = e.call(body.fn("bytes_text"), e.tup(body.fixture(fx), n(0), n(len(data))))
+    name = "u" + str(index) + "_v"
+    try:
+        want = data.decode("utf-8")
+    except UnicodeDecodeError:
+        want = None
+    if want is None:
+        err = _check_err(e, body, itertools.count(1), index, name, ["text_invalid_utf8", None])
+        ok = body.fail(index)
+    else:
+        same = e.call(body.fn("text_eq"), e.tup(e.v(name), body.string(want)))
+        ok, err = e.if_only(e.not_(same), body.fail(index)), body.fail(index)
+    return e.match_of(body.text_out(text), name, None, e.p("ok", ok), e.p("err", err))

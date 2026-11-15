@@ -24,11 +24,6 @@ kit_fn("sink_push", [("w", SINK), ("b", "i32")], "i64")
 kit_fn("sink_len", [("w", SINK)], "i64")
 
 
-# zic.py's (its module keeps this import; every other area uses Ctx.k64)
-def k64(c, n):
-    return c.k64(n)
-
-
 def byte(c, ch):
     """The byte of the ASCII character `ch` as an i32 constant."""
     return c.k(ord(ch), "i32")

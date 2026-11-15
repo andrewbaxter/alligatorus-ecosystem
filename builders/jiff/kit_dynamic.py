@@ -16,9 +16,10 @@ Text (spec.KIT_TYPES): a `text` (and `bytes`, binary data, taken as itself by th
 `list(byte)` of UTF-8 bytes (`eval.str_utf8` yields a fixed array, which no
 code can make, so its bytes are copied into a list) and a `sink` the object `jiff sink` over a `list(byte)` (`push`,
 `len`, `text`). The exported form of a function taking or returning a `text` takes and returns strings instead;
-that of a printer has no sink parameter and returns the string it printed. A `text` inside a struct stays a
-`list(byte)` (`text_to_string` reads it). `text_from_string` and `text_to_string` are exported; the kit's sink
-functions are not."""
+that of a printer has no sink parameter and returns the string it printed. A `text` result, and a `text` inside a
+struct, stays a `list(byte)`: `text_to_string` converts it, returning the result union `r_text` (the string, or the
+error `text_invalid_utf8` when the bytes are not UTF-8). `text_from_string` and `text_to_string` are exported; the
+kit's sink functions are not."""
 
 from . import kit, spec, tzdb_module
 
@@ -162,7 +163,7 @@ def _union(e, x, top, name, variants):
 
 def _sink(e, x):
     """The sink object `ob_sink`: `push(b)` appends the byte `b` (an int), `len()` its length (a long), `text()` its
-    bytes as a string (the core writes UTF-8 only: other bytes are a panic)."""
+    bytes as a string (a printer writes UTF-8 only: its texts are UTF-8, so other bytes are a bug, a panic)."""
     mb = e.mb
     items = lambda: e.fld(e.v("inner"), "items")  # noqa: E731
     x.append(e.let("ob_sink", e.def_object(e.v("d"), "jiff sink")))
@@ -174,18 +175,14 @@ def _sink(e, x):
 
     method("push", mb.types_int(), None, e.push(items(), e.call_m(e.v("arg"), "wrap", mb.types_byte())))
     method("len", e.tup(), mb.types_long(), e.seq(e.ret(e.call_m(e.fld(items(), "len"), "wrap", mb.types_long()))))
-    method("text", e.tup(), mb.types_string(), e.seq(e.ret(_utf8_string(e, items()))))
+    printed = e.p("none", e.mb.panic(e.s("jiff: a printer wrote bytes that are not UTF-8")))
+    method("text", e.tup(), mb.types_string(), e.seq(e.ret(_utf8_string(e, items(), e.p("some", e.v("__s")), printed))))
 
 
-def _utf8_string(e, bytes_):
-    """The string of the UTF-8 `bytes_` (a `list(byte)`)."""
-    return e.match_of(
-        e.call(e.eval_builtin("str_from_utf8"), bytes_),
-        "__s",
-        None,
-        e.p("some", e.v("__s")),
-        e.p("none", e.mb.panic(e.s("jiff: a text is not UTF-8"))),
-    )
+def _utf8_string(e, bytes_, some, none):
+    """A match of the string of the bytes `bytes_` (a `list(byte)`): the arm `some` over `__s` when they are UTF-8,
+    else `none`."""
+    return e.match_of(e.call(e.eval_builtin("str_from_utf8"), bytes_), "__s", None, some, none)
 
 
 def bytes_loop(e, label, index, end, *stmts):
@@ -275,16 +272,24 @@ def _kit_body(e, body, f):
 
 
 def _conversions(e, x):
-    """`text_from_string` (a string's UTF-8 bytes as a text) and `text_to_string`, functions of the set."""
+    """`text_from_string` (a string's UTF-8 bytes as a text) and `text_to_string` (a text's string in the result
+    union spec.PRINTER_RESULT, `text_invalid_utf8` when it is not UTF-8), functions of the set."""
     mb = e.mb
     from_ = e.seq(
         e.let("out", e.list_new(mb.types_byte())),
         e.foreach(e.call(mb.eval_str_utf8(), e.v("arg")), "b", e.push(e.v("out"), e.v("b"))),
         e.ret(e.v("out")),
     )
+    r = lambda: e.lower(e.v("u_" + spec.PRINTER_RESULT))  # noqa: E731
+    errs = lambda: e.lower(e.v("u_e"))  # noqa: E731
+    ok = e.mb.as_(e.call(e.fld(r(), "ok"), e.v("__s")), e.fld(r(), "type"))
+    invalid = e.mb.as_(e.call(e.fld(errs(), "text_invalid_utf8"), e.tup()), e.fld(errs(), "type"))
+    to_ = _utf8_string(
+        e, e.v("arg"), e.p("some", ok), e.p("none", e.mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type")))
+    )
     for name, arg, ret, code in [
         ("text_from_string", mb.types_string(), text_t(e), from_),
-        ("text_to_string", text_t(e), mb.types_string(), _utf8_string(e, e.v("arg"))),
+        ("text_to_string", text_t(e), e.fld(e.v("ub_" + spec.PRINTER_RESULT), "type"), to_),
     ]:
         x.append(e.let("fb_" + name, e.def_func(e.v("d"), "jiff." + name)))
         x.append(e.let("fn_" + name, e.fld(e.v("fb_" + name), "func")))
@@ -302,7 +307,7 @@ def e_string(e):
 
 def _public_code(e, f, params):
     """The exported form of `f` (`kit.public`) over its parameters `params` ({name: expression}): its `text` parameters
-    as texts, a fresh sink for a printer, its `text` result (or the printed text) as a string."""
+    as texts, a fresh sink for a printer, the printed text as a string."""
     lo = lambda name: e.lower(e.v(name))  # noqa: E731
     args = []
     for name, ty in f.params:
@@ -320,8 +325,6 @@ def _public_code(e, f, params):
 
         printed = kit.printer_result(e, lambda: lo("u_" + spec.PRINTER_RESULT), call, e.call_m0(e.v("sink"), "text"))
         return e.seq(e.let("sink", fresh), e.ret(printed))
-    if f.ret == "text":
-        return e.call(lo("fn_text_to_string"), call)
     return call
 
 
@@ -400,7 +403,7 @@ def module(e, which):
         if not kit.public(f):
             continue
         arg, params = _arg(e, top, [(n, ty) for n, ty in f.params if ty != "sink"], _public_ty)
-        ret = ret_of(f, e_string(e) if spec.is_printer(f) else _public_ty(top, f.ret), public=True)
+        ret = ret_of(f, e_string(e) if spec.is_printer(f) else kit.ty_of(top, f.ret), public=True)
         code = _public_code(e, f, params)
         x.append(e.func_impl(e.v("fbp_" + f.name), arg, e.mb.opt_some_type(ret), e.mb.opt_none_type(), e.stage(code)))
     x.append(e.finish(e.v("d")))

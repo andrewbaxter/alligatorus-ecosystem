@@ -6,14 +6,16 @@ without a payload takes `undefined`).
 Exports, by the spec's names (spec.py): every function (a function dependency, declared then
 implemented, taking its parameters as a tuple, one as itself; a fallible one returns its result union), every
 struct's type, every enum (`{type, <variant>...}`, payload-less variants), `e` and the result unions `r_<ty>`
-(`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string).
+(`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string: the result
+union `r_text`, the error `text_invalid_utf8` when the bytes are not UTF-8).
 
 Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`; binary data, `bytes`, is a
 `Uint8Array` too, taken as itself by the exported functions) and a `sink` the object
 `JiffSink`, a growable byte buffer (`items`, a `Uint8Array` doubling when full, and `n`, the bytes used). The exported
-form of a function taking or returning a `text` takes and returns js strings instead (a `TextEncoder` encodes, a
-`TextDecoder` decodes); that of a printer has no sink parameter and returns the string it printed. A `text` inside a
-struct stays a `Uint8Array` (`text_to_string` reads it). The kit's sink functions are not exported.
+form of a function taking a `text` takes a js string instead (a `TextEncoder` encodes); that of a printer has no sink
+parameter and returns the string it printed (a `TextDecoder` decodes: a printer writes UTF-8 only). A `text` result,
+and a `text` inside a struct, stays a `Uint8Array`: `text_to_string` decodes it with a fatal `TextDecoder`, its
+`TypeError` on bytes that are not UTF-8 caught as the error. The kit's sink functions are not exported.
 
 The bundled time zone database (tzdb.py, spec.KIT_TYPES `tzdb`) is the record `Jiff_tzdb` of the kit's constant data
 (`js.data_dep`s: module constants, once per app): `names` and `data`, `Uint8Array`s of the names' bytes and the TZif
@@ -208,20 +210,10 @@ def _decode(e, bytes_):
 
 
 def _text_deps(e, x):
-    """`text_from_string`, `text_to_string`, `sink_new` (an empty sink) and `sink_text` (a sink's bytes as a
-    string)."""
+    """`text_from_string`, `sink_new` (an empty sink) and `sink_text` (a sink's bytes as a string)."""
     string, text, sink = _js(e, "string"), e.v("t_text"), e.v("t_sink")
     encode = e.call_m(e.call(e.lower(e.v("enc_new")), e.tup()), "encode", e.v("s"))
     _dep(e, x, "text_from_string", "jiff_text_from_string", ["s"], _fn_t(e, [string], text), e.seq(e.ret(encode)))
-    _dep(
-        e,
-        x,
-        "text_to_string",
-        "jiff_text_to_string",
-        ["t"],
-        _fn_t(e, [e.v("t_text")], _js(e, "string")),
-        e.seq(e.ret(_decode(e, e.v("t")))),
-    )
     fresh = e.rec(p("items", e.call(e.lower(e.v("u8_new")), _num(e, SINK_CAPACITY))), p("n", _num(e, 0)))
     _dep(e, x, "sink_new", "jiff_sink_new", [], _fn_t(e, [], sink), e.seq(e.ret(e.mb.as_(fresh, e.lower(sink)))))
     used = e.call_m(e.fld(e.v("w"), "items"), "subarray", e.tup(_num(e, 0), e.fld(e.v("w"), "n")))
@@ -234,6 +226,34 @@ def _text_deps(e, x):
         _fn_t(e, [e.v("t_sink")], _js(e, "string")),
         e.seq(e.ret(_decode(e, used))),
     )
+
+
+def _text_to_string(e, x):
+    """`text_to_string` (after the unions): a text's string in the result union spec.PRINTER_RESULT, decoded by a
+    `TextDecoder("utf-8", {fatal: true})` (`TextDecoderFatal`: its `decode` throws a `TypeError` on bytes that are
+    not UTF-8, caught as the error `text_invalid_utf8`)."""
+    string, mb = _js(e, "string"), e.mb
+    _object(e, x, "type_error_t", "TypeError", [], [])
+    _object(e, x, "dec_opts_t", "TextDecoderOptions", [p("fatal", _js(e, "bool"))], [])
+    decode_t = e.call(
+        _js(e, "fn"), e.rec(p("params", e.tup(e.v("t_text"))), p("ret", string), p("throws", e.v("type_error_t")))
+    )
+    _object(e, x, "dec_fatal_t", "TextDecoderFatal", [], [p("decode", decode_t)])
+    ctor = e.call(_js(e, "ctor"), e.rec(p("params", e.tup(string, e.v("dec_opts_t"))), p("ret", e.v("dec_fatal_t"))))
+    x.append(e.let("dec_fatal_new", e.call(_js(e, "global_fn"), e.rec(p("name", e.s("TextDecoder")), p("ty", ctor)))))
+    r = lambda: e.lower(e.v("u_" + spec.PRINTER_RESULT))  # noqa: E731
+    errs = lambda: e.lower(e.v("u_e"))  # noqa: E731
+    opts = mb.as_(e.rec(p("fatal", mb.as_(e.b(True), e.lower(_js(e, "bool"))))), e.lower(e.v("dec_opts_t")))
+    decoder = e.call(e.lower(e.v("dec_fatal_new")), e.tup(mb.as_(e.s("utf-8"), e.lower(string)), opts))
+    decoded = e.call_m(decoder, "decode", e.v("t"))
+    invalid = mb.as_(e.call(e.fld(errs(), "text_invalid_utf8"), e.tup()), e.fld(errs(), "type"))
+    converted = mb.try_catch_finally(
+        mb.as_(e.call(e.fld(r(), "ok"), decoded), e.fld(r(), "type")),
+        ("__invalid", e.lower(e.v("type_error_t")), mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type"))),
+        None,
+    )
+    ty = _fn_t(e, [e.v("t_text")], e.v("ut_" + spec.PRINTER_RESULT))
+    _dep(e, x, "text_to_string", "jiff_text_to_string", ["t"], ty, e.seq(e.ret(converted)))
 
 
 def _kit_body(e, f):
@@ -321,13 +341,13 @@ def _has_system():
 
 
 def _public_ty(tb, ty):
-    """The type of `ty` in an exported form: a js string for a `text`."""
+    """The type of the parameter type `ty` in an exported form: a js string for a `text`."""
     return _js(tb.e, "string") if ty == "text" else kit.ty_of(tb, ty)
 
 
 def _public_body(e, body, f):
-    """The exported form of `f` (`kit.public`): its `text` parameters encoded, a fresh sink for a printer, its `text`
-    result (or the printed text) decoded."""
+    """The exported form of `f` (`kit.public`): its `text` parameters encoded, a fresh sink for a printer, the printed
+    text decoded."""
     args = []
     for name, ty in f.params:
         if ty == "text":
@@ -345,8 +365,6 @@ def _public_body(e, body, f):
 
         printed = kit.printer_result(e, lambda: body.union(spec.PRINTER_RESULT), call, text)
         return e.seq(fresh, e.ret(printed))
-    if f.ret == "text":
-        return e.seq(e.ret(e.call(e.lower(e.v("text_to_string")), call)))
     return e.seq(e.ret(call))
 
 
@@ -368,6 +386,7 @@ def module(e):
         x.append(e.call(_js(e, "record_impl"), e.rec(p("rec", e.v("s_" + s.name)), p("fields", fields))))
     for name, variants in kit.unions(KIT):
         _union(e, x, tb, name, variants)
+    _text_to_string(e, x)
     if _has_system():
         now_js.decls(e, x, _object)
     for f in spec.fns_for(KIT):
@@ -402,7 +421,7 @@ def module(e):
         if not kit.public(f):
             continue
         params = [(n, ty) for n, ty in f.params if ty != "sink"]
-        ret = _js(e, "string") if spec.is_printer(f) else _public_ty(tb, f.ret)
+        ret = _js(e, "string") if spec.is_printer(f) else kit.ty_of(tb, f.ret)
         if f.fallible:
             ret = e.v("ut_" + (spec.PRINTER_RESULT if spec.is_printer(f) else spec.result_name(f.ret)))
         ty = _fn_t(e, [_public_ty(tb, t_) for _, t_ in params], ret)

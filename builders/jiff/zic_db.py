@@ -57,7 +57,11 @@ def module(e):
     mb = e.mb
     want = json.loads(EXPECTED.read_text())
     jiff = lambda name: e.fld(e.v("jiff"), name)  # noqa: E731
-    string = lambda t: e.call(jiff("text_to_string"), t)  # noqa: E731
+    # a name zic_compile wrote is UTF-8 (its input's bytes): `text_to_string` fails only on a bug
+    not_utf8 = lambda: mb.panic(e.s("zic_db: a file name is not UTF-8"))  # noqa: E731
+    string = lambda t: e.match_of(  # noqa: E731
+        e.call(jiff("text_to_string"), t), "__s", None, e.p("ok", e.v("__s")), e.p("err", not_utf8())
+    )
     fail = lambda what: mb.panic(e.cat(e.s("zic_db: "), what))  # noqa: E731
     x = [
         e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)),

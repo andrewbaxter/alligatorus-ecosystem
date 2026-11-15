@@ -11,6 +11,8 @@ Exports, by the spec's names (spec.py):
 - `e`, the error union, and `r_<ty>`, the result unions: `{type, <variant>...}`, the type and a constructor per
   variant;
 - `fn_t_<name>`, every function's type;
+- `text_to_string` (and its type `fn_t_text_to_string`): a text as a string (a `str` too) in the result union
+  `r_text`, after checking its bytes are UTF-8 (the core's `tzif_utf8_valid`), else the error `text_invalid_utf8`;
 - `str_t`, `str_of` (slice-<target>.atz's `slice(u8)`: the text), `bytes_t`, `bytes_own`, `bytes_mut`, `bytes_new`
   (vec-<target>.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
 
@@ -20,8 +22,8 @@ wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs).
 Text (spec.KIT_TYPES): a `text` is a `str`, read directly (binary data, `bytes`, is a `str` too, taken as itself
 by the exported functions), and a `sink` is a `bytes_mut`, the caller's buffer
 (text-wasm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
-appended (it points into the buffer: read it before the buffer grows again); the kit's sink functions are not
-exported."""
+appended (it points into the buffer: read it before the buffer grows again; a printer writes UTF-8 only); the kit's
+sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
 from ..eco_mb import p
 from . import core, kit, now_native, spec, tzdb_module
@@ -339,6 +341,20 @@ def _printer_body(e, body, f):
     return e.seq(e.let("start", e.fld(e.v(w), "len")), e.ret(printed))
 
 
+TEXT_TO_STRING_CALLS = ["text_len", "tzif_utf8_valid"]
+
+
+def _text_to_string(e, body):
+    """The body of `text_to_string(t)`: `t` itself when its bytes are UTF-8, else `text_invalid_utf8`."""
+    r = lambda: body.union(spec.PRINTER_RESULT)  # noqa: E731
+    errs = lambda: body.union("e")  # noqa: E731
+    zero = core.int_const(e, 0, lambda: body.prim("i64"))
+    valid = e.call(body.fn("tzif_utf8_valid"), e.tup(e.v("t"), zero, e.call(body.fn("text_len"), e.v("t"))))
+    invalid = e.mb.as_(e.call(e.fld(errs(), "text_invalid_utf8"), e.tup()), e.fld(errs(), "type"))
+    ok = e.mb.as_(e.call(e.fld(r(), "ok"), e.v("t")), e.fld(r(), "type"))
+    return e.seq(e.ret(e.if_else(valid, ok, e.mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type")))))
+
+
 def module(e, kind):
     sb = SetupBody(e, kind)
     structs = spec.structs_for(REPRS[kind], kind)
@@ -372,8 +388,11 @@ def module(e, kind):
             printed = e.v("ut_" + spec.PRINTER_RESULT) if f.fallible else e.v("t_text")
             params = [kit.ty_of(sb, ty) for _, ty in f.params]
             setup.append(e.let("fn_tp_" + f.name, kit.fn_t(e, "lib", params, printed)))
+    names = [f.name for f in spec.fns_for(kind)]
+    assert all(n in names for n in TEXT_TO_STRING_CALLS) and spec.fallible_printers(kind), kind
+    setup.append(e.let("fn_t_text_to_string", kit.fn_t(e, "lib", [e.v("t_text")], e.v("ut_" + spec.PRINTER_RESULT))))
     printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and kit.exported(f)]
-    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS
+    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
     exported += ["s_" + s.name for s in structs]
     exported += ["u_" + name for name, _ in kit.enums(kind) + kit.unions(kind)]
     exported += ["o_" + ty for ty in spec.options_for(kind)]
@@ -427,9 +446,15 @@ def module(e, kind):
         )
         x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
         impl("fnp_" + f.name, _printer_body(e, body, f))
+    declared = e.rec(
+        p("name", e.s("jiff_text_to_string")), p("params", e.tup(e.s("t"))), p("ty", e.v("fn_t_text_to_string"))
+    )
+    x.append(e.let("fn_text_to_string", e.call(e.fld(e.v("lib"), "func_declare"), declared)))
+    impl("fn_text_to_string", _text_to_string(e, body))
     public = [f for f in spec.fns_for(kind) if kit.exported(f)]
     exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
+    exports += [p("text_to_string", e.v("fn_text_to_string")), p("fn_t_text_to_string", e.v("fn_t_text_to_string"))]
     exports += [p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(kind)]

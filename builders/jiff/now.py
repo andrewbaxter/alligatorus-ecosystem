@@ -38,7 +38,6 @@ ever read back), and returned until then; `time_zone_system` is the zone, or the
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import tempfile
 
@@ -81,29 +80,21 @@ error("tz_system_failed_posix_tz_and_utf8")
 error("tz_system_failed_system_time_zone")
 
 
-def k64(c, n):
-    return c.k(n, "i64")
-
-
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _udivmod(c, q, r, bits, d):
     """Binds the i64 locals `q`, `r` to the quotient and remainder of the unsigned 64-bit value of the i64 `bits()`
     (a thunk) by `d` (0 < d < 2^31): with the top bit set, the value is `bits - i64::MIN + 2^63`, and 2^63 is
     `d * (2^63 / d) + 2^63 % d`."""
     big_q, big_r = 2**63 // d, 2**63 % d
-    low = lambda: c.sub(bits(), k64(c, I64_MIN))  # noqa: E731
+    low = lambda: c.sub(bits(), c.k64(I64_MIN))  # noqa: E731
     return [
-        c.let(q, c.div(bits(), k64(c, d))),
-        c.let(r, c.rem(bits(), k64(c, d))),
+        c.let(q, c.div(bits(), c.k64(d))),
+        c.let(r, c.rem(bits(), c.k64(d))),
         c.if_(
-            c.lt(bits(), k64(c, 0)),
+            c.lt(bits(), c.k64(0)),
             c.seq(
-                c.set(c.v(r), c.add(c.rem(low(), k64(c, d)), k64(c, big_r))),
-                c.set(c.v(q), c.add(c.add(c.div(low(), k64(c, d)), k64(c, big_q)), c.div(c.v(r), k64(c, d)))),
-                c.set(c.v(r), c.rem(c.v(r), k64(c, d))),
+                c.set(c.v(r), c.add(c.rem(low(), c.k64(d)), c.k64(big_r))),
+                c.set(c.v(q), c.add(c.add(c.div(low(), c.k64(d)), c.k64(big_q)), c.div(c.v(r), c.k64(d)))),
+                c.set(c.v(r), c.rem(c.v(r), c.k64(d))),
             ),
         ),
     ]
@@ -120,13 +111,13 @@ def _epoch_offset(c, positive, secs, nanos):
     v = c.v
     plus = _epoch_plus(c, secs, nanos)
     minus = c.if_(
-        c.eq(v(nanos), k64(c, 0)),
-        c.ret(c.new(SYSTEM_TIME, seconds=c.neg(v(secs)), nanoseconds=k32(c, 0))),
+        c.eq(v(nanos), c.k64(0)),
+        c.ret(c.new(SYSTEM_TIME, seconds=c.neg(v(secs)), nanoseconds=c.k32(0))),
         c.ret(
             c.new(
                 SYSTEM_TIME,
-                seconds=c.sub(c.neg(v(secs)), k64(c, 1)),
-                nanoseconds=c.wrap(c.sub(k64(c, NANOS_PER_SEC), v(nanos)), "i32"),
+                seconds=c.sub(c.neg(v(secs)), c.k64(1)),
+                nanoseconds=c.wrap(c.sub(c.k64(NANOS_PER_SEC), v(nanos)), "i32"),
             )
         ),
     )
@@ -148,13 +139,13 @@ def system_time_of_reading(c):
     # the magnitude's bits (a u64 as an i64): below 2^63 truncated, then the top half, then saturated
     bits = c.if_(
         c.ne(v("abs"), v("abs")),
-        c.set(v("bits"), k64(c, 0)),
+        c.set(v("bits"), c.k64(0)),
         c.if_(
             c.ge(v("abs"), c.k(2.0**64, "f64")),
-            c.set(v("bits"), k64(c, -1)),
+            c.set(v("bits"), c.k64(-1)),
             c.if_(
                 c.ge(v("abs"), c.k(two63, "f64")),
-                c.set(v("bits"), c.add(c.trunc(c.sub(v("abs"), c.k(two63, "f64")), "i64"), k64(c, I64_MIN))),
+                c.set(v("bits"), c.add(c.trunc(c.sub(v("abs"), c.k(two63, "f64")), "i64"), c.k64(I64_MIN))),
                 c.set(v("bits"), c.trunc(v("abs"), "i64")),
             ),
         ),
@@ -170,10 +161,10 @@ def system_time_of_reading(c):
     millis = c.seq(
         c.let("positive", positive),
         c.let("abs", c.if_(c.lt(v("x"), c.k(0.0, "f64")), c.neg(v("x")), v("x"))),
-        c.let("bits", k64(c, 0)),
+        c.let("bits", c.k64(0)),
         bits,
         *_udivmod(c, "s", "ms", lambda: v("bits"), 1000),
-        c.let("n", c.mul(v("ms"), k64(c, 1_000_000))),
+        c.let("n", c.mul(v("ms"), c.k64(1_000_000))),
         _epoch_offset(c, lambda: v("positive"), "s", "n"),
     )
     return c.match(c.p("reading"), [("timespec", c.ret(v("x"))), ("nanos", nanos), ("millis", millis)], bind="x")
@@ -222,21 +213,21 @@ def system_environ_tz(c):
         """`then` when the entry starting at `i` is `TZ=` (its three bytes read only before the buffer's end)."""
         out = then
         for k in reversed(range(3)):
-            out = c.if_(c.eq(at(c.add(v("i"), k64(c, k))), k32(c, ord("TZ="[k]))), out)
-        return c.if_(c.le(c.add(v("i"), k64(c, 3)), n()), out)
+            out = c.if_(c.eq(at(c.add(v("i"), c.k64(k))), c.k32(ord("TZ="[k]))), out)
+        return c.if_(c.le(c.add(v("i"), c.k64(3)), n()), out)
 
     value = c.seq(
-        c.let("end", c.add(v("i"), k64(c, 3))),
+        c.let("end", c.add(v("i"), c.k64(3))),
         c.loop(
             "value",
             c.if_(c.ge(v("end"), n()), c.brk("value")),
-            c.if_(c.eq(at(v("end")), k32(c, 0)), c.brk("value")),
-            c.set(v("end"), c.add(v("end"), k64(c, 1))),
+            c.if_(c.eq(at(v("end")), c.k32(0)), c.brk("value")),
+            c.set(v("end"), c.add(v("end"), c.k64(1))),
         ),
-        c.ret(c.some(O_BYTES, c.call("bytes_sub", c.p("environ"), c.add(v("i"), k64(c, 3)), v("end")))),
+        c.ret(c.some(O_BYTES, c.call("bytes_sub", c.p("environ"), c.add(v("i"), c.k64(3)), v("end")))),
     )
     return c.seq(
-        c.let("i", k64(c, 0)),
+        c.let("i", c.k64(0)),
         c.loop(
             "entries",
             c.if_(c.ge(v("i"), n()), c.brk("entries")),
@@ -245,8 +236,8 @@ def system_environ_tz(c):
             c.loop(
                 "skip",
                 c.if_(c.ge(v("i"), n()), c.brk("skip")),
-                c.if_(c.eq(at(v("i")), k32(c, 0)), c.seq(c.set(v("i"), c.add(v("i"), k64(c, 1))), c.brk("skip"))),
-                c.set(v("i"), c.add(v("i"), k64(c, 1))),
+                c.if_(c.eq(at(v("i")), c.k32(0)), c.seq(c.set(v("i"), c.add(v("i"), c.k64(1))), c.brk("skip"))),
+                c.set(v("i"), c.add(v("i"), c.k64(1))),
             ),
         ),
         c.ret(c.none(O_BYTES)),
@@ -260,15 +251,15 @@ def system_rfind_zoneinfo(c):
     needle = "zoneinfo/"
     matches = None
     for k, ch in enumerate(needle):
-        m = c.eq(c.call("text_byte", c.p("t"), c.add(v("i"), k64(c, k))), k32(c, ord(ch)))
+        m = c.eq(c.call("text_byte", c.p("t"), c.add(v("i"), c.k64(k))), c.k32(ord(ch)))
         matches = m if matches is None else c.and_(matches, m)
     return c.seq(
-        c.let("i", c.sub(c.call("text_len", c.p("t")), k64(c, len(needle)))),
+        c.let("i", c.sub(c.call("text_len", c.p("t")), c.k64(len(needle)))),
         c.loop(
             "find",
-            c.if_(c.lt(v("i"), k64(c, 0)), c.brk("find")),
+            c.if_(c.lt(v("i"), c.k64(0)), c.brk("find")),
             c.if_(matches, c.ret(c.some(O_I64, v("i")))),
-            c.set(v("i"), c.sub(v("i"), k64(c, 1))),
+            c.set(v("i"), c.sub(v("i"), c.k64(1))),
         ),
         c.ret(c.none(O_I64)),
     )
@@ -305,9 +296,9 @@ def system_read(c):
     v = c.v
     n = lambda: c.call("bytes_len", v("target"))  # noqa: E731
     named = c.if_(
-        c.call("tzif_utf8_valid", v("target"), k64(c, 0), n()),
+        c.call("tzif_utf8_valid", v("target"), c.k64(0), n()),
         c.seq(
-            c.let("name", c.call("bytes_text", v("target"), k64(c, 0), n())),
+            c.let("name", c.call("bytes_text", v("target"), c.k64(0), n())),
             c.match(
                 c.call("system_rfind_zoneinfo", v("name")),
                 [
@@ -316,7 +307,7 @@ def system_read(c):
                         _db_get(
                             c,
                             lambda: c.call(
-                                "text_sub", v("name"), c.add(v("pos"), k64(c, 9)), c.call("text_len", v("name"))
+                                "text_sub", v("name"), c.add(v("pos"), c.k64(9)), c.call("text_len", v("name"))
                             ),
                             c.ret(c.some(O_TIME_ZONE, v("tz"))),
                             c.seq(),
@@ -374,8 +365,8 @@ def system_env_tz_zone(c):
     n = lambda: c.call("bytes_len", c.p("value"))  # noqa: E731
     parsed = c.e.call(c.op("f_tz_env_parse"), c.p("value"))
     name_of_value = c.if_(
-        c.call("tzif_utf8_valid", c.p("value"), k64(c, 0), n()),
-        c.yield_("name", c.call("bytes_text", c.p("value"), k64(c, 0), n())),
+        c.call("tzif_utf8_valid", c.p("value"), c.k64(0), n()),
+        c.yield_("name", c.call("bytes_text", c.p("value"), c.k64(0), n())),
         c.fail("tz_system_failed_posix_tz_and_utf8"),
     )
     env = lambda p: c.ret(c.enum("time_zone", "posix", p))  # noqa: E731
@@ -400,7 +391,7 @@ def system_env_tz_zone(c):
         ),
     )
     return c.seq(
-        c.if_(c.eq(n(), k64(c, 0)), c.ret(c.call("time_zone_utc"))),
+        c.if_(c.eq(n(), c.k64(0)), c.ret(c.call("time_zone_utc"))),
         c.let("name", name),
         c.match(
             c.call("system_rfind_zoneinfo", v("name")),
@@ -409,9 +400,7 @@ def system_env_tz_zone(c):
                     "some",
                     _db_get(
                         c,
-                        lambda: c.call(
-                            "text_sub", v("name"), c.add(v("pos"), k64(c, 9)), c.call("text_len", v("name"))
-                        ),
+                        lambda: c.call("text_sub", v("name"), c.add(v("pos"), c.k64(9)), c.call("text_len", v("name"))),
                         c.ret(v("tz")),
                         c.seq(),
                     ),
@@ -496,14 +485,14 @@ def system_expiration_after(c):
     later = c.seq(
         c.let("now", c.call("system_time_of_reading", v("r"))),
         c.if_(
-            c.gt(c.get(v("now"), "seconds"), k64(c, I64_MAX - TTL_SECONDS)),
+            c.gt(c.get(v("now"), "seconds"), c.k64(I64_MAX - TTL_SECONDS)),
             c.ret(c.none(O_SYSTEM_TIME)),
             c.ret(
                 c.some(
                     O_SYSTEM_TIME,
                     c.new(
                         SYSTEM_TIME,
-                        seconds=c.add(c.get(v("now"), "seconds"), k64(c, TTL_SECONDS)),
+                        seconds=c.add(c.get(v("now"), "seconds"), c.k64(TTL_SECONDS)),
                         nanoseconds=c.get(v("now"), "nanoseconds"),
                     ),
                 )
@@ -626,7 +615,7 @@ def system_report(c):
     def offsets():
         out = []
         for n in REPORT_SECONDS:
-            ts = c.new(TS, second=k64(c, n), nanosecond=k32(c, 0))
+            ts = c.new(TS, second=c.k64(n), nanosecond=c.k32(0))
             out.append(lit(" "))
             out.append(c.seq(c.call("offset_print", c.call("time_zone_to_offset", v("tz"), ts), c.p("w")), c.seq()))
         return out
@@ -662,18 +651,16 @@ def system_report(c):
 CASES = []
 
 
-# The check apps' runs (tests/jiff/jiff-now.py): each `TZ` value (unset: None; `{dir}` is the scratch directory the
-# check makes, holding NOW_FILES), its expected report per target from jiff itself (the second oracle,
-# `oracle_python`: a Rust program of the real crate run under each value on this Unix machine) by the target's rule:
-# llvm reads as jiff on Unix does (its own run); `("as", value)`: the target reads the value as jiff on Unix reads
-# `value` (wasm has no links: it reads the link's file; js decodes the environment's bytes lossily as node does,
-# `("lossy",)`, and its unset `TZ` is node's `Intl` zone, `("as", INTL)`); `("err", variant)`: jiff's error on that
-# target, the system zone then unknown (wasm has no system zone; js has no file system); `("skip",)`: no run
-# (wasmtime passes text only).
-INTL = "@intl"
+# The check apps' runs (tests/jiff/jiff-now.py): each set `TZ` value (`{dir}` is the scratch directory the check
+# makes, holding NOW_FILES), its expected report per target from jiff itself (the second oracle, `oracle_python`: a
+# Rust program of the real crate run under each value on this Unix machine) by the target's rule: llvm reads as jiff
+# on Unix does (its own run); `("as", value)`: the target reads the value as jiff on Unix reads `value` (wasm has no
+# links: it reads the link's file); `("lossy",)`: js decodes the environment's bytes lossily as node does;
+# `("err", variant)`: jiff's error on that target, the system zone then unknown (js has no file system); `("skip",)`:
+# no run (wasmtime passes text only). An unset `TZ` reads the machine's own zone, which the check computes where it
+# runs (jiff-now.py `unset_expect`) from the oracle's report of every database zone (`_now_zones`).
 ENV_AS_TZIF = ("err", "tz_system_failed_env_tz_as_tzif")
 NOW_TZ = [
-    ("unset", None, {"wasm": ("err", "tz_system_failed_system_time_zone"), "js": ("as", INTL)}),
     ("empty", "", {}),
     ("name", "America/New_York", {}),
     ("colon_name", ":America/New_York", {}),
@@ -706,6 +693,7 @@ _ERROR_TEXTS = [
 _NOW_RS = r"""use jiff::fmt::temporal::DateTimePrinter;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
+use std::io::BufRead;
 
 fn zone(tz: &TimeZone) -> String {
     DateTimePrinter::new().time_zone_to_string(tz).unwrap_or_else(|_| "!unnamed".to_string())
@@ -715,12 +703,34 @@ fn at(n: i64) -> Timestamp {
     Timestamp::from_second(n).unwrap()
 }
 
+fn offsets(tz: &TimeZone) -> String {
+    let offsets: Vec<String> = [SECONDS].iter().map(|&n| tz.to_offset(at(n)).to_string()).collect();
+    offsets.join(" ")
+}
+
+// `zones`: each stdin line `<name> <TZif data, hex>` (no data: a special zone, jiff's database lookup) as the line
+// `<name>\t<offsets>\t<zoned_at>` of the zone named `name` with that data, as the bundled database makes it
+fn zones() {
+    for line in std::io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let (name, hex) = line.split_once(' ').unwrap();
+        let tz = if hex.is_empty() {
+            jiff::tz::db().get(name).unwrap()
+        } else {
+            let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+            let data: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect();
+            TimeZone::tzif(name, &data).unwrap()
+        };
+        println!("{}\t{}\t{}", name, offsets(&tz), Zoned::new(at(ZONED_AT), tz.clone()));
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("zones") {
+        return zones();
+    }
     match TimeZone::try_system() {
-        Ok(tz) => {
-            let offsets: Vec<String> = [SECONDS].iter().map(|&n| tz.to_offset(at(n)).to_string()).collect();
-            println!("try_system ok {} {}", zone(&tz), offsets.join(" "));
-        }
+        Ok(tz) => println!("try_system ok {} {}", zone(&tz), offsets(&tz)),
         Err(e) => println!("try_system err {}", e),
     }
     let tz = TimeZone::system();
@@ -744,16 +754,13 @@ def now_scratch(directory, fixture_bytes):
 
 
 def _now_value(value, directory):
-    """A `NOW_TZ` value as the environment's bytes (`{dir}` substituted), None when unset."""
-    if value is None:
-        return None
+    """A `NOW_TZ` value as the environment's bytes (`{dir}` substituted)."""
     raw = value if isinstance(value, bytes) else value.encode()
     return raw.replace(b"{dir}", str(directory).encode())
 
 
 def _now_run(exe, value, directory):
-    env = {} if value is None else {b"TZ": _now_value(value, directory)}
-    done = subprocess.run([exe], env=env, capture_output=True, check=True)
+    done = subprocess.run([exe], env={b"TZ": _now_value(value, directory)}, capture_output=True, check=True)
     lines = dict(line.split(" ", 1) for line in done.stdout.decode().splitlines())
     tried = lines["try_system"]
     if tried.startswith("err "):
@@ -762,9 +769,30 @@ def _now_run(exe, value, directory):
     return {"try_system": tried, "system": lines["system"], "zoned_at": lines["zoned_at"]}, lines["unknown_zoned_at"]
 
 
+def _now_zones(exe):
+    """The report of every database zone (the expected file's `zones`; the zic oracle's TZif data of each name,
+    zic_db_expected.json, as the bundled database holds it; `UTC` and `Etc/Unknown` jiff's special zones): by name,
+    its offsets at REPORT_SECONDS (the text after the zone in `try_system ok`) and its text at ZONED_AT."""
+    from .zic_db import EXPECTED
+
+    lines = [name + " " + data for name, _, data in json.loads(EXPECTED.read_text())] + ["Etc/Unknown "]
+    names = [line.split(" ", 1)[0] for line in lines]
+    assert "UTC" in names and len(set(n.lower() for n in names)) == len(names)
+    done = subprocess.run(
+        [exe, "zones"], input="\n".join(lines) + "\n", env={}, capture_output=True, text=True, check=True
+    )
+    zones = {}
+    for line in done.stdout.splitlines():
+        name, offsets, zoned_at = line.split("\t")
+        zones[name] = {"offsets": offsets, "zoned_at": zoned_at}
+    assert sorted(zones) == sorted(names)
+    return zones
+
+
 def oracle_python(cases, directory):
-    """The second oracle: NOW_TZ's expected reports per target (NOW_EXPECTED), from a Rust program over the real
-    jiff (`tz-system`) built in DIR/now and run under each value (with nothing else in its environment)."""
+    """The second oracle: NOW_TZ's expected reports per target and every database zone's (NOW_EXPECTED), from a Rust
+    program over the real jiff (`tz-system`) built in DIR/now and run under each value (with nothing else in its
+    environment)."""
     from .oracle import CARGO_TOML
     from .tz import FAT
 
@@ -783,14 +811,8 @@ def oracle_python(cases, directory):
         env={**os.environ, "CARGO_TARGET_DIR": str(target)},
     )
     exe = str(target / "release" / "jiff-now-oracle")
-    intl = subprocess.run(
-        [shutil.which("node"), "-e", "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)"],
-        env={},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     runs = []
+    unknown = None
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
         now_scratch(tmp, lambda fx: bytes(FAT[fx][1]))
         for label, value, rules in NOW_TZ:
@@ -801,7 +823,7 @@ def oracle_python(cases, directory):
                 if rule is None:
                     expect[t] = own
                 elif rule[0] == "as":
-                    expect[t] = _now_run(exe, intl if rule[1] == INTL else rule[1], tmp)[0]
+                    expect[t] = _now_run(exe, rule[1], tmp)[0]
                 elif rule[0] == "lossy":
                     expect[t] = _now_run(exe, value.decode("utf-8", "replace"), tmp)[0]
                 elif rule[0] == "err":
@@ -809,8 +831,17 @@ def oracle_python(cases, directory):
                 else:
                     assert rule == ("skip",), rule
                     expect[t] = None
-            tz = None if value is None else {"hex": value.hex()} if isinstance(value, bytes) else {"text": value}
+            tz = {"hex": value.hex()} if isinstance(value, bytes) else {"text": value}
             runs.append({"label": label, "tz": tz, "expect": expect})
     fixtures = {fx: bytes(FAT[fx][1]).hex() for fx in sorted(set(NOW_FILES.values()))}
-    out = {"zoned_at": ZONED_AT, "files": NOW_FILES, "links": NOW_LINKS, "fixtures": fixtures, "runs": runs}
+    out = {
+        "zoned_at": ZONED_AT,
+        "report_seconds": REPORT_SECONDS,
+        "unknown_zoned_at": unknown,
+        "files": NOW_FILES,
+        "links": NOW_LINKS,
+        "fixtures": fixtures,
+        "runs": runs,
+        "zones": _now_zones(exe),
+    }
     return [], {NOW_EXPECTED: json.dumps(out, indent=1) + "\n"}

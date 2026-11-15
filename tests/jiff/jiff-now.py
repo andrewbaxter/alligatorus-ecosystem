@@ -1,12 +1,22 @@
 """The check of jiff-<target>-test-now.att (`at test`; $OUT holds the built app, the target is the argument: llvm,
 wasm or js): runs the app (builders/jiff/now_roots.py: `system_report`) under each `TZ` value of
-jiff-now-expected.json (builders/jiff/now.py's NOW_TZ, its expectations from the real jiff: the second oracle) in a
-scratch directory holding the expected file's files and links, with nothing else in the environment, and checks
-its lines: `try_system` and `system` as expected, `monotonic` as the target has one (llvm, wasm) or not (js),
-`now` a timestamp between two clock reads around the run, `zoned` an instant between them with the expected
-annotation (jiff's text at `zoned_at`: the zone's name, or the offset of an unnamed or POSIX zone)."""
+jiff-now-expected.json (builders/jiff/now.py's NOW_TZ, its expectations from the real jiff: the second oracle) and
+with `TZ` unset, in a scratch directory holding the expected file's files and links, with nothing else in the
+environment, and checks its lines: `try_system` and `system` as expected, `monotonic` as the target has one (llvm,
+wasm) or not (js), `now` a timestamp between two clock reads around the run, `zoned` an instant between them with
+the expected annotation (jiff's text at `zoned_at`: the zone's name, or the offset of an unnamed or POSIX zone).
+
+An unset `TZ` reads the zone of the machine the check runs on, so its expectation is computed here (`unset_expect`)
+by the port's rule (builders/jiff/now.py `system_get_force`, `system_read`): llvm reads `/etc/localtime` as jiff on
+Unix does (a link whose UTF-8 target has a `zoneinfo/` names the database zone after the last one; else the file's
+TZif data is an unnamed zone; else the system zone error), js looks node's `Intl` zone up in the database (else the
+error), wasm has no system zone (the error). A database zone's report is the oracle's (the expected file's
+`zones`, looked up ASCII case-insensitively as the database does); an unnamed zone's offsets are its TZif data's
+(Python's `zoneinfo`) printed as jiff prints them."""
 
 import calendar
+import datetime
+import io
 import json
 import os
 import re
@@ -16,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zoneinfo
 
 TARGET = sys.argv[1]
 OUT = os.environ["OUT"]
@@ -52,6 +63,109 @@ def annotation(zoned):
     return instant(zoned)[1]
 
 
+def ascii_lower(text):
+    return "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in text)
+
+
+ZONES = {ascii_lower(name): (name, zone) for name, zone in EXPECTED["zones"].items()}
+UNKNOWN = {
+    "try_system": "err tz_system_failed_system_time_zone",
+    "system": "Etc/Unknown",
+    "annotation": annotation(EXPECTED["unknown_zoned_at"]),
+}
+
+
+def offset_text(seconds):
+    """jiff's `Offset` display: `+00`, `±HH`, `±HH:MM` or `±HH:MM:SS`."""
+    sign = "-" if seconds < 0 else "+"
+    h, m, s = abs(seconds) // 3600, abs(seconds) // 60 % 60, abs(seconds) % 60
+    if h == 0 and m == 0 and s == 0:
+        return "+00"
+    if h != 0 and m == 0 and s == 0:
+        return "%s%02d" % (sign, h)
+    if m != 0 and s == 0:
+        return "%s%02d:%02d" % (sign, h, m)
+    return "%s%02d:%02d:%02d" % (sign, h, m, s)
+
+
+def offset_rounded(seconds):
+    """jiff's Temporal offset annotation (`print_offset_rounded`): `±HH:MM`, the seconds rounded half up (to at most
+    25:59, jiff's bound)."""
+    sign = "-" if seconds < 0 else "+"
+    h, m, s = abs(seconds) // 3600, abs(seconds) // 60 % 60, abs(seconds) % 60
+    if s >= 30:
+        h, m = (h + 1, 0) if m == 59 else (h, m + 1)
+        if h > 25:
+            h, m = 25, 59
+    return "%s%02d:%02d" % (sign, h, m)
+
+
+def db_expect(name):
+    """The report of the database zone `name` (ASCII case-insensitive), None when the database has none."""
+    found = ZONES.get(ascii_lower(name))
+    if found is None:
+        return None
+    canonical, zone = found
+    return {
+        "try_system": "ok " + canonical + " " + zone["offsets"],
+        "system": canonical,
+        "annotation": annotation(zone["zoned_at"]),
+    }
+
+
+def unnamed_expect(data):
+    """The report of the unnamed zone of the TZif `data`, None when it is no TZif data."""
+    try:
+        tz = zoneinfo.ZoneInfo.from_file(io.BytesIO(data))
+    except ValueError:
+        return None
+
+    def offset(n):
+        return int(datetime.datetime.fromtimestamp(n, tz).utcoffset().total_seconds())
+
+    return {
+        "try_system": "ok !unnamed " + " ".join(offset_text(offset(n)) for n in EXPECTED["report_seconds"]),
+        "system": "!unnamed",
+        "annotation": "[" + offset_rounded(offset(EXPECTED["zoned_at"])) + "]",
+    }
+
+
+def unset_expect():
+    """The expected report of the app with `TZ` unset on this machine."""
+    if TARGET == "wasm":
+        return UNKNOWN
+    if TARGET == "js":
+        intl = subprocess.run(
+            [shutil.which("node"), "-e", "console.log(Intl.DateTimeFormat().resolvedOptions().timeZone)"],
+            env={},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.strip()
+        return db_expect(intl) or UNKNOWN
+    path = b"/etc/localtime"
+    try:
+        target = os.readlink(path)
+    except OSError:
+        target = None
+    if target is not None:
+        try:
+            name = target.decode("utf-8")
+        except UnicodeDecodeError:
+            name = None
+        pos = -1 if name is None else name.rfind("zoneinfo/")
+        named = None if pos < 0 else db_expect(name[pos + len("zoneinfo/") :])
+        if named is not None:
+            return named
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return UNKNOWN
+    return unnamed_expect(data) or UNKNOWN
+
+
 def command(app, scratch, value):
     """The app's command line and environment under the `TZ` bytes `value` (None: unset)."""
     env = {} if value is None else {b"TZ": value}
@@ -77,19 +191,20 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
             f.write(bytes.fromhex(EXPECTED["fixtures"][fixture]))
     for rel, target in EXPECTED["links"].items():
         os.symlink(target, os.path.join(scratch, rel))
+    runs = [("unset", None, unset_expect())]
     for run in EXPECTED["runs"]:
         want = run["expect"][TARGET]
         if want is None:
             continue
         tz = run["tz"]
-        value = None if tz is None else bytes.fromhex(tz["hex"]) if "hex" in tz else tz["text"].encode()
-        if value is not None:
-            value = value.replace(b"{dir}", scratch.encode())
+        value = bytes.fromhex(tz["hex"]) if "hex" in tz else tz["text"].encode()
+        want = {"try_system": want["try_system"], "system": want["system"], "annotation": annotation(want["zoned_at"])}
+        runs.append((run["label"], value.replace(b"{dir}", scratch.encode()), want))
+    for label, value, want in runs:
         argv, env = command(app, scratch, value)
         t0 = time.time_ns()
         done = subprocess.run(argv, env=env, cwd=scratch, capture_output=True, timeout=60)
         t1 = time.time_ns()
-        label = run["label"]
         check(
             done.returncode == 0, label + ": exit " + str(done.returncode) + " " + done.stderr.decode(errors="replace")
         )
@@ -107,7 +222,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
         check(now is not None and now[1] == "" and floor <= now[0] <= t1, label + ": now " + repr(got.get("now")))
         zoned = instant(got.get("zoned", ""))
         check(
-            zoned is not None and floor <= zoned[0] <= t1 and zoned[1] == annotation(want["zoned_at"]),
+            zoned is not None and floor <= zoned[0] <= t1 and zoned[1] == want["annotation"],
             label + ": zoned " + repr(got.get("zoned")),
         )
 

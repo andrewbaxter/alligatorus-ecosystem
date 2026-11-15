@@ -28,7 +28,7 @@ import json
 from .civil import WEEKDAY, WEEKDAYS
 from .duration import SD
 from .spec import I64_MAX, SPAN_HOURS_MAX, Case, enum, error, fn, option, struct
-from .text import TEXT, byte, k64
+from .text import TEXT, byte
 
 # `man zic`'s 2048 bytes a line, less its terminator (jiff's `MAX_LINE_LEN`)
 MAX_LINE_LEN = 2047
@@ -62,17 +62,10 @@ RULE = struct(
     ("save", RULE_SAVE),
     ("letters", TEXT),
 )
-# a variant's text is held in a struct (jiff's own: `RuleNameP`, `Static { format }`): a union payload is a struct
-# or a scalar on every target
-RULE_NAME = struct("zic_rule_name", ("name", TEXT))
-ZONE_RULES = enum("zic_zone_rules", "none", ("named", RULE_NAME), ("save", RULE_SAVE))
+ZONE_RULES = enum("zic_zone_rules", "none", ("named", TEXT), ("save", RULE_SAVE))
 FORMAT_VARIABLE = struct("zic_format_variable", ("before", TEXT), ("after", TEXT))
 FORMAT_PAIR = struct("zic_format_pair", ("std", TEXT), ("dst", TEXT))
-# jiff's `Static` is `fixed` (`static` is reserved in js)
-FORMAT_STATIC = struct("zic_format_static", ("format", TEXT))
-ZONE_FORMAT = enum(
-    "zic_zone_format", ("variable", FORMAT_VARIABLE), "offset", ("pair", FORMAT_PAIR), ("fixed", FORMAT_STATIC)
-)
+ZONE_FORMAT = enum("zic_zone_format", ("variable", FORMAT_VARIABLE), "offset", ("pair", FORMAT_PAIR), ("static", TEXT))
 UNTIL_YM = struct("zic_until_year_month", ("year", "i16"), ("month", "i8"))
 UNTIL_YMD = struct("zic_until_year_month_day", ("year", "i16"), ("month", "i8"), ("day", RULE_ON))
 UNTIL_YMDT = struct(
@@ -95,8 +88,7 @@ ZONE_CONTINUATION = struct(
 LINK = struct("zic_link", ("target", TEXT), ("name", TEXT))
 ENTRY = enum("zic_entry", ("rule", RULE), ("zone", ZONE_FIRST), ("continuation", ZONE_CONTINUATION), ("link", LINK))
 # the zone a continuation line is expected for (jiff's `continuation_zone_for`)
-ZONE_REF = struct("zic_zone_ref", ("name", TEXT))
-OTEXT = option(ZONE_REF)
+OTEXT = option(TEXT)
 LINE = struct("zic_line", ("entry", option(ENTRY)), ("continuation_zone_for", OTEXT))
 
 # --- the errors (see the module docs) ---
@@ -126,8 +118,7 @@ ON_ERROR = enum("zic_on_error", "unrecognized_day_of_week", ("day", NUMBER_ERROR
 # `RuleNameP`
 NAME_ERROR = enum("zic_rule_name_error", "empty", "begin")
 # `ZoneNameP` (the component is `.` or `..`)
-NAME_COMPONENT = struct("zic_zone_name_component", ("component", TEXT))
-ZONE_NAME_ERROR = enum("zic_zone_name_error", "empty", ("component_dots", NAME_COMPONENT))
+ZONE_NAME_ERROR = enum("zic_zone_name_error", "empty", ("component_dots", TEXT))
 # `ZoneRulesP`
 RULES_ERROR = enum("zic_zone_rules_error", ("save", TIME_ERROR), ("name", NAME_ERROR))
 # `ZoneFormatP`'s abbreviations
@@ -200,10 +191,6 @@ PARSED_UNTIL = _parsed("until", (ZONE_UNTIL, UNTIL_ERROR))
 # --- helpers ---
 
 
-def k32(c, n):
-    return c.k(n, "i32")
-
-
 def _len(c, t):
     return c.call("text_len", t)
 
@@ -264,10 +251,10 @@ def _abbreviates(c, t, n, name, prefix):
     def no():
         return c.yield_(label, c.k(False, "bool"))
 
-    stmts = [c.if_(c.or_(c.lt(n(), k64(c, len(prefix))), c.gt(n(), k64(c, len(name)))), no())]
+    stmts = [c.if_(c.or_(c.lt(n(), c.k64(len(prefix))), c.gt(n(), c.k64(len(name)))), no())]
     for i, ch in enumerate(name):
-        check = c.if_(c.ne(_at(c, t(), k64(c, i)), byte(c, ch)), no())
-        stmts.append(check if i < len(prefix) else c.if_(c.lt(k64(c, i), n()), check))
+        check = c.if_(c.ne(_at(c, t(), c.k64(i)), byte(c, ch)), no())
+        stmts.append(check if i < len(prefix) else c.if_(c.lt(c.k64(i), n()), check))
     stmts.append(c.yield_(label, c.k(True, "bool")))
     return c.block(label, *stmts)
 
@@ -278,7 +265,7 @@ def _scan(c, label, index, end, pred):
         label,
         c.if_(c.ge(c.v(index), end()), c.brk(label)),
         c.if_(c.not_(pred(lambda: _at(c, _tp(c), c.v(index)))), c.brk(label)),
-        c.set(c.v(index), c.add(c.v(index), k64(c, 1))),
+        c.set(c.v(index), c.add(c.v(index), c.k64(1))),
     )
 
 
@@ -288,19 +275,19 @@ def _find2(c, out, n, a, b):
     label = c.fresh("find")
     i = c.fresh("i")
     return [
-        c.set(c.v(out), k64(c, -1)),
-        c.let(i, k64(c, 0)),
+        c.set(c.v(out), c.k64(-1)),
+        c.let(i, c.k64(0)),
         c.loop(
             label,
-            c.if_(c.ge(c.add(c.v(i), k64(c, 1)), n()), c.brk(label)),
+            c.if_(c.ge(c.add(c.v(i), c.k64(1)), n()), c.brk(label)),
             c.if_(
                 c.eq(_at(c, _tp(c), c.v(i)), byte(c, a)),
                 c.if_(
-                    c.eq(_at(c, _tp(c), c.add(c.v(i), k64(c, 1))), byte(c, b)),
+                    c.eq(_at(c, _tp(c), c.add(c.v(i), c.k64(1))), byte(c, b)),
                     c.seq(c.set(c.v(out), c.v(i)), c.brk(label)),
                 ),
             ),
-            c.set(c.v(i), c.add(c.v(i), k64(c, 1))),
+            c.set(c.v(i), c.add(c.v(i), c.k64(1))),
         ),
     ]
 
@@ -310,13 +297,13 @@ def _find1(c, out, n, a):
     label = c.fresh("find")
     i = c.fresh("i")
     return [
-        c.set(c.v(out), k64(c, -1)),
-        c.let(i, k64(c, 0)),
+        c.set(c.v(out), c.k64(-1)),
+        c.let(i, c.k64(0)),
         c.loop(
             label,
             c.if_(c.ge(c.v(i), n()), c.brk(label)),
             c.if_(c.eq(_at(c, _tp(c), c.v(i)), byte(c, a)), c.seq(c.set(c.v(out), c.v(i)), c.brk(label))),
-            c.set(c.v(i), c.add(c.v(i), k64(c, 1))),
+            c.set(c.v(i), c.add(c.v(i), c.k64(1))),
         ),
     ]
 
@@ -335,12 +322,12 @@ def zic_fields_count(c):
     b = lambda: v("b")  # noqa: E731
 
     def state_is(s):
-        return c.eq(v("state"), k32(c, s))
+        return c.eq(v("state"), c.k32(s))
 
     def to(s):
-        return c.set(v("state"), k32(c, s))
+        return c.set(v("state"), c.k32(s))
 
-    count_up = c.set(v("count"), c.add(v("count"), k64(c, 1)))
+    count_up = c.set(v("count"), c.add(v("count"), c.k64(1)))
     in_ws = c.if_(
         c.not_(_is_space(c, b)),
         c.if_(
@@ -351,8 +338,8 @@ def zic_fields_count(c):
     )
     in_unquoted = c.if_(
         _is_space(c, b),
-        c.seq(c.set(v("count"), c.add(v("count"), k64(c, 1))), to(WS)),
-        c.if_(c.eq(b(), byte(c, "#")), c.ret(c.add(v("count"), k64(c, 1)))),
+        c.seq(c.set(v("count"), c.add(v("count"), c.k64(1))), to(WS)),
+        c.if_(c.eq(b(), byte(c, "#")), c.ret(c.add(v("count"), c.k64(1)))),
     )
     in_quoted = c.if_(c.eq(b(), byte(c, '"')), c.seq(count_up, to(AFTER_QUOTE)))
     after_quote = c.seq(
@@ -361,18 +348,18 @@ def zic_fields_count(c):
     )
     return c.seq(
         c.let("n", _len(c, line())),
-        c.if_(c.gt(v("n"), k64(c, MAX_LINE_LEN)), c.fail("zic_line_max_length")),
-        c.let("i", k64(c, 0)),
+        c.if_(c.gt(v("n"), c.k64(MAX_LINE_LEN)), c.fail("zic_line_max_length")),
+        c.let("i", c.k64(0)),
         c.loop(
             "nul",
             c.if_(c.ge(v("i"), v("n")), c.brk("nul")),
-            c.if_(c.eq(_at(c, line(), v("i")), k32(c, 0)), c.fail("zic_line_nul")),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.if_(c.eq(_at(c, line(), v("i")), c.k32(0)), c.fail("zic_line_nul")),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
-        c.set(v("i"), k64(c, 0)),
-        c.let("state", k32(c, WS)),
-        c.let("count", k64(c, 0)),
-        c.let("b", k32(c, 0)),
+        c.set(v("i"), c.k64(0)),
+        c.let("state", c.k32(WS)),
+        c.let("count", c.k64(0)),
+        c.let("b", c.k32(0)),
         c.loop(
             "scan",
             c.if_(c.ge(v("i"), v("n")), c.brk("scan")),
@@ -383,9 +370,9 @@ def zic_fields_count(c):
                 in_ws,
                 c.if_(state_is(UNQUOTED), in_unquoted, c.if_(state_is(QUOTED), in_quoted, after_quote)),
             ),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
-        c.if_(state_is(UNQUOTED), c.ret(c.add(v("count"), k64(c, 1)))),
+        c.if_(state_is(UNQUOTED), c.ret(c.add(v("count"), c.k64(1)))),
         c.if_(state_is(QUOTED), c.fail("zic_expected_close_quote")),
         c.ret(v("count")),
     )
@@ -404,13 +391,13 @@ def zic_field_next(c):
         return c.ret(c.some(OFIELD, c.new(FIELD, start=start, end=end, next=next_)))
 
     quoted = c.seq(
-        c.set(v("j"), c.add(v("i"), k64(c, 1))),
+        c.set(v("j"), c.add(v("i"), c.k64(1))),
         c.loop(
             "quoted",
             c.if_(c.eq(at(v("j")), byte(c, '"')), c.brk("quoted")),
-            c.set(v("j"), c.add(v("j"), k64(c, 1))),
+            c.set(v("j"), c.add(v("j"), c.k64(1))),
         ),
-        field(c.add(v("i"), k64(c, 1)), v("j"), c.add(v("j"), k64(c, 1))),
+        field(c.add(v("i"), c.k64(1)), v("j"), c.add(v("j"), c.k64(1))),
     )
     return c.seq(
         c.let("n", _len(c, line())),
@@ -419,7 +406,7 @@ def zic_field_next(c):
             "spaces",
             c.if_(c.ge(v("i"), v("n")), c.ret(c.none(OFIELD))),
             c.if_(c.not_(_is_space(c, lambda: at(v("i")))), c.brk("spaces")),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
         c.if_(c.eq(at(v("i")), byte(c, "#")), c.ret(c.none(OFIELD))),
         c.let("j", v("i")),
@@ -429,7 +416,7 @@ def zic_field_next(c):
             c.if_(c.ge(v("j"), v("n")), c.brk("unquoted")),
             c.if_(_is_space(c, lambda: at(v("j"))), c.brk("unquoted")),
             c.if_(c.eq(at(v("j")), byte(c, "#")), c.brk("unquoted")),
-            c.set(v("j"), c.add(v("j"), k64(c, 1))),
+            c.set(v("j"), c.add(v("j"), c.k64(1))),
         ),
         field(v("i"), v("j"), v("j")),
     )
@@ -449,10 +436,10 @@ def zic_parse_int(c):
 
     return c.seq(
         c.if_(c.eq(c.p("start"), c.p("end")), err("no_digits")),
-        c.let("n", k64(c, 0)),
+        c.let("n", c.k64(0)),
         c.let("i", c.p("start")),
-        c.let("b", k32(c, 0)),
-        c.let("d", k64(c, 0)),
+        c.let("b", c.k32(0)),
+        c.let("d", c.k64(0)),
         c.loop(
             "digits",
             c.if_(c.ge(v("i"), c.p("end")), c.brk("digits")),
@@ -460,9 +447,9 @@ def zic_parse_int(c):
             c.if_(c.not_(_is_digit(c, lambda: v("b"))), err("invalid_digit", v("b"))),
             c.set(v("d"), c.wrap(c.sub(v("b"), byte(c, "0")), "i64")),
             # `checked_mul(10)` then `checked_add(digit)`
-            c.if_(c.gt(v("n"), c.div(c.sub(k64(c, I64_MAX), v("d")), k64(c, 10))), err("too_big")),
-            c.set(v("n"), c.add(c.mul(v("n"), k64(c, 10)), v("d"))),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.if_(c.gt(v("n"), c.div(c.sub(c.k64(I64_MAX), v("d")), c.k64(10))), err("too_big")),
+            c.set(v("n"), c.add(c.mul(v("n"), c.k64(10)), v("d"))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
         _ret_ok(c, PARSED_I64, v("n")),
     )
@@ -475,7 +462,7 @@ def _bounded(c, start, end, lo, hi, on_err):
     value = _ok(c, c.call("zic_parse_int", _tp(c), start(), end()), on_err)
     return [
         c.let(name, value),
-        c.if_(c.or_(c.lt(c.v(name), k64(c, lo)), c.gt(c.v(name), k64(c, hi))), on_err(c.enum(NUMBER_ERROR, "range"))),
+        c.if_(c.or_(c.lt(c.v(name), c.k64(lo)), c.gt(c.v(name), c.k64(hi))), on_err(c.enum(NUMBER_ERROR, "range"))),
     ], name
 
 
@@ -486,13 +473,13 @@ def zic_parse_year(c):
     stmts, year = _bounded(c, lambda: v("start"), lambda: v("n"), -9999, 9999, lambda e: _ret_err(c, PARSED_I16, e))
     return c.seq(
         c.let("n", _len(c, _tp(c))),
-        c.let("start", k64(c, 0)),
-        c.let("sign", k64(c, 1)),
+        c.let("start", c.k64(0)),
+        c.let("sign", c.k64(1)),
         c.if_(
-            c.gt(v("n"), k64(c, 0)),
+            c.gt(v("n"), c.k64(0)),
             c.if_(
-                c.eq(_at(c, _tp(c), k64(c, 0)), byte(c, "-")),
-                c.seq(c.set(v("start"), k64(c, 1)), c.set(v("sign"), k64(c, -1))),
+                c.eq(_at(c, _tp(c), c.k64(0)), byte(c, "-")),
+                c.seq(c.set(v("start"), c.k64(1)), c.set(v("sign"), c.k64(-1))),
             ),
         ),
         *stmts,
@@ -503,7 +490,7 @@ def zic_parse_year(c):
 @fn("zic_parse_day", [("t", TEXT)], PARSED_I8, calls=["text_len", "zic_parse_int"])
 def zic_parse_day(c):
     """jiff's `parse_day`: a day within 1..=31."""
-    stmts, day = _bounded(c, lambda: k64(c, 0), lambda: _len(c, _tp(c)), 1, 31, lambda e: _ret_err(c, PARSED_I8, e))
+    stmts, day = _bounded(c, lambda: c.k64(0), lambda: _len(c, _tp(c)), 1, 31, lambda e: _ret_err(c, PARSED_I8, e))
     return c.seq(*stmts, _ret_ok(c, PARSED_I8, c.wrap(c.v(day), "i8")))
 
 
@@ -582,29 +569,29 @@ def zic_parse_on(c):
     def relative(variant):
         """`<weekday><op><day>` with the operator at `op`."""
         return c.seq(
-            c.let("wd", weekday(k64(c, 0), v("op"))),
-            c.let("d", day(_sub(c, _tp(c), c.add(v("op"), k64(c, 2)), n()))),
+            c.let("wd", weekday(c.k64(0), v("op"))),
+            c.let("d", day(_sub(c, _tp(c), c.add(v("op"), c.k64(2)), n()))),
             _ret_ok(c, PARSED_ON, c.enum(RULE_ON, variant, c.new(WEEKDAY_DAY, weekday=v("wd"), day=v("d")))),
         )
 
     last = c.block(
         "last",
-        c.if_(c.lt(n(), k64(c, 4)), c.yield_("last", c.k(False, "bool"))),
+        c.if_(c.lt(n(), c.k64(4)), c.yield_("last", c.k(False, "bool"))),
         *[
-            c.if_(c.ne(_at(c, _tp(c), k64(c, i)), byte(c, ch)), c.yield_("last", c.k(False, "bool")))
+            c.if_(c.ne(_at(c, _tp(c), c.k64(i)), byte(c, ch)), c.yield_("last", c.k(False, "bool")))
             for i, ch in enumerate("last")
         ],
         c.yield_("last", c.k(True, "bool")),
     )
     return c.seq(
         c.let("n", _len(c, _tp(c))),
-        c.if_(last, _ret_ok(c, PARSED_ON, c.enum(RULE_ON, "last", weekday(k64(c, 4), n())))),
-        c.let("op", k64(c, 0)),
+        c.if_(last, _ret_ok(c, PARSED_ON, c.enum(RULE_ON, "last", weekday(c.k64(4), n())))),
+        c.let("op", c.k64(0)),
         *_find2(c, "op", n, "<", "="),
-        c.if_(c.ge(v("op"), k64(c, 0)), relative("on_or_before")),
+        c.if_(c.ge(v("op"), c.k64(0)), relative("on_or_before")),
         *_find2(c, "op", n, ">", "="),
-        c.if_(c.ge(v("op"), k64(c, 0)), relative("on_or_after")),
-        c.let("i", k64(c, 0)),
+        c.if_(c.ge(v("op"), c.k64(0)), relative("on_or_after")),
+        c.let("i", c.k64(0)),
         _scan(c, "digits", "i", n, lambda b: _is_digit(c, b)),
         c.if_(c.eq(v("i"), n()), _ret_ok(c, PARSED_ON, c.enum(RULE_ON, "day", day(_tp(c))))),
         err("unrecognized_format"),
@@ -636,7 +623,7 @@ def zic_parse_duration(c):
             _scan(c, c.fresh("digits"), "j", n, lambda b: _is_digit(c, b)),
             c.if_(c.eq(v("j"), v("i")), err(missing)),
             *stmts,
-            c.set(v("secs"), c.add(v("secs"), c.mul(c.mul(v("sign"), v(value)), k64(c, scale)))),
+            c.set(v("secs"), c.add(v("secs"), c.mul(c.mul(v("sign"), v(value)), c.k64(scale)))),
             c.set(v("i"), v("j")),
             c.if_(c.eq(v("i"), n()), done()),
         ]
@@ -644,23 +631,23 @@ def zic_parse_duration(c):
     def separator(ch, variant):
         return [
             c.if_(c.ne(_at(c, _tp(c), v("i")), byte(c, ch)), err(variant)),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ]
 
     return c.seq(
         c.let("n", _len(c, _tp(c))),
-        c.let("sign", k64(c, 1)),
-        c.let("i", k64(c, 0)),
-        c.let("j", k64(c, 0)),
-        c.let("secs", k64(c, 0)),
+        c.let("sign", c.k64(1)),
+        c.let("i", c.k64(0)),
+        c.let("j", c.k64(0)),
+        c.let("secs", c.k64(0)),
         c.if_(
-            c.gt(n(), k64(c, 0)),
+            c.gt(n(), c.k64(0)),
             c.if_(
-                c.eq(_at(c, _tp(c), k64(c, 0)), byte(c, "-")),
+                c.eq(_at(c, _tp(c), c.k64(0)), byte(c, "-")),
                 c.seq(
-                    c.if_(c.eq(n(), k64(c, 1)), done()),
-                    c.set(v("sign"), k64(c, -1)),
-                    c.set(v("i"), k64(c, 1)),
+                    c.if_(c.eq(n(), c.k64(1)), done()),
+                    c.set(v("sign"), c.k64(-1)),
+                    c.set(v("i"), c.k64(1)),
                 ),
             ),
         ),
@@ -673,21 +660,21 @@ def zic_parse_duration(c):
         c.set(v("j"), v("i")),
         _scan(c, "fraction", "j", n, lambda b: _is_digit(c, b)),
         c.if_(c.eq(v("j"), v("i")), err("expected_nanosecond_digits")),
-        c.if_(c.gt(c.sub(v("j"), v("i")), k64(c, 9)), err("nanosecond_too_many_digits")),
+        c.if_(c.gt(c.sub(v("j"), v("i")), c.k64(9)), err("nanosecond_too_many_digits")),
         # `parse::fraction`: the digits, padded to nine
-        c.let("ns", k64(c, 0)),
-        c.let("k", k64(c, 0)),
+        c.let("ns", c.k64(0)),
+        c.let("k", c.k64(0)),
         c.loop(
             "fraction_value",
-            c.if_(c.ge(v("k"), k64(c, 9)), c.brk("fraction_value")),
-            c.set(v("ns"), c.mul(v("ns"), k64(c, 10))),
+            c.if_(c.ge(v("k"), c.k64(9)), c.brk("fraction_value")),
+            c.set(v("ns"), c.mul(v("ns"), c.k64(10))),
             c.if_(
                 c.lt(c.add(v("i"), v("k")), v("j")),
                 c.set(
                     v("ns"), c.add(v("ns"), c.wrap(c.sub(_at(c, _tp(c), c.add(v("i"), v("k"))), byte(c, "0")), "i64"))
                 ),
             ),
-            c.set(v("k"), c.add(v("k"), k64(c, 1))),
+            c.set(v("k"), c.add(v("k"), c.k64(1))),
         ),
         c.if_(c.ne(v("j"), n()), err("unrecognized_trailing")),
         _ret_ok(c, PARSED_DURATION, c.new(SD, secs=v("secs"), nanos=c.wrap(c.mul(v("sign"), v("ns")), "i32"))),
@@ -718,16 +705,16 @@ def _time_fn(name, parsed, struct_, suffix_enum, suffixes):
             err("unrecognized_suffix"),
         )
         with_suffix = c.seq(
-            c.let("d", dur(_sub(c, _tp(c), k64(c, 0), c.sub(v("n"), k64(c, 1))))),
+            c.let("d", dur(_sub(c, _tp(c), c.k64(0), c.sub(v("n"), c.k64(1))))),
             c.let("s", suffix),
             _ret_ok(c, parsed, c.new(struct_, dur=v("d"), suffix=c.some(osuffix, v("s")))),
         )
         return c.seq(
             c.let("n", _len(c, _tp(c))),
-            c.if_(c.eq(v("n"), k64(c, 0)), err("empty")),
-            c.let("last", _at(c, _tp(c), c.sub(v("n"), k64(c, 1)))),
+            c.if_(c.eq(v("n"), c.k64(0)), err("empty")),
+            c.let("last", _at(c, _tp(c), c.sub(v("n"), c.k64(1)))),
             # jiff's `split_at(len - 1)` panics inside a character: a last byte beyond ASCII
-            c.if_(c.ge(v("last"), k32(c, 0x80)), err("last_char_multibyte")),
+            c.if_(c.ge(v("last"), c.k32(0x80)), err("last_char_multibyte")),
             c.if_(_is_alpha(c, lambda: v("last")), with_suffix),
             _ret_ok(c, parsed, c.new(struct_, dur=dur(_tp(c)), suffix=c.none(osuffix))),
         )
@@ -751,9 +738,9 @@ def zic_check_rule_name(c):
     """jiff's `RuleNameP`: the error of a rule name (empty, or starting with a digit, `+` or `-`), none for a good
     one."""
     one = option(NAME_ERROR)
-    b = lambda: _at(c, _tp(c), k64(c, 0))  # noqa: E731
+    b = lambda: _at(c, _tp(c), c.k64(0))  # noqa: E731
     return c.seq(
-        c.if_(c.eq(_len(c, _tp(c)), k64(c, 0)), c.ret(c.some(one, c.enum(NAME_ERROR, "empty")))),
+        c.if_(c.eq(_len(c, _tp(c)), c.k64(0)), c.ret(c.some(one, c.enum(NAME_ERROR, "empty")))),
         c.if_(
             c.or_(_is_digit(c, b), c.or_(c.eq(b(), byte(c, "+")), c.eq(b(), byte(c, "-")))),
             c.ret(c.some(one, c.enum(NAME_ERROR, "begin"))),
@@ -772,25 +759,25 @@ def zic_check_zone_name(c):
     size = lambda: c.sub(v("i"), v("s"))  # noqa: E731
     dot = lambda i: c.eq(at(i), byte(c, "."))  # noqa: E731
     dots = c.if_(
-        c.eq(size(), k64(c, 1)),
+        c.eq(size(), c.k64(1)),
         dot(v("s")),
         c.if_(
-            c.eq(size(), k64(c, 2)),
-            c.if_(dot(v("s")), dot(c.add(v("s"), k64(c, 1))), c.k(False, "bool")),
+            c.eq(size(), c.k64(2)),
+            c.if_(dot(v("s")), dot(c.add(v("s"), c.k64(1))), c.k(False, "bool")),
             c.k(False, "bool"),
         ),
     )
     bad = c.ret(
         c.some(
             one,
-            c.enum(ZONE_NAME_ERROR, "component_dots", c.new(NAME_COMPONENT, component=_sub(c, _tp(c), v("s"), v("i")))),
+            c.enum(ZONE_NAME_ERROR, "component_dots", _sub(c, _tp(c), v("s"), v("i"))),
         )
     )
     return c.seq(
         c.let("n", _len(c, _tp(c))),
-        c.if_(c.eq(v("n"), k64(c, 0)), c.ret(c.some(one, c.enum(ZONE_NAME_ERROR, "empty")))),
-        c.let("s", k64(c, 0)),
-        c.let("i", k64(c, 0)),
+        c.if_(c.eq(v("n"), c.k64(0)), c.ret(c.some(one, c.enum(ZONE_NAME_ERROR, "empty")))),
+        c.let("s", c.k64(0)),
+        c.let("i", c.k64(0)),
         c.loop(
             "components",
             c.if_(
@@ -798,10 +785,10 @@ def zic_check_zone_name(c):
                 c.seq(
                     c.if_(dots, bad),
                     c.if_(c.eq(v("i"), v("n")), c.brk("components")),
-                    c.set(v("s"), c.add(v("i"), k64(c, 1))),
+                    c.set(v("s"), c.add(v("i"), c.k64(1))),
                 ),
             ),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
         c.ret(c.none(one)),
     )
@@ -820,16 +807,16 @@ def zic_parse_zone_rules(c):
     def err(variant, payload):
         return _ret_err(c, PARSED_RULES, c.enum(RULES_ERROR, variant, payload))
 
-    b = lambda: _at(c, _tp(c), k64(c, 0))  # noqa: E731
+    b = lambda: _at(c, _tp(c), c.k64(0))  # noqa: E731
     save = c.seq(
         c.if_(
-            c.and_(c.eq(v("n"), k64(c, 1)), c.eq(b(), byte(c, "-"))),
+            c.and_(c.eq(v("n"), c.k64(1)), c.eq(b(), byte(c, "-"))),
             _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "none")),
         ),
         c.let("s", _ok(c, c.call("zic_parse_save", _tp(c)), lambda e: err("save", e))),
         _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "save", v("s"))),
     )
-    is_save = c.if_(c.eq(v("n"), k64(c, 0)), c.k(False, "bool"), c.or_(c.eq(b(), byte(c, "-")), _is_digit(c, b)))
+    is_save = c.if_(c.eq(v("n"), c.k64(0)), c.k(False, "bool"), c.or_(c.eq(b(), byte(c, "-")), _is_digit(c, b)))
     name = c.fresh("e")
     return c.seq(
         c.let("n", _len(c, _tp(c))),
@@ -838,7 +825,7 @@ def zic_parse_zone_rules(c):
             c.call("zic_check_rule_name", _tp(c)),
             [
                 ("some", err("name", c.v(name))),
-                ("none", _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "named", c.new(RULE_NAME, name=_tp(c))))),
+                ("none", _ret_ok(c, PARSED_RULES, c.enum(ZONE_RULES, "named", _tp(c)))),
             ],
             bind=name,
         ),
@@ -857,13 +844,13 @@ def zic_check_abbreviation(c):
     return c.seq(
         c.if_(c.eq(c.p("start"), c.p("end")), c.ret(c.some(one, c.enum(FORMAT_ERROR, "empty_abbreviation")))),
         c.let("i", c.p("start")),
-        c.let("b", k32(c, 0)),
+        c.let("b", c.k32(0)),
         c.loop(
             "bytes",
             c.if_(c.ge(v("i"), c.p("end")), c.brk("bytes")),
             c.set(v("b"), _at(c, _tp(c), v("i"))),
             c.if_(c.not_(good), c.ret(c.some(one, c.enum(FORMAT_ERROR, "invalid_abbreviation")))),
-            c.set(v("i"), c.add(v("i"), k64(c, 1))),
+            c.set(v("i"), c.add(v("i"), c.k64(1))),
         ),
         c.ret(c.none(one)),
     )
@@ -890,10 +877,10 @@ def zic_parse_format(c):
 
     def split(width, variant, struct_, a, b):
         return c.if_(
-            c.ge(v("at"), k64(c, 0)),
+            c.ge(v("at"), c.k64(0)),
             c.seq(
-                check(k64(c, 0), v("at")),
-                check(c.add(v("at"), k64(c, width)), n()),
+                check(c.k64(0), v("at")),
+                check(c.add(v("at"), c.k64(width)), n()),
                 _ret_ok(
                     c,
                     PARSED_FORMAT,
@@ -903,8 +890,8 @@ def zic_parse_format(c):
                         c.new(
                             struct_,
                             **{
-                                a: _sub(c, _tp(c), k64(c, 0), v("at")),
-                                b: _sub(c, _tp(c), c.add(v("at"), k64(c, width)), n()),
+                                a: _sub(c, _tp(c), c.k64(0), v("at")),
+                                b: _sub(c, _tp(c), c.add(v("at"), c.k64(width)), n()),
                             },
                         ),
                     ),
@@ -913,10 +900,10 @@ def zic_parse_format(c):
         )
 
     is_offset = c.if_(
-        c.eq(n(), k64(c, 2)),
+        c.eq(n(), c.k64(2)),
         c.if_(
-            c.eq(_at(c, _tp(c), k64(c, 0)), byte(c, "%")),
-            c.eq(_at(c, _tp(c), k64(c, 1)), byte(c, "z")),
+            c.eq(_at(c, _tp(c), c.k64(0)), byte(c, "%")),
+            c.eq(_at(c, _tp(c), c.k64(1)), byte(c, "z")),
             c.k(False, "bool"),
         ),
         c.k(False, "bool"),
@@ -924,13 +911,13 @@ def zic_parse_format(c):
     return c.seq(
         c.let("n", _len(c, _tp(c))),
         c.if_(is_offset, _ret_ok(c, PARSED_FORMAT, c.enum(ZONE_FORMAT, "offset"))),
-        c.let("at", k64(c, 0)),
+        c.let("at", c.k64(0)),
         *_find2(c, "at", n, "%", "s"),
         split(2, "variable", FORMAT_VARIABLE, "before", "after"),
         *_find1(c, "at", n, "/"),
         split(1, "pair", FORMAT_PAIR, "std", "dst"),
-        check(k64(c, 0), n()),
-        _ret_ok(c, PARSED_FORMAT, c.enum(ZONE_FORMAT, "fixed", c.new(FORMAT_STATIC, format=_tp(c)))),
+        check(c.k64(0), n()),
+        _ret_ok(c, PARSED_FORMAT, c.enum(ZONE_FORMAT, "static", _tp(c))),
     )
 
 
@@ -1063,7 +1050,7 @@ def zic_parse_rule(c):
     def more():
         """Ten fields or more: their number."""
         return c.seq(
-            c.let("got", k64(c, 9)),
+            c.let("got", c.k64(9)),
             c.let("at", c.get(v("f_letters"), "next")),
             c.loop(
                 "count",
@@ -1072,7 +1059,7 @@ def zic_parse_rule(c):
                     [
                         (
                             "some",
-                            c.seq(c.set(v("got"), c.add(v("got"), k64(c, 1))), c.set(v("at"), c.get(v("fx"), "next"))),
+                            c.seq(c.set(v("got"), c.add(v("got"), c.k64(1))), c.set(v("at"), c.get(v("fx"), "next"))),
                         ),
                         ("none", c.brk("count")),
                     ],
@@ -1084,7 +1071,7 @@ def zic_parse_rule(c):
 
     def body():
         letters_dash = c.if_(
-            c.eq(c.get(v("f_letters"), "end"), c.add(c.get(v("f_letters"), "start"), k64(c, 1))),
+            c.eq(c.get(v("f_letters"), "end"), c.add(c.get(v("f_letters"), "start"), c.k64(1))),
             c.eq(_at(c, _lp(c), c.get(v("f_letters"), "start")), byte(c, "-")),
             c.k(False, "bool"),
         )
@@ -1099,7 +1086,7 @@ def zic_parse_rule(c):
             on=v("on"),
             at=v("at"),
             save=v("save"),
-            letters=c.if_(letters_dash, _sub(c, _lp(c), k64(c, 0), k64(c, 0)), _text(c, "f_letters")),
+            letters=c.if_(letters_dash, _sub(c, _lp(c), c.k64(0), c.k64(0)), _text(c, "f_letters")),
         )
         return c.match(
             c.call("zic_field_next", _lp(c), c.get(v("f_letters"), "next")),
@@ -1133,7 +1120,7 @@ def zic_parse_rule(c):
             bind="fx",
         )
 
-    return _fields(c, names, lambda: c.p("pos"), lambda k: fail("expected_nine_fields", k64(c, k)), body)
+    return _fields(c, names, lambda: c.p("pos"), lambda k: fail("expected_nine_fields", c.k64(k)), body)
 
 
 def _zone_fn(name, struct_, top, missing, with_name):
@@ -1272,7 +1259,7 @@ def zic_parse_line(c):
         u = c.fresh("u")
         return c.match(
             c.get(v(zone), "until"),
-            [("some", c.some(OTEXT, c.new(ZONE_REF, name=name()))), ("none", c.none(OTEXT))],
+            [("some", c.some(OTEXT, name())), ("none", c.none(OTEXT))],
             bind=u,
         )
 
@@ -1302,17 +1289,17 @@ def zic_parse_line(c):
         c.fail("zic_unrecognized_line"),
     )
     continuation = c.seq(
-        c.let("cont", c.call("zic_parse_zone_continuation", _lp(c), k64(c, 0))),
+        c.let("cont", c.call("zic_parse_zone_continuation", _lp(c), c.k64(0))),
         line_of(
             c.some(oentry, c.enum(ENTRY, "continuation", v("cont"))),
-            until_state("cont", lambda: c.get(v("zone_name"), "name")),
+            until_state("cont", lambda: v("zone_name")),
         ),
     )
     return c.seq(
         # the line's own errors come first (jiff splits it into fields before parsing any)
         c.seq(c.call("zic_fields_count", _lp(c)), c.seq()),
         c.match(
-            c.call("zic_field_next", _lp(c), k64(c, 0)),
+            c.call("zic_field_next", _lp(c), c.k64(0)),
             [
                 (
                     "some",
@@ -1715,9 +1702,9 @@ CONTINUING = [
     '"a',
 ]
 for _line in CONTINUING:
-    case("zic_parse_line", {"some": {"name": "America/New_York"}}, _line)
-case("zic_parse_line", {"some": {"name": ""}}, "0 - UTC 2000")
-case("zic_parse_line", {"some": {"name": "Europe/Zürich"}}, "0 - UTC 2000")
+    case("zic_parse_line", {"some": "America/New_York"}, _line)
+case("zic_parse_line", {"some": ""}, "0 - UTC 2000")
+case("zic_parse_line", {"some": "Europe/Zürich"}, "0 - UTC 2000")
 
 # --- the oracle (oracle.py) ---
 
@@ -1732,12 +1719,6 @@ case("zic_parse_line", {"some": {"name": "Europe/Zürich"}}, "0 - UTC 2000")
 # (`oracle_error`), decoded from its chain (`line_err`, ...).
 
 ORACLE_PREFIX = "jiff-port zic: "
-
-
-def _rust_otext(arg):
-    from .oracle import rust_str
-
-    return "Some(" + rust_str(arg["some"]["name"]) + ")" if "some" in arg else "None"
 
 
 ORACLE = {
@@ -1763,10 +1744,11 @@ ORACLE = {
     "zic_parse_zone_first": "zic::zone_first_line({a0}, {a1})",
     "zic_parse_zone_continuation": "zic::zone_continuation_line({a0}, {a1})",
     "zic_parse_link": "zic::link_line({a0}, {a1})",
-    "zic_parse_line": "zic::parse_line({S0}, {a1})",
+    "zic_parse_line": "zic::parse_line(({OP0} as Option<String>).as_deref(), {a1})",
 }
 
-ORACLE_ARGS = {OTEXT: ("S", _rust_otext)}
+# the state (an option of a text) is rendered by fmt_strtime.py's option arguments (`OP`)
+ORACLE_ARGS = {}
 
 ORACLE_ENUM_ARGS = {}
 
@@ -2908,7 +2890,7 @@ mod zic {
         match c {
             [K::Zic(E::ExpectedNonEmptyZoneName)] => q("empty"),
             [K::Zic(E::ExpectedZoneNameComponentNoDots { component })] => {
-                one("component_dots", format!("{{\"component\":{}}}", text_json(component)))
+                one("component_dots", text_json(component))
             }
             _ => bad(c),
         }
@@ -3048,7 +3030,7 @@ mod zic {
     fn json_rules(rules: &ZoneRulesP) -> String {
         match rules {
             ZoneRulesP::None => q("none"),
-            ZoneRulesP::Named(name) => one("named", format!("{{\"name\":{}}}", text_json(&name.name))),
+            ZoneRulesP::Named(name) => one("named", text_json(&name.name)),
             ZoneRulesP::Save(save) => one("save", json_save(save)),
         }
     }
@@ -3063,7 +3045,7 @@ mod zic {
             ZoneFormatP::Pair { std, dst } => {
                 one("pair", format!("{{\"std\":{},\"dst\":{}}}", text_json(std), text_json(dst)))
             }
-            ZoneFormatP::Static { format } => one("fixed", format!("{{\"format\":{}}}", text_json(format))),
+            ZoneFormatP::Static { format } => one("static", text_json(format)),
         }
     }
 
@@ -3274,7 +3256,7 @@ mod zic {
         } else {
             Some(J(json_entry(&parse_one(&fields, &mut state).map_err(line_err)?)))
         };
-        let state = state.as_deref().map(|s| J(format!("{{\"name\":{}}}", text_json(s))));
+        let state = state.as_deref().map(|s| J(text_json(s)));
         Ok(J(format!("{{\"entry\":{},\"continuation_zone_for\":{}}}", entry.out(), state.out())))
     }
 }

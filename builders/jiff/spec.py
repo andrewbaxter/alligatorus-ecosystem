@@ -488,6 +488,8 @@ error("date_invalid_day", "date_ym")
 error("date_invalid_day_of_year", "i16")
 # Unix timestamp nanoseconds out of range
 error("unix_epoch_nanoseconds")
+# a text that is not UTF-8, converted to the target's string (the kits' `text_to_string`)
+error("text_invalid_utf8")
 
 
 @functools.cache

@@ -1,6 +1,7 @@
 """jiff-<target>-test-now.atz (wasm, llvm, js): the now area's check apps. Each prints `system_report`'s lines
 (now.py: the platform's system time zone, clocks and `now`) to stdout and exits 0; tests/jiff/jiff-now.py runs the
-built app under each `TZ` case and compares the lines with the oracle's (now_oracle.py).
+built app under each `TZ` case and compares the lines with the oracle's (now.py `oracle_python`; the unset `TZ`
+case's computed by the check on the machine it runs on).
 
 - wasm: a wasi app whose `_start` writes the report with `fd_write`;
 - llvm: a native app whose `main` writes it with libc's `write`;

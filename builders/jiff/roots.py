@@ -43,9 +43,18 @@ def part_cases(area, part):
     return pairs[part * size : (part + 1) * size]
 
 
+def _makers(root):
+    """The makers `make(e, body, index)` of the root `root`'s checks ((area, part)): its cases, then (on
+    checks.UTF8_ROOT) the kits' `text_to_string` checks."""
+    out = [lambda e, body, i, c=c, want=want: checks.case_stmt(e, body, i, c, want) for c, want in part_cases(*root)]
+    if root == checks.UTF8_ROOT:
+        out += [lambda e, body, i, fx=fx: checks.utf8_stmt(e, body, i, fx) for fx in checks.UTF8_FIXTURES]
+    return out
+
+
 def _stmts(e, root, body):
-    """The checks of the root `root`'s cases ((area, part)), numbered from 1."""
-    return [checks.case_stmt(e, body, i, c, want) for i, (c, want) in enumerate(part_cases(*root), 1)]
+    """The checks of the root `root` ((area, part)), numbered from 1."""
+    return [make(e, body, i) for i, make in enumerate(_makers(root), 1)]
 
 
 def _chunks(stmts):
@@ -195,7 +204,7 @@ class NativeBody:
         return self.string(value)
 
     def text_out(self, x):
-        return x
+        return self.e.call(self.fn("text_to_string"), x)
 
     def sink(self):
         return self.e.mb.as_(self.e.v("out"), self._jl("bytes_mut"))
@@ -378,8 +387,8 @@ def js(e, area):
     body = JsBody(e)
     # each case's statement with the fixtures it uses: a chunk function binds those of its cases
     stmts = []
-    for i, (c, want) in enumerate(part_cases(*area), 1):
-        stmts.append((checks.case_stmt(e, body, i, c, want), list(body.fixtures)))
+    for i, make in enumerate(_makers(area), 1):
+        stmts.append((make(e, body, i), list(body.fixtures)))
         body.fixtures.clear()
     if any(names for _, names in stmts):
         # Node's `Buffer.from(hex, "hex")`: a fixture's bytes (spec.FIXTURES; a `Buffer` is a `Uint8Array`)
