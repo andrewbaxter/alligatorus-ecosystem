@@ -1319,14 +1319,59 @@ def _load_inst(e, loc_, res, ty_, ptr):
     return _inst(e, loc_, "load", e.p("res", _lval_new(e, ty_, res)), e.p("ptr", ptr))
 
 
-def _dbg(e):
-    """The `, !dbg !N` suffix of the instruction `i0` being rendered (empty for a structural one)."""
-    return e.call_m(outer(e), "dbg_of", e.call_m(e.v("i0"), "loc", e.tup()))
+def _rendered_lets(e):
+    """The rendered lists and the run state: `out` the lines; `locs` and `runs` the location each line's `!dbg`
+    names, run-length encoded (a run is a signed count of consecutive lines: positive, the lines at the next
+    location of `locs`; negative, structural lines with none), so a location is stored once per instruction, not
+    per line; `rs` the open run (`key`: the instruction index of a location run, -1 structural, -2 none yet)."""
+    return [
+        e.let("out", e.list_new(str_(e))),
+        e.let("locs", e.list_new(loc_t(e))),
+        e.let("runs", e.list_new(int_t(e))),
+        e.let("rs", e.rec(e.p("key", e.int_of(-2)), e.p("run", e.int_of(0)))),
+    ]
+
+
+def _run_flush(e):
+    """Closes the open run (`tm.run_flush`): its signed length onto `runs`."""
+    return tm.run_flush(e, e.v("runs"), e.v("rs"))
+
+
+def _emit(e, line, key, loc_opt):
+    """The rendered `line` onto `out`, in the run keyed `key` (an instruction index, or -1 for a structural line)
+    at the location `loc_opt` (`tm.run_line`); the assembler appends the `, !dbg !N` suffix."""
+    return tm.run_line(e, e.v("out"), e.v("locs"), e.v("runs"), e.v("rs"), line, key, loc_opt)
+
+
+def _emit_at(e, line):
+    """`_emit` at the location of the instruction `i0` being rendered (the `ii`th; structural when it has none)."""
+    loc_opt = e.call_m(e.v("i0"), "loc", e.tup())
+    return _emit(e, line, e.if_else(e.fld(loc_opt, "is_some"), e.fld(e.v("ii"), "v"), e.int_of(-1)), loc_opt)
+
+
+def _emit_bare(e, line):
+    """`_emit` of a structural line (a label, a branch, an alloca)."""
+    return _emit(e, line, e.int_of(-1), e.opt_none(loc_t(e)))
+
+
+def _rendered_rec(e):
+    """The rendered lists as the `_rendered_t` record (close the open run first: `_run_flush`)."""
+    return e.rec(e.p("lines", e.v("out")), e.p("locs", e.v("locs")), e.p("runs", e.v("runs")))
+
+
+def _rendered_t(e):
+    """Rendered instructions: the lines, and the location each line's `!dbg` names as `locs` + `runs`
+    (`_rendered_lets`)."""
+    return e.rec(
+        e.p("lines", e.list_type(str_(e))),
+        e.p("locs", e.list_type(loc_t(e))),
+        e.p("runs", e.list_type(int_t(e))),
+    )
 
 
 def _render_arm(e, *line_parts):
     return e.seq(
-        push(e, e.v("out"), e.cat(*line_parts, _dbg(e))),
+        _emit_at(e, e.cat(*line_parts)),
         e.mb.set(e.fld(e.v("st"), "open"), e.b(True)),
     )
 
@@ -1349,11 +1394,7 @@ def _flush_pend(e):
     return e.seq(
         e.if_only(
             e.fld(e.fld(e.v("st"), "pend"), "is_some"),
-            push(
-                e,
-                e.v("out"),
-                e.cat(e.s("  br label %"), e.fld(e.fld(e.v("st"), "pend"), "value")),
-            ),
+            _emit_bare(e, e.cat(e.s("  br label %"), e.fld(e.fld(e.v("st"), "pend"), "value"))),
         ),
         e.mb.set(e.fld(e.v("st"), "pend"), e.opt_none(str_(e))),
     )
@@ -1366,7 +1407,7 @@ def _strictfp(e):
 
 def _render_terminator(e, *line_parts):
     return e.seq(
-        push(e, e.v("out"), e.cat(*line_parts, _dbg(e))),
+        _emit_at(e, e.cat(*line_parts)),
         e.mb.set(e.fld(e.v("st"), "open"), e.b(False)),
     )
 
@@ -2329,7 +2370,9 @@ def _composite_impls(e, x):
             e.let("st", e.map_new(e.mb.types_constkey(), ty(e))),
             e.let("sv", e.map_new(e.mb.types_constkey(), cve_t(e))),
             # the llvm parts' code, in literal order: carried by the first component (every use of the components
-            # runs their code in component order, so all of it runs first, once, as the literal was evaluated)
+            # runs their code in component order, so all of it runs first, once, as the literal was evaluated). A
+            # consumer that reads a component more than once (an ops record's fields grafted into a body,
+            # json.ops_module) runs the parts' code itself and reads them code-free.
             e.let("lit", _insts_new(e)),
             count_let(e, "n"),
             e.foreach(
@@ -3793,28 +3836,13 @@ def _lmod_render(e, x):
                     ),
                 ),
             ),
-            # the functions (rendering may declare further structs and debug nodes)
+            # the functions: each unit's lines under its own subprogram, every line with a location given the
+            # `, !dbg !N` of that location's frame (the debug nodes are numbered here)
             e.let("fout", e.list_new(str_(e))),
             e.foreach(
                 e.v("units"),
                 "u",
                 e.seq(
-                    e.mb.set(in_(e, "strict"), e.call_m(e.v("u"), "strict", e.tup())),
-                    e.let("lines", e.list_new(str_(e))),
-                    e.foreach(
-                        e.call_m(e.v("u"), "allocas", e.tup()),
-                        "s0",
-                        push(
-                            e,
-                            e.v("lines"),
-                            e.cat(
-                                e.s("  "),
-                                e.call_m(e.v("s0"), "name", e.tup()),
-                                e.s(" = alloca "),
-                                _ir_of(e, e.call_m(e.v("s0"), "ty", e.tup())),
-                            ),
-                        ),
-                    ),
                     e.let(
                         "fsp",
                         e.call_m(
@@ -3827,26 +3855,60 @@ def _lmod_render(e, x):
                         ),
                     ),
                     e.mb.set(in_(e, "sp"), e.v("fsp")),
+                    e.let("lines", e.list_new(str_(e))),
+                    e.let("locs", e.call_m(e.v("u"), "locs", e.tup())),
+                    e.let("runs", e.call_m(e.v("u"), "runs", e.tup())),
+                    # the runs walked (`_rendered_lets`): `k` lines left in the current run, `sfx` its suffix
+                    e.let(
+                        "rw",
+                        e.rec(
+                            e.p("ri", e.int_of(0)),
+                            e.p("li", e.int_of(0)),
+                            e.p("k", e.int_of(0)),
+                            e.p("sfx", e.dstr("")),
+                        ),
+                    ),
                     e.foreach(
-                        e.call_m(outer(e), "render_insts", e.call_m(e.v("u"), "insts", e.tup())),
+                        e.call_m(e.v("u"), "lines", e.tup()),
                         "l0",
-                        push(e, e.v("lines"), e.v("l0")),
+                        e.seq(
+                            e.if_only(
+                                e.eq(e.fld(e.v("rw"), "k"), e.int_of(0)),
+                                e.seq(
+                                    e.let("r", e.call_m(e.v("runs"), "get", e.fld(e.v("rw"), "ri"))),
+                                    e.incr(e.fld(e.v("rw"), "ri")),
+                                    e.if_else(
+                                        e.mb.operator_gt(e.v("r"), e.int_of(0)),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.v("r")),
+                                            e.mb.set(
+                                                e.fld(e.v("rw"), "sfx"),
+                                                e.call_m(
+                                                    outer(e),
+                                                    "dbg_of",
+                                                    e.opt_some(
+                                                        loc_t(e), e.call_m(e.v("locs"), "get", e.fld(e.v("rw"), "li"))
+                                                    ),
+                                                ),
+                                            ),
+                                            e.incr(e.fld(e.v("rw"), "li")),
+                                        ),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.int_of(0), e.v("r"))),
+                                            e.mb.set(e.fld(e.v("rw"), "sfx"), e.dstr("")),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            push(e, e.v("lines"), e.cat(e.v("l0"), e.fld(e.v("rw"), "sfx"))),
+                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.fld(e.v("rw"), "k"), e.int_of(1))),
+                        ),
                     ),
                     push(
                         e,
                         e.v("fout"),
                         e.cat(
-                            # Only public functions are linkable symbols; nothing here unwinds.
-                            e.if_else(
-                                e.call_m(e.v("u"), "public", e.tup()), e.dstr("define "), e.dstr("define internal ")
-                            ),
-                            _ir_of(e, e.call_m(e.v("u"), "ret", e.tup())),
-                            e.s(" @"),
-                            e.call_m(e.v("u"), "sym", e.tup()),
-                            e.s("("),
-                            e.join(e.call_m(e.v("u"), "sig", e.tup()), ", "),
-                            e.s(") nounwind"),
-                            _strictfp(e),
+                            e.call_m(e.v("u"), "head", e.tup()),
                             e.s(" !dbg !"),
                             to_str(e, e.v("fsp")),
                             e.s(" {\n"),
@@ -3856,7 +3918,6 @@ def _lmod_render(e, x):
                     ),
                 ),
             ),
-            e.mb.set(in_(e, "strict"), e.b(False)),
             e.let("out", e.list_new(str_(e))),
             e.let("libs", e.list_new(str_(e))),
             push(e, e.v("out"), e.s("declare void @llvm.trap()")),
@@ -4406,8 +4467,9 @@ def _plain_tail(e):
 
 
 def _define_fn_method(e, x):
-    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public}`: the function `name` recorded as a unit of this
-    builder (the assembler renders it)."""
+    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public}`: the function `name` rendered (its define head,
+    the allocas, then `render_insts` over the instructions; strict as this builder is) and recorded as a unit of this
+    builder, for the assembler."""
     method(
         e,
         x,
@@ -4424,6 +4486,25 @@ def _define_fn_method(e, x):
         ),
         e.tup(),
         e.seq(
+            *_rendered_lets(e),
+            e.foreach(
+                a(e, "allocas"),
+                "s0",
+                _emit_bare(
+                    e,
+                    e.cat(
+                        e.s("  "),
+                        e.call_m(e.v("s0"), "name", e.tup()),
+                        e.s(" = alloca "),
+                        _ir_of(e, e.call_m(e.v("s0"), "ty", e.tup())),
+                    ),
+                ),
+            ),
+            _run_flush(e),
+            e.let("r", e.call_m(outer(e), "render_insts", a(e, "insts"))),
+            e.foreach(e.fld(e.v("r"), "lines"), "l0", push(e, e.v("out"), e.v("l0"))),
+            e.foreach(e.fld(e.v("r"), "locs"), "l1", push(e, e.v("locs"), e.v("l1"))),
+            e.foreach(e.fld(e.v("r"), "runs"), "l2", push(e, e.v("runs"), e.v("l2"))),
             push(
                 e,
                 in_(e, "funcs"),
@@ -4433,12 +4514,24 @@ def _define_fn_method(e, x):
                     e.p("sym", a(e, "name")),
                     e.p("name", a(e, "name")),
                     e.p("public", a(e, "public")),
-                    e.p("ret", a(e, "ret")),
-                    e.p("sig", a(e, "sig")),
-                    e.p("insts", a(e, "insts")),
-                    e.p("allocas", a(e, "allocas")),
+                    e.p(
+                        "head",
+                        e.cat(
+                            # Only public functions are linkable symbols; nothing here unwinds.
+                            e.if_else(a(e, "public"), e.dstr("define "), e.dstr("define internal ")),
+                            _ir_of(e, a(e, "ret")),
+                            e.s(" @"),
+                            a(e, "name"),
+                            e.s("("),
+                            e.join(a(e, "sig"), ", "),
+                            e.s(") nounwind"),
+                            _strictfp(e),
+                        ),
+                    ),
+                    e.p("lines", e.v("out")),
+                    e.p("locs", e.v("locs")),
+                    e.p("runs", e.v("runs")),
                     e.p("loc", a(e, "loc")),
-                    e.p("strict", in_(e, "strict")),
                     e.p("needs", target_mb.obj_value(e, "lneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
@@ -5156,40 +5249,29 @@ def module(e):
     # A function dependency's cell (its unit an `lfunc`) and a builder's use of one (target_mb).
     target_mb.dep_cell(e, x, "lcell", "llvm dependency cell")
     tm.def_record(e, x, "ldepuse", "llvm dependency use", [("cell", tm.t(e, "lcell")), ("loc", tm.loc_t(e))])
-    # A compiled function (a unit): what the assembler renders, with `needs`, the builder (an `lmod`, as an
-    # `eval.value`) it was compiled in: the structs, globals, constants, externs and dependency cells its
-    # instructions refer to.
-    def_obj(
+    # A compiled function (a unit), rendered when it was defined (`define_fn`): `head` the define line up to its
+    # `!dbg` (linkage, result, symbol, parameters, attributes), `lines` the body's text (allocas, then the
+    # instructions), `locs` + `runs` the location each line's `!dbg` names, run-length encoded (`_rendered_lets`;
+    # the assembler resolves the frames and numbers the debug nodes); with `needs`, the builder (an `lneeds`, as an
+    # `eval.value`) it was compiled in: the structs, globals, constants, externs and dependency cells its lines refer
+    # to. Text and the primitive lists export as a few artifacts, whatever the body's size.
+    tm.def_record(
         e,
         x,
         "lfunc",
         "llvm function",
-        e.rec(
-            e.p("sym", str_(e)),
-            e.p("name", str_(e)),
-            e.p("public", bool_t(e)),
-            e.p("ret", ty(e)),
-            e.p("sig", e.list_type(str_(e))),
-            e.p("insts", e.list_type(t(e, "linst"))),
-            e.p("allocas", e.list_type(t(e, "lalloca"))),
-            e.p("loc", loc_t(e)),
-            e.p("strict", bool_t(e)),
-            e.p("needs", e.mb.eval_value()),
-        ),
+        [
+            ("sym", str_(e)),
+            ("name", str_(e)),
+            ("public", bool_t(e)),
+            ("head", str_(e)),
+            ("lines", e.list_type(str_(e))),
+            ("locs", e.list_type(loc_t(e))),
+            ("runs", e.list_type(int_t(e))),
+            ("loc", loc_t(e)),
+            ("needs", e.mb.eval_value()),
+        ],
     )
-    for fld, fty in [
-        ("sym", str_(e)),
-        ("name", str_(e)),
-        ("public", bool_t(e)),
-        ("ret", ty(e)),
-        ("sig", e.list_type(str_(e))),
-        ("insts", e.list_type(t(e, "linst"))),
-        ("allocas", e.list_type(t(e, "lalloca"))),
-        ("loc", loc_t(e)),
-        ("strict", bool_t(e)),
-        ("needs", e.mb.eval_value()),
-    ]:
-        accessor(e, x, "lfunc", fld, fty)
     # What a unit needs, shared with the builder that compiled it (the same lists): its structs, globals and
     # constants, externs and libs, the units of its builder and the dependency cells it uses. Plain data: a
     # dependency exports it with its unit.
@@ -5255,7 +5337,7 @@ def module(e):
             e.p("dbg", e.list_type(str_(e))),
             e.p("dbg_keys", e.map_type(str_(e), e.mb.types_int_box())),
             e.p("sp", int_t(e)),
-            # While a strict function's body compiles and renders (`lmod.func_at`).
+            # While a strict function's body compiles (`lmod.func_at`; `define_fn` renders it strict).
             e.p("strict", bool_t(e)),
         ),
     )
@@ -8103,9 +8185,10 @@ def module(e):
         "lmod",
         "render_insts",
         e.list_type(t(e, "linst")),
-        e.list_type(str_(e)),
+        _rendered_t(e),
         e.seq(
-            e.let("out", e.list_new(str_(e))),
+            *_rendered_lets(e),
+            count_let(e, "ii"),
             e.let("st", e.rec(e.p("open", tm.dtrue(e)), e.p("pend", e.opt_none(str_(e))))),
             e.let("refs", e.map_new(str_(e), e.mb.types_int_box())),
             e.foreach(
@@ -8164,11 +8247,7 @@ def module(e):
                             e.seq(
                                 e.if_only(
                                     e.fld(e.v("st"), "open"),
-                                    push(
-                                        e,
-                                        e.v("out"),
-                                        e.cat(e.s("  br label %"), p_(e, "name")),
-                                    ),
+                                    _emit_bare(e, e.cat(e.s("  br label %"), p_(e, "name"))),
                                 ),
                                 e.if_else(
                                     and_b(
@@ -8192,11 +8271,7 @@ def module(e):
                                     e.mb.set(e.fld(e.v("st"), "pend"), e.opt_none(str_(e))),
                                     e.seq(
                                         _flush_pend(e),
-                                        push(
-                                            e,
-                                            e.v("out"),
-                                            e.cat(p_(e, "name"), e.s(":")),
-                                        ),
+                                        _emit_bare(e, e.cat(p_(e, "name"), e.s(":"))),
                                     ),
                                 ),
                                 e.mb.set(e.fld(e.v("st"), "open"), e.b(True)),
@@ -8347,21 +8422,17 @@ def module(e):
                                     "ix",
                                     push(e, e.v("parts"), _typed_of(e, e.v("ix"))),
                                 ),
-                                push(
+                                _render_arm(
                                     e,
-                                    e.v("out"),
-                                    e.cat(
-                                        e.s("  "),
-                                        _lv_ref(e, p_(e, "res")),
-                                        e.s(" = getelementptr inbounds "),
-                                        _ir_of(e, p_(e, "base")),
-                                        e.s(", ptr "),
-                                        p_(e, "ptr"),
-                                        e.s(", "),
-                                        e.join(e.v("parts"), ", "),
-                                    ),
+                                    e.s("  "),
+                                    _lv_ref(e, p_(e, "res")),
+                                    e.s(" = getelementptr inbounds "),
+                                    _ir_of(e, p_(e, "base")),
+                                    e.s(", ptr "),
+                                    p_(e, "ptr"),
+                                    e.s(", "),
+                                    e.join(e.v("parts"), ", "),
                                 ),
-                                e.mb.set(e.fld(e.v("st"), "open"), e.b(True)),
                             ),
                         ),
                         e.p(
@@ -8403,28 +8474,23 @@ def module(e):
                                     "ax",
                                     push(e, e.v("parts"), _typed_of(e, e.v("ax"))),
                                 ),
-                                push(
+                                _render_arm(
                                     e,
-                                    e.v("out"),
-                                    e.cat(
-                                        e.s("  "),
-                                        e.if_else(
-                                            e.fld(p_(e, "res"), "is_some"),
-                                            e.cat(_lv_ref(e, e.fld(p_(e, "res"), "value")), e.s(" = ")),
-                                            e.dstr(""),
-                                        ),
-                                        e.s("call "),
-                                        e.call_m(outer(e), "callsig", _lv_ty(e, p_(e, "fn"))),
-                                        e.s(" "),
-                                        _lv_ref(e, p_(e, "fn")),
-                                        e.s("("),
-                                        e.join(e.v("parts"), ", "),
-                                        e.s(")"),
-                                        _strictfp(e),
-                                        _dbg(e),
+                                    e.s("  "),
+                                    e.if_else(
+                                        e.fld(p_(e, "res"), "is_some"),
+                                        e.cat(_lv_ref(e, e.fld(p_(e, "res"), "value")), e.s(" = ")),
+                                        e.dstr(""),
                                     ),
+                                    e.s("call "),
+                                    e.call_m(outer(e), "callsig", _lv_ty(e, p_(e, "fn"))),
+                                    e.s(" "),
+                                    _lv_ref(e, p_(e, "fn")),
+                                    e.s("("),
+                                    e.join(e.v("parts"), ", "),
+                                    e.s(")"),
+                                    _strictfp(e),
                                 ),
-                                e.mb.set(e.fld(e.v("st"), "open"), e.b(True)),
                             ),
                         ),
                         e.p(
@@ -8527,11 +8593,7 @@ def module(e):
                         e.p(
                             "trap",
                             e.seq(
-                                push(
-                                    e,
-                                    e.v("out"),
-                                    e.cat(e.s("  call void @llvm.trap()"), _strictfp(e), _dbg(e)),
-                                ),
+                                _emit_at(e, e.cat(e.s("  call void @llvm.trap()"), _strictfp(e))),
                                 _render_terminator(e, e.s("  unreachable")),
                             ),
                         ),
@@ -8539,6 +8601,7 @@ def module(e):
                         e.p("throw", e.mb.panic(e.s("llvm: a throw survived to rendering"))),
                         e.p("excheck", e.mb.panic(e.s("llvm: an exception check survived to rendering"))),
                     ),
+                    e.incr(e.fld(e.v("ii"), "v")),
                 ),
             ),
             _flush_pend(e),
@@ -8546,7 +8609,8 @@ def module(e):
                 e.fld(e.v("st"), "open"),
                 e.mb.panic(e.s("llvm: function body does not end in a terminator")),
             ),
-            e.ret(e.v("out")),
+            _run_flush(e),
+            e.ret(_rendered_rec(e)),
         ),
     )
     _lmod_render(e, x)

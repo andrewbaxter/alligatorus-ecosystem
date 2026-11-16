@@ -42,8 +42,9 @@ A block's runtime result is carried to its landing in a variable named after the
 exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
 landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
 
-The module's text is a list of lines (`jline`: the text and, for a line laid out from an instruction, the source
-frame it maps to); the render joins them and writes the source map (one segment per framed line) as JSON.
+The module's text is a `jtext`: the lines and, parallel, the source location each maps to (an option: none for
+text with no source location), two primitive lists (a unit of any size exports as a few artifacts); the render
+resolves the locations' frames, joins the lines and writes the source map (one segment per framed line) as JSON.
 """
 
 from .. import target_mb as tm
@@ -735,24 +736,37 @@ def _push_utf8(e, out, text):
 
 
 def _lines(e, insts, out, indent):
-    """Lays out a function's or the module's statements, appending each as a line (its text and location) to `out`
-    (a line list)."""
-    return _resolved(
-        e,
-        insts,
-        out,
-        lambda text, loc_: _line(e, e.cat(e.s(indent), text), e.opt_some(loc_t(e), loc_)),
+    """Lays out a function's or the module's statements (`h_resolve`), adding each as a line (its text and location)
+    to `out` (a `jtext`)."""
+    return e.foreach(
+        hf(e, "h_resolve", insts),
+        "i0",
+        _add(
+            e,
+            out,
+            e.cat(e.s(indent), e.call_m(e.v("i0"), "text", e.tup())),
+            e.opt_some(loc_t(e), e.call_m(e.v("i0"), "loc", e.tup())),
+        ),
     )
 
 
-def _line(e, text, loc_):
-    """A module line: its text and the source location it maps to (none for text with no source location); the
-    frame is resolved when the application renders."""
-    return mk(e, "jline", e.p("text", text), e.p("loc", loc_))
+def _text_new(e):
+    """An empty `jtext`."""
+    return mk(e, "jtext", e.p("lines", e.list_new(str_(e))), e.p("locs", e.list_new(_loc_opt_t(e))))
 
 
-def _line_plain(e, text):
-    return _line(e, text, e.opt_none(loc_t(e)))
+def _loc_opt_t(e):
+    return e.call(e.mb.types_option(), loc_t(e))
+
+
+def _add(e, text_obj, text, loc_):
+    """The line `text` onto the `jtext` `text_obj`, mapping to the source location `loc_` (an option; none for text
+    with no source location); the frame is resolved when the application renders."""
+    return e.call_m(text_obj, "add", e.rec(e.p("text", text), e.p("loc", loc_)))
+
+
+def _add_plain(e, text_obj, text):
+    return _add(e, text_obj, text, e.opt_none(loc_t(e)))
 
 
 def _sym_of(e, hint, id_):
@@ -773,7 +787,7 @@ def _mod_new_stmts(e, id_expr):
                 e.p("n", num(e, 0)),
                 e.p("xx", e.opt_none(e.types_expr_context())),
                 e.p("funcs", e.list_new(lt(e, "jfunc"))),
-                e.p("stmts", e.list_new(lt(e, "jline"))),
+                e.p("stmts", _text_new(e)),
                 e.p("exports", e.list_new(str_(e))),
                 e.p("frames", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
                 e.p("labels", e.list_new(lt(e, "jlabel"))),
@@ -2325,10 +2339,12 @@ def _ddep_type(e, x):
                             "jneeds",
                             e.p("id", tm.fresh_unique(e)),
                             e.p("funcs", e.list_new(lt(e, "jfunc"))),
-                            e.p("stmts", e.list_new(lt(e, "jline"))),
+                            e.p("stmts", _text_new(e)),
                             e.p("uses", e.list_new(lt(e, "jdepuse"))),
                         ),
                     ),
+                    e.let("__dt", _text_new(e)),
+                    _add_plain(e, e.v("__dt"), e.cat(e.s("const "), e.v("sym"), e.s(" = "), e.v("init"), e.s(";"))),
                     e.let(
                         "__du",
                         mk(
@@ -2336,13 +2352,7 @@ def _ddep_type(e, x):
                             "jfunc",
                             e.p("sym", e.v("sym")),
                             e.p("name", in_(e, "name")),
-                            e.p(
-                                "lines",
-                                e.list_new(
-                                    lt(e, "jline"),
-                                    _line_plain(e, e.cat(e.s("const "), e.v("sym"), e.s(" = "), e.v("init"), e.s(";"))),
-                                ),
-                            ),
+                            e.p("text", e.v("__dt")),
                             e.p("needs", tm.obj_value(e, "jneeds", e.v("__dn"))),
                         ),
                     ),
@@ -6510,36 +6520,54 @@ def module(e):
             ),
         )
     )
-    def_obj(
+    # Module text: the lines and, parallel, the source location each maps to (none for text with no source
+    # location; the frame is resolved when the application renders). Two primitive lists: text of any size exports
+    # as a few artifacts.
+    tm.def_record(
         e,
         x,
-        "jline",
-        "js module line",
-        e.rec(e.p("text", str_(e)), e.p("loc", e.call(e.mb.types_option(), loc_t(e)))),
+        "jtext",
+        "js module text",
+        [("lines", e.list_type(str_(e))), ("locs", e.list_type(_loc_opt_t(e)))],
     )
-    accessor(e, x, "jline", "text", str_(e))
-    accessor(e, x, "jline", "loc", e.call(e.mb.types_option(), loc_t(e)))
-    # A compiled function (a unit): its lines (text and locations), with `needs` (a `jneeds`, as an `eval.value`)
+    # (statements: a call is a value-free line, usable as a conditional's body)
+    x.append(
+        e.method_impl(
+            e.v("jtext"),
+            "add",
+            e.rec(e.p("text", str_(e)), e.p("loc", _loc_opt_t(e))),
+            e.option_type_none(),
+            e.stage(e.seq(push(e, in_(e, "lines"), a(e, "text")), push(e, in_(e, "locs"), a(e, "loc")))),
+        )
+    )
+    x.append(
+        e.method_impl(
+            e.v("jtext"),
+            "add_all",
+            t(e, "jtext"),
+            e.option_type_none(),
+            e.stage(
+                e.seq(
+                    e.foreach(e.call_m(e.v("arg"), "lines", e.tup()), "l0", push(e, in_(e, "lines"), e.v("l0"))),
+                    e.foreach(e.call_m(e.v("arg"), "locs", e.tup()), "l1", push(e, in_(e, "locs"), e.v("l1"))),
+                )
+            ),
+        )
+    )
+    # A compiled function (a unit): its text (lines and locations), with `needs` (a `jneeds`, as an `eval.value`)
     # from the builder it was compiled in.
-    def_obj(
+    tm.def_record(
         e,
         x,
         "jfunc",
         "js function",
-        e.rec(
-            e.p("sym", str_(e)),
-            e.p("name", str_(e)),
-            e.p("lines", e.list_type(t(e, "jline"))),
-            e.p("needs", e.mb.eval_value()),
-        ),
+        [
+            ("sym", str_(e)),
+            ("name", str_(e)),
+            ("text", t(e, "jtext")),
+            ("needs", e.mb.eval_value()),
+        ],
     )
-    for fld, fty in [
-        ("sym", str_(e)),
-        ("name", str_(e)),
-        ("lines", e.list_type(t(e, "jline"))),
-        ("needs", e.mb.eval_value()),
-    ]:
-        accessor(e, x, "jfunc", fld, fty)
     # What a unit needs, shared with its builder's lists: the builder's units, its module statements (declared
     # variables) and the dependency cells it uses. Plain data: a dependency exports it with its unit.
     def_obj(
@@ -6550,14 +6578,14 @@ def module(e):
         e.rec(
             e.p("id", tm.unique_t(e)),
             e.p("funcs", e.list_type(t(e, "jfunc"))),
-            e.p("stmts", e.list_type(t(e, "jline"))),
+            e.p("stmts", t(e, "jtext")),
             e.p("uses", e.list_type(t(e, "jdepuse"))),
         ),
     )
     for fld, fty in [
         ("id", tm.unique_t(e)),
         ("funcs", e.list_type(t(e, "jfunc"))),
-        ("stmts", e.list_type(t(e, "jline"))),
+        ("stmts", t(e, "jtext")),
         ("uses", e.list_type(t(e, "jdepuse"))),
     ]:
         accessor(e, x, "jneeds", fld, fty)
@@ -6576,7 +6604,7 @@ def module(e):
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
             e.p("funcs", e.list_type(t(e, "jfunc"))),
-            e.p("stmts", e.list_type(t(e, "jline"))),
+            e.p("stmts", t(e, "jtext")),
             e.p("exports", e.list_type(str_(e))),
             e.p("frames", e.fld(e.v("srcmap"), "table_t")),
             e.p("labels", e.list_type(t(e, "jlabel"))),
@@ -7043,7 +7071,7 @@ def module(e):
     accessor(e, x, "jtarget", "mod", _jmod_t(e))
     accessor(e, x, "jmod", "id", tm.unique_t(e))
     accessor(e, x, "jmod", "funcs", e.list_type(t(e, "jfunc")))
-    accessor(e, x, "jmod", "stmts", e.list_type(t(e, "jline")))
+    accessor(e, x, "jmod", "stmts", t(e, "jtext"))
     accessor(e, x, "jmod", "uses", e.list_type(t(e, "jdepuse")))
     tm.builder_child(e, x, "jmod", lambda id_: _mod_new_stmts(e, id_))
     # `needs()`: this builder's items as a unit's needs (the same lists).
@@ -7622,24 +7650,21 @@ def module(e):
                 ),
             ),
             e.let("ff", e.opt_some(loc_t(e), e.v("floc"))),
-            e.let("ls", e.list_new(lt(e, "jline"))),
-            push(
+            e.let("ls", _text_new(e)),
+            _add(
                 e,
                 e.v("ls"),
-                _line(
-                    e,
-                    e.cat(
-                        e.s("function "),
-                        e.v("fname"),
-                        e.s("("),
-                        e.join(a(e, "params"), ", "),
-                        e.s(") {"),
-                    ),
-                    e.v("ff"),
+                e.cat(
+                    e.s("function "),
+                    e.v("fname"),
+                    e.s("("),
+                    e.join(a(e, "params"), ", "),
+                    e.s(") {"),
                 ),
+                e.v("ff"),
             ),
             _lines(e, e.v("out"), e.v("ls"), "  "),
-            push(e, e.v("ls"), _line(e, e.s("}"), e.v("ff"))),
+            _add(e, e.v("ls"), e.s("}"), e.v("ff")),
             push(
                 e,
                 in_(e, "funcs"),
@@ -7648,7 +7673,7 @@ def module(e):
                     "jfunc",
                     e.p("sym", e.v("fname")),
                     e.p("name", a(e, "name")),
-                    e.p("lines", e.v("ls")),
+                    e.p("text", e.v("ls")),
                     e.p("needs", tm.obj_value(e, "jneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
@@ -7688,11 +7713,7 @@ def module(e):
         str_(e),
         e.seq(
             e.let("vname", e.call_m(outer(e), "mint", e.v("arg"))),
-            push(
-                e,
-                in_(e, "stmts"),
-                _line_plain(e, e.cat(e.s("let "), e.v("vname"), e.s(";"))),
-            ),
+            _add_plain(e, in_(e, "stmts"), e.cat(e.s("let "), e.v("vname"), e.s(";"))),
             e.ret(e.v("vname")),
         ),
     )
@@ -7742,48 +7763,40 @@ def module(e):
             # statements come first: a dependency's declared variables precede the module's own); the gather's
             # errors (a dependency never implemented) are the render's
             *tm.render_gather(e, "jneeds", "jfunc", _render_t(e)),
-            e.let("all", e.list_new(lt(e, "jline"))),
+            e.let("all", _text_new(e)),
             # A module with exports is an ES module (its scope is private already); otherwise the text is wrapped in
             # a function so its names stay out of the page's global scope.
             e.let("es", e.mb.operator_gt(e.fld(in_(e, "exports"), "len"), e.int_of(0))),
-            push(e, e.v("all"), _line_plain(e, e.s('"use strict";'))),
-            e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("(() => {")))),
+            _add_plain(e, e.v("all"), e.s('"use strict";')),
+            e.if_only(e.not_(e.v("es")), _add_plain(e, e.v("all"), e.s("(() => {"))),
             # A panic's error: guarded regions rethrow it, so no catch takes it.
-            push(e, e.v("all"), _line_plain(e, e.s("class Panic$ extends Error {}"))),
-            e.foreach(
-                e.v("units"),
-                "u",
-                e.foreach(e.call_m(e.v("u"), "lines", e.tup()), "f", push(e, e.v("all"), e.v("f"))),
-            ),
+            _add_plain(e, e.v("all"), e.s("class Panic$ extends Error {}")),
+            e.foreach(e.v("units"), "u", e.call_m(e.v("all"), "add_all", e.call_m(e.v("u"), "text", e.tup()))),
             e.foreach(
                 e.v("bs"),
                 "b0",
                 e.if_only(
                     e.not_(e.eq(e.call_m(e.v("b0"), "id", e.tup()), in_(e, "id"))),
-                    e.foreach(e.call_m(e.v("b0"), "stmts", e.tup()), "s", push(e, e.v("all"), e.v("s"))),
+                    e.call_m(e.v("all"), "add_all", e.call_m(e.v("b0"), "stmts", e.tup())),
                 ),
             ),
-            e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
-            e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))),
-            e.foreach(in_(e, "exports"), "x", push(e, e.v("all"), _line_plain(e, e.v("x")))),
+            e.call_m(e.v("all"), "add_all", in_(e, "stmts")),
+            e.if_only(e.not_(e.v("es")), _add_plain(e, e.v("all"), e.s("})();"))),
+            e.foreach(in_(e, "exports"), "x", _add_plain(e, e.v("all"), e.v("x"))),
             # The source map: srcmap.atz's over each line's frame (its location's, resolved here).
-            e.let("texts", e.list_new(str_(e))),
             e.let("lfs", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
             e.foreach(
-                e.v("all"),
+                e.call_m(e.v("all"), "locs", e.tup()),
                 "ln",
-                e.seq(
-                    push(e, e.v("texts"), e.call_m(e.v("ln"), "text", e.tup())),
-                    push(
-                        e,
-                        e.v("lfs"),
-                        e.match_of(
-                            e.call_m(e.v("ln"), "loc", e.tup()),
-                            "l0",
-                            None,
-                            e.p("none", e.opt_none(int_t(e))),
-                            e.p("some", e.opt_some(int_t(e), e.call_m(in_(e, "frames"), "index", e.v("l0")))),
-                        ),
+                push(
+                    e,
+                    e.v("lfs"),
+                    e.match_of(
+                        e.v("ln"),
+                        "l0",
+                        None,
+                        e.p("none", e.opt_none(int_t(e))),
+                        e.p("some", e.opt_some(int_t(e), e.call_m(in_(e, "frames"), "index", e.v("l0")))),
                     ),
                 ),
             ),
@@ -7791,7 +7804,7 @@ def module(e):
                 e.eresult_ok(
                     _render_t(e),
                     e.rec(
-                        e.p("js", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
+                        e.p("js", e.cat(e.join(e.call_m(e.v("all"), "lines", e.tup()), "\n"), e.s("\n"))),
                         e.p(
                             "map",
                             e.call_m(

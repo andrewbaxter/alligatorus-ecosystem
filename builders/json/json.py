@@ -52,6 +52,11 @@ from ..target_mb import (
     body,
     const_eval_in,
     const_fn,
+    code_none,
+    code_t,
+    cv_no,
+    cv_of,
+    cve_code,
     cve_has,
     cve_t,
     cve_type,
@@ -69,6 +74,7 @@ from ..target_mb import (
     ok_cve,
     ret_m,
     unwrap_cve_m,
+    unwrap_m,
     xx,
 )
 
@@ -121,8 +127,11 @@ def _stmt(e, call):
     return e.seq(call, e.seq())
 
 
-def take_fields(e, out, cv, names, prefix):
-    """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`."""
+def take_fields(e, out, cv, names, prefix, codes=None):
+    """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`. With `codes` (the
+    name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
+    body wherever it is read must carry no code (a target literal's first component carries the parts' code, see
+    llvm's h_compose), the caller runs `codes` once."""
     out.append(e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))))
     out.append(
         e.if_only(
@@ -165,11 +174,19 @@ def take_fields(e, out, cv, names, prefix):
             )
         )
     out.append(fail_gathered(e, c, fail_ret(e)))
-    out.extend(part_value(e, prefix + name) for name in names)
+    if codes is None:
+        out.extend(part_value(e, prefix + name) for name in names)
+        return
+    for name in names:
+        taken = e.fld(e.v(prefix + name + "_o"), "value")
+        out.append(e.push(e.v(codes), cve_code(e, taken)))
+        out.append(e.let(prefix + name, cv_of(e, code_none(e, loc(e)), cve_value(e, taken))))
 
 
 def take_argument(e, out, names):
-    """Binds `op_<name>` to the code value of each named field of the argument record."""
+    """Binds `op_<name>` to the code value of each named field of the argument record, code-free; the argument's
+    code and the fields' are gathered in `__opc` (`ops_module` runs them before the staged body's)."""
+    out.append(e.let("__opc", e.list_new(code_t(e))))
     out.append(e.let("argv", a(e, "argument")))
     out.append(
         e.if_only(
@@ -177,7 +194,8 @@ def take_argument(e, out, names):
             ret_m(e, err_cve(e, loc(e), "json: the argument has no value")),
         )
     )
-    take_fields(e, out, e.v("argv"), names, "op_")
+    out.append(e.push(e.v("__opc"), cve_code(e, e.v("argv"))))
+    take_fields(e, out, e.v("argv"), names, "op_", "__opc")
 
 
 def ops_module(e, qual, entries, extra=None):
@@ -194,8 +212,43 @@ def ops_module(e, qual, entries, extra=None):
             prelude.extend(extra[name]())
         staged_code = code()
         staged = const_eval_in(e, xx(e), loc(e), e.stage(staged_code))
+        # the argument's and the ops' code (`__opc`, take_argument) runs before the staged body's
         const_fn(
-            e, top, name + "_b", qual + "." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged))))
+            e,
+            top,
+            name + "_b",
+            qual + "." + name,
+            body(
+                e,
+                *prelude,
+                e.let("__r", unwrap_cve_m(e, staged)),
+                e.push(e.v("__opc"), cve_code(e, e.v("__r"))),
+                e.let(
+                    "__c",
+                    unwrap_m(
+                        e,
+                        bim(
+                            e,
+                            e.mb.eval_target(),
+                            "seq",
+                            e.fld(xx(e), "target"),
+                            e.rec(e.p("loc", loc(e)), e.p("entries", e.v("__opc"))),
+                        ),
+                        e.mb.types_cve(),
+                    ),
+                ),
+                ret_m(
+                    e,
+                    ok_cve(
+                        e,
+                        e.if_else(
+                            cve_has(e, e.v("__r")),
+                            cv_of(e, e.v("__c"), cve_value(e, e.v("__r"))),
+                            cv_no(e, e.v("__c")),
+                        ),
+                    ),
+                ),
+            ),
         )
     top.append(e.finish(e.v("d")))
     top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _ in entries])))

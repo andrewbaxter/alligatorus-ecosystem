@@ -23,11 +23,18 @@ middle of the caller's body (the lifetimes tracker's single `cur` generation the
   it (`target_mb.sym_of`: `<name hint>.<unique canonical>`, `$` separators on js), so symbols are globally unique
   without a module-wide counter. A builder's own items (globals, cstrs, js function names) are named by `mint`:
   the same symbol over the builder's identity plus a per-builder counter.
-- `insts`: the instruction records as they are (`linst` list; wasm's instruction union), **not text**; the
-  function's signature (`sig`, llvm's parameter list, wasm's `(param ...)` text) is still text. A record
-  refers to: callees by dependency identity (and the dependency value, which carries the callee's unit), structs by
-  struct identity, globals/constants/data items by item identity, labels/slots/registers by function-local names,
-  locations as `QExprId` (debug nodes are resolved at render).
+- `lines`: the body **rendered** when the unit is made (as much work as possible is done up front, like a
+  definition set's), as primitive lists: the text; the location (`QExprId`) each line is annotated with, run-length
+  encoded (`locs` + `runs`: a run is a signed count of consecutive lines, positive at the next location, negative
+  structural, so a location is stored once per instruction); and on wasm the relocations (`rel_at`/`rel_kind`/
+  `rel_sym`: the lines whose immediate awaits a data address or table index). What a library cannot
+  know is left to the assembler, and is link data, not text to cut: debug node numbers and frame indices (llvm's
+  `, !dbg !N` suffix, wasm's `;;@ frames.json:` annotation line), data addresses and table indices (wasm's
+  `i32.const` immediates). Callees are named by dependency identity, structs by struct identity, globals/constants/
+  data items by item identity, labels/slots/registers by function-local names, so the text is final. Strings,
+  locations and options export inline: a unit's lists are a few artifacts whatever the body's size (instruction
+  records were one artifact each, with their operands: a library of a few thousand functions took minutes and
+  tens of GB to import).
 - `needs`: the dependencies it calls or references (by identity, with their values), the structs it uses, the
   globals/constants/data/alloc/cstr items it defines (with contents, size, alignment, no address), the externs/libs
   it imports (meta deps), the frame entries its locations need.
@@ -83,7 +90,9 @@ generations are its own.
 
 ## llvm (landed 2026-11-13, uncommitted)
 
-- `lfunc`: the unit `{sym, name, public, ret, sig, insts, allocas, loc, strict, needs}`; `lneeds` `{id, structs,
+- `lfunc`: the unit `{sym, name, public, head, lines, locs, runs, loc, needs}` (`head` the define line up to its
+  `!dbg`: linkage, result, symbol, parameters, attributes incl. `strictfp`; `lines` the allocas then
+  `render_insts`'s text, `locs` + `runs` run-length encoded, see Design); `lneeds` `{id, structs,
   globals, constants, meta, funcs, uses}` shares the builder's lists (exported with the unit; `needs` and a cell's
   `unit` are `eval.value`, see Exports). `lcell` `{id, name, unit, errs}` is a dependency's cell
   (`target_mb.dep_cell`): made at declaration, filled by the compile (the unit, or the body's compile errors);
@@ -95,7 +104,9 @@ generations are its own.
   needs are gathered, so each is included once by identity; needs by id; dependency cells read for their units; a
   dependency used but never implemented is an error at its use, every one collected, the render's failure), merges
   structs through `use_struct`, globals/constants by symbol, externs by key, then renders every unit under its own
-  subprogram. Render-only state (`dbg`, `dbg_keys`, `frames`, `sp`, `struct_lines`) still lives on every builder.
+  subprogram: each line with a location gets `, !dbg !N` of that location's frame (`dbg_of`). `define_fn` renders
+  (`render_insts` in the builder that compiled the body, strict as it is). Render-only state (`dbg`, `dbg_keys`,
+  `frames`, `sp`, `struct_lines`) still lives on every builder.
 - `func_dep`/`func_declare`+`func_impl` compile the body when it is given, into a builder of the dependency's
   identity (`_dep_compile`); the body's errors go to the cell (on both paths) and the dependency's first use
   (`h_funcdep_call`, a failing host function) fails with them, so every existing call site keeps its shape. The
@@ -121,7 +132,11 @@ generations are its own.
 
 ## wasm (landed 2026-11-13, uncommitted)
 
-- `wfunc`: the unit `{sym, name, public, sig, insts, locals, frame, fp, loc, needs}`; `wneeds` `{id, data, meta,
+- `wfunc`: the unit `{sym, name, public, sig, lines, locs, runs, rel_at, rel_kind, rel_sym, loc, needs}` (`lines`
+  the used locals' declarations then the body, rendered by `func_at` through `render_insts`; `locs` + `runs`
+  run-length encoded; `rel_at`/`rel_kind`/`rel_sym` the relocated lines, `"addr"`/`"table"` over a symbol: the
+  assembler appends the immediate); `wneeds`
+  `{id, data, meta,
   funcs, uses, stack}` shares the builder's lists. `wcell` `{id, name, unit, errs}` as llvm's; `wfdep` carries its
   cell (`c_func_dep` compiles at definition, `func_impl` on `set_body`; `h_funcdep_call` records the cell in the
   builder's `uses` and calls `$<sym_of(name, id)>`; `h_key_index` yields the symbol the same way for references).
@@ -134,9 +149,10 @@ generations are its own.
 - `wmod` is the per-function builder (`child(id)`, own counters, labels, locals, frame, `uses_stack`) and, for
   `wasm.new()`, the assembler: `render` (its layout state is the render's own) gathers the needs closure
   (`wneeds.gather`, as llvm's), merges imports by key, lays out every item once (by name, at its
-  alignment), places the shadow stack after the data when any unit uses it, renders each unit (`render_insts` over
-  the unit's locals; frames resolved against the assembler's table), then the data segments (relocations patched),
-  the table, the functions and the public units' exports.
+  alignment), places the shadow stack after the data when any unit uses it, writes each unit's lines (a frame
+  annotation line before each line with a location, resolved against the assembler's table; a relocated line's
+  immediate from the layout or the table), then the data segments (relocations patched), the table, the functions
+  and the public units' exports.
 - A function's body compiles in a scope of its own, so a parameter's binding and the body's events share one tracker
   key (`eval.scope_body`): raster-brush's `br_step` held `mut(job.strokes)` across `br_dab(job)` and was accepted
   only because wasm once keyed the two apart; fixed to copy the dab out first.
@@ -147,8 +163,9 @@ generations are its own.
 
 ## js (landed 2026-11-13, uncommitted)
 
-- `jfunc`: the unit `{sym, name, lines, needs}`; lines are `jline{text, loc}` (locations, not frame indices: the
-  assembler's frame table resolves them at render); `jneeds` `{id, funcs, stmts, uses}`; `jcell` as the others;
+- `jfunc`: the unit `{sym, name, text, needs}`; `text` is a `jtext` `{lines, locs}` (the lines and, parallel, the
+  locations they map to, not frame indices: the assembler's frame table resolves them at render; two primitive
+  lists, as llvm's and wasm's); `jneeds` `{id, funcs, stmts: jtext, uses}`; `jcell` as the others;
   `jfdep` carries its cell (`func_impl` compiles on `set_body`; an `impl`'s methods are dependencies compiled when the
   impl is made). Using a dependency (`jfdep`'s cast to its function type) records the cell and names the symbol
   `<name>$<identity>` (`target_mb.sym_of` with `$` separators, a valid js identifier); `mint` is that over the
@@ -173,9 +190,10 @@ generations are its own.
 
 ## Migration
 
-1. llvm: unit record + compile context (`_fn_method` fills a unit; `render_insts` moves to the assembler; debug
-   nodes numbered at render), identity symbols, items by identity. Behaviour-preserving within one compile: all
-   llvm groups green.
+1. llvm: unit record + compile context (`_fn_method` fills a unit; debug nodes numbered at render), identity
+   symbols, items by identity. Behaviour-preserving within one compile: all llvm groups green. (2026-11-16: units
+   carry rendered lines; the first version kept instruction records and rendered in the assembler, which made every
+   record an artifact.)
 2. llvm: dependencies compile at definition (`func_dep` makes the unit; `h_funcdep_define` only records the need),
    unit export, importer assembly. Acceptance: tests/llvm, tests/net, tests/sqlite, tests/model (inarybay-llvm),
    tests/postgres, tests/matrix.
