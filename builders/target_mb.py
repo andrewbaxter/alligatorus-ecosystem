@@ -1564,6 +1564,39 @@ def code_seq(e, *codes):
     )
 
 
+def run_flush(e, runs, state):
+    """Closes the open run `state` (a record `{key, run}` of a run-length encoding of lines' locations: `run` the
+    signed count of lines so far, positive for lines at one location, negative for structural lines): its length
+    onto `runs`."""
+    return e.if_only(
+        e.not_(e.eq(e.fld(state, "run"), e.int_of(0))),
+        e.seq(push(e, runs, e.fld(state, "run")), e.mb.set(e.fld(state, "run"), e.int_of(0))),
+    )
+
+
+def run_line(e, lines, locs, runs, state, text, key, loc_opt):
+    """The rendered line `text` onto `lines`, in the run keyed `key` (an instruction's location key, or -1 for a
+    structural line) at the location `loc_opt` (an option, read when `key` is an instruction's): a new key closes
+    the open run (`run_flush`) and, for a location run, stores the location once onto `locs`."""
+    run = e.fld(state, "run")
+    return e.seq(
+        push(e, lines, text),
+        e.if_only(
+            e.not_(e.eq(e.fld(state, "key"), key)),
+            e.seq(
+                run_flush(e, runs, state),
+                e.mb.set(e.fld(state, "key"), key),
+                e.if_only(e.mb.operator_ge(key, e.int_of(0)), push(e, locs, e.fld(loc_opt, "value"))),
+            ),
+        ),
+        e.if_else(
+            e.mb.operator_ge(e.fld(state, "key"), e.int_of(0)),
+            e.incr(run),
+            e.mb.set(run, e.mb.operator_sub(run, e.int_of(1))),
+        ),
+    )
+
+
 def call_result(e, result_expr):
     """Statements ending a function `call` body: return the code-value `result_expr`, with the callee's own code
     (`self`, which a field access may have given hoisted code) run first."""

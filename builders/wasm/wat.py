@@ -2886,6 +2886,86 @@ def _rs(e, method_, arg):
     return e.call_m(e.v("r"), method_, arg)
 
 
+def _rendered_fields(e):
+    """A rendered function body, as primitive lists: `lines` the text (the locals' declarations, then the
+    instructions, unindented); `locs` + `runs` the location each line is annotated with, run-length encoded (a run
+    is a signed count of consecutive lines: positive, the lines at the next location of `locs`; negative,
+    structural lines with none), so a location is stored once per instruction, not per line; `rel_at`/`rel_kind`/
+    `rel_sym` (parallel) the lines whose immediate awaits a relocation (`"addr"` of a data item, `"table"` index of
+    a function, by its symbol): the assembler, which lays the data out and fills the table, appends the number.
+    Text and primitive lists export as a few artifacts, whatever the body's size."""
+    return [
+        ("lines", e.list_type(str_(e))),
+        ("locs", e.list_type(loc_t(e))),
+        ("runs", e.list_type(int_t(e))),
+        ("rel_at", e.list_type(int_t(e))),
+        ("rel_kind", e.list_type(str_(e))),
+        ("rel_sym", e.list_type(str_(e))),
+    ]
+
+
+def _rendered_t(e, *more):
+    return e.rec(*[e.p(n, t_) for n, t_ in _rendered_fields(e)], *more)
+
+
+def _run_flush(e):
+    """Closes the open run `__rs` (`tm.run_flush`): its signed length onto `runs`."""
+    return tm.run_flush(e, e.v("runs"), e.v("__rs"))
+
+
+def _fin_key(e, text, key, loc_opt):
+    """The line `text` onto `lines`, in the run keyed `key` (an instruction's location index, or -1 for a structural
+    line) at the location `loc_opt` (`tm.run_line`)."""
+    return tm.run_line(e, e.v("lines"), e.v("locs"), e.v("runs"), e.v("__rs"), text, key, loc_opt)
+
+
+def _fin_bare(e, text):
+    """A structural line (no location, no relocation) onto the rendered lists."""
+    return _fin_key(e, text, e.int_of(-1), e.opt_none(loc_t(e)))
+
+
+def _rendered_lets(e):
+    """The rendered lists (`_rendered_fields`: `ra`/`rk`/`rs` the relocations) and the open run `__rs` (`key`: the
+    location index of a location run, -1 structural, -2 none yet)."""
+    return [
+        e.let("lines", e.list_new(str_(e))),
+        e.let("locs", e.list_new(loc_t(e))),
+        e.let("runs", e.list_new(int_t(e))),
+        e.let("ra", e.list_new(int_t(e))),
+        e.let("rk", e.list_new(str_(e))),
+        e.let("rs", e.list_new(str_(e))),
+        e.let("__rs", e.rec(e.p("key", e.int_of(-2)), e.p("run", e.int_of(0)))),
+    ]
+
+
+def _rendered_rec(e, *more):
+    """The rendered lists as the `_rendered_t` record (close the open run first: `_run_flush`)."""
+    return e.rec(
+        e.p("lines", e.v("lines")),
+        e.p("locs", e.v("locs")),
+        e.p("runs", e.v("runs")),
+        e.p("rel_at", e.v("ra")),
+        e.p("rel_kind", e.v("rk")),
+        e.p("rel_sym", e.v("rs")),
+        *more,
+    )
+
+
+def _rendered_append(e, from_):
+    """The rendered lists of `from_` (a `_rendered_t`) appended to this render's (the open run closed first; the
+    relocations' line indices shifted past the lines so far)."""
+    return [
+        _run_flush(e),
+        e.let("__off", e.fld(e.v("lines"), "len")),
+        e.foreach(e.fld(from_, "lines"), "__l0", push(e, e.v("lines"), e.v("__l0"))),
+        e.foreach(e.fld(from_, "locs"), "__l1", push(e, e.v("locs"), e.v("__l1"))),
+        e.foreach(e.fld(from_, "runs"), "__l2", push(e, e.v("runs"), e.v("__l2"))),
+        e.foreach(e.fld(from_, "rel_at"), "__l3", push(e, e.v("ra"), e.mb.operator_add(e.v("__l3"), e.v("__off")))),
+        e.foreach(e.fld(from_, "rel_kind"), "__l4", push(e, e.v("rk"), e.v("__l4"))),
+        e.foreach(e.fld(from_, "rel_sym"), "__l5", push(e, e.v("rs"), e.v("__l5"))),
+    ]
+
+
 def _annotation(e, frame):
     """binaryen's source location annotation for `frame`: line = frame + 1 (the map's zero-based line is the frame)."""
     return e.cat(
@@ -3136,6 +3216,13 @@ def _def_render_state(e, x):
         e.rec(
             e.p("mod", _wmod_t(e)),
             e.p("out", e.list_type(str_(e))),
+            # parallel to `out`: each line's location (`okey`: an index into `ilocs`, the instructions' locations
+            # in order, or -1); the lines awaiting a relocation (`rat` the `out` index, `rkind`, `rsym`)
+            e.p("okey", e.list_type(int_t(e))),
+            e.p("ilocs", e.list_type(loc_t(e))),
+            e.p("rat", e.list_type(int_t(e))),
+            e.p("rkind", e.list_type(str_(e))),
+            e.p("rsym", e.list_type(str_(e))),
             e.p("used", e.list_type(str_(e))),
             # by local name
             e.p("uses", e.map_type(str_(e), t(e, "wuse"))),
@@ -3146,8 +3233,9 @@ def _def_render_state(e, x):
             e.p("n", int_t(e)),
             e.p("h", int_t(e)),
             e.p("depth", int_t(e)),
-            # The location of the instruction being rendered: every line it emits is annotated with its frame.
-            e.p("cur", _loc_opt_t(e)),
+            # The location of the instruction being rendered, as its index in `ilocs` (-1 none): every line it emits
+            # carries it (the assembler annotates the line with its frame).
+            e.p("ckey", int_t(e)),
         ),
     )
     for vo in ["wuse", "wpend", "wregion", "wrs"]:
@@ -3157,7 +3245,21 @@ def _def_render_state(e, x):
     accessor(e, x, "wuse", "name", str_(e))
     accessor(e, x, "wuse", "n", int_t(e))
     _vmethod(e, x, "wuse", "inc", e.tup(), e.incr(in_(e, "n")))
-    _vmethod(e, x, "wrs", "at", _loc_opt_t(e), e.mb.set(in_(e, "cur"), e.v("arg")))
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "at",
+        _loc_opt_t(e),
+        e.if_else(
+            e.fld(e.v("arg"), "is_some"),
+            e.seq(
+                push(e, in_(e, "ilocs"), e.fld(e.v("arg"), "value")),
+                e.mb.set(in_(e, "ckey"), e.mb.operator_sub(e.fld(in_(e, "ilocs"), "len"), e.int_of(1))),
+            ),
+            e.mb.set(in_(e, "ckey"), e.int_of(-1)),
+        ),
+    )
     accessor(e, x, "wpend", "name", str_(e))
     accessor(e, x, "wpend", "pos", int_t(e))
     accessor(e, x, "wpend", "at", int_t(e))
@@ -3236,30 +3338,42 @@ def _def_render_state(e, x):
             e.mb.panic(e.cat(e.s("wasm: no open region at depth "), to_str(e, e.v("arg")))),
         ),
     )
+    # `line{delta, text}`: an instruction line at the current location, moving the stack height by `delta`;
+    # `line_rel` the same with the relocation its immediate awaits (`_rendered_fields`).
     _vmethod(
         e,
         x,
         "wrs",
         "line",
         e.rec(e.p("delta", int_t(e)), e.p("text", str_(e))),
+        e.call_m(
+            outer(e),
+            "line_rel",
+            e.rec(
+                e.p("delta", a(e, "delta")),
+                e.p("text", a(e, "text")),
+                e.p("kind", e.s("")),
+                e.p("sym", e.s("")),
+            ),
+        ),
+    )
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "line_rel",
+        e.rec(e.p("delta", int_t(e)), e.p("text", str_(e)), e.p("kind", str_(e)), e.p("sym", str_(e))),
         e.seq(
-            # The annotation is a line of its own (binaryen reads `;;@ file:line:col` before an instruction), so it
-            # counts in `n`, the index the pending local.sets are placed by.
+            push(e, in_(e, "out"), a(e, "text")),
+            push(e, in_(e, "okey"), in_(e, "ckey")),
             e.if_only(
-                e.fld(in_(e, "cur"), "is_some"),
+                e.not_(e.eq(a(e, "kind"), e.s(""))),
                 e.seq(
-                    push(
-                        e,
-                        in_(e, "out"),
-                        _annotation(
-                            e,
-                            e.call_m(in_(e, "mod"), "frame", e.fld(in_(e, "cur"), "value")),
-                        ),
-                    ),
-                    e.incr(in_(e, "n")),
+                    push(e, in_(e, "rat"), in_(e, "n")),
+                    push(e, in_(e, "rkind"), a(e, "kind")),
+                    push(e, in_(e, "rsym"), a(e, "sym")),
                 ),
             ),
-            push(e, in_(e, "out"), a(e, "text")),
             e.incr(in_(e, "n")),
             e.mb.set(in_(e, "h"), e.mb.operator_add(in_(e, "h"), a(e, "delta"))),
         ),
@@ -3729,26 +3843,23 @@ def _def_render_state(e, x):
                                 "func",
                                 e.mb.panic(e.s("wasm: function pushed as a value")),
                             ),
-                            # a data item's address and a function's table index are the assembler's
+                            # a data item's address and a function's table index are the assembler's: the line
+                            # awaits its relocation
                             *[
                                 e.p(
                                     tag,
                                     e.call_m(
                                         outer(e),
-                                        "line",
+                                        "line_rel",
                                         e.rec(
                                             e.p("delta", e.int_of(1)),
-                                            e.p(
-                                                "text",
-                                                e.cat(
-                                                    e.s("i32.const "),
-                                                    to_str(e, e.call_m(in_(e, "mod"), method_, e.v("s"))),
-                                                ),
-                                            ),
+                                            e.p("text", e.s("i32.const ")),
+                                            e.p("kind", e.s(kind)),
+                                            e.p("sym", e.v("s")),
                                         ),
                                     ),
                                 )
-                                for tag, method_ in [("addr", "addr_of"), ("tbl", "table_index")]
+                                for tag, kind in [("addr", "addr"), ("tbl", "table")]
                             ],
                             e.p("multi", e.mb.panic(e.s("wasm: tuple not flattened"))),
                             e.p(
@@ -3941,7 +4052,7 @@ def _def_render_state(e, x):
         "wrs",
         "finish",
         e.tup(),
-        e.rec(e.p("lines", e.list_type(str_(e))), e.p("used", e.list_type(str_(e)))),
+        _rendered_t(e, e.p("used", e.list_type(str_(e)))),
         e.seq(
             e.call_m(outer(e), "flush_all", e.tup()),
             e.if_only(
@@ -3968,8 +4079,10 @@ def _def_render_state(e, x):
                     ),
                 ]
             ],
-            e.let("lines", e.list_new(str_(e))),
+            *_rendered_lets(e),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
+            # the relocations met so far (`rat` is in `out` order)
+            e.let("rj", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
                 in_(e, "out"),
                 "line",
@@ -3977,7 +4090,7 @@ def _def_render_state(e, x):
                     e.let("ki", to_str(e, e.fld(e.v("k"), "i"))),
                     e.if_only(
                         e.call_m(e.v("sets_at"), "has", e.v("ki")),
-                        e.foreach(e.call_m(e.v("sets_at"), "get", e.v("ki")), "sx", push(e, e.v("lines"), e.v("sx"))),
+                        e.foreach(e.call_m(e.v("sets_at"), "get", e.v("ki")), "sx", _fin_bare(e, e.v("sx"))),
                     ),
                     e.let("opens", e.list_new(str_(e))),
                     e.if_only(
@@ -4010,17 +4123,40 @@ def _def_render_state(e, x):
                             e.mb.set(e.fld(e.v("on"), "v"), e.v("want")),
                         ),
                     ),
-                    e.foreach(e.v("rev"), "o", push(e, e.v("lines"), e.v("o"))),
-                    push(e, e.v("lines"), e.v("line")),
+                    e.foreach(e.v("rev"), "o", _fin_bare(e, e.v("o"))),
+                    e.if_only(
+                        e.mb.operator_lt(e.fld(e.v("rj"), "v"), e.fld(in_(e, "rat"), "len")),
+                        e.if_only(
+                            e.eq(e.call_m(in_(e, "rat"), "get", e.fld(e.v("rj"), "v")), e.fld(e.v("k"), "i")),
+                            e.seq(
+                                push(e, e.v("ra"), e.fld(e.v("lines"), "len")),
+                                push(e, e.v("rk"), e.call_m(in_(e, "rkind"), "get", e.fld(e.v("rj"), "v"))),
+                                push(e, e.v("rs"), e.call_m(in_(e, "rsym"), "get", e.fld(e.v("rj"), "v"))),
+                                e.incr(e.fld(e.v("rj"), "v")),
+                            ),
+                        ),
+                    ),
+                    e.let("lkey", e.call_m(in_(e, "okey"), "get", e.fld(e.v("k"), "i"))),
+                    _fin_key(
+                        e,
+                        e.v("line"),
+                        e.v("lkey"),
+                        e.if_else(
+                            e.mb.operator_ge(e.v("lkey"), e.int_of(0)),
+                            e.opt_some(loc_t(e), e.call_m(in_(e, "ilocs"), "get", e.v("lkey"))),
+                            e.opt_none(loc_t(e)),
+                        ),
+                    ),
                     e.incr(e.fld(e.v("k"), "i")),
                 ),
             ),
             e.let("kn", to_str(e, e.fld(e.v("k"), "i"))),
             e.if_only(
                 e.call_m(e.v("sets_at"), "has", e.v("kn")),
-                e.foreach(e.call_m(e.v("sets_at"), "get", e.v("kn")), "sx", push(e, e.v("lines"), e.v("sx"))),
+                e.foreach(e.call_m(e.v("sets_at"), "get", e.v("kn")), "sx", _fin_bare(e, e.v("sx"))),
             ),
-            e.ret(e.rec(e.p("lines", e.v("lines")), e.p("used", in_(e, "used")))),
+            _run_flush(e),
+            e.ret(_rendered_rec(e, e.p("used", in_(e, "used")))),
         ),
     )
 
@@ -5753,37 +5889,21 @@ def module(e):
     tm.def_record(e, x, "wdepuse", "wasm dependency use", [("cell", tm.t(e, "wcell")), ("loc", tm.loc_t(e))])
     # A compiled function (a unit): its signature text, instruction records, its own locals, frame size and frame
     # pointer, with `needs` (a `wneeds`, as an `eval.value`) from the builder it was compiled in.
-    def_obj(
+    tm.def_record(
         e,
         x,
         "wfunc",
         "wasm function",
-        e.rec(
-            e.p("sym", str_(e)),
-            e.p("name", str_(e)),
-            e.p("public", bool_t(e)),
-            e.p("sig", e.list_type(str_(e))),
-            e.p("insts", _insts_t(e)),
-            e.p("locals", e.list_type(t(e, "wlocal"))),
-            e.p("frame", int_t(e)),
-            e.p("fp", _opt_str_t(e)),
-            e.p("loc", loc_t(e)),
-            e.p("needs", e.mb.eval_value()),
-        ),
+        [
+            ("sym", str_(e)),
+            ("name", str_(e)),
+            ("public", bool_t(e)),
+            ("sig", e.list_type(str_(e))),
+            *_rendered_fields(e),
+            ("loc", loc_t(e)),
+            ("needs", e.mb.eval_value()),
+        ],
     )
-    for fld, fty in [
-        ("sym", str_(e)),
-        ("name", str_(e)),
-        ("public", bool_t(e)),
-        ("sig", e.list_type(str_(e))),
-        ("insts", _insts_t(e)),
-        ("locals", e.list_type(t(e, "wlocal"))),
-        ("frame", int_t(e)),
-        ("fp", _opt_str_t(e)),
-        ("loc", loc_t(e)),
-        ("needs", e.mb.eval_value()),
-    ]:
-        accessor(e, x, "wfunc", fld, fty)
     # What a unit needs, shared with its builder's lists: data items, imports, the builder's units, the dependency
     # cells it uses, and whether it uses the shadow stack. Plain data: a dependency exports it with its unit.
     def_obj(
@@ -8635,7 +8755,7 @@ def module(e):
             e.p("frame", int_t(e)),
             e.p("fp", _opt_str_t(e)),
         ),
-        e.rec(e.p("lines", e.list_type(str_(e))), e.p("used", e.list_type(str_(e)))),
+        _rendered_t(e),
         e.seq(
             e.let(
                 "r",
@@ -8644,6 +8764,11 @@ def module(e):
                     "wrs",
                     e.p("mod", outer(e)),
                     e.p("out", e.list_new(str_(e))),
+                    e.p("okey", e.list_new(int_t(e))),
+                    e.p("ilocs", e.list_new(loc_t(e))),
+                    e.p("rat", e.list_new(int_t(e))),
+                    e.p("rkind", e.list_new(str_(e))),
+                    e.p("rsym", e.list_new(str_(e))),
                     e.p("used", e.list_new(str_(e))),
                     e.p("uses", e.map_new(str_(e), lt(e, "wuse"))),
                     e.p("pn", e.list_new(lt(e, "wpend"))),
@@ -8666,7 +8791,7 @@ def module(e):
                     e.p("n", e.int_of(0)),
                     e.p("h", e.int_of(0)),
                     e.p("depth", e.int_of(0)),
-                    e.p("cur", e.opt_none(loc_t(e))),
+                    e.p("ckey", e.int_of(-1)),
                 ),
             ),
             e.foreach(a(e, "locals"), "l", _rs(e, "add_use", e.call_m(e.v("l"), "name", e.tup()))),
@@ -9007,7 +9132,43 @@ def module(e):
                 ),
             ),
             *_frame_leave(e, a(e, "frame"), a(e, "fp")),
-            e.ret(_rs0(e, "finish")),
+            e.let("fin", _rs0(e, "finish")),
+            # the locals the lines use, declared first (a parameter is declared by the signature)
+            *_rendered_lets(e),
+            e.foreach(
+                a(e, "locals"),
+                "l",
+                e.if_only(
+                    e.not_(e.call_m(e.v("l"), "param", e.tup())),
+                    e.seq(
+                        e.let("hit", e.rec(e.p("v", e.int_of(0)))),
+                        e.foreach(
+                            e.fld(e.v("fin"), "used"),
+                            "u0",
+                            e.if_only(
+                                e.eq(e.v("u0"), e.call_m(e.v("l"), "name", e.tup())),
+                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
+                            ),
+                        ),
+                        e.if_only(
+                            e.eq(e.fld(e.v("hit"), "v"), num(e, 1)),
+                            _fin_bare(
+                                e,
+                                e.cat(
+                                    e.s("(local "),
+                                    e.call_m(e.v("l"), "name", e.tup()),
+                                    e.s(" "),
+                                    _ir_of(e, e.call_m(e.v("l"), "ty", e.tup())),
+                                    e.s(")"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            *_rendered_append(e, e.v("fin")),
+            _run_flush(e),
+            e.ret(_rendered_rec(e)),
         ),
     )
     method(
@@ -9070,63 +9231,101 @@ def module(e):
                     e.mb.set(in_(e, "data_end"), e.mb.operator_add(e.v("base"), e.int_of(STACK_SIZE))),
                 ),
             ),
-            # the units: each rendered under its frame annotation, its locals those its instructions use (the table
-            # grows as references render)
+            # the units: each under its frame annotation, every line with a location annotated with that location's
+            # frame (a line of its own: binaryen reads `;;@ file:line:col` before an instruction), every line awaiting
+            # a relocation given its immediate (the table grows as references render)
             e.let("fout", e.list_new(str_(e))),
             e.foreach(
                 e.v("units"),
                 "u",
                 e.seq(
+                    e.let("all", e.list_new(str_(e))),
+                    e.let("locs", e.call_m(e.v("u"), "locs", e.tup())),
+                    e.let("runs", e.call_m(e.v("u"), "runs", e.tup())),
+                    e.let("ra", e.call_m(e.v("u"), "rel_at", e.tup())),
+                    e.let("rk", e.call_m(e.v("u"), "rel_kind", e.tup())),
+                    e.let("rs", e.call_m(e.v("u"), "rel_sym", e.tup())),
+                    # the runs walked (`_rendered_fields`): `k` lines left in the current run, `ann` its annotation
+                    # line (empty for a structural run); `rj` the relocations met so far
                     e.let(
-                        "rendered",
-                        e.call_m(
-                            outer(e),
-                            "render_insts",
-                            e.rec(
-                                e.p("insts", e.call_m(e.v("u"), "insts", e.tup())),
-                                e.p("locals", e.call_m(e.v("u"), "locals", e.tup())),
-                                e.p("frame", e.call_m(e.v("u"), "frame", e.tup())),
-                                e.p("fp", e.call_m(e.v("u"), "fp", e.tup())),
-                            ),
+                        "rw",
+                        e.rec(
+                            e.p("i", e.int_of(0)),
+                            e.p("ri", e.int_of(0)),
+                            e.p("li", e.int_of(0)),
+                            e.p("k", e.int_of(0)),
+                            e.p("ann", e.dstr("")),
+                            e.p("rj", e.int_of(0)),
                         ),
                     ),
-                    e.let("all", e.list_new(str_(e))),
                     e.foreach(
-                        e.call_m(e.v("u"), "locals", e.tup()),
+                        e.call_m(e.v("u"), "lines", e.tup()),
                         "l",
-                        e.if_only(
-                            e.not_(e.call_m(e.v("l"), "param", e.tup())),
-                            e.seq(
-                                e.let("hit", e.rec(e.p("v", e.int_of(0)))),
-                                e.foreach(
-                                    e.fld(e.v("rendered"), "used"),
-                                    "u0",
-                                    e.if_only(
-                                        e.eq(e.v("u0"), e.call_m(e.v("l"), "name", e.tup())),
-                                        e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
-                                    ),
-                                ),
-                                e.if_only(
-                                    e.eq(e.fld(e.v("hit"), "v"), num(e, 1)),
-                                    push(
-                                        e,
-                                        e.v("all"),
-                                        e.cat(
-                                            e.s("    (local "),
-                                            e.call_m(e.v("l"), "name", e.tup()),
-                                            e.s(" "),
-                                            _ir_of(e, e.call_m(e.v("l"), "ty", e.tup())),
-                                            e.s(")"),
+                        e.seq(
+                            e.if_only(
+                                e.eq(e.fld(e.v("rw"), "k"), e.int_of(0)),
+                                e.seq(
+                                    e.let("r", e.call_m(e.v("runs"), "get", e.fld(e.v("rw"), "ri"))),
+                                    e.incr(e.fld(e.v("rw"), "ri")),
+                                    e.if_else(
+                                        e.mb.operator_gt(e.v("r"), e.int_of(0)),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.v("r")),
+                                            e.mb.set(
+                                                e.fld(e.v("rw"), "ann"),
+                                                e.cat(
+                                                    e.s("    "),
+                                                    _annotation(
+                                                        e,
+                                                        e.call_m(
+                                                            outer(e),
+                                                            "frame",
+                                                            e.call_m(e.v("locs"), "get", e.fld(e.v("rw"), "li")),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                            e.incr(e.fld(e.v("rw"), "li")),
+                                        ),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.int_of(0), e.v("r"))),
+                                            e.mb.set(e.fld(e.v("rw"), "ann"), e.dstr("")),
                                         ),
                                     ),
                                 ),
                             ),
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("rw"), "ann"), e.s(""))),
+                                push(e, e.v("all"), e.fld(e.v("rw"), "ann")),
+                            ),
+                            e.let("imm", e.rec(e.p("v", e.dstr("")))),
+                            e.if_only(
+                                e.mb.operator_lt(e.fld(e.v("rw"), "rj"), e.fld(e.v("ra"), "len")),
+                                e.if_only(
+                                    e.eq(e.call_m(e.v("ra"), "get", e.fld(e.v("rw"), "rj")), e.fld(e.v("rw"), "i")),
+                                    e.seq(
+                                        e.let("rsym", e.call_m(e.v("rs"), "get", e.fld(e.v("rw"), "rj"))),
+                                        e.mb.set(
+                                            e.fld(e.v("imm"), "v"),
+                                            to_str(
+                                                e,
+                                                e.if_else(
+                                                    e.eq(
+                                                        e.call_m(e.v("rk"), "get", e.fld(e.v("rw"), "rj")), e.s("table")
+                                                    ),
+                                                    e.call_m(outer(e), "table_index", e.v("rsym")),
+                                                    e.call_m(outer(e), "addr_of", e.v("rsym")),
+                                                ),
+                                            ),
+                                        ),
+                                        e.incr(e.fld(e.v("rw"), "rj")),
+                                    ),
+                                ),
+                            ),
+                            push(e, e.v("all"), e.cat(e.s("    "), e.v("l"), e.fld(e.v("imm"), "v"))),
+                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.fld(e.v("rw"), "k"), e.int_of(1))),
+                            e.incr(e.fld(e.v("rw"), "i")),
                         ),
-                    ),
-                    e.foreach(
-                        e.fld(e.v("rendered"), "lines"),
-                        "l",
-                        push(e, e.v("all"), e.cat(e.s("    "), e.v("l"))),
                     ),
                     push(
                         e,
@@ -9819,6 +10018,20 @@ def module(e):
                     e.p("meta", e.call_m(outer(e), "meta", _p(e, "meta"))),
                 ),
             ),
+            # rendered now, in the builder that compiled it; the assembler resolves its frames and relocations
+            e.let(
+                "rr",
+                e.call_m(
+                    outer(e),
+                    "render_insts",
+                    e.rec(
+                        e.p("insts", e.v("out")),
+                        e.p("locals", in_(e, "locals")),
+                        e.p("frame", tm.round_up(e, in_(e, "frame"), e.int_of(16))),
+                        e.p("fp", in_(e, "fp")),
+                    ),
+                ),
+            ),
             push(
                 e,
                 in_(e, "funcs"),
@@ -9829,10 +10042,7 @@ def module(e):
                     e.p("name", a(e, "name")),
                     e.p("public", a(e, "public")),
                     e.p("sig", e.v("sig")),
-                    e.p("insts", e.v("out")),
-                    e.p("locals", in_(e, "locals")),
-                    e.p("frame", tm.round_up(e, in_(e, "frame"), e.int_of(16))),
-                    e.p("fp", in_(e, "fp")),
+                    *[e.p(n, e.fld(e.v("rr"), n)) for n, _ in _rendered_fields(e)],
                     e.p("loc", e.v("loc")),
                     e.p("needs", tm.obj_value(e, "wneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
