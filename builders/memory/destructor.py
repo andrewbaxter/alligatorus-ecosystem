@@ -1784,6 +1784,10 @@ def _oref(e, x):
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
                 (
+                    e.eq(a(e, "key"), elem_id(e)),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                (
                     e.eq(a(e, "key"), asp_id(e, "bind")),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
@@ -2020,6 +2024,35 @@ def _oref(e, x):
     )
     # the owner this reference refers to (lifetimes' `owner_ref_m`: reached from a root, it is a borrow of it)
     x.append(e.impl_interface(e.v("oref"), t(e, "owner_ref_m"), p("owner", in_(e, "owned"))))
+    # A reference to a bound owned value as an element place (values.atz's element aspect), for a composite or union
+    # writing into a binding's parts in place: used, it is the reference; put, the owned value (moved) is stored as
+    # its under value into the binding, which holds no value (nothing is destroyed: its old value was dropped, or it
+    # holds its type's zero); taken, the value moves out as the owned value.
+    x.append(
+        e.impl_interface(
+            e.v("oref"),
+            e.v("elem_i"),
+            p("use", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
+            p(
+                "put",
+                body(
+                    e,
+                    e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), in_(e, "owned"), a(e, "cv")), cve_t(e))),
+                    e.let("uv", retag_m(e, e.v("ov"), _ref_under(e), cve_t(e))),
+                    e.let("up", retag_m(e, a(e, "place"), _ref_under(e), cve_t(e))),
+                    e.ret(
+                        const_eval_in(
+                            e,
+                            xx(e),
+                            loc(e),
+                            e.stage(e.mb.set(graft(e, e.v("up")), graft(e, e.v("uv")))),
+                        )
+                    ),
+                ),
+            ),
+            p("take", body(e, e.ret(cast_value(e, xx(e), loc(e), in_(e, "owned"), a(e, "cv"))))),
+        )
+    )
     # Fields: `.raw()` (lifetimes' `braw`: the plain under, unchecked), `.move()`, `.forget()` and `.drop()` first;
     # every other field is the under type's, given this reference's provenance (an owned part's reference becomes a
     # borrow of it at this root: `h_wrap`).

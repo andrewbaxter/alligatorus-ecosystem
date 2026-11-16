@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark-wasm-argv.atz",
+  "mode": "build",
+  "files": {
+    "main.wat": []
+  },
+  "check": [
+    "sh",
+    "aargvark-wasm-argv.sh"
+  ]
+}

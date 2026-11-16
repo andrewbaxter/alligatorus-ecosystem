@@ -1868,9 +1868,15 @@ def set_func(e, out, qual, name, arg_type, ret, body_, exc=None, declare=True, f
         out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
 
 
-def fn_def(e, out, target, name, arg_type, ret):
-    out.append(e.let(name + "_b", e.def_func(e.v("d"), target + "." + name)))
+def func_declare(e, out, qual, name):
+    """The set `d`'s function `name` (named `qual.name`) declared ahead of its body: its builder bound as `name_b`, its
+    value as `name`."""
+    out.append(e.let(name + "_b", e.def_func(e.v("d"), qual + "." + name)))
     out.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+
+
+def fn_def(e, out, target, name, arg_type, ret):
+    func_declare(e, out, target, name)
     e.fn_sigs[name] = [arg_type, e.option_type_some(ret), e.option_type_none()]
     e.fn_ret_types[name] = ret
     return e.v(name)

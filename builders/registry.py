@@ -6,6 +6,18 @@ from .matrix import table as matrix_table
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
+AARGVARK_REJECTED = [
+    "dup-node",
+    "inherited-conflict",
+    "sub-not-last",
+    "comma-of-lists",
+    "space-then-positional",
+    "pair-key",
+    "help-flag",
+    "reused-level",
+    "group-overlap",
+]
+
 PROJECTS = {
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
@@ -230,6 +242,27 @@ PROJECTS = {
         ("shared-llvm.atz", "shared", ("llvm",)),
         ("shared-test-wasm.atz", "shared_test_wasm", ()),
         ("shared-test.atz", "shared_test", ()),
+    ],
+    "term": [
+        ("ansi.atz", "ansi", ()),
+        ("ansi-test.atz", "ansi_test", ()),
+    ],
+    "aargvark": [
+        ("aargvark.atz", "aargvark", ()),
+        ("aargvark-test.atz", "aargvark_test", ()),
+        *[("aargvark-err-" + case + ".atz", "aargvark_test", (case,)) for case in AARGVARK_REJECTED],
+        ("aargvark-line.atz", "aargvark_line", ()),
+        ("aargvark-text.atz", "aargvark_text", ()),
+        ("aargvark-js.atz", "aargvark_js", ()),
+        ("aargvark-js-text-test.atz", "aargvark_js_test", ("text",)),
+        ("aargvark-wasm.atz", "aargvark_native", ("wasm",)),
+        ("aargvark-llvm.atz", "aargvark_native", ("llvm",)),
+        ("aargvark-wasm-test.atz", "aargvark_native_test", ("wasm",)),
+        ("aargvark-llvm-test.atz", "aargvark_native_test", ("llvm",)),
+        ("aargvark-wasm-argv.atz", "aargvark_native_test", ("wasm", "argv")),
+        ("aargvark-llvm-argv.atz", "aargvark_native_test", ("llvm", "argv")),
+        ("aargvark-js-test.atz", "aargvark_js_test", ()),
+        ("aargvark-js-argv.atz", "aargvark_js_test", ("argv",)),
     ],
     "model": [
         ("themodel.atz", "themodel", ()),

@@ -6,7 +6,7 @@ unions as `<name>_u` with variant constructors `<name>v_<tag>`, functions as `<n
 """
 
 from ..eco_mb import p
-from ..target_mb import _body_stmts, set_func
+from ..target_mb import _body_stmts, func_declare, set_func
 
 
 class Lib:
@@ -48,9 +48,7 @@ class Lib:
         )
 
     def declare(self, top, name):
-        e = self.e
-        top.append(e.let(name + "_b", e.def_func(e.v("d"), self.qual + "." + name)))
-        top.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+        func_declare(self.e, top, self.qual, name)
 
     def func(self, top, name, arg_type, ret, body_, exc=None):
         """A function of the set, declared ahead with `declare`."""

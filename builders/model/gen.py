@@ -32,3 +32,17 @@ def cf_impl(e, out, name, body_):
             ),
         )
     )
+
+
+def int_width_chain(e, r, cases, fallback):
+    """Nested ifs over an int view `r` (an expression with `bits` and `signed`): the expression of the case whose
+    `(signed, bits)` it has, else `fallback`. `cases`: ((signed, bits), expression) pairs."""
+    out = fallback
+    for (signed, bits), expr in cases:
+        cond = e.if_else(
+            e.eq(e.fld(r, "bits"), e.int_of(bits)),
+            e.fld(r, "signed") if signed else e.not_(e.fld(r, "signed")),
+            e.mb.as_(e.b(False), e.mb.types_bool()),
+        )
+        out = e.if_else(cond, expr, out)
+    return out

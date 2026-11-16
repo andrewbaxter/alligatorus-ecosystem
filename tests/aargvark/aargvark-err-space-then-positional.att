@@ -1,0 +1,4 @@
+{
+  "module": "../../code/aargvark/aargvark-err-space-then-positional.atz",
+  "mode": "build_fail"
+}

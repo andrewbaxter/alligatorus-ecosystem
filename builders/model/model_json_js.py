@@ -87,6 +87,13 @@ def _throw(e, code, *detail):
     return e.call(_jt(e, "throw"), e.mb.as_(e.rec(p("code", _lit(e, code)), p("detail", text)), _up(e, e.v("err_t"))))
 
 
+def func_declare(e, name_expr, params, ty_):
+    """Host code (in a function one stage below the module): js.atz's `func_declare` of a function named
+    `name_expr` with the parameter names `params` and the function type `ty_`."""
+    params_ = e.list_new(_str(e), *[e.s(x) for x in params])
+    return e.call(e.lower(_js(e, "func_declare")), e.rec(p("name", name_expr), p("params", params_), p("ty", ty_)))
+
+
 def _declarations(e, top):
     """The error type, the platform functions the ops call, and the run-time ops (js function dependencies)."""
     string, number, bigint, void = (_js(e, n) for n in ["string", "number", "bigint", "void"])
@@ -337,12 +344,7 @@ def _build(e, top):
         return e.mb.as_(e.call_m0(h, "id"), e.mb.types_constkey())
 
     def declare(prefix, params, ty_):
-        return jsh(
-            "func_declare",
-            p("name", e.cat(e.s(prefix), e.call_m0(e.v("h"), "name"))),
-            p("params", e.list_new(_str(e), *[e.s(x) for x in params])),
-            p("ty", ty_),
-        )
+        return func_declare(e, e.cat(e.s(prefix), e.call_m0(e.v("h"), "name")), params, ty_)
 
     writer_t = e.mb.as_(e.lower(e.fld(e.v("jj"), "writer", "type")), e.mb.eval_type())
     parser_t = e.mb.as_(e.lower(e.fld(e.v("jj"), "parser", "type")), e.mb.eval_type())

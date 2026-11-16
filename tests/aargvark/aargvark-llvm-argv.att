@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark-llvm-argv.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "aargvark-llvm-argv.sh"
+  ]
+}

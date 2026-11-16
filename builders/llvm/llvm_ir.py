@@ -1976,7 +1976,8 @@ def _composite_impls(e, x):
             ),
             *_insert_chain(e, a(e, "loc"), a(e, "mod"), a(e, "ty"), e.v("lvals")),
             e.foreach(e.v("agg"), "fa", ret_m(e, cv_of(e, _code_of(e, e.v("out")), e.v("fa")))),
-            fail_err(e, a(e, "loc"), "an empty composite has no llvm value"),
+            # a composite without parts (`{}`, a struct of no fields) is its constant
+            ret_m(e, cv_of(e, _code_of(e, e.v("out")), _lval_new(e, a(e, "ty"), e.s("zeroinitializer")))),
         ),
     )
     fn_impl(
@@ -5516,7 +5517,13 @@ def module(e):
                             "fa",
                             ret_m(e, cv_of(e, _code_of(e, e.v("out")), e.v("fa"))),
                         ),
-                        e.mb.panic(e.s("llvm: an empty composite has no value")),
+                        # a composite without parts is its constant
+                        ret_m(
+                            e,
+                            cv_of(
+                                e, _code_of(e, e.v("out")), _lval_new(e, _lv_ty(e, e.v("lv")), e.s("zeroinitializer"))
+                            ),
+                        ),
                     ),
                 ),
             ),

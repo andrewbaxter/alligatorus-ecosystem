@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark-test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log-diff.sh",
+    "log.txt",
+    "aargvark-test.expected"
+  ]
+}

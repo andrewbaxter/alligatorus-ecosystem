@@ -1581,27 +1581,25 @@ def _tuple_type(e, x):
                                         ),
                                     ),
                                 ),
-                                push(
-                                    e,
-                                    e.v("parts"),
-                                    _wval_of(
+                                e.let(
+                                    "zv",
+                                    unwrap_or(
                                         e,
-                                        unwrap_or(
+                                        bim(
                                             e,
-                                            bim(
-                                                e,
-                                                e.lower(e.fld(e.v("values"), "zero_i")),
-                                                "zero",
-                                                e.fld(e.v("zk"), "value"),
-                                                e.rec(
-                                                    e.p("xx", a(e, "xx")),
-                                                    e.p("loc", a(e, "loc")),
-                                                ),
+                                            e.lower(e.fld(e.v("values"), "zero_i")),
+                                            "zero",
+                                            e.fld(e.v("zk"), "value"),
+                                            e.rec(
+                                                e.p("xx", a(e, "xx")),
+                                                e.p("loc", a(e, "loc")),
                                             ),
-                                            zero_fail,
                                         ),
+                                        zero_fail,
                                     ),
                                 ),
+                                # viewed as the component's type (an owned component's zero is its under's)
+                                push(e, e.v("parts"), _wval_of(e, retag_values(e, e.v("zv"), e.v("et")))),
                             ),
                         ),
                     ),
@@ -2832,7 +2830,8 @@ def _def_render_state(e, x):
             e.p("mod", _wmod_t(e)),
             e.p("out", e.list_type(str_(e))),
             e.p("used", e.list_type(str_(e))),
-            e.p("uses", e.list_type(t(e, "wuse"))),
+            # each local's use count by its name
+            e.p("uses", e.map_type(str_(e), t(e, "wuse"))),
             e.p("pn", e.list_type(t(e, "wpend"))),
             e.p("sets", e.list_type(t(e, "wblock"))),
             e.p("blocks", e.list_type(t(e, "wblock"))),
@@ -2870,34 +2869,30 @@ def _def_render_state(e, x):
         "wrs",
         "add_use",
         str_(e),
-        push(
-            e,
-            in_(e, "uses"),
-            mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0))),
+        e.if_only(
+            e.not_(e.call_m(in_(e, "uses"), "has", e.v("arg"))),
+            e.call_m(
+                in_(e, "uses"),
+                "put",
+                e.tup(e.v("arg"), mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0)))),
+            ),
         ),
     )
-    for find in [["use_of", "uses", "wuse", "name"]]:
-        method(
-            e,
-            x,
-            "wrs",
-            find[0],
-            str_(e),
-            t(e, find[2]),
-            e.seq(
-                e.let("hit", e.list_new(lt(e, find[2]))),
-                e.foreach(
-                    in_(e, find[1]),
-                    "q",
-                    e.if_only(
-                        e.eq(e.call_m(e.v("q"), find[3], e.tup()), e.v("arg")),
-                        push(e, e.v("hit"), e.v("q")),
-                    ),
-                ),
-                e.foreach(e.v("hit"), "q", e.ret(e.v("q"))),
-                e.mb.panic(e.cat(e.s("wasm: no " + find[2] + " entry for "), e.v("arg"))),
+    method(
+        e,
+        x,
+        "wrs",
+        "use_of",
+        str_(e),
+        t(e, "wuse"),
+        e.seq(
+            e.if_only(
+                e.not_(e.call_m(in_(e, "uses"), "has", e.v("arg"))),
+                e.mb.panic(e.cat(e.s("wasm: no wuse entry for "), e.v("arg"))),
             ),
-        )
+            e.ret(e.call_m(in_(e, "uses"), "get", e.v("arg"))),
+        ),
+    )
     method(
         e,
         x,
@@ -3020,10 +3015,14 @@ def _def_render_state(e, x):
         "wrs",
         "flush_all",
         e.tup(),
-        e.foreach(
-            in_(e, "pn"),
-            "q0",
-            e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+        e.seq(
+            e.foreach(
+                in_(e, "pn"),
+                "q0",
+                e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
+            ),
+            # every pending value is set: none is left to track
+            e.mb.set(in_(e, "pn"), e.list_new(lt(e, "wpend"))),
         ),
     )
     _vmethod(
@@ -3177,6 +3176,10 @@ def _def_render_state(e, x):
         "ops",
         e.list_type(t(e, "wval")),
         e.seq(
+            # the pending values still active (a flushed one is never read again): the scans below are over those
+            e.let("__live", e.list_new(lt(e, "wpend"))),
+            e.foreach(in_(e, "pn"), "q", e.if_only(_pend_active(e, e.v("q")), push(e, e.v("__live"), e.v("q")))),
+            e.mb.set(in_(e, "pn"), e.v("__live")),
             e.let("flat", e.list_new(lt(e, "wval"))),
             e.foreach(
                 e.v("arg"),
@@ -8092,7 +8095,7 @@ def module(e):
                     e.p("mod", outer(e)),
                     e.p("out", e.list_new(str_(e))),
                     e.p("used", e.list_new(str_(e))),
-                    e.p("uses", e.list_new(lt(e, "wuse"))),
+                    e.p("uses", e.map_new(str_(e), lt(e, "wuse"))),
                     e.p("pn", e.list_new(lt(e, "wpend"))),
                     e.p("sets", e.list_new(lt(e, "wblock"))),
                     e.p("blocks", e.list_new(lt(e, "wblock"))),
@@ -9086,9 +9089,21 @@ def module(e):
                     ),
                 ),
             ),
+            # the function's frame pointer local, declared whenever it has a frame (the prologue and epilogue use it
+            # even when nothing addresses the frame: a frame of empty structs)
+            e.let("ffp", in_(e, "fp")),
             e.mb.set(in_(e, "frame"), e.v("fsave")),
             e.mb.set(in_(e, "fp"), e.v("fpsave")),
             e.let("all", e.list_new(str_(e))),
+            e.let("usedset", e.map_new(str_(e), e.mb.types_int_box())),
+            e.foreach(
+                e.fld(e.v("rendered"), "used"),
+                "u",
+                e.if_only(
+                    e.not_(e.call_m(e.v("usedset"), "has", e.v("u"))),
+                    e.call_m(e.v("usedset"), "put", e.tup(e.v("u"), e.mb.as_(num(e, 1), e.mb.types_int_box()))),
+                ),
+            ),
             e.let("li", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
                 in_(e, "locals"),
@@ -9102,13 +9117,22 @@ def module(e):
                         ),
                         e.seq(
                             e.let("hit", e.rec(e.p("v", e.int_of(0)))),
-                            e.foreach(
-                                e.fld(e.v("rendered"), "used"),
-                                "u",
-                                e.if_only(
-                                    e.eq(e.v("u"), e.call_m(e.v("l"), "name", e.tup())),
-                                    e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
+                            e.match_of(
+                                e.v("ffp"),
+                                "__ffp",
+                                None,
+                                e.p(
+                                    "some",
+                                    e.if_only(
+                                        e.eq(e.v("__ffp"), e.call_m(e.v("l"), "name", e.tup())),
+                                        e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
+                                    ),
                                 ),
+                                e.p("none", e.seq()),
+                            ),
+                            e.if_only(
+                                e.call_m(e.v("usedset"), "has", e.call_m(e.v("l"), "name", e.tup())),
+                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
                             ),
                             e.if_only(
                                 e.eq(e.fld(e.v("hit"), "v"), num(e, 1)),

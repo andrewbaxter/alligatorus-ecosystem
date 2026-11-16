@@ -353,6 +353,18 @@ def bound(e, sh, x):
     tm.accessor(e, x, "ubinding", "gen", int_t(e))
     tm.accessor(e, x, "ubinding", "id", int_t(e))
     def_obj(e, x, "usetter", "union part setter", e.rec(p("setter", st), p("index", int_t(e))))
+    # the holder of a binding no scope holds (an assignment's new value, bound before it moves into the target's
+    # parts): its handle, for the uses of its parts
+    def_obj(e, x, "uhold", "union binding holder", e.rec(p("b", bt)))
+    tm.accessor(e, x, "uhold", "b", bt)
+    x.append(
+        e.impl_interface(
+            e.v("uhold"),
+            st,
+            p("get", e.opt_some(bt, in_(e, "b"))),
+            p("set", e.seq(e.mb.set(in_(e, "b"), a(e, "new_binding")), e.ret(e.mb.as_(e.b(True), bool_t(e))))),
+        )
+    )
 
     def part_of(ub):
         return e.if_else(
@@ -977,6 +989,7 @@ def _bound_ref(e, sh, x):
                     asp_id(e, "bind"),
                     asp_id(e, "set"),
                     drop_id(e),
+                    tm.elem_id(e),
                     lv(e, "uref_m_id"),
                 ]
             ],
@@ -1061,62 +1074,224 @@ def _bound_ref(e, sh, x):
             p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
         )
     )
-    # assigned: the new value binds, then the old one's live payload drops (refused while borrowed), and the
-    # binding is the new one, the same root
-    x.append(
-        e.impl_interface(
-            e.v("uref"),
-            e.mb.eval_aspect_set(),
-            p(
-                "set",
-                body(
-                    e,
-                    e.let(
-                        "nbr",
+
+    # Stored in place (the binding keeps its parts: what a loop's round writes is what the next one reads): the new
+    # value binds into a temporary binding (held for its parts' uses), then each payload component, taken whole out
+    # of it as its stored type, goes into the binding's own part, and the tag last; the binding's variants are the
+    # new value's. Assigned (`set`, the binding holding a value), a part that drops goes through the member's own
+    # `set` when the old tag is the part's variant (the member destroys the old payload) and the member's `put`
+    # otherwise (the part holds the zero: nothing to destroy); put (the element aspect: the binding holds no value),
+    # through the member's `put`. A moved part (its payload taken by a match) and a plain one go through the member's
+    # `set`, which destroys nothing of a moved value. Every code value's code runs once, ahead of the tag tests,
+    # whose branches use the values.
+    def aspect_call(aspect, method_, type_, fields):
+        return unwrap_m(
+            e,
+            bim(
+                e,
+                aspect,
+                method_,
+                e.fld(lookup(e, xx(e), type_, aspect), "value"),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields),
+            ),
+            cve_t(e),
+        )
+
+    def member_set(target, value):
+        return aspect_call(
+            e.mb.eval_aspect_set(), "set", tm.cve_type(e, target), [p("target", target), p("value", value)]
+        )
+
+    def member_put(target, value):
+        """The part's own element `put` (the target's type: a binding's reference stores into the binding, a
+        composite's place part by part)."""
+        return aspect_call(tm.elem_i(e), "put", tm.cve_type(e, target), [p("place", target), p("cv", value)])
+
+    def bare(name):
+        return cv_of(e, code_none(e, loc(e)), tm.cve_value(e, e.v(name)))
+
+    def held():
+        return reinterpret(e, e.call_m(e.v("nhold"), "b", e.tup()), "ubinding")
+
+    def held_setter(index):
+        return mk(e, "usetter", p("setter", e.mb.as_(e.v("nhold"), _st(e))), p("index", index))
+
+    moved = and_b(
+        e,
+        has(e, xx(e), tm.cve_type(e, e.v("stg")), "oref_m"),
+        acc(e, xx(e), tm.cve_type(e, e.v("stg")), "oref_m", "moved"),
+    )
+    j = e.fld(e.v("sj"), "v")
+
+    def store(value, assigned):
+        if assigned:
+            # the old payload's member destroys it: `set` when the old tag is the part's variant, else `put`
+            dropping = e.seq(
+                e.let("sset", member_set(e.v("stg"), e.v("sval"))),
+                e.let("sput", member_put(e.v("stg"), e.v("sval"))),
+                e.let("scond", sh.tag_test(e, e.v("otag"), ut, j, cve_t(e))),
+                e.push(
+                    e.v("scodes"),
+                    cve_code(
+                        e,
                         unwrap_m(
                             e,
-                            bim(
+                            const_eval_in(
                                 e,
-                                e.mb.eval_aspect_bind(),
-                                "bind",
-                                e.fld(lookup(e, xx(e), ut, e.mb.eval_aspect_bind()), "value"),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p("cv", unwrap_m(e, cast_value(e, xx(e), loc(e), ut, a(e, "value")), cve_t(e))),
+                                xx(e),
+                                loc(e),
+                                e.stage(
+                                    e.if_else(
+                                        graft(e, e.v("scond")),
+                                        e.seq(graft(e, e.v("sset"))),
+                                        e.seq(graft(e, e.v("sput"))),
+                                    )
                                 ),
                             ),
                             cve_t(e),
                         ),
                     ),
-                    *_ub_get(e, cve_t(e)),
+                ),
+            )
+        else:
+            dropping = e.push(e.v("scodes"), cve_code(e, member_put(e.v("stg"), e.v("sval"))))
+        return [
+            e.let(
+                "nbr",
+                unwrap_m(
+                    e,
+                    bim(
+                        e,
+                        e.mb.eval_aspect_bind(),
+                        "bind",
+                        e.fld(lookup(e, xx(e), ut, e.mb.eval_aspect_bind()), "value"),
+                        e.rec(
+                            p("xx", xx(e)),
+                            p("loc", loc(e)),
+                            p("cv", unwrap_m(e, cast_value(e, xx(e), loc(e), ut, value), cve_t(e))),
+                        ),
+                    ),
+                    cve_t(e),
+                ),
+            ),
+            e.let("nhold", mk(e, "uhold", p("b", e.fld(e.v("nbr"), "binding")))),
+            e.let("scodes", e.list_new(code_t(e))),
+            e.push(e.v("scodes"), e.fld(e.v("nbr"), "code")),
+            *_ub_get(e, cve_t(e)),
+            *(
+                [
                     e.let(
                         "__rd",
                         root_drop_m(
                             e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "reassigned", cve_t(e)
                         ),
                     ),
-                    *_ub_drop_parts(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
-                    e.let("odc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
-                    e.let("nb", reinterpret(e, e.fld(e.v("nbr"), "binding"), "ubinding")),
-                    e.let(
-                        "__set",
-                        _set_through(
-                            e,
-                            in_(e, "setter"),
-                            _ub_with(
-                                e,
-                                ub,
-                                e.call_m(e.v("nb"), "tag", e.tup()),
-                                e.call_m(e.v("nb"), "parts", e.tup()),
-                                e.call_m(e.v("nb"), "active", e.tup()),
+                    # the old tag, read before any part is written
+                    e.let("otag_cv", _use(e, e.call_m(ub, "tag", e.tup()), _consumed(e), cve_t(e))),
+                    e.push(e.v("scodes"), cve_code(e, e.v("otag_cv"))),
+                    e.let("otag", bare("otag_cv")),
+                ]
+                if assigned
+                else []
+            ),
+            e.let("sj", e.rec(p("v", e.int_of(0)))),
+            e.foreach(
+                sh.f(e, ut, "comps"),
+                "scj",
+                e.seq(
+                    e.match_of(
+                        e.v("scj"),
+                        "__sc",
+                        None,
+                        p("none", e.seq()),
+                        p(
+                            "some",
+                            e.seq(
+                                *_ub_get(e, cve_t(e)),
+                                e.let(
+                                    "stg_cv",
+                                    _use(
+                                        e,
+                                        e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__sc")),
+                                        _usetter(e, e.v("__sc")),
+                                        cve_t(e),
+                                    ),
+                                ),
+                                e.push(e.v("scodes"), cve_code(e, e.v("stg_cv"))),
+                                e.let("stg", bare("stg_cv")),
+                                e.let(
+                                    "sval_cv",
+                                    unwrap_m(
+                                        e,
+                                        cast_value(
+                                            e,
+                                            xx(e),
+                                            loc(e),
+                                            e.call_m(sh.f(e, ut, "estores"), "get", j),
+                                            _use(
+                                                e,
+                                                e.call_m(e.call_m(held(), "parts", e.tup()), "get", e.v("__sc")),
+                                                held_setter(e.v("__sc")),
+                                                cve_t(e),
+                                            ),
+                                        ),
+                                        cve_t(e),
+                                    ),
+                                ),
+                                e.push(e.v("scodes"), cve_code(e, e.v("sval_cv"))),
+                                e.let("sval", bare("sval_cv")),
+                                e.if_else(
+                                    and_b(e, e.call_m(sh.f(e, ut, "drops"), "get", j), e.not_(moved)),
+                                    dropping,
+                                    e.push(e.v("scodes"), cve_code(e, member_set(e.v("stg"), e.v("sval")))),
+                                ),
                             ),
-                            e.mb.as_(e.b(True), bool_t(e)),
                         ),
                     ),
-                    e.ret(ok_cve(e, cv_no(e, _codes(e, e.fld(e.v("nbr"), "code"), e.v("odc"))))),
+                    e.incr(e.fld(e.v("sj"), "v")),
                 ),
             ),
+            *_ub_get(e, cve_t(e)),
+            e.push(
+                e.v("scodes"),
+                cve_code(
+                    e,
+                    member_set(
+                        _use(e, e.call_m(ub, "tag", e.tup()), _usetter(e, e.int_of(-1)), cve_t(e)),
+                        _use(e, e.call_m(held(), "tag", e.tup()), held_setter(e.int_of(-1)), cve_t(e)),
+                    ),
+                ),
+            ),
+            *_ub_get(e, cve_t(e)),
+            e.let(
+                "__set",
+                _set_through(
+                    e,
+                    in_(e, "setter"),
+                    _ub_with(
+                        e,
+                        ub,
+                        e.call_m(ub, "tag", e.tup()),
+                        e.call_m(ub, "parts", e.tup()),
+                        e.call_m(held(), "active", e.tup()),
+                    ),
+                    e.mb.as_(e.b(True), bool_t(e)),
+                ),
+            ),
+            e.ret(ok_cve(e, cv_no(e, unwrap_m(e, _ub_codes(e, e.v("scodes")), cve_t(e))))),
+        ]
+
+    x.append(e.impl_interface(e.v("uref"), e.mb.eval_aspect_set(), p("set", body(e, *store(a(e, "value"), True)))))
+    # as an element place (values.atz's element aspect), for a composite or union putting into a binding's parts in
+    # place: used, it is the reference; put, the value is stored as above with nothing destroyed; taken, it is the
+    # union loaded whole
+    x.append(
+        e.impl_interface(
+            e.v("uref"),
+            e.v("elem_i"),
+            p("use", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
+            p("put", body(e, *store(a(e, "cv"), False))),
+            p("take", body(e, e.ret(cast_value(e, xx(e), loc(e), ut, a(e, "cv"))))),
         )
     )
     # matched: the tag is the binding's (a shared use); a case's extraction narrows the binding to its variant and

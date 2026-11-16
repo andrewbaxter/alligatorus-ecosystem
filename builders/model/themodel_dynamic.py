@@ -152,19 +152,12 @@ def _graph_obj(e, top):
 
     def int_type(table, prefix):
         """Nested ifs over the payload `__r` picking the builtin type."""
-        out = _panic(e, e.s("no " + prefix + " type has that width"))
-        for (signed, bits), name in reversed(list(table.items())):
-            cond = e.mb.if_of(
-                [
-                    (
-                        e.eq(e.fld(e.v("__r"), "bits"), e.int_of(bits)),
-                        e.fld(e.v("__r"), "signed") if signed else e.not_(e.fld(e.v("__r"), "signed")),
-                    )
-                ],
-                e.mb.as_(e.b(False), e.mb.types_bool()),
-            )
-            out = e.if_else(cond, _ty(e, name + prefix), out)
-        return out
+        return gen.int_width_chain(
+            e,
+            e.v("__r"),
+            [(key, _ty(e, name + prefix)) for key, name in reversed(list(table.items()))],
+            _panic(e, e.s("no " + prefix + " type has that width")),
+        )
 
     def float_type(suffix):
         out = _panic(e, e.s("no float type has that width"))

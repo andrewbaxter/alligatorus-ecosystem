@@ -1551,17 +1551,28 @@ def op_args(e, layer, name, graph_t):
     """Host statements binding a layer's constant op `name`'s arguments: `codec` (the core's, bound as `mj` in the
     layer), `g` (the layer's graph, of the host type `graph_t`), then the op's own (model pieces as constants, the
     rest as code values)."""
-    specs = CONST_OPS[name]
-    label = layer + "." + name
-    out = tuple_elements(e, label + ": the argument has another shape", a(e, "argument"), "__t", 2 + len(specs))
-    out += const_arg(
-        e, label, e.call_m(e.v("__t"), "get", e.int_of(0)), ("obj", e.lower(e.fld(e.v("mj"), "codec", "type"))), "codec"
+    return core_op_args(
+        e,
+        layer + "." + name,
+        ("codec", lambda: e.lower(e.fld(e.v("mj"), "codec", "type"))),
+        graph_t,
+        CONST_OPS[name],
+        OP_PIECES,
     )
+
+
+def core_op_args(e, label, core, graph_t, specs, pieces):
+    """Host statements binding the arguments of a layer's constant op over a core's object (a generator over
+    themodel): `core`, (binding, a function making the host type) of the first (the core's object), `g` (the layer's graph, of the host
+    type `graph_t`), then the names `specs`: those in `pieces` model pieces (constants, by their themodel kind), the
+    rest code values."""
+    out = tuple_elements(e, label + ": the argument has another shape", a(e, "argument"), "__t", 2 + len(specs))
+    out += const_arg(e, label, e.call_m(e.v("__t"), "get", e.int_of(0)), ("obj", core[1]()), core[0])
     out += const_arg(e, label, e.call_m(e.v("__t"), "get", e.int_of(1)), ("obj", graph_t), "g")
     for i, arg in enumerate(specs):
         cv = e.call_m(e.v("__t"), "get", e.int_of(2 + i))
-        if arg in OP_PIECES:
-            out += const_arg(e, label, cv, ("obj", e.lower(_tm(e, OP_PIECES[arg], "type"))), arg)
+        if arg in pieces:
+            out += const_arg(e, label, cv, ("obj", e.lower(_tm(e, pieces[arg], "type"))), arg)
         else:
             out.append(e.let(arg, cv))
     return out
@@ -1584,9 +1595,10 @@ def ops_record(e, top, runtime):
     top.append(e.let("ops", e.rec(*ops)))
 
 
-def ops_lowered(e, depth):
+def ops_lowered(e, depth, names=None):
     """The layer's ops record lowered `depth` stages into code: a record of each op lowered on its own (a js
-    declaration is a lowering wrapper, callable only once lowered itself; a lowered record would hold wrappers)."""
+    declaration is a lowering wrapper, callable only once lowered itself; a lowered record would hold wrappers).
+    `names`: the ops' names (model-json's by default)."""
 
     def lowered(name):
         expr = e.fld(e.v("ops"), name)
@@ -1594,7 +1606,7 @@ def ops_lowered(e, depth):
             expr = e.lower(expr)
         return expr
 
-    return e.rec(*[p(name, lowered(name)) for name in RUNTIME_OPS + list(CONST_OPS)])
+    return e.rec(*[p(name, lowered(name)) for name in (RUNTIME_OPS + list(CONST_OPS) if names is None else names)])
 
 
 def gen_body(e, name, *params):

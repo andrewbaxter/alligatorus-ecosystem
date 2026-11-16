@@ -89,6 +89,7 @@ RUN_STEPS = [
     ("decl", 1),
     ("vec", 1),
     ("opt", 1),
+    ("oloop", 1),
     ("union", 1),
     ("vown", 1),
     ("vat", 1),
@@ -192,6 +193,7 @@ def module(e, kind, mode=APP):
     top.append(e.let("option", e.import_local("option", "option-wasm.atz" if wasm else "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
     top.append(e.let("orow_some", e.fld(e.v("orow"), "some")))
+    top.append(e.let("orow_none", e.fld(e.v("orow"), "none")))
     top.append(e.let("union", e.import_local("union", "union-wasm.atz" if wasm else "union-llvm.atz")))
     top.append(e.let("ud", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("row"), e.s("none")))))
     top.append(
@@ -391,6 +393,25 @@ def module(e, kind, mode=APP):
             "decl": e.seq(e.let("r", row("decl_t"))),
             "vec": e.seq(e.let("v", call("rows_new")), push()),
             "opt": e.seq(e.let("o", call("orow_some", row()))),
+            # assigned in a loop (left at its top, before the assignment): the value the later round wrote is the
+            # one read after the loop, destroyed once
+            "oloop": e.seq(
+                e.let("o", call("orow_none", e.tup())),
+                e.let("k", i32(0)),
+                e.mb.labeled(
+                    "ol",
+                    e.mb.loop(
+                        e.seq(
+                            e.if_only(e.eq(e.v("k"), i32(1)), e.mb.return_label("ol")),
+                            e.mb.set(e.v("k"), i32(1)),
+                            e.mb.set(e.v("o"), call("orow_some", row())),
+                        )
+                    ),
+                ),
+                e.match_of(
+                    e.v("o"), "it", None, e.p("some", e.seq(e.let("rr", e.v("it")))), e.p("none", fail(100 + number))
+                ),
+            ),
             "union": e.seq(e.let("u", call("u_row", row()))),
             "vown": e.seq(ovec(), push()),
             "vat": e.seq(ovec(), push(), e.let("k", e.fld(at0(), "n"))),

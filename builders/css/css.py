@@ -83,6 +83,7 @@ from ..target_mb import (
     def_obj,
     dfalse,
     dtrue,
+    func_declare,
     graft,
     has,
     has_b,
@@ -432,8 +433,7 @@ FUNCS = {}
 
 
 def _decl_fn(e, x, name):
-    x.append(e.let(name + "_b", e.def_func(e.v("d"), "css." + name)))
-    x.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+    func_declare(e, x, "css", name)
 
 
 def _impl_fn(e, x, name, arg, ret, body_):
