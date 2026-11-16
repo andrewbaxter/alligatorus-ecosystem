@@ -2241,9 +2241,12 @@ def _composite_impls(e, x):
             # A literal whose every part is already a runtime value of its component type (a borrowed union's
             # parts, read in place) is the composite of those parts as they are: a place stays a place (an
             # assignment through it reaches the part), and the whole materializes only where it is used whole. The
-            # parts' code (every depth of it) is carried by the first part, as h_compose carries a literal's: it runs
-            # once, where the parts are used, and the composite's own code stays the prefix it was.
+            # parts' code (every depth of it) is the result's code, run once where the cast is, and the parts come
+            # out code-free: unlike a literal (h_compose, consumed where it is made), a cast's result persists (bound,
+            # a call's argument read field by field), and code inside its parts would run again at every read.
             e.let("__all", e.rec(e.p("v", e.mb.as_(e.b(True), bool_t(e))))),
+            # the parts' code gathered apart from `out` while the parts are checked: a part failing the check sends
+            # the cast down the general path, which reads the parts' code itself
             e.let("__lit", _insts_new(e)),
             e.let("__pcs", e.list_new(cve_t(e))),
             e.foreach(
@@ -2290,6 +2293,7 @@ def _composite_impls(e, x):
             e.if_only(
                 e.fld(e.v("__all"), "v"),
                 e.seq(
+                    e.foreach(e.v("__lit"), "__li", push(e, e.v("out"), e.v("__li"))),
                     # A place or a register of the same layout is itself, as the new type: the parts read for the
                     # check are not kept (a composite of parts read out of a place would read them again at every
                     # use of the value). A literal (a composite of parts, or a constant record of them) is the
@@ -2318,21 +2322,7 @@ def _composite_impls(e, x):
                             ),
                         ),
                     ),
-                    e.let("__pcs2", e.list_new(cve_t(e))),
-                    e.foreach(
-                        e.v("__pcs"),
-                        "__q",
-                        push(
-                            e,
-                            e.v("__pcs2"),
-                            e.if_else(
-                                e.eq(e.fld(e.v("__pcs2"), "len"), e.int_of(0)),
-                                cv_of(e, _code_of(e, e.v("__lit")), cve_value(e, e.v("__q"))),
-                                e.v("__q"),
-                            ),
-                        ),
-                    ),
-                    ret_m(e, cv_of(e, _code_of(e, e.v("out")), _wval_comps(e, a(e, "ty"), e.v("__pcs2")))),
+                    ret_m(e, cv_of(e, _code_of(e, e.v("out")), _wval_comps(e, a(e, "ty"), e.v("__pcs")))),
                 ),
             ),
             e.let("wvals", e.list_new(lt(e, "wval"))),
