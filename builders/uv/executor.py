@@ -167,7 +167,9 @@ PENDING_FNS = [
         "fs_realpath",
         [("path", "t_pu8"), ("b", "buf")],
         [("b", "b")],
-        lambda k, v: k.call("ex_fs_realpath_start", v("path"), k.call("ex_buf_all", v("b")), k.call("ex_buf_cap", v("b"))),
+        lambda k, v: k.call(
+            "ex_fs_realpath_start", v("path"), k.call("ex_buf_all", v("b")), k.call("ex_buf_cap", v("b"))
+        ),
     ),
 ]
 
@@ -1110,7 +1112,9 @@ def module(e):
         ["sr", "br", "at", "len"],
         ["stream_ref", "buf_ref", "t_u64", "t_u64"],
         "op_t",
-        k.ret(own_op(call("ex_write_raw", raw(v("sr")), call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len")))),
+        k.ret(
+            own_op(call("ex_write_raw", raw(v("sr")), call("ex_buf_span", raw(v("br")), v("at"), v("len")), v("len")))
+        ),
     )
     k.dep(
         top,
@@ -1416,7 +1420,9 @@ def module(e):
         k.set(k.fld(v("f"), "closing"), i32(0)),
         k.ret(v("f")),
     )
-    k.dep(top, "ex_file_new", ["fd"], ["t_i32"], "file_t", k.ret(e.mb.as_(call("ex_file_raw", v("fd")), k.lo("own_file"))))
+    k.dep(
+        top, "ex_file_new", ["fd"], ["t_i32"], "file_t", k.ret(e.mb.as_(call("ex_file_raw", v("fd")), k.lo("own_file")))
+    )
     k.dep(top, "ex_file_fd", ["fr"], ["file_ref"], "t_i32", k.ret(k.fld(raw(v("fr")), "fd")))
     # `opened`: what `fs_open` yields, the owned file or the status.
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))

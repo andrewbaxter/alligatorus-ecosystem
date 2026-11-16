@@ -4,21 +4,26 @@ builder.
 `option.type(elem)` yields `{type, own, raw, some, none, of}` for a constant element type `elem` with a zero
 (values.atz's `zero_i`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library making
 options in its own host body, as webidl-wasm.atz does for nullable results), yielding the types `{type, own, raw,
-some_t, none_t, of_t}` (`types_t`). An option is the target's tuple `(i32, elem)` (the tag, zero for none, and the
-payload, `elem`'s zero when none) viewed as its own type (`raw`): it binds, is assigned, passed and returned exactly
-like that tuple, but exposes no components. `some(v)`, `none(())` and `of((tag, v))` are function values, the empty
-values of constructor types (returned too, as `some_t`, `none_t` and `of_t`, for types that carry them); modules hold
-them in lowered setup blocks and bodies lower them. An option is read with `match`: the type implements
-`eval.aspect_union` (variants `some` with the payload and `none` with the target's unit), whose `test` compares the tag
-and whose `extract` yields the payload for the case to bind.
+some_t, none_t, of_t}` (`types_t`). An option is laid out as union.atz lays out a union of `some` and `none`: the
+target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the slots of the element's leaves, the target's
+`flat_slots` derived from the element type alone through the target's value aspects, every element flattened, owned
+or not; their zeros when none; a unit element has no slots) viewed as its own type (`raw`): it binds, is assigned,
+passed and returned exactly like that tuple, but exposes no components. Every slot type needs a zero and must not
+drop. `some(v)`, `none(())` and `of((tag, v))` are function values, the empty values of constructor types (returned
+too, as `some_t`, `none_t` and `of_t`, for types that carry them); modules hold them in lowered setup blocks and bodies
+lower them. An option is read with `match`: the type implements `eval.aspect_union` (variants `some` with the payload
+and `none` with the target's unit), whose `test` compares the tag and whose `extract` rebuilds the payload from its
+slots (the target's `flat_join`) for the case to bind.
 
-An element type with a destructor (destructor.atz) is stored as its under type, and `type` is then an owned type
-over the view (`own` its adopting type; for a plain element `type` and `own` are the view itself): the constructors
-take ownership of the payload (`some(v.move())`, `some(new() as own)`) and yield owned temporaries, dropping an
-unmatched option destroys its payload when it holds one, and `match` moves the payload out of an option it consumes
-(a temporary, or a binding's `.move()`); matched in place (a bound owned option, or one held in a record or a
-container), it hands the payload out as its under value (the raw form an owned type's borrow converts to), leaving
-the option as it is.
+An element type with a destructor (destructor.atz) makes the option drop; `type` and `own` are the view itself either
+way (the option is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
+plain tuple; the ownership is tracked by the bound option's binding (`tagged.py`): it keeps whether the payload was
+moved out, and is a root in the borrow tracker. The constructors take ownership of the payload (`some(v.move())`,
+`some(new() as own)`) and yield owned temporaries, dropping an unmatched option destroys its payload (rebuilt from its
+slots) when it holds one, and `match` moves the payload out of an option it consumes (a temporary, or a bound option:
+the case gets the rebuilt payload as an owned value and the binding marks it moved; a binding's `.move()`); matched in
+place (an option borrowed, or one held in a record or a container), it hands the payload out as its under value (the
+raw form an owned type's borrow converts to), leaving the option as it is.
 """
 
 from .. import target_mb as tm
@@ -109,18 +114,70 @@ LLVM = "llvm"
 FILES = {WASM: "option-wasm.atz", LLVM: "option-llvm.atz"}
 
 KINDS = ["some", "none", "of"]
-# What an option type carries: the element type, the type the payload is stored as (`elem`'s under when it has a
-# destructor), i32 (the tag), the target's unit (the payload type of `none`), the pair tuple type `(i32, estore)`
-# the option is a view of, and whether the element has a destructor.
-BASE_TYPES = ["elem", "estore", "i32", "unit", "pt"]
-BASE = BASE_TYPES + ["drops", "floor"]
+# What an option type carries: the element type, i32 (the tag), the target's unit (the payload type of `none`), the
+# tuple type `(i32, s1, ..., sn)` the option is a view of, whether the element has a destructor, its level floor, the
+# slot types of the element's leaves (`slots`) and the part index of each (`spool`: none for a unit element).
+BASE_TYPES = ["elem", "i32", "unit", "pt"]
+BASE = BASE_TYPES + ["drops", "floor", "slots", "spool"]
 # A constructor also carries the type its results have: the owned option type, or the view for a plain element.
 CTOR_FIELDS = BASE + ["rt"]
 SOME = 0
 
 
-def _staged(e, expr):
-    return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(expr)))
+def _spool_t(e):
+    return e.call(e.mb.types_option(), e.list_type(tm.int_t(e)))
+
+
+def _split_t(e):
+    """What the target's `flat_split` yields: the code read, and the leaves."""
+    return e.rec(p("code", tm.code_t(e)), p("leaves", e.list_type(cve_t(e))))
+
+
+def _split(e, cv):
+    """The leaves of the element value `cv` and the code reading them (the target's `flat_split`); a unit element
+    has none, its code `cv`'s."""
+    return e.match_of(
+        in_(e, "spool"),
+        "__sp",
+        None,
+        p("none", e.rec(p("code", cve_code(e, cv)), p("leaves", e.list_new(cve_t(e))))),
+        p(
+            "some",
+            e.call(e.lower(e.fld(e.v("lib"), "flat_split")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", cv))),
+        ),
+    )
+
+
+def _pair_value(e, tag_cell, leaves, code):
+    """Inside a constructor: statements ending its call with the option over the tuple of the tag (`tag_cell`, a
+    staged expression) and the slot values `leaves` (code values, in slot order), after the code `code`."""
+    return [
+        e.let("cells", e.list_new(e.mb.types_expr(), tag_cell)),
+        e.foreach(leaves, "pl", e.push(e.v("cells"), e.stage(graft(e, e.v("pl"))))),
+        e.let(
+            "tup",
+            unwrap_cve_m(
+                e,
+                e.call(
+                    e.eval_builtin("const_eval"),
+                    e.rec(
+                        p("xx", xx(e)),
+                        p("loc", loc(e)),
+                        p(
+                            "staged",
+                            e.call(e.eval_builtin("expr_tuple"), e.rec(p("loc", loc(e)), p("elements", e.v("cells")))),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        e.let("pv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "pt"), e.v("tup")))),
+        view_result(e, cv_of(e, _codes(e, code, cve_code(e, e.v("pv"))), cve_value(e, e.v("pv"))), in_(e, "rt")),
+    ]
+
+
+def _tag_cell(e, n):
+    return e.stage(e.mb.as_(e.n(n), e.lower(in_(e, "i32"))))
 
 
 def _codes(e, *codes):
@@ -129,7 +186,7 @@ def _codes(e, *codes):
 
 
 def _as_pair(e, cv):
-    """The option value `cv` viewed as its pair tuple."""
+    """The option value `cv` viewed as its tuple."""
     return retag_values(e, cv, in_(e, "pt"))
 
 
@@ -186,18 +243,15 @@ def _tag_test(e, tag_cv, ot, index, ret_t):
 
 def _field(e, read, field):
     """An option type's variant info as the union-shaped field `field` (`tagged.Shape`), over `read(name)`, its own
-    fields: the variants `some` (the element, component 0) and `none` (the unit, no component)."""
+    fields: the variants `some` (the element, in every slot) and `none` (the unit, no storage)."""
     names = {
         "names": lambda: e.list_new(
             e.mb.types_constkey(),
             e.mb.as_(e.s("some"), e.mb.types_constkey()),
             e.mb.as_(e.s("none"), e.mb.types_constkey()),
         ),
-        "comps": lambda: e.list_new(
-            e.call(e.mb.types_option(), tm.int_t(e)), e.opt_some(tm.int_t(e), e.int_of(0)), e.opt_none(tm.int_t(e))
-        ),
+        "pooled": lambda: e.list_new(_spool_t(e), read("spool"), e.opt_none(e.list_type(tm.int_t(e)))),
         "drops": lambda: e.list_new(bool_t(e), read("drops"), e.mb.as_(e.b(False), bool_t(e))),
-        "estores": lambda: e.list_new(ty(e), read("estore"), read("unit")),
         "elems": lambda: e.list_new(ty(e), read("elem"), read("unit")),
     }
     if field in names:
@@ -223,6 +277,8 @@ def _objs(e, x):
     base_fields = [p(f, ty(e)) for f in BASE_TYPES] + [
         p("drops", bool_t(e)),
         p("floor", e.fld(e.v("destructor"), "floor_t")),
+        p("slots", e.list_type(ty(e))),
+        p("spool", _spool_t(e)),
     ]
     def_iface(e, x, "ot_m", *base_fields)
     def_obj(e, x, "ot", "option type", e.rec(*base_fields))
@@ -231,10 +287,6 @@ def _objs(e, x):
 
     # ---- the constructors `some(v)`, `none(())`, `of((tag, v))`: constant callables that modules bind and export,
     # one object type each (`oc_some`, `oc_none`, `oc_of`) over the option's types and its result type `rt` ----
-    def result(pair_cv):
-        """Ends a constructor call: the pair `pair_cv` viewed as the option type, after the callee's own code."""
-        return view_result(e, pair_cv, in_(e, "rt"))
-
     def_empty_binding(e, x, "oebinding", "option constructor binding")
 
     def ctor(kind, stmts):
@@ -251,114 +303,69 @@ def _objs(e, x):
             stmts,
         )
 
+    # some(v): the tag 1 and the element's leaves
     ctor(
         "some",
         [
-            e.let(
-                "c",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument"))),
-            ),
-            e.let("cs", e.v("c")),
-            result(
-                _staged(
-                    e,
-                    e.mb.as_(e.tup(e.n(1), graft(e, e.v("cs"))), e.lower(in_(e, "pt"))),
-                )
-            ),
+            e.let("c", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "elem"), a(e, "argument")))),
+            e.let("spl", _split(e, e.v("c"))),
+            *_pair_value(e, _tag_cell(e, 1), e.fld(e.v("spl"), "leaves"), e.fld(e.v("spl"), "code")),
         ],
     )
+    # none(()): the tag 0 and every slot's zero
     ctor(
         "none",
         [
-            e.let(
-                "ez",
-                retag_values(
-                    e,
-                    unwrap_cve_m(
+            e.let("zs", e.list_new(cve_t(e))),
+            e.foreach(
+                in_(e, "slots"),
+                "zt",
+                e.push(
+                    e.v("zs"),
+                    retag_values(
                         e,
-                        bim(
+                        unwrap_cve_m(
                             e,
-                            e.lower(e.fld(e.v("values"), "zero_i")),
-                            "zero",
-                            e.fld(
-                                lookup(
-                                    e,
-                                    xx(e),
-                                    in_(e, "estore"),
-                                    e.lower(e.fld(e.v("values"), "zero_i")),
-                                ),
-                                "value",
+                            bim(
+                                e,
+                                e.lower(e.fld(e.v("values"), "zero_i")),
+                                "zero",
+                                e.fld(lookup(e, xx(e), e.v("zt"), e.lower(e.fld(e.v("values"), "zero_i"))), "value"),
+                                e.rec(p("xx", xx(e)), p("loc", loc(e))),
                             ),
-                            e.rec(p("xx", xx(e)), p("loc", loc(e))),
                         ),
+                        e.v("zt"),
                     ),
-                    in_(e, "estore"),
                 ),
             ),
-            e.let(
-                "z",
-                _staged(
-                    e,
-                    e.mb.as_(e.tup(e.n(0), graft(e, e.v("ez"))), e.lower(in_(e, "pt"))),
-                ),
-            ),
-            result(
-                cv_of(
-                    e,
-                    _codes(e, cve_code(e, a(e, "argument")), cve_code(e, e.v("z"))),
-                    cve_value(e, e.v("z")),
-                )
-            ),
+            *_pair_value(e, _tag_cell(e, 0), e.v("zs"), cve_code(e, a(e, "argument"))),
         ],
     )
+    # of((tag, v)): the tag as given (its code first) and the element's leaves
     ctor(
         "of",
         [
+            *tuple_elements_any(e, "option.of: the argument must be a (tag, value) tuple", a(e, "argument"), "els"),
+            count_let(e, "nels"),
+            count_loop(e, "nels", e.v("els")),
             e.if_only(
-                in_(e, "drops"),
-                e.seq(
-                    *tuple_elements_any(
-                        e, "option.of: the argument must be a (tag, value) tuple", a(e, "argument"), "els"
-                    ),
-                    count_let(e, "nels"),
-                    count_loop(e, "nels", e.v("els")),
-                    e.if_only(
-                        e.not_(e.eq(e.fld(e.v("nels"), "v"), e.int_of(2))),
-                        ret_m(
-                            e,
-                            err_cve(
-                                e,
-                                loc(e),
-                                "option.of: the argument must be a (tag, value) tuple",
-                            ),
-                        ),
-                    ),
-                    # the tag and the value cast: the errors of both together
-                    *deferred_m(
-                        e,
-                        cve_t(e),
-                        (
-                            "tag",
-                            cast_value(e, xx(e), loc(e), in_(e, "i32"), e.call_m(e.v("els"), "get", e.int_of(0))),
-                        ),
-                        (
-                            "ov",
-                            cast_value(e, xx(e), loc(e), in_(e, "elem"), e.call_m(e.v("els"), "get", e.int_of(1))),
-                        ),
-                    ),
-                    e.let("vs", retag_values(e, e.v("ov"), in_(e, "estore"))),
-                    result(
-                        _staged(
-                            e,
-                            e.mb.as_(
-                                e.tup(graft(e, e.v("tag")), graft(e, e.v("vs"))),
-                                e.lower(in_(e, "pt")),
-                            ),
-                        )
-                    ),
-                ),
+                e.not_(e.eq(e.fld(e.v("nels"), "v"), e.int_of(2))),
+                ret_m(e, err_cve(e, loc(e), "option.of: the argument must be a (tag, value) tuple")),
             ),
-            result(unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "pt"), a(e, "argument")))),
+            # the tag and the value cast: the errors of both together
+            *deferred_m(
+                e,
+                cve_t(e),
+                ("tag", cast_value(e, xx(e), loc(e), in_(e, "i32"), e.call_m(e.v("els"), "get", e.int_of(0)))),
+                ("ov", cast_value(e, xx(e), loc(e), in_(e, "elem"), e.call_m(e.v("els"), "get", e.int_of(1)))),
+            ),
+            e.let("spl", _split(e, e.v("ov"))),
+            *_pair_value(
+                e,
+                e.stage(graft(e, cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("tag"))))),
+                e.fld(e.v("spl"), "leaves"),
+                _codes(e, cve_code(e, e.v("tag")), e.fld(e.v("spl"), "code")),
+            ),
         ],
     )
 
@@ -490,38 +497,21 @@ def _objs(e, x):
                 "test",
                 body(
                     e,
-                    e.let("ptag", tagged.component(e, _as_pair(e, a(e, "base")), e.int_of(0))),
+                    e.let("ptag", tagged.component(e, _as_pair(e, a(e, "base")), e.int_of(0), cve_t(e))),
                     e.ret(e.eresult_ok(cve_t(e), _tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e)))),
                 ),
             ),
+            # an option value (a temporary: a bound one whose element drops is matched through its binding's
+            # reference) gives its payload up, rebuilt from its slots: the case takes it
             p(
                 "extract",
                 body(
                     e,
                     e.let("pair", _as_pair(e, a(e, "base"))),
-                    e.if_only(
-                        e.eq(a(e, "variant_index"), e.int_of(SOME)),
-                        e.seq(
-                            # an option value (a temporary: a bound one whose element drops is matched through
-                            # its binding's reference) gives its payload up: the case takes it
-                            e.let("payload", tagged.component(e, e.v("pair"), e.int_of(1))),
-                            ret_m(
-                                e,
-                                e.eresult_ok(
-                                    cve_t(e),
-                                    retag_values(e, e.v("payload"), in_(e, "elem")),
-                                ),
-                            ),
-                        ),
-                    ),
                     e.ret(
                         e.eresult_ok(
                             cve_t(e),
-                            cv_of(
-                                e,
-                                code_none(e, loc(e)),
-                                e.call(e.eval_builtin("value_empty"), in_(e, "unit")),
-                            ),
+                            tagged.payload_of(e, _SHAPE, outer(e), e.v("pair"), a(e, "variant_index"), cve_t(e)),
                         )
                     ),
                 ),
@@ -539,12 +529,11 @@ def _type_parts(e, fail, ret_inner):
     return [
         refuse_borrow_part(e, "option.type", e.s("the element type"), e.v("elem"), fail),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), ret_inner)),
-        # The element is stored as itself; one that drops makes the option drop (when some, `tagged.py`).
+        # An element that drops makes the option drop (when some): the option's binding tracks it (`tagged.py`).
         e.let("drops", has_b(e, xx(e), e.v("elem"), drop_i(e))),
-        e.let("estore", e.v("elem")),
         gather_let(e, "__tc"),
         e.if_only(
-            e.not_(has_b(e, xx(e), e.v("estore"), e.lower(e.fld(e.v("values"), "zero_i")))),
+            e.not_(has_b(e, xx(e), e.v("elem"), e.lower(e.fld(e.v("values"), "zero_i")))),
             each(
                 e.cat(
                     e.s("option.type: element type "),
@@ -556,17 +545,64 @@ def _type_parts(e, fail, ret_inner):
         fail_gathered(e, "__tc", fail),
         e.let("i32", e.lower(e.v("i32"))),
         e.let("unit", e.lower(e.v("unit"))),
-        # The pair tuple type `(i32, estore)` the option is a view of.
+        # The element flattened to its leaves (the target's `flat_slots`), slot k holding leaf k (a unit element has
+        # none); each slot type needs a zero (`none` fills them) and is a plain value.
+        e.let("slots", e.list_new(ty(e))),
+        e.let("sidx", e.list_new(tm.int_t(e))),
         e.let(
-            "pt",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_tuple")),
-                e.list_new(e.mb.eval_type(), e.v("i32"), e.v("estore")),
+            "spool",
+            e.if_else(
+                is_equal(e, xx(e), e.v("elem"), e.v("unit")),
+                e.opt_none(e.list_type(tm.int_t(e))),
+                e.mb.labeled(
+                    "__sl",
+                    e.seq(
+                        e.foreach(
+                            e.call(
+                                e.lower(e.fld(e.v("lib"), "flat_slots")), e.rec(p("xx", xx(e)), p("ty", e.v("elem")))
+                            ),
+                            "fsl",
+                            e.seq(
+                                e.if_only(
+                                    e.not_(has_b(e, xx(e), e.v("fsl"), e.lower(e.fld(e.v("values"), "zero_i")))),
+                                    fail(
+                                        e.cat(
+                                            e.s("option.type: element type "),
+                                            ty_desc(e, e.v("elem")),
+                                            e.s(" has a part of type "),
+                                            ty_desc(e, e.v("fsl")),
+                                            e.s(" with no zero (values.zero_i)"),
+                                        )
+                                    ),
+                                ),
+                                e.if_only(
+                                    has_b(e, xx(e), e.v("fsl"), drop_i(e)),
+                                    fail(
+                                        e.cat(
+                                            e.s("option.type: element type "),
+                                            ty_desc(e, e.v("elem")),
+                                            e.s(" has a part of type "),
+                                            ty_desc(e, e.v("fsl")),
+                                            e.s(" that drops and is no scalar of the target (put it behind a pointer)"),
+                                        )
+                                    ),
+                                ),
+                                e.push(e.v("sidx"), e.fld(e.v("slots"), "len")),
+                                e.push(e.v("slots"), e.v("fsl")),
+                            ),
+                        ),
+                        e.mb.return_to("__sl", e.opt_some(e.list_type(tm.int_t(e)), e.v("sidx"))),
+                    ),
+                ),
             ),
         ),
+        # The tuple type `(i32, s1, ..., sn)` the option is a view of.
+        e.let("ptypes", e.list_new(e.mb.eval_type(), e.v("i32"))),
+        e.foreach(e.v("slots"), "pst", e.push(e.v("ptypes"), e.v("pst"))),
+        e.let("pt", e.call(e.lower(e.fld(e.v("lib"), "h_tuple")), e.v("ptypes"))),
         e.let("ot_i", mk(e, "ot", *[p(f, e.v(f)) for f in BASE])),
         e.let("view_t", e.mb.as_(e.v("ot_i"), e.mb.eval_type())),
-        # The option is its own type: what it holds is owned through the element's own type (`tagged.py`).
+        # The option is its own type: what it holds is owned through its binding (`tagged.py`).
         e.let(
             "oo",
             e.rec(

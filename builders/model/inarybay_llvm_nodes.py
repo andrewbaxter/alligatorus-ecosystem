@@ -255,6 +255,31 @@ def _root_port(e, elem_var, port_var):
     )
 
 
+def _box_has(e, net_expr):
+    """Host: whether a holder of the net's value stores it as a box (codec `boxes`: the graph boxes its named type)."""
+    return e.call_m(e.call_m0(e.v("codec"), "boxes"), "has", key(e, e.fld(net_expr, "uid")))
+
+
+def _boxed(e, net_expr, x):
+    """Snippet: the value `x` of the net (the type itself) moved into a fresh box (themodel-llvm `box`), as its
+    holder stores it; the net's handle and the graph lowered in."""
+    k = key(e, e.fld(net_expr, "uid"))
+    return e.call(
+        up(e, e.fld(e.v("tml"), "box")),
+        e.tup(
+            e.lower(e.call_m0(e.v("codec"), "graph")),
+            e.lower(e.call_m(e.call_m0(e.v("codec"), "boxes"), "get", k)),
+            x,
+        ),
+    )
+
+
+def _unboxed(e, x):
+    """Snippet: the value a holder stores as the box `x`, in place (the box's one element: a borrow of the box
+    reads as a borrow of the value)."""
+    return e.call(e.fld(x, "at"), i32(e, e.n(0)))
+
+
 def _elem_lets(e, elem_expr, var="elem"):
     """Host lets: the nested scope `var`, its root port `var_rp` and net `var_rnet`, its root's binding name `var_rk`
     (writing, a match binds the payload by it), its root's ref `var_ref` and type `var_t`."""
@@ -461,11 +486,11 @@ def fn_eval(e, top):
     it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns;
     anything else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope nested in
     the generator's where each field of the record is bound under its key through its type's bind aspect (as
-    destructor.atz evaluates a `destroy` body with `self` bound; the body throws as the generator's context does (the
-    generated function's exception type); a field that is the constant `()`, the `context` or
+    `eval.scope_with`: pushed on the generator's scope, so the body's branches fork and merge every live binding
+    together and the tracker's generations stay one chain; a field that is the constant `()`, the `context` or
     `inputs` of a node without ports, binds as an empty composite); the result's code is the record's, the bindings',
-    the body's and the scope's drop (the bindings end: a lent value's borrow is released) in order, its value the
-    body's (none for a statement body)."""
+    the body's and the bindings' drops (a lent value's borrow is released) in order, its value the body's (none for a
+    statement body)."""
     ck = e.mb.types_constkey()
     cve_t = e.mb.types_cve()
     fn_def(
@@ -546,35 +571,20 @@ def fn_eval(e, top):
                     e.call_m(e.v("entries"), "put", e.tup(e.fld(e.v("en"), "key"), e.fld(e.v("br"), "binding"))),
                 ),
             ),
+            # the body runs in the generator's own scope with the arguments pushed, then dropped and popped
+            # (`eval.scope_with`: forks and merges inside the body move every binding of the scope together, so
+            # the tracker's generations stay one chain; a lent value's borrow ends with its binding)
             e.let(
-                "sc",
-                e.call(e.eval_builtin("scope_nested"), e.rec(p("xx", xx(e)), p("entries", e.v("entries")))),
-            ),
-            e.let(
-                "ctx",
-                e.call(
-                    e.eval_builtin("expr_context"),
-                    e.rec(
-                        p("scope", e.v("sc")),
-                        p("target", e.fld(xx(e), "target")),
-                        p("vx", e.fld(xx(e), "vx")),
-                        p("exception_type", e.fld(xx(e), "current_exception_type")),
-                    ),
-                ),
-            ),
-            e.let("r", must_ok(e, const_eval_in(e, e.v("ctx"), loc(e), e.v("fnx")))),
-            e.push(e.v("codes"), cve_code(e, e.v("r"))),
-            # the arguments' bindings end with the body (a lent value's borrow is released: its owner lives on)
-            e.push(
-                e.v("codes"),
+                "r",
                 must_ok(
                     e,
                     e.call(
-                        e.eval_builtin("drop_scope"),
-                        e.rec(p("xx", e.v("ctx")), p("loc", loc(e)), p("fork", e.b(False))),
+                        e.eval_builtin("scope_with"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("entries", e.v("entries")), p("staged", e.v("fnx"))),
                     ),
                 ),
             ),
+            e.push(e.v("codes"), cve_code(e, e.v("r"))),
             e.let(
                 "code",
                 must_ok(
@@ -653,22 +663,20 @@ def _results(e, res):
 
 
 def node(e, top):
-    """`gen_node((codec, scope, node, pass))`."""
+    """`gen_node((codec, scope, node, pass))`: the node's code in the pass; the read and write passes each dispatch
+    in a constant function of their own (`gen_node_read`, `gen_node_write`: one function holding every arm is too
+    large a JVM method)."""
     lit_fn(e, top)
     nothing = ret_code(e, S(e, e.seq()))
 
     def dispatch(arms):
         return e.match_of(e.fld(e.v("node"), "kind"), "__k", nothing, *[p(tag, b) for tag, b in arms])
 
-    cf_impl(
-        e,
-        top,
-        "gen_node",
-        body(
-            e,
+    def lets(label):
+        return [
             *args(
                 e,
-                "gen_node",
+                label,
                 [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("pass", "int")],
             ),
             e.let("nid", e.call_m(e.v("codec"), "id_by", key(e, e.fld(e.v("node"), "uid")))),
@@ -679,8 +687,28 @@ def node(e, top):
             *bytes_lets(e),
             e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
             e.let("bmut", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "mut")),
-            e.if_only(e.eq(e.v("pass"), e.int_of(READ)), dispatch(_read_arms(e))),
-            e.if_only(e.eq(e.v("pass"), e.int_of(WRITE)), dispatch(_write_arms(e))),
+        ]
+
+    def delegate(name):
+        # a constant function of the same (unfinished) set is called through its `func_impl`
+        return e.ret(
+            e.call(
+                e.lower(e.fld(e.v(name + "_b"), "func_impl")),
+                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("argument", a(e, "argument"))),
+            )
+        )
+
+    cf_impl(e, top, "gen_node_read", body(e, *lets("gen_node_read"), dispatch(_read_arms(e))))
+    cf_impl(e, top, "gen_node_write", body(e, *lets("gen_node_write"), dispatch(_write_arms(e))))
+    cf_impl(
+        e,
+        top,
+        "gen_node",
+        body(
+            e,
+            *lets("gen_node"),
+            e.if_only(e.eq(e.v("pass"), e.int_of(READ)), delegate("gen_node_read")),
+            e.if_only(e.eq(e.v("pass"), e.int_of(WRITE)), delegate("gen_node_write")),
             dispatch(_stream_arms(e)),
         ),
     )
@@ -785,19 +813,36 @@ def _read_arms(e):
                 _info(e, "option_of", tm_ref(e, "option", e.v("elem_ref")), "oi"),
                 e.let("osome", e.call_m0(e.v("oi"), "some")),
                 e.let("onone", e.call_m0(e.v("oi"), "none")),
-                S_(
-                    e.let(
-                        "__ov",
-                        e.if_else(
-                            _V(e, "p_present", False),
-                            _valued(
-                                e, "__os", e.let("__x", _run(e, "elem", False)), e.call(lo(e, "osome"), e.v("__x"))
-                            ),
-                            e.call(lo(e, "onone"), e.tup()),
+                *[
+                    stmt
+                    for wrap, guard in [
+                        (
+                            lambda x: _boxed(e, e.v("elem_rnet"), x),
+                            lambda st: e.if_only(_box_has(e, e.v("elem_rnet")), st),
                         ),
-                    ),
-                    _A(e, "p_out", e.v("__ov"), False),
-                ),
+                        (lambda x: x, lambda st: st),
+                    ]
+                    for stmt in [
+                        guard(
+                            S_(
+                                e.let(
+                                    "__ov",
+                                    e.if_else(
+                                        _V(e, "p_present", False),
+                                        _valued(
+                                            e,
+                                            "__os",
+                                            e.let("__x", _run(e, "elem", False)),
+                                            e.call(lo(e, "osome"), wrap(e.v("__x"))),
+                                        ),
+                                        e.call(lo(e, "onone"), e.tup()),
+                                    ),
+                                ),
+                                _A(e, "p_out", e.v("__ov"), False),
+                            )
+                        )
+                    ]
+                ],
             ),
         ),
         ("sized", _sized_read(e)),
@@ -990,21 +1035,24 @@ def _array_read(e, k):
     """An array: elements read into a vec: `len` of them (dynamic), `count` (fixed), to the region's end
     (remaining), or until an element's `stop` is true (that element included)."""
 
-    def code(cond, *pre):
+    def wrap_elem(x):
+        return _boxed(e, e.v("elem_rnet"), x)
+
+    def code(cond, pre, wrap):
         return ret_code(
             e,
             S(
                 e,
                 e.seq(
-                    *pre,
+                    *pre(),
                     e.let("__ar", e.mb.as_(e.call(lo(e, "lnew"), e.tup()), lo(e, "lown"))),
                     e.let("__ai", i32(e, e.n(0))),
                     _loop(
                         e,
                         "__al",
-                        cond,
+                        cond(),
                         e.let("__ae", _run(e, "elem", False)),
-                        e.call(e.fld(e.v("__ar"), "push"), e.v("__ae")),
+                        e.call(e.fld(e.v("__ar"), "push"), wrap(e.v("__ae"))),
                         e.mb.set(e.v("__ai"), e.mb.operator_add(e.v("__ai"), e.n(1))),
                     ),
                     _A(e, "p_out", e.v("__ar"), False),
@@ -1012,26 +1060,36 @@ def _array_read(e, k):
             ),
         )
 
+    def coded(cond, pre=lambda: []):
+        """Host: the elements boxed when the element scope's root net is held as a box (each snippet made once)."""
+        return e.seq(
+            e.if_only(_box_has(e, e.v("elem_rnet")), code(cond, pre, wrap_elem)),
+            code(cond, pre, lambda x: x),
+        )
+
     stop = e.mb.scope_use_key(lo(e, "stk2"))
-    until = ret_code(
-        e,
-        S(
+
+    def until(wrap):
+        return ret_code(
             e,
-            e.seq(
-                e.let("__ar", e.mb.as_(e.call(lo(e, "lnew"), e.tup()), lo(e, "lown"))),
-                _loop(
-                    e,
-                    "__al",
-                    _true(e),
-                    e.mb.bind_key(lo(e, "stk2"), _false(e)),
-                    e.let("__ae", G(e, "gen_scope_stop", lo(e, "codec"), lo_key(e, "elem"), lo_key(e, "p_stop"))),
-                    e.call(e.fld(e.v("__ar"), "push"), e.v("__ae")),
-                    e.if_only(stop, e.mb.return_label("__al")),
+            S(
+                e,
+                e.seq(
+                    e.let("__ar", e.mb.as_(e.call(lo(e, "lnew"), e.tup()), lo(e, "lown"))),
+                    _loop(
+                        e,
+                        "__al",
+                        _true(e),
+                        e.mb.bind_key(lo(e, "stk2"), _false(e)),
+                        e.let("__ae", G(e, "gen_scope_stop", lo(e, "codec"), lo_key(e, "elem"), lo_key(e, "p_stop"))),
+                        e.call(e.fld(e.v("__ar"), "push"), wrap(e.v("__ae"))),
+                        e.if_only(stop, e.mb.return_label("__al")),
+                    ),
+                    _A(e, "p_out", e.v("__ar"), False),
                 ),
-                _A(e, "p_out", e.v("__ar"), False),
             ),
-        ),
-    )
+        )
+
     return e.seq(
         _port(e, "p_out", "output"),
         *_elem_lets(e, _first_elem(e)),
@@ -1043,19 +1101,26 @@ def _array_read(e, k):
             e.eq(e.v("mode"), e.int_of(0)),
             e.seq(
                 _port(e, "p_len", "len"),
-                code(e.mb.operator_lt(e.v("__ai"), e.v("__an")), *_count(e, "__an", _V(e, "p_len", False))),
+                coded(
+                    lambda: e.mb.operator_lt(e.v("__ai"), e.v("__an")),
+                    lambda: _count(e, "__an", _V(e, "p_len", False)),
+                ),
             ),
         ),
         e.if_only(
             e.eq(e.v("mode"), e.int_of(1)),
-            e.seq(e.let("count", e.fld(k, "count")), code(e.mb.operator_lt(e.v("__ai"), i32(e, lo(e, "count"))))),
+            e.seq(
+                e.let("count", e.fld(k, "count")),
+                coded(lambda: e.mb.operator_lt(e.v("__ai"), i32(e, lo(e, "count")))),
+            ),
         ),
-        e.if_only(e.eq(e.v("mode"), e.int_of(2)), code(e.mb.operator_lt(e.v("__pos"), e.v("__end")))),
+        e.if_only(e.eq(e.v("mode"), e.int_of(2)), coded(lambda: e.mb.operator_lt(e.v("__pos"), e.v("__end")))),
         e.let(
             "p_stop", ib_call(e, "port_named", e.call_m(e.fld(e.v("elem"), "nodes"), "get", e.int_of(0)), e.s("stop"))
         ),
         e.let("stk2", stop_key(e, e.fld(e.v("p_stop"), "uid"))),
-        until,
+        e.if_only(_box_has(e, e.v("elem_rnet")), until(wrap_elem)),
+        until(lambda x: x),
     )
 
 
@@ -1067,12 +1132,15 @@ def _enum_read(e):
 
     # Each link of the chain yields the union value (assigned once after it): the links are staged apart and grafted
     # into each other's branches, which leaves the branches' bindings alone only if nothing is stored in them.
-    def arm(with_elem):
+    def wrap_vs(x):
+        return _boxed(e, e.v("vs_rnet"), x)
+
+    def arm(with_elem, wrap=lambda x: x):
         if not with_elem:
             return _make(e, e.tup())
-        return _valued(e, "__ea", e.let("__pl", _run(e, "vs", False)), _make(e, e.v("__pl")))
+        return _valued(e, "__ea", e.let("__pl", _run(e, "vs", False)), _make(e, wrap(e.v("__pl"))))
 
-    def default_arm(copy):
+    def default_arm(copy, wrap):
         bind = (
             [e.let("__tb", tag), *copy_bytes(e, "__tg", e.fld(e.v("__tb"), "data"), e.fld(e.v("__tb"), "len"))]
             if copy
@@ -1084,8 +1152,12 @@ def _enum_read(e):
             *bind,
             e.mb.bind_key(lo(e, "tgk"), e.v("__tg")),
             e.let("__pl", _run(e, "vs", False)),
-            _make(e, e.v("__pl")),
+            _make(e, wrap(e.v("__pl"))),
         )
+
+    def by_box(boxed, plain):
+        """Host: `boxed` when the variant's scope root net is held as a box, else `plain`."""
+        return e.if_else(_box_has(e, e.v("vs_rnet")), boxed, plain)
 
     return e.seq(
         _port(e, "p_tag", "tag"),
@@ -1100,8 +1172,14 @@ def _enum_read(e):
                 e.let("tgk", tag_key(e, e.fld(e.fld(e.v("d"), "dummy"), "uid"))),
                 e.if_else(
                     is_byte_vec(e, ib_call(e, "net_of", e.v("p_tag"))),
-                    e.push(e.v("rest"), S(e, default_arm(True))),
-                    e.push(e.v("rest"), S(e, default_arm(False))),
+                    by_box(
+                        e.push(e.v("rest"), S(e, default_arm(True, wrap_vs))),
+                        e.push(e.v("rest"), S(e, default_arm(True, lambda x: x))),
+                    ),
+                    by_box(
+                        e.push(e.v("rest"), S(e, default_arm(False, wrap_vs))),
+                        e.push(e.v("rest"), S(e, default_arm(False, lambda x: x))),
+                    ),
                 ),
             ),
             e.push(e.v("rest"), S(e, throw(e, "tag", (), e.v("__pos")))),
@@ -1132,10 +1210,22 @@ def _enum_read(e):
                 ),
                 e.seq(
                     *_elem_lets(e, e.call_m(e.fld(e.v("vr"), "element"), "get", e.int_of(0)), "vs"),
-                    e.call_m(
-                        e.v("rest"),
-                        "set",
-                        e.tup(e.int_of(0), S(e, e.if_else(graft(e, e.v("cond")), arm(True), graft(e, e.v("tail"))))),
+                    by_box(
+                        e.call_m(
+                            e.v("rest"),
+                            "set",
+                            e.tup(
+                                e.int_of(0),
+                                S(e, e.if_else(graft(e, e.v("cond")), arm(True, wrap_vs), graft(e, e.v("tail")))),
+                            ),
+                        ),
+                        e.call_m(
+                            e.v("rest"),
+                            "set",
+                            e.tup(
+                                e.int_of(0), S(e, e.if_else(graft(e, e.v("cond")), arm(True), graft(e, e.v("tail"))))
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -1347,11 +1437,12 @@ def _scan_read(e, k):
 
 def _object_read(e, k):
     """An object: its fields' values taken into the struct (one without fields is its type's zero: values.zero)."""
+    fnet = ib_call(e, "net_of", e.v("fp"))
     return object_read(
         e,
         e.v("gr"),
         e.fld(k, "type"),
-        lambda: S(e, _TK(e, "fp")),
+        lambda: e.if_else(_box_has(e, fnet), S(e, _boxed(e, fnet, _TK(e, "fp"))), S(e, _TK(e, "fp"))),
         lambda v: _A(e, "p_out", v, False),
         lambda: S(
             e,
@@ -1541,7 +1632,34 @@ def _write_arms(e):
                 _port(e, "p_present", "present"),
                 _port(e, "p_out", "output"),
                 *_elem_lets(e, _first_elem(e)),
-                # matched in place (the option is left as it is), the payload bound by the root's name
+                # matched in place (the option is left as it is), the payload bound by the root's name (through its
+                # box when the element scope's root net is held as one)
+                e.if_only(
+                    _box_has(e, e.v("elem_rnet")),
+                    S_(
+                        e.mb.match_of(
+                            _V(e, "p_out", True),
+                            e.mb.str("__ob0"),
+                            [
+                                (
+                                    e.mb.str("some"),
+                                    e.seq(
+                                        e.mb.bind_key(lo(e, "elem_rk"), _unboxed(e, e.v("__ob0"))),
+                                        e.let("__ob", _run(e, "elem", True)),
+                                        _seg_set(e, e.v("__ob")),
+                                        e.let("__pr", _true(e)),
+                                        _A(e, "p_present", e.v("__pr"), True),
+                                    ),
+                                ),
+                                (
+                                    e.mb.str("none"),
+                                    e.seq(e.let("__pr", _false(e)), _A(e, "p_present", e.v("__pr"), True)),
+                                ),
+                            ],
+                            None,
+                        )
+                    ),
+                ),
                 S_(
                     e.mb.match_of(
                         _V(e, "p_out", True),
@@ -1731,19 +1849,23 @@ def _array_write(e, k):
     of the array's value in place: `relem`, the index bound by a name unique to the node); the element count is the
     length (dynamic), must be the count (fixed)."""
     ai = e.mb.scope_use_key(lo(e, "aik"))
-    loop = [
-        e.let("__ab", bytes_new(e)),
-        e.let("__an", e.fld(_V(e, "p_out", True), "len")),
-        e.mb.bind_key(lo(e, "aik"), i32(e, e.n(0))),
-        _loop(
-            e,
-            "__al",
-            e.mb.operator_lt(ai, e.v("__an")),
-            e.let("__eb", _run(e, "elem", True)),
-            e.call(e.fld(e.v("__ab"), "extend"), e.call(e.fld(e.v("__eb"), "slice"), e.tup())),
-            e.mb.set(ai, e.mb.operator_add(ai, e.n(1))),
-        ),
-    ]
+
+    def loop():
+        """Snippet statements (made once per snippet) writing the elements into `__ab`, `__an` the element count."""
+        return [
+            e.let("__ab", bytes_new(e)),
+            e.let("__an", e.fld(_V(e, "p_out", True), "len")),
+            e.mb.bind_key(lo(e, "aik"), i32(e, e.n(0))),
+            _loop(
+                e,
+                "__al",
+                e.mb.operator_lt(ai, e.v("__an")),
+                e.let("__eb", _run(e, "elem", True)),
+                e.call(e.fld(e.v("__ab"), "extend"), e.call(e.fld(e.v("__eb"), "slice"), e.tup())),
+                e.mb.set(ai, e.mb.operator_add(ai, e.n(1))),
+            ),
+        ]
+
     canon = e.call(e.eval_builtin("constkey_canonical"), key(e, e.fld(e.v("node"), "uid")))
     return e.seq(
         _port(e, "p_out", "output"),
@@ -1768,7 +1890,7 @@ def _array_write(e, k):
             e.seq(
                 _port(e, "p_len", "len"),
                 *_len_lets(e, "p_len"),
-                with_len(e, [*loop, _seg_set(e, e.v("__ab"))], _checked_len(e, e.v("__an"))),
+                with_len(e, [*loop(), _seg_set(e, e.v("__ab"))], _checked_len(e, e.v("__an"))),
             ),
         ),
         e.if_only(
@@ -1780,7 +1902,7 @@ def _array_write(e, k):
                     S(
                         e,
                         e.seq(
-                            *loop,
+                            *loop(),
                             e.if_only(
                                 e.not_(e.eq(e.v("__an"), i32(e, lo(e, "count")))),
                                 throw(e, "count", [("len", e.v("__an")), ("expected", i32(e, lo(e, "count")))]),
@@ -1791,7 +1913,7 @@ def _array_write(e, k):
                 ),
             ),
         ),
-        ret_code(e, S(e, e.seq(*loop, _seg_set(e, e.v("__ab"))))),
+        ret_code(e, S(e, e.seq(*loop(), _seg_set(e, e.v("__ab"))))),
     )
 
 
@@ -1812,7 +1934,13 @@ def _enum_write(e):
             ),
         )
 
-    root = e.mb.bind_key(lo(e, "vs_rk"), e.v("__pl"))
+    def root(wrap):
+        return e.mb.bind_key(lo(e, "vs_rk"), wrap(e.v("__pl")))
+
+    def by_box(mk):
+        """Host: the case with the payload read through its box when the variant's scope root net is held as one,
+        else as it is (`mk(root)` the case over the root binding statement)."""
+        return e.if_else(_box_has(e, e.v("vs_rnet")), mk(root(lambda x: _unboxed(e, x))), mk(root(lambda x: x)))
 
     def lit_tag(kind):
         return [e.let("__tv", _const_value(e, kind, "tt")), _A(e, "p_tag", e.v("__tv"), True)]
@@ -1830,21 +1958,23 @@ def _enum_write(e):
                 *_elem_lets(e, e.fld(e.v("d"), "element"), "vs"),
                 e.let("vname", e.call_m0(e.fld(e.v("d"), "variant"), "name")),
                 e.let("p_dummy", ib_call(e, "port_named", e.fld(e.v("d"), "dummy"), e.s("output"))),
-                case(
-                    root,
-                    e.let(
-                        "__vb",
-                        G(
-                            e,
-                            "gen_scope_tag",
-                            lo(e, "codec"),
-                            lo_key(e, "vs"),
-                            lo_key(e, "p_dummy"),
-                            lo_key(e, "scope"),
-                            lo_key(e, "p_tag"),
+                by_box(
+                    lambda rt: case(
+                        rt,
+                        e.let(
+                            "__vb",
+                            G(
+                                e,
+                                "gen_scope_tag",
+                                lo(e, "codec"),
+                                lo_key(e, "vs"),
+                                lo_key(e, "p_dummy"),
+                                lo_key(e, "scope"),
+                                lo_key(e, "p_tag"),
+                            ),
                         ),
-                    ),
-                    _seg_set(e, e.v("__vb")),
+                        _seg_set(e, e.v("__vb")),
+                    )
                 ),
             ),
         ),
@@ -1866,11 +1996,13 @@ def _enum_write(e):
                             ),
                             e.seq(
                                 *_elem_lets(e, e.call_m(e.fld(e.v("vr"), "element"), "get", e.int_of(0)), "vs"),
-                                case(
-                                    root,
-                                    e.let("__vb", _run(e, "vs", True)),
-                                    *lit_tag(kind),
-                                    _seg_set(e, e.v("__vb")),
+                                by_box(
+                                    lambda rt: case(
+                                        rt,
+                                        e.let("__vb", _run(e, "vs", True)),
+                                        *lit_tag(kind),
+                                        _seg_set(e, e.v("__vb")),
+                                    )
                                 ),
                             ),
                         ),

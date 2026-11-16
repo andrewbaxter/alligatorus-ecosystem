@@ -50,6 +50,13 @@ EXTERNS = [
     Extern("raise", ["i32"], "i32", False),
     Extern("pipe", ["pv"], "i32", False),
     Extern("realpath", ["pu8", "pu8"], "pu8", False),
+    Extern("clock_gettime", ["i32", "pv"], "i32", False),
+    Extern("readlink", ["pu8", "pu8", "u64"], "i64", False),
+    Extern("open", ["pu8", "i32"], "i32", True),
+    Extern("read", ["i32", "pv", "u64"], "i64", False),
+    Extern("write", ["i32", "pv", "u64"], "i64", False),
+    Extern("close", ["i32"], "i32", False),
+    Extern("__errno_location", [], "pv", False),
 ]
 
 MATH_LIB = "m"
@@ -78,6 +85,13 @@ NOT_MATH = [
     "atoi",
     "signal",
     "raise",
+    "clock_gettime",
+    "readlink",
+    "open",
+    "read",
+    "write",
+    "close",
+    "__errno_location",
 ]
 
 

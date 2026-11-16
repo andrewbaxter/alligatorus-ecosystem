@@ -1,23 +1,28 @@
-"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and one component per variant with
-a payload) whose payloads drop, shared by union.py and option.py: a module calls `bound(e, sh, x)` among its objects
-and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to read its type's variants.
+"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the pooled scalar slots its
+payloads are flattened into) whose payloads drop, shared by union.py and option.py: a module calls `bound(e, sh, x)`
+among its objects and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to read its type's
+variants.
 
-A bound tagged value binds each payload component through the payload's own type (an owned payload tracks its own
-moves), keeps the variants it may be (`active`) and drops, by its tag, the payload of each active variant; a use is a
-reference to the binding: matched, a case's extraction narrows it to the case's variant and loads the payload's
-binding (an owned payload moves into the case by default); taken whole it loads every part into a new value;
-borrowed (cast to a borrow type over its tuple, lifetimes.atz) it borrows every part in place. The binding is a root
-in the borrow tracker: matching, taking and assigning it are uses checked against the borrows of it.
-"""
+Storage and ownership are separate. The storage is the tuple, all plain values: a bound tagged value binds it through
+the tuple's own (plain) binding, so a parameter's binding is a view of its slots and emits no code. The ownership is the
+tagged binding's own: it keeps the variants the value may be (`active`) and, per variant, whether its payload was moved
+out (`moved`, meaningful only for a variant whose payload drops: one that doesn't is never pending a drop, so nothing
+marks it); a payload that drops and was not moved is pending its drop, and borrows register against the binding itself
+(a root in the borrow tracker). A use is a reference to the binding: matched, a case's extraction narrows it to the
+case's variant and rebuilds the payload from its slots (the target's `flat_join`); a payload that drops is handed to the
+case as an owned value, the variant marked moved. Taken whole it reads the tuple and marks every variant whose payload
+drops moved; borrowed (cast to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under the
+borrow; dropped (at its scope's end, or now by the reference's `.drop()`), the payload of each active variant that drops
+and was not moved is rebuilt from its slots and dropped under the test of the tag. Matching, taking, assigning and
+dropping it are uses checked against the borrows of it."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
 from ..memory.borrows import (
     bk,
+    drop_value,
     empty_path,
-    is_lb,
     is_lb_over,
-    is_mut,
     is_owner_over,
     lb,
     lb_acc,
@@ -34,10 +39,12 @@ from ..target_mb import (
     acc,
     and_b,
     asp_id,
+    asp_iface,
     bim,
     bim0,
     body,
     bool_t,
+    cast_to_panic,
     cast_value,
     code_none,
     code_seq,
@@ -47,6 +54,7 @@ from ..target_mb import (
     cv_no,
     cv_of,
     cve_code,
+    cve_value,
     cve_t,
     def_iface,
     def_obj,
@@ -55,6 +63,8 @@ from ..target_mb import (
     in_,
     int_t,
     is_equal,
+    key_eq,
+    key_str,
     loc,
     lookup,
     lv,
@@ -63,6 +73,7 @@ from ..target_mb import (
     or_b,
     outer,
     reinterpret,
+    ret_m,
     retag_values,
     self_type,
     t,
@@ -75,10 +86,10 @@ from ..target_mb import (
 
 class Shape:
     """How a tagged type reads: `f(e, ty, field)` (with the method's `xx`) and `f_bare(e, ty, field)` (without) read
-    the field of the type object `ty`: `names` (constkeys, the variants in order), `comps` (each variant's component
-    index, an option), `drops` (each variant's payload drops), `estores` (each variant's stored type), `elems` (each
-    variant's payload type), `i32`, `unit`, `pt` (the tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages the
-    test of the tag code value against a variant index (a host int) as a code value (errors leaving as `ret_t`);
+    the field of the type object `ty`: `names` (constkeys, the variants in order), `pooled` (each variant's slots'
+    part indices, an option: none for a variant without storage), `drops` (each variant's payload drops), `elems`
+    (each variant's payload type), `i32`, `unit`, `pt` (the tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages
+    the test of the tag code value against a variant index (a host int) as a code value (errors leaving as `ret_t`);
     `pair_in(e)` is the tuple type inside the type's own methods; `obj` names the module's type object."""
 
     def __init__(self, obj, f, f_bare, tag_test, pair_in):
@@ -89,25 +100,59 @@ class Shape:
         self.pair_in = pair_in
 
 
-def component(e, pair_cv, index_expr, fail=None):
+def component(e, pair_cv, index_expr, ret_t):
     """The component `index_expr` (a host int: a component index plus one, after the tag) of the tuple `pair_cv`,
     projected (the tuple's record aspect: reading it takes nothing else out of the tuple, whose other components
-    belong to inactive variants); its errors leave by `fail` (a `Fail`), or the method as an eresult of a code
-    value."""
-    res = e.call_m(
-        bim(
-            e,
-            tm.asp_iface(e, "record"),
-            "take_fields",
-            e.fld(lookup(e, xx(e), tm.cve_type(e, pair_cv), tm.asp_iface(e, "record")), "value"),
-            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("value", tm.cve_value(e, pair_cv))),
-        ),
-        "get",
-        tm.index_key(e, index_expr),
+    belong to inactive variants); its errors leave the method as an eresult of `ret_t`."""
+    return unwrap_m(e, e.call_m(tm.composite_parts(e, pair_cv, "record"), "get", tm.index_key(e, index_expr)), ret_t)
+
+
+def flat_join(e, ty_, leaves):
+    """The value of `ty_` over `leaves` (code values of its leaves' slot types, in order): the target's
+    `flat_join`."""
+    return e.call(
+        e.lower(e.fld(e.v("lib"), "flat_join")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("leaves", leaves)),
     )
-    if fail is not None:
-        return tm.unwrap_or(e, res, fail)
-    return unwrap_m(e, res, cve_t(e))
+
+
+def payload_of(e, sh, ut, pair_cv, vix, ret_t):
+    """The payload of the variant `vix` (a host int) of the tagged type `ut` in its tuple `pair_cv`: the unit (no
+    code) for a variant without storage, else the payload rebuilt from its slots (`flat_join`), a value of the
+    payload type; errors leave the method as an eresult of `ret_t`."""
+    return e.match_of(
+        e.call_m(sh.f(e, ut, "pooled"), "get", vix),
+        "__pl",
+        None,
+        p("none", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), sh.f(e, ut, "unit")))),
+        p(
+            "some",
+            e.mb.labeled(
+                "__po",
+                e.seq(
+                    e.let("__pps", tm.composite_parts(e, pair_cv, "record")),
+                    e.let("__pls", e.list_new(cve_t(e))),
+                    e.foreach(
+                        e.v("__pl"),
+                        "__pj",
+                        e.push(
+                            e.v("__pls"),
+                            unwrap_m(
+                                e,
+                                e.call_m(
+                                    e.v("__pps"),
+                                    "get",
+                                    tm.index_key(e, e.mb.operator_add(e.v("__pj"), e.int_of(1))),
+                                ),
+                                ret_t,
+                            ),
+                        ),
+                    ),
+                    e.mb.return_to("__po", flat_join(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
+                ),
+            ),
+        ),
+    )
 
 
 def _codes(e, *codes):
@@ -123,27 +168,28 @@ def _st(e):
     return e.mb.builtin("eval", "binding_setter")
 
 
-def _ub_new(e, ut, tag, parts, active, gen, id_):
+def _ub_new(e, ut, pair, active, moved, gen, id_):
     return mk(
         e,
         "ubinding",
         p("ut", ut),
-        p("tag", tag),
-        p("parts", parts),
+        p("pair", pair),
         p("active", active),
+        p("moved", moved),
         p("gen", gen),
         p("id", id_),
     )
 
 
-def _ub_with(e, ub, tag, parts, active):
-    """The union binding `ub` with new parts: the same root (its type, generation and id)."""
+def _ub_with(e, ub, pair, active, moved):
+    """The union binding `ub` with a new storage binding and tracker state: the same root (its type, generation and
+    id)."""
     return _ub_new(
         e,
         e.call_m(ub, "ut", e.tup()),
-        tag,
-        parts,
+        pair,
         active,
+        moved,
         e.call_m(ub, "gen", e.tup()),
         e.call_m(ub, "id", e.tup()),
     )
@@ -156,7 +202,7 @@ def _ub_origin(e, ub):
 
 def _ub_use(e, ub, kind, ret_t):
     """Statement: a `kind` use of the union binding `ub` (a temporary one, checked against the borrows of it)."""
-    return e.let("__u", use_m(e, _ub_origin(e, ub), empty_path(e), kind, e.opt_none(int_t(e)), ret_t))
+    return e.let("__u", use_m(e, _ub_origin(e, ub), empty_path(e), kind, e.opt_none(int_t(e)), ret_t, "union use"))
 
 
 def _ub_get(e, ret_t):
@@ -182,9 +228,41 @@ def _ub_get(e, ret_t):
     ]
 
 
-def _usetter(e, index):
-    """Inside a `uref` method: the handle to part `index` (-1 the tag) of the referenced binding."""
-    return mk(e, "usetter", p("setter", in_(e, "setter")), p("index", index))
+def _ub_mark(e, active, moved, drop_modified):
+    """Inside a `uref` method: the setting (whether the handle led somewhere) of the tracker state of the referenced
+    binding as it is now (`gb`): its active variants `active(gb)` and moved flags `moved(gb)`, the storage binding
+    kept."""
+    return e.match_of(
+        tm.setter_get(e, in_(e, "setter")),
+        "__g",
+        None,
+        p("none", e.mb.as_(e.b(False), bool_t(e))),
+        p(
+            "some",
+            e.mb.labeled(
+                "__mkb",
+                e.seq(
+                    e.let("gb", reinterpret(e, e.v("__g"), "ubinding")),
+                    e.mb.return_to(
+                        "__mkb",
+                        _set_through(
+                            e,
+                            in_(e, "setter"),
+                            _ub_with(
+                                e, e.v("gb"), e.call_m(e.v("gb"), "pair", e.tup()), active(e.v("gb")), moved(e.v("gb"))
+                            ),
+                            e.mb.as_(e.b(drop_modified), bool_t(e)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def _usetter(e):
+    """Inside a `uref` method: the handle to the storage binding of the referenced binding."""
+    return mk(e, "usetter", p("setter", in_(e, "setter")))
 
 
 def _use(e, binding, setter, ret_t):
@@ -216,6 +294,26 @@ def _consumed(e):
     return e.call(e.mb.eval_binding_setter_consumed(), e.tup())
 
 
+def _per_variant(e, sh, ut, value, lbl):
+    """A list with `value(i)` (a bool) for every variant index `i` of `ut` (a valued block labeled `lbl`)."""
+    return e.mb.labeled(
+        lbl,
+        e.seq(
+            e.let(lbl + "_l", e.list_new(bool_t(e))),
+            count_let(e, lbl + "_i"),
+            e.foreach(
+                sh.f(e, ut, "names"),
+                "_",
+                e.seq(
+                    e.push(e.v(lbl + "_l"), value(e.fld(e.v(lbl + "_i"), "v"))),
+                    e.incr(e.fld(e.v(lbl + "_i"), "v")),
+                ),
+            ),
+            e.mb.return_to(lbl, e.v(lbl + "_l")),
+        ),
+    )
+
+
 def _active_all(e, sh, ut):
     """Every variant index of `ut`."""
     return e.mb.labeled(
@@ -233,77 +331,25 @@ def _active_all(e, sh, ut):
     )
 
 
-_CONTAINS = [0]
-
-
-def _contains(e, list_, v):
-    """Whether the int list `list_` holds `v`."""
-    _CONTAINS[0] += 1
-    lbl = f"ct{_CONTAINS[0]}"
-    return e.mb.labeled(
-        lbl,
-        e.seq(
-            e.foreach(list_, "cq", e.if_only(e.eq(e.v("cq"), v), e.mb.return_to(lbl, e.mb.as_(e.b(True), bool_t(e))))),
-            e.mb.return_to(lbl, e.mb.as_(e.b(False), bool_t(e))),
-        ),
-    )
-
-
 def _bound_of(e, sh, ut, br, br_t):
-    """The bind result (an eresult of `br_t`) of the union binding over the tuple binding of the bind result `br` (a
-    composite binding: the tag, then the payload components), every variant active, its code `br`'s."""
-    return e.mb.labeled(
-        "bo",
-        e.seq(
-            e.let(
-                "bps",
-                bim(
-                    e,
-                    e.lower(e.fld(e.v("values"), "binding_parts")),
-                    "binding_parts",
-                    e.call(
-                        e.mb.must_reinterpret(),
-                        e.tup(e.fld(br, "binding"), e.lower(e.fld(e.v("values"), "binding_parts"))),
-                    ),
-                    e.tup(),
-                ),
-            ),
-            e.let("btag", e.list_new(_bt(e))),
-            e.let("bparts", e.list_new(_bt(e))),
-            count_let(e, "bpi"),
-            e.foreach(
-                e.v("bps"),
-                "bp",
-                e.seq(
-                    e.if_else(
-                        e.eq(e.fld(e.v("bpi"), "v"), e.int_of(0)),
-                        e.push(e.v("btag"), e.v("bp")),
-                        e.push(e.v("bparts"), e.v("bp")),
-                    ),
-                    e.incr(e.fld(e.v("bpi"), "v")),
-                ),
-            ),
-            e.mb.return_to(
-                "bo",
-                e.eresult_ok(
-                    br_t,
-                    e.call(
-                        e.mb.eval_bind_result(),
-                        e.rec(
-                            p("code", e.fld(br, "code")),
-                            p(
-                                "binding",
-                                _ub_new(
-                                    e,
-                                    ut,
-                                    e.call_m(e.v("btag"), "get", e.int_of(0)),
-                                    e.v("bparts"),
-                                    _active_all(e, sh, ut),
-                                    e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
-                                    e.call_m(tr(e), "next_id", e.tup()),
-                                ),
-                            ),
-                        ),
+    """The bind result (an eresult of `br_t`) of the union binding over the tuple's binding of the bind result `br`,
+    every variant active and none moved, its code `br`'s."""
+    return e.eresult_ok(
+        br_t,
+        e.call(
+            e.mb.eval_bind_result(),
+            e.rec(
+                p("code", e.fld(br, "code")),
+                p(
+                    "binding",
+                    _ub_new(
+                        e,
+                        ut,
+                        e.fld(br, "binding"),
+                        _active_all(e, sh, ut),
+                        _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
+                        e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
+                        e.call_m(tr(e), "next_id", e.tup()),
                     ),
                 ),
             ),
@@ -312,26 +358,29 @@ def _bound_of(e, sh, ut, br, br_t):
 
 
 def bound(e, sh, x):
-    """The union binding `ubinding{ut, tag, parts, active, gen, id}` of a union whose payloads drop, its use's
-    reference type `uref{ut, setter}` and the part setter `usetter{setter, index}` (index -1 the tag). `parts` are
-    the payload components' bindings (each bound through its payload type, so an owned payload tracks its own
-    moves); `active` the variants the value may be (every one when bound; the one a match case extracts, there);
-    `gen` and `id` make it a root in the borrow tracker (lifetimes.atz): a borrow of the union registers against it,
-    and matching, taking whole, assigning and dropping the binding are uses checked against the live borrows (a
-    match that may move a payload out, and taking it whole, are mutable uses; the test of a tag is shared).
+    """The union binding `ubinding{ut, pair, active, moved, gen, id}` of a union whose payloads drop, its use's
+    reference type `uref{ut, setter}` and the storage setter `usetter{setter}`. `pair` is the plain binding of the tuple
+    (the storage); `active` the variants the value may be (every one when bound; the one a match case extracts, there);
+    `moved` whether each variant's payload was moved out (by a match, or with the whole value; only a variant whose
+    payload drops is ever marked); `gen` and `id` make it a root in the borrow tracker (lifetimes.atz): a borrow of the
+    union registers against it, and matching, taking whole, assigning and dropping the binding are uses checked against
+    the live borrows (a match that moves a payload out, and taking it whole, are mutable uses; the test of a tag and the
+    extraction of a payload that does not drop are shared).
 
     A use is the reference (no runtime value) carrying only the handle to the binding: each operation reads the binding
     through it in its own context, so a match case (a fork of the scope the reference was read in) works on its own
-    copy, and a part's setter is a handle through the union's. Matched, a case's extraction narrows the binding to its
-    variant and loads the payload's binding (an owned payload moves into the case's binding by default); taken whole
-    (converted to the union type, bound, passed) it loads every part (moving the owned ones) into a new tuple; assigned,
-    the old value's live payload drops and the new value binds. Dropping the binding drops, for each active variant, its
-    payload's binding when the tag is that variant (a moved one drops nothing). Branches merge their active sets; a
-    payload merges over the branches where its variant is active."""
+    copy, and the storage's setter is a handle through the union's. Matched, a case's extraction narrows the binding to
+    its variant and rebuilds the payload from the slots; a payload that drops is handed out as an owned value (a
+    temporary the case binds) and its variant marked moved, refused when it was moved already; taken whole (converted to
+    the union type, bound, passed) it reads the tuple and marks every variant whose payload drops moved, refused when an
+    active variant was moved; assigned, the old value's live payload drops and the new value binds. Dropping the binding
+    drops, for each active variant whose payload drops and was not moved, its payload rebuilt from the slots when the
+    tag is that variant. Branches merge their active sets and their storage; a variant's moved flag merges over the
+    branches where the variant is active, which must agree."""
     bt = _bt(e)
     st = _st(e)
-    parts_t = e.list_type(bt)
     ints_t = e.list_type(int_t(e))
+    bools_t = e.list_type(bool_t(e))
     def_obj(
         e,
         x,
@@ -339,28 +388,20 @@ def bound(e, sh, x):
         "union binding",
         e.rec(
             p("ut", ty(e)),
-            p("tag", bt),
-            p("parts", parts_t),
+            p("pair", bt),
             p("active", ints_t),
+            p("moved", bools_t),
             p("gen", int_t(e)),
             p("id", int_t(e)),
         ),
     )
     tm.accessor(e, x, "ubinding", "ut", ty(e))
-    tm.accessor(e, x, "ubinding", "tag", bt)
-    tm.accessor(e, x, "ubinding", "parts", parts_t)
+    tm.accessor(e, x, "ubinding", "pair", bt)
     tm.accessor(e, x, "ubinding", "active", ints_t)
+    tm.accessor(e, x, "ubinding", "moved", bools_t)
     tm.accessor(e, x, "ubinding", "gen", int_t(e))
     tm.accessor(e, x, "ubinding", "id", int_t(e))
-    def_obj(e, x, "usetter", "union part setter", e.rec(p("setter", st), p("index", int_t(e))))
-
-    def part_of(ub):
-        return e.if_else(
-            e.eq(in_(e, "index"), e.int_of(-1)),
-            e.call_m(ub, "tag", e.tup()),
-            e.call_m(e.call_m(ub, "parts", e.tup()), "get", in_(e, "index")),
-        )
-
+    def_obj(e, x, "usetter", "union storage setter", e.rec(p("setter", st)))
     x.append(
         e.impl_interface(
             e.v("usetter"),
@@ -372,9 +413,10 @@ def bound(e, sh, x):
                     "__g",
                     None,
                     p("none", e.opt_none(bt)),
-                    p("some", e.opt_some(bt, part_of(reinterpret(e, e.v("__g"), "ubinding")))),
+                    p("some", e.opt_some(bt, e.call_m(reinterpret(e, e.v("__g"), "ubinding"), "pair", e.tup()))),
                 ),
             ),
+            # the binding as it is now keeps its tracker state
             p(
                 "set",
                 e.match_of(
@@ -388,23 +430,6 @@ def bound(e, sh, x):
                             "us",
                             e.seq(
                                 e.let("gb", reinterpret(e, e.v("__g"), "ubinding")),
-                                e.let("np", e.list_new(bt)),
-                                count_let(e, "npi"),
-                                e.foreach(
-                                    e.call_m(e.v("gb"), "parts", e.tup()),
-                                    "op",
-                                    e.seq(
-                                        e.push(
-                                            e.v("np"),
-                                            e.if_else(
-                                                e.eq(e.fld(e.v("npi"), "v"), in_(e, "index")),
-                                                a(e, "new_binding"),
-                                                e.v("op"),
-                                            ),
-                                        ),
-                                        e.incr(e.fld(e.v("npi"), "v")),
-                                    ),
-                                ),
                                 e.mb.return_to(
                                     "us",
                                     _set_through(
@@ -413,13 +438,9 @@ def bound(e, sh, x):
                                         _ub_with(
                                             e,
                                             e.v("gb"),
-                                            e.if_else(
-                                                e.eq(in_(e, "index"), e.int_of(-1)),
-                                                a(e, "new_binding"),
-                                                e.call_m(e.v("gb"), "tag", e.tup()),
-                                            ),
-                                            e.v("np"),
+                                            a(e, "new_binding"),
                                             e.call_m(e.v("gb"), "active", e.tup()),
+                                            e.call_m(e.v("gb"), "moved", e.tup()),
                                         ),
                                         a(e, "drop_modified"),
                                     ),
@@ -438,75 +459,63 @@ def bound(e, sh, x):
     def rec_xl(*fields):
         return e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields)
 
-    def merge_parts():
-        """Inside the union binding's merge: `mparts`, each payload's binding merged over the branches where its
-        variant is active (this branch's own when none is)."""
+    def has_int(list_, v, lbl):
+        return tm.any_of(e, list_, lbl + "_q", e.eq(e.v(lbl + "_q"), v), lbl)
+
+    def merge_moved():
+        """Inside the union binding's merge: `mmoved`, each variant's moved flag over the branches where the variant
+        is active (this branch's own when none is), which must agree."""
         return [
-            e.let("mparts", e.list_new(bt)),
-            e.let("vi", e.rec(p("v", e.int_of(0)))),
+            e.let("mmoved", e.list_new(bool_t(e))),
+            count_let(e, "mvi"),
             e.foreach(
-                sh.f(e, in_(e, "ut"), "comps"),
-                "vc",
+                in_(e, "moved"),
+                "mself",
                 e.seq(
-                    e.match_of(
-                        e.v("vc"),
-                        "__vc",
-                        None,
-                        p("none", e.seq()),
-                        p(
-                            "some",
+                    e.let("vi", e.fld(e.v("mvi"), "v")),
+                    e.let("mf", e.rec(p("set", e.mb.as_(e.b(False), bool_t(e))), p("v", e.v("mself")))),
+                    e.if_only(
+                        has_int(in_(e, "active"), e.v("vi"), "ma_self"),
+                        e.mb.set(e.fld(e.v("mf"), "set"), e.mb.as_(e.b(True), bool_t(e))),
+                    ),
+                    e.foreach(
+                        e.v("obs"),
+                        "ob",
+                        e.if_only(
+                            has_int(e.call_m(e.v("ob"), "active", e.tup()), e.v("vi"), "ma_other"),
                             e.seq(
-                                e.let("act", e.list_new(bt)),
-                                e.if_only(
-                                    _contains(e, in_(e, "active"), e.fld(e.v("vi"), "v")),
-                                    e.push(e.v("act"), e.call_m(in_(e, "parts"), "get", e.v("__vc"))),
-                                ),
-                                e.foreach(
-                                    e.v("obs"),
-                                    "ob",
+                                e.let("om", e.call_m(e.call_m(e.v("ob"), "moved", e.tup()), "get", e.v("vi"))),
+                                e.if_else(
+                                    e.fld(e.v("mf"), "set"),
                                     e.if_only(
-                                        _contains(e, e.call_m(e.v("ob"), "active", e.tup()), e.fld(e.v("vi"), "v")),
-                                        e.push(
-                                            e.v("act"),
-                                            e.call_m(e.call_m(e.v("ob"), "parts", e.tup()), "get", e.v("__vc")),
-                                        ),
-                                    ),
-                                ),
-                                e.let("arest", e.list_new(bt)),
-                                count_let(e, "ari"),
-                                e.foreach(
-                                    e.v("act"),
-                                    "ab",
-                                    e.seq(
-                                        e.if_only(
-                                            e.not_(e.eq(e.fld(e.v("ari"), "v"), e.int_of(0))),
-                                            e.push(e.v("arest"), e.v("ab")),
-                                        ),
-                                        e.incr(e.fld(e.v("ari"), "v")),
-                                    ),
-                                ),
-                                e.push(
-                                    e.v("mparts"),
-                                    e.if_else(
-                                        e.eq(e.fld(e.v("ari"), "v"), e.int_of(0)),
-                                        e.call_m(in_(e, "parts"), "get", e.v("__vc")),
-                                        unwrap_m(
+                                        e.not_(e.eq(e.v("om"), e.fld(e.v("mf"), "v"))),
+                                        tm.ret_m(
                                             e,
-                                            bim(
-                                                e,
+                                            e.eresult_err(
                                                 bt,
-                                                "merge",
-                                                e.call_m(e.v("act"), "get", e.int_of(0)),
-                                                rec_xl(p("others", e.v("arest"))),
+                                                loc(e),
+                                                e.cat(
+                                                    e.s("owned payload "),
+                                                    tm.key_str(
+                                                        e, e.call_m(sh.f(e, in_(e, "ut"), "names"), "get", e.v("vi"))
+                                                    ),
+                                                    e.s(" of "),
+                                                    ty_desc(e, in_(e, "ut")),
+                                                    e.s(" moved in some branches but not others"),
+                                                ),
                                             ),
-                                            bt,
                                         ),
+                                    ),
+                                    e.seq(
+                                        e.mb.set(e.fld(e.v("mf"), "set"), e.mb.as_(e.b(True), bool_t(e))),
+                                        e.mb.set(e.fld(e.v("mf"), "v"), e.v("om")),
                                     ),
                                 ),
                             ),
                         ),
                     ),
-                    e.incr(e.fld(e.v("vi"), "v")),
+                    e.push(e.v("mmoved"), e.fld(e.v("mf"), "v")),
+                    e.incr(e.fld(e.v("mvi"), "v")),
                 ),
             ),
         ]
@@ -537,32 +546,26 @@ def bound(e, sh, x):
                     ),
                 ),
             ),
-            # dropped: refused while borrowed; then the active variants' payloads, by the tag
+            # dropped: refused while borrowed; then the live payloads, by the tag
             p(
                 "drop",
                 body(
                     e,
-                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped", code_t(e))),
-                    *_ub_drop_parts(e, sh, lambda f: in_(e, f), code_t(e)),
+                    e.let("__rd", root_drop_m(e, in_(e, "gen"), in_(e, "id"), "dropped (union binding)", code_t(e))),
+                    *_ub_drop_live(e, sh, lambda f: in_(e, f), code_t(e)),
                     e.ret(_ub_codes(e, e.v("dcodes"))),
                 ),
             ),
             p(
                 "fork",
-                e.seq(
-                    e.let("fparts", e.list_new(bt)),
-                    e.foreach(in_(e, "parts"), "fp", e.push(e.v("fparts"), bim0(e, bt, "fork", e.v("fp")))),
-                    e.ret(
-                        _ub_new(
-                            e,
-                            in_(e, "ut"),
-                            bim0(e, bt, "fork", in_(e, "tag")),
-                            e.v("fparts"),
-                            in_(e, "active"),
-                            e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
-                            in_(e, "id"),
-                        )
-                    ),
+                _ub_new(
+                    e,
+                    in_(e, "ut"),
+                    bim0(e, bt, "fork", in_(e, "pair")),
+                    in_(e, "active"),
+                    in_(e, "moved"),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
+                    in_(e, "id"),
                 ),
             ),
             p(
@@ -570,7 +573,7 @@ def bound(e, sh, x):
                 body(
                     e,
                     e.let("obs", e.list_new(tm.lt(e, "ubinding"))),
-                    e.let("otags", e.list_new(bt)),
+                    e.let("opairs", e.list_new(bt)),
                     e.let("mact", e.list_new(int_t(e))),
                     e.foreach(in_(e, "active"), "sa", e.push(e.v("mact"), e.v("sa"))),
                     e.foreach(
@@ -579,24 +582,28 @@ def bound(e, sh, x):
                         e.seq(
                             e.let("ob", reinterpret(e, e.v("o"), "ubinding")),
                             e.push(e.v("obs"), e.v("ob")),
-                            e.push(e.v("otags"), e.call_m(e.v("ob"), "tag", e.tup())),
+                            e.push(e.v("opairs"), e.call_m(e.v("ob"), "pair", e.tup())),
                             e.foreach(
                                 e.call_m(e.v("ob"), "active", e.tup()),
                                 "oa",
-                                e.if_only(e.not_(_contains(e, e.v("mact"), e.v("oa"))), e.push(e.v("mact"), e.v("oa"))),
+                                e.if_only(
+                                    e.not_(has_int(e.v("mact"), e.v("oa"), "ct_merged")),
+                                    e.push(e.v("mact"), e.v("oa")),
+                                ),
                             ),
                         ),
                     ),
-                    *merge_parts(),
+                    *merge_moved(),
                     e.let(
-                        "mtag", unwrap_m(e, bim(e, bt, "merge", in_(e, "tag"), rec_xl(p("others", e.v("otags")))), bt)
+                        "mpair",
+                        unwrap_m(e, bim(e, bt, "merge", in_(e, "pair"), rec_xl(p("others", e.v("opairs")))), bt),
                     ),
                     *merge_gen(e, tr(e), in_(e, "gen"), in_(e, "id"), a(e, "others"), "ubinding"),
                     e.ret(
                         e.eresult_ok(
                             bt,
                             _ub_new(
-                                e, in_(e, "ut"), e.v("mtag"), e.v("mparts"), e.v("mact"), e.v("mgen"), in_(e, "id")
+                                e, in_(e, "ut"), e.v("mpair"), e.v("mact"), e.v("mmoved"), e.v("mgen"), in_(e, "id")
                             ),
                         )
                     ),
@@ -618,156 +625,102 @@ def _ub_codes(e, codes):
     )
 
 
-def _ub_drop_parts(e, sh, field, ret_t):
-    """Statements binding `dcodes`, the drops of a union binding's active variants' payloads (`field(name)` reads the
-    binding's fields), each under the test of the tag against its variant; errors leave as `ret_t`."""
-    bt = _bt(e)
+def _ub_drop_live(e, sh, field, ret_t):
+    """Statements binding `dcodes`, the drops of a union binding's live payloads (`field(name)` reads the binding's
+    fields): for each active variant whose payload drops and was not moved, the payload rebuilt from the slots and
+    dropped, under the test of the tag against its variant; errors leave as `ret_t`."""
+    ut = field("ut")
     return [
-        e.let("dtag", _use(e, field("tag"), _consumed(e), ret_t)),
         e.let("dcodes", e.list_new(code_t(e))),
         e.foreach(
             field("active"),
             "aj",
-            e.match_of(
-                e.call_m(sh.f(e, field("ut"), "comps"), "get", e.v("aj")),
-                "__dc",
-                None,
-                p("none", e.seq()),
-                p(
-                    "some",
-                    e.if_only(
-                        e.call_m(sh.f(e, field("ut"), "drops"), "get", e.v("aj")),
-                        e.seq(
-                            e.let(
-                                "pdc",
-                                unwrap_m(
-                                    e,
-                                    bim(
-                                        e,
-                                        bt,
-                                        "drop",
-                                        e.call_m(field("parts"), "get", e.v("__dc")),
-                                        e.rec(p("xx", xx(e)), p("loc", loc(e))),
-                                    ),
-                                    ret_t,
-                                ),
+            e.if_only(
+                and_b(
+                    e,
+                    e.call_m(sh.f(e, ut, "drops"), "get", e.v("aj")),
+                    e.not_(e.call_m(field("moved"), "get", e.v("aj"))),
+                ),
+                e.seq(
+                    e.let("dpv", _use(e, field("pair"), _consumed(e), ret_t)),
+                    e.let("dpay", payload_of(e, sh, ut, e.v("dpv"), e.v("aj"), ret_t)),
+                    e.let("pdc", unwrap_m(e, drop_value(e, e.v("dpay")), ret_t)),
+                    e.let("pcond", sh.tag_test(e, component(e, e.v("dpv"), e.int_of(0), ret_t), ut, e.v("aj"), ret_t)),
+                    e.let(
+                        "pst",
+                        unwrap_m(
+                            e,
+                            const_eval_in(
+                                e,
+                                xx(e),
+                                loc(e),
+                                e.stage(e.if_only(graft(e, e.v("pcond")), e.seq(graft(e, cv_no(e, e.v("pdc")))))),
                             ),
-                            e.let("pcond", sh.tag_test(e, e.v("dtag"), field("ut"), e.v("aj"), ret_t)),
-                            e.let(
-                                "pst",
-                                unwrap_m(
-                                    e,
-                                    const_eval_in(
-                                        e,
-                                        xx(e),
-                                        loc(e),
-                                        e.stage(
-                                            e.if_only(
-                                                graft(e, e.v("pcond")),
-                                                e.seq(graft(e, cv_no(e, e.v("pdc")))),
-                                            )
-                                        ),
-                                    ),
-                                    ret_t,
-                                ),
-                            ),
-                            e.push(e.v("dcodes"), cve_code(e, e.v("pst"))),
+                            ret_t,
                         ),
                     ),
+                    e.push(e.v("dcodes"), cve_code(e, e.v("pst"))),
                 ),
             ),
         ),
     ]
 
 
-def _uref_consume(e, sh, ret_t):
-    """Inside a `uref` method: statements binding `ub` and `uv`, the union value the reference loads whole (a
-    mutable use of the binding): every part's binding loaded (an owned payload moves out of it: the binding ends
-    moved) and cast to its stored type."""
-    return _uref_load(
-        e,
-        sh,
-        ret_t,
-        bk(e, True),
-        lambda j, use: unwrap_m(
-            e, cast_value(e, xx(e), loc(e), e.call_m(sh.f(e, in_(e, "ut"), "estores"), "get", j), use), ret_t
+def _refuse_moved(e, sh, ub, ret_t, what):
+    """Inside a `uref` method: statement leaving with the error (an eresult of `ret_t`) when an active variant of the
+    union binding `ub` was moved out; `what` ends the message (the use refused)."""
+    ut = in_(e, "ut")
+    return e.foreach(
+        e.call_m(ub, "active", e.tup()),
+        "rmv",
+        e.if_only(
+            e.call_m(e.call_m(ub, "moved", e.tup()), "get", e.v("rmv")),
+            tm.ret_m(
+                e,
+                e.eresult_err(
+                    ret_t,
+                    loc(e),
+                    e.cat(
+                        e.s("the payload of "),
+                        tm.key_str(e, e.call_m(sh.f(e, ut, "names"), "get", e.v("rmv"))),
+                        e.s(" was moved out of this "),
+                        ty_desc(e, ut),
+                        e.s(what),
+                    ),
+                ),
+            ),
         ),
     )
 
 
-def _uref_load(e, sh, ret_t, kind, part):
-    """Inside a `uref` method: statements binding `ub` to the binding and `uv` to the union value read from it after
-    a `kind` use of it: the tag's binding loaded first, then each payload component as `part(j, use)` gives it (`j`
-    the variant index, `use` the part binding's use: a code value of the stored type), built into the union's tuple
-    and viewed as the union."""
+def _uref_take(e, sh, ret_t):
+    """Inside a `uref` method: statements binding `ub` and `uv`, the union value the reference loads whole (a
+    mutable use of the binding, refused when an active variant was moved out): the tuple read from the storage
+    binding and viewed as the union; every variant whose payload drops is marked moved (the binding holds nothing
+    to drop after)."""
     ut = in_(e, "ut")
-    ub = e.v("ub")
-
     return [
         *_ub_get(e, ret_t),
-        _ub_use(e, ub, kind, ret_t),
-        e.let("ccells", e.list_new(e.mb.types_expr())),
-        e.let("ctag", _use(e, e.call_m(ub, "tag", e.tup()), _usetter(e, e.int_of(-1)), ret_t)),
-        e.push(e.v("ccells"), e.stage(graft(e, e.v("ctag")))),
-        e.let("cj", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            sh.f(e, ut, "comps"),
-            "ccj",
-            e.seq(
-                e.match_of(
-                    e.v("ccj"),
-                    "__cc",
-                    None,
-                    p("none", e.seq()),
-                    p(
-                        "some",
-                        e.seq(
-                            e.let(
-                                "cpart",
-                                part(
-                                    e.fld(e.v("cj"), "v"),
-                                    _use(
-                                        e,
-                                        e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__cc")),
-                                        _usetter(e, e.v("__cc")),
-                                        ret_t,
-                                    ),
-                                ),
-                            ),
-                            e.push(e.v("ccells"), e.stage(graft(e, e.v("cpart")))),
-                        ),
-                    ),
-                ),
-                e.incr(e.fld(e.v("cj"), "v")),
-            ),
-        ),
+        _ub_use(e, e.v("ub"), bk(e, True), ret_t),
+        _refuse_moved(e, sh, e.v("ub"), ret_t, ": the union can't be taken whole"),
+        e.let("tpv", _use(e, e.call_m(e.v("ub"), "pair", e.tup()), _usetter(e), ret_t)),
         e.let(
-            "ctup",
-            unwrap_m(
+            "__mk",
+            _ub_mark(
                 e,
-                e.call(
-                    e.eval_builtin("const_eval"),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p(
-                            "staged",
-                            e.call(e.eval_builtin("expr_tuple"), e.rec(p("loc", loc(e)), p("elements", e.v("ccells")))),
-                        ),
-                    ),
-                ),
-                ret_t,
+                lambda gb: e.call_m(gb, "active", e.tup()),
+                lambda gb: _per_variant(e, sh, ut, lambda i: e.call_m(sh.f(e, ut, "drops"), "get", i), "mall"),
+                True,
             ),
         ),
-        e.let("cpv", unwrap_m(e, cast_value(e, xx(e), loc(e), sh.f(e, ut, "pt"), e.v("ctup")), ret_t)),
-        e.let("uv", retag_values(e, e.v("cpv"), ut)),
+        e.let("uv", retag_values(e, e.v("tpv"), ut)),
     ]
 
 
 def bound_type(e, sh, x):
     """The union type's `bind`, `initial_bind` and drop when a payload drops (its dispatch routes them here only
-    then): the tuple's binding, part by part (target_mb.composite_binding), taken over as the union binding; a
-    dropped value is bound and its binding dropped."""
+    then): the tuple's plain binding, taken over as the union binding (a parameter's emits no code: it is a view of
+    the slots plus the tracker state); a dropped value is bound and its binding dropped."""
     br_t = e.mb.types_bind_result()
 
     def pair_bind(cv, ret_t):
@@ -865,8 +818,8 @@ def bound_type(e, sh, x):
 def elem_impl(e, sh, x):
     """values.atz's element aspect of the union type (its dispatch routes it here when a payload drops): used in
     its container's storage, the element is its view (elem-view.atz: `match` on it borrows the payload in place); put,
-    the value (cast to the union: a binding's use moves) is put as its tuple, part by part; taken, the place is read
-    as the union value."""
+    the value (cast to the union: a binding's use moves) is put as its tuple; taken, the place is read as the union
+    value."""
     x.append(
         e.impl_interface(
             e.v(sh.obj),
@@ -903,94 +856,8 @@ def elem_impl(e, sh, x):
     )
 
 
-def _uref_borrow_part(e, sh, j, use):
-    """Inside the `uref` borrow cast (`bk` the borrow's kind): the payload component of variant `j` borrowed in
-    place from its binding's use `use`: a plain payload is read as it is; one that drops is cast to the borrow of
-    its stored type at the kind (a borrow type itself: a reborrow; an owned type: the owned binding's borrow, checked
-    against the part's own borrows; a union: this cast again), then viewed as the stored type for the tuple. A
-    dropping payload that is neither (a plain composite with owned parts: a target's record) is handed out as its
-    view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved; the use itself without one),
-    like the owned payload's borrow is: the extraction through the union's borrow (`h_wrap` at `*`) makes it a
-    reference derived from that borrow, whose fields come out as borrows of the owner parts and which never becomes
-    a plain copy (the under drops). A payload moved out of the binding (by a match) is refused."""
-    ut = in_(e, "ut")
-    vi = e.lower(e.fld(e.v("values"), "view_i"))
-    return e.mb.labeled(
-        "bp",
-        e.seq(
-            e.let("bes", e.call_m(sh.f(e, ut, "estores"), "get", j)),
-            e.let("bpu", use),
-            e.if_only(
-                e.not_(e.call_m(sh.f(e, ut, "drops"), "get", j)),
-                e.mb.return_to("bp", unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("bes"), e.v("bpu")), cve_t(e))),
-            ),
-            e.let("brt", tm.cve_type(e, e.v("bpu"))),
-            e.if_only(
-                and_b(
-                    e,
-                    has(e, xx(e), e.v("brt"), "oref_m"),
-                    acc(e, xx(e), e.v("brt"), "oref_m", "moved"),
-                ),
-                tm.ret_m(
-                    e,
-                    tm.err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s("borrow: the payload of "),
-                            tm.key_str(e, e.call_m(sh.f(e, ut, "names"), "get", j)),
-                            e.s(" was moved out of this "),
-                            ty_desc(e, ut),
-                            e.s(" (by a match): nothing to borrow"),
-                        ),
-                    ),
-                ),
-            ),
-            e.if_only(
-                e.not_(or_b(e, is_lb(e, e.v("bes")), has(e, xx(e), e.v("bes"), "owner_m"))),
-                e.seq(
-                    e.let("bvi", lookup(e, xx(e), e.v("bes"), vi)),
-                    e.let(
-                        "bvw",
-                        e.if_else(
-                            e.fld(e.v("bvi"), "is_some"),
-                            unwrap_m(
-                                e,
-                                bim(
-                                    e,
-                                    vi,
-                                    "view",
-                                    e.fld(e.v("bvi"), "value"),
-                                    e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("bpu"))),
-                                ),
-                                cve_t(e),
-                            ),
-                            e.v("bpu"),
-                        ),
-                    ),
-                    e.mb.return_to("bp", retag_values(e, e.v("bvw"), e.v("bes"))),
-                ),
-            ),
-            e.let(
-                "bpd",
-                e.if_else(
-                    is_lb(e, e.v("bes")),
-                    e.v("bes"),
-                    e.if_else(
-                        is_mut(e, e.v("bk")),
-                        tm.hf_rec(e, "c_mut", p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("bes"))),
-                        tm.hf_rec(e, "c_ref", p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("bes"))),
-                    ),
-                ),
-            ),
-            e.let("bpc", unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("bpd"), e.v("bpu")), cve_t(e))),
-            e.mb.return_to("bp", retag_values(e, e.v("bpc"), e.v("bes"))),
-        ),
-    )
-
-
 def _bound_ref(e, sh, x):
-    """The `uref` type's aspects (see `_bound`)."""
+    """The `uref` type's aspects (see `bound`)."""
     br_t = e.mb.types_bind_result()
     ut = in_(e, "ut")
     ub = e.v("ub")
@@ -1004,6 +871,7 @@ def _bound_ref(e, sh, x):
                 (e.eq(a(e, "key"), k), e.opt_some(e.mb.types_aspect(), outer(e)))
                 for k in [
                     asp_id(e, "union"),
+                    asp_id(e, "field"),
                     asp_id(e, "bind"),
                     asp_id(e, "set"),
                     asp_id(e, "field"),
@@ -1016,16 +884,19 @@ def _bound_ref(e, sh, x):
         e.mb.as_(e.b(False), bool_t(e)),
         tm.cast_from_panic(e),
         # taken as the union itself (a parameter, a return, a store): loaded whole; as a borrow type over what the
-        # union reads as (its tuple: lifetimes' `owner_m`): borrowed in place, part by part
+        # union reads as (its tuple: lifetimes' `owner_m`): borrowed in place
         or_b(e, is_equal(e, xx(e), ut, a(e, "dest_type")), is_lb_over(e, ut, a(e, "dest_type"))),
         body(
             e,
             e.if_only(
                 is_equal(e, xx(e), ut, a(e, "dest_type")),
-                e.seq(*_uref_consume(e, sh, cve_t(e)), tm.ret_m(e, ok_cve(e, e.v("uv")))),
+                e.seq(*_uref_take(e, sh, cve_t(e)), tm.ret_m(e, ok_cve(e, e.v("uv")))),
             ),
             e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
-            *_uref_load(e, sh, cve_t(e), e.v("bk"), lambda j, use: _uref_borrow_part(e, sh, j, use)),
+            *_ub_get(e, cve_t(e)),
+            _ub_use(e, ub, e.v("bk"), cve_t(e)),
+            _refuse_moved(e, sh, ub, cve_t(e), " (by a match): nothing to borrow"),
+            e.let("uv", retag_values(e, _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e)), ut)),
             e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
             e.let(
                 "uc",
@@ -1062,7 +933,7 @@ def _bound_ref(e, sh, x):
         ),
     )
     # `move()`: the union taken whole as itself (the cast a parameter, a return or a store makes: the binding ends
-    # moved), wherever the reference was reached (a binding, or a field of a record); a union has no other fields
+    # moved), wherever the reference was reached (a binding, or a field of a record)
     tm.def_obj(e, x, "umove", "union move", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
     tm.call_object(
         e,
@@ -1074,10 +945,12 @@ def _bound_ref(e, sh, x):
             e.ret(cast_value(e, xx(e), loc(e), acc(e, xx(e), in_(e, "ref"), "uref_m", "ut"), in_(e, "self"))),
         ),
     )
+    _udrop(e, sh, x)
+    # fields: `.move()` and `.drop()` (the ones the reference answers: a union has no fields)
     x.append(
         e.impl_interface(
             e.v("uref"),
-            tm.asp_iface(e, "field"),
+            asp_iface(e, "field"),
             p(
                 "field",
                 body(
@@ -1099,7 +972,30 @@ def _bound_ref(e, sh, x):
                             ),
                         ),
                     ),
-                    e.ret(tm.err_cve(e, loc(e), "a union has no fields (its payload is read with `match`)")),
+                    e.if_only(
+                        e.not_(key_eq(e, a(e, "key"), "drop")),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                cve_t(e),
+                                loc(e),
+                                e.cat(ty_desc(e, ut), e.s(" has no field "), key_str(e, a(e, "key"))),
+                            ),
+                        ),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of(
+                                e,
+                                code_none(e, loc(e)),
+                                e.call(
+                                    e.eval_builtin("value_empty"),
+                                    mk(e, "udrop", p("ut", ut), p("setter", in_(e, "setter"))),
+                                ),
+                            ),
+                        )
+                    ),
                 ),
             ),
         )
@@ -1113,7 +1009,7 @@ def _bound_ref(e, sh, x):
                 "bind",
                 body(
                     e,
-                    *_uref_consume(e, sh, br_t),
+                    *_uref_take(e, sh, br_t),
                     e.ret(
                         bim(
                             e,
@@ -1170,31 +1066,66 @@ def _bound_ref(e, sh, x):
                             e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "reassigned", cve_t(e)
                         ),
                     ),
-                    *_ub_drop_parts(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
+                    *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
                     e.let("odc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
+                    # the new value's tuple, read from its temporary binding, is stored into the binding's own
+                    # storage (through the tuple's `set`): the storage stays the binding's, so branches that assign
+                    # it and branches that don't merge one storage
                     e.let("nb", reinterpret(e, e.fld(e.v("nbr"), "binding"), "ubinding")),
+                    e.let("ntup", _use(e, e.call_m(e.v("nb"), "pair", e.tup()), _consumed(e), cve_t(e))),
+                    e.let("stgt", _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e))),
                     e.let(
-                        "__set",
-                        _set_through(
+                        "sr",
+                        unwrap_m(
                             e,
-                            in_(e, "setter"),
-                            _ub_with(
+                            bim(
                                 e,
-                                ub,
-                                e.call_m(e.v("nb"), "tag", e.tup()),
-                                e.call_m(e.v("nb"), "parts", e.tup()),
-                                e.call_m(e.v("nb"), "active", e.tup()),
+                                e.mb.eval_aspect_set(),
+                                "set",
+                                e.fld(lookup(e, xx(e), sh.f(e, ut, "pt"), e.mb.eval_aspect_set()), "value"),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("target", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("stgt")))),
+                                    p("value", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("ntup")))),
+                                ),
                             ),
-                            e.mb.as_(e.b(True), bool_t(e)),
+                            cve_t(e),
                         ),
                     ),
-                    e.ret(ok_cve(e, cv_no(e, _codes(e, e.fld(e.v("nbr"), "code"), e.v("odc"))))),
+                    # the binding holds the new value: every variant may be active, none moved
+                    e.let(
+                        "__mk",
+                        _ub_mark(
+                            e,
+                            lambda gb: _active_all(e, sh, ut),
+                            lambda gb: _per_variant(e, sh, ut, lambda i: e.mb.as_(e.b(False), bool_t(e)), "mn"),
+                            True,
+                        ),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_no(
+                                e,
+                                _codes(
+                                    e,
+                                    e.fld(e.v("nbr"), "code"),
+                                    cve_code(e, e.v("ntup")),
+                                    cve_code(e, e.v("stgt")),
+                                    e.v("odc"),
+                                    cve_code(e, e.v("sr")),
+                                ),
+                            ),
+                        )
+                    ),
                 ),
             ),
         )
     )
     # matched: the tag is the binding's (a shared use); a case's extraction narrows the binding to its variant and
-    # loads the payload's binding (a mutable use when the payload drops: it may move out)
+    # rebuilds the payload from the slots: one that drops is moved out to the case (a mutable use; refused when it
+    # was moved already)
     x.append(
         e.impl_interface(
             e.v("uref"),
@@ -1213,8 +1144,15 @@ def _bound_ref(e, sh, x):
                     e,
                     *_ub_get(e, cve_t(e)),
                     _ub_use(e, ub, bk(e, False), cve_t(e)),
-                    e.let("ttag", _use(e, e.call_m(ub, "tag", e.tup()), _consumed(e), cve_t(e))),
-                    e.ret(e.eresult_ok(cve_t(e), sh.tag_test(e, e.v("ttag"), ut, a(e, "variant_index"), cve_t(e)))),
+                    e.let("tpv", _use(e, e.call_m(ub, "pair", e.tup()), _consumed(e), cve_t(e))),
+                    e.ret(
+                        e.eresult_ok(
+                            cve_t(e),
+                            sh.tag_test(
+                                e, component(e, e.v("tpv"), e.int_of(0), cve_t(e)), ut, a(e, "variant_index"), cve_t(e)
+                            ),
+                        )
+                    ),
                 ),
             ),
             p(
@@ -1223,59 +1161,113 @@ def _bound_ref(e, sh, x):
                     e,
                     *_ub_get(e, cve_t(e)),
                     e.let("xv", a(e, "variant_index")),
-                    _ub_use(
-                        e,
-                        ub,
-                        e.if_else(e.call_m(sh.f(e, ut, "drops"), "get", e.v("xv")), bk(e, True), bk(e, False)),
-                        cve_t(e),
-                    ),
-                    e.let(
-                        "__nar",
-                        _set_through(
+                    e.let("xd", e.call_m(sh.f(e, ut, "drops"), "get", e.v("xv"))),
+                    _ub_use(e, ub, e.if_else(e.v("xd"), bk(e, True), bk(e, False)), cve_t(e)),
+                    e.if_only(
+                        and_b(e, e.v("xd"), e.call_m(e.call_m(ub, "moved", e.tup()), "get", e.v("xv"))),
+                        tm.ret_m(
                             e,
-                            in_(e, "setter"),
-                            _ub_with(
-                                e,
-                                ub,
-                                e.call_m(ub, "tag", e.tup()),
-                                e.call_m(ub, "parts", e.tup()),
-                                e.list_new(int_t(e), e.v("xv")),
+                            e.eresult_err(
+                                cve_t(e),
+                                loc(e),
+                                e.cat(
+                                    e.s("owned payload "),
+                                    tm.key_str(e, e.call_m(sh.f(e, ut, "names"), "get", e.v("xv"))),
+                                    e.s(" of "),
+                                    ty_desc(e, ut),
+                                    e.s(" already moved"),
+                                ),
                             ),
-                            e.mb.as_(e.b(False), bool_t(e)),
                         ),
                     ),
-                    e.ret(
-                        e.match_of(
-                            e.call_m(sh.f(e, ut, "comps"), "get", e.v("xv")),
-                            "__xc",
-                            None,
-                            p(
-                                "none",
-                                e.eresult_ok(
-                                    cve_t(e),
-                                    cv_of(
-                                        e,
-                                        code_none(e, loc(e)),
-                                        e.call(e.eval_builtin("value_empty"), sh.f(e, ut, "unit")),
+                    e.let(
+                        "__mk",
+                        e.if_else(
+                            e.v("xd"),
+                            _ub_mark(
+                                e,
+                                lambda gb: e.list_new(int_t(e), e.v("xv")),
+                                lambda gb: _per_variant(
+                                    e,
+                                    sh,
+                                    ut,
+                                    lambda i: or_b(
+                                        e, e.eq(i, e.v("xv")), e.call_m(e.call_m(gb, "moved", e.tup()), "get", i)
                                     ),
+                                    "mx",
                                 ),
+                                True,
                             ),
-                            p(
-                                "some",
-                                e.eresult_ok(
-                                    cve_t(e),
-                                    _use(
-                                        e,
-                                        e.call_m(e.call_m(ub, "parts", e.tup()), "get", e.v("__xc")),
-                                        _usetter(e, e.v("__xc")),
-                                        cve_t(e),
-                                    ),
-                                ),
+                            _ub_mark(
+                                e,
+                                lambda gb: e.list_new(int_t(e), e.v("xv")),
+                                lambda gb: e.call_m(gb, "moved", e.tup()),
+                                False,
                             ),
-                        )
+                        ),
                     ),
+                    e.let("xpv", _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e))),
+                    e.ret(e.eresult_ok(cve_t(e), payload_of(e, sh, ut, e.v("xpv"), e.v("xv"), cve_t(e)))),
                 ),
             ),
+        )
+    )
+
+
+def _udrop(e, sh, x):
+    """`udrop{ut, setter}`, the `.drop()` of a reference to a union binding (the owned binding's `odrop`): called, it
+    drops the binding's live payloads now, as its scope's end would (each active variant whose payload drops and was
+    not moved, rebuilt from its slots and dropped under the test of the tag), and marks every variant whose payload
+    drops moved; refused while the binding is borrowed. It yields no value."""
+    def_obj(e, x, "udrop", "union drop", e.rec(p("ut", ty(e)), p("setter", _st(e))))
+    no = e.mb.as_(e.b(False), bool_t(e))
+    self_type(
+        e,
+        x,
+        "udrop",
+        e.s("union drop"),
+        e.aspect_dispatch(asp_id(e, "function")),
+        no,
+        cast_to_panic(e),
+        no,
+        cast_to_panic(e),
+        no,
+    )
+    ub = e.v("ub")
+    x.append(
+        e.impl_interface(
+            e.v("udrop"),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    *_ub_get(e, cve_t(e)),
+                    e.let(
+                        "__rd",
+                        root_drop_m(e, e.call_m(ub, "gen", e.tup()), e.call_m(ub, "id", e.tup()), "dropped", cve_t(e)),
+                    ),
+                    *_ub_drop_live(e, sh, lambda f: e.call_m(ub, f, e.tup()), cve_t(e)),
+                    e.let("ddc", unwrap_m(e, _ub_codes(e, e.v("dcodes")), cve_t(e))),
+                    e.let(
+                        "__mk",
+                        _ub_mark(
+                            e,
+                            lambda gb: e.call_m(gb, "active", e.tup()),
+                            lambda gb: _per_variant(
+                                e,
+                                sh,
+                                in_(e, "ut"),
+                                lambda i: e.call_m(sh.f(e, in_(e, "ut"), "drops"), "get", i),
+                                "mall",
+                            ),
+                            True,
+                        ),
+                    ),
+                    e.ret(ok_cve(e, cv_no(e, e.v("ddc")))),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
         )
     )
 

@@ -2,6 +2,7 @@
 Every entry is (module file, builder module, extra builder args); `project_of` finds a file's project, so a module
 importing another names only the file."""
 
+from .jiff import table as jiff_table
 from .matrix import table as matrix_table
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
@@ -56,6 +57,9 @@ PROJECTS = {
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
+        ("llvm-strict-ref-test.atz", "llvm_strict_ref_test", ()),
+        ("llvm-strict-ref-test-ir.atz", "llvm_strict_ref_test", (IR,)),
+        ("llvm-i128-test.atz", "llvm_i128_test", ()),
     ],
     "net": [
         ("socket-raw.atz", "socket_raw", ()),
@@ -105,6 +109,9 @@ PROJECTS = {
         ("js-fail-cond.atz", "js_fail_test", ("cond",)),
         ("js-fail-untyped.atz", "js_fail_test", ("untyped",)),
         ("js-fail-throw.atz", "js_fail_test", ("throw",)),
+        ("js-fail-data.atz", "js_fail_test", ("data",)),
+        ("js-const-test.atz", "js_const_test", ("lib",)),
+        ("js-const-app-test.atz", "js_const_test", ("app",)),
     ],
     "glsl": [
         ("glsl-es-3.00.atz", "glsl", ()),
@@ -189,6 +196,10 @@ PROJECTS = {
         ("values-test-wasm.atz", "values_test", ("wasm",)),
         ("recursion-test.atz", "recursion_test", ("llvm",)),
         ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
+        ("const-big-lib.atz", "const_big", ("lib",)),
+        ("const-big-test.atz", "const_big", ("test",)),
+        ("const-kinds-lib.atz", "const_big", ("kinds_lib",)),
+        ("const-kinds-test.atz", "const_big", ("kinds_test",)),
     ],
     "memory": [
         ("lifetimes.atz", "lifetimes", ()),
@@ -311,6 +322,22 @@ PROJECTS = {
             ("procedure_captures_outer_value",),
         ),
     ],
+    "jiff": [
+        *jiff_table.core_entries(),
+        ("jiff-dynamic-build.atz", "kit_dynamic", ("build",)),
+        ("jiff-tzdb.atz", "tzdb_module", ()),
+        ("jiff-dynamic.atz", "kit_dynamic", ("full",)),
+        ("jiff-wasm.atz", "kit_native", ("wasm",)),
+        ("jiff-llvm.atz", "kit_native", ("llvm",)),
+        ("jiff-js.atz", "kit_js", ()),
+        ("jiff-dynamic-bench-tzdb-1.atz", "bench_tzdb", (1,)),
+        ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
+        ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
+        *jiff_table.entries(),
+        ("jiff-wasm-test-now.atz", "now_roots", ("wasm",)),
+        ("jiff-llvm-test-now.atz", "now_roots", ("llvm",)),
+        ("jiff-js-test-now.atz", "now_roots", ("js",)),
+    ],
     "json": [
         ("json.atz", "json", ()),
         ("json-wasm.atz", "json_target", ("wasm",)),
@@ -373,6 +400,12 @@ PROJECTS = {
         ("iface-tagged-test.atz", "iface_tagged_test", ("llvm",)),
         ("union-test-wasm.atz", "union_test", ("wasm",)),
         ("union-test.atz", "union_test", ("llvm",)),
+        ("union-test-err-dropbr.atz", "union_test", ("llvm", "err_drop_borrowed")),
+        ("union-test-err-dropuse.atz", "union_test", ("llvm", "err_drop_use")),
+        ("union-test-err-ifmoved.atz", "union_test", ("llvm", "err_if_moved")),
+        ("union-test-err-takemoved.atz", "union_test", ("llvm", "err_take_moved")),
+        ("union-test-err-brmoved.atz", "union_test", ("llvm", "err_borrow_moved")),
+        ("union-test-err-nozero.atz", "union_test", ("llvm", "err_no_zero")),
         ("enum-wasm.atz", "enumeration", ("wasm",)),
         ("enum-llvm.atz", "enumeration", ("llvm",)),
         ("enum-test-wasm.atz", "enum_test", ("wasm",)),

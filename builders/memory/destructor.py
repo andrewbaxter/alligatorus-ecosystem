@@ -1168,7 +1168,12 @@ def _obinding_impl(e, x):
                                 "__rd",
                                 tm.unwrap_or(
                                     e,
-                                    root_drop_er(e, gen(), in_(e, "id"), "dropped"),
+                                    root_drop_er(
+                                        e,
+                                        gen(),
+                                        in_(e, "id"),
+                                        e.cat(e.s("dropped (owned "), ty_desc(e, _ref_under(e)), e.s(")")),
+                                    ),
                                     tm.fail_collect(e, "__dec", e.mb.return_label("__dl_rd")),
                                 ),
                             ),
@@ -1759,6 +1764,7 @@ def _oref(e, x):
             kind,
             e.opt_none(int_t(e)),
             ret_inner,
+            "owner use",
         )
 
     x.append(

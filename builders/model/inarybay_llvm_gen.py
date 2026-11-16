@@ -46,6 +46,8 @@ CONST_FNS = [
     "gen_take",
     "gen_assign",
     "gen_eq",
+    "gen_node_read",
+    "gen_node_write",
     "gen_node",
     "gen_args",
     "gen_results",
@@ -172,6 +174,7 @@ def codec_object(e, top):
         ("pwrites", e.map_type(ck, le)),
         ("lits", e.map_type(ck, le)),
         ("taken", e.map_type(ck, e.mb.types_int_box())),
+        ("boxes", e.map_type(ck, e.fld(e.v("tm"), "handle", "type"))),
     ]
     top.append(e.let("codec", e.def_object(e.v("d"), "inarybay-llvm codec")))
     top.append(e.object_impl(e.v("codec"), e.rec(*[p(n, t_) for n, t_ in fields])))
@@ -382,9 +385,43 @@ def build(e, top):
         """Host statements binding `__ni` to the netinfo of a value of the ref `ref`: its type, its option's types and
         constructors, and `lent`, the one type a value of the net is lent as (`lend_of`; a borrow type made once here:
         types compare by identity, so every lending site shares it)."""
+        ht = e.lower(e.fld(e.v("tm"), "handle", "type"))
         return [
-            e.let("__ty", _tml_ok(e, "type_of", *xl, p("graph", g), p("ref", ref))),
-            e.let("__oi", _tml_ok(e, "option_of", *xl, p("graph", g), p("ref", tm_ref(e, "option", ref)))),
+            e.let("__ty0", _tml_ok(e, "type_of", *xl, p("graph", g), p("ref", ref))),
+            # a net of a named type the graph boxes (themodel-llvm: a type holding itself) carries the type itself:
+            # `type_of` is the box, what a holder (a field, a payload, an element) stores; the holder boxes the value
+            # it takes and reads its own through the box (inarybay_llvm_nodes `_box_*`, gen_val); its slot is an
+            # option over the type itself (`option_of_type`)
+            e.let(
+                "__bh",
+                e.match_of(
+                    e.call_m0(ref, "view"),
+                    "__rn",
+                    e.opt_none(ht),
+                    p(
+                        "named",
+                        e.if_else(
+                            e.call_m(g, "boxed", e.fld(e.v("__rn"), "handle")),
+                            e.opt_some(ht, e.fld(e.v("__rn"), "handle")),
+                            e.opt_none(ht),
+                        ),
+                    ),
+                ),
+            ),
+            e.let(
+                "__ty",
+                e.if_else(
+                    e.fld(e.v("__bh"), "is_some"), e.call_m(g, "type", e.fld(e.v("__bh"), "value")), e.v("__ty0")
+                ),
+            ),
+            e.let(
+                "__oi",
+                e.if_else(
+                    e.fld(e.v("__bh"), "is_some"),
+                    _tml_ok(e, "option_of_type", *xl, p("graph", g), p("type", e.v("__ty"))),
+                    _tml_ok(e, "option_of", *xl, p("graph", g), p("ref", tm_ref(e, "option", ref))),
+                ),
+            ),
             e.let(
                 "__lt",
                 lend_of(
@@ -462,6 +499,7 @@ def build(e, top):
                         ]
                     ],
                     p("taken", e.map_new(ck, e.mb.types_int_box())),
+                    p("boxes", e.map_new(ck, e.lower(e.fld(e.v("tm"), "handle", "type")))),
                     p("readers", e.map_new(e.mb.types_string(), le)),
                     p("writers", e.map_new(e.mb.types_string(), le)),
                     p("wvals", e.map_new(e.mb.types_string(), e.mb.eval_type())),
@@ -486,6 +524,24 @@ def build(e, top):
                         ),
                         *info_of(e.v("__r")),
                         e.call_m(e.call_m0(c, "netinfos"), "put", e.tup(e.fld(e.v("__ne"), "key"), e.v("__ni"))),
+                        # a net of a named type the graph boxes (themodel-llvm: a type holding itself): its value is
+                        # held as the box (`type_of` is the owned pointer); the handle, to box what the pass makes
+                        e.match_of(
+                            e.call_m0(e.v("__r"), "view"),
+                            "__rn",
+                            e.seq(),
+                            p(
+                                "named",
+                                e.if_only(
+                                    e.call_m(g, "boxed", e.fld(e.v("__rn"), "handle")),
+                                    e.call_m(
+                                        e.call_m0(c, "boxes"),
+                                        "put",
+                                        e.tup(e.fld(e.v("__ne"), "key"), e.fld(e.v("__rn"), "handle")),
+                                    ),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -1179,6 +1235,9 @@ def values(e, top):
         e.let("owner", ib_call(e, "owner", e.v("net"))),
         e.let("stk", state_key(e, e.fld(e.v("owner"), "uid"))),
         e.let("slk", slot_key(e, "n", e.fld(e.v("net"), "uid"))),
+        # whether a holder of the net's value stores it as a box (the graph boxes its named type): writing, the value
+        # read out of its holder (a field of the parent's value, an element of the array's) is read through the box
+        e.let("bxd", e.call_m(e.call_m0(e.v("codec"), "boxes"), "has", key(e, e.fld(e.v("net"), "uid")))),
     ]
 
     def seg_lets(sv):
@@ -1200,26 +1259,21 @@ def values(e, top):
 
     def held(place, raw):
         """In a snippet: the payload of the option at `place` (a state's slot) left in it: a plain value copied; a
-        value that drops (`raw`) read as a reference derived from the option's borrow (`ref`, a borrow of the slot:
-        the pair's part 1 through it, after its tag is checked), so a union payload is matched and a struct's fields
-        are read through the borrow, nothing moving (a match through the borrow would end at its arm, and the raw
-        value of a borrowed owned thing is its bare tuple). Each slot is assigned once, before every read of it, the
-        state outliving the reads: a net read after a structure took its value is the schema's error (`var_val`)."""
+        value that drops (`raw`) matched through the option's borrow (`ref`, a borrow of the slot): the payload comes
+        out as a reference derived from the borrow, in place (its leaves the slot's places, collections/tagged.py's
+        `payload_of` through the borrow's union aspect), so a union payload is matched and a struct's fields are read
+        through it, nothing moving. Each slot is assigned once, before every read of it, the state outliving the
+        reads: a net read after a structure took its value is the schema's error (`var_val`)."""
         if not raw:
             return e.match_of(place, "__bw", None, p("some", e.v("__bw")), p("none", trap(e)))
-        return e.mb.labeled(
-            "__hv",
-            e.seq(
-                e.if_only(e.eq(e.mb.field(e.mb.as_(place, lo(e, "ref")), e.n(0)), i32(e, e.n(0))), trap(e)),
-                e.mb.return_to("__hv", e.mb.field(e.mb.as_(place, lo(e, "ref")), e.n(1))),
-            ),
-        )
+        return e.match_of(e.mb.as_(place, lo(e, "ref")), "__hx", None, p("some", e.v("__hx")), p("none", trap(e)))
 
     info = [
         e.let("ni", e.call_m(e.v("codec"), "info", e.v("net"))),
         e.let("ref", e.call_m0(e.v("ni"), "ref")),
         e.let("vty", e.call_m0(e.v("ni"), "type")),
         e.let("some", e.call_m0(e.v("ni"), "some")),
+        e.let("lent", e.call_m0(e.v("ni"), "lent")),
         *bytes_lets(e),
     ]
 
@@ -1274,6 +1328,14 @@ def values(e, top):
         ]
 
     def var_val(write):
+        def rc(mk):
+            """The value `mk()` (a snippet, made once per use), read out of its holder, as the result: a boxed net's
+            through its box (the box's one element, in place: a borrow of the box reads as a borrow of the value)."""
+            return e.seq(
+                e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "at"), i32(e, e.n(0)))))),
+                ret_code(e, S(e, mk())),
+            )
+
         stored = e.if_else(
             e.fld(e.call(e.mb.eval_aspect_lookup(), e.tup(e.v("vty"), e.lower(e.v("drop_i")), xx(e))), "is_some"),
             ret_code(e, S(e, held(field(e, state(e), "slk"), True))),
@@ -1319,15 +1381,11 @@ def values(e, top):
                     e.let("rsc", e.call_m(e.v("rsrc"), "get", e.int_of(0))),
                     e.let("rpt", e.call_m(e.v("rsrc"), "get", e.int_of(1))),
                     e.let("rai", e.call_m(e.v("rsrc"), "get", e.int_of(2))),
-                    ret_code(
-                        e,
-                        S(
-                            e,
-                            e.call(
-                                e.fld(G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)), "at"),
-                                e.mb.scope_use_key(lo(e, "rai")),
-                            ),
-                        ),
+                    rc(
+                        lambda: e.call(
+                            e.fld(G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)), "at"),
+                            e.mb.scope_use_key(lo(e, "rai")),
+                        )
                     ),
                 ),
             ),
@@ -1348,15 +1406,11 @@ def values(e, top):
                         ),
                     ),
                     e.let("fk", key(e, e.fld(e.v("fname"), "v"))),
-                    ret_code(
-                        e,
-                        S(
-                            e,
-                            e.mb.field(
-                                G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "ofp"), e.b(True)),
-                                lo(e, "fk"),
-                            ),
-                        ),
+                    rc(
+                        lambda: e.mb.field(
+                            G(e, "gen_val", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "ofp"), e.b(True)),
+                            lo(e, "fk"),
+                        )
                     ),
                 ),
             ),
@@ -1486,13 +1540,15 @@ def values(e, top):
                         S(
                             e,
                             e.seq(
-                                # the value read where it is used (bound, an owned field's in-place use would not be)
+                                # the value's code runs once: lent (bound as the net's borrow type, held where it
+                                # is: an owned field stays in place), then read through the binding
+                                e.let("__sv", e.mb.as_(value, lo(e, "lent"))),
                                 e.if_only(
-                                    e.not_(e.eq(e.fld(value, "len"), lo(e, "len"))),
+                                    e.not_(e.eq(e.fld(e.v("__sv"), "len"), lo(e, "len"))),
                                     throw(
                                         e,
                                         "length",
-                                        [("len", e.fld(value, "len")), ("expected", i32(e, lo(e, "len")))],
+                                        [("len", e.fld(e.v("__sv"), "len")), ("expected", i32(e, lo(e, "len")))],
                                     ),
                                 ),
                                 at_seg(
@@ -1501,7 +1557,7 @@ def values(e, top):
                                         e,
                                         "iby_copy",
                                         e.mb.operator_add(ptr, lo(e, "start")),
-                                        e.fld(value, "data"),
+                                        e.fld(e.v("__sv"), "data"),
                                         i32(e, lo(e, "len")),
                                     ),
                                 ),
