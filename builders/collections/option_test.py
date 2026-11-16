@@ -6,8 +6,7 @@ option over an owned block (destructor.atz, a destroy counting into a cell): a c
 destroyed with the case binding, a bound option destroys its payload at its scope's end, `.move()` consumes, an
 unmatched option destroys its payload when dropped or assigned over, a match without `.move()` reads the payload in
 place, `.drop()` destroys it now, and branches that move the payload out (by a match, or taking the value whole) and
-drop the value destroy it once either way. The wasm app exits with the number of failed checks; the llvm app prints
-`pass` or `fail` per check."""
+drop the value destroy it once either way. Both apps exit with the number of failed checks."""
 
 from .. import target_mb as tm
 
@@ -16,7 +15,8 @@ from ..apps import (
     func,
     typed_func_dep,
     llvm_check,
-    llvm_puts,
+    llvm_fail_text,
+    llvm_fails_body,
     llvm_setup,
     fails_check,
     wasi_finish,
@@ -443,22 +443,18 @@ def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
         )
     _block_type_lets(e, top)
     owned_lets(e, top, "llvm")
-    puts = llvm_puts(e, top)
+    printf = llvm_fail_text(e, top)
 
     def lo(n):
         return e.lower(e.v(n))
 
-    check = llvm_check(e, puts, lo)
+    check = llvm_check(e, printf, lo)
     top.append(func(e, "llvm", "ll", name, [param], name + "_fn_t", body_(e, lo)))
 
     def malloc():
         return e.call(e.fld(lo("c"), "malloc"), e.n(16))
 
-    body = e.seq(
-        e.seq(*checks(e, lo, check, lo(name))),
-        e.seq(*owned(e, lo, check, malloc)),
-        e.ret(e.n(0)),
-    )
+    body = llvm_fails_body(e, [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check, malloc))], lo)
     top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", body, "export_fn"))
     top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
     return top

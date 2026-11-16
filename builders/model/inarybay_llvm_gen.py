@@ -43,6 +43,7 @@ CONST_FNS = [
     "gen_scope_tag",
     "gen_nodes",
     "gen_val",
+    "gen_named",
     "gen_take",
     "gen_assign",
     "gen_eq",
@@ -966,7 +967,7 @@ def _scope_fns(e, top):
             ),
         ]
 
-    def write_code(tail, fixups):
+    def write_code(tail, fixups, root_assign):
         fx = [e.let("__fx", bytes_new(e))] if fixups else []
         apply = []
         if fixups:
@@ -1001,6 +1002,7 @@ def _scope_fns(e, top):
                         e.let("__out", bytes_new(e)),
                         *fx,
                         e.mb.bind_key(lo(e, "stk"), graft(e, e.v("init"))),
+                        *root_assign,
                         G(e, "gen_nodes", lo(e, "codec"), lo_key(e, "scope"), e.n(WRITE)),
                         *tail,
                         G(e, "gen_nodes", lo(e, "codec"), lo_key(e, "scope"), e.n(STREAM)),
@@ -1012,9 +1014,34 @@ def _scope_fns(e, top):
         )
 
     def writing(tail):
+        # A root held in a range (a fixed range's bytes or bits as the scope's root) is not a binding the nodes
+        # read: its value (`gen_named`) is assigned into the range before the nodes write.
+        root_assign = [
+            G(
+                e,
+                "gen_assign",
+                lo(e, "codec"),
+                lo_key(e, "scope"),
+                lo_key(e, "rp"),
+                G(e, "gen_named", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "rp")),
+                e.b(True),
+            )
+        ]
+
+        def code(ra):
+            return e.if_else(e.v("fixups"), write_code(tail, True, ra), write_code(tail, False, ra))
+
         return e.seq(
             init(True),
-            e.if_else(e.v("fixups"), write_code(tail, True), write_code(tail, False)),
+            e.let("rp", ib_call(e, "root_port", e.v("scope"))),
+            e.match_of(
+                e.fld(ib_call(e, "net_of", e.v("rp")), "store"),
+                "__rs",
+                None,
+                p("var", code([])),
+                p("slice", code(root_assign)),
+                p("bits", code(root_assign)),
+            ),
         )
 
     cf_impl(
@@ -1222,7 +1249,10 @@ def _structural(e, write):
 
 def values(e, top):
     """`gen_val((codec, scope, port, write))`: a port's value, read where the code is (a borrow of a stored value: the
-    value stays in its slot; a fixed range's bytes copied, its bits as the int carrying them); `gen_take((codec,
+    value stays in its slot; a fixed range's bytes copied, its bits as the int carrying them); `gen_named((codec,
+    scope, port))`, writing: the port's value where a binding yields it (a nested scope's root through its parent's
+    port or array element, else the binding named by the net: the writer's value, a match's payload, a procedure's
+    parameter); `gen_take((codec,
     scope, port))`: reading, the value moved out of its slot (what holds it: an object's field, a scope's root, a
     variant's payload, a list's element); `gen_assign((codec, scope, port, value, write))`: `value` stored as the
     port's value when the port produces it in the pass (nothing when a higher priority producer wins or a structure
@@ -1327,15 +1357,51 @@ def values(e, top):
             ),
         ]
 
-    def var_val(write):
-        def rc(mk):
-            """The value `mk()` (a snippet, made once per use), read out of its holder, as the result: a boxed net's
-            through its box (the box's one element, in place: a borrow of the box reads as a borrow of the value)."""
-            return e.seq(
-                e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "at"), i32(e, e.n(0)))))),
-                ret_code(e, S(e, mk())),
-            )
+    def rc(mk):
+        """The value `mk()` (a snippet, made once per use), read out of its holder, as the result: a boxed net's
+        through its box (the box's one element, in place: a borrow of the box reads as a borrow of the value)."""
+        return e.seq(
+            e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "at"), i32(e, e.n(0)))))),
+            ret_code(e, S(e, mk())),
+        )
 
+    def named_val():
+        """Host statements, writing: the value of `net` where a binding yields it: a nested scope's root is its
+        parent's port value (a sized, captured, positioned or scanned region's) or an element of an array's value
+        (`relem`: its scope, port and the index's binding name); else a binding by name (`rk`: the writer's value, a
+        match's payload, a procedure's parameter)."""
+        rget = lambda m: e.call_m(e.call_m0(e.v("codec"), m), "get", e.v("nk"))  # noqa: E731
+        return [
+            e.let("nk", key(e, e.fld(e.v("net"), "uid"))),
+            e.let("rk", root_key(e, e.fld(e.v("net"), "uid"))),
+            e.if_only(
+                e.call_m(e.call_m0(e.v("codec"), "rport"), "has", e.v("nk")),
+                e.seq(
+                    e.let("rsrc", rget("rport")),
+                    e.let("rsc", e.call_m(e.v("rsrc"), "get", e.int_of(0))),
+                    e.let("rpt", e.call_m(e.v("rsrc"), "get", e.int_of(1))),
+                    ret_code(e, S(e, G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)))),
+                ),
+            ),
+            e.if_only(
+                e.call_m(e.call_m0(e.v("codec"), "relem"), "has", e.v("nk")),
+                e.seq(
+                    e.let("rsrc", rget("relem")),
+                    e.let("rsc", e.call_m(e.v("rsrc"), "get", e.int_of(0))),
+                    e.let("rpt", e.call_m(e.v("rsrc"), "get", e.int_of(1))),
+                    e.let("rai", e.call_m(e.v("rsrc"), "get", e.int_of(2))),
+                    rc(
+                        lambda: e.call(
+                            e.fld(G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)), "at"),
+                            e.mb.scope_use_key(lo(e, "rai")),
+                        )
+                    ),
+                ),
+            ),
+            ret_code(e, S(e, e.mb.scope_use_key(lo(e, "rk")))),
+        ]
+
+    def var_val(write):
         stored = e.if_else(
             e.fld(e.call(e.mb.eval_aspect_lookup(), e.tup(e.v("vty"), e.lower(e.v("drop_i")), xx(e))), "is_some"),
             ret_code(e, S(e, held(field(e, state(e), "slk"), True))),
@@ -1357,39 +1423,13 @@ def values(e, top):
                 e.if_only(e.eq(e.v("wkind"), e.int_of(1)), ret_code(e, S(e, e.mb.scope_use_key(lo(e, "rk"))))),
                 stored,
             )
-        rget = lambda m: e.call_m(e.call_m0(e.v("codec"), m), "get", e.v("nk"))  # noqa: E731
         return e.seq(
             *_structural(e, True),
-            e.let("nk", key(e, e.fld(e.v("net"), "uid"))),
-            # a nested scope's root: its parent's port value (a sized, captured, positioned or scanned region's) or
-            # an element of an array's value (`relem`: its scope, port and the index's binding name); else a binding
-            # by name
-            # (the writer's value, a match's payload, a procedure's parameter)
+            # a binding yields the value (`gen_named`)
             e.if_only(
-                and_(e, e.eq(e.v("wkind"), e.int_of(1)), e.call_m(e.call_m0(e.v("codec"), "rport"), "has", e.v("nk"))),
-                e.seq(
-                    e.let("rsrc", rget("rport")),
-                    e.let("rsc", e.call_m(e.v("rsrc"), "get", e.int_of(0))),
-                    e.let("rpt", e.call_m(e.v("rsrc"), "get", e.int_of(1))),
-                    ret_code(e, S(e, G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)))),
-                ),
+                e.eq(e.v("wkind"), e.int_of(1)),
+                ret_code(e, S(e, G(e, "gen_named", lo(e, "codec"), lo_key(e, "scope"), lo_key(e, "port")))),
             ),
-            e.if_only(
-                and_(e, e.eq(e.v("wkind"), e.int_of(1)), e.call_m(e.call_m0(e.v("codec"), "relem"), "has", e.v("nk"))),
-                e.seq(
-                    e.let("rsrc", rget("relem")),
-                    e.let("rsc", e.call_m(e.v("rsrc"), "get", e.int_of(0))),
-                    e.let("rpt", e.call_m(e.v("rsrc"), "get", e.int_of(1))),
-                    e.let("rai", e.call_m(e.v("rsrc"), "get", e.int_of(2))),
-                    rc(
-                        lambda: e.call(
-                            e.fld(G(e, "gen_val", lo(e, "codec"), lo(e, "rsc"), lo(e, "rpt"), e.b(True)), "at"),
-                            e.mb.scope_use_key(lo(e, "rai")),
-                        )
-                    ),
-                ),
-            ),
-            e.if_only(e.eq(e.v("wkind"), e.int_of(1)), ret_code(e, S(e, e.mb.scope_use_key(lo(e, "rk"))))),
             e.if_only(
                 e.eq(e.v("wkind"), e.int_of(2)),
                 e.seq(
@@ -1437,6 +1477,17 @@ def values(e, top):
             *prelude,
             *info,
             e.if_else(e.v("write"), val_body(True), val_body(False)),
+        ),
+    )
+    cf_impl(
+        e,
+        top,
+        "gen_named",
+        body(
+            e,
+            *args(e, "gen_named", [("codec", codec_spec(e)), ("scope", "scope"), ("port", "port")]),
+            *prelude,
+            *named_val(),
         ),
     )
     cf_impl(

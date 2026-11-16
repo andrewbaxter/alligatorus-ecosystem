@@ -1,6 +1,6 @@
 """postgres-test.atz: an llvm app checking postgres.atz against a server (tests/postgres/postgres-test.sh makes one:
 the socket file `sock/.s.PGSQL.5432` under the working directory, the superuser `at` trusted, `pwuser` with the
-password `secret`), printing `pass` or `fail` per check: a trusted connection; a query with three columns (a number,
+password `secret`), exiting with the number of failed checks: a trusted connection; a query with three columns (a number,
 a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag, no
 rows); the rows of a query over the table it made; a syntax error thrown as `server` with SQLSTATE 42601, the
 connection usable after it; a multi-statement query of two selects, whose result is the last statement's alone (its
@@ -198,5 +198,4 @@ def module(e):
         ),
         check(e.v("password")),
     )
-    body = e.seq(guarded(trusted), guarded(password), guarded(wrong), e.ret(e.n(0)))
-    return app.entry(body)
+    return app.finish([guarded(trusted), guarded(password), guarded(wrong)])

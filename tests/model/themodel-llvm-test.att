@@ -1,5 +1,5 @@
 {
   "module": "../../code/model/themodel-llvm-test.atz",
   "mode": "run",
-  "stdout": "pass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\npass\n"
+  "stdout": ""
 }

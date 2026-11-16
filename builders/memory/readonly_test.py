@@ -31,7 +31,8 @@ def module(e, mode):
     setup.append(e.let("sealed_i32", e.call(e.fld(e.v("readonly"), "sealed"), e.v("t_i32"))))
 
     top = []
-    puts = llvm_top(e, top, setup)
+    llvm_top(e, top, setup)
+    puts = e.lower(e.fld(e.v("c"), "puts"))
     for name, text in [("s_ok", "ok"), ("s_bad", "bad")]:
         top.append(e.let(name, e.call_m(e.v("ll"), "cstr", e.s(text))))
 

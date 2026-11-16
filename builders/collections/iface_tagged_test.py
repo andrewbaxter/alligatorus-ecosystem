@@ -3,8 +3,8 @@
 counting into a cell; its method takes a shared borrow), each value's area read through the interface: a plain
 record's by value; an owned block's through a borrow of the interface value, which a bound block moves into (and is
 destroyed with, after the call), and a bound interface value (a bound block converted: an owned temporary converts
-to nothing, destructor.atz) is read in place, destroyed with its scope. The llvm app prints `pass` or `fail` per
-check (9 checks); the wasm app exits with the number of failed checks.
+to nothing, destructor.atz) is read in place, destroyed with its scope. Both apps exit with the number of failed
+checks (9).
 """
 
 from .. import target_mb as tm

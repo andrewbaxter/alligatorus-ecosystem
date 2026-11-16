@@ -1,9 +1,11 @@
-"""inarybay-llvm-network-test.atz (and its setup module inarybay-llvm-network-test-setup.atz): the crate's network
+"""inarybay-llvm-network-<case>.atz (one app per case, iby_llvm_cases.NETWORK; tests/model's .att files from
+`python3 -m builders.model`) and the setup module inarybay-llvm-network-test-setup.atz: the crate's network
 protocol tests (crate_tests/src/network.rs) and its tests over real captured traffic (crate_tests/src/real.rs) over
 the schemas of inarybay_network.py on the llvm target: the dynamic target's case scripts
 (inarybay_network_test.network_cases, real_cases: the same vectors, captures, values and assertions) over llvm cases
-(iby_llvm_check.Case and Checks mirror iby_check.Case and the dynamic test's Checks), an llvm app printing `pass`
-per check. The custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFns).
+(iby_llvm_check.Case and Checks mirror iby_check.Case and the dynamic test's Checks), each case an llvm app silent
+when it passes (iby_llvm_check). The custom nodes' code is the constant functions of the setup module
+(iby_llvm_fns.LlvmFns).
 
 A crate test comparing whole values (`read(write(v)) == v`) is ported as the dynamic test does: the value read back
 from the written bytes writes the same bytes again. The dynamic test's `dns_name` (a name followed through
@@ -22,11 +24,12 @@ variants (simple errors, unbuffered writes)."""
 
 from ..eco_mb import p
 from . import inarybay_network, inarybay_network_test
-from .iby_llvm_check import Checks, Suite, setup_module
+from .iby_llvm_cases import NETWORK
+from .iby_llvm_check import Checks, Suite, check_labels, setup_module
 from .iby_llvm_fns import DERIVE, READ, WRITE, LlvmFns
 
 QUAL = "inarybay_llvm_network_test"
-SETUP_FILE = "inarybay-llvm-network-test-setup.atz"
+SETUP_FILE = NETWORK.setup_file
 
 # the http schemas' node functions are text processing the llvm layer has no helpers for (the module docstring)
 CASES = {k: v for k, v in inarybay_network.CASES.items() if k not in ("http_request", "http_response")}
@@ -135,15 +138,17 @@ def functions(e):
 
 
 def suite(e):
-    """The test app's suite, its cases made (`suite(e).n` is the number of checks)."""
+    """The suite, its cases made."""
     s = Suite(e, CASES, functions(e).names.keys(), SETUP_FILE)
     x = Checks()
     inarybay_network_test.network_cases(s.mirrors, x, s.case)
     inarybay_network_test.real_cases(s.mirrors, x, s.case)
+    check_labels(s, NETWORK)
     return s
 
 
-def module(e, part="test"):
+def module(e, part):
+    """`part`: "setup" or a case's label."""
     if part == "setup":
         return setup_module(e, QUAL, CASES, functions(e))
-    return suite(e).finish()
+    return suite(e).finish_case(part)

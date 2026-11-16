@@ -1,7 +1,7 @@
 """bool-test-wasm.atz / bool-test.atz: apps exercising the targets' boolean (the 1-bit integer comparisons yield
 and `if` reads): `and` and `or` short-circuit (the right operand, a call counting into a cell, runs only when the
-left one does not decide), `not`, and a boolean bound, assigned and returned from a function. The wasm app exits
-with the number of failed checks; the llvm app prints `pass` or `fail` per check."""
+left one does not decide), `not`, and a boolean bound, assigned and returned from a function. Both apps exit with the
+number of failed checks."""
 
 from .. import target_mb as tm
 from ..apps import AppTest

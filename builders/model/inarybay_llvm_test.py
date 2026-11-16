@@ -1,5 +1,5 @@
 """inarybay-llvm-test.atz: the crate's basic test cases (inarybay_cases.py, as inarybay-dynamic-test.atz runs them)
-on the llvm target, an llvm app printing `pass` or `fail` per check: each round trip's value written (its bytes
+on the llvm target, an llvm app exiting with the number of failed checks: each round trip's value written (its bytes
 compared with the bytes the dynamic target writes), read back and written again (the same bytes); the writes the
 crate expects to fail failing with a `range` error, the others writing their bytes; the reads it expects to fail
 failing with their error's kind at their offset. The `const_int` case's `T1` has no fields (a zero-field struct:

@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/inarybay-llvm-network-ethernet-qinq-ipv4-icmp.atz",
+  "mode": "run",
+  "stdout": ""
+}

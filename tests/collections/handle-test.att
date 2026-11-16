@@ -1,5 +1,5 @@
 {
   "module": "../../code/collections/handle-test.atz",
   "mode": "run",
-  "stdout": "pass\npass\npass\npass\npass\npass\npass\n"
+  "stdout": ""
 }

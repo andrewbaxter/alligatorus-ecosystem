@@ -1,8 +1,7 @@
 """struct-decl-test-wasm.atz / struct-decl-test-ir.atz / struct-decl-err.atz: apps exercising declared records
 (`record_declare` then `record_impl`): a linked node whose field is a pointer to its own type, two mutually
 referencing records, and (the err module, wasm) a field read on a record declared but not implemented, the build
-error. The wasm app exits with the number of failed checks; the llvm app prints `pass` or `fail` per check (7
-checks)."""
+error. Both apps exit with the number of failed checks (7)."""
 
 from .. import target_mb as tm
 from ..apps import LLVM, WASM, AppTest

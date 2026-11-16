@@ -4,6 +4,7 @@ importing another names only the file."""
 
 from .jiff import table as jiff_table
 from .matrix import table as matrix_table
+from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
@@ -268,10 +269,8 @@ PROJECTS = {
         ("inarybay-llvm.atz", "inarybay_llvm", ()),
         ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
         ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
-        ("inarybay-llvm-formats-test-setup.atz", "inarybay_llvm_formats_test", ("setup",)),
-        ("inarybay-llvm-formats-test.atz", "inarybay_llvm_formats_test", ("test",)),
-        ("inarybay-llvm-network-test-setup.atz", "inarybay_llvm_network_test", ("setup",)),
-        ("inarybay-llvm-network-test.atz", "inarybay_llvm_network_test", ("test",)),
+        *iby_llvm_cases.FORMATS.entries(),
+        *iby_llvm_cases.NETWORK.entries(),
         ("inarybay-formats-test.atz", "inarybay_formats_test", ()),
         ("inarybay-network-test.atz", "inarybay_network_test", ()),
         ("inarybay-unit-ok.atz", "inarybay_unit", ("ok",)),

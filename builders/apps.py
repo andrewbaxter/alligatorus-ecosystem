@@ -2,12 +2,13 @@
 module, the function types, the exports of the setup level, the process exit, a check that counts or prints, the
 `_start`/`main` export and the build), so a test module holds only its own types, functions and checks.
 
-A WASI app exits with its count of failed checks (`fails_check`); an llvm app prints `pass` or `fail` per check
+A WASI app exits with its count of failed checks (`fails_check`); an llvm app does too, printing `fail N` per failed check
 (`llvm_check`) and exits 0. Both are two-level modules: `setup` (lowered into `k`) binds the target, the module
 and the types, `top` the dependencies and the body."""
 
+import itertools
+
 from . import target_mb as tm
-from .eco_mb import p
 from .root_mode import APP, root_mode_finish
 from .wasm.wat import bind_types
 
@@ -137,26 +138,43 @@ def llvm_setup(e, setup):
 
 
 def llvm_top(e, top, setup):
-    """The top level's start: the setup and the `pass`/`fail` texts; returns the `puts` expression."""
+    """The top level's start: the setup and the failure text; returns the `printf` expression."""
     lowered(e, top, setup)
-    return llvm_puts(e, top)
+    return llvm_fail_text(e, top)
 
 
-def llvm_puts(e, top):
-    """The `pass`/`fail` texts over the level's `ll` binding; returns the `puts` expression over its `c`."""
-    for name, text in [("s_pass", "pass"), ("s_fail", "fail")]:
-        top.append(e.let(name, e.call_m(e.v("ll"), "cstr", e.s(text))))
-    return e.lower(e.fld(e.v("c"), "puts"))
+def llvm_fail_text(e, top):
+    """The `fail N` text (`s_fail`) over the level's `ll` binding; returns the `printf` expression over its `c`."""
+    top.append(e.let("s_fail", e.call_m(e.v("ll"), "cstr", e.s("fail %d\n"))))
+    return e.lower(e.fld(e.v("c"), "printf"))
 
 
-def llvm_check(e, puts, lo):
-    """A check printing `pass` or `fail`."""
-    return lambda cond: e.if_else(cond, e.call(puts, lo("s_pass")), e.call(puts, lo("s_fail")))
+def llvm_check(e, printf, lo):
+    """A check (its index N in the app from 0) printing `fail N` and adding one to `fails` when its condition
+    fails."""
+    index = itertools.count()
+
+    def check(cond):
+        i = next(index)
+        return e.if_only(
+            e.not_(cond),
+            e.seq(
+                e.let(f"__fail_{i}", e.call(printf, e.tup(lo("s_fail"), e.mb.as_(e.n(i), lo("t_i32"))))),
+                e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.mb.as_(e.n(1), lo("t_i32")))),
+            ),
+        )
+
+    return check
 
 
 def llvm_finish(e, top, checks):
-    """The `main` export running `checks` and returning 0, then the app."""
-    llvm_entry(e, top, e.seq(e.seq(*checks), e.ret(e.n(0))))
+    """The `main` export running `checks` (statements over `fails`) and returning the count, then the app."""
+    llvm_entry(e, top, llvm_fails_body(e, checks, lambda n: e.lower(e.v(n))))
+
+
+def llvm_fails_body(e, checks, lo):
+    """`main`'s body: `fails` (the failed check count) from 0, `checks`, the count returned."""
+    return e.seq(e.let("fails", e.mb.as_(e.n(0), lo("t_i32"))), e.seq(*checks), e.ret(e.v("fails")))
 
 
 def llvm_entry(e, top, body):
@@ -235,7 +253,7 @@ class AppTest:
     """A test app of one kind (`WASM`: a WASI app, `LLVM`: an llvm app), two-level: `setup` binds the target (`lib`:
     `wasm` or `llvm`), its module (`mod`: `m` or `ll`), the types and the static blocks (`let`, `fn_type`, `block`
     export their names to `top`); `lower` lowers it into `top` as `k`, where the dependencies, the functions and the
-    entry go, and yields the check (counting for WASI, printing for llvm)."""
+    entry go, and yields the check (counting failed checks, printed as `fail N` on llvm)."""
 
     def __init__(self, e, kind):
         self.e = e

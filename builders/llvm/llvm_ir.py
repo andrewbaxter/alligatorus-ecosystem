@@ -2107,6 +2107,9 @@ def _composite_impls(e, x):
             # parts' code (every depth of it) is the result's code, run once where the cast is, and the parts come
             # out code-free: unlike a literal (h_compose, consumed where it is made), a cast's result persists (bound,
             # a call's argument read field by field), and code inside its parts would run again at every read.
+            # Only parts whose type does not drop are kept in place: a dropping part read out of a binding is
+            # owned by that binding until the general path consumes it (a use of the binding moves it), and a
+            # place kept as it is would be destroyed both by the binding and through the cast's result.
             e.let("__all", e.rec(e.p("v", e.mb.as_(e.b(True), bool_t(e))))),
             # the parts' code gathered apart from `out` while the parts are checked: a part failing the check sends
             # the cast down the general path, which reads the parts' code itself
@@ -2131,8 +2134,19 @@ def _composite_impls(e, x):
                                     e.not_(e.call_m(e.v("held"), "has", e.fld(e.v("en"), "key"))),
                                     and_b(
                                         e,
-                                        _is_llvm(e, a(e, "xx"), e.v("__pv")),
-                                        is_equal(e, a(e, "xx"), e.fld(e.v("en"), "value"), cve_type(e, e.v("__pv"))),
+                                        e.not_(
+                                            e.fld(
+                                                lookup(e, a(e, "xx"), e.fld(e.v("en"), "value"), drop_i(e)),
+                                                "is_some",
+                                            )
+                                        ),
+                                        and_b(
+                                            e,
+                                            _is_llvm(e, a(e, "xx"), e.v("__pv")),
+                                            is_equal(
+                                                e, a(e, "xx"), e.fld(e.v("en"), "value"), cve_type(e, e.v("__pv"))
+                                            ),
+                                        ),
                                     ),
                                 ),
                                 push(

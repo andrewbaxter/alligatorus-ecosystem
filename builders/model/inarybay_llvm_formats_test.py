@@ -1,8 +1,10 @@
-"""inarybay-llvm-formats-test.atz (and its setup module inarybay-llvm-formats-test-setup.atz): the crate's
-real-world format tests (crate_tests/src/formats.rs) over the schemas of inarybay_formats.py on the llvm target:
-the dynamic target's case scripts (inarybay_formats_test.scripts, the same vectors, values and assertions) over
-llvm cases (iby_llvm_check.Case mirrors iby_check.Case), an llvm app printing `pass` per check. The custom nodes' code is the
-constant functions of the setup module (iby_llvm_fns.LlvmFns: the crate's `quote!` closures as llvm snippets).
+"""inarybay-llvm-formats-<case>.atz (one app per case, iby_llvm_cases.FORMATS; tests/model's .att files from
+`python3 -m builders.model`) and the setup module inarybay-llvm-formats-test-setup.atz: the crate's real-world
+format tests (crate_tests/src/formats.rs) over the schemas of inarybay_formats.py on the llvm target: the dynamic
+target's case scripts (inarybay_formats_test.scripts, the same vectors, values and assertions) over llvm cases
+(iby_llvm_check.Case mirrors iby_check.Case), each case an llvm app silent when it passes (iby_llvm_check). The
+custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFns: the crate's `quote!`
+closures as llvm snippets).
 
 Error cases check the error's kind, node id and offset (a write error's offset is -1); where the crate asserts only
 `is_err`, they are the ones the crate's algorithm gives (the dynamic test's).
@@ -14,11 +16,12 @@ Not ported (as the dynamic test): the crate's async tests and its `*_unbuffered`
 
 from ..eco_mb import p
 from . import inarybay_formats, inarybay_formats_test
-from .iby_llvm_check import Suite, setup_module
+from .iby_llvm_cases import FORMATS
+from .iby_llvm_check import Suite, check_labels, setup_module
 from .iby_llvm_fns import CHECK, COMPUTE, DERIVE, READ, WRITE, LlvmFns
 
 QUAL = "inarybay_llvm_formats_test"
-SETUP_FILE = "inarybay-llvm-formats-test-setup.atz"
+SETUP_FILE = FORMATS.setup_file
 
 
 def crc32(f, bytes_expr):
@@ -114,13 +117,15 @@ def functions(e):
 
 
 def suite(e):
-    """The test app's suite, its cases made (`suite(e).n` is the number of checks)."""
+    """The suite, its cases made."""
     s = Suite(e, inarybay_formats.CASES, functions(e).names.keys(), SETUP_FILE)
     inarybay_formats_test.scripts(s.case)
+    check_labels(s, FORMATS)
     return s
 
 
-def module(e, part="test"):
+def module(e, part):
+    """`part`: "setup" or a case's label."""
     if part == "setup":
         return setup_module(e, QUAL, inarybay_formats.CASES, functions(e))
-    return suite(e).finish()
+    return suite(e).finish_case(part)

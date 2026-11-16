@@ -1,8 +1,7 @@
 """struct-test-wasm.atz / struct-test-ir.atz: apps exercising a composite as a struct in memory through a pointer
 to it: `p.name` on a `ptr(record)` is the field's place (load/store with the field type's own instruction, an `i1`
 a byte), fields sit at C offsets (by alignment, in canonical key order), a nested record and a tuple field are
-places too, and a tuple field assigns whole. The wasm app exits with the number of failed checks; the llvm app
-prints `pass` or `fail` per check (19 checks)."""
+places too, and a tuple field assigns whole. Both apps exit with the number of failed checks (19)."""
 
 from .. import target_mb as tm
 from ..apps import AppTest

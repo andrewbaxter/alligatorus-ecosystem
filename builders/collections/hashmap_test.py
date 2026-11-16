@@ -1,8 +1,8 @@
 """hashmap-test.atz / hashmap-test-wasm.atz: apps exercising map and set (`map-<kind>.atz`, `set-<kind>.atz`)
 with i32 keys, then with owned block keys (destructor.atz, a destroy counting into a cell; a key is a block's
 identity, its address): `add`/`put` move the key in, a present key drops the one passed, lookups take a borrow of
-the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. The wasm app exits
-with the number of failed checks; the llvm app prints `pass` or `fail` per check (37 checks)."""
+the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. Both apps exit with
+the number of failed checks (37)."""
 
 from .. import target_mb as tm
 from ..apps import AppTest, opt_ptr_value, typed_func_dep

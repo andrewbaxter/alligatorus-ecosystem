@@ -1,6 +1,6 @@
 """handle-test-wasm.atz / handle-test.atz: apps exercising handle.atz: a handle made with `of`, read back with
 `raw`, compared with `==` and `!=`, bound and assigned, passed to and returned from a function, and stored in a vec.
-The wasm app exits with the number of failed checks; the llvm app prints `pass` or `fail` per check.
+Both apps exit with the number of failed checks.
 
 handle-test-err.atz (mode `err`) must fail to build: an integer literal cast to a handle type.
 """

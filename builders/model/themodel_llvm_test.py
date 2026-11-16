@@ -1,5 +1,5 @@
 """themodel-llvm-test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
-`pass` or `fail` per check (25 checks): a struct of floats made from a record literal (fields read and assigned), a
+`fail N` per failed check, exiting with their count (25 checks): a struct of floats made from a record literal (fields read and assigned), a
 struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a list of bytes and a
 map (its fields owned: the struct's drop frees them), union values made with the graph's constructors and with
 `make`, read with `match`, and the recursive types: `Node{value, next: option(Node)}` (self reference: `Node` is

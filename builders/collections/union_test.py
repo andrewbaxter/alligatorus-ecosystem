@@ -5,8 +5,8 @@ destroy counting into a cell) beside a unit variant, declared and implemented wi
 temporary's payload is destroyed with the case binding, a bound union destroys its payload at its scope's end, `.move()`
 consumes, an unmatched union destroys its payload when dropped or assigned over, a unit variant destroys nothing, a
 match without `.move()` reads the payload in place; and a union whose variants lay out over different scalar pools, each
-variant read back bound and through a function. The wasm app exits with the number of failed checks; the llvm app prints
-`pass` or `fail` per check. The `ERR_*` apps (llvm) must fail to compile."""
+variant read back bound and through a function. Both apps exit with the number of failed checks. The `ERR_*` apps (llvm) must fail to compile.
+"""
 
 from .. import target_mb as tm
 from ..apps import typed_func_dep

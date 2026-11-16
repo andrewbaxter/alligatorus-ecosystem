@@ -1,8 +1,9 @@
 """Test cases over mirror schemas (iby_mirror.py) for the ported crate tests on the llvm target, the counterpart of
-iby_check.py: a test is an llvm app printing `pass` or `fail` per check (apps.AppTest), two modules as
-inarybay-llvm-test.atz is: `setup_module` (a constant function making the models, schemas, graphs, codecs and the
-test's node functions: iby_llvm_fns.LlvmFns) and the app (`Suite`, binding what the setup yields and running the
-cases).
+iby_check.py: each case (one of the crate's test functions) is its own llvm app (apps.AppTest) printing nothing
+when every check holds, `fail N` (N the check's index in the case, from 0) per failed check or `error` when the
+case throws, and exiting with the number of failures; the modules are the setup module (`setup_module`: a constant
+function making the models, schemas, graphs, codecs and the test's node functions: iby_llvm_fns.LlvmFns) and one
+app per case (`Suite`, binding what the setup yields and running the case: `finish_case`).
 
 Values on llvm move: inarybay-llvm.atz's `write` takes the value it writes, a `let` of a binding moves it. So a
 case's value variables are recipes (how the value is made: read from bytes, built from a Python mirror value, or a
@@ -18,12 +19,13 @@ a list's length; a check is one `pass` line), `write`, `modify`, `write_var`, `r
 write error's offset is -1), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
 `part`, `wrap_bytes`, `update` (leaves `to`, `append`), `same`, `same_after_read`, `list_`, `find`, `contains`,
 `ints`, `plaintext_handshake`; `Checks` presents them as inarybay_network_test.Checks does (the case first), so the
-dynamic tests' case scripts run over llvm cases. `stmt()` is the case's statement (an unexpected error prints one
-`fail`); `suite.n` counts the checks (the app's expected `pass` lines)."""
+dynamic tests' case scripts run over llvm cases. `stmt()` is the case's statement (an unexpected error is one
+`error` failure); the suite's C strings and data constants are bound per case (`late`), so a case's app holds only
+its own."""
 
 import itertools
 
-from ..apps import AppTest
+from ..apps import AppTest, lowered
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import bind_value_aspects, body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, xx
@@ -198,23 +200,26 @@ def setup_module(e, qual, cases, fns):
 
 
 class Suite:
-    """The test app: `setup_file`'s `setup` run at compile time (`k`), each case's graph, codec, types, variants and
-    collection infos bound, the cases' statements run by `main`."""
+    """The test apps' common part: `setup_file`'s `setup` run at compile time (`k`), each case's graph, codec, types,
+    variants and collection infos bound; `finish_case(label)` is the app of one case, its statement run by `main`
+    (`current` is the case whose C strings and data constants are being made)."""
 
     def __init__(self, e, cases, fn_names, setup_file):
         self.e = e
         self.app = AppTest(e, "llvm")
         for prim in PRIMS:
             self.app.prim(prim)
-        self.check = self.app.lower()
+        lowered(e, self.app.top, self.app.setup)
         self.top = self.app.top
-        self.n = 0
         self.ids = itertools.count()
         self.cases = []
+        self.current = None
         self.cstrs = {}
         self.datas = {}
-        self.late = []
+        self.late = {}
         top = self.top
+        top.append(e.let("s_fail", e.call_m(e.v("ll"), "cstr", e.s("fail %d\n"))))
+        top.append(e.let("s_error", e.call_m(e.v("ll"), "cstr", e.s("error"))))
         top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
         top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
         top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
@@ -268,31 +273,48 @@ class Suite:
     def loop(self):
         return self.e.lower(self.e.fld(self.e.v("llvm"), "loop"))
 
+    def late_let(self, name, value):
+        """A binding of the current case's app, after the common part."""
+        self.late.setdefault(self.current, []).append(self.e.let(name, value))
+
     def cstr(self, text):
-        """The C string `text` (bound once), lowered."""
-        if text not in self.cstrs:
+        """The C string `text` (bound once per case), lowered."""
+        if (self.current, text) not in self.cstrs:
             name = f"s_{len(self.cstrs)}_{''.join(c if c.isalnum() else '_' for c in text)}"
-            self.cstrs[text] = name
-            self.late.append(self.e.let(name, self.e.call_m(self.e.v("ll"), "cstr", self.e.s(text))))
-        return self.lo(self.cstrs[text])
+            self.cstrs[self.current, text] = name
+            self.late_let(name, self.e.call_m(self.e.v("ll"), "cstr", self.e.s(text)))
+        return self.lo(self.cstrs[self.current, text])
+
+    def check(self, cond, index):
+        """The check `index` of the current case: a failure prints `fail N` and counts (`fails`); `index` None is
+        the case's unexpected error (`error`)."""
+        e = self.e
+        printf, puts = e.lower(e.fld(e.v("c"), "printf")), e.lower(e.fld(e.v("c"), "puts"))
+        report = (
+            e.call(puts, self.lo("s_error"))
+            if index is None
+            else e.call(printf, e.tup(self.lo("s_fail"), e.mb.as_(e.n(index), self.lo("t_i32"))))
+        )
+        count = e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.mb.as_(e.n(1), self.lo("t_i32"))))
+        return e.if_only(e.not_(cond), e.seq(e.let(self.fresh("fr"), report), count))
 
     def data_ptr(self, data):
-        """The pointer to the constant bytes `data` (a data dependency, bound once), in a body. The values are decoded
-        at the module from one hex string literal by a short loop: a literal of thousands of bytes (a tuple, or a push
-        per byte) is host code the JVM method splitter cannot cut."""
+        """The pointer to the constant bytes `data` (a data dependency, bound once per case), in a body. The values
+        are decoded at the module from one hex string literal by a short loop: a literal of thousands of bytes (a
+        tuple, or a push per byte) is host code the JVM method splitter cannot cut."""
         e = self.e
-        if data not in self.datas:
+        if (self.current, data) not in self.datas:
             name = f"d_{len(self.datas)}"
-            self.datas[data] = name
+            self.datas[self.current, data] = name
             lv, hv = name + "_v", name + "_h"
             nib = e.if_else(
                 e.mb.operator_lt(e.v("__hb"), e.int_of(58)),
                 e.mb.operator_sub(e.v("__hb"), e.int_of(48)),
                 e.mb.operator_sub(e.v("__hb"), e.int_of(87)),
             )
-            self.late.append(e.let(lv, e.list_new(e.mb.types_int())))
-            self.late.append(e.let(hv, e.int_of(-1)))
-            self.late.append(
+            self.late_let(lv, e.list_new(e.mb.types_int()))
+            self.late_let(hv, e.int_of(-1))
+            self.late.setdefault(self.current, []).append(
                 e.foreach(
                     e.call(e.mb.eval_str_utf8(), e.s(data.hex())),
                     "__hb",
@@ -311,27 +333,32 @@ class Suite:
                     ),
                 )
             )
-            self.late.append(
-                e.let(
-                    name,
-                    e.call(
-                        e.fld(e.v("llvm"), "data_dep"),
-                        e.rec(p("name", e.s(name)), p("elem", e.v("t_u8")), p("values", e.v(name + "_v"))),
-                    ),
-                )
+            self.late_let(
+                name,
+                e.call(
+                    e.fld(e.v("llvm"), "data_dep"),
+                    e.rec(p("name", e.s(name)), p("elem", e.v("t_u8")), p("values", e.v(name + "_v"))),
+                ),
             )
-        return e.call(self.lo(self.datas[data]), e.tup())
+        return e.call(self.lo(self.datas[self.current, data]), e.tup())
 
     def case(self, schema, label):
+        if any(c.label == label for c in self.cases):
+            raise ValueError(f"two cases labelled {label}")
         c = Case(self, self.mirrors[schema], label)
         self.cases.append(c)
+        self.current = label
         return c
 
-    def finish(self):
-        """The module's statements: the cases' statements run by `main`."""
-        stmts = [c.stmt() for c in self.cases]
-        self.top.extend(self.late)
-        return self.app.finish([self.e.seq(*stmts)])
+    def finish_case(self, label):
+        """The module's statements for the case `label`: its app, `main` running its statement and returning the
+        number of failed checks."""
+        e = self.e
+        c = next(c for c in self.cases if c.label == label)
+        self.current = label
+        stmt = c.stmt()
+        self.top.extend(self.late.get(label, []))
+        return self.app.entry(e.seq(e.let("fails", e.mb.as_(e.n(0), self.lo("t_i32"))), stmt, e.ret(e.v("fails"))))
 
 
 class Case:
@@ -340,6 +367,7 @@ class Case:
         self.e = suite.e
         self.m = m
         self.label = label
+        self.checks = itertools.count()
         self.stmts = []
         self.recipes = {}
         self.types = {}
@@ -584,8 +612,7 @@ class Case:
             self._materialize(new)
 
     def _check(self, cond):
-        self.stmts.append(self.s.check(cond))
-        self.s.n += 1
+        self.stmts.append(self.s.check(cond, next(self.checks)))
 
     # --- paths ---
 
@@ -729,14 +756,16 @@ class Case:
                 e.eq(e.fld(e.v(err), "offset"), self.i32(-1 if offset is None else offset)),
             ),
         )
+        index = next(self.checks)
         self.stmts.append(
             e.mb.try_catch_finally(
-                e.seq(*arg_stmts, e.let(self.fresh("x"), self._run(fn, prefix, arg)), self.s.check(self.false())),
-                (err, self.lo("err_t"), e.seq(self.s.check(ok))),
+                e.seq(
+                    *arg_stmts, e.let(self.fresh("x"), self._run(fn, prefix, arg)), self.s.check(self.false(), index)
+                ),
+                (err, self.lo("err_t"), e.seq(self.s.check(ok, index))),
                 None,
             )
         )
-        self.s.n += 1
 
     def write_err(self, value, kind, node, prefix=""):
         stmts, x = self.value(iby_mirror.root_type(self.m, prefix), value)
@@ -928,15 +957,22 @@ class Case:
             self._check(self.bytes_same(e.v(out), e.v(src)))
         self.deferred = []
         return e.mb.try_catch_finally(
-            e.seq(*self.stmts), (self.fresh("err"), self.lo("err_t"), e.seq(self.s.check(self.false()))), None
+            e.seq(*self.stmts), (self.fresh("err"), self.lo("err_t"), e.seq(self.s.check(self.false(), None))), None
         )
+
+
+def check_labels(suite, spec):
+    """The cases the scripts made are exactly the registered apps' (iby_llvm_cases.Suite `spec`)."""
+    made = sorted(c.label for c in suite.cases)
+    if made != sorted(spec.labels):
+        raise ValueError(f"the cases made {made} differ from the labels registered {sorted(spec.labels)}")
 
 
 def shared(c, m, label):
     """A case over the mirror `m` sharing `c`'s statements, bindings and checks."""
     o = Case(c.s, m, label)
     o.stmts, o.recipes, o.types, o.live, o.data, o.deferred = c.stmts, c.recipes, c.types, c.live, c.data, c.deferred
-    o.pybytes = c.pybytes
+    o.pybytes, o.checks = c.pybytes, c.checks
     return o
 
 

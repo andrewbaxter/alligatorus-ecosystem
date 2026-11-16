@@ -1,5 +1,5 @@
-"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then `pass` or `fail` for
-each check on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through the slice, sub-slice length and element, write
+"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of failed
+checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through the slice, sub-slice length and element, write
 through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
@@ -8,7 +8,7 @@ neither the pointer type nor the other vec type takes the value for its own."""
 
 from ..root_mode import APP, root_mode_finish
 from .. import apps
-from ..apps import llvm_check, llvm_setup, llvm_top
+from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 
 ERR_CAST = "err_cast"
 
@@ -37,7 +37,8 @@ def module(e, mode):
     )
 
     top = []
-    puts = llvm_top(e, top, setup)
+    printf = llvm_top(e, top, setup)
+    puts = e.lower(e.fld(e.v("c"), "puts"))
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     for vname, elem in [("ints", "t_i32"), ("bytes", "t_u8"), ("bits", "t_i1")]:
         top.append(e.let(vname, e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
@@ -50,7 +51,7 @@ def module(e, mode):
         )
     )
 
-    check = llvm_check(e, puts, lambda name: _lo(e, name))
+    check = llvm_check(e, printf, lambda name: _lo(e, name))
 
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
@@ -146,7 +147,7 @@ def module(e, mode):
         check(e.eq(method("v", "at", e.n(4)), e.n(6))),
     )
     if mode == APP:
-        body = e.seq(checks, e.ret(e.n(0)))
+        body = llvm_fails_body(e, [checks], lambda name: _lo(e, name))
     elif mode == ERR_CAST:
         body = e.seq(
             e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
