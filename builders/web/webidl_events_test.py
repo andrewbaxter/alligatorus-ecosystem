@@ -8,7 +8,7 @@ and sets it as the body's `data-key` attribute (tests/web/webidl-events-test.att
 
 from ..collections import closure_wasm
 from ..eco_mb import p
-from ..target_mb import conv
+from ..target_mb import conv, module_must
 from ..wasm.kit import Kit
 from ..wasm.wat import bind_types
 
@@ -399,5 +399,5 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

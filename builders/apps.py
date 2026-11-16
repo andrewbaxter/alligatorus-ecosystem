@@ -125,7 +125,7 @@ def wasi_finish(e, top, lo, checks):
 def wasi_entry(e, top, body):
     """The `_start` export running `body`, then the build."""
     top.append(func(e, "wasm", "m", "_start", [], "start_fn_t", body, "export_fn"))
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
 
 
 def llvm_setup(e, setup):

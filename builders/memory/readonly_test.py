@@ -4,6 +4,7 @@ read-only value, and a sealed value after sealing, which must fail to compile.""
 
 from ..root_mode import APP, root_mode_finish
 from ..apps import llvm_setup, llvm_top
+from .. import target_mb as tm
 
 ERR_RO = "err_ro"
 ERR_SEALED = "err_sealed"
@@ -84,5 +85,5 @@ def module(e, mode):
     if mode == APP:
         top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
     else:
-        top.append(e.call(e.mb.log(), e.fld(e.call_m0(e.v("ll"), "render"), "ir")))
+        top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     return top

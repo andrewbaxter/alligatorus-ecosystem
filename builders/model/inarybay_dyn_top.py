@@ -4,23 +4,9 @@
 from ..eco_mb import p
 from ..target_mb import body, code_none, code_t, cv_of, errs_t, graft, loc, t
 from .inarybay_dyn_code import _new_writer, _offset
-from .inarybay_dyn_gen import (
-    G,
-    S,
-    cell_set,
-    args,
-    codec_spec,
-    ib,
-    ib_call,
-    key,
-    lo,
-    lo_key,
-    push_code,
-    ret_code,
-    seq_codes,
-    up,
-)
+from .inarybay_dyn_gen import cell_set, codec_spec
 from .gen import cf_impl
+from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up
 
 
 def _root_lets(e, L):

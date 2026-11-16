@@ -31,13 +31,6 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def _fn_t(e, lib, params, ret):
-    return e.call(
-        e.fld(e.v(lib), "fn"),
-        e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
-    )
-
-
 def _json_lets(e, top, lib_file, read, write):
     """The parser over `read` and the writer over `write`, as top-level values the body lowers."""
     top.append(e.let("json", e.import_local("json", lib_file)))
@@ -122,7 +115,7 @@ def _llvm(e, mode):
     setup.append(e.let("json", e.import_local("json", "json-llvm.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
-    setup.append(e.let("main_fn_t", _fn_t(e, "llvm", [], "t_i32")))
+    setup.append(e.let("main_fn_t", tm.lib_fn_t(e, "llvm", [], "t_i32")))
     setup.append(e.let("null", e.call_m(e.v("ll"), "null", e.tup())))
     setup.append(e.let("read_t", e.fld(e.v("json"), "read_t")))
     setup.append(e.let("write_t", e.fld(e.v("json"), "write_t")))
@@ -186,8 +179,8 @@ def _wasm(e):
     setup.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
     bind_types(e, setup)
     setup.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-    setup.append(e.let("start_fn_t", _fn_t(e, "wasm", [], "t_void")))
-    setup.append(e.let("flush_fn_t", _fn_t(e, "wasm", [], "t_void")))
+    setup.append(e.let("start_fn_t", tm.lib_fn_t(e, "wasm", [], "t_void")))
+    setup.append(e.let("flush_fn_t", tm.lib_fn_t(e, "wasm", [], "t_void")))
     setup.append(e.let("read_t", e.fld(e.v("json"), "read_t")))
     setup.append(e.let("write_t", e.fld(e.v("json"), "write_t")))
     for name in ["fd_read", "fd_write", "proc_exit"]:
@@ -362,7 +355,7 @@ def _wasm(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top
 
 

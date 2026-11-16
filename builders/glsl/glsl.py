@@ -4724,7 +4724,7 @@ def _def_data(e, x):
             e.p("artifact_exporter", tm.artifact_exporter_impl(e, "gval")),
         )
     )
-    tm.module_defs(e, x, "gdef", "glsl definition")
+    tm.def_record(e, x, "gdef", "glsl definition", [("id", tm.unique_t(e)), ("ref", tm.str_(e))])
     def_obj(
         e,
         x,

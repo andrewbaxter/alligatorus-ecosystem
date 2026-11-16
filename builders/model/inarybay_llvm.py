@@ -1,0 +1,122 @@
+"""inarybay-llvm.atz: readers and writers generated from an inarybay.atz schema for the llvm target, over the
+model's llvm data structures (themodel-llvm.atz).
+
+`build_h({xx, loc, schema, graph})` (a failing host function; `graph` the themodel-llvm graph of the model the
+schema's objects and enums name, `xx` the context the code is made in) validates the schema and yields a codec (a
+host object: lowered into the code that uses it). A schema is records, never a constant: a module builds its schema
+and calls `build_h` in a constant function's body (themodel-llvm's `build_h` makes the graph there too) and yields
+the codec, lowered. Its
+functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
+`read`, `iby_read_<prefix>(src, at)` reads the scope's root from the byte vec `src` (borrowed) from the index `at`
+(an `eof` error unless it is within `src`) and yields `{value, pos}` (the value, owned, and where it ended); with
+`write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
+`iby_pread_<id>(data, end, pos, <params>)` -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)` -> a new owned byte
+vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct
+or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
+`read((codec, prefix, src))` -> `{value, pos}` (from the start of `src`) and `write((codec, prefix, v))` -> a new
+owned byte vec call them.
+
+What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
+a function's body fail (the error of the code using the function) on a procedure's parameter taken into a
+structure, on a comparison (`assert_eq`, a derived producer that lost) of values of a type without one, and on a net
+read after a structure took its value.
+
+They throw `error.type` (an llvm exception): `{kind, node, offset}`, `node` the id of the failing node (a C
+string), `offset` the byte offset where it started reading (-1 for a write error), `kind` a union (`error.kind`)
+of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
+`unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
+len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a position,
+`bits` 31) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`,
+`region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
+string). `error.make` holds each kind's constructor (`error.make.custom`, ...), `error.payloads` the payload record
+types.
+
+A node's function (a function value called by the generated code: an llvm function or a constant function) takes
+one record; `ctx` is `ctx.type` `{node, offset, writing}` (`offset` -1 writing), `inputs`/`context` the value of
+the node's single input (context input), a tuple of them in creation order when there are several, `()` when there
+are none (a written value is a borrow):
+- `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
+  tuple; nothing without inputs);
+- `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte
+  pointer, `len` the bytes left in the region) -> `{value, len}` (`len` the bytes it consumed); write `{ctx, out,
+  value, context}` (`out` the node's bytes, a mutably borrowed byte vec) -> the inputs;
+- `derive`: `{ctx, context}` -> the value, in both passes; `check`: `{ctx, inputs}` (its context inputs) when
+  reading; `computed`: check `{ctx, inputs, context}` when reading, compute `{ctx, context}` -> the inputs when
+  writing.
+A function fails by throwing `error.type` (`custom` its own kind).
+
+Generation follows the crate as inarybay-dynamic.atz does: each pass is a traversal of each scope's nodes in
+`inarybay.order`, each node's code emitted once after its dependencies'. Each scope run keeps its state in a local
+record (inarybay_llvm_gen.py); a nested scope's code is a block inside its parent's, reading the input in place
+(an isolated region, a sized or scanned one, bounds the input and is a stream root of its own), writing into a
+buffer of its own (its block's value), the regions placed at a position written last into the stream root's bytes.
+Values read are owned by the structure they end in (bytes copied out of the input); values written are read in
+place from the value given (a nested scope's root is its parent's value, a field, an element or a match's payload,
+never moved out of it).
+"""
+
+from ..core import values
+from ..eco_mb import p
+from ..target_mb import bind_value_aspects
+from . import inarybay, inarybay_llvm_gen, inarybay_llvm_nodes, inarybay_llvm_rt, themodel, themodel_llvm
+
+FILE = "inarybay-llvm.atz"
+
+
+def module(e):
+    top = []
+    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
+    top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
+    top.append(e.let("ib", e.import_local("ib", inarybay.FILE)))
+    top.append(e.let("lib", e.import_local("llvm", themodel_llvm.LLVM_FILE)))
+    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(e.let("values", e.import_local("values", values.FILE)))
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
+    bind_value_aspects(e, top)
+    top.append(e.let("d", e.define()))
+    top.append(e.option_type_let())
+    inarybay_llvm_rt.types(e, top)
+    inarybay_llvm_rt.errors(e, top)
+    inarybay_llvm_rt.runtime(e, top)
+    for name in inarybay_llvm_gen.CONST_FNS:
+        top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s("inarybay_llvm." + name))))
+    # the host functions are declared before any body (bodies capture the functions they lower when defined)
+    for name in ["collect", "slots_of", "build_h"]:
+        top.append(e.let(name + "_b", e.def_func(e.v("d"), "inarybay_llvm." + name)))
+        top.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+    inarybay_llvm_gen.codec_object(e, top)
+    inarybay_llvm_gen.slots_object(e, top)
+    inarybay_llvm_gen.collect(e, top)
+    inarybay_llvm_gen.build(e, top)
+    inarybay_llvm_gen.scopes(e, top)
+    inarybay_llvm_gen.values(e, top)
+    inarybay_llvm_nodes.fn_eval(e, top)
+    inarybay_llvm_nodes.node(e, top)
+    inarybay_llvm_nodes.fn_args(e, top)
+    inarybay_llvm_gen.tops(e, top)
+    inarybay_llvm_gen.sugar(e, top)
+    top.append(e.finish(e.v("d")))
+    kinds = inarybay_llvm_rt.ERROR_KINDS
+    top.append(
+        e.ret(
+            e.rec(
+                p("codec", e.rec(p("type", e.fld(e.v("codec"), "type")))),
+                p(
+                    "error",
+                    e.rec(
+                        p("type", e.v("err_t")),
+                        p("kind", e.v("ekind_t")),
+                        p("make", e.rec(*[p(k, e.v("ek_" + k)) for k in kinds])),
+                        p("payloads", e.rec(*[p(k, e.v("ekp_" + k)) for k, fs in kinds.items() if fs])),
+                    ),
+                ),
+                p("ctx", e.rec(p("type", e.v("ctx_t")))),
+                p("build_h", e.v("build_h")),
+                p("read", e.fld(e.v("read_b"), "func")),
+                p("write", e.fld(e.v("write_b"), "func")),
+            )
+        )
+    )
+    return top

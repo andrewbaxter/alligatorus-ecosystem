@@ -1,7 +1,8 @@
 """wat-multi-test.atz: a WASI app checking wat-2.0.atz's multi-value (tuple) results where the values are consumed
 straight off the stack: a call's pair result as the argument of another call (alone and beside another argument),
-bound first, chosen by an if/else, returned through a labeled block, and the projections of two unbound results
-spliced into one argument tuple; its exit status is the number of failed checks."""
+bound first, chosen by an if/else, returned through a labeled block, the last component of an unbound (i32, i64)
+result as an operator's operand (the unused earlier component dropped under the pending later one), and the
+projections of two unbound results spliced into one argument tuple; its exit status is the number of failed checks."""
 
 from .. import target_mb as tm
 
@@ -17,6 +18,8 @@ def module(e):
             e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
         )
     )
+    setup.append(e.let("t_i64", e.fld(e.v("wasm"), "i64")))
+    setup.append(e.let("mixed_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i64")))))
     # a slice of bytes: the target's (ptr(u8), i32) tuple viewed as its own type, its parts the places `data`, `len`
     setup.append(e.let("slice", e.import_local("slice", "slice-wasm.atz")))
     setup.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
@@ -25,6 +28,7 @@ def module(e):
     for name, params, ret in [
         ("start_fn_t", [], "t_void"),
         ("pair_fn_t", ["t_i32"], "pair_t"),
+        ("mixed_fn_t", ["t_i32"], "mixed_t"),
         ("diff_fn_t", ["pair_t"], "t_i32"),
         ("diff2_fn_t", ["t_i32", "pair_t"], "t_i32"),
         ("quad_fn_t", ["t_i32", "t_i32", "t_i32", "t_i32"], "t_i32"),
@@ -92,6 +96,24 @@ def module(e):
                 e.mb.operator_add(
                     e.mb.operator_mul(e.v("a"), e.n(100)),
                     e.mb.operator_sub(e.mb.field(e.v("p"), e.n(1)), e.mb.field(e.v("p"), e.n(0))),
+                )
+            ),
+        )
+    )
+
+    # mixed(n) = (n, n * 3 as i64)
+    top.append(
+        func(
+            e,
+            "wasm",
+            "m",
+            "mixed",
+            ["n"],
+            "mixed_fn_t",
+            returning(
+                e.mb.as_(
+                    e.tup(e.v("n"), e.call(e.fld(e.mb.operator_mul(e.v("n"), e.n(3)), "wrap"), lo("t_i64"))),
+                    lo("mixed_t"),
                 )
             ),
         )
@@ -216,6 +238,10 @@ def module(e):
                     e.n(2),
                 )
             ),
+            # the last component of an unbound result as an operand, the earlier one unused (dropped below it)
+            e.let("k", e.mb.as_(e.n(14), lo("t_i64"))),
+            check(e.mb.operator_gt(e.mb.field(e.call(lo("mixed"), i32(5)), e.n(1)), e.v("k"))),
+            check(e.eq(e.mb.field(e.call(lo("mixed"), i32(5)), e.n(1)), e.mb.operator_add(e.v("k"), e.n(1)))),
             # the projections of two unbound pair results spliced into one argument tuple, in call order
             check(
                 e.eq(

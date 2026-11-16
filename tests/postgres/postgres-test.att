@@ -1,0 +1,11 @@
+{
+  "module": "../../code/postgres/postgres-test.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "postgres-test.sh"
+  ]
+}

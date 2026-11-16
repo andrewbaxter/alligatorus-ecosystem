@@ -8,11 +8,20 @@ number of the first step whose count was wrong (100 + the number for a count che
   bound out of the record (moved); the record bound to another, passed by value, read from a temporary;
 - the owned type over the record (`orec`): the same, plus `move()`, the field assigned, the value passed to an owned
   parameter; an owned type over a record with no owned field bound to another (nothing drops);
-- owned bindings: bound to another, passed to an owned parameter;
+- owned bindings: bound to another, passed to an owned parameter; an owned block borrowed whole twice; an owned
+  record borrowed whole, read through the borrow (a field, a field borrowed, a field bound: a borrow), the record
+  read after, passed to a function taking its borrow (a field read, a field borrowed there) directly and as a
+  bound borrow, and read after; an owned record borrowed whole mutably, a field read and assigned through the
+  borrow (the old block drops at once), the whole record assigned through it (the old record drops at once); an
+  owned vec borrowed whole;
 - partial moves: a field moved out in both branches, revived by assignment, moved out of a parameter in the callee;
   the whole record assigned; a record with two owned fields bound and passed;
 - unions: matched with the payload moved into the case, assigned, passed, matched with the payload left alone, a
-  temporary matched, a union over the block itself matched (with and without arm values);
+  temporary matched, a union over the block itself matched (with and without arm values); a union holding a record
+  borrowed whole and matched through the borrow (the payload a derived reference: a field read, a field borrowed);
+  a union holding that union borrowed whole, matched and the payload matched again (as it is, cast to the inner
+  union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow, directly and through a whole borrow
+  of the vec (the mutable element place borrowed shared);
 - a declared record (`record_declare`/`record_impl`), a vec, an option and a union holding a record;
 - an owned vec of records (values.atz's element aspect): the element read in place (a field, a borrow of the owned
   field), assigned (the old element drops at once), the owned field bound out of it (moved), popped (the option owns
@@ -23,12 +32,21 @@ number of the first step whose count was wrong (100 + the number for a count che
   temporaries, a nested call's result returned, a result over two inputs.
 
 ERR_<step> (llvm) builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
-moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); a
-union used whole after a case moved its payload out (`umuse`); a vec element bound in place (`vbind`); lifetime
-functions: two mutable results of one owner at once (`lftwo`), the owner reassigned while a result lives (`lfset`), a
-local's borrow returned (`lfbad`), a nested call's result held while the owner is used again (`lfnest2`), one of two
-inputs reassigned while the result lives (`lftwoin2`), a shared input as a mutable result (`lfrefmut`), a call over
-a call's result held while the owner is used again (`lfchain`: the inner result's loans carry over).
+moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); an
+owned option field moved out with `move()` twice (`fmv2`), in one branch only (`fmvbr1`) or the record used whole
+after it (`fmvw`); a union used whole after a case moved its payload out (`umuse`); a field taken as owned (moved
+out) through a whole borrow of the record (`bwmv`) or through a borrowed record parameter (`bpmv`); a union's record
+payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through a whole borrow of the union; a temporary
+owned record passed directly to a parameter taking its borrow (`ptmp`: a borrow needs a binding); a vec element
+bound in place (`vbind`); lifetime functions: two mutable results of one owner at once (`lftwo`), the owner
+reassigned while a result lives (`lfset`), a local's borrow returned (`lfbad`), a nested call's result held while
+the owner is used again (`lfnest2`), one of two inputs reassigned while the result lives (`lftwoin2`), a shared
+input as a mutable result (`lfrefmut`), a call over a call's result held while the owner is used again (`lfchain`:
+the inner result's loans carry over).
+
+A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type computes its `ref` for
+it), so a whole borrow of a plain record with an owned field arises only through parameters and element views
+(`own_pref`, the vec steps), not through `as`.
 """
 
 from .. import target_mb as tm
@@ -53,6 +71,14 @@ ERR_STEPS = [
     "lftwoin2",
     "lfrefmut",
     "lfchain",
+    "fmv2",
+    "fmvbr1",
+    "fmvw",
+    "bwmv",
+    "bpmv",
+    "ptmp",
+    "ubwmv",
+    "ubfmv",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -65,6 +91,13 @@ RUN_STEPS = [
     ("tmp", 1),
     ("own", 1),
     ("own_ref", 1),
+    ("blk_wref", 1),
+    ("own_wref", 1),
+    ("own_pref", 1),
+    ("own_prefb", 1),
+    ("own_wmut", 2),
+    ("own_wmset", 2),
+    ("vwref", 1),
     ("own_bind", 1),
     ("own_mv", 1),
     ("own_pass", 1),
@@ -86,11 +119,29 @@ RUN_STEPS = [
     ("utmp", 1),
     ("ubm", 1),
     ("ubv", 1),
+    ("uwref", 1),
+    ("uwmut", 1),
+    ("uwmut_own", 2),
+    ("vuref", 1),
+    ("vuwref", 1),
+    ("uuwref", 1),
+    ("uuwref_as", 1),
     ("decl", 1),
     ("vec", 1),
     ("opt", 1),
     ("oloop", 1),
     ("union", 1),
+    ("ubound", 1),
+    ("obound", 1),
+    ("vbound", 1),
+    ("ropt", 1),
+    ("ropt_mv", 1),
+    ("ropt_pass", 1),
+    ("ropt_tu", 1),
+    ("ropt_wref", 1),
+    ("ropt_u", 1),
+    ("ropt_fmv", 1),
+    ("ropt_fmvb", 1),
     ("vown", 1),
     ("vat", 1),
     ("vref", 1),
@@ -190,6 +241,7 @@ def module(e, kind, mode=APP):
     top.append(e.let("rows", e.call(e.fld(e.v("vec"), "type"), e.v("rec_t"))))
     top.append(e.let("rows_new", e.fld(e.v("rows"), "new")))
     top.append(e.let("rows_own", e.fld(e.v("rows"), "own")))
+    top.append(e.let("rows_ref", e.fld(e.v("rows"), "ref")))
     top.append(e.let("option", e.import_local("option", "option-wasm.atz" if wasm else "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
     top.append(e.let("orow_some", e.fld(e.v("orow"), "some")))
@@ -210,6 +262,13 @@ def module(e, kind, mode=APP):
     )
     top.append(e.let("u_row", e.call(e.fld(e.fld(e.v("ui"), "make"), "get"), e.s("row"))))
     top.append(e.let("u_t", e.fld(e.v("ui"), "type")))
+    # the union's whole borrow (lifetimes.atz's `ref` over it: it reads as its tuple) and a vec of unions
+    top.append(e.let("u_ref", e.fld(e.v("ui"), "ref")))
+    top.append(e.let("u_mut", e.fld(e.v("ui"), "mut")))
+    top.append(e.let("urows", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
+    top.append(e.let("urows_new", e.fld(e.v("urows"), "new")))
+    top.append(e.let("urows_own", e.fld(e.v("urows"), "own")))
+    top.append(e.let("urows_ref", e.fld(e.v("urows"), "ref")))
     top.append(e.let("ud2", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("b"), e.s("n")))))
     top.append(
         e.let(
@@ -224,8 +283,48 @@ def module(e, kind, mode=APP):
         )
     )
     top.append(e.let("u_b", e.call(e.fld(e.fld(e.v("ui2"), "make"), "get"), e.s("b"))))
+    # a union holding the union over the record (nested owned unions), and its whole borrow
+    top.append(e.let("ud4", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("u"), e.s("none")))))
+    top.append(
+        e.let(
+            "ui4",
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(
+                    e.p("union", e.fld(e.v("ud4"), "raw")),
+                    e.p("payloads", e.rec(e.p("u", e.v("u_t")), e.p("none", e.fld(lib, "unit")))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("u_u", e.call(e.fld(e.fld(e.v("ui4"), "make"), "get"), e.s("u"))))
+    top.append(e.let("uu_ref", e.fld(e.v("ui4"), "ref")))
+    # a record holding an option of an owned block, and a union over it
+    top.append(e.let("oblk", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
+    top.append(e.let("oblk_some", e.fld(e.v("oblk"), "some")))
+    top.append(
+        e.let(
+            "ropt_t",
+            e.call(e.fld(lib, "record"), e.rec(e.p("o", e.fld(e.v("oblk"), "type")), e.p("n", e.v("t_i32")))),
+        )
+    )
+    top.append(e.let("ud3", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("ro"), e.s("none")))))
+    top.append(
+        e.let(
+            "ui3",
+            e.call(
+                e.fld(e.v("union"), "impl"),
+                e.rec(
+                    e.p("union", e.fld(e.v("ud3"), "raw")),
+                    e.p("payloads", e.rec(e.p("ro", e.v("ropt_t")), e.p("none", e.fld(lib, "unit")))),
+                ),
+            ),
+        )
+    )
+    top.append(e.let("u_ro", e.call(e.fld(e.fld(e.v("ui3"), "make"), "get"), e.s("ro"))))
     top.append(fn_dep("usink", ["q"], ["u_t"], "t_void", e.seq()))
     top.append(fn_dep("sink", ["q"], ["rec_t"], "t_void", e.seq()))
+    top.append(fn_dep("rosink", ["q"], ["ropt_t"], "t_void", e.seq()))
     top.append(fn_dep("take_a", ["q"], ["rec_t"], "t_void", e.seq(e.let("qa", e.fld(e.v("q"), "a")))))
     top.append(fn_dep("bsink", ["q"], ["blk_type"], "t_void", e.seq()))
     top.append(
@@ -254,6 +353,26 @@ def module(e, kind, mode=APP):
     for f in ["type", "own"]:
         top.append(e.let("oprec_" + f, e.fld(e.v("oprec"), f)))
     top.append(fn_dep("osink", ["q"], ["orec_type"], "t_void", e.seq()))
+    top.append(
+        fn_dep(
+            "osinkr",
+            ["q"],
+            ["orec_ref"],
+            "t_void",
+            e.seq(e.let("qn", e.fld(e.v("q"), "n")), e.let("qa", e.mb.as_(e.fld(e.v("q"), "a"), _lo(e, "blk_ref")))),
+        )
+    )
+    if err == "bpmv":
+        # a field taken as owned through a borrowed record parameter
+        top.append(
+            fn_dep(
+                "pmv",
+                ["q"],
+                ["orec_ref"],
+                "t_void",
+                e.seq(e.let("x", e.mb.as_(e.fld(e.v("q"), "a"), _lo(e, "blk_type")))),
+            )
+        )
 
     def block():
         heap = e.fld(_lo(e, "heap"), "malloc") if wasm else e.fld(_lo(e, "c"), "malloc")
@@ -272,6 +391,8 @@ def module(e, kind, mode=APP):
     top.append(fn_dep("mkr", [], [], "rec_t", e.seq(e.let("r", row()), e.ret(e.v("r")))))
     # lifetime functions (lifetimes.atz)
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("ropt_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("ropt_t"))))
+    # a borrow type over the plain record holding an owned option field
 
     def lfunc(name, params, types, ret, body_):
         """A lifetime function `name`: each borrow parameter an input at its own level, the result the output."""
@@ -304,11 +425,29 @@ def module(e, kind, mode=APP):
     def ovec():
         return e.let("v", e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own")))
 
+    def fmove():
+        return e.call(e.fld(e.fld(e.v("r"), "o"), "move"), e.tup())
+
+    def ropt():
+        return e.mb.as_(
+            e.rec(e.p("o", e.call(_lo(e, "oblk_some"), block())), e.p("n", e.mb.as_(e.n(1), _lo(e, "t_i32")))),
+            _lo(e, "ropt_t"),
+        )
+
     def push():
         return e.call(e.fld(e.v("v"), "push"), row())
 
     def at0():
         return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
+
+    def uvec():
+        return e.let("v", e.mb.as_(e.call(_lo(e, "urows_new"), e.tup()), _lo(e, "urows_own")))
+
+    def upush():
+        return e.call(e.fld(e.v("v"), "push"), e.call(_lo(e, "u_row"), row()))
+
+    def uat0(v):
+        return e.call(e.fld(v, "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
 
     def i32(n):
         return e.mb.as_(e.n(n), _lo(e, "t_i32"))
@@ -339,6 +478,59 @@ def module(e, kind, mode=APP):
             "own": e.seq(e.let("r", row("orec_own"))),
             "own_ref": e.seq(
                 e.let("r", row("orec_own")), e.let("b", e.mb.as_(e.fld(e.v("r"), "a"), _lo(e, "blk_ref")))
+            ),
+            "own_wref": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                e.let("n", e.fld(e.v("b"), "n")),
+                e.let("ba", e.mb.as_(e.fld(e.v("b"), "a"), _lo(e, "blk_ref"))),
+                e.let("bb", e.fld(e.v("b"), "a")),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            "own_pref": e.seq(e.let("r", row("orec_own")), call("osinkr", e.v("r")), e.let("n2", e.fld(e.v("r"), "n"))),
+            "own_prefb": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                call("osinkr", e.v("b")),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            # a mutable whole borrow: a field read and assigned through it (the old block drops at once), a field
+            # borrowed through it, the record read after
+            "own_wmut": e.seq(
+                e.let("r", row("orec_own")),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_mut"))),
+                    e.let("n", e.fld(e.v("b"), "n")),
+                    e.mb.set(e.fld(e.v("b"), "a"), block()),
+                    mid(1),
+                    e.let("ba", e.mb.as_(e.fld(e.v("b"), "a"), _lo(e, "blk_ref"))),
+                ),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            # the whole record assigned through a mutable whole borrow (the old record drops at once)
+            "own_wmset": e.seq(
+                e.let("r", row("orec_own")),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_mut"))),
+                    e.mb.set(e.v("b"), row("orec_own")),
+                    mid(1),
+                ),
+                e.let("n2", e.fld(e.v("r"), "n")),
+            ),
+            # a temporary owned record passed directly to a parameter taking its borrow: refused (a borrow needs a
+            # binding, or the owner moves into an owned parameter)
+            "ptmp": e.seq(call("osinkr", row("orec_own"))),
+            "bpmv": e.seq(e.let("r", row("orec_own")), call("pmv", e.v("r"))),
+            "bwmv": e.seq(
+                e.let("r", row("orec_own")),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "orec_ref"))),
+                e.let("x", e.mb.as_(e.fld(e.v("b"), "a"), _lo(e, "blk_type"))),
+            ),
+            "vwref": e.seq(ovec(), push(), e.let("b", e.mb.as_(e.v("v"), _lo(e, "rows_ref")))),
+            "blk_wref": e.seq(
+                e.let("x", block()),
+                e.let("p", e.mb.as_(e.v("x"), _lo(e, "blk_ref"))),
+                e.let("p2", e.mb.as_(e.v("x"), _lo(e, "blk_ref"))),
             ),
             "own_bind": e.seq(e.let("r", row("orec_own")), e.let("b", e.fld(e.v("r"), "a"))),
             "own_mv": e.seq(e.let("r", row("orec_own")), e.let("r2", e.v("r"))),
@@ -390,6 +582,99 @@ def module(e, kind, mode=APP):
                 e.let("u", call("u_b", block())),
                 e.let("t", e.match_of(e.v("u"), "it", None, e.p("b", i32(1)), e.p("n", i32(0)))),
             ),
+            # a union holding a record borrowed whole, matched through the borrow: the payload is a reference derived
+            # from it (a field read, a field borrowed), the union read after
+            "uwref": e.seq(
+                e.let("u", call("u_row", row())),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_ref"))),
+                    match_row(
+                        e.v("b"),
+                        e.seq(
+                            e.let("n", e.fld(e.v("it"), "n")),
+                            e.let("ba", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_ref"))),
+                        ),
+                    ),
+                ),
+                match_row(e.v("u"), e.seq()),
+            ),
+            # a union matched through a mutable whole borrow: the payload's plain field assigned, its owned field
+            # replaced (the old block destroyed at once), in place: the union read after holds the new values
+            "uwmut": e.seq(
+                e.let("u", call("u_row", row())),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_mut"))),
+                    match_row(e.v("b"), e.mb.set(e.fld(e.v("it"), "n"), e.mb.as_(e.n(7), _lo(e, "t_i32")))),
+                ),
+                match_row(e.v("u"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            "uwmut_own": e.seq(
+                e.let("u", call("u_row", row())),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_mut"))),
+                    match_row(e.v("b"), e.seq(e.mb.set(e.fld(e.v("it"), "a"), block()), mid(1))),
+                ),
+                match_row(e.v("u"), e.seq()),
+            ),
+            # the payload taken whole (`ubwmv`) or its owned field taken (`ubfmv`) through the borrow: refused
+            "ubwmv": e.seq(
+                e.let("u", call("u_row", row())),
+                e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_ref"))),
+                match_row(e.v("b"), e.seq(e.let("x", e.mb.as_(e.v("it"), _lo(e, "rec_t"))))),
+            ),
+            "ubfmv": e.seq(
+                e.let("u", call("u_row", row())),
+                e.let("b", e.mb.as_(e.v("u"), _lo(e, "u_ref"))),
+                match_row(e.v("b"), e.seq(e.let("x", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_type"))))),
+            ),
+            # an element of a vec of unions (the element's place) borrowed shared and matched through the borrow,
+            # directly and reached through a whole borrow of the vec (a mutable element place, borrowed shared)
+            "vuref": e.seq(
+                uvec(),
+                upush(),
+                e.let("b", e.mb.as_(uat0(e.v("v")), _lo(e, "u_ref"))),
+                match_row(e.v("b"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            # a union holding an owned union borrowed whole, matched through the borrow and the payload (a reference
+            # derived from it) matched again, as it is and cast to the inner union's borrow; the union read after
+            "uuwref": e.seq(
+                e.let("u", call("u_u", call("u_row", row()))),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "uu_ref"))),
+                    e.match_of(
+                        e.v("b"),
+                        "ot",
+                        None,
+                        e.p("u", match_row(e.v("ot"), e.seq(e.let("n", e.fld(e.v("it"), "n"))))),
+                        e.p("none", e.seq()),
+                    ),
+                ),
+                e.match_of(e.v("u"), "ot", None, e.p("u", e.seq()), e.p("none", e.seq())),
+            ),
+            "uuwref_as": e.seq(
+                e.let("u", call("u_u", call("u_row", row()))),
+                e.seq(
+                    e.let("b", e.mb.as_(e.v("u"), _lo(e, "uu_ref"))),
+                    e.match_of(
+                        e.v("b"),
+                        "ot",
+                        None,
+                        e.p(
+                            "u",
+                            match_row(e.mb.as_(e.v("ot"), _lo(e, "u_ref")), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+                        ),
+                        e.p("none", e.seq()),
+                    ),
+                ),
+                e.match_of(e.v("u"), "ot", None, e.p("u", e.seq()), e.p("none", e.seq())),
+            ),
+            "vuwref": e.seq(
+                uvec(),
+                upush(),
+                e.let("vr", e.mb.as_(e.v("v"), _lo(e, "urows_ref"))),
+                e.let("b", e.mb.as_(uat0(e.v("vr")), _lo(e, "u_ref"))),
+                match_row(e.v("b"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+            ),
             "decl": e.seq(e.let("r", row("decl_t"))),
             "vec": e.seq(e.let("v", call("rows_new")), push()),
             "opt": e.seq(e.let("o", call("orow_some", row()))),
@@ -413,6 +698,37 @@ def module(e, kind, mode=APP):
                 ),
             ),
             "union": e.seq(e.let("u", call("u_row", row()))),
+            # a bound record with an owned field moved into a union, an option and a vec
+            "ubound": e.seq(e.let("r", row()), e.let("u", call("u_row", e.v("r")))),
+            "obound": e.seq(e.let("r", row()), e.let("o", call("orow_some", e.v("r")))),
+            "vbound": e.seq(e.let("r", row()), ovec(), e.call(e.fld(e.v("v"), "push"), e.v("r"))),
+            # a record holding an option of an owned value: bound, moved, passed, put in a union
+            "ropt": e.seq(e.let("r", ropt())),
+            "ropt_mv": e.seq(e.let("r", ropt()), e.let("r2", e.v("r"))),
+            "ropt_pass": e.seq(e.let("r", ropt()), call("rosink", e.v("r"))),
+            "ropt_tu": e.seq(e.let("u", call("u_ro", ropt()))),
+            # a module-level borrow type of a plain record holding an owner (`lt.ref_type`): the whole record read
+            # through it, a field of it a borrow of the owner part
+            "ropt_wref": e.seq(
+                e.let("r", ropt()),
+                e.let("b", e.mb.as_(e.v("r"), _lo(e, "ropt_ref"))),
+                e.let("bn", e.fld(e.v("b"), "n")),
+                e.let("bo", e.fld(e.v("b"), "o")),
+            ),
+            "ropt_u": e.seq(e.let("r", ropt()), e.let("u", call("u_ro", e.v("r")))),
+            # the owned option field moved out (`move()` on the field's reference) and its payload moved into the case
+            "ropt_fmv": e.seq(
+                e.let("r", ropt()),
+                e.match_of(fmove(), "fb", None, e.p("some", e.seq(e.let("fb2", e.v("fb")))), e.p("none", e.seq())),
+            ),
+            # moved out in both branches
+            "ropt_fmvb": e.seq(
+                e.let("r", ropt()),
+                e.if_else(e.eq(cell(), e.n(base)), e.seq(e.let("x", fmove())), e.seq(e.let("y", fmove()))),
+            ),
+            "fmv2": e.seq(e.let("r", ropt()), e.let("x", fmove()), e.let("y", fmove())),
+            "fmvbr1": e.seq(e.let("r", ropt()), e.if_only(e.eq(cell(), e.n(base)), e.seq(e.let("x", fmove())))),
+            "fmvw": e.seq(e.let("r", ropt()), e.let("x", fmove()), call("rosink", e.v("r"))),
             "vown": e.seq(ovec(), push()),
             "vat": e.seq(ovec(), push(), e.let("k", e.fld(at0(), "n"))),
             "vref": e.seq(ovec(), push(), e.let("b", e.mb.as_(e.fld(at0(), "a"), _lo(e, "blk_ref")))),
@@ -496,7 +812,7 @@ def module(e, kind, mode=APP):
                 ),
             )
         )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
         return top
     top.append(
         e.let(

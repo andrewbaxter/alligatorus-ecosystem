@@ -1,0 +1,13 @@
+{
+  "module": "../../code/javascript/js-const-app-test.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "main.js"
+    ]
+  },
+  "check": [
+    "sh",
+    "js-const-app-test.sh"
+  ]
+}

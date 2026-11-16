@@ -6,6 +6,7 @@ i32 extremes, then `int_parse` of "42", "-9", "", "-", "1x", "007", "2147483648"
 from ..eco_mb import p
 from . import text_wasm
 from .kit import Kit
+from .. import target_mb as tm
 
 INTS = [0, 7, -7, 2147483647, -2147483648]
 PARSES = [
@@ -66,7 +67,7 @@ def app_start(e, k, top, imports, body, extra=()):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top
 
 

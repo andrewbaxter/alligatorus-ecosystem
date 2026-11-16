@@ -11,26 +11,17 @@ per custom-like node's write result (`r` + the node's uid, when it has several i
 
 from ..eco_mb import p
 from ..target_mb import (
-    a,
     body,
-    const_arg,
     const_eval_in,
-    cv_no,
-    cve_code,
+    fail_ret,
     graft,
     loc,
     lt,
-    ok_cve,
-    ret_m,
-    staged_in,
     t,
-    tuple_elements,
-    unwrap_m,
     xx,
 )
-from .gen import cf_impl
-
-SNIPPET = 2
+from .gen import cf_impl, codec_lookup
+from .iby_snip import G, S, args, ib, ib_call, key, lo, lo_key, ret_code, up
 
 CONST_FNS = [
     "gen_init",
@@ -56,74 +47,11 @@ CONST_FNS = [
 HOST_FUNCTIONS = ["net_type", "chain", "proc_args_type", "proc_ret_type", "slot_key", "collect", "build"]
 
 
-def up(e, expr):
-    for _ in range(SNIPPET):
-        expr = e.lower(expr)
-    return expr
-
-
-def lo(e, name):
-    return e.lower(e.v(name))
-
-
-def key(e, expr):
-    return e.mb.as_(expr, e.mb.types_constkey())
-
-
-def lo_key(e, var):
-    """A graph value (a host binding) lowered into a snippet as its uid key."""
-    return e.lower(key(e, e.fld(e.v(var), "uid")))
-
-
-def G(e, name, *args):
-    """In a snippet: a call of the constant function `name` (its code spliced in)."""
-    return e.call(up(e, e.fld(e.v(name + "_b"), "func")), e.tup(*args))
-
-
 def RT(e, name, *args):
     """In a snippet: a call of the runtime function `name`."""
     if not args:
         return e.call(up(e, e.v(name)), e.tup())
     return e.call(up(e, e.v(name)), args[0] if len(args) == 1 else e.tup(*args))
-
-
-def ret_code(e, cv):
-    return ret_m(e, ok_cve(e, cv))
-
-
-def S(e, expr):
-    return staged_in(e, expr)
-
-
-def seq_codes(e, list_expr):
-    return cv_no(
-        e,
-        unwrap_m(
-            e,
-            e.pipe(
-                e.fld(xx(e), "target"),
-                e.fld(e.mb.eval_target(), "seq"),
-                e.rec(p("loc", loc(e)), p("entries", list_expr)),
-            ),
-            e.mb.types_cve(),
-        ),
-    )
-
-
-def push_code(e, list_name, cv):
-    return e.push(e.v(list_name), cve_code(e, cv))
-
-
-def ib(e, *path):
-    return e.fld(e.v("ib"), *path)
-
-
-def ib_call(e, name, *args):
-    """A call of an inarybay.atz function from a host body (lowered once)."""
-    f = e.lower(ib(e, name))
-    if len(args) == 1:
-        return e.call(f, args[0])
-    return e.call(f, e.tup(*args))
 
 
 def host_staged(e, expr):
@@ -150,23 +78,6 @@ def throw(e, L, kind, fields=(), offset=None):
     return e.mb.throw_(
         e.mb.as_(e.rec(p("kind", k), p("node", lo(e, "nid")), p("offset", off)), up(e, e.fld(e.v("err_r"), "type")))
     )
-
-
-def args(e, label, specs):
-    """Host statements binding the constant function's tuple argument: `specs` (name, spec) pairs; spec None takes
-    the code value as it is, "scope"/"node"/"port" a graph value by its key (the codec bound first), else a
-    `const_arg` spec."""
-    out = tuple_elements(e, label + ": the argument has another shape", a(e, "argument"), "__t", len(specs))
-    for i, (name, spec) in enumerate(specs):
-        cv = e.call_m(e.v("__t"), "get", e.int_of(i))
-        if spec is None:
-            out.append(e.let(name, cv))
-        elif spec in ("scope", "node", "port"):
-            out += const_arg(e, label, cv, "key", name + "_key", name)
-            out.append(e.let(name, e.call_m(e.v("codec"), spec + "_by", e.v(name + "_key"))))
-        else:
-            out += const_arg(e, label, cv, spec, name, name)
-    return out
 
 
 def codec_spec(e):
@@ -205,13 +116,7 @@ def codec_object(e, L, top):
         method(n, e.tup(), t_, e.seq(e.ret(inner(n))))
 
     def lookup(map_name, k, what):
-        return e.seq(
-            e.let("__k", key(e, k)),
-            e.if_only(
-                e.not_(e.call_m(inner(map_name), "has", e.v("__k"))), L.panic(e.s(what + " is not of this codec"))
-            ),
-            e.ret(e.call_m(inner(map_name), "get", e.v("__k"))),
-        )
+        return codec_lookup(e, inner(map_name), key(e, k), L.panic(e.s(what + " is not of this codec")))
 
     for name, map_name, t_ in [
         ("scope_by", "scopes", T("scope")),
@@ -616,7 +521,8 @@ def values(e, L, top):
             ),
         ),
     )
-    # gen_eq((codec, net, a, b)): byte lists element-wise, scalars by `==`; other values can't be compared
+    # gen_eq((codec, net, a, b)): byte lists element-wise, scalars by `==`; other values can't be compared (the
+    # schema's error: the constant function's)
     del g
     cf_impl(
         e,
@@ -630,12 +536,14 @@ def values(e, L, top):
             e.match_of(
                 e.call_m0(e.v("ref"), "view"),
                 "__rv",
-                L.panic(
-                    e.s("values of "),
-                    e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("ref")),
-                    e.s(" can't be compared (net "),
-                    ib_call(e, "net_describe", e.v("net")),
-                    e.s(")"),
+                fail_ret(e)(
+                    e.cat(
+                        e.s("inarybay-dynamic: values of "),
+                        e.call(e.lower(e.fld(e.v("tm"), "ref_text")), e.v("ref")),
+                        e.s(" can't be compared (net "),
+                        ib_call(e, "net_describe", e.v("net")),
+                        e.s(")"),
+                    )
                 ),
                 p("bytes", ret_code(e, S(e, RT(e, "bytes_eq", graft(e, e.v("x")), graft(e, e.v("y")))))),
                 *[

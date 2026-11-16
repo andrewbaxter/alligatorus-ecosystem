@@ -2,6 +2,7 @@ wat-d8  recursive data types need heap allocation; the native targets express by
 wat-d9  recursive data types need heap allocation; the native targets express by-value data
 llvm-d8  recursive data types need heap allocation; the native targets express by-value data
 llvm-d9  recursive data types need heap allocation; the native targets express by-value data
+glsl-d10  GLSL has no option type
 glsl-d6  GLSL has no tagged unions
 glsl-d7  GLSL has no option type
 glsl-d8  GLSL has no recursive data types: no heap, no recursion

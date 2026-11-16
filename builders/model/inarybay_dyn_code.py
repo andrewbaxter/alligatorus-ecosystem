@@ -8,25 +8,9 @@ after; those are its optimizations, and give the same bytes as the buffered form
 
 from ..eco_mb import p
 from ..target_mb import body, cast_value, code_none, code_t, cv_of, graft, loc, unwrap_cve_m, xx
-from .inarybay_dyn_gen import (
-    G,
-    cell_get,
-    cell_set,
-    RT,
-    S,
-    args,
-    codec_spec,
-    ib_call,
-    key,
-    lo,
-    lo_key,
-    push_code,
-    ret_code,
-    seq_codes,
-    throw,
-    up,
-)
+from .inarybay_dyn_gen import RT, cell_get, cell_set, codec_spec, throw
 from .gen import cf_impl
+from .iby_snip import G, S, args, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up
 
 
 def _l(e, n):

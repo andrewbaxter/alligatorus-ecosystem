@@ -5,14 +5,16 @@ holds the tuple's zero); an option over an option (`none`, `some(none)` and `som
 option over an owned block (destructor.atz, a destroy counting into a cell): a consumed temporary's payload is
 destroyed with the case binding, a bound option destroys its payload at its scope's end, `.move()` consumes, an
 unmatched option destroys its payload when dropped or assigned over, a match without `.move()` reads the payload in
-place. The wasm app exits with the number of failed
-checks; the llvm app prints `pass` or `fail` per check."""
+place, `.drop()` destroys it now, and branches that move the payload out (by a match, or taking the value whole) and
+drop the value destroy it once either way. The wasm app exits with the number of failed checks; the llvm app prints
+`pass` or `fail` per check."""
 
 from .. import target_mb as tm
 
 from ..root_mode import APP, root_mode_finish
 from ..apps import (
     func,
+    typed_func_dep,
     llvm_check,
     llvm_puts,
     llvm_setup,
@@ -24,7 +26,7 @@ from ..apps import (
 
 WASM = "wasm"
 LLVM = "llvm"
-CHECKS = 24
+CHECKS = 36
 
 
 def _checks(e, lo, check, dec):
@@ -139,6 +141,21 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
     def tag_of(o):
         return e.match_of(o, "x", None, e.p(mk_key, i32(1)), e.p(empty_key, i32(0)))
 
+    def drop(o):
+        return e.call(e.fld(o, "drop"), e.tup())
+
+    def eat(f, v):
+        return e.call(f, v)
+
+    def both_ways(n, test):
+        """Checks running `test(c)` (a scope destroying one payload) under a runtime condition `c` true, then
+        false (`n` destroys before): one destroy each, in the scope."""
+        out = []
+        for k, c in [(n + 1, e.eq(cell(), e.n(n))), (n + 2, e.eq(cell(), e.n(-1)))]:
+            out.append(e.seq(test(c), check(e.eq(cell(), e.n(k)))))
+            out.append(check(e.eq(cell(), e.n(k))))
+        return out
+
     return [
         e.mb.set(cell(), e.n(0)),
         # a consumed temporary: the payload moves into the case binding and is destroyed with it
@@ -174,7 +191,44 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
             check(e.eq(cell(), e.n(5))),
         ),
         check(e.eq(cell(), e.n(6))),
+        # `.drop()` destroys the payload now; the binding then holds nothing
+        e.seq(
+            e.let("o6", osome(block())),
+            drop(e.v("o6")),
+            check(e.eq(cell(), e.n(7))),
+        ),
+        check(e.eq(cell(), e.n(7))),
+        # a branch moving the payload out by a match (into `eat_blk`), the other dropping the value: destroyed once
+        # either way (the empty variant is pending nothing in both)
+        *both_ways(
+            7,
+            lambda c: e.seq(
+                e.let("o7", osome(block())),
+                e.if_else(
+                    c,
+                    e.match_of(
+                        e.v("o7"),
+                        "x",
+                        None,
+                        e.p(mk_key, e.seq(e.let("r7", eat(lo("eat_blk"), e.v("x"))))),
+                        e.p(empty_key, e.seq()),
+                    ),
+                    e.seq(drop(e.v("o7"))),
+                ),
+            ),
+        ),
+        # a branch taking the value whole (into `eat_own`), the other dropping it: destroyed once either way
+        *both_ways(
+            9,
+            lambda c: e.seq(
+                e.let("o8", osome(block())),
+                e.if_else(c, e.seq(e.let("r8", eat(lo("eat_own"), e.v("o8")))), e.seq(drop(e.v("o8")))),
+            ),
+        ),
     ]
+
+
+OWNED_DESTROYS = 11
 
 
 OPTION_NAMES = [
@@ -265,12 +319,25 @@ def _block_type_lets(e, top):
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
 
 
-def _owned_option_lets(e, top):
-    """Top-level statements: the option type of owned blocks (from the lowered block type) and its constructors."""
+def eat_lets(e, top, lib, own_t):
+    """Top-level statements: the functions `eat_blk` and `eat_own` taking an owned block and a value of the owned
+    type binding `own_t` (destroyed at their end); both return 0."""
+    for name, param in [("eat_blk", "blk_type"), ("eat_own", own_t)]:
+        top.append(
+            typed_func_dep(
+                e, e.v(lib), name, ["v"], [param], "t_i32", e.seq(e.ret(e.mb.as_(e.n(0), e.lower(e.v("t_i32")))))
+            )
+        )
+
+
+def _owned_option_lets(e, top, lib):
+    """Top-level statements: the option type of owned blocks (from the lowered block type), its constructors and its
+    consumers (`eat_lets`)."""
     top.append(e.let("ob", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
     top.append(e.let("ob_t", e.fld(e.v("ob"), "type")))
     top.append(e.let("osome", e.fld(e.v("ob"), "some")))
     top.append(e.let("onone", e.fld(e.v("ob"), "none")))
+    eat_lets(e, top, lib, "ob_t")
 
 
 def _option_lets(e, top, lib):
@@ -406,7 +473,7 @@ def _lets(e, top, lib):
 
 
 def _owned_lets(e, top, lib):
-    _owned_option_lets(e, top)
+    _owned_option_lets(e, top, lib)
 
 
 def app_module(e, kind, lib, lets, owned_lets, fn, checks, owned):

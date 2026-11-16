@@ -132,9 +132,10 @@ def module(e):
             )
         )
     top.append(e.let("text", e.call_m(e.v("m"), "cstr", e.v("message"))))
-    for name, values in [
-        ("iov", e.tup(e.call_m(e.v("m"), "addr", e.v("text")), e.v("mlen"))),
-        ("nwritten", e.tup(e.n(0))),
+    no_relocs = e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))
+    for name, values, relocs in [
+        ("iov", e.tup(e.n(0), e.v("mlen")), e.tup(e.rec(e.p("index", e.n(0)), e.p("decl", e.v("text"))))),
+        ("nwritten", e.tup(e.n(0)), no_relocs),
     ]:
         top.append(
             e.let(
@@ -146,6 +147,7 @@ def module(e):
                         e.p("name", e.s(name)),
                         e.p("elem", e.v("t_u32")),
                         e.p("values", values),
+                        e.p("relocs", relocs),
                     ),
                 ),
             )
@@ -185,5 +187,5 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

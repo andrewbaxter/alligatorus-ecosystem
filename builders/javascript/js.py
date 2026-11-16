@@ -20,7 +20,10 @@ inner, methods}` (an implementation of an object type's methods over an inner va
 a function dependency; `impl_new{ty}` its constructor, the value an object literal converting to `object`).
 `global_fn{name, ty}`, `var_fn{mod, name, ty}` and `func_fn{mod, name, params, ty, body}` define and declare values;
 `func_declare{name, params, ty}` declares a module-free function dependency whose body `func_impl{dep, body}` gives
-later (so bodies can call each other and themselves), defined in a module where it is first used. `as` converts
+later (so bodies can call each other and themselves), defined in a module where it is first used; `data_dep{name, ty,
+values}` is constant data as a module-free dependency, the typed array `ty` (`uint8array.type`, `int32array.type`, or
+another declared typed array object) of the integers `values`, a module-level `const` defined once in a module where
+it is first used, every use that same array. `as` converts
 losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`, `x.to_float(number)` and
 `n.trunc(bigint)` convert between the numbers. `gen_fn{mod, name, params, ty, loc, gen}` defines a function whose
 body `gen` (a callable: its function aspect) makes from the parameters, handed to it as one tuple code value: the
@@ -39,8 +42,9 @@ A block's runtime result is carried to its landing in a variable named after the
 exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
 landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
 
-The module's text is a list of lines (`jline`: the text and, for a line laid out from an instruction, the source
-frame it maps to); the render joins them and writes the source map (one segment per framed line) as JSON.
+The module's text is a `jtext`: the lines and, parallel, the source location each maps to (an option: none for
+text with no source location), two primitive lists (a unit of any size exports as a few artifacts); the render
+resolves the locations' frames, joins the lines and writes the source map (one segment per framed line) as JSON.
 """
 
 from .. import target_mb as tm
@@ -200,8 +204,9 @@ HOST_TYPE_FNS = [
     "h_record_impl",
     "h_variant",
 ]
-# The function dependencies' host functions (`_fdep_type`): declared first, given their bodies later.
-FDEP_FNS = ["func_declare", "func_impl"]
+# The dependencies' host functions: a function dependency's (`_fdep_type`), declared first, given its body later, and
+# constant data's (`_ddep_type`).
+DEP_FNS = ["func_declare", "func_impl", "data_dep"]
 
 
 def _fn_def(e, out, name, arg_type, ret):
@@ -389,12 +394,16 @@ def _tag(e, xx_, typ):
 
 
 def _value_ty(e, xx_, typ):
-    """The js type holding the values of `typ` as js values: a declaration's type (`jglobal`, `jfdep`: its values are
-    empties) is the type it names; any other type is itself."""
+    """The js type holding the values of `typ` as js values: a declaration's type (`jglobal`, `jfdep`, `jddep`: its
+    values are empties) is the type it names; any other type is itself."""
     return e.if_else(
         has(e, xx_, typ, "jglobal_m"),
         acc(e, xx_, typ, "jglobal_m", "ty"),
-        e.if_else(has(e, xx_, typ, "jfdep_m"), acc(e, xx_, typ, "jfdep_m", "ty"), typ),
+        e.if_else(
+            has(e, xx_, typ, "jfdep_m"),
+            acc(e, xx_, typ, "jfdep_m", "ty"),
+            e.if_else(has(e, xx_, typ, "jddep_m"), acc(e, xx_, typ, "jddep_m", "ty"), typ),
+        ),
     )
 
 
@@ -727,27 +736,91 @@ def _push_utf8(e, out, text):
 
 
 def _lines(e, insts, out, indent):
-    """Lays out a function's or the module's statements, appending each as a line (its text and frame) to `out` (a
-    jmod's line list)."""
-    return _resolved(
-        e,
-        insts,
-        out,
-        lambda text, loc_: _line(e, e.cat(e.s(indent), text), e.opt_some(int_t(e), _frame(e, loc_))),
+    """Lays out a function's or the module's statements (`h_resolve`), adding each as a line (its text and location)
+    to `out` (a `jtext`)."""
+    return e.foreach(
+        hf(e, "h_resolve", insts),
+        "i0",
+        _add(
+            e,
+            out,
+            e.cat(e.s(indent), e.call_m(e.v("i0"), "text", e.tup())),
+            e.opt_some(loc_t(e), e.call_m(e.v("i0"), "loc", e.tup())),
+        ),
     )
 
 
-def _frame(e, loc_):
-    return e.call_m(in_(e, "frames"), "index", loc_)
+def _text_new(e):
+    """An empty `jtext`."""
+    return mk(e, "jtext", e.p("lines", e.list_new(str_(e))), e.p("locs", e.list_new(_loc_opt_t(e))))
 
 
-def _line(e, text, frame):
-    """A module line: its text and the source frame it maps to (none for text with no source location)."""
-    return mk(e, "jline", e.p("text", text), e.p("frame", frame))
+def _loc_opt_t(e):
+    return e.call(e.mb.types_option(), loc_t(e))
 
 
-def _line_plain(e, text):
-    return _line(e, text, e.opt_none(int_t(e)))
+def _add(e, text_obj, text, loc_):
+    """The line `text` onto the `jtext` `text_obj`, mapping to the source location `loc_` (an option; none for text
+    with no source location); the frame is resolved when the application renders."""
+    return e.call_m(text_obj, "add", e.rec(e.p("text", text), e.p("loc", loc_)))
+
+
+def _add_plain(e, text_obj, text):
+    return _add(e, text_obj, text, e.opt_none(loc_t(e)))
+
+
+def _sym_of(e, hint, id_):
+    """The js symbol of the identity `id_`: `tm.sym_of` with `$` separators (a valid js identifier)."""
+    return tm.sym_of(e, hint, id_, "$")
+
+
+def _mod_new_stmts(e, id_expr):
+    """Statements binding `m` to a fresh builder of identity `id_expr` with its own context (a scope and an eval
+    context of its own; module code and function bodies compile against it)."""
+    return [
+        e.let(
+            "m",
+            mk(
+                e,
+                "jmod",
+                e.p("id", id_expr),
+                e.p("n", num(e, 0)),
+                e.p("xx", e.opt_none(e.types_expr_context())),
+                e.p("funcs", e.list_new(lt(e, "jfunc"))),
+                e.p("stmts", _text_new(e)),
+                e.p("exports", e.list_new(str_(e))),
+                e.p("frames", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
+                e.p("labels", e.list_new(lt(e, "jlabel"))),
+                e.p("uses", e.list_new(lt(e, "jdepuse"))),
+            ),
+        ),
+        e.let("tgt", mk(e, "jtarget", e.p("mod", e.v("m")))),
+        e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+        e.let(
+            "sc",
+            e.call(
+                e.eval_builtin("scope"),
+                e.rec(e.p("vx", e.v("vx")), e.p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding()))),
+            ),
+        ),
+        e.let(
+            "ctx",
+            e.call(
+                e.eval_builtin("expr_context"),
+                e.rec(
+                    e.p("scope", e.v("sc")),
+                    e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
+                    e.p("vx", e.v("vx")),
+                    e.p("exception_type", e.mb.opt_none_type()),
+                ),
+            ),
+        ),
+        e.call_m(e.v("m"), "set_xx", e.v("ctx")),
+    ]
+
+
+# how js compiles a function dependency (`tm.dep_compile`): a unit is a `jfunc`, the symbol a js identifier
+_DEP = tm.DepCompile("jfunc", "$", lambda e, f: _mod_new_stmts(e, f("id")), lambda e, field: ())
 
 
 # Each js type's own identity marker: a type that stands in for another (a global) answers every aspect of
@@ -765,6 +838,7 @@ JT_IDENT = [
     "jctor_m",
     "jglobal_m",
     "jfdep_m",
+    "jddep_m",
     "jarray_m",
     "jcursor_m",
     "jrec_m",
@@ -2002,16 +2076,17 @@ def _fdep_fields(e):
         ("name", str_(e)),
         ("params", e.list_type(str_(e))),
         ("ty", ty(e)),
-        ("body", e.call(e.mb.types_option(), e.mb.types_expr())),
+        ("cell", t(e, "jcell")),
     ]
 
 
 def _fdep_type(e, x):
-    """`jfdep{id, name, params, ty, body}`: a function dependency (`func_declare{name, params, ty}`, given its body
-    once by `func_impl{dep, body}`), module-free: its values are empties (the dependency is the lowering wrapper over
-    the type), standing in for `ty` (`_stand_in_dispatch`); used in a module's body, the module defines it once (the
-    function minted and recorded under the dependency's identity before its body compiles, so the body can call it
-    and itself) and it is that function. A dependency used before it has a body is the use's error.
+    """`jfdep{id, name, params, ty, cell}`: a function dependency (`func_declare{name, params, ty}`, given its
+    body once by `func_impl{dep, body}`, compiled then into its cell's unit, in a builder of its own), module-free:
+    its values are empties (the dependency is the lowering wrapper over the type), standing in for `ty`
+    (`_stand_in_dispatch`); used in a body, the builder records the cell (the assembler takes the unit from it) and it
+    is the function symbol by identity (a dependency never implemented is found at assembly); its body's compile
+    errors are the first use's.
     """
     fields = _fdep_fields(e)
     def_obj(
@@ -2051,74 +2126,14 @@ def _fdep_type(e, x):
                 is_equal(e, xx(e), outer(e), a(e, "dest_type")),
                 ret_m(e, ok_cve(e, a(e, "cv"))),
             ),
-            e.if_only(
-                e.not_(e.fld(in_(e, "body"), "is_some")),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        e.cat(
-                            e.s("js: function dependency "),
-                            in_(e, "name"),
-                            e.s(" is used before func_impl"),
-                        ),
-                    ),
-                ),
-            ),
+            # (a dependency used before it is implemented is found at assembly: `jneeds.gather`)
             e.let("mod", _xmod(e)),
-            e.let(
-                "sym",
-                e.match_of(
-                    e.call_m(e.v("mod"), "def_ref", in_(e, "id")),
-                    "__d",
-                    None,
-                    e.p("some", e.v("__d")),
-                    e.p(
-                        "none",
-                        e.mb.labeled(
-                            "__def",
-                            e.seq(
-                                e.let(
-                                    "__s",
-                                    e.call_m(
-                                        e.v("mod"),
-                                        "def_add",
-                                        e.rec(
-                                            e.p("id", in_(e, "id")),
-                                            e.p(
-                                                "ref",
-                                                e.call_m(e.v("mod"), "mint", in_(e, "name")),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                                e.mb.return_to(
-                                    "__def",
-                                    unwrap_m(
-                                        e,
-                                        e.call_m(
-                                            e.v("mod"),
-                                            "func_at",
-                                            e.rec(
-                                                e.p("sym", e.v("__s")),
-                                                e.p("name", in_(e, "name")),
-                                                e.p("params", in_(e, "params")),
-                                                e.p("ty", in_(e, "ty")),
-                                                e.p(
-                                                    "body",
-                                                    e.fld(in_(e, "body"), "value"),
-                                                ),
-                                            ),
-                                        ),
-                                        cve_t(e),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.call_m(in_(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
+                ret_m(e, e.eresult_errs(cve_t(e), e.call_m(in_(e, "cell"), "errs", e.tup()))),
             ),
+            e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", in_(e, "cell")), e.p("loc", loc(e)))),
+            e.let("sym", _sym_of(e, in_(e, "name"), in_(e, "id"))),
             e.ret(
                 cast_value(
                     e,
@@ -2140,7 +2155,277 @@ def _fdep_type(e, x):
             ),
         ),
     )
-    tm.dep_declare_impl(e, x, "jfdep", "js")
+    tm.dep_declare_impl(
+        e,
+        x,
+        "jfdep",
+        "js",
+        declare_fields=(e.p("cell", tm.cell_new(e, "jcell", e.v("__fid"), a(e, "name"))),),
+        compile_body=lambda e, field: tm.dep_compile(
+            e, _DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+        ),
+    )
+
+
+# The typed arrays a data dependency may be (`_ddep_type`), by constructor name: their elements' range. A value is a
+# host `int`, so the element types holding wider values (Uint32Array, the 64-bit ones) are absent.
+TYPED_ARRAYS = [
+    ("Int8Array", -128, 127),
+    ("Uint8Array", 0, 255),
+    ("Int16Array", -32768, 32767),
+    ("Uint16Array", 0, 65535),
+    ("Int32Array", -2147483648, 2147483647),
+]
+
+
+def _ddep_fields(e):
+    return [
+        ("id", tm.unique_t(e)),
+        ("name", str_(e)),
+        ("ty", ty(e)),
+        ("values", e.list_type(int_t(e))),
+        ("cell", t(e, "jcell")),
+    ]
+
+
+def _ddep_type(e, x):
+    """`jddep{id, name, ty, values, cell}`: constant data as a dependency (`data_dep{name, ty, values}`), module-free:
+    the typed array `ty` (an object type named after one of TYPED_ARRAYS' constructors, `uint8array`/`int32array`'s
+    types) holding the integers `values`. Its values are empties (the dependency is the lowering wrapper over the
+    type) standing in for `ty` (`_stand_in_dispatch`): used in a body, the dependency is a unit of its own (its cell,
+    like a function dependency's: one line, `const <symbol> = new <ty>([values]);`, the symbol by identity), the body
+    records the cell (the assembler renders each unit once, among the functions) and the use is the symbol, the same
+    array every time (never a copy). A value out of the element type's range is the use's error (`h_ddep_init`, kept
+    in the cell: every use fails with it)."""
+    fields = _ddep_fields(e)
+    _fn_def(
+        e,
+        x,
+        "h_ddep_init",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("ty", ty(e)), e.p("values", e.list_type(int_t(e)))),
+        str_(e),
+    )
+    tm.fn_fails(e, "h_ddep_init")
+    known = ", ".join(n for n, _, _ in TYPED_ARRAYS)
+    checks = [
+        e.if_only(
+            e.eq(e.v("tname"), e.s(name)),
+            e.seq(
+                e.mb.set(_cv(e, "lo"), e.int_of(lo)),
+                e.mb.set(_cv(e, "hi"), e.int_of(hi)),
+                e.mb.set(_cv(e, "known"), tm.dtrue(e)),
+            ),
+        )
+        for name, lo, hi in TYPED_ARRAYS
+    ]
+    fn_impl(
+        e,
+        x,
+        "h_ddep_init",
+        body(
+            e,
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "ty"), "jobj_m")),
+                tm.fail_err(
+                    e, loc(e), e.cat(e.s("js data_dep ty must be a typed array type, not "), ty_desc(e, a(e, "ty")))
+                ),
+            ),
+            e.let("tname", acc(e, xx(e), a(e, "ty"), "jobj_m", "name")),
+            _cell(e, "lo", e.int_of(0)),
+            _cell(e, "hi", e.int_of(0)),
+            _cell(e, "known", tm.dfalse(e)),
+            *checks,
+            e.if_only(
+                e.not_(_cv(e, "known")),
+                tm.fail_err(
+                    e,
+                    loc(e),
+                    e.cat(e.s("js data_dep ty must be a typed array type (" + known + "), not "), e.v("tname")),
+                ),
+            ),
+            # every value is checked before any failure leaves: the errors of all of them are the use's
+            tm.gather_let(e, "__ddc"),
+            e.let("texts", e.list_new(str_(e))),
+            e.foreach(
+                a(e, "values"),
+                "v",
+                e.seq(
+                    e.if_only(
+                        or_b(
+                            e,
+                            e.mb.operator_lt(e.v("v"), _cv(e, "lo")),
+                            e.mb.operator_gt(e.v("v"), _cv(e, "hi")),
+                        ),
+                        e.seq(
+                            *tm.err_push(
+                                e,
+                                "__ddc",
+                                e.cat(
+                                    e.s("js data_dep value "),
+                                    to_str(e, e.v("v")),
+                                    e.s(" is out of range for "),
+                                    e.v("tname"),
+                                ),
+                            )
+                        ),
+                    ),
+                    push(e, e.v("texts"), to_str(e, e.v("v"))),
+                ),
+            ),
+            tm.fail_if_any(e, e.v("__ddc")),
+            e.ret(e.cat(e.s("new "), e.v("tname"), e.s("(["), e.join(e.v("texts"), ","), e.s("])"))),
+        ),
+    )
+    def_obj(e, x, "jddep", "js data dependency", e.rec(*[e.p(f, ft) for f, ft in fields]))
+    x.append(e.impl_interface(e.v("jddep"), t(e, "jddep_m"), *[e.p(f, in_(e, f)) for f, _ in fields]))
+    self_type(
+        e,
+        x,
+        "jddep",
+        e.cat(e.s("js data dependency "), in_(e, "name"), e.s(": "), ty_desc(e, in_(e, "ty"))),
+        _stand_in_dispatch(e, "jddep_m", in_(e, "ty")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        body(
+            e,
+            e.ret(
+                or_b(
+                    e,
+                    is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                    type_can_cast_from(e, xx(e), loc(e), a(e, "dest_type"), in_(e, "ty")),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.if_only(
+                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
+                ret_m(e, ok_cve(e, a(e, "cv"))),
+            ),
+            e.let("mod", _xmod(e)),
+            e.let("cell", in_(e, "cell")),
+            e.let("sym", tm.sym_of(e, in_(e, "name"), in_(e, "id"), "$")),
+            e.if_only(
+                and_b(
+                    e,
+                    e.not_(e.fld(e.call_m(e.v("cell"), "unit", e.tup()), "is_some")),
+                    e.eq(e.fld(e.call_m(e.v("cell"), "errs", e.tup()), "len"), e.int_of(0)),
+                ),
+                e.seq(
+                    e.let(
+                        "init",
+                        e.match_er(
+                            hf_rec(
+                                e,
+                                "h_ddep_init",
+                                e.p("xx", xx(e)),
+                                e.p("loc", loc(e)),
+                                e.p("ty", in_(e, "ty")),
+                                e.p("values", in_(e, "values")),
+                            ),
+                            "__i",
+                            e.v("__i"),
+                            e.seq(
+                                e.call_m(e.v("cell"), "set_errs", e.v("__i")),
+                                ret_m(e, e.eresult_errs(cve_t(e), e.v("__i"))),
+                            ),
+                        ),
+                    ),
+                    # the unit's needs: its own (the assembler takes a unit from the needs listing it)
+                    e.let(
+                        "__dn",
+                        mk(
+                            e,
+                            "jneeds",
+                            e.p("id", tm.fresh_unique(e)),
+                            e.p("funcs", e.list_new(lt(e, "jfunc"))),
+                            e.p("stmts", _text_new(e)),
+                            e.p("uses", e.list_new(lt(e, "jdepuse"))),
+                        ),
+                    ),
+                    e.let("__dt", _text_new(e)),
+                    _add_plain(e, e.v("__dt"), e.cat(e.s("const "), e.v("sym"), e.s(" = "), e.v("init"), e.s(";"))),
+                    e.let(
+                        "__du",
+                        mk(
+                            e,
+                            "jfunc",
+                            e.p("sym", e.v("sym")),
+                            e.p("name", in_(e, "name")),
+                            e.p("text", e.v("__dt")),
+                            e.p("needs", tm.obj_value(e, "jneeds", e.v("__dn"))),
+                        ),
+                    ),
+                    push(e, e.call_m(e.v("__dn"), "funcs", e.tup()), e.v("__du")),
+                    e.call_m(e.v("cell"), "set_unit", tm.obj_value(e, "jfunc", e.v("__du"))),
+                ),
+            ),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.call_m(e.v("cell"), "errs", e.tup()), "len"), e.int_of(0))),
+                ret_m(e, e.eresult_errs(cve_t(e), e.call_m(e.v("cell"), "errs", e.tup()))),
+            ),
+            e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", e.v("cell")), e.p("loc", loc(e)))),
+            e.ret(
+                cast_value(
+                    e,
+                    xx(e),
+                    loc(e),
+                    a(e, "dest_type"),
+                    cv_of(e, cve_code(e, a(e, "cv")), _jval(e, in_(e, "ty"), e.v("sym"))),
+                )
+            ),
+        ),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "jddep_m"),
+                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "jddep_m", "id")),
+                )
+            ),
+        ),
+    )
+    # `data_dep{name, ty, values}`: the dependency, as its lowering wrapper (a host value; lowered into a body, the
+    # array)
+    _fn_def(
+        e,
+        x,
+        "c_data_dep",
+        e.rec(e.p("name", str_(e)), e.p("ty", ty(e)), e.p("values", e.list_type(int_t(e)))),
+        e.mb.eval_value(),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_data_dep",
+        body(
+            e,
+            e.ret(
+                tm.lower_wrap(
+                    e,
+                    e.mb.labeled(
+                        "__dd",
+                        e.seq(
+                            e.let("__did", tm.fresh_unique(e)),
+                            e.mb.return_to(
+                                "__dd",
+                                mk(
+                                    e,
+                                    "jddep",
+                                    e.p("id", e.v("__did")),
+                                    e.p("name", a(e, "name")),
+                                    e.p("ty", a(e, "ty")),
+                                    e.p("values", a(e, "values")),
+                                    e.p("cell", tm.cell_new(e, "jcell", e.v("__did"), a(e, "name"))),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        ),
+    )
 
 
 def _artifact_id_opt_t(e):
@@ -5771,26 +6056,35 @@ def _definition_fn(e, x, kind):
                                 "__pn",
                                 push(e, e.v("mps"), e.v("__pn")),
                             ),
+                            e.let("mid", tm.fresh_unique(e)),
+                            e.let("mname", e.cat(e.v("name"), e.s("_"), e.fld(e.v("sm"), "name"))),
+                            e.let("mcell", tm.cell_new(e, "jcell", e.v("mid"), e.v("mname"))),
+                            e.let("mty", _impl_sig(e, e.v("it"), e.fld(e.v("sm"), "ty"))),
                             e.let(
                                 "md",
                                 mk(
                                     e,
                                     "jfdep",
-                                    e.p("id", tm.fresh_unique(e)),
-                                    e.p(
-                                        "name",
-                                        e.cat(e.v("name"), e.s("_"), e.fld(e.v("sm"), "name")),
-                                    ),
+                                    e.p("id", e.v("mid")),
+                                    e.p("name", e.v("mname")),
                                     e.p("params", e.v("mps")),
-                                    e.p(
-                                        "ty",
-                                        _impl_sig(e, e.v("it"), e.fld(e.v("sm"), "ty")),
-                                    ),
-                                    e.p(
-                                        "body",
-                                        e.opt_some(e.mb.types_expr(), e.fld(e.v("me"), "body")),
-                                    ),
+                                    e.p("ty", e.v("mty")),
+                                    e.p("cell", e.v("mcell")),
                                 ),
+                            ),
+                            # the method compiled now, into its cell (its errors are its first use's)
+                            *tm.dep_compile(
+                                e,
+                                _DEP,
+                                lambda f_: {
+                                    "id": e.v("mid"),
+                                    "name": e.v("mname"),
+                                    "params": e.v("mps"),
+                                    "ty": e.v("mty"),
+                                    "body": e.fld(e.v("me"), "body"),
+                                    "cell": e.v("mcell"),
+                                }[f_],
+                                lambda errs: e.seq(e.call_m(e.v("mcell"), "set_errs", errs), e.seq()),
                             ),
                             push(
                                 e,
@@ -6123,7 +6417,13 @@ def module(e):
             e.p("throws", e.call(e.mb.types_option(), ty(e))),
         )
     def_iface(e, x, "jglobal_m", e.p("name", str_(e)), e.p("ty", ty(e)))
+    # A function dependency's cell: made when the dependency is declared, holding its unit (a `jfunc`, as an
+    # `eval.value`) once its body is compiled, or the body's compile errors; a body using the dependency records the
+    # cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler.
+    tm.dep_cell(e, x, "jcell", "js dependency cell")
+    tm.def_record(e, x, "jdepuse", "js dependency use", [("cell", tm.t(e, "jcell")), ("loc", tm.loc_t(e))])
     def_iface(e, x, "jfdep_m", *[e.p(f, ft) for f, ft in _fdep_fields(e)])
+    def_iface(e, x, "jddep_m", *[e.p(f, ft) for f, ft in _ddep_fields(e)])
     def_iface(e, x, "jarray_m", e.p("elem", ty(e)))
     def_iface(e, x, "jcursor_m", e.p("elem", ty(e)))
     def_iface(
@@ -6220,33 +6520,98 @@ def module(e):
             ),
         )
     )
+    # Module text: the lines and, parallel, the source location each maps to (none for text with no source
+    # location; the frame is resolved when the application renders). Two primitive lists: text of any size exports
+    # as a few artifacts.
+    tm.def_record(
+        e,
+        x,
+        "jtext",
+        "js module text",
+        [("lines", e.list_type(str_(e))), ("locs", e.list_type(_loc_opt_t(e)))],
+    )
+    # (statements: a call is a value-free line, usable as a conditional's body)
+    x.append(
+        e.method_impl(
+            e.v("jtext"),
+            "add",
+            e.rec(e.p("text", str_(e)), e.p("loc", _loc_opt_t(e))),
+            e.option_type_none(),
+            e.stage(e.seq(push(e, in_(e, "lines"), a(e, "text")), push(e, in_(e, "locs"), a(e, "loc")))),
+        )
+    )
+    x.append(
+        e.method_impl(
+            e.v("jtext"),
+            "add_all",
+            t(e, "jtext"),
+            e.option_type_none(),
+            e.stage(
+                e.seq(
+                    e.foreach(e.call_m(e.v("arg"), "lines", e.tup()), "l0", push(e, in_(e, "lines"), e.v("l0"))),
+                    e.foreach(e.call_m(e.v("arg"), "locs", e.tup()), "l1", push(e, in_(e, "locs"), e.v("l1"))),
+                )
+            ),
+        )
+    )
+    # A compiled function (a unit): its text (lines and locations), with `needs` (a `jneeds`, as an `eval.value`)
+    # from the builder it was compiled in.
+    tm.def_record(
+        e,
+        x,
+        "jfunc",
+        "js function",
+        [
+            ("sym", str_(e)),
+            ("name", str_(e)),
+            ("text", t(e, "jtext")),
+            ("needs", e.mb.eval_value()),
+        ],
+    )
+    # What a unit needs, shared with its builder's lists: the builder's units, its module statements (declared
+    # variables) and the dependency cells it uses. Plain data: a dependency exports it with its unit.
     def_obj(
         e,
         x,
-        "jline",
-        "js module line",
-        e.rec(e.p("text", str_(e)), e.p("frame", e.call(e.mb.types_option(), int_t(e)))),
+        "jneeds",
+        "js needs",
+        e.rec(
+            e.p("id", tm.unique_t(e)),
+            e.p("funcs", e.list_type(t(e, "jfunc"))),
+            e.p("stmts", t(e, "jtext")),
+            e.p("uses", e.list_type(t(e, "jdepuse"))),
+        ),
     )
-    accessor(e, x, "jline", "text", str_(e))
-    accessor(e, x, "jline", "frame", e.call(e.mb.types_option(), int_t(e)))
-    tm.module_defs(e, x, "jdef", "js definition")
+    for fld, fty in [
+        ("id", tm.unique_t(e)),
+        ("funcs", e.list_type(t(e, "jfunc"))),
+        ("stmts", t(e, "jtext")),
+        ("uses", e.list_type(t(e, "jdepuse"))),
+    ]:
+        accessor(e, x, "jneeds", fld, fty)
+    # `jneeds.gather`: the needs closure (tm.needs_gather); a dependency used but never implemented fails it.
+    tm.needs_gather(e, x, "jneeds", "jfunc", "js")
+    # A `jmod` is a function builder (what a function body compiles into: its counters, labels, and the items it
+    # needs) and, for the one made by `js()`, the assembler of the application: `render` collects the units reachable
+    # from its `funcs` through their needs and renders them with the module's statements and exports.
     def_obj(
         e,
         x,
         "jmod",
         "js module",
         e.rec(
+            e.p("id", tm.unique_t(e)),
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
-            e.p("funcs", e.list_type(t(e, "jline"))),
-            e.p("stmts", e.list_type(t(e, "jline"))),
+            e.p("funcs", e.list_type(t(e, "jfunc"))),
+            e.p("stmts", t(e, "jtext")),
             e.p("exports", e.list_type(str_(e))),
             e.p("frames", e.fld(e.v("srcmap"), "table_t")),
             e.p("labels", e.list_type(t(e, "jlabel"))),
-            e.p("defs", e.list_type(t(e, "jdef"))),
+            e.p("uses", e.list_type(t(e, "jdepuse"))),
         ),
     )
-    tm.module_defs_lookup(e, x, "jmod", "jdef")
+    # `id`: the function compile this context stands for (its builder's identity).
     def_obj(e, x, "jtarget", "js target", e.rec(e.p("mod", _jmod_t(e))))
     def_obj(e, x, "jbinding", "js binding", e.rec(e.p("name", str_(e)), e.p("ty", ty(e))))
     for obj, desc in [
@@ -6704,6 +7069,29 @@ def module(e):
         )
     )
     accessor(e, x, "jtarget", "mod", _jmod_t(e))
+    accessor(e, x, "jmod", "id", tm.unique_t(e))
+    accessor(e, x, "jmod", "funcs", e.list_type(t(e, "jfunc")))
+    accessor(e, x, "jmod", "stmts", t(e, "jtext"))
+    accessor(e, x, "jmod", "uses", e.list_type(t(e, "jdepuse")))
+    tm.builder_child(e, x, "jmod", lambda id_: _mod_new_stmts(e, id_))
+    # `needs()`: this builder's items as a unit's needs (the same lists).
+    method(
+        e,
+        x,
+        "jmod",
+        "needs",
+        e.tup(),
+        t(e, "jneeds"),
+        mk(
+            e,
+            "jneeds",
+            e.p("id", in_(e, "id")),
+            e.p("funcs", in_(e, "funcs")),
+            e.p("stmts", in_(e, "stmts")),
+            e.p("uses", in_(e, "uses")),
+        ),
+    )
+    tm.use_cell_method(e, x, "jmod", "jcell", "jdepuse")
     accessor(e, x, "jbinding", "name", str_(e))
     for vo in ["jinst", "jlabel", "jmod"]:
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
@@ -6788,8 +7176,9 @@ def module(e):
             e.ret(e.cat(e.s("$L"), to_str(e, e.v("n")))),
         ),
     )
-    # A module-unique name from a hint: every function the module defines gets one, so two definers with one hint
-    # never collide; the module's whole text runs in a function scope, so no name reaches the page.
+    # A name unique in this builder and across every compile, from a hint: `<hint>$<this builder's identity>$<n>`
+    # (the hint only makes the output readable); the module's whole text runs in a function scope, so no name
+    # reaches the page.
     method(
         e,
         x,
@@ -6800,7 +7189,7 @@ def module(e):
         e.seq(
             e.let("n", in_(e, "n")),
             e.incr(in_(e, "n")),
-            e.ret(e.cat(target_mb.ident_of(e, e.v("arg")), e.s("$"), to_str(e, e.v("n")))),
+            e.ret(e.cat(_sym_of(e, e.v("arg"), in_(e, "id")), e.s("$"), to_str(e, e.v("n")))),
         ),
     )
     # `context({params, exc})`: the expression context a function body is compiled in: a scope binding each
@@ -6894,7 +7283,8 @@ def module(e):
             e.ret(ok_cve(e, e.v("r"))),
         ),
     )
-    # `func({name, params, ty, body})`: a function minted from `name`, compiled from its staged body (`func_at`).
+    # `func({name, params, ty, body})`: a function minted from `name`, compiled from its staged body (`func_at`) in a
+    # builder of its own (its needs are the unit's), its unit taken into this builder's.
     method(
         e,
         x,
@@ -6909,9 +7299,11 @@ def module(e):
         er_str_t(e),
         body(
             e,
-            e.ret(
+            e.let("c", e.call_m(outer(e), "child", tm.fresh_unique(e))),
+            e.let(
+                "r",
                 e.call_m(
-                    outer(e),
+                    e.v("c"),
                     "func_at",
                     e.rec(
                         e.p("sym", e.call_m(outer(e), "mint", a(e, "name"))),
@@ -6920,8 +7312,10 @@ def module(e):
                         e.p("ty", a(e, "ty")),
                         e.p("body", a(e, "body")),
                     ),
-                )
+                ),
             ),
+            e.foreach(e.call_m(e.v("c"), "funcs", e.tup()), "u0", push(e, in_(e, "funcs"), e.v("u0"))),
+            e.ret(e.v("r")),
         ),
     )
     # `func_at({sym, name, params, ty, body})`: the function `sym` (minted from `name`) compiled from its staged body.
@@ -7034,11 +7428,12 @@ def module(e):
         er_str_t(e),
         body(
             e,
+            e.let("c", e.call_m(outer(e), "child", tm.fresh_unique(e))),
             e.let("mxx", in_(e, "xx", "value")),
             e.let(
                 "ps",
                 e.call_m(
-                    outer(e),
+                    e.v("c"),
                     "typed_params",
                     e.rec(e.p("params", a(e, "params")), e.p("ty", a(e, "ty"))),
                 ),
@@ -7046,7 +7441,7 @@ def module(e):
             e.let(
                 "ctx",
                 e.call_m(
-                    outer(e),
+                    e.v("c"),
                     "context",
                     e.rec(
                         e.p("params", e.v("ps")),
@@ -7093,7 +7488,7 @@ def module(e):
                     e,
                     e.mb.eval_target(),
                     "record",
-                    e.mb.as_(mk(e, "jtarget", e.p("mod", outer(e))), e.mb.eval_target()),
+                    e.mb.as_(mk(e, "jtarget", e.p("mod", e.v("c"))), e.mb.eval_target()),
                     e.rec(
                         e.p("xx", e.v("ctx")),
                         e.p("loc", a(e, "loc")),
@@ -7136,9 +7531,10 @@ def module(e):
                 e.v("r"),
                 lambda errs: ret_m(e, e.eresult_errs(str_(e), errs)),
             ),
-            e.ret(
+            e.let(
+                "__fr",
                 e.call_m(
-                    outer(e),
+                    e.v("c"),
                     "func_of",
                     e.rec(
                         e.p("sym", e.call_m(outer(e), "mint", a(e, "name"))),
@@ -7148,8 +7544,10 @@ def module(e):
                         e.p("loc", a(e, "loc")),
                         e.p("r", e.v("r")),
                     ),
-                )
+                ),
             ),
+            e.foreach(e.call_m(e.v("c"), "funcs", e.tup()), "u0", push(e, in_(e, "funcs"), e.v("u0"))),
+            e.ret(e.v("__fr")),
         ),
     )
     # `func_of({sym, name, params, ty, loc, r})`: the function `sym` (minted from `name`) over `params` from its
@@ -7251,24 +7649,34 @@ def module(e):
                     ret_m(e, e.eresult_errs(str_(e), e.v("__r"))),
                 ),
             ),
-            e.let("ff", e.opt_some(int_t(e), _frame(e, e.v("floc")))),
+            e.let("ff", e.opt_some(loc_t(e), e.v("floc"))),
+            e.let("ls", _text_new(e)),
+            _add(
+                e,
+                e.v("ls"),
+                e.cat(
+                    e.s("function "),
+                    e.v("fname"),
+                    e.s("("),
+                    e.join(a(e, "params"), ", "),
+                    e.s(") {"),
+                ),
+                e.v("ff"),
+            ),
+            _lines(e, e.v("out"), e.v("ls"), "  "),
+            _add(e, e.v("ls"), e.s("}"), e.v("ff")),
             push(
                 e,
                 in_(e, "funcs"),
-                _line(
+                mk(
                     e,
-                    e.cat(
-                        e.s("function "),
-                        e.v("fname"),
-                        e.s("("),
-                        e.join(a(e, "params"), ", "),
-                        e.s(") {"),
-                    ),
-                    e.v("ff"),
+                    "jfunc",
+                    e.p("sym", e.v("fname")),
+                    e.p("name", a(e, "name")),
+                    e.p("text", e.v("ls")),
+                    e.p("needs", tm.obj_value(e, "jneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
-            _lines(e, e.v("out"), in_(e, "funcs"), "  "),
-            push(e, in_(e, "funcs"), _line(e, e.s("}"), e.v("ff"))),
             e.ret(e.eresult_ok(str_(e), e.v("fname"))),
         ),
     )
@@ -7305,11 +7713,7 @@ def module(e):
         str_(e),
         e.seq(
             e.let("vname", e.call_m(outer(e), "mint", e.v("arg"))),
-            push(
-                e,
-                in_(e, "stmts"),
-                _line_plain(e, e.cat(e.s("let "), e.v("vname"), e.s(";"))),
-            ),
+            _add_plain(e, in_(e, "stmts"), e.cat(e.s("let "), e.v("vname"), e.s(";"))),
             e.ret(e.v("vname")),
         ),
     )
@@ -7352,43 +7756,65 @@ def module(e):
         "jmod",
         "render",
         e.rec(e.p("frames", str_(e))),
-        _render_t(e),
-        e.seq(
-            e.let("all", e.list_new(lt(e, "jline"))),
+        e.call(e.mb.types_eresult(), _render_t(e)),
+        body(
+            e,
+            # the units reachable from this module's, with the needs they came with (the other builders' module
+            # statements come first: a dependency's declared variables precede the module's own); the gather's
+            # errors (a dependency never implemented) are the render's
+            *tm.render_gather(e, "jneeds", "jfunc", _render_t(e)),
+            e.let("all", _text_new(e)),
             # A module with exports is an ES module (its scope is private already); otherwise the text is wrapped in
             # a function so its names stay out of the page's global scope.
             e.let("es", e.mb.operator_gt(e.fld(in_(e, "exports"), "len"), e.int_of(0))),
-            push(e, e.v("all"), _line_plain(e, e.s('"use strict";'))),
-            e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("(() => {")))),
+            _add_plain(e, e.v("all"), e.s('"use strict";')),
+            e.if_only(e.not_(e.v("es")), _add_plain(e, e.v("all"), e.s("(() => {"))),
             # A panic's error: guarded regions rethrow it, so no catch takes it.
-            push(e, e.v("all"), _line_plain(e, e.s("class Panic$ extends Error {}"))),
-            e.foreach(in_(e, "funcs"), "f", push(e, e.v("all"), e.v("f"))),
-            e.foreach(in_(e, "stmts"), "s", push(e, e.v("all"), e.v("s"))),
-            e.if_only(e.not_(e.v("es")), push(e, e.v("all"), _line_plain(e, e.s("})();")))),
-            e.foreach(in_(e, "exports"), "x", push(e, e.v("all"), _line_plain(e, e.v("x")))),
-            # The source map: srcmap.atz's over each line's frame.
-            e.let("texts", e.list_new(str_(e))),
+            _add_plain(e, e.v("all"), e.s("class Panic$ extends Error {}")),
+            e.foreach(e.v("units"), "u", e.call_m(e.v("all"), "add_all", e.call_m(e.v("u"), "text", e.tup()))),
+            e.foreach(
+                e.v("bs"),
+                "b0",
+                e.if_only(
+                    e.not_(e.eq(e.call_m(e.v("b0"), "id", e.tup()), in_(e, "id"))),
+                    e.call_m(e.v("all"), "add_all", e.call_m(e.v("b0"), "stmts", e.tup())),
+                ),
+            ),
+            e.call_m(e.v("all"), "add_all", in_(e, "stmts")),
+            e.if_only(e.not_(e.v("es")), _add_plain(e, e.v("all"), e.s("})();"))),
+            e.foreach(in_(e, "exports"), "x", _add_plain(e, e.v("all"), e.v("x"))),
+            # The source map: srcmap.atz's over each line's frame (its location's, resolved here).
             e.let("lfs", e.list_new(e.call(e.mb.types_option(), int_t(e)))),
             e.foreach(
-                e.v("all"),
+                e.call_m(e.v("all"), "locs", e.tup()),
                 "ln",
-                e.seq(
-                    push(e, e.v("texts"), e.call_m(e.v("ln"), "text", e.tup())),
-                    push(e, e.v("lfs"), e.call_m(e.v("ln"), "frame", e.tup())),
+                push(
+                    e,
+                    e.v("lfs"),
+                    e.match_of(
+                        e.v("ln"),
+                        "l0",
+                        None,
+                        e.p("none", e.opt_none(int_t(e))),
+                        e.p("some", e.opt_some(int_t(e), e.call_m(in_(e, "frames"), "index", e.v("l0")))),
+                    ),
                 ),
             ),
             e.ret(
-                e.rec(
-                    e.p("js", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
-                    e.p(
-                        "map",
-                        e.call_m(
-                            in_(e, "frames"),
+                e.eresult_ok(
+                    _render_t(e),
+                    e.rec(
+                        e.p("js", e.cat(e.join(e.call_m(e.v("all"), "lines", e.tup()), "\n"), e.s("\n"))),
+                        e.p(
                             "map",
-                            e.rec(e.p("frames", a(e, "frames")), e.p("lines", e.v("lfs"))),
+                            e.call_m(
+                                in_(e, "frames"),
+                                "map",
+                                e.rec(e.p("frames", a(e, "frames")), e.p("lines", e.v("lfs"))),
+                            ),
                         ),
+                        e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                     ),
-                    e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                 )
             ),
         ),
@@ -7603,6 +8029,7 @@ def module(e):
     _callable_type(e, x, "jt_ctor", "js constructor", "jctor_m", True)
     _global_type(e, x)
     _fdep_type(e, x)
+    _ddep_type(e, x)
     _array_at_type(e, x)
     _cursor_type(e, x)
     _array_type(e, x)
@@ -7628,52 +8055,7 @@ def module(e):
             e.mb.opt_none_type(),
             e.stage(
                 e.seq(
-                    e.let(
-                        "m",
-                        mk(
-                            e,
-                            "jmod",
-                            e.p("n", num(e, 0)),
-                            e.p("xx", e.opt_none(e.types_expr_context())),
-                            e.p("funcs", e.list_new(lt(e, "jline"))),
-                            e.p("stmts", e.list_new(lt(e, "jline"))),
-                            e.p("exports", e.list_new(str_(e))),
-                            e.p(
-                                "frames",
-                                e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup()),
-                            ),
-                            e.p("labels", e.list_new(lt(e, "jlabel"))),
-                            e.p("defs", e.list_new(lt(e, "jdef"))),
-                        ),
-                    ),
-                    e.let("tgt", mk(e, "jtarget", e.p("mod", e.v("m")))),
-                    e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-                    e.let(
-                        "sc",
-                        e.call(
-                            e.eval_builtin("scope"),
-                            e.rec(
-                                e.p("vx", e.v("vx")),
-                                e.p(
-                                    "entries",
-                                    e.map_new(e.mb.types_constkey(), e.mb.eval_binding()),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "ctx",
-                        e.call(
-                            e.eval_builtin("expr_context"),
-                            e.rec(
-                                e.p("scope", e.v("sc")),
-                                e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
-                                e.p("vx", e.v("vx")),
-                                e.p("exception_type", e.mb.opt_none_type()),
-                            ),
-                        ),
-                    ),
-                    e.call_m(e.v("m"), "set_xx", e.v("ctx")),
+                    *_mod_new_stmts(e, tm.fresh_unique(e)),
                     e.ret(e.v("m")),
                 )
             ),
@@ -7699,7 +8081,7 @@ def module(e):
         "jt_ctor",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
-    for name in FDEP_FNS:
+    for name in DEP_FNS:
         defs.append(e.p("c_" + name, e.v("c_" + name)))
     for kind in TYPE_KINDS:
         defs.append(e.p(kind, e.fld(e.v(kind + "_b"), "func")))
@@ -7737,7 +8119,7 @@ def module(e):
     for name in HOST_TYPE_FNS:
         exported.append(name)
         y.append(e.let(name, e.fld(e.v("k"), name)))
-    for name in FDEP_FNS:
+    for name in DEP_FNS:
         exported.append(name)
         y.append(e.let(name, e.fld(e.v("k"), "c_" + name)))
     y.append(e.let("d", e.define()))
@@ -7749,7 +8131,9 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.rec(e.p("frames", str_(e))),
-            e.option_type_some(_render_t(e)),
+            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
+            # may throw, unwraps it (`target_mb.module_must`)
+            e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e))),
             e.stage(e.call_m(in_(e, "m"), "render", e.v("arg"))),
         )
     )
@@ -7816,21 +8200,28 @@ def module(e):
 
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
-    _uint8array(e, top)
+    for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
+        _typed_array(e, top, prefix, js_name)
     exports = []
     for name in ["new", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
-    exports.append(e.p("uint8array", e.rec(e.p("type", e.v("u8_t")), e.p("new", e.v("u8_new")))))
+    for export, (prefix, _) in TYPED_ARRAY_EXPORTS.items():
+        exports.append(e.p(export, e.rec(e.p("type", e.v(prefix + "_t")), e.p("new", e.v(prefix + "_new")))))
     top.append(e.ret(e.rec(*exports)))
     return top
 
 
-def _uint8array(e, top):
-    """`uint8array`: ES's `Uint8Array`, `{type, new}`: an indexed object (`b.at(i)` the place `b[i]`, an element's
-    assignment wrapping to 0..255 as js's does) with `length`, `subarray((start, end))` (a view of the same bytes) and
-    `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero bytes. Declared with this
+# The typed arrays the module exports (`_typed_array`): export name -> (binding prefix, ES constructor).
+TYPED_ARRAY_EXPORTS = {"uint8array": ("u8", "Uint8Array"), "int32array": ("i32", "Int32Array")}
+
+
+def _typed_array(e, top, prefix, js_name):
+    """`uint8array`/`int32array`: ES's `Uint8Array`/`Int32Array` (`js_name`), `{type, new}` (bound as
+    `<prefix>_t`, `<prefix>_new`): an indexed object (`b.at(i)` the place `b[i]`, an element's assignment wrapping to
+    the element type's range as js's does) with `length`, `subarray((start, end))` (a view of the same elements) and
+    `set((src, offset))` (copies `src` in at `offset`); `new(n)` makes one of `n` zero elements. Declared with this
     module's own factories, as a module using it would."""
     number = e.fld(e.v("k"), "number")
 
@@ -7840,30 +8231,30 @@ def _uint8array(e, top):
     def fn_t(params, ret):
         return jsk("fn", e.p("params", e.tup(*params)), e.p("ret", ret))
 
-    top.append(e.let("u8_t", jsk("object", e.p("name", e.s("Uint8Array")))))
+    top.append(e.let(prefix + "_t", jsk("object", e.p("name", e.s(js_name)))))
     top.append(
         jsk(
             "members",
-            e.p("object", e.v("u8_t")),
+            e.p("object", e.v(prefix + "_t")),
             e.p("fields", e.rec(e.p("length", number))),
             e.p(
                 "methods",
                 e.rec(
-                    e.p("subarray", fn_t([number, number], e.v("u8_t"))),
-                    e.p("set", fn_t([e.v("u8_t"), number], e.fld(e.v("k"), "void"))),
+                    e.p("subarray", fn_t([number, number], e.v(prefix + "_t"))),
+                    e.p("set", fn_t([e.v(prefix + "_t"), number], e.fld(e.v("k"), "void"))),
                 ),
             ),
         )
     )
-    top.append(jsk("index", e.p("object", e.v("u8_t")), e.p("elem", number)))
+    top.append(jsk("index", e.p("object", e.v(prefix + "_t")), e.p("elem", number)))
     top.append(
         e.let(
-            "u8_new",
+            prefix + "_new",
             e.call(
                 e.fld(e.v("k"), "global_fn"),
                 e.rec(
-                    e.p("name", e.s("Uint8Array")),
-                    e.p("ty", jsk("ctor", e.p("params", e.tup(number)), e.p("ret", e.v("u8_t")))),
+                    e.p("name", e.s(js_name)),
+                    e.p("ty", jsk("ctor", e.p("params", e.tup(number)), e.p("ret", e.v(prefix + "_t")))),
                 ),
             ),
         )

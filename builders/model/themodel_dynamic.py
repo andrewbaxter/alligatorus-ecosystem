@@ -33,10 +33,8 @@ from ..target_mb import (
     cast_value,
     code_none,
     const_arg,
-    const_eval_in,
     const_fn,
     cv_of,
-    cve_type,
     loc,
     lookup,
     lt,
@@ -220,34 +218,6 @@ def _graph_obj(e, top):
             )
         ),
     )
-
-
-def _typeof(e, top):
-    """`typeof(x)`: the type of the value `x` as a constant, for naming the type of a value made by a builtin
-    (a definition set's builders) where no type expression exists. In a set of its own, finished first: a constant
-    function is callable only once its set is finished."""
-    top.append(e.let("dt", e.define()))
-    const_fn(
-        e,
-        top,
-        "typeof_b",
-        "themodel_dynamic.typeof",
-        body(
-            e,
-            ret_m(
-                e,
-                ok_cve(
-                    e,
-                    unwrap_cve_m(
-                        e,
-                        const_eval_in(e, xx(e), loc(e), e.stage(e.lower(cve_type(e, a(e, "argument"))))),
-                    ),
-                ),
-            ),
-        ),
-        d="dt",
-    )
-    top.append(e.finish(e.v("dt")))
 
 
 def _build(e, top):
@@ -497,7 +467,7 @@ def module(e):
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
-    _typeof(e, top)
+    gen.typeof_fn(e, top, "themodel_dynamic")
     _graph_obj(e, top)
     _build(e, top)
     _make(e, top)

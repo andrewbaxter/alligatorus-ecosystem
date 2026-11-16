@@ -441,6 +441,22 @@ def module(e):
         ),
         id_name="plain_id",
     )
+    # `view_i`: the value read as a plain value of its own type without taking it: an owned binding's reference reads
+    # as its owner-typed value (nothing moves), a composite as its parts viewed. What a borrow of a value carries: no
+    # later materialization of it can move a part out of its owner.
+    # Invariant: a view's owner-typed parts are not owners (nothing destroys them, nothing may move them); only a
+    # borrow (`lborrow`) hands them out, as references derived from its root.
+    def_iface(
+        e,
+        top,
+        "view_i",
+        (
+            "view",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
+        id_name="view_id",
+    )
     def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
     # `parts_i`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type of
     # every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
@@ -790,6 +806,7 @@ def module(e):
         p("ident_i", e.fld(e.v("ident_i"), "type")),
         p("leaves_i", e.fld(e.v("leaves_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
+        p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
         p("deref_i", e.fld(e.v("deref_i"), "type")),
         p("parts_i", e.fld(e.v("parts_i"), "type")),
@@ -814,6 +831,7 @@ def module(e):
         p("ident_id", e.v("ident_id")),
         p("leaves_id", e.v("leaves_id")),
         p("plain_id", e.v("plain_id")),
+        p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
         p("deref_id", e.v("deref_id")),
         p("parts_id", e.v("parts_id")),

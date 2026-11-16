@@ -3,6 +3,7 @@ the h1, the body matched out of its option) are owned and released when `_start`
 """
 
 from ..wasm.wat import bind_types
+from .. import target_mb as tm
 
 TAG = "h1"
 MESSAGE = "Hello world"
@@ -126,5 +127,5 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

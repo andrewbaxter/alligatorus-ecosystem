@@ -7,8 +7,8 @@ the check's block). A function body (`<case>_<fn>_body`) is staged over the func
 functions: an expression body is the function's return value, a block body returns with `return` itself. A
 negative case's rejected forms are exported as `<name>_bad`."""
 
-from ..json.json import take_argument
-from ..target_mb import body, const_eval_in, const_fn, graft, loc, ok_cve, ret_m, unwrap_cve_m, xx
+from ..json.json import ops_module
+from ..target_mb import graft
 from . import keys, spec
 
 FILE = "matrix.atz"
@@ -231,6 +231,24 @@ def _c6_find(e):
     return mb.labeled("f", e.seq(e.let("i", k(e, 0)), mb.loop(e.seq(found, _incr(e, "i")))))
 
 
+def _c7_leave(e):
+    """`n + 100` for `n` under 10, else 1 under 20, else 2: the valued `if`'s else arm is an `if` whose branches
+    both leave the function's labeled block (no value falls out of it)."""
+    mb = e.mb
+    n = op(e, "n")
+    leave = e.if_else(mb.operator_lt(n, k(e, 20)), mb.return_to("f", k(e, 1)), mb.return_to("f", k(e, 2)))
+    v = e.if_else(mb.operator_lt(n, k(e, 10)), n, leave)
+    return mb.labeled("f", e.seq(e.let("v", v), mb.return_to("f", mb.operator_add(e.v("v"), k(e, 100)))))
+
+
+def _c7_spin(e):
+    """`n + 100` for `n` under 10, else 2: the valued `if`'s else arm is a loop its body's return leaves."""
+    mb = e.mb
+    n = op(e, "n")
+    v = e.if_else(mb.operator_lt(n, k(e, 10)), n, mb.loop(mb.return_to("f", k(e, 2))))
+    return mb.labeled("f", e.seq(e.let("v", v), mb.return_to("f", mb.operator_add(e.v("v"), k(e, 100)))))
+
+
 # --- F: functions ---
 
 
@@ -388,6 +406,32 @@ def _d4_set(e):
         e.mb.set(e.fld(e.v("p"), "x"), k(e, 5)),
         yield_(e, both(e, e.eq(e.fld(e.v("p"), "x"), k(e, 5)), e.eq(e.fld(e.v("p"), "y"), k(e, 2)))),
     )
+
+
+def _d10_some(e, a):
+    """`O.some(p.x)` of a struct local `p` (`x` is `a`, the field after it 100): a labeled block's value."""
+    some = e.call(e.fld(op(e, "O"), "some"), e.fld(e.v("p"), "x"))
+    return e.mb.labeled("o", e.seq(e.let("p", _p_of(e, a, k(e, 100))), e.mb.return_to("o", some)))
+
+
+def _d10_matched(value):
+    """The option `value(e)` matched as it is (bound to no local): its payload must be the field alone, not the
+    struct's memory from the field on."""
+
+    def gen(e):
+        return e.seq(
+            e.let("got", k(e, 0)),
+            e.match_of(
+                value(e),
+                "pl",
+                None,
+                e.p("some", e.mb.set(e.v("got"), e.v("pl"))),
+                e.p("none", e.mb.set(e.v("got"), k(e, 1))),
+            ),
+            yield_(e, e.eq(e.v("got"), k(e, 3))),
+        )
+
+    return gen
 
 
 def _matched(decl, typed, first, variant, payload, want):
@@ -632,6 +676,13 @@ GENS = {
     "c5_block": _c5_block,
     "c6_find": lambda e: e.eq(call(e, "find", k(e, 10)), k(e, 4)),
     "c6_find_body": _c6_find,
+    "c7_near": lambda e: e.eq(call(e, "leave", k(e, 5)), k(e, 105)),
+    "c7_mid": lambda e: e.eq(call(e, "leave", k(e, 15)), k(e, 1)),
+    "c7_far": lambda e: e.eq(call(e, "leave", k(e, 25)), k(e, 2)),
+    "c7_leave_body": _c7_leave,
+    "c7_loop_near": lambda e: e.eq(call(e, "spin", k(e, 5)), k(e, 105)),
+    "c7_loop_far": lambda e: e.eq(call(e, "spin", k(e, 25)), k(e, 2)),
+    "c7_spin_body": _c7_spin,
     "f1_zero": lambda e: e.eq(call(e, "zero"), k(e, 7)),
     "f1_one": lambda e: e.eq(call(e, "one", k(e, 2)), k(e, 3)),
     "f1_three": lambda e: e.eq(call(e, "three", k(e, 1), k(e, 2), k(e, 3)), k(e, 6)),
@@ -673,6 +724,9 @@ GENS = {
     "k5_add_body": lambda e: e.mb.operator_add(op(e, "a"), op(e, "b")),
     "d6_payload": _matched("U", True, "num", "num", 7, 7),
     "d6_empty": _matched("U", True, "num", "none", None, 1),
+    "d10_local": _d10_matched(lambda e: _d10_some(e, k(e, 3))),
+    "d10_returned": _d10_matched(lambda e: call(e, "some_x", k(e, 3))),
+    "d10_some_x_body": lambda e: _d10_some(e, op(e, "a")),
     "d7_some": _matched("O", False, "some", "some", 9, 9),
     "d7_none": _matched("O", False, "some", "none", None, 1),
     "d8_sum": _d8_sum,
@@ -783,13 +837,7 @@ assert sorted(name for name, _, _ in exports()) == sorted(GENS), set(GENS) ^ {na
 
 
 def module(e):
-    top = [e.let("d", e.define()), e.option_type_let()]
-    for name, ops, is_block in exports():
-        prelude = []
-        take_argument(e, prelude, ops)
-        code = e.mb.labeled(LABEL, GENS[name](e)) if is_block else GENS[name](e)
-        staged = const_eval_in(e, xx(e), loc(e), e.stage(code))
-        const_fn(e, top, name + "_b", "matrix." + name, body(e, *prelude, ret_m(e, ok_cve(e, unwrap_cve_m(e, staged)))))
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _ in exports()])))
-    return top
+    def code(name, is_block):
+        return lambda: e.mb.labeled(LABEL, GENS[name](e)) if is_block else GENS[name](e)
+
+    return ops_module(e, "matrix", [(name, ops, code(name, is_block)) for name, ops, is_block in exports()])

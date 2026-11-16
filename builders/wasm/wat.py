@@ -40,7 +40,6 @@ from ..target_mb import (
     if_hook,
     match_hook,
     value_aspects,
-    sip_hash,
     a,
     acc,
     accessor,
@@ -460,19 +459,12 @@ def _int_hash_body(e):
         e.if_else(
             e.eq(in_(e, "bits"), num(e, 64)),
             e.ret(
-                sip_hash(
+                tm.sip_hash_dep(
                     e,
+                    None,
                     lambda x: x,
                     e.p("size", e.n(16)),
-                    mk(
-                        e,
-                        "wt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                    ),
+                    _siphash_t(e),
                     _xmod_must(e),
                     [
                         e.let(
@@ -502,19 +494,12 @@ def _int_hash_body(e):
                 )
             ),
             e.ret(
-                sip_hash(
+                tm.sip_hash_dep(
                     e,
+                    None,
                     lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
                     e.p("size", e.n(16)),
-                    mk(
-                        e,
-                        "wt_fn",
-                        e.p(
-                            "params",
-                            e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                        ),
-                        e.p("ret", e.v("sh_i32")),
-                    ),
+                    _siphash_t(e),
                     _xmod_must(e),
                     [
                         e.let(
@@ -568,19 +553,12 @@ def _ptr_hash_body(e):
             ),
         ),
         e.ret(
-            sip_hash(
+            tm.sip_hash_dep(
                 e,
+                None,
                 lambda x: e.call(e.fld(x, "wrap"), e.lower(e.v("sh_i64"))),
                 e.p("size", e.n(16)),
-                mk(
-                    e,
-                    "wt_fn",
-                    e.p(
-                        "params",
-                        e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64")),
-                    ),
-                    e.p("ret", e.v("sh_i32")),
-                ),
+                _siphash_t(e),
                 _xmod_must(e),
                 [
                     e.let(
@@ -615,7 +593,8 @@ def _ptr_hash_body(e):
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, defined once per module (the body is staged in the hash method, where types exist).
+# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to every
+# builder (`new(cell)`, `child`, the dependency factories); tm.sip_hash_dep reads it from the builder.
 
 
 def _wval_of(e, cve_tp):
@@ -948,6 +927,15 @@ def _xmod_must(e):
     )
 
 
+def _xmod_known(e):
+    """The current wasm module from `arg.xx` in a host function with no error channel (the target is this one)."""
+    return e.call_m(
+        e.call(e.mb.must_reinterpret(), e.tup(e.fld(xx(e), "target"), lt(e, "wtarget"))),
+        "mod",
+        e.tup(),
+    )
+
+
 def _fresh(e, mod, ty_):
     return e.call_m(mod, "fresh", ty_)
 
@@ -1195,6 +1183,9 @@ def _arms_body(e, pre, branches, skip_last, prelude, else_is_some, else_prelude)
                 e.if_only(not_skipped("ei"), push(e, e.v("out"), _inst0_bare(e, "end"))),
             ),
         ),
+        # every arm ended: control never reaches past the `end`s, which wasm's validator doesn't see (an `if` falls
+        # through by its type), so `unreachable` makes the stack after them polymorphic, as any value position needs
+        e.if_only(e.fld(e.v("st"), "ended"), push(e, e.v("out"), _inst0(e, loc(e), "trap"))),
         *tm.arms_finish(e, _code_of(e, e.v("out")), "if"),
         e.let("rv", _fresh_val(e, e.v("mod"), e.fld(e.v("st"), "ty", "value"))),
         _setl_val(e, loc(e), e.v("out"), e.v("rv")),
@@ -1268,11 +1259,11 @@ def _same_shape(e, xx_, a_, b_):
 
 def _component_cvs(e, loc_, wval_tp):
     """The components of the composite value `wval_tp` as code values: a literal's own (each with its code), a
-    materialized value's projected (code-less)."""
+    materialized value's projected (code-less); a composite value has no other source."""
     return e.match_of(
         e.call_m(wval_tp, "source", e.tup()),
         "s",
-        e.list_new(cve_t(e)),
+        e.mb.panic(e.s("wasm: a composite value that is neither a literal nor a multi-value")),
         e.p("comps", e.v("s")),
         e.p(
             "multi",
@@ -1374,6 +1365,7 @@ def _tuple_type(e, x):
                 lv(e, "zero_id"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
+                lv(e, "view_id"),
                 lv(e, "parts_id"),
             ),
         ),
@@ -1581,25 +1573,27 @@ def _tuple_type(e, x):
                                         ),
                                     ),
                                 ),
-                                e.let(
-                                    "zv",
-                                    unwrap_or(
+                                push(
+                                    e,
+                                    e.v("parts"),
+                                    _wval_of(
                                         e,
-                                        bim(
+                                        unwrap_or(
                                             e,
-                                            e.lower(e.fld(e.v("values"), "zero_i")),
-                                            "zero",
-                                            e.fld(e.v("zk"), "value"),
-                                            e.rec(
-                                                e.p("xx", a(e, "xx")),
-                                                e.p("loc", a(e, "loc")),
+                                            bim(
+                                                e,
+                                                e.lower(e.fld(e.v("values"), "zero_i")),
+                                                "zero",
+                                                e.fld(e.v("zk"), "value"),
+                                                e.rec(
+                                                    e.p("xx", a(e, "xx")),
+                                                    e.p("loc", a(e, "loc")),
+                                                ),
                                             ),
+                                            zero_fail,
                                         ),
-                                        zero_fail,
                                     ),
                                 ),
-                                # viewed as the component's type (an owned component's zero is its under's)
-                                push(e, e.v("parts"), _wval_of(e, retag_values(e, e.v("zv"), e.v("et")))),
                             ),
                         ),
                     ),
@@ -1636,8 +1630,13 @@ def _tuple_type(e, x):
                         ),
                     ),
                     e.let("pty", e.call_m(e.v("ps"), "ty", e.tup())),
+                    # the binding's type: the slot's (a type over this composite delegating its aspects keeps its
+                    # own), or this composite's for a borrow of it (no view), which binds its slots whole: the owner
+                    # keeps its parts
+                    e.let("pvw", has_b(e, xx(e), e.v("pty"), e.lower(e.fld(e.v("values"), "view_i")))),
+                    e.let("wty", e.if_else(e.v("pvw"), e.v("pty"), outer(e))),
                     e.if_only(
-                        any_elem_drops(e),
+                        and_b(e, any_elem_drops(e), e.v("pvw")),
                         e.seq(
                             e.let("pslots", e.call_m(e.v("ps"), "slots", e.tup())),
                             e.let("ibs", e.list_new(e.mb.eval_binding())),
@@ -1704,14 +1703,14 @@ def _tuple_type(e, x):
                             mk(
                                 e,
                                 "wbinding",
-                                e.p("ty", e.v("pty")),
+                                e.p("ty", e.v("wty")),
                                 e.p(
                                     "slot",
                                     hf_rec(
                                         e,
                                         "h_slots_val",
                                         e.p("xx", xx(e)),
-                                        e.p("ty", e.v("pty")),
+                                        e.p("ty", e.v("wty")),
                                         e.p(
                                             "slots",
                                             e.call_m(e.v("ps"), "slots", e.tup()),
@@ -1731,13 +1730,27 @@ def _tuple_type(e, x):
     x.append(
         e.impl_interface(
             e.v("wt_tuple"),
+            e.fld(e.v("values"), "view_i"),
+            e.p(
+                "view",
+                as_er(e, hf_rec(e, "h_view", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))), cve_t(e)),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("wt_tuple"),
             e.mb.eval_aspect_bind(),
             e.p(
                 "bind",
                 body(
                     e,
                     e.if_only(
-                        any_elem_drops(e),
+                        and_b(
+                            e,
+                            any_elem_drops(e),
+                            has_b(e, xx(e), cve_type(e, a(e, "cv")), e.lower(e.fld(e.v("values"), "view_i"))),
+                        ),
                         e.seq(
                             e.let(
                                 "cvm",
@@ -2102,6 +2115,13 @@ def _composite_defs(e, x):
     _fn_def(
         e,
         x,
+        "h_parts_once",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("out", _insts_t(e)), e.p("cv", cve_t(e))),
+        cve_t(e),
+    )
+    _fn_def(
+        e,
+        x,
         "h_cast_parts",
         e.rec(
             e.p("xx", xx_t(e)),
@@ -2163,6 +2183,51 @@ def _composite_impls(e, x):
     """The composite helpers: part types and parts by key, shape equality, casts from any record, field
     access, and the composition of a literal whose parts are wasm values."""
     part_types_of = composite_shape_impls(e, x, "wtuple", "wasm")
+    # `h_parts_once{loc, out, cv}`: the value `cv` with the code that makes it, and its parts' at every depth (a
+    # composite of parts carries each part's code), appended to `out` once, and the value left code-free: a composite
+    # kept as its parts past the cast that made it (h_cast_parts) may be read more than once. A constant part (no code)
+    # is left as it is.
+    fn_impl(
+        e,
+        x,
+        "h_parts_once",
+        body(
+            e,
+            e.if_only(e.not_(_is_wasm(e, a(e, "xx"), a(e, "cv"))), ret_m(e, a(e, "cv"))),
+            e.let("plv", _wval_of(e, a(e, "cv"))),
+            append_code(e, a(e, "out"), cve_code(e, a(e, "cv"))),
+            e.match_of(
+                e.call_m(e.v("plv"), "source", e.tup()),
+                "ps",
+                ret_m(e, cv_of(e, code_none(e, a(e, "loc")), cve_value(e, a(e, "cv")))),
+                e.p(
+                    "comps",
+                    e.seq(
+                        e.let("pps", e.list_new(cve_t(e))),
+                        e.foreach(
+                            e.v("ps"),
+                            "pc",
+                            push(
+                                e,
+                                e.v("pps"),
+                                hf_rec(
+                                    e,
+                                    "h_parts_once",
+                                    e.p("xx", a(e, "xx")),
+                                    e.p("loc", a(e, "loc")),
+                                    e.p("out", a(e, "out")),
+                                    e.p("cv", e.v("pc")),
+                                ),
+                            ),
+                        ),
+                        ret_m(
+                            e, cv_of(e, code_none(e, a(e, "loc")), _wval_comps(e, _wv_ty(e, e.v("plv")), e.v("pps")))
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -2173,6 +2238,93 @@ def _composite_impls(e, x):
             append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
             e.let("own", part_types_of(a(e, "ty"))),
             e.let("held", acc(e, a(e, "xx"), a(e, "ty"), "wtuple", "held")),
+            # A literal whose every part is already a runtime value of its component type (a borrowed union's
+            # parts, read in place) is the composite of those parts as they are: a place stays a place (an
+            # assignment through it reaches the part), and the whole materializes only where it is used whole. The
+            # parts' code (every depth of it) is the result's code, run once where the cast is, and the parts come
+            # out code-free: unlike a literal (h_compose, consumed where it is made), a cast's result persists (bound,
+            # a call's argument read field by field), and code inside its parts would run again at every read.
+            e.let("__all", e.rec(e.p("v", e.mb.as_(e.b(True), bool_t(e))))),
+            # the parts' code gathered apart from `out` while the parts are checked: a part failing the check sends
+            # the cast down the general path, which reads the parts' code itself
+            e.let("__lit", _insts_new(e)),
+            e.let("__pcs", e.list_new(cve_t(e))),
+            e.foreach(
+                e.v("own"),
+                "en",
+                e.seq(
+                    e.let("__pe", e.call_m(a(e, "parts"), "get", e.fld(e.v("en"), "key"))),
+                    e.match_of(
+                        e.v("__pe"),
+                        "__pv",
+                        None,
+                        e.p("errs", e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e)))),
+                        e.p("mixed", e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e)))),
+                        e.p(
+                            "ok",
+                            e.if_else(
+                                and_b(
+                                    e,
+                                    e.not_(e.call_m(e.v("held"), "has", e.fld(e.v("en"), "key"))),
+                                    and_b(
+                                        e,
+                                        _is_wasm(e, a(e, "xx"), e.v("__pv")),
+                                        is_equal(e, a(e, "xx"), e.fld(e.v("en"), "value"), cve_type(e, e.v("__pv"))),
+                                    ),
+                                ),
+                                push(
+                                    e,
+                                    e.v("__pcs"),
+                                    hf_rec(
+                                        e,
+                                        "h_parts_once",
+                                        e.p("xx", a(e, "xx")),
+                                        e.p("loc", a(e, "loc")),
+                                        e.p("out", e.v("__lit")),
+                                        e.p("cv", e.v("__pv")),
+                                    ),
+                                ),
+                                e.mb.set(e.fld(e.v("__all"), "v"), e.mb.as_(e.b(False), bool_t(e))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.if_only(
+                e.fld(e.v("__all"), "v"),
+                e.seq(
+                    e.foreach(e.v("__lit"), "__li", push(e, e.v("out"), e.v("__li"))),
+                    # A place or a register of the same layout is itself, as the new type: the parts read for the
+                    # check are not kept (a composite of parts read out of a place would read them again at every
+                    # use of the value). A literal (a composite of parts, or a constant record of them) is the
+                    # composite of its parts.
+                    e.if_only(
+                        _is_wasm(e, a(e, "xx"), a(e, "cv")),
+                        e.seq(
+                            e.let("__slv", _wval_of(e, a(e, "cv"))),
+                            e.match_of(
+                                e.call_m(e.v("__slv"), "source", e.tup()),
+                                "__ss",
+                                ret_m(
+                                    e,
+                                    cv_of(
+                                        e,
+                                        _code_of(e, e.v("out")),
+                                        mk(
+                                            e,
+                                            "wval",
+                                            e.p("ty", a(e, "ty")),
+                                            e.p("source", e.call_m(e.v("__slv"), "source", e.tup())),
+                                        ),
+                                    ),
+                                ),
+                                e.p("comps", e.seq()),
+                            ),
+                        ),
+                    ),
+                    ret_m(e, cv_of(e, _code_of(e, e.v("out")), _wval_comps(e, a(e, "ty"), e.v("__pcs")))),
+                ),
+            ),
             e.let("wvals", e.list_new(lt(e, "wval"))),
             *cast_parts_deferred(
                 e,
@@ -2440,6 +2592,38 @@ def _composite_impls(e, x):
     )
 
 
+# The scalar slot types a flattened leaf travels as (`flat_slots`, union-wasm.atz's shared-slot layout), by the
+# leaf's wasm value type: i32, i64, f32 and f64 travel as that integer or float type, any other leaf as itself; a
+# composite is built as a multi-value of its components.
+FLAT_SCALARS = [("i32", lambda e: _int_ty(e, "i32")), ("i64", lambda e: _int_ty(e, "i64"))] + [
+    ("f" + str(bits), lambda e, bits=bits: mk(e, "wt_float", e.p("bits", num(e, bits)))) for bits in [32, 64]
+]
+
+
+def _flat_comps(e, st, wval_tp):
+    """Statements binding `qcs` to the components of the composite value `wval_tp` (`_component_cvs`)."""
+    return [e.let("qcs", _component_cvs(e, loc(e), wval_tp))]
+
+
+FLAT = tm.FlatTarget(
+    fn_def=_fn_def,
+    val="wval",
+    inst="winst",
+    tuple="wtuple",
+    comps=_flat_comps,
+    part_t=lambda e: lt(e, "wval"),
+    part_of=lambda e, v: v,
+    whole=_wval_multi,
+    # a place (a frame slot or memory) is read with its type's width (an i8 field's `load8_s`): a leaf is materialized
+    # (a value in no place comes back as it is) before its view as a slot type (an i32)
+    leaf=lambda e, cv: hf_rec(e, "h_mat", e.p("loc", loc(e)), e.p("mod", _xmod_known(e)), e.p("cv", cv)),
+    scalars=FLAT_SCALARS,
+    # void is a wasm type with no value type
+    ir_named=lambda e, ty_: tm.and_b(e, has(e, xx(e), ty_, "wtype"), e.not_(has(e, xx(e), ty_, "wvoid"))),
+    ir_of=lambda e, ty_: _ir_fn(e, xx(e), ty_),
+)
+
+
 def _val_shape_impls(e, x):
     """The multi-value helpers: fresh locals or slots shaped like a type (a tuple gets one per component, nested),
     the flattened component types of a type, the flattened local names of a value, and stores into a shaped target
@@ -2545,6 +2729,7 @@ def _val_shape_impls(e, x):
             e.ret(e.v("fl")),
         ),
     )
+    tm.flat_impls(e, x, FLAT)
     fn_impl(
         e,
         x,
@@ -2701,6 +2886,86 @@ def _rs(e, method_, arg):
     return e.call_m(e.v("r"), method_, arg)
 
 
+def _rendered_fields(e):
+    """A rendered function body, as primitive lists: `lines` the text (the locals' declarations, then the
+    instructions, unindented); `locs` + `runs` the location each line is annotated with, run-length encoded (a run
+    is a signed count of consecutive lines: positive, the lines at the next location of `locs`; negative,
+    structural lines with none), so a location is stored once per instruction, not per line; `rel_at`/`rel_kind`/
+    `rel_sym` (parallel) the lines whose immediate awaits a relocation (`"addr"` of a data item, `"table"` index of
+    a function, by its symbol): the assembler, which lays the data out and fills the table, appends the number.
+    Text and primitive lists export as a few artifacts, whatever the body's size."""
+    return [
+        ("lines", e.list_type(str_(e))),
+        ("locs", e.list_type(loc_t(e))),
+        ("runs", e.list_type(int_t(e))),
+        ("rel_at", e.list_type(int_t(e))),
+        ("rel_kind", e.list_type(str_(e))),
+        ("rel_sym", e.list_type(str_(e))),
+    ]
+
+
+def _rendered_t(e, *more):
+    return e.rec(*[e.p(n, t_) for n, t_ in _rendered_fields(e)], *more)
+
+
+def _run_flush(e):
+    """Closes the open run `__rs` (`tm.run_flush`): its signed length onto `runs`."""
+    return tm.run_flush(e, e.v("runs"), e.v("__rs"))
+
+
+def _fin_key(e, text, key, loc_opt):
+    """The line `text` onto `lines`, in the run keyed `key` (an instruction's location index, or -1 for a structural
+    line) at the location `loc_opt` (`tm.run_line`)."""
+    return tm.run_line(e, e.v("lines"), e.v("locs"), e.v("runs"), e.v("__rs"), text, key, loc_opt)
+
+
+def _fin_bare(e, text):
+    """A structural line (no location, no relocation) onto the rendered lists."""
+    return _fin_key(e, text, e.int_of(-1), e.opt_none(loc_t(e)))
+
+
+def _rendered_lets(e):
+    """The rendered lists (`_rendered_fields`: `ra`/`rk`/`rs` the relocations) and the open run `__rs` (`key`: the
+    location index of a location run, -1 structural, -2 none yet)."""
+    return [
+        e.let("lines", e.list_new(str_(e))),
+        e.let("locs", e.list_new(loc_t(e))),
+        e.let("runs", e.list_new(int_t(e))),
+        e.let("ra", e.list_new(int_t(e))),
+        e.let("rk", e.list_new(str_(e))),
+        e.let("rs", e.list_new(str_(e))),
+        e.let("__rs", e.rec(e.p("key", e.int_of(-2)), e.p("run", e.int_of(0)))),
+    ]
+
+
+def _rendered_rec(e, *more):
+    """The rendered lists as the `_rendered_t` record (close the open run first: `_run_flush`)."""
+    return e.rec(
+        e.p("lines", e.v("lines")),
+        e.p("locs", e.v("locs")),
+        e.p("runs", e.v("runs")),
+        e.p("rel_at", e.v("ra")),
+        e.p("rel_kind", e.v("rk")),
+        e.p("rel_sym", e.v("rs")),
+        *more,
+    )
+
+
+def _rendered_append(e, from_):
+    """The rendered lists of `from_` (a `_rendered_t`) appended to this render's (the open run closed first; the
+    relocations' line indices shifted past the lines so far)."""
+    return [
+        _run_flush(e),
+        e.let("__off", e.fld(e.v("lines"), "len")),
+        e.foreach(e.fld(from_, "lines"), "__l0", push(e, e.v("lines"), e.v("__l0"))),
+        e.foreach(e.fld(from_, "locs"), "__l1", push(e, e.v("locs"), e.v("__l1"))),
+        e.foreach(e.fld(from_, "runs"), "__l2", push(e, e.v("runs"), e.v("__l2"))),
+        e.foreach(e.fld(from_, "rel_at"), "__l3", push(e, e.v("ra"), e.mb.operator_add(e.v("__l3"), e.v("__off")))),
+        e.foreach(e.fld(from_, "rel_kind"), "__l4", push(e, e.v("rk"), e.v("__l4"))),
+        e.foreach(e.fld(from_, "rel_sym"), "__l5", push(e, e.v("rs"), e.v("__l5"))),
+    ]
+
+
 def _annotation(e, frame):
     """binaryen's source location annotation for `frame`: line = frame + 1 (the map's zero-based line is the frame)."""
     return e.cat(
@@ -2789,6 +3054,128 @@ def _region_of(e, depth):
     return e.call_m(outer(e), "region_of", depth)
 
 
+def _mod_new_stmts(e, id_expr, sip):
+    """Statements binding `m` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope and
+    an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
+    `sip`."""
+    return [
+        e.let(
+            "m",
+            mk(
+                e,
+                "wmod",
+                e.p("id", id_expr),
+                e.p("n", num(e, 0)),
+                e.p("xx", e.opt_none(e.types_expr_context())),
+                e.p("meta", e.list_new(lt(e, "wmeta"))),
+                e.p("dep_keys", e.list_new(str_(e))),
+                e.p("data", e.list_new(lt(e, "wdata"))),
+                e.p("funcs", e.list_new(lt(e, "wfunc"))),
+                e.p("uses", e.list_new(lt(e, "wdepuse"))),
+                e.p("sip_cell", sip),
+                e.p("uses_stack", e.b(False)),
+                e.p("addrs", e.map_new(str_(e), e.mb.types_int_box())),
+                e.p("data_end", e.int_of(8)),
+                e.p("table", e.list_new(str_(e))),
+                e.p("labels", e.list_new(lt(e, "wlabel"))),
+                e.p("exit_slots", e.map_new(str_(e), lt(e, "wval"))),
+                e.p("locals", e.list_new(lt(e, "wlocal"))),
+                e.p("frames", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
+                e.p("frame", e.int_of(0)),
+                e.p("fp", e.opt_none(str_(e))),
+                e.p("stack", e.opt_none(int_t(e))),
+            ),
+        ),
+        e.let(
+            "tgt",
+            mk(
+                e,
+                "wtarget",
+                e.p("mod", e.v("m")),
+                e.p("fret", e.opt_none(e.mb.eval_type())),
+            ),
+        ),
+        e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
+        e.let(
+            "sc",
+            e.call(
+                e.eval_builtin("scope"),
+                e.rec(e.p("vx", e.v("vx")), e.p("entries", e.map_new(e.mb.types_constkey(), e.mb.eval_binding()))),
+            ),
+        ),
+        e.let(
+            "ctx",
+            e.call(
+                e.eval_builtin("expr_context"),
+                e.rec(
+                    e.p("scope", e.v("sc")),
+                    e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
+                    e.p("vx", e.v("vx")),
+                    e.p("exception_type", e.mb.opt_none_type()),
+                ),
+            ),
+        ),
+        e.call_m(e.v("m"), "set_xx", e.v("ctx")),
+    ]
+
+
+# how wasm compiles a function dependency (`tm.dep_compile`): a unit is a `wfunc`, the function is not public
+_DEP = tm.DepCompile(
+    "wfunc", ".", lambda e, f: _mod_new_stmts(e, f("id"), f("sip")), lambda e, field: (e.p("public", e.b(False)),)
+)
+
+
+def _siphash_t(e):
+    """The SipHash function's type, in a body binding `sh_i64` and `sh_i32`: (i64, i64, i64) -> i32."""
+    return mk(
+        e,
+        "wt_fn",
+        e.p("params", e.list_new(ty(e), e.v("sh_i64"), e.v("sh_i64"), e.v("sh_i64"))),
+        e.p("ret", e.v("sh_i32")),
+    )
+
+
+def _pend_above(e):
+    """Statements counting in `pk` the pending values at the top of the stack (above the top value not pending: a
+    call's results are set last first, so the earlier pending ones sit above it)."""
+    return [
+        count_let(e, "pk"),
+        e.mb.labeled(
+            "scan",
+            e.foreach(
+                in_(e, "pn"),
+                "_",
+                e.seq(
+                    count_let(e, "hit"),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(
+                                e,
+                                _pend_active(e, e.v("q")),
+                                e.eq(
+                                    _pend_pos(e, e.v("q")),
+                                    e.mb.operator_sub(
+                                        e.mb.operator_sub(in_(e, "h"), num(e, 1)),
+                                        e.fld(e.v("pk"), "v"),
+                                    ),
+                                ),
+                            ),
+                            e.incr(e.fld(e.v("hit"), "v")),
+                        ),
+                    ),
+                    e.if_only(
+                        e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
+                        e.mb.return_label("scan"),
+                    ),
+                    e.incr(e.fld(e.v("pk"), "v")),
+                ),
+            ),
+        ),
+    ]
+
+
 def _def_render_state(e, x):
     def_obj(
         e,
@@ -2829,8 +3216,15 @@ def _def_render_state(e, x):
         e.rec(
             e.p("mod", _wmod_t(e)),
             e.p("out", e.list_type(str_(e))),
+            # parallel to `out`: each line's location (`okey`: an index into `ilocs`, the instructions' locations
+            # in order, or -1); the lines awaiting a relocation (`rat` the `out` index, `rkind`, `rsym`)
+            e.p("okey", e.list_type(int_t(e))),
+            e.p("ilocs", e.list_type(loc_t(e))),
+            e.p("rat", e.list_type(int_t(e))),
+            e.p("rkind", e.list_type(str_(e))),
+            e.p("rsym", e.list_type(str_(e))),
             e.p("used", e.list_type(str_(e))),
-            # each local's use count by its name
+            # by local name
             e.p("uses", e.map_type(str_(e), t(e, "wuse"))),
             e.p("pn", e.list_type(t(e, "wpend"))),
             e.p("sets", e.list_type(t(e, "wblock"))),
@@ -2839,8 +3233,9 @@ def _def_render_state(e, x):
             e.p("n", int_t(e)),
             e.p("h", int_t(e)),
             e.p("depth", int_t(e)),
-            # The location of the instruction being rendered: every line it emits is annotated with its frame.
-            e.p("cur", _loc_opt_t(e)),
+            # The location of the instruction being rendered, as its index in `ilocs` (-1 none): every line it emits
+            # carries it (the assembler annotates the line with its frame).
+            e.p("ckey", int_t(e)),
         ),
     )
     for vo in ["wuse", "wpend", "wregion", "wrs"]:
@@ -2850,7 +3245,21 @@ def _def_render_state(e, x):
     accessor(e, x, "wuse", "name", str_(e))
     accessor(e, x, "wuse", "n", int_t(e))
     _vmethod(e, x, "wuse", "inc", e.tup(), e.incr(in_(e, "n")))
-    _vmethod(e, x, "wrs", "at", _loc_opt_t(e), e.mb.set(in_(e, "cur"), e.v("arg")))
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "at",
+        _loc_opt_t(e),
+        e.if_else(
+            e.fld(e.v("arg"), "is_some"),
+            e.seq(
+                push(e, in_(e, "ilocs"), e.fld(e.v("arg"), "value")),
+                e.mb.set(in_(e, "ckey"), e.mb.operator_sub(e.fld(in_(e, "ilocs"), "len"), e.int_of(1))),
+            ),
+            e.mb.set(in_(e, "ckey"), e.int_of(-1)),
+        ),
+    )
     accessor(e, x, "wpend", "name", str_(e))
     accessor(e, x, "wpend", "pos", int_t(e))
     accessor(e, x, "wpend", "at", int_t(e))
@@ -2869,13 +3278,10 @@ def _def_render_state(e, x):
         "wrs",
         "add_use",
         str_(e),
-        e.if_only(
-            e.not_(e.call_m(in_(e, "uses"), "has", e.v("arg"))),
-            e.call_m(
-                in_(e, "uses"),
-                "put",
-                e.tup(e.v("arg"), mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0)))),
-            ),
+        e.call_m(
+            in_(e, "uses"),
+            "put",
+            e.tup(e.v("arg"), mk(e, "wuse", e.p("name", e.v("arg")), e.p("n", e.int_of(0)))),
         ),
     )
     method(
@@ -2891,6 +3297,20 @@ def _def_render_state(e, x):
                 e.mb.panic(e.cat(e.s("wasm: no wuse entry for "), e.v("arg"))),
             ),
             e.ret(e.call_m(in_(e, "uses"), "get", e.v("arg"))),
+        ),
+    )
+    # The deferred local.sets still pending: a set done is dropped, so the scans over them (each instruction's)
+    # stay as long as the values pending on the stack, not the function's sets so far.
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "pend_compact",
+        e.tup(),
+        e.seq(
+            e.let("live", e.list_new(lt(e, "wpend"))),
+            e.foreach(in_(e, "pn"), "q", e.if_only(_pend_active(e, e.v("q")), push(e, e.v("live"), e.v("q")))),
+            e.mb.set(in_(e, "pn"), e.v("live")),
         ),
     )
     method(
@@ -2918,30 +3338,42 @@ def _def_render_state(e, x):
             e.mb.panic(e.cat(e.s("wasm: no open region at depth "), to_str(e, e.v("arg")))),
         ),
     )
+    # `line{delta, text}`: an instruction line at the current location, moving the stack height by `delta`;
+    # `line_rel` the same with the relocation its immediate awaits (`_rendered_fields`).
     _vmethod(
         e,
         x,
         "wrs",
         "line",
         e.rec(e.p("delta", int_t(e)), e.p("text", str_(e))),
+        e.call_m(
+            outer(e),
+            "line_rel",
+            e.rec(
+                e.p("delta", a(e, "delta")),
+                e.p("text", a(e, "text")),
+                e.p("kind", e.s("")),
+                e.p("sym", e.s("")),
+            ),
+        ),
+    )
+    _vmethod(
+        e,
+        x,
+        "wrs",
+        "line_rel",
+        e.rec(e.p("delta", int_t(e)), e.p("text", str_(e)), e.p("kind", str_(e)), e.p("sym", str_(e))),
         e.seq(
-            # The annotation is a line of its own (binaryen reads `;;@ file:line:col` before an instruction), so it
-            # counts in `n`, the index the pending local.sets are placed by.
+            push(e, in_(e, "out"), a(e, "text")),
+            push(e, in_(e, "okey"), in_(e, "ckey")),
             e.if_only(
-                e.fld(in_(e, "cur"), "is_some"),
+                e.not_(e.eq(a(e, "kind"), e.s(""))),
                 e.seq(
-                    push(
-                        e,
-                        in_(e, "out"),
-                        _annotation(
-                            e,
-                            e.call_m(in_(e, "mod"), "frame", e.fld(in_(e, "cur"), "value")),
-                        ),
-                    ),
-                    e.incr(in_(e, "n")),
+                    push(e, in_(e, "rat"), in_(e, "n")),
+                    push(e, in_(e, "rkind"), a(e, "kind")),
+                    push(e, in_(e, "rsym"), a(e, "sym")),
                 ),
             ),
-            push(e, in_(e, "out"), a(e, "text")),
             e.incr(in_(e, "n")),
             e.mb.set(in_(e, "h"), e.mb.operator_add(in_(e, "h"), a(e, "delta"))),
         ),
@@ -3016,13 +3448,12 @@ def _def_render_state(e, x):
         "flush_all",
         e.tup(),
         e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
             e.foreach(
                 in_(e, "pn"),
                 "q0",
                 e.if_only(_pend_active(e, e.v("q0")), e.call_m(outer(e), "flush_one", e.v("q0"))),
             ),
-            # every pending value is set: none is left to track
-            e.mb.set(in_(e, "pn"), e.list_new(lt(e, "wpend"))),
         ),
     )
     _vmethod(
@@ -3042,16 +3473,19 @@ def _def_render_state(e, x):
         "wrs",
         "flush_named",
         str_(e),
-        e.foreach(
-            in_(e, "pn"),
-            "q",
-            e.if_only(
-                and_b(
-                    e,
-                    _pend_active(e, e.v("q")),
-                    e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+        e.seq(
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            e.foreach(
+                in_(e, "pn"),
+                "q",
+                e.if_only(
+                    and_b(
+                        e,
+                        _pend_active(e, e.v("q")),
+                        e.eq(e.call_m(e.v("q"), "name", e.tup()), e.v("arg")),
+                    ),
+                    e.call_m(outer(e), "flush_one", e.v("q")),
                 ),
-                e.call_m(outer(e), "flush_one", e.v("q")),
             ),
         ),
     )
@@ -3067,53 +3501,33 @@ def _def_render_state(e, x):
                 e.call_m(e.call_m(outer(e), "use_of", e.v("arg")), "n", e.tup()),
             ),
             e.call_m(outer(e), "flush_named", e.v("arg")),
+            e.call_m(outer(e), "pend_compact", e.tup()),
+            # An unused value is dropped: the pending values above it are set first, so it is the top of the stack.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 0)),
-                e.call_m(
-                    outer(e),
-                    "line",
-                    e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                e.seq(
+                    *_pend_above(e),
+                    e.let("dpos", e.mb.operator_sub(e.mb.operator_sub(in_(e, "h"), num(e, 1)), e.fld(e.v("pk"), "v"))),
+                    e.foreach(
+                        in_(e, "pn"),
+                        "q",
+                        e.if_only(
+                            and_b(e, _pend_active(e, e.v("q")), e.mb.operator_gt(_pend_pos(e, e.v("q")), e.v("dpos"))),
+                            e.call_m(outer(e), "flush_one", e.v("q")),
+                        ),
+                    ),
+                    e.call_m(
+                        outer(e),
+                        "line",
+                        e.rec(e.p("delta", e.int_of(-1)), e.p("text", e.s("drop"))),
+                    ),
                 ),
             ),
-            # A deferred set: the value stays on the stack. It is the top value not already pending (a call's results
-            # are set last first, so the earlier pending ones sit above it).
+            # A deferred set: the value stays on the stack, at the top value not already pending.
             e.if_only(
                 e.eq(e.v("nuses"), num(e, 1)),
                 e.seq(
-                    count_let(e, "pk"),
-                    e.mb.labeled(
-                        "scan",
-                        e.foreach(
-                            in_(e, "pn"),
-                            "_",
-                            e.seq(
-                                count_let(e, "hit"),
-                                e.foreach(
-                                    in_(e, "pn"),
-                                    "q",
-                                    e.if_only(
-                                        and_b(
-                                            e,
-                                            _pend_active(e, e.v("q")),
-                                            e.eq(
-                                                _pend_pos(e, e.v("q")),
-                                                e.mb.operator_sub(
-                                                    e.mb.operator_sub(in_(e, "h"), num(e, 1)),
-                                                    e.fld(e.v("pk"), "v"),
-                                                ),
-                                            ),
-                                        ),
-                                        e.incr(e.fld(e.v("hit"), "v")),
-                                    ),
-                                ),
-                                e.if_only(
-                                    e.eq(e.fld(e.v("hit"), "v"), num(e, 0)),
-                                    e.mb.return_label("scan"),
-                                ),
-                                e.incr(e.fld(e.v("pk"), "v")),
-                            ),
-                        ),
-                    ),
+                    *_pend_above(e),
                     push(
                         e,
                         in_(e, "pn"),
@@ -3176,10 +3590,7 @@ def _def_render_state(e, x):
         "ops",
         e.list_type(t(e, "wval")),
         e.seq(
-            # the pending values still active (a flushed one is never read again): the scans below are over those
-            e.let("__live", e.list_new(lt(e, "wpend"))),
-            e.foreach(in_(e, "pn"), "q", e.if_only(_pend_active(e, e.v("q")), push(e, e.v("__live"), e.v("q")))),
-            e.mb.set(in_(e, "pn"), e.v("__live")),
+            e.call_m(outer(e), "pend_compact", e.tup()),
             e.let("flat", e.list_new(lt(e, "wval"))),
             e.foreach(
                 e.v("arg"),
@@ -3432,6 +3843,24 @@ def _def_render_state(e, x):
                                 "func",
                                 e.mb.panic(e.s("wasm: function pushed as a value")),
                             ),
+                            # a data item's address and a function's table index are the assembler's: the line
+                            # awaits its relocation
+                            *[
+                                e.p(
+                                    tag,
+                                    e.call_m(
+                                        outer(e),
+                                        "line_rel",
+                                        e.rec(
+                                            e.p("delta", e.int_of(1)),
+                                            e.p("text", e.s("i32.const ")),
+                                            e.p("kind", e.s(kind)),
+                                            e.p("sym", e.v("s")),
+                                        ),
+                                    ),
+                                )
+                                for tag, kind in [("addr", "addr"), ("tbl", "table")]
+                            ],
                             e.p("multi", e.mb.panic(e.s("wasm: tuple not flattened"))),
                             e.p(
                                 "comps",
@@ -3623,35 +4052,50 @@ def _def_render_state(e, x):
         "wrs",
         "finish",
         e.tup(),
-        e.rec(e.p("lines", e.list_type(str_(e))), e.p("used", e.list_type(str_(e)))),
+        _rendered_t(e, e.p("used", e.list_type(str_(e)))),
         e.seq(
             e.call_m(outer(e), "flush_all", e.tup()),
             e.if_only(
                 e.not_(e.eq(in_(e, "depth"), num(e, 0))),
                 e.mb.panic(e.s("wasm: unbalanced structured instructions")),
             ),
-            e.let("lines", e.list_new(str_(e))),
+            # The sets and the block openings by the index of the line they go before, in the order they were made.
+            *[
+                stmt
+                for name, src in [("sets_at", "sets"), ("blocks_at", "blocks")]
+                for stmt in [
+                    e.let(name, e.map_new(str_(e), e.list_type(str_(e)))),
+                    e.foreach(
+                        in_(e, src),
+                        "bx",
+                        e.seq(
+                            e.let("bk", to_str(e, e.call_m(e.v("bx"), "at", e.tup()))),
+                            e.if_only(
+                                e.not_(e.call_m(e.v(name), "has", e.v("bk"))),
+                                e.call_m(e.v(name), "put", e.tup(e.v("bk"), e.list_new(str_(e)))),
+                            ),
+                            push(e, e.call_m(e.v(name), "get", e.v("bk")), e.call_m(e.v("bx"), "name", e.tup())),
+                        ),
+                    ),
+                ]
+            ],
+            *_rendered_lets(e),
             e.let("k", e.rec(e.p("i", e.int_of(0)))),
+            # the relocations met so far (`rat` is in `out` order)
+            e.let("rj", e.rec(e.p("v", e.int_of(0)))),
             e.foreach(
                 in_(e, "out"),
                 "line",
                 e.seq(
-                    e.foreach(
-                        in_(e, "sets"),
-                        "sx",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                        ),
+                    e.let("ki", to_str(e, e.fld(e.v("k"), "i"))),
+                    e.if_only(
+                        e.call_m(e.v("sets_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("sets_at"), "get", e.v("ki")), "sx", _fin_bare(e, e.v("sx"))),
                     ),
                     e.let("opens", e.list_new(str_(e))),
-                    e.foreach(
-                        in_(e, "blocks"),
-                        "b",
-                        e.if_only(
-                            e.eq(e.call_m(e.v("b"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                            push(e, e.v("opens"), e.call_m(e.v("b"), "name", e.tup())),
-                        ),
+                    e.if_only(
+                        e.call_m(e.v("blocks_at"), "has", e.v("ki")),
+                        e.foreach(e.call_m(e.v("blocks_at"), "get", e.v("ki")), "bx", push(e, e.v("opens"), e.v("bx"))),
                     ),
                     e.let("rev", e.list_new(str_(e))),
                     e.let("on", e.rec(e.p("v", e.int_of(0)))),
@@ -3679,20 +4123,40 @@ def _def_render_state(e, x):
                             e.mb.set(e.fld(e.v("on"), "v"), e.v("want")),
                         ),
                     ),
-                    e.foreach(e.v("rev"), "o", push(e, e.v("lines"), e.v("o"))),
-                    push(e, e.v("lines"), e.v("line")),
+                    e.foreach(e.v("rev"), "o", _fin_bare(e, e.v("o"))),
+                    e.if_only(
+                        e.mb.operator_lt(e.fld(e.v("rj"), "v"), e.fld(in_(e, "rat"), "len")),
+                        e.if_only(
+                            e.eq(e.call_m(in_(e, "rat"), "get", e.fld(e.v("rj"), "v")), e.fld(e.v("k"), "i")),
+                            e.seq(
+                                push(e, e.v("ra"), e.fld(e.v("lines"), "len")),
+                                push(e, e.v("rk"), e.call_m(in_(e, "rkind"), "get", e.fld(e.v("rj"), "v"))),
+                                push(e, e.v("rs"), e.call_m(in_(e, "rsym"), "get", e.fld(e.v("rj"), "v"))),
+                                e.incr(e.fld(e.v("rj"), "v")),
+                            ),
+                        ),
+                    ),
+                    e.let("lkey", e.call_m(in_(e, "okey"), "get", e.fld(e.v("k"), "i"))),
+                    _fin_key(
+                        e,
+                        e.v("line"),
+                        e.v("lkey"),
+                        e.if_else(
+                            e.mb.operator_ge(e.v("lkey"), e.int_of(0)),
+                            e.opt_some(loc_t(e), e.call_m(in_(e, "ilocs"), "get", e.v("lkey"))),
+                            e.opt_none(loc_t(e)),
+                        ),
+                    ),
                     e.incr(e.fld(e.v("k"), "i")),
                 ),
             ),
-            e.foreach(
-                in_(e, "sets"),
-                "sx",
-                e.if_only(
-                    e.eq(e.call_m(e.v("sx"), "at", e.tup()), e.fld(e.v("k"), "i")),
-                    push(e, e.v("lines"), e.call_m(e.v("sx"), "name", e.tup())),
-                ),
+            e.let("kn", to_str(e, e.fld(e.v("k"), "i"))),
+            e.if_only(
+                e.call_m(e.v("sets_at"), "has", e.v("kn")),
+                e.foreach(e.call_m(e.v("sets_at"), "get", e.v("kn")), "sx", _fin_bare(e, e.v("sx"))),
             ),
-            e.ret(e.rec(e.p("lines", e.v("lines")), e.p("used", in_(e, "used")))),
+            _run_flush(e),
+            e.ret(_rendered_rec(e, e.p("used", in_(e, "used")))),
         ),
     )
 
@@ -3875,7 +4339,7 @@ def _fn_index_fn(e, x):
     `import{sym, fn, module, name}` and `dep{dep}` (a dependency key's function type is read from the dependency, by
     `h_key_fn{xx, key}`). `h_key_index{xx, loc, key}`
     is the key's index in the current module's table, registered when new: an import is declared in the module, a
-    dependency defined in it (`h_funcdep_define`, as a call defines it). `h_fn_index{xx, loc, cv}` is both:
+    dependency's cell recorded in the builder's uses (`use_cell`, as a call records it). `h_fn_index{xx, loc, cv}` is both:
     `{index, fn}`. All throw their errors."""
     # The key: a symbol (a defined function, as its symbol and type), an import (declared in the module on use), or
     # a function dependency (defined in the module on use).
@@ -3917,11 +4381,11 @@ def _fn_index_fn(e, x):
         x,
         "h_key_index",
         e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("key", t(e, "wfkey"))),
-        int_t(e),
+        str_(e),
     )
-    fn_fails(e, "h_key_index", boxed=e.mb.types_int_box())
+    fn_fails(e, "h_key_index")
     _fn_def(e, x, "h_key_fn", e.rec(e.p("xx", xx_t(e)), e.p("key", t(e, "wfkey"))), ty(e))
-    rec_t = e.rec(e.p("index", int_t(e)), e.p("fn", ty(e)))
+    rec_t = e.rec(e.p("sym", str_(e)), e.p("fn", ty(e)))
     _fn_def(
         e,
         x,
@@ -4068,22 +4532,36 @@ def _fn_index_fn(e, x):
                             ),
                         ),
                     ),
+                    # a dependency: its symbol by identity; the builder uses its cell (the assembler reads the unit
+                    # from it), its body's compile errors are this reference's
                     e.p(
                         "dep",
-                        hf_rec(
-                            e,
-                            "h_funcdep_define",
-                            e.p("xx", xx(e)),
-                            e.p("loc", loc(e)),
-                            *[
-                                e.p(f, acc(e, xx(e), e.fld(v, "dep"), "wfdep_m", f))
-                                for f in ["id", "name", "params", "ty", "body"]
-                            ],
+                        e.mb.labeled(
+                            "dp",
+                            e.seq(
+                                e.let("dcell", acc(e, xx(e), e.fld(v, "dep"), "wfdep_m", "cell")),
+                                e.if_only(
+                                    e.not_(e.eq(e.fld(e.call_m(e.v("dcell"), "errs", e.tup()), "len"), e.int_of(0))),
+                                    tm.fail_errs(e, e.call_m(e.v("dcell"), "errs", e.tup())),
+                                ),
+                                e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", e.v("dcell")), e.p("loc", loc(e)))),
+                                e.mb.return_to(
+                                    "dp",
+                                    e.cat(
+                                        e.s("$"),
+                                        tm.sym_of(
+                                            e,
+                                            acc(e, xx(e), e.fld(v, "dep"), "wfdep_m", "name"),
+                                            acc(e, xx(e), e.fld(v, "dep"), "wfdep_m", "id"),
+                                        ),
+                                    ),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.call_m(e.v("mod"), "table_index", e.v("sym"))),
+            e.ret(e.v("sym")),
         ),
     )
     fn_impl(
@@ -4109,7 +4587,7 @@ def _fn_index_fn(e, x):
             e.ret(
                 e.rec(
                     e.p(
-                        "index",
+                        "sym",
                         hf_rec(
                             e,
                             "h_key_index",
@@ -4127,7 +4605,8 @@ def _fn_index_fn(e, x):
 
 
 def _fn_ref_fn(e, x):
-    """`wasm.fn_ref(f)`: the reference to the function `f` (`h_fn_key`'s cases), an `fnref` constant."""
+    """`wasm.fn_ref(f)`: the reference to the function `f` (`h_fn_key`'s cases), an `fnref` constant (its table index
+    is the assembler's: a `tbl` source over the symbol)."""
     rec_t = _fn_index_fn(e, x)
     tm.const_fn(
         e,
@@ -4161,7 +4640,7 @@ def _fn_ref_fn(e, x):
                     cv_of(
                         e,
                         cve_code(e, e.v("argv")),
-                        _wval_konst(e, e.v("fr"), to_str(e, e.fld(e.v("r"), "index"))),
+                        _wval_new(e, e.v("fr"), "tbl", e.fld(e.v("r"), "sym")),
                     ),
                 )
             ),
@@ -4192,13 +4671,14 @@ def _fn_ref_fn(e, x):
             e,
             e.let("mod", _xmod_must(e)),
             e.let("bytes", e.list_new(int_t(e))),
-            # every key is indexed before any failure leaves: the errors of all of them are the call's
+            e.let("relocs", e.list_new(lt(e, "wreloc"))),
+            # every key is resolved before any failure leaves: the errors of all of them are the call's
             e.let("__fkc", e.call(errs_fn(e, "collector"), e.tup())),
             e.foreach(
                 a(e, "keys"),
                 "k0",
                 e.seq(
-                    # the key's bytes pushed in a result boundary (the index stays a plain int; its value is unused)
+                    # the key's bytes (zeros, a table relocation over the symbol) pushed in a result boundary
                     e.let(
                         "ix__r",
                         as_er(
@@ -4216,17 +4696,18 @@ def _fn_ref_fn(e, x):
                                             e.p("key", e.v("k0")),
                                         ),
                                     ),
-                                    *[
-                                        push(
+                                    push(
+                                        e,
+                                        e.v("relocs"),
+                                        mk(
                                             e,
-                                            e.v("bytes"),
-                                            e.mb.operator_and(
-                                                e.mb.operator_shr(e.v("ix"), e.int_of(8 * k)),
-                                                e.int_of(255),
-                                            ),
-                                        )
-                                        for k in range(4)
-                                    ],
+                                            "wreloc",
+                                            e.p("at", e.fld(e.v("bytes"), "len")),
+                                            e.p("kind", e.s("table")),
+                                            e.p("sym", e.v("ix")),
+                                        ),
+                                    ),
+                                    *[push(e, e.v("bytes"), e.int_of(0)) for _ in range(4)],
                                     e.mb.return_to("__kb", e.s("pushed")),
                                 ),
                             ),
@@ -4246,6 +4727,7 @@ def _fn_ref_fn(e, x):
                         e.p("id", a(e, "id")),
                         e.p("name", a(e, "name")),
                         e.p("bytes", e.v("bytes")),
+                        e.p("relocs", e.v("relocs")),
                     ),
                 ),
             ),
@@ -4522,15 +5004,15 @@ def _wglobal_t(e, ref, base):
 
 
 def _gval(e, cv):
-    """The global `cv` (an empty of this global type) as its wval: the symbol from the type (a function reference,
-    or the address of a data place), with the code of `cv`."""
+    """The global `cv` (an empty of this global type) as its wval: the symbol from the type (a function, or a data
+    item whose address the assembler resolves), with the code of `cv`."""
     return cv_of(
         e,
         cve_code(e, cv),
         e.if_else(
             has(e, e.call_m(_xmod(e), "xx", e.tup()), in_(e, "base"), "wfn"),
             _wval_new(e, in_(e, "base"), "func", in_(e, "ref")),
-            _wval_konst(e, in_(e, "base"), to_str(e, e.call_m(_xmod(e), "addr", in_(e, "ref")))),
+            _wval_new(e, in_(e, "base"), "addr", in_(e, "ref")),
         ),
     )
 
@@ -4641,8 +5123,9 @@ def _declaration_fns(e, y):
                 e.ret(_kglobal(e, e.v("sym"), a(e, "ty"))),
             ),
         )
-    # `data_fn {mod, name, elem, values}`: a data segment of `elem`-sized integers (`elem` an integer or pointer
-    # type; a pointer value is an address, `mod.addr(declaration)`), yielding its declaration.
+    # `data_fn {mod, name, elem, values, relocs}`: a data segment of `elem`-sized integers (`elem` an integer or
+    # pointer type), yielding its declaration; each of `relocs` makes the element at `index` the address of the data
+    # declaration `decl` (`data_fn`, `alloc_fn`, `cstr`), resolved when the application is assembled.
     tm.fn_def(
         e,
         y,
@@ -4653,6 +5136,7 @@ def _declaration_fns(e, y):
             e.p("name", str_(e)),
             e.p("elem", ty(e)),
             e.p("values", e.list_type(int_t(e))),
+            e.p("relocs", e.list_type(e.rec(e.p("index", int_t(e)), e.p("decl", e.mb.eval_value())))),
         ),
         e.mb.eval_value(),
     )
@@ -4724,6 +5208,40 @@ def _declaration_fns(e, y):
                     ),
                 ),
             ),
+            e.let("rl", e.list_new(e.fld(e.lower_v("k"), "wreloc_t"))),
+            e.foreach(
+                a(e, "relocs"),
+                "r0",
+                e.seq(
+                    e.if_only(
+                        e.not_(e.eq(e.v("width"), e.int_of(4))),
+                        e.mb.panic(e.s("wasm data relocation: the element type must be 4 bytes wide (an address)")),
+                    ),
+                    e.let("dt", tm.wrap_type(e, e.fld(e.v("r0"), "decl"))),
+                    e.if_only(
+                        e.not_(
+                            and_b(
+                                e,
+                                _khas(e, cx, e.v("dt"), "wgtype_m"),
+                                _khas(e, cx, _kacc(e, cx, e.v("dt"), "wgtype_m", "base"), "wptr"),
+                            )
+                        ),
+                        e.mb.panic(e.s("wasm data relocation: decl must be a data declaration")),
+                    ),
+                    push(
+                        e,
+                        e.v("rl"),
+                        e.call(
+                            e.fld(e.lower_v("k"), "wreloc_new"),
+                            e.rec(
+                                e.p("at", e.mb.operator_mul(e.fld(e.v("r0"), "index"), e.int_of(4))),
+                                e.p("kind", e.s("addr")),
+                                e.p("sym", _kacc(e, cx, e.v("dt"), "wgtype_m", "ref")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
             e.let(
                 "ref",
                 e.call_m(
@@ -4732,6 +5250,7 @@ def _declaration_fns(e, y):
                     e.rec(
                         e.p("name", a(e, "name")),
                         e.p("bytes", e.fld(e.v("acc"), "bytes")),
+                        e.p("relocs", e.v("rl")),
                     ),
                 ),
             ),
@@ -4797,11 +5316,14 @@ def module(e):
     x = []
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    # The SipHash key block and function are one dependency each for every program: identities minted here, once.
+    x.append(e.let("sip_key_id", tm.fresh_unique(e)))
+    x.append(e.let("sip_fn_id", tm.fresh_unique(e)))
     bind_value_aspects(e, x)
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id", "parts_id"]:
+    for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id", "view_id", "parts_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -4859,7 +5381,7 @@ def module(e):
     accessor(e, x, "wtname", "name", str_(e))
 
     x.append(e.let("wsrc_u", e.call_m0(e.v("d"), "union")))
-    for tag in ["local", "slot", "konst", "func"]:
+    for tag in ["local", "slot", "konst", "func", "addr", "tbl"]:
         x.append(
             e.let(
                 "ws_" + tag,
@@ -4923,6 +5445,18 @@ def module(e):
             ),
         )
     )
+    # A relocation in a data item: the 4 bytes at `at` take the address of the data item `sym` (`addr`) or the
+    # table index of the function symbol `sym` (`table`) when the application is assembled.
+    def_obj(
+        e,
+        x,
+        "wreloc",
+        "wasm relocation",
+        e.rec(e.p("at", int_t(e)), e.p("kind", str_(e)), e.p("sym", str_(e))),
+    )
+    for fld, fty in [("at", int_t(e)), ("kind", str_(e)), ("sym", str_(e))]:
+        accessor(e, x, "wreloc", fld, fty)
+    # A data item: a segment (its bytes) or a zeroed block (no bytes, a size), placed at assembly (`align`).
     def_obj(
         e,
         x,
@@ -4930,8 +5464,10 @@ def module(e):
         "wasm data segment",
         e.rec(
             e.p("name", str_(e)),
-            e.p("addr", int_t(e)),
             e.p("bytes", e.list_type(int_t(e))),
+            e.p("size", int_t(e)),
+            e.p("align", int_t(e)),
+            e.p("relocs", e.list_type(t(e, "wreloc"))),
         ),
     )
     def_obj(
@@ -5346,27 +5882,80 @@ def module(e):
     x.append(e.impl_interface(e.v("wcode"), e.mb.builtin("eval", "code_dyn")))
     method(e, x, "wcode", "insts", e.tup(), _insts_t(e), in_(e, "insts"))
 
-    tm.module_defs(e, x, "wdef", "wasm definition")
+    # A function dependency's cell: made when the dependency is declared, holding its unit (a `wfunc`, as an
+    # `eval.value`) once its body is compiled, or the body's compile errors; a body calling the dependency records
+    # the cell, so a dependency declared before it is implemented (mutual recursion) is found by the assembler.
+    tm.dep_cell(e, x, "wcell", "wasm dependency cell")
+    tm.def_record(e, x, "wdepuse", "wasm dependency use", [("cell", tm.t(e, "wcell")), ("loc", tm.loc_t(e))])
+    # A compiled function (a unit): its signature text, instruction records, its own locals, frame size and frame
+    # pointer, with `needs` (a `wneeds`, as an `eval.value`) from the builder it was compiled in.
+    tm.def_record(
+        e,
+        x,
+        "wfunc",
+        "wasm function",
+        [
+            ("sym", str_(e)),
+            ("name", str_(e)),
+            ("public", bool_t(e)),
+            ("sig", e.list_type(str_(e))),
+            *_rendered_fields(e),
+            ("loc", loc_t(e)),
+            ("needs", e.mb.eval_value()),
+        ],
+    )
+    # What a unit needs, shared with its builder's lists: data items, imports, the builder's units, the dependency
+    # cells it uses, and whether it uses the shadow stack. Plain data: a dependency exports it with its unit.
+    def_obj(
+        e,
+        x,
+        "wneeds",
+        "wasm needs",
+        e.rec(
+            e.p("id", tm.unique_t(e)),
+            e.p("data", e.list_type(t(e, "wdata"))),
+            e.p("meta", e.list_type(t(e, "wmeta"))),
+            e.p("funcs", e.list_type(t(e, "wfunc"))),
+            e.p("uses", e.list_type(t(e, "wdepuse"))),
+            e.p("stack", bool_t(e)),
+        ),
+    )
+    for fld, fty in [
+        ("id", tm.unique_t(e)),
+        ("data", e.list_type(t(e, "wdata"))),
+        ("meta", e.list_type(t(e, "wmeta"))),
+        ("funcs", e.list_type(t(e, "wfunc"))),
+        ("uses", e.list_type(t(e, "wdepuse"))),
+        ("stack", bool_t(e)),
+    ]:
+        accessor(e, x, "wneeds", fld, fty)
+    # `wneeds.gather`: the needs closure (tm.needs_gather); a dependency used but never implemented fails it.
+    tm.needs_gather(e, x, "wneeds", "wfunc", "wasm")
+    # A `wmod` is a function builder (what a function body compiles into: its counters, locals, labels, frame, and
+    # the items it needs) and, for the one made by `wasm.new()`, the assembler of the application: `render` collects
+    # the units reachable from its `funcs` through their needs, lays the data out once and renders them.
     def_obj(
         e,
         x,
         "wmod",
         "wasm module",
         e.rec(
+            e.p("id", tm.unique_t(e)),
             e.p("n", int_t(e)),
             e.p("xx", e.call(e.mb.types_option(), e.types_expr_context())),
             e.p("meta", e.list_type(t(e, "wmeta"))),
             e.p("dep_keys", e.list_type(str_(e))),
             e.p("data", e.list_type(t(e, "wdata"))),
+            e.p("funcs", e.list_type(t(e, "wfunc"))),
+            e.p("uses", e.list_type(t(e, "wdepuse"))),
+            # the SipHash function's cell (identities minted once, with this module), compiled when this module did
+            e.p("sip_cell", t(e, "wcell")),
+            # Whether a frame in this builder needs the shadow stack.
+            e.p("uses_stack", bool_t(e)),
+            # The assembler's: the data layout (`addrs` by item name, `data_end` past it), the function table (a
+            # symbol's index is its position: `tbl` sources and relocations), the shadow stack region's address.
+            e.p("addrs", e.map_type(str_(e), e.mb.types_int_box())),
             e.p("data_end", int_t(e)),
-            e.p("funcs", e.list_type(str_(e))),
-            e.p("defs", e.list_type(t(e, "wdef"))),
-            # The SipHash key block and function are one dependency each per module: their identities are minted
-            # with the module, so every hash in it shares them.
-            e.p("sip_key_id", tm.unique_t(e)),
-            e.p("sip_fn_id", tm.unique_t(e)),
-            e.p("exports", e.list_type(str_(e))),
-            # The function table: the symbols registered by `fn_ref`, a symbol's index being its position.
             e.p("table", e.list_type(str_(e))),
             e.p("labels", e.list_type(t(e, "wlabel"))),
             # The locals carrying a block's result into its landing, by the landing's label (`exit`/`land`).
@@ -5387,7 +5976,10 @@ def module(e):
         x,
         "wtarget",
         "wasm target",
-        e.rec(e.p("mod", _wmod_t(e)), e.p("fret", e.call(e.mb.types_option(), e.mb.eval_type()))),
+        e.rec(
+            e.p("mod", _wmod_t(e)),
+            e.p("fret", e.call(e.mb.types_option(), e.mb.eval_type())),
+        ),
     )
     def_obj(e, x, "wirctx", "wasm type rendering context", e.rec(e.p("xx", xx_t(e))))
     x.append(e.let("wtype", e.call_m0(e.v("d"), "interface")))
@@ -5588,6 +6180,8 @@ def module(e):
         cve_t(e),
     )
     _fn_def(e, x, "h_settle", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
+    _fn_def(e, x, "h_view", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("cv", cve_t(e))), cve_t(e))
+    fn_fails(e, "h_view")
     fn_fails(e, "h_settle")
     _fn_def(
         e,
@@ -5780,6 +6374,7 @@ def module(e):
         e.list_type(ty(e)),
     )
     _fn_def(e, x, "h_names", _wval_t(e), e.list_type(str_(e)))
+    tm.flat_defs(e, x, FLAT)
     _fn_def(
         e,
         x,
@@ -6148,6 +6743,19 @@ def module(e):
             ),
         ),
     )
+    # `h_view`: a composite's view (values.atz's `view_i`): its owned parts read as owner-typed values, nothing moved.
+    fn_impl(
+        e,
+        x,
+        "h_view",
+        tm.view_body(
+            e,
+            lambda cv: _is_wasm(e, xx(e), cv),
+            lambda cv: _wval_of(e, cv),
+            lambda v: _wv_ty(e, v),
+            lambda ty_, parts: _wval_comps(e, ty_, parts),
+        ),
+    )
     fn_impl(
         e,
         x,
@@ -6171,13 +6779,15 @@ def module(e):
                 e.not_(cve_has(e, a(e, "cv"))),
                 fail_err(e, loc(e), "operand has no value"),
             ),
-            e.let(
-                "scv",
-                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", a(e, "cv"))),
-            ),
+            # The parameter type decides how the argument is taken (a borrow views it, an owner moves it) before
+            # anything materializes it: the cast first, then the settled value.
             e.let(
                 "c",
-                must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), e.v("scv"))),
+                must_ok(e, cast_value(e, xx(e), loc(e), a(e, "ty"), a(e, "cv"))),
+            ),
+            e.let(
+                "scv",
+                hf_rec(e, "h_settle", e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", e.v("c"))),
             ),
             e.ret(
                 hf_rec(
@@ -6185,7 +6795,7 @@ def module(e):
                     "h_mat",
                     e.p("loc", loc(e)),
                     e.p("mod", a(e, "mod")),
-                    e.p("cv", e.v("c")),
+                    e.p("cv", e.v("scv")),
                 )
             ),
         ),
@@ -6247,7 +6857,31 @@ def module(e):
             gather_let(e, "__hsc"),
             e.if_only(
                 e.not_(_wv_is_mem(e, e.v("sl"))),
-                e.seq(*tm.err_push(e, "__hsc", "value is not assignable")),
+                e.seq(
+                    *tm.err_push(
+                        e,
+                        "__hsc",
+                        e.cat(
+                            e.s("value is not assignable: not a slot but "),
+                            e.match_of(
+                                e.call_m(e.v("sl"), "source", e.tup()),
+                                "__ss",
+                                None,
+                                e.p("slot", e.dstr("a slot")),
+                                e.p("local", e.dstr("a local")),
+                                e.p("konst", e.dstr("a constant")),
+                                e.p("func", e.dstr("a function")),
+                                e.p("addr", e.dstr("an address")),
+                                e.p("tbl", e.dstr("a table entry")),
+                                e.p("mem", e.dstr("memory")),
+                                e.p("multi", e.dstr("a multi-value")),
+                                e.p("comps", e.dstr("a composite of parts")),
+                            ),
+                            e.s(" of "),
+                            ty_desc(e, _wv_ty(e, e.v("sl"))),
+                        ),
+                    )
+                ),
             ),
             e.let("v__r", as_er(e, _operand(e, xx(e), loc(e), a(e, "mod"), a(e, "ty"), a(e, "value")), cve_t(e))),
             e.call(errs_fn(e, "add"), e.tup(e.v("__hsc"), e.v("v__r"))),
@@ -6677,59 +7311,9 @@ def module(e):
     # Dependencies: a function or a zeroed block that a module gets only when code uses it. `func_dep` and
     # `alloc_dep` make callable types; a call of the function value defines the item in the current module on first
     # use (by identity), then calls the function or yields the block's pointer. The definition travels in the type.
-    # `h_funcdep_define{xx, loc, id, name, params, ty, body}`: the dependency's function defined once in the current
-    # module (by its identity), yielding its symbol: what a call and a table reference share.
-    dep_fields = [
-        e.p("id", tm.unique_t(e)),
-        e.p("name", str_(e)),
-        e.p("params", e.list_type(str_(e))),
-        e.p("ty", ty(e)),
-        e.p("body", e.call(e.mb.types_option(), e.mb.types_expr())),
-    ]
-    _fn_def(
-        e,
-        x,
-        "h_funcdep_define",
-        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), *dep_fields),
-        str_(e),
-    )
-    fn_fails(e, "h_funcdep_define")
-    fn_impl(
-        e,
-        x,
-        "h_funcdep_define",
-        body(
-            e,
-            e.let("mod", _xmod_must(e)),
-            e.if_only(
-                e.not_(e.fld(a(e, "body"), "is_some")),
-                fail_err(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("wasm: function dependency "),
-                        a(e, "name"),
-                        e.s(" is declared but not implemented"),
-                    ),
-                ),
-            ),
-            e.ret(
-                must_ok(
-                    e,
-                    tm.def_func_once(
-                        e,
-                        e.v("mod"),
-                        a(e, "id"),
-                        a(e, "name"),
-                        a(e, "params"),
-                        a(e, "ty"),
-                        a(e, "body"),
-                        "$",
-                    ),
-                )
-            ),
-        ),
-    )
+    # `h_funcdep_call`: the dependency's unit was compiled when its body was given (`c_func_dep`, `c_func_impl`:
+    # `tm.dep_compile`); a call records the cell in the builder's uses (the assembler reads the unit from it) and
+    # calls the symbol by identity. The body's compile errors are the first use's.
     _fn_def(
         e,
         x,
@@ -6737,7 +7321,12 @@ def module(e):
         e.rec(
             e.p("xx", xx_t(e)),
             e.p("loc", loc_t(e)),
-            *dep_fields,
+            e.p("id", tm.unique_t(e)),
+            e.p("name", str_(e)),
+            e.p("params", e.list_type(str_(e))),
+            e.p("ty", ty(e)),
+            e.p("cell", t(e, "wcell")),
+            e.p("sip", t(e, "wcell")),
             e.p("argument", cve_t(e)),
         ),
         cve_t(e),
@@ -6749,16 +7338,13 @@ def module(e):
         "h_funcdep_call",
         body(
             e,
-            e.let(
-                "fref",
-                hf_rec(
-                    e,
-                    "h_funcdep_define",
-                    e.p("xx", xx(e)),
-                    e.p("loc", loc(e)),
-                    *[e.p(f, a(e, f)) for f in ["id", "name", "params", "ty", "body"]],
-                ),
+            e.let("mod", _xmod_must(e)),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.call_m(a(e, "cell"), "errs", e.tup()), "len"), e.int_of(0))),
+                tm.fail_errs(e, e.call_m(a(e, "cell"), "errs", e.tup())),
             ),
+            e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", a(e, "cell")), e.p("loc", loc(e)))),
+            e.let("fref", e.cat(e.s("$"), tm.sym_of(e, a(e, "name"), a(e, "id")))),
             e.let(
                 "ref",
                 cv_of(
@@ -6863,6 +7449,7 @@ def module(e):
         body(
             e,
             e.let("mod", _xmod_must(e)),
+            e.let("relocs", e.list_new(lt(e, "wreloc"))),
             e.if_only(
                 e.not_(has(e, xx(e), a(e, "elem"), "wint")),
                 fail_err(
@@ -7059,6 +7646,7 @@ def module(e):
                         e.p("id", a(e, "id")),
                         e.p("name", a(e, "name")),
                         e.p("bytes", e.v("bytes")),
+                        e.p("relocs", e.v("relocs")),
                     ),
                 ),
             ),
@@ -7097,6 +7685,7 @@ def module(e):
         body(
             e,
             e.let("mod", _xmod_must(e)),
+            e.let("relocs", e.list_new(lt(e, "wreloc"))),
             e.let("bytes", e.list_new(int_t(e))),
             e.foreach(
                 e.call(e.mb.eval_str_utf8(), a(e, "text")),
@@ -7119,6 +7708,7 @@ def module(e):
                         e.p("id", a(e, "id")),
                         e.p("name", a(e, "name")),
                         e.p("bytes", e.v("bytes")),
+                        e.p("relocs", e.v("relocs")),
                     ),
                 ),
             ),
@@ -7151,7 +7741,8 @@ def module(e):
         ),
     )
     # The dependencies as callable types (their factories yield the lowering wrapper, a host value; lowered into a
-    # body it is the function value): a call defines the dependency in the module on first use.
+    # body it is the function value): a function dependency is compiled when its body is given, into its cell; a
+    # call records the cell on the builder.
     tm.def_empty_binding(e, x, "webinding", "wasm empty value binding")
     tm.dep_type(
         e,
@@ -7162,7 +7753,8 @@ def module(e):
             ("name", str_(e)),
             ("params", e.list_type(str_(e))),
             ("ty", ty(e)),
-            ("body", e.call(e.mb.types_option(), e.mb.types_expr())),
+            ("cell", t(e, "wcell")),
+            ("sip", t(e, "wcell")),
         ],
         "h_funcdep_call",
         True,
@@ -7207,6 +7799,7 @@ def module(e):
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("body", e.mb.types_expr()),
+            e.p("sip", t(e, "wcell")),
         ),
         e.mb.eval_value(),
     )
@@ -7216,25 +7809,56 @@ def module(e):
         "c_func_dep",
         body(
             e,
+            e.let("fid", tm.fresh_unique(e)),
+            e.let("cell", tm.cell_new(e, "wcell", e.v("fid"), a(e, "name"))),
+            *tm.dep_compile(
+                e,
+                _DEP,
+                lambda f_: {
+                    "id": e.v("fid"),
+                    "name": a(e, "name"),
+                    "params": a(e, "params"),
+                    "ty": a(e, "ty"),
+                    "body": a(e, "body"),
+                    "cell": e.v("cell"),
+                    "sip": a(e, "sip"),
+                }[f_],
+                lambda errs: e.seq(e.call_m(e.v("cell"), "set_errs", errs), e.seq()),
+            ),
             e.ret(
                 tm.lower_wrap(
                     e,
                     mk(
                         e,
                         "wfdep",
-                        e.p("id", tm.fresh_unique(e)),
+                        e.p("id", e.v("fid")),
                         e.p("name", a(e, "name")),
                         e.p("params", a(e, "params")),
                         e.p("ty", a(e, "ty")),
-                        e.p("body", e.opt_some(e.mb.types_expr(), a(e, "body"))),
+                        e.p("cell", e.v("cell")),
+                        e.p("sip", a(e, "sip")),
                     ),
                 )
             ),
         ),
     )
     # `func_declare{name, params, ty}` makes the dependency without its body, so bodies can refer to it (self and
-    # mutual recursion); `func_impl{dep, body}` gives it its body, once, and yields the completed dependency.
-    tm.dep_declare_impl(e, x, "wfdep", "wasm")
+    # mutual recursion); `func_impl{dep, body}` gives it its body, once, compiled then, and yields the completed
+    # dependency.
+    tm.dep_declare_impl(
+        e,
+        x,
+        "wfdep",
+        "wasm",
+        declare_fields=(
+            e.p("cell", tm.cell_new(e, "wcell", e.v("__fid"), a(e, "name"))),
+            e.p("sip", a(e, "sip")),
+        ),
+        compile_body=lambda e, field: tm.dep_compile(
+            e, _DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+        ),
+        declare_args=(("sip", t(e, "wcell")),),
+    )
     _fn_def(
         e,
         x,
@@ -7338,6 +7962,8 @@ def module(e):
             e.p("local", e.v("s")),
             e.p("konst", e.v("s")),
             e.p("func", e.v("s")),
+            e.p("addr", e.mb.panic(e.s("wasm: a data address is resolved at render"))),
+            e.p("tbl", e.mb.panic(e.s("wasm: a function reference is resolved at render"))),
             e.p("slot", e.mb.panic(e.s("wasm: value in a slot used as an operand"))),
             e.p("mem", e.mb.panic(e.s("wasm: memory place used as an operand"))),
             e.p("multi", e.mb.panic(e.s("wasm: tuple used as a single operand"))),
@@ -7388,6 +8014,8 @@ def module(e):
             e.p("local", e.mb.panic(e.s("wasm: temporary has no slot"))),
             e.p("konst", e.mb.panic(e.s("wasm: constant has no slot"))),
             e.p("func", e.mb.panic(e.s("wasm: function has no slot"))),
+            e.p("addr", e.mb.panic(e.s("wasm: data address has no slot"))),
+            e.p("tbl", e.mb.panic(e.s("wasm: function reference has no slot"))),
             e.p("mem", e.mb.panic(e.s("wasm: memory place has no slot"))),
             e.p("multi", e.mb.panic(e.s("wasm: tuple has no single slot"))),
             e.p("comps", e.mb.panic(e.s("wasm: composite not materialized"))),
@@ -7445,9 +8073,86 @@ def module(e):
     accessor(e, x, "winst", "loc", _loc_opt_t(e))
     accessor(e, x, "wdep", "k", t(e, "wdep_u"))
     accessor(e, x, "wmeta", "k", t(e, "wmeta_u"))
-    accessor(e, x, "wmod", "sip_key_id", tm.unique_t(e))
     accessor(e, x, "wmod", "fp", _opt_str_t(e))
-    accessor(e, x, "wmod", "sip_fn_id", tm.unique_t(e))
+    accessor(e, x, "wmod", "id", tm.unique_t(e))
+    accessor(e, x, "wmod", "funcs", e.list_type(t(e, "wfunc")))
+    accessor(e, x, "wmod", "uses", e.list_type(t(e, "wdepuse")))
+    accessor(e, x, "wmod", "sip_cell", t(e, "wcell"))
+    # `mint(hint)`: a symbol unique in this builder and across every compile: `<hint>.<this builder's identity>.<n>`
+    # (the hint only makes the output readable).
+    method(
+        e,
+        x,
+        "wmod",
+        "mint",
+        str_(e),
+        str_(e),
+        e.cat(tm.sym_of(e, e.v("arg"), in_(e, "id")), e.s("."), to_str(e, e.call_m(outer(e), "fresh_n", e.tup()))),
+    )
+    tm.use_cell_method(e, x, "wmod", "wcell", "wdepuse")
+    # The assembler's, at render: `addr_of(name)` the address the layout gave the data item; `table_index(sym)` the
+    # function's index in the table (added on first reference).
+    method(
+        e,
+        x,
+        "wmod",
+        "addr_of",
+        str_(e),
+        int_t(e),
+        e.seq(
+            e.if_only(
+                e.not_(e.call_m(in_(e, "addrs"), "has", e.v("arg"))),
+                e.mb.panic(e.cat(e.s("wasm: data item not laid out: "), e.v("arg"))),
+            ),
+            e.ret(e.mb.as_(e.call_m(in_(e, "addrs"), "get", e.v("arg")), int_t(e))),
+        ),
+    )
+    method(
+        e,
+        x,
+        "wmod",
+        "table_index",
+        str_(e),
+        int_t(e),
+        e.seq(
+            e.let("hit", e.rec(e.p("v", e.opt_none(int_t(e))))),
+            e.let("ti", e.rec(e.p("i", e.int_of(0)))),
+            e.foreach(
+                in_(e, "table"),
+                "t0",
+                e.seq(
+                    e.if_only(
+                        e.eq(e.v("t0"), e.v("arg")),
+                        e.mb.set(e.fld(e.v("hit"), "v"), e.opt_some(int_t(e), e.fld(e.v("ti"), "i"))),
+                    ),
+                    e.incr(e.fld(e.v("ti"), "i")),
+                ),
+            ),
+            e.if_only(e.fld(e.fld(e.v("hit"), "v"), "is_some"), e.ret(e.fld(e.fld(e.v("hit"), "v"), "value"))),
+            push(e, in_(e, "table"), e.v("arg")),
+            e.ret(e.fld(e.v("ti"), "i")),
+        ),
+    )
+    tm.builder_child(e, x, "wmod", lambda id_: _mod_new_stmts(e, id_, in_(e, "sip_cell")))
+    # `needs()`: this builder's items as a unit's needs (the same lists).
+    method(
+        e,
+        x,
+        "wmod",
+        "needs",
+        e.tup(),
+        t(e, "wneeds"),
+        mk(
+            e,
+            "wneeds",
+            e.p("id", in_(e, "id")),
+            e.p("data", in_(e, "data")),
+            e.p("meta", in_(e, "meta")),
+            e.p("funcs", in_(e, "funcs")),
+            e.p("uses", in_(e, "uses")),
+            e.p("stack", in_(e, "uses_stack")),
+        ),
+    )
     for vo in ["wlocal", "wlabel", "winst", "wmod", "wdata", "wblock"]:
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
         x.append(e.impl_interface(e.v(vo), t(e, vo + "_m")))
@@ -7457,8 +8162,10 @@ def module(e):
     accessor(e, x, "wlabel", "key", e.types_jump_key())
     accessor(e, x, "wlabel", "name", str_(e))
     accessor(e, x, "wdata", "name", str_(e))
-    accessor(e, x, "wdata", "addr", int_t(e))
     accessor(e, x, "wdata", "bytes", e.list_type(int_t(e)))
+    accessor(e, x, "wdata", "size", int_t(e))
+    accessor(e, x, "wdata", "align", int_t(e))
+    accessor(e, x, "wdata", "relocs", e.list_type(t(e, "wreloc")))
     accessor(e, x, "wblock", "at", int_t(e))
     accessor(e, x, "wblock", "name", str_(e))
 
@@ -7648,31 +8355,60 @@ def module(e):
         "alloc",
         e.rec(e.p("name", str_(e)), e.p("size", int_t(e))),
         str_(e),
+        e.call_m(
+            outer(e),
+            "data_at",
+            e.rec(
+                e.p("name", e.call_m(outer(e), "mint", a(e, "name"))),
+                e.p("bytes", e.list_new(int_t(e))),
+                e.p("size", a(e, "size")),
+                e.p("align", e.int_of(16)),
+                e.p("relocs", e.list_new(lt(e, "wreloc"))),
+            ),
+        ),
+    )
+    # `data_at{name, bytes, size, align, relocs}`: the data item `name` (a symbol) in this builder's items, added
+    # unless it is there already (a dependency's, named by its identity, defines it from every use); the name.
+    method(
+        e,
+        x,
+        "wmod",
+        "data_at",
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("bytes", e.list_type(int_t(e))),
+            e.p("size", int_t(e)),
+            e.p("align", int_t(e)),
+            e.p("relocs", e.list_type(t(e, "wreloc"))),
+        ),
+        str_(e),
         e.seq(
-            e.let("dname", e.call_m(outer(e), "mint", a(e, "name"))),
-            e.let(
-                "addr",
-                e.mb.operator_mul(
-                    e.mb.operator_div(
-                        e.mb.operator_add(in_(e, "data_end"), e.int_of(15)),
-                        e.int_of(16),
-                    ),
-                    e.int_of(16),
-                ),
-            ),
-            push(
-                e,
+            e.let("hit", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
                 in_(e, "data"),
-                mk(
-                    e,
-                    "wdata",
-                    e.p("name", e.v("dname")),
-                    e.p("addr", e.v("addr")),
-                    e.p("bytes", e.list_new(int_t(e))),
+                "d0",
+                e.if_only(
+                    e.eq(e.call_m(e.v("d0"), "name", e.tup()), a(e, "name")),
+                    e.mb.set(e.fld(e.v("hit"), "v"), e.b(True)),
                 ),
             ),
-            e.mb.set(in_(e, "data_end"), e.mb.operator_add(e.v("addr"), a(e, "size"))),
-            e.ret(e.v("dname")),
+            e.if_only(
+                e.not_(e.fld(e.v("hit"), "v")),
+                push(
+                    e,
+                    in_(e, "data"),
+                    mk(
+                        e,
+                        "wdata",
+                        e.p("name", a(e, "name")),
+                        e.p("bytes", a(e, "bytes")),
+                        e.p("size", a(e, "size")),
+                        e.p("align", a(e, "align")),
+                        e.p("relocs", a(e, "relocs")),
+                    ),
+                ),
+            ),
+            e.ret(a(e, "name")),
         ),
     )
     # A struct's place in the current function's frame: its offset (aligned), the frame grown by its size. The first
@@ -7687,18 +8423,7 @@ def module(e):
         e.rec(e.p("size", int_t(e)), e.p("align", int_t(e))),
         int_t(e),
         e.seq(
-            e.if_only(
-                e.not_(e.fld(in_(e, "stack"), "is_some")),
-                e.seq(
-                    e.let("base", tm.round_up(e, in_(e, "data_end"), e.int_of(16))),
-                    e.call_m(
-                        outer(e),
-                        "alloc",
-                        e.rec(e.p("name", e.s("stack")), e.p("size", e.int_of(STACK_SIZE))),
-                    ),
-                    e.mb.set(in_(e, "stack"), e.opt_some(int_t(e), e.v("base"))),
-                ),
-            ),
+            e.mb.set(in_(e, "uses_stack"), e.b(True)),
             e.if_only(
                 e.not_(e.fld(in_(e, "fp"), "is_some")),
                 e.seq(
@@ -7728,42 +8453,6 @@ def module(e):
             e.ret(e.v("off")),
         ),
     )
-    tm.module_defs_methods(e, x, "wmod", "wdef")
-    # A zeroed block defined on first use (dependencies ask for it from every use site).
-    # A data segment defined on first use (dependencies ask for it from every use site).
-    # The index of a function symbol in the module's table, registering it when new.
-    method(
-        e,
-        x,
-        "wmod",
-        "table_index",
-        str_(e),
-        int_t(e),
-        e.seq(
-            e.let("hit", e.rec(e.p("v", e.opt_none(int_t(e))))),
-            e.let("i", e.rec(e.p("v", e.int_of(0)))),
-            e.foreach(
-                in_(e, "table"),
-                "s0",
-                e.seq(
-                    e.if_only(
-                        e.eq(e.v("s0"), e.v("arg")),
-                        e.mb.set(
-                            e.fld(e.v("hit"), "v"),
-                            e.opt_some(int_t(e), e.fld(e.v("i"), "v")),
-                        ),
-                    ),
-                    e.incr(e.fld(e.v("i"), "v")),
-                ),
-            ),
-            e.if_only(
-                e.fld(e.fld(e.v("hit"), "v"), "is_some"),
-                e.ret(e.fld(e.fld(e.v("hit"), "v"), "value")),
-            ),
-            push(e, in_(e, "table"), e.v("arg")),
-            e.ret(e.fld(e.v("i"), "v")),
-        ),
-    )
     method(
         e,
         x,
@@ -7773,16 +8462,18 @@ def module(e):
             e.p("id", tm.unique_t(e)),
             e.p("name", str_(e)),
             e.p("bytes", e.list_type(int_t(e))),
+            e.p("relocs", e.list_type(t(e, "wreloc"))),
         ),
         str_(e),
-        tm.def_once(
-            e,
+        e.call_m(
             outer(e),
-            a(e, "id"),
-            e.call_m(
-                outer(e),
-                "data",
-                e.rec(e.p("name", a(e, "name")), e.p("bytes", a(e, "bytes"))),
+            "data_at",
+            e.rec(
+                e.p("name", tm.sym_of(e, a(e, "name"), a(e, "id"))),
+                e.p("bytes", a(e, "bytes")),
+                e.p("size", e.fld(a(e, "bytes"), "len")),
+                e.p("align", e.int_of(4)),
+                e.p("relocs", a(e, "relocs")),
             ),
         ),
     )
@@ -7793,14 +8484,15 @@ def module(e):
         "alloc_once",
         e.rec(e.p("id", tm.unique_t(e)), e.p("name", str_(e)), e.p("size", int_t(e))),
         str_(e),
-        tm.def_once(
-            e,
+        e.call_m(
             outer(e),
-            a(e, "id"),
-            e.call_m(
-                outer(e),
-                "alloc",
-                e.rec(e.p("name", a(e, "name")), e.p("size", a(e, "size"))),
+            "data_at",
+            e.rec(
+                e.p("name", tm.sym_of(e, a(e, "name"), a(e, "id"))),
+                e.p("bytes", e.list_new(int_t(e))),
+                e.p("size", a(e, "size")),
+                e.p("align", e.int_of(16)),
+                e.p("relocs", e.list_new(lt(e, "wreloc"))),
             ),
         ),
     )
@@ -7841,51 +8533,28 @@ def module(e):
         e,
         x,
         "wmod",
-        "addr",
-        str_(e),
-        int_t(e),
-        e.seq(
-            e.foreach(
-                in_(e, "data"),
-                "d0",
-                e.if_only(
-                    e.eq(e.call_m(e.v("d0"), "name", e.tup()), e.v("arg")),
-                    e.ret(e.call_m(e.v("d0"), "addr", e.tup())),
-                ),
-            ),
-            e.mb.panic(e.cat(e.s("wasm: no data segment named "), e.v("arg"))),
-        ),
-    )
-    method(
-        e,
-        x,
-        "wmod",
         "data",
-        e.rec(e.p("name", str_(e)), e.p("bytes", e.list_type(int_t(e)))),
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("bytes", e.list_type(int_t(e))),
+            e.p("relocs", e.list_type(t(e, "wreloc"))),
+        ),
         str_(e),
         e.seq(
-            e.let("dname", e.call_m(outer(e), "mint", a(e, "name"))),
             e.let(
-                "addr",
-                e.mb.operator_mul(
-                    e.mb.operator_div(e.mb.operator_add(in_(e, "data_end"), e.int_of(3)), e.int_of(4)),
-                    e.int_of(4),
+                "dname",
+                e.call_m(
+                    outer(e),
+                    "data_at",
+                    e.rec(
+                        e.p("name", e.call_m(outer(e), "mint", a(e, "name"))),
+                        e.p("bytes", a(e, "bytes")),
+                        e.p("size", e.fld(a(e, "bytes"), "len")),
+                        e.p("align", e.int_of(4)),
+                        e.p("relocs", a(e, "relocs")),
+                    ),
                 ),
             ),
-            push(
-                e,
-                in_(e, "data"),
-                mk(
-                    e,
-                    "wdata",
-                    e.p("name", e.v("dname")),
-                    e.p("addr", e.v("addr")),
-                    e.p("bytes", a(e, "bytes")),
-                ),
-            ),
-            count_let(e, "n"),
-            count_loop(e, "n", a(e, "bytes")),
-            e.mb.set(in_(e, "data_end"), e.mb.operator_add(e.v("addr"), e.fld(e.v("n"), "v"))),
             e.ret(e.v("dname")),
         ),
     )
@@ -8004,6 +8673,7 @@ def module(e):
                     e.rec(
                         e.p("name", e.s("str")),
                         e.p("bytes", e.v("bytes")),
+                        e.p("relocs", e.list_new(lt(e, "wreloc"))),
                     ),
                 )
             ),
@@ -8081,11 +8751,11 @@ def module(e):
         "render_insts",
         e.rec(
             e.p("insts", _insts_t(e)),
-            e.p("lstart", int_t(e)),
+            e.p("locals", e.list_type(t(e, "wlocal"))),
             e.p("frame", int_t(e)),
             e.p("fp", _opt_str_t(e)),
         ),
-        e.rec(e.p("lines", e.list_type(str_(e))), e.p("used", e.list_type(str_(e)))),
+        _rendered_t(e),
         e.seq(
             e.let(
                 "r",
@@ -8094,6 +8764,11 @@ def module(e):
                     "wrs",
                     e.p("mod", outer(e)),
                     e.p("out", e.list_new(str_(e))),
+                    e.p("okey", e.list_new(int_t(e))),
+                    e.p("ilocs", e.list_new(loc_t(e))),
+                    e.p("rat", e.list_new(int_t(e))),
+                    e.p("rkind", e.list_new(str_(e))),
+                    e.p("rsym", e.list_new(str_(e))),
                     e.p("used", e.list_new(str_(e))),
                     e.p("uses", e.map_new(str_(e), lt(e, "wuse"))),
                     e.p("pn", e.list_new(lt(e, "wpend"))),
@@ -8116,21 +8791,10 @@ def module(e):
                     e.p("n", e.int_of(0)),
                     e.p("h", e.int_of(0)),
                     e.p("depth", e.int_of(0)),
-                    e.p("cur", e.opt_none(loc_t(e))),
+                    e.p("ckey", e.int_of(-1)),
                 ),
             ),
-            e.let("li", e.rec(e.p("i", e.int_of(0)))),
-            e.foreach(
-                in_(e, "locals"),
-                "l",
-                e.seq(
-                    e.if_only(
-                        e.mb.operator_ge(e.fld(e.v("li"), "i"), a(e, "lstart")),
-                        _rs(e, "add_use", e.call_m(e.v("l"), "name", e.tup())),
-                    ),
-                    e.incr(e.fld(e.v("li"), "i")),
-                ),
-            ),
+            e.foreach(a(e, "locals"), "l", _rs(e, "add_use", e.call_m(e.v("l"), "name", e.tup()))),
             e.if_only(
                 e.fld(a(e, "fp"), "is_some"),
                 e.seq(
@@ -8468,7 +9132,43 @@ def module(e):
                 ),
             ),
             *_frame_leave(e, a(e, "frame"), a(e, "fp")),
-            e.ret(_rs0(e, "finish")),
+            e.let("fin", _rs0(e, "finish")),
+            # the locals the lines use, declared first (a parameter is declared by the signature)
+            *_rendered_lets(e),
+            e.foreach(
+                a(e, "locals"),
+                "l",
+                e.if_only(
+                    e.not_(e.call_m(e.v("l"), "param", e.tup())),
+                    e.seq(
+                        e.let("hit", e.rec(e.p("v", e.int_of(0)))),
+                        e.foreach(
+                            e.fld(e.v("fin"), "used"),
+                            "u0",
+                            e.if_only(
+                                e.eq(e.v("u0"), e.call_m(e.v("l"), "name", e.tup())),
+                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
+                            ),
+                        ),
+                        e.if_only(
+                            e.eq(e.fld(e.v("hit"), "v"), num(e, 1)),
+                            _fin_bare(
+                                e,
+                                e.cat(
+                                    e.s("(local "),
+                                    e.call_m(e.v("l"), "name", e.tup()),
+                                    e.s(" "),
+                                    _ir_of(e, e.call_m(e.v("l"), "ty", e.tup())),
+                                    e.s(")"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            *_rendered_append(e, e.v("fin")),
+            _run_flush(e),
+            e.ret(_rendered_rec(e)),
         ),
     )
     method(
@@ -8477,8 +9177,248 @@ def module(e):
         "wmod",
         "render",
         e.tup(),
-        _render_t(e, t(e, "wmeta")),
-        e.seq(
+        e.call(e.mb.types_eresult(), _render_t(e, t(e, "wmeta"))),
+        body(
+            e,
+            # the layout state is this render's
+            e.mb.set(in_(e, "addrs"), e.map_new(str_(e), e.mb.types_int_box())),
+            e.mb.set(in_(e, "data_end"), e.int_of(8)),
+            e.mb.set(in_(e, "table"), e.list_new(str_(e))),
+            e.mb.set(in_(e, "stack"), e.opt_none(int_t(e))),
+            # the units and needs to assemble; the gather's errors (a dependency never implemented) are the render's
+            *tm.render_gather(e, "wneeds", "wfunc", _render_t(e, lt(e, "wmeta"))),
+            # the other builders' imports, merged by key; the data layout: every item once (by name, the order
+            # met), each at its alignment; the shadow stack region after the data when any frame uses it
+            e.let("items", e.list_new(lt(e, "wdata"))),
+            e.let("use_stack", e.rec(e.p("v", dfalse(e)))),
+            e.foreach(
+                e.v("bs"),
+                "b0",
+                e.seq(
+                    e.if_only(
+                        e.not_(e.eq(e.call_m(e.v("b0"), "id", e.tup()), in_(e, "id"))),
+                        e.foreach(e.call_m(e.v("b0"), "meta", e.tup()), "m0", e.call_m(outer(e), "meta", e.v("m0"))),
+                    ),
+                    e.foreach(
+                        e.call_m(e.v("b0"), "data", e.tup()),
+                        "d0",
+                        e.seq(
+                            e.let("dn", e.call_m(e.v("d0"), "name", e.tup())),
+                            e.if_only(
+                                e.not_(e.call_m(in_(e, "addrs"), "has", e.v("dn"))),
+                                e.seq(
+                                    e.let(
+                                        "da", tm.round_up(e, in_(e, "data_end"), e.call_m(e.v("d0"), "align", e.tup()))
+                                    ),
+                                    e.call_m(in_(e, "addrs"), "put", e.tup(e.v("dn"), e.v("da"))),
+                                    e.mb.set(
+                                        in_(e, "data_end"),
+                                        e.mb.operator_add(e.v("da"), e.call_m(e.v("d0"), "size", e.tup())),
+                                    ),
+                                    push(e, e.v("items"), e.v("d0")),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.if_only(e.call_m(e.v("b0"), "stack", e.tup()), e.mb.set(e.fld(e.v("use_stack"), "v"), e.b(True))),
+                ),
+            ),
+            e.if_only(
+                e.fld(e.v("use_stack"), "v"),
+                e.seq(
+                    e.let("base", tm.round_up(e, in_(e, "data_end"), e.int_of(16))),
+                    e.mb.set(in_(e, "stack"), e.opt_some(int_t(e), e.v("base"))),
+                    e.mb.set(in_(e, "data_end"), e.mb.operator_add(e.v("base"), e.int_of(STACK_SIZE))),
+                ),
+            ),
+            # the units: each under its frame annotation, every line with a location annotated with that location's
+            # frame (a line of its own: binaryen reads `;;@ file:line:col` before an instruction), every line awaiting
+            # a relocation given its immediate (the table grows as references render)
+            e.let("fout", e.list_new(str_(e))),
+            e.foreach(
+                e.v("units"),
+                "u",
+                e.seq(
+                    e.let("all", e.list_new(str_(e))),
+                    e.let("locs", e.call_m(e.v("u"), "locs", e.tup())),
+                    e.let("runs", e.call_m(e.v("u"), "runs", e.tup())),
+                    e.let("ra", e.call_m(e.v("u"), "rel_at", e.tup())),
+                    e.let("rk", e.call_m(e.v("u"), "rel_kind", e.tup())),
+                    e.let("rs", e.call_m(e.v("u"), "rel_sym", e.tup())),
+                    # the runs walked (`_rendered_fields`): `k` lines left in the current run, `ann` its annotation
+                    # line (empty for a structural run); `rj` the relocations met so far
+                    e.let(
+                        "rw",
+                        e.rec(
+                            e.p("i", e.int_of(0)),
+                            e.p("ri", e.int_of(0)),
+                            e.p("li", e.int_of(0)),
+                            e.p("k", e.int_of(0)),
+                            e.p("ann", e.dstr("")),
+                            e.p("rj", e.int_of(0)),
+                        ),
+                    ),
+                    e.foreach(
+                        e.call_m(e.v("u"), "lines", e.tup()),
+                        "l",
+                        e.seq(
+                            e.if_only(
+                                e.eq(e.fld(e.v("rw"), "k"), e.int_of(0)),
+                                e.seq(
+                                    e.let("r", e.call_m(e.v("runs"), "get", e.fld(e.v("rw"), "ri"))),
+                                    e.incr(e.fld(e.v("rw"), "ri")),
+                                    e.if_else(
+                                        e.mb.operator_gt(e.v("r"), e.int_of(0)),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.v("r")),
+                                            e.mb.set(
+                                                e.fld(e.v("rw"), "ann"),
+                                                e.cat(
+                                                    e.s("    "),
+                                                    _annotation(
+                                                        e,
+                                                        e.call_m(
+                                                            outer(e),
+                                                            "frame",
+                                                            e.call_m(e.v("locs"), "get", e.fld(e.v("rw"), "li")),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                            e.incr(e.fld(e.v("rw"), "li")),
+                                        ),
+                                        e.seq(
+                                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.int_of(0), e.v("r"))),
+                                            e.mb.set(e.fld(e.v("rw"), "ann"), e.dstr("")),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            e.if_only(
+                                e.not_(e.eq(e.fld(e.v("rw"), "ann"), e.s(""))),
+                                push(e, e.v("all"), e.fld(e.v("rw"), "ann")),
+                            ),
+                            e.let("imm", e.rec(e.p("v", e.dstr("")))),
+                            e.if_only(
+                                e.mb.operator_lt(e.fld(e.v("rw"), "rj"), e.fld(e.v("ra"), "len")),
+                                e.if_only(
+                                    e.eq(e.call_m(e.v("ra"), "get", e.fld(e.v("rw"), "rj")), e.fld(e.v("rw"), "i")),
+                                    e.seq(
+                                        e.let("rsym", e.call_m(e.v("rs"), "get", e.fld(e.v("rw"), "rj"))),
+                                        e.mb.set(
+                                            e.fld(e.v("imm"), "v"),
+                                            to_str(
+                                                e,
+                                                e.if_else(
+                                                    e.eq(
+                                                        e.call_m(e.v("rk"), "get", e.fld(e.v("rw"), "rj")), e.s("table")
+                                                    ),
+                                                    e.call_m(outer(e), "table_index", e.v("rsym")),
+                                                    e.call_m(outer(e), "addr_of", e.v("rsym")),
+                                                ),
+                                            ),
+                                        ),
+                                        e.incr(e.fld(e.v("rw"), "rj")),
+                                    ),
+                                ),
+                            ),
+                            push(e, e.v("all"), e.cat(e.s("    "), e.v("l"), e.fld(e.v("imm"), "v"))),
+                            e.mb.set(e.fld(e.v("rw"), "k"), e.mb.operator_sub(e.fld(e.v("rw"), "k"), e.int_of(1))),
+                            e.incr(e.fld(e.v("rw"), "i")),
+                        ),
+                    ),
+                    push(
+                        e,
+                        e.v("fout"),
+                        e.cat(
+                            e.s("  "),
+                            _annotation(e, e.call_m(outer(e), "frame", e.call_m(e.v("u"), "loc", e.tup()))),
+                            e.s("\n  (func $"),
+                            e.call_m(e.v("u"), "sym", e.tup()),
+                            e.join(e.call_m(e.v("u"), "sig", e.tup()), ""),
+                            e.s("\n"),
+                            e.join(e.v("all"), "\n"),
+                            e.s("\n  )"),
+                        ),
+                    ),
+                ),
+            ),
+            # the data segments, relocations patched: a table relocation is the symbol's index, an address one the
+            # item's address (little-endian i32s)
+            e.let("printable", printable_bytes_map),
+            e.let("dout", e.list_new(str_(e))),
+            e.foreach(
+                e.v("items"),
+                "d0",
+                e.seq(
+                    e.let("parts", e.list_new(str_(e))),
+                    e.let("bi", e.rec(e.p("i", e.int_of(0)))),
+                    e.foreach(
+                        e.call_m(e.v("d0"), "bytes", e.tup()),
+                        "b",
+                        e.seq(
+                            e.let("bv", e.rec(e.p("v", e.v("b")))),
+                            e.foreach(
+                                e.call_m(e.v("d0"), "relocs", e.tup()),
+                                "r0",
+                                e.seq(
+                                    e.let("rat", e.call_m(e.v("r0"), "at", e.tup())),
+                                    e.if_only(
+                                        and_b(
+                                            e,
+                                            e.mb.operator_ge(e.fld(e.v("bi"), "i"), e.v("rat")),
+                                            e.mb.operator_lt(
+                                                e.fld(e.v("bi"), "i"), e.mb.operator_add(e.v("rat"), e.int_of(4))
+                                            ),
+                                        ),
+                                        e.seq(
+                                            e.let(
+                                                "rv",
+                                                e.if_else(
+                                                    e.eq(e.call_m(e.v("r0"), "kind", e.tup()), e.s("table")),
+                                                    e.call_m(
+                                                        outer(e), "table_index", e.call_m(e.v("r0"), "sym", e.tup())
+                                                    ),
+                                                    e.call_m(outer(e), "addr_of", e.call_m(e.v("r0"), "sym", e.tup())),
+                                                ),
+                                            ),
+                                            e.mb.set(
+                                                e.fld(e.v("bv"), "v"),
+                                                e.mb.operator_and(
+                                                    e.mb.operator_shr(
+                                                        e.v("rv"),
+                                                        e.mb.operator_mul(
+                                                            e.int_of(8),
+                                                            e.mb.operator_sub(e.fld(e.v("bi"), "i"), e.v("rat")),
+                                                        ),
+                                                    ),
+                                                    e.int_of(255),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            push(e, e.v("parts"), e.call_m(e.v("printable"), "get", to_str(e, e.fld(e.v("bv"), "v")))),
+                            e.incr(e.fld(e.v("bi"), "i")),
+                        ),
+                    ),
+                    e.if_only(
+                        e.mb.operator_gt(e.fld(e.v("parts"), "len"), e.int_of(0)),
+                        push(
+                            e,
+                            e.v("dout"),
+                            e.cat(
+                                e.s("  (data (i32.const "),
+                                to_str(e, e.call_m(outer(e), "addr_of", e.call_m(e.v("d0"), "name", e.tup()))),
+                                e.s(') "'),
+                                e.join(e.v("parts"), ""),
+                                e.s('")'),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
             e.let("out", e.list_new(str_(e))),
             push(e, e.v("out"), e.s("(module")),
             e.foreach(
@@ -8546,50 +9486,16 @@ def module(e):
                     ),
                 ),
             ),
-            e.let("printable", printable_bytes_map),
-            e.foreach(
-                in_(e, "data"),
-                "d0",
-                e.seq(
-                    e.let("parts", e.list_new(str_(e))),
-                    e.foreach(
-                        e.call_m(e.v("d0"), "bytes", e.tup()),
-                        "b",
-                        push(
-                            e,
-                            e.v("parts"),
-                            e.call_m(e.v("printable"), "get", to_str(e, e.v("b"))),
-                        ),
-                    ),
-                    count_let(e, "nb"),
-                    count_loop(e, "nb", e.v("parts")),
-                    e.if_only(
-                        e.mb.operator_gt(e.fld(e.v("nb"), "v"), num(e, 0)),
-                        push(
-                            e,
-                            e.v("out"),
-                            e.cat(
-                                e.s("  (data (i32.const "),
-                                to_str(e, e.call_m(e.v("d0"), "addr", e.tup())),
-                                e.s(') "'),
-                                e.join(e.v("parts"), ""),
-                                e.s('")'),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            count_let(e, "nt"),
-            count_loop(e, "nt", in_(e, "table")),
+            e.foreach(e.v("dout"), "l", push(e, e.v("out"), e.v("l"))),
             e.if_only(
-                e.mb.operator_gt(e.fld(e.v("nt"), "v"), num(e, 0)),
+                e.mb.operator_gt(e.fld(in_(e, "table"), "len"), e.int_of(0)),
                 e.seq(
                     push(
                         e,
                         e.v("out"),
                         e.cat(
                             e.s('  (table (export "table") '),
-                            to_str(e, e.fld(e.v("nt"), "v")),
+                            to_str(e, e.fld(in_(e, "table"), "len")),
                             e.s(" funcref)"),
                         ),
                     ),
@@ -8604,18 +9510,41 @@ def module(e):
                     ),
                 ),
             ),
-            e.foreach(in_(e, "funcs"), "f", push(e, e.v("out"), e.v("f"))),
-            e.foreach(in_(e, "exports"), "l", push(e, e.v("out"), e.cat(e.s("  "), e.v("l")))),
+            e.foreach(e.v("fout"), "f", push(e, e.v("out"), e.v("f"))),
+            e.foreach(
+                e.v("units"),
+                "u",
+                e.if_only(
+                    e.call_m(e.v("u"), "public", e.tup()),
+                    push(
+                        e,
+                        e.v("out"),
+                        e.cat(
+                            e.s('  (export "'),
+                            e.call_m(e.v("u"), "name", e.tup()),
+                            e.s('" (func $'),
+                            e.call_m(e.v("u"), "sym", e.tup()),
+                            e.s("))"),
+                        ),
+                    ),
+                ),
+            ),
             push(e, e.v("out"), e.s(")")),
             e.ret(
-                e.rec(
-                    e.p("wat", e.cat(e.join(e.v("out"), "\n"), e.s("\n"))),
-                    e.p("meta", in_(e, "meta")),
-                    e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                e.eresult_ok(
+                    _render_t(e, lt(e, "wmeta")),
+                    e.rec(
+                        e.p("wat", e.cat(e.join(e.v("out"), "\n"), e.s("\n"))),
+                        e.p("meta", in_(e, "meta")),
+                        e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
+                    ),
                 )
             ),
         ),
     )
+    # `func`: the function compiled into a builder of its own (its needs are the unit's), its unit taken into this
+    # builder's. A public function keeps its name and is exported under it (the name is its interface); any other
+    # function's name is a hint, minted into a unique symbol.
     method(
         e,
         x,
@@ -8631,11 +9560,33 @@ def module(e):
         er_str_t(e),
         body(
             e,
-            # A public function keeps its name and is exported under it (the name is its interface); any other
-            # function's name is a hint, minted into a module-unique symbol.
-            e.ret(
+            e.if_only(
+                a(e, "public"),
+                e.foreach(
+                    in_(e, "funcs"),
+                    "u0",
+                    e.if_only(
+                        and_b(
+                            e,
+                            e.call_m(e.v("u0"), "public", e.tup()),
+                            e.eq(e.call_m(e.v("u0"), "sym", e.tup()), a(e, "name")),
+                        ),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                str_(e),
+                                e.call(e.eval_builtin("expr_loc"), a(e, "body")),
+                                e.cat(e.s("public function "), a(e, "name"), e.s(" is defined twice")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.let("c", e.call_m(outer(e), "child", tm.fresh_unique(e))),
+            e.let(
+                "r",
                 e.call_m(
-                    outer(e),
+                    e.v("c"),
                     "func_at",
                     e.rec(
                         e.p(
@@ -8648,12 +9599,15 @@ def module(e):
                         ),
                         *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public"]],
                     ),
-                )
+                ),
             ),
+            e.foreach(e.call_m(e.v("c"), "funcs", e.tup()), "u0", push(e, in_(e, "funcs"), e.v("u0"))),
+            e.ret(e.v("r")),
         ),
     )
-    # `func_at`: the function defined under the symbol `sym` (minted by `func`, or recorded before the body compiles
-    # by a dependency whose body calls it).
+    # `func_at`: the function defined under the symbol `sym` (minted by `func`; a dependency's by its identity),
+    # compiled in this builder (one function per builder: `func` and `tm.dep_compile` make one) and recorded as a unit
+    # on `funcs`.
     method(
         e,
         x,
@@ -8670,28 +9624,10 @@ def module(e):
         er_str_t(e),
         body(
             e,
-            # A public function keeps its name and is exported under it (the name is its interface); any other
-            # function's name is a hint, minted into a module-unique symbol.
             e.let("fname", a(e, "sym")),
-            e.if_only(
-                a(e, "public"),
-                push(
-                    e,
-                    in_(e, "exports"),
-                    e.cat(
-                        e.s('(export "'),
-                        a(e, "name"),
-                        e.s('" (func $'),
-                        e.v("fname"),
-                        e.s("))"),
-                    ),
-                ),
-            ),
             e.let("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
             e.let("ptypes", acc(e, in_(e, "xx", "value"), a(e, "ty"), "wfn", "params")),
             e.let("fret", acc(e, in_(e, "xx", "value"), a(e, "ty"), "wfn", "ret")),
-            count_let(e, "lstart"),
-            count_loop(e, "lstart", in_(e, "locals")),
             e.let("pnames", e.map_new(str_(e), str_(e))),
             e.let("ni", e.rec(e.p("i", e.int_of(0)))),
             e.foreach(
@@ -8834,15 +9770,21 @@ def module(e):
                     e.cat(e.s(" (result "), _ir_of(e, e.v("fret")), e.s(")")),
                 ),
             ),
-            e.let("fsave", in_(e, "frame")),
-            e.let("fpsave", in_(e, "fp")),
-            e.mb.set(in_(e, "frame"), e.int_of(0)),
-            e.mb.set(in_(e, "fp"), e.opt_none(str_(e))),
+            e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
             e.let(
                 "sc",
                 e.call(
                     e.eval_builtin("scope_nested"),
                     e.rec(e.p("xx", e.v("pctx")), e.p("entries", e.v("entries"))),
+                ),
+            ),
+            e.let(
+                "tgt",
+                mk(
+                    e,
+                    "wtarget",
+                    e.p("mod", outer(e)),
+                    e.p("fret", e.opt_some(e.mb.eval_type(), e.v("fret"))),
                 ),
             ),
             e.let(
@@ -9076,106 +10018,56 @@ def module(e):
                     e.p("meta", e.call_m(outer(e), "meta", _p(e, "meta"))),
                 ),
             ),
+            # rendered now, in the builder that compiled it; the assembler resolves its frames and relocations
             e.let(
-                "rendered",
+                "rr",
                 e.call_m(
                     outer(e),
                     "render_insts",
                     e.rec(
                         e.p("insts", e.v("out")),
-                        e.p("lstart", e.fld(e.v("lstart"), "v")),
+                        e.p("locals", in_(e, "locals")),
                         e.p("frame", tm.round_up(e, in_(e, "frame"), e.int_of(16))),
                         e.p("fp", in_(e, "fp")),
                     ),
                 ),
             ),
-            # the function's frame pointer local, declared whenever it has a frame (the prologue and epilogue use it
-            # even when nothing addresses the frame: a frame of empty structs)
-            e.let("ffp", in_(e, "fp")),
-            e.mb.set(in_(e, "frame"), e.v("fsave")),
-            e.mb.set(in_(e, "fp"), e.v("fpsave")),
-            e.let("all", e.list_new(str_(e))),
-            e.let("usedset", e.map_new(str_(e), e.mb.types_int_box())),
-            e.foreach(
-                e.fld(e.v("rendered"), "used"),
-                "u",
-                e.if_only(
-                    e.not_(e.call_m(e.v("usedset"), "has", e.v("u"))),
-                    e.call_m(e.v("usedset"), "put", e.tup(e.v("u"), e.mb.as_(num(e, 1), e.mb.types_int_box()))),
-                ),
-            ),
-            e.let("li", e.rec(e.p("i", e.int_of(0)))),
-            e.foreach(
-                in_(e, "locals"),
-                "l",
-                e.seq(
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.mb.operator_ge(e.fld(e.v("li"), "i"), e.fld(e.v("lstart"), "v")),
-                            e.not_(e.call_m(e.v("l"), "param", e.tup())),
-                        ),
-                        e.seq(
-                            e.let("hit", e.rec(e.p("v", e.int_of(0)))),
-                            e.match_of(
-                                e.v("ffp"),
-                                "__ffp",
-                                None,
-                                e.p(
-                                    "some",
-                                    e.if_only(
-                                        e.eq(e.v("__ffp"), e.call_m(e.v("l"), "name", e.tup())),
-                                        e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
-                                    ),
-                                ),
-                                e.p("none", e.seq()),
-                            ),
-                            e.if_only(
-                                e.call_m(e.v("usedset"), "has", e.call_m(e.v("l"), "name", e.tup())),
-                                e.mb.set(e.fld(e.v("hit"), "v"), num(e, 1)),
-                            ),
-                            e.if_only(
-                                e.eq(e.fld(e.v("hit"), "v"), num(e, 1)),
-                                push(
-                                    e,
-                                    e.v("all"),
-                                    e.cat(
-                                        e.s("    (local "),
-                                        e.call_m(e.v("l"), "name", e.tup()),
-                                        e.s(" "),
-                                        _ir_of(e, e.call_m(e.v("l"), "ty", e.tup())),
-                                        e.s(")"),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.incr(e.fld(e.v("li"), "i")),
-                ),
-            ),
-            e.foreach(
-                e.fld(e.v("rendered"), "lines"),
-                "l",
-                push(e, e.v("all"), e.cat(e.s("    "), e.v("l"))),
-            ),
             push(
                 e,
                 in_(e, "funcs"),
-                e.cat(
-                    e.s("  "),
-                    _annotation(e, e.call_m(outer(e), "frame", e.v("loc"))),
-                    e.s("\n  (func $"),
-                    e.v("fname"),
-                    e.join(e.v("sig"), ""),
-                    e.s("\n"),
-                    e.join(e.v("all"), "\n"),
-                    e.s("\n  )"),
+                mk(
+                    e,
+                    "wfunc",
+                    e.p("sym", e.v("fname")),
+                    e.p("name", a(e, "name")),
+                    e.p("public", a(e, "public")),
+                    e.p("sig", e.v("sig")),
+                    *[e.p(n, e.fld(e.v("rr"), n)) for n, _ in _rendered_fields(e)],
+                    e.p("loc", e.v("loc")),
+                    e.p("needs", tm.obj_value(e, "wneeds", e.call_m(outer(e), "needs", e.tup()))),
                 ),
             ),
             e.ret(e.eresult_ok(str_(e), e.cat(e.s("$"), e.v("fname")))),
         ),
     )
 
+    # `c_sip_dep`: the SipHash function compiled, when this module compiles, into the module's one cell (the
+    # module's exported entry points give it to every builder: `new`, `func_dep`, `func_declare`).
+    _fn_def(e, x, "c_sip_dep", e.tup(), t(e, "wcell"))
+    tm.fn_module_throws(e, "c_sip_dep")
+    fn_impl(
+        e,
+        x,
+        "c_sip_dep",
+        body(
+            e,
+            e.let("sh_i64", e.mb.as_(_int_ty(e, "i64"), e.mb.eval_type())),
+            e.let("sh_i32", e.mb.as_(_int_ty(e, "i32"), e.mb.eval_type())),
+            e.let("cell", tm.cell_new(e, "wcell", lv(e, "sip_fn_id"), e.s(tm.SIP_NAME))),
+            *tm.dep_compile(e, _DEP, lambda f_: tm.sip_fields(e, _siphash_t(e))[f_], lambda errs: e.mb.throw_(errs)),
+            e.ret(e.v("cell")),
+        ),
+    )
     # an integer's bytes in memory: its bits rounded up (an i1 is a byte: `load8`/`store8`)
     value_aspects(
         e,
@@ -11207,23 +12099,31 @@ def module(e):
             ),
             structural_exits(e)[0],
             structural_exits(e)[1],
-            # A runtime value leaving a block is carried to its landing (stored in the landing's locals there); a
-            # declaration (a global's or a function's) as the value it names.
+            # A runtime value leaving a block is read now, as an operand (a place of a binding the block drops is read
+            # before the drop; a declaration, a global's or a function's, as the value it names), and carried to its
+            # landing (stored in the landing's locals there).
             tm.exit_value_hook(
                 e,
                 lambda cv: _is_wasm(e, xx(e), cv),
-                lambda cv: e.if_else(
-                    has(e, xx(e), cve_type(e, cv), "wgtype_m"),
-                    unwrap_m(
+                lambda cv: unwrap_m(
+                    e,
+                    as_er(
                         e,
-                        as_er(
+                        _operand(
                             e,
-                            _operand(e, xx(e), loc(e), _mod(e), acc(e, xx(e), cve_type(e, cv), "wgtype_m", "base"), cv),
-                            cve_t(e),
+                            xx(e),
+                            loc(e),
+                            _mod(e),
+                            e.if_else(
+                                has(e, xx(e), cve_type(e, cv), "wgtype_m"),
+                                acc(e, xx(e), cve_type(e, cv), "wgtype_m", "base"),
+                                cve_type(e, cv),
+                            ),
+                            cv,
                         ),
-                        e.mb.types_exit_value(),
+                        cve_t(e),
                     ),
-                    cv,
+                    e.mb.types_exit_value(),
                 ),
             ),
             *composite_exits(e),
@@ -11441,6 +12341,9 @@ def module(e):
                         push(e, e.v("out"), _br_inst(e, e.v("head"))),
                     ),
                     push(e, e.v("out"), _inst0_bare(e, "end")),
+                    # a loop is left only by a branch out of it: past its `end` (which wasm's validator takes to fall
+                    # through) the stack is made polymorphic, as any value position needs
+                    push(e, e.v("out"), _inst0(e, loc(e), "trap")),
                     e.ret(
                         ok_cve(
                             e,
@@ -11463,71 +12366,10 @@ def module(e):
     x.append(
         e.func_impl(
             e.v("wasm_b"),
-            e.tup(),
+            t(e, "wcell"),
             e.option_type_some(t(e, "wmod")),
             e.mb.opt_none_type(),
-            e.stage(
-                e.seq(
-                    e.let(
-                        "m",
-                        mk(
-                            e,
-                            "wmod",
-                            e.p("n", num(e, 0)),
-                            e.p("xx", e.opt_none(e.types_expr_context())),
-                            e.p("meta", e.list_new(lt(e, "wmeta"))),
-                            e.p("dep_keys", e.list_new(str_(e))),
-                            e.p("data", e.list_new(lt(e, "wdata"))),
-                            e.p("data_end", e.int_of(8)),
-                            e.p("funcs", e.list_new(str_(e))),
-                            e.p("defs", e.list_new(lt(e, "wdef"))),
-                            e.p("sip_key_id", tm.fresh_unique(e)),
-                            e.p("sip_fn_id", tm.fresh_unique(e)),
-                            e.p("exports", e.list_new(str_(e))),
-                            e.p("table", e.list_new(str_(e))),
-                            e.p("labels", e.list_new(lt(e, "wlabel"))),
-                            e.p("exit_slots", e.map_new(str_(e), lt(e, "wval"))),
-                            e.p("locals", e.list_new(lt(e, "wlocal"))),
-                            e.p(
-                                "frames",
-                                e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup()),
-                            ),
-                            e.p("frame", e.int_of(0)),
-                            e.p("fp", e.opt_none(str_(e))),
-                            e.p("stack", e.opt_none(int_t(e))),
-                        ),
-                    ),
-                    e.let("tgt", mk(e, "wtarget", e.p("mod", e.v("m")), e.p("fret", e.opt_none(e.mb.eval_type())))),
-                    e.let("vx", e.call(e.eval_builtin("eval_context"), e.tup())),
-                    e.let(
-                        "sc",
-                        e.call(
-                            e.eval_builtin("scope"),
-                            e.rec(
-                                e.p("vx", e.v("vx")),
-                                e.p(
-                                    "entries",
-                                    e.map_new(e.mb.types_constkey(), e.mb.eval_binding()),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "ctx",
-                        e.call(
-                            e.eval_builtin("expr_context"),
-                            e.rec(
-                                e.p("scope", e.v("sc")),
-                                e.p("target", e.mb.as_(e.v("tgt"), e.mb.eval_target())),
-                                e.p("vx", e.v("vx")),
-                                e.p("exception_type", e.mb.opt_none_type()),
-                            ),
-                        ),
-                    ),
-                    e.call_m(e.v("m"), "set_xx", e.v("ctx")),
-                    e.ret(e.v("m")),
-                )
-            ),
+            e.stage(e.seq(*_mod_new_stmts(e, tm.fresh_unique(e), e.v("arg")), e.ret(e.v("m")))),
         )
     )
     accessor(e, x, "wparam", "ty", ty(e))
@@ -11602,6 +12444,9 @@ def module(e):
     defs = []
     defs.append(e.p("new", e.fld(e.v("wasm_b"), "func")))
     defs.append(e.p("mod_t", t(e, "wmod")))
+    # the SipHash key block's identity (the module object's `siphash_key`)
+    defs.append(e.p("sip_key_id", e.v("sip_key_id")))
+    defs.append(e.p("c_sip_dep", e.v("c_sip_dep")))
     # the type and integer interface ids, for a type delegating a chosen set of a wasm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("wtype_id")))
     defs.append(e.p("int_id", e.v("wint_id")))
@@ -11629,6 +12474,8 @@ def module(e):
     defs.append(e.p("key_fn", e.v("h_key_fn")))
     defs.append(e.p("fnref_dep_keys", e.v("c_fnref_dep_keys")))
     defs.append(e.p("fnkey_t", t(e, "wfkey")))
+    for name in tm.FLAT_EXPORTS:
+        defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "wt_int",
         "wt_float",
@@ -11645,14 +12492,22 @@ def module(e):
         "wunit",
         "wt_tuple",
         "wadep",
+        "wreloc",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))
+    defs.append(e.p("wreloc_t", t(e, "wreloc")))
     x.append(e.ret(e.rec(*defs)))
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
+    SIP_FACTORIES = [
+        ("func_dep", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())]),
+        ("func_declare", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e))]),
+    ]
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
+    # the module's SipHash cell: its unit compiled now, once
+    y.append(e.let("sip_cell", e.call(e.fld(e.v("k"), "c_sip_dep"), e.tup())))
     exported = []
     for spec in INT_SPECS:
         exported.append(spec.name)
@@ -11692,7 +12547,9 @@ def module(e):
             e.v("mod_o"),
             "render",
             e.tup(),
-            e.option_type_some(_render_t(e, e.fld(e.v("k"), "meta_t"))),
+            # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
+            # may throw, unwraps it (`target_mb.module_must`)
+            e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e, e.fld(e.v("k"), "meta_t")))),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )
@@ -11729,43 +12586,6 @@ def module(e):
             ),
         )
     )
-    # `mod.addr(declaration)`: the address of a data declaration (`data_fn`, `alloc_fn`, `cstr`), for data values.
-    y.append(
-        e.method_impl(
-            e.v("mod_o"),
-            "addr",
-            e.mb.eval_value(),
-            e.option_type_some(int_t(e)),
-            e.stage(
-                e.seq(
-                    e.let("cx", e.call_m(in_(e, "m"), "xx", e.tup())),
-                    e.let("dt", tm.wrap_type(e, e.v("arg"))),
-                    e.if_only(
-                        e.not_(
-                            and_b(
-                                e,
-                                _khas(e, e.v("cx"), e.v("dt"), "wgtype_m"),
-                                _khas(
-                                    e,
-                                    e.v("cx"),
-                                    _kacc(e, e.v("cx"), e.v("dt"), "wgtype_m", "base"),
-                                    "wptr",
-                                ),
-                            )
-                        ),
-                        e.mb.panic(e.s("wasm: addr takes a data declaration")),
-                    ),
-                    e.ret(
-                        e.call_m(
-                            in_(e, "m"),
-                            "addr",
-                            _kacc(e, e.v("cx"), e.v("dt"), "wgtype_m", "ref"),
-                        )
-                    ),
-                )
-            ),
-        )
-    )
     # The module's SipHash key block (16 zeroed bytes `values.hash` reads) as the alloc dependency defining it, so
     # an app seeds the same block: dependencies are identified by id, never by name.
     y.append(
@@ -11780,7 +12600,7 @@ def module(e):
                     e.call(
                         e.fld(e.lower_v("k"), "wadep_new"),
                         e.rec(
-                            e.p("id", e.call_m(in_(e, "m"), "sip_key_id", e.tup())),
+                            e.p("id", e.fld(e.lower_v("k"), "sip_key_id")),
                             e.p("name", e.s("siphash_key")),
                             e.p("size", e.n(16)),
                         ),
@@ -11789,6 +12609,30 @@ def module(e):
             ),
         )
     )
+    # The dependency factories that compile a body (`func_dep`, `func_declare` whose `func_impl` does) take the
+    # module's SipHash cell: these wrap the host functions over it.
+    for name, fields in SIP_FACTORIES:
+        _fn_def(
+            e,
+            y,
+            name,
+            e.rec(*[e.p(f, ft) for f, ft in fields]),
+            e.mb.eval_value(),
+        )
+        fn_impl(
+            e,
+            y,
+            name,
+            body(
+                e,
+                e.ret(
+                    e.call(
+                        e.fld(e.lower_v("k"), "h_" + name),
+                        e.rec(*[e.p(f, a(e, f)) for f, _ in fields], e.p("sip", lv(e, "sip_cell"))),
+                    )
+                ),
+            ),
+        )
     _declaration_fns(e, y)
     y.append(e.let("wasm_b", e.def_func(e.v("d"), "wasm")))
     y.append(
@@ -11801,7 +12645,7 @@ def module(e):
                 mk_arg(
                     e,
                     "mod_o",
-                    e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), e.tup()))),
+                    e.rec(e.p("m", e.call(e.fld(e.lower_v("k"), "new"), lv(e, "sip_cell")))),
                 )
             ),
         )
@@ -11846,8 +12690,10 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
-        ydefs.append(e.p(name, e.fld(e.v("k"), name)))
+        base = name[2:] if name.startswith("h_") else name
+        ydefs.append(e.p(name, e.v(base) if base in dict(SIP_FACTORIES) else e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
     y.append(e.ret(e.rec(*ydefs)))
@@ -11874,6 +12720,7 @@ def module(e):
             "type_id",
             "int_id",
         ]
+        + tm.FLAT_EXPORTS
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

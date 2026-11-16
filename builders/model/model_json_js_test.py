@@ -224,7 +224,7 @@ def module(e):
     staged.append(failing("codec", "node", '{"value": 9223372036854775808}'))
     staged.append(failing("codec", "node", '{"value": 1.5}'))
     top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*staged)))))
-    top.append(e.let("out", e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json"))))))
+    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json")))))))
     top.append(
         e.ret(
             e.call(

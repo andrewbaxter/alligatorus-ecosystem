@@ -108,17 +108,13 @@ def _deps(e, tg, out):
         out.append(
             e.let(
                 fn,
-                e.call(
+                tm.func_dep(
+                    e,
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.rec(
-                        p("name", e.s("slice_" + fn)),
-                        p(
-                            "params",
-                            e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params]),
-                        ),
-                        p("ty", e.lower(e.v(fn_t))),
-                        p("body", e.stage(fbody)),
-                    ),
+                    e.s("slice_" + fn),
+                    params,
+                    e.lower(e.v(fn_t)),
+                    e.stage(fbody),
                 ),
             )
         )

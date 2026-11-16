@@ -5,6 +5,7 @@ prints the 1-based index of the first that did (a line on stdout) and exits with
 from . import editor_types
 from ..wasm import text_wasm
 from ..wasm.kit import Kit
+from .. import target_mb as tm
 
 
 def module(e, imports, checks):
@@ -135,5 +136,5 @@ def module(e, imports, checks):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), e.call_m0(e.v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
     return top

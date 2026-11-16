@@ -1,6 +1,7 @@
 """js-fail-<case>.atz: js apps that must fail to build with a static error (tests/javascript/js-fail-<case>.att checks the
 message): an undeclared member, a wrong argument type, a union whose members share a runtime tag, a non-bool
-condition, an undeclared global's type, a `throw` in a function declaring no exception type.
+condition, an undeclared global's type, a `throw` in a function declaring no exception type, a data dependency's
+value out of its element type's range.
 """
 
 from .. import target_mb as tm
@@ -60,13 +61,28 @@ def module(e, case):
     elif case == "untyped":
         top.append(e.let("g", _def(e, "global_fn", e.p("name", e.s("g")))))
         staged = e.seq()
+    elif case == "data":
+        values = e.list_new(e.mb.types_int(), e.int_of(1), e.int_of(256))
+        top.append(
+            e.let(
+                "bytes",
+                _def(
+                    e,
+                    "data_dep",
+                    e.p("name", e.s("bytes")),
+                    e.p("ty", e.fld(_jsf(e, "uint8array"), "type")),
+                    e.p("values", values),
+                ),
+            )
+        )
+        staged = e.seq(e.let("b", e.fld(e.lower(e.v("bytes")), "length")))
     else:
         staged = e.call(e.lower(_jsf(e, "throw")), e.mb.as_(e.s("x"), e.lower(string)))
     top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
         e.let(
             "out",
-            e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))),
+            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
         )
     )
     top.append(
