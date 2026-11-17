@@ -1,31 +1,57 @@
-"""idmap-test-wasm.atz: a WASI app exercising idmap-wasm.atz with i32 values and with owned values (vec(i32)); its
-exit status is the number of failed checks."""
+"""idmap-test-wasm.atz / idmap-test-llvm.atz: an app exercising idmap-wasm.atz (a WASI app) or idmap-llvm.atz (a
+native llvm app, `fail N` printed per failed check) with i32 values and with owned values (vec(i32)); its exit
+status is the number of failed checks."""
 
 from .. import target_mb as tm
-from ..apps import fails_check, opt_ptr_value, wasi_finish, wasi_setup, wasi_top
+from ..apps import (
+    fails_check,
+    llvm_check,
+    llvm_finish,
+    llvm_setup,
+    llvm_top,
+    opt_ptr_value,
+    wasi_finish,
+    wasi_setup,
+    wasi_top,
+)
+from ..target_mb import LLVM, WASM
+from .idmap import FILES
 
 
-def module(e):
+def module(e, kind):
     setup = []
-    wasi_setup(e, setup)
-    setup.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
-            ),
+    if kind == WASM:
+        wasi_setup(e, setup)
+        setup.append(
+            e.let(
+                "start_fn_t",
+                e.call(
+                    e.fld(e.v("wasm"), "fn"),
+                    e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+                ),
+            )
         )
-    )
+    else:
+        llvm_setup(e, setup)
+        setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
+        setup.append(
+            e.let(
+                "main_fn_t",
+                e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
+            )
+        )
     # the owned value type, a constant for the idmap over it
-    setup.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
+    setup.append(e.let("vec", e.import_local("vec", "vec-" + kind + ".atz")))
     setup.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
     setup.append(e.let("ints_t", e.fld(e.v("ints"), "type")))
     setup.append(e.let("ints_new", e.fld(e.v("ints"), "new")))
 
     top = []
-    wasi_top(e, top, setup)
-    top.append(e.let("idmap", e.import_local("idmap", "idmap-wasm.atz")))
+    if kind == WASM:
+        wasi_top(e, top, setup)
+    else:
+        printf = llvm_top(e, top, setup)
+    top.append(e.let("idmap", e.import_local("idmap", FILES[kind])))
     top.append(e.let("im", e.call(e.fld(e.v("idmap"), "type"), e.v("t_i32"))))
     top.append(e.let("im_new", e.fld(e.v("im"), "new")))
     top.append(e.let("vm", e.call(e.fld(e.v("idmap"), "type"), e.v("ints_t"))))
@@ -34,7 +60,7 @@ def module(e):
     def lo(name):
         return e.lower(e.v(name))
 
-    check = fails_check(e)
+    check = fails_check(e) if kind == WASM else llvm_check(e, printf, lo)
 
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
@@ -76,11 +102,7 @@ def module(e):
     def i1(b):
         return e.mb.as_(e.b(b), lo("t_i1"))
 
-    wasi_finish(
-        e,
-        top,
-        lo,
-        [
+    checks = [
             e.seq(
                 e.let("a", e.call(lo("im_new"), e.tup())),
                 check(e.eq(e.fld(e.v("a"), "len"), e.n(0))),
@@ -120,6 +142,11 @@ def module(e):
                 check(method("b", "remove", e.n(3))),
                 check(e.eq(e.fld(e.v("b"), "len"), e.n(1))),
             )
-        ],
-    )
+    ]
+    if kind == WASM:
+        wasi_finish(e, top, lo, checks)
+    elif kind == LLVM:
+        llvm_finish(e, top, checks)
+    else:
+        raise AssertionError(kind)
     return top
