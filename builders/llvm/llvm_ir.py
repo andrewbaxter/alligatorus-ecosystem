@@ -1816,7 +1816,7 @@ def _part_types(e):
     )
 
 
-def _flat_int(e, spec):
+def _int_of_spec(e, spec):
     return mk(
         e,
         "lt_int",
@@ -1827,43 +1827,154 @@ def _flat_int(e, spec):
     )
 
 
-def _flat_scalars():
-    """The scalar slot types a flattened leaf travels as (`flat_slots`, union-llvm.atz's shared-slot layout), by the
-    leaf's llvm type: one integer type per width (the signed one; `i1` is the only 1-bit one), the float types and the
-    pointer (to i8: llvm pointers are opaque); any other leaf, an array or a type without a first-class value, travels
-    as itself. A register's components are split off by `extractvalue`, a place's by `gep`, and a composite is built
-    as a literal of its components (materialized when used whole)."""
-    out = []
-    widths = set()
-    for spec in LLVM_INT_SPECS:
-        if spec.bits in widths or (spec.bits != 1 and not spec.signed):
-            continue
-        widths.add(spec.bits)
-        out.append(("i" + str(spec.bits), lambda e, spec=spec: _flat_int(e, spec)))
-    for ir, bits in [("float", 32), ("double", 64), ("x86_fp80", 80)]:
-        out.append((ir, lambda e, bits=bits: mk(e, "lt_float", e.p("bits", num(e, bits)))))
-    out.append(("ptr", lambda e: mk(e, "lt_ptr", e.p("pointee", _int_ty(e, "i8")))))
-    return out
+# The host functions of the contiguous layout of union-llvm.atz and option-llvm.atz (`_union_impls`), exported under
+# these names.
+UNION_EXPORTS = ["union_storage", "union_store", "union_view"]
+
+# The integer types a union's storage is an array of, by alignment (bytes): the signed one of that width.
+UNION_STORAGE_INTS = [spec for spec in LLVM_INT_SPECS if spec.signed and spec.bits >= 8]
 
 
-FLAT_SCALARS = _flat_scalars()
+def _union_defs(e, x):
+    """The union storage host functions (`_union_impls`)."""
+    _fn_def(e, x, "h_union_storage", e.rec(e.p("xx", xx_t(e)), e.p("elems", e.list_type(ty(e)))), ty(e))
+    _fn_def(
+        e,
+        x,
+        "h_union_store",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("ty", ty(e)),
+            e.p("cv", e.call(e.mb.types_option(), cve_t(e))),
+        ),
+        cve_t(e),
+    )
+    fn_fails(e, "h_union_store")
+    _fn_def(
+        e,
+        x,
+        "h_union_view",
+        e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("ty", ty(e)), e.p("cv", cve_t(e))),
+        cve_t(e),
+    )
 
 
-FLAT = tm.FlatTarget(
-    fn_def=_fn_def,
-    val="lval",
-    inst="linst",
-    tuple="ltuple",
-    comps=lambda e, st, lval: _component_cvs(e, loc(e), _xmod_known(e), st, acc(e, xx(e), st, "ltuple", "elems"), lval),
-    part_t=cve_t,
-    part_of=lambda e, v: cv_of(e, code_none(e, loc(e)), v),
-    whole=_lval_comps,
-    # a leaf's slot type is the llvm type of its own representation: a view of a place reads it alike
-    leaf=lambda e, cv: cv,
-    scalars=FLAT_SCALARS,
-    ir_named=lambda e, ty_: has(e, xx(e), ty_, "ltype"),
-    ir_of=lambda e, ty_: _ir_fn(e, xx(e), e.opt_none(lt(e, "lmod")), ty_),
-)
+def _union_impls(e, x):
+    """A union laid out as C and Rust lay out a tagged union (union-llvm.atz; option-llvm.atz alike): the tag, then
+    one storage holding the active variant's payload whole, as a value of its own type at the storage's start (so a
+    payload, a record, a tuple or a union, is a place of its own layout within a union that is one, and borrows in
+    place).
+    `union_storage{xx, elems}` is the storage type for the payload types `elems`: an array of the integer as wide as
+    their largest alignment, as long as the largest size takes (an aggregate of it is aligned for every payload);
+    `union_store{xx, loc, ty, cv}` is the storage `ty` holding the payload `cv` (stored in a slot of the storage type,
+    read back whole), the storage's zero for none (a variant without a payload); `union_view{xx, loc, ty, cv}` is the
+    payload of type `ty` in the storage `cv`: a place at the storage's address when the storage is one, else the
+    storage stored in a slot and the payload read out of it (a register)."""
+    size_i = e.lower(e.fld(e.v("values"), "size_i"))
+    align_i = e.lower(e.fld(e.v("values"), "align_i"))
+
+    def measured(iface, name, ty_):
+        return bim(e, iface, name, e.fld(lookup(e, xx(e), ty_, iface), "value"), xx(e))
+
+    fn_impl(
+        e,
+        x,
+        "h_union_storage",
+        body(
+            e,
+            e.let("__ul", e.rec(e.p("size", e.int_of(0)), e.p("align", e.int_of(1)))),
+            e.foreach(
+                a(e, "elems"),
+                "__ue",
+                e.seq(
+                    e.let("__us", measured(size_i, "size", e.v("__ue"))),
+                    e.let("__ua", measured(align_i, "align", e.v("__ue"))),
+                    e.if_only(
+                        e.mb.operator_gt(e.v("__us"), e.fld(e.v("__ul"), "size")),
+                        e.mb.set(e.fld(e.v("__ul"), "size"), e.v("__us")),
+                    ),
+                    e.if_only(
+                        e.mb.operator_gt(e.v("__ua"), e.fld(e.v("__ul"), "align")),
+                        e.mb.set(e.fld(e.v("__ul"), "align"), e.v("__ua")),
+                    ),
+                ),
+            ),
+            e.let("__uw", e.fld(e.v("__ul"), "align")),
+            e.ret(
+                e.mb.as_(
+                    mk(
+                        e,
+                        "lt_arr",
+                        e.p(
+                            "elem",
+                            e.mb.if_of(
+                                [
+                                    (
+                                        e.eq(e.v("__uw"), e.int_of(spec.bits // 8)),
+                                        e.mb.as_(_int_of_spec(e, spec), ty(e)),
+                                    )
+                                    for spec in UNION_STORAGE_INTS
+                                ],
+                                e.mb.panic(
+                                    e.cat(e.s("llvm: no integer type has the alignment "), to_str(e, e.v("__uw")))
+                                ),
+                            ),
+                        ),
+                        e.p(
+                            "count",
+                            e.mb.operator_div(tm.round_up(e, e.fld(e.v("__ul"), "size"), e.v("__uw")), e.v("__uw")),
+                        ),
+                    ),
+                    ty(e),
+                )
+            ),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_union_store",
+        body(
+            e,
+            e.if_only(
+                e.not_(e.fld(a(e, "cv"), "is_some")),
+                ret_m(e, cv_of(e, code_none(e, a(e, "loc")), _lval_new(e, a(e, "ty"), e.s("zeroinitializer")))),
+            ),
+            e.let("mod", _xmod_known(e)),
+            e.let("pv", target_mb.ssa(e, xx(e), loc(e), e.v("mod"), e.fld(a(e, "cv"), "value"))),
+            e.let("out", _insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, e.v("pv"))),
+            e.let("us", e.call_m(e.v("mod"), "slot", a(e, "ty"))),
+            push(e, e.v("out"), _store_inst(e, loc(e), _lval_of(e, e.v("pv")), e.v("us"))),
+            e.let("r", _fresh(e, e.v("mod"))),
+            push(e, e.v("out"), _load_inst(e, loc(e), e.v("r"), a(e, "ty"), e.v("us"))),
+            e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_new(e, a(e, "ty"), e.v("r")))),
+        ),
+    )
+    fn_impl(
+        e,
+        x,
+        "h_union_view",
+        body(
+            e,
+            e.let("lv", _lval_of(e, a(e, "cv"))),
+            e.match_of(
+                _lv_place(e, e.v("lv")),
+                "__up",
+                e.seq(),
+                e.p("some", ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), _lval_mem(e, a(e, "ty"), e.v("__up"))))),
+            ),
+            e.let("mod", _xmod_known(e)),
+            e.let("out", _insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
+            e.let("us", e.call_m(e.v("mod"), "slot", cve_type(e, a(e, "cv")))),
+            push(e, e.v("out"), _store_inst(e, loc(e), e.v("lv"), e.v("us"))),
+            e.let("r", _fresh(e, e.v("mod"))),
+            push(e, e.v("out"), _load_inst(e, loc(e), e.v("r"), a(e, "ty"), e.v("us"))),
+            e.ret(cv_of(e, _code_of(e, e.v("out")), _lval_new(e, a(e, "ty"), e.v("r")))),
+        ),
+    )
 
 
 def _xmod_known(e):
@@ -3301,6 +3412,25 @@ def _parts_i_impl(e, x, obj, part_types):
             ),
         )
     )
+
+
+def _arr_layout(e, x):
+    """An array's size and alignment (values.atz's `size_i`, `align_i`): its elements back to back (an element's size
+    is a multiple of its alignment), aligned as one."""
+    size_i = e.lower(e.fld(e.v("values"), "size_i"))
+    align_i = e.lower(e.fld(e.v("values"), "align_i"))
+
+    def of_elem(iface, name):
+        return bim(e, iface, name, e.fld(lookup(e, e.v("arg"), in_(e, "elem"), iface), "value"), e.v("arg"))
+
+    x.append(
+        e.impl_interface(
+            e.v("lt_arr"),
+            e.fld(e.v("values"), "size_i"),
+            e.p("size", e.mb.operator_mul(of_elem(size_i, "size"), in_(e, "count"))),
+        )
+    )
+    x.append(e.impl_interface(e.v("lt_arr"), e.fld(e.v("values"), "align_i"), e.p("align", of_elem(align_i, "align"))))
 
 
 def _arr_parts(e, x):
@@ -5736,7 +5866,7 @@ def module(e):
         e.mb.types_bool(),
     )
     _composite_defs(e, x)
-    tm.flat_defs(e, x, FLAT)
+    _union_defs(e, x)
     _fn_def(
         e,
         x,
@@ -6731,7 +6861,7 @@ def module(e):
         ),
     )
     _composite_impls(e, x)
-    tm.flat_impls(e, x, FLAT)
+    _union_impls(e, x)
     _f80_hex_fn(e, x)
     _llvm_str_fn(e, x)
     fn_impl(
@@ -10112,15 +10242,30 @@ def module(e):
             to_str(e, in_(e, "count")),
             e.s(")"),
         ),
-        e.aspect_dispatch(
-            lv(e, "ltype_id"),
-            lv(e, "larr_id"),
-            lv(e, "addr_id"),
-            asp_id(e, "field"),
-            asp_id(e, "bind"),
-            asp_id(e, "initial_bind"),
-            asp_id(e, "set"),
-            lv(e, "parts_id"),
+        # an array of elements with a zero has one (all bits clear)
+        e.mb.if_of(
+            [
+                (
+                    e.eq(a(e, "key"), lv(e, "zero_id")),
+                    e.if_else(
+                        has_b(e, xx(e), in_(e, "elem"), e.lower(e.fld(e.v("values"), "zero_i"))),
+                        e.opt_some(e.mb.types_aspect(), outer(e)),
+                        e.opt_none(e.mb.types_aspect()),
+                    ),
+                ),
+            ],
+            e.aspect_dispatch(
+                lv(e, "ltype_id"),
+                lv(e, "larr_id"),
+                lv(e, "addr_id"),
+                lv(e, "size_id"),
+                lv(e, "align_id"),
+                asp_id(e, "field"),
+                asp_id(e, "bind"),
+                asp_id(e, "initial_bind"),
+                asp_id(e, "set"),
+                lv(e, "parts_id"),
+            ),
         ),
         body(
             e,
@@ -10277,6 +10422,8 @@ def module(e):
         ),
     )
     set_impl(e, x, "lt_arr", _xmod(e))
+    _arr_layout(e, x)
+    _zero_impl(e, x, "lt_arr")
     _arr_parts(e, x)
     # `a.at(i)`: element `i` of an addressable array (a place); an array has no fields
     target_mb.method_type(e, x, "lt_arr_at", "llvm array at", fields=(e.p("arr", ty(e)),), tracked=True)
@@ -11860,7 +12007,7 @@ def module(e):
         defs.append(e.p("h_" + name, e.v("c_" + name)))
     for name in CONV_NAMES + coro.CONST_FNS:
         defs.append(e.p(name, e.fld(e.v(name + "_b"), "func")))
-    for name in tm.FLAT_EXPORTS:
+    for name in UNION_EXPORTS:
         defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "lt_int",
@@ -12227,7 +12374,7 @@ def module(e):
         + CONV_NAMES
         + coro.CONST_FNS
         + ["type_id", "int_id"]
-        + tm.FLAT_EXPORTS
+        + UNION_EXPORTS
     ):
         base = name[2:] if name.startswith("h_") else name
         ydefs.append(e.p(name, e.v(base) if base in [n for n, _, _ in SIP_FACTORIES] else e.fld(e.v("k"), name)))
@@ -12251,7 +12398,7 @@ def module(e):
         + CONV_NAMES
         + coro.CONST_FNS
         + ["type_id", "int_id"]
-        + tm.FLAT_EXPORTS
+        + UNION_EXPORTS
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in exported:

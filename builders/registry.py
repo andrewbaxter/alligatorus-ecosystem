@@ -428,7 +428,6 @@ PROJECTS = {
         ("union-test-err-ifmoved.atz", "union_test", ("llvm", "err_if_moved")),
         ("union-test-err-takemoved.atz", "union_test", ("llvm", "err_take_moved")),
         ("union-test-err-brmoved.atz", "union_test", ("llvm", "err_borrow_moved")),
-        ("union-test-err-nozero.atz", "union_test", ("llvm", "err_no_zero")),
         ("enum-wasm.atz", "enumeration", ("wasm",)),
         ("enum-llvm.atz", "enumeration", ("llvm",)),
         ("enum-test-wasm.atz", "enum_test", ("wasm",)),

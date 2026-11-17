@@ -1,5 +1,6 @@
-"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the pooled scalar slots its
-payloads are flattened into) whose payloads drop, shared by union.py and option.py: a module calls `bound(e, sh, x)`
+"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the parts its payloads are
+stored in, the pooled scalar slots they are flattened into or one storage holding the payload whole) whose payloads
+drop, shared by union.py and option.py: a module calls `bound(e, sh, x)`
 among its objects and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to read its type's
 variants.
 
@@ -9,11 +10,11 @@ tagged binding's own: it keeps the variants the value may be (`active`) and, per
 out (`moved`, meaningful only for a variant whose payload drops: one that doesn't is never pending a drop, so nothing
 marks it); a payload that drops and was not moved is pending its drop, and borrows register against the binding itself
 (a root in the borrow tracker). A use is a reference to the binding: matched, a case's extraction narrows it to the
-case's variant and rebuilds the payload from its slots (the target's `flat_join`); a payload that drops is handed to the
+case's variant and reads the payload from its parts (the shape's `join`); a payload that drops is handed to the
 case as an owned value, the variant marked moved. Taken whole it reads the tuple and marks every variant whose payload
 drops moved; borrowed (cast to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under the
 borrow; dropped (at its scope's end, or now by the reference's `.drop()`), the payload of each active variant that drops
-and was not moved is rebuilt from its slots and dropped under the test of the tag. Matching, taking, assigning and
+and was not moved is read from its parts and dropped under the test of the tag. Matching, taking, assigning and
 dropping it are uses checked against the borrows of it."""
 
 from .. import target_mb as tm
@@ -91,14 +92,17 @@ class Shape:
     part indices, an option: none for a variant without storage), `drops` (each variant's payload drops), `elems`
     (each variant's payload type), `i32`, `unit`, `pt` (the tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages
     the test of the tag code value against a variant index (a host int) as a code value (errors leaving as `ret_t`);
-    `pair_in(e)` is the tuple type inside the type's own methods; `obj` names the module's type object."""
+    `pair_in(e)` is the tuple type inside the type's own methods; `join(e, ty, parts)` is the payload of type `ty`
+    over its variant's parts (code values of the tuple's components named by `pooled`, in order: the leaves' slots of
+    a shared-slot layout, `flat_join`; the one storage of a contiguous one); `obj` names the module's type object."""
 
-    def __init__(self, obj, f, f_bare, tag_test, pair_in):
+    def __init__(self, obj, f, f_bare, tag_test, pair_in, join):
         self.obj = obj
         self.f = f
         self.f_bare = f_bare
         self.tag_test = tag_test
         self.pair_in = pair_in
+        self.join = join
 
 
 def component(e, pair_cv, index_expr, ret_t):
@@ -117,9 +121,32 @@ def flat_join(e, ty_, leaves):
     )
 
 
+def storage_view(e, ty_, parts):
+    """The value of `ty_` held whole in the storage, the one part of `parts` (llvm's contiguous layout: the target's
+    `union_view`)."""
+    return e.call(
+        e.lower(e.fld(e.v("lib"), "union_view")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("cv", e.call_m(parts, "get", e.int_of(0)))),
+    )
+
+
+def storage_store(e, storage_t, cv_opt):
+    """The storage `storage_t` holding the payload `cv_opt` (an option of a code value; none: the storage's zero), the
+    target's `union_store`: an eresult(cve)."""
+    return e.call(
+        e.lower(e.fld(e.v("lib"), "union_store")),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", storage_t), p("cv", cv_opt)),
+    )
+
+
+def storage_type(e, elems):
+    """The storage type for the payload types `elems` (a host list), the target's `union_storage`."""
+    return e.call(e.lower(e.fld(e.v("lib"), "union_storage")), e.rec(p("xx", xx(e)), p("elems", elems)))
+
+
 def payload_of(e, sh, ut, pair_cv, vix, ret_t):
     """The payload of the variant `vix` (a host int) of the tagged type `ut` in its tuple `pair_cv`: the unit (no
-    code) for a variant without storage, else the payload rebuilt from its slots (`flat_join`), a value of the
+    code) for a variant without storage, else the payload read from its parts (the shape's `join`), a value of the
     payload type; errors leave the method as an eresult of `ret_t`."""
     return e.match_of(
         e.call_m(sh.f(e, ut, "pooled"), "get", vix),
@@ -149,7 +176,7 @@ def payload_of(e, sh, ut, pair_cv, vix, ret_t):
                             ),
                         ),
                     ),
-                    e.mb.return_to("__po", flat_join(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
+                    e.mb.return_to("__po", sh.join(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
                 ),
             ),
         ),
@@ -371,7 +398,7 @@ def bound(e, sh, x):
     A use is the reference (no runtime value) carrying only the handle to the binding: each operation reads the binding
     through it in its own context, so a match case (a fork of the scope the reference was read in) works on its own
     copy, and the storage's setter is a handle through the union's. Matched, a case's extraction narrows the binding to
-    its variant and rebuilds the payload from the slots; a payload that drops is handed out as an owned value (a
+    its variant and reads the payload from its parts; a payload that drops is handed out as an owned value (a
     temporary the case binds) and its variant marked moved, refused when it was moved already; taken whole (converted to
     the union type, bound, passed) it reads the tuple and marks every variant whose payload drops moved, refused when an
     active variant was moved; assigned, the old value's live payload drops and the new value binds. Dropping the binding
@@ -1135,7 +1162,7 @@ def _bound_ref(e, sh, x):
         )
     )
     # matched: the tag is the binding's (a shared use); a case's extraction narrows the binding to its variant and
-    # rebuilds the payload from the slots: one that drops is moved out to the case (a mutable use; refused when it
+    # reads the payload from its parts: one that drops is moved out to the case (a mutable use; refused when it
     # was moved already)
     x.append(
         e.impl_interface(
@@ -1228,7 +1255,7 @@ def _bound_ref(e, sh, x):
 def _udrop(e, sh, x):
     """`udrop{ut, setter}`, the `.drop()` of a reference to a union binding (the owned binding's `odrop`): called, it
     drops the binding's live payloads now, as its scope's end would (each active variant whose payload drops and was
-    not moved, rebuilt from its slots and dropped under the test of the tag), and marks every variant whose payload
+    not moved, read from its parts and dropped under the test of the tag), and marks every variant whose payload
     drops moved; refused while the binding is borrowed. It yields no value."""
     def_obj(e, x, "udrop", "union drop", e.rec(p("ut", ty(e)), p("setter", _st(e))))
     no = e.mb.as_(e.b(False), bool_t(e))
