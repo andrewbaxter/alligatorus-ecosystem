@@ -24,10 +24,7 @@ def module(e):
 
         def text(t):
             """A constant text as a `str`."""
-            return k.str_of(
-                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"),
-                k.i32(len(t.encode())),
-            )
+            return k.str_const(t)
 
         def byte(s, q):
             return e.mb.as_(k.m(s, "at", q), k.lo("t_i32"))
@@ -46,7 +43,7 @@ def module(e):
                 k.i32(0),
                 p(
                     kind,
-                    k.ifelse(inner(v("ev")), k.i32(1), k.i32(0)) if inner else k.i32(1),
+                    k.if_else(inner(v("ev")), k.i32(1), k.i32(0)) if inner else k.i32(1),
                 ),
             )
 

@@ -1,16 +1,16 @@
 """vector-spline.atz: splines with per-node parameters, shared by the spline editor and the rasterizer so both get the
-same curve (wat target; dependencies, typed with the ecosystem's libraries).
+same curve (llvm target; dependencies, typed with the ecosystem's libraries).
 
 A spline is an owned record (`spline_t`, `spline_own`, `spline_raw`; `sp_new(nch)` makes an empty one with `nch`
 channels, owned; `spline_ref`/`spline_mut` its borrow types, which every `sp_*` takes) of its channel count `nch`
 and its `nodes`, a vec of node records (`node_t`, `node_raw`; `sp.nodes.at(i)` is node `i`'s place, a borrow of the
 record): the position `x`, `y`; the Bézier handles relative to the node, in (`hix`, `hiy`) and out
 (`hox`, `hoy`); the time `t` (ms); `geom`, the geometry of the segment to the next node (the enumeration `geom`,
-enum-wasm.atz: `geom_t`, constants `geom.line`...); and per channel the channel's value (`c`, an `f64s` of `nch`)
+enum-llvm.atz: `geom_t`, constants `geom.line`...); and per channel the channel's value (`c`, an `f64s` of `nch`)
 and the interpolation of the channel over the segment to the next node (`ci`, a vec of the enumeration `interp`,
 `interp_t`; `channel_at`, `interp_at` in the builders). `geom_of_index(i)`/`sp_geom_index(g)` and
 `interp_of_index(i)`/`sp_interp_index(m)` convert between the enumerations and their indices (a dropdown's;
-`*_of_index` an option, enum-wasm.atz's);
+`*_of_index` an option, enum-llvm.atz's);
 `sp_geom_name(g)`/`sp_geom_of_name(s)` and `sp_interp_name(m)`/`sp_interp_of_name(s)` between them and their names (a
 document's).
 `sp_count(sp)` is the node count; `sp_push(sp)`, `sp_insert(sp, i)` add a zeroed node (at the end, at `i`),
@@ -52,8 +52,9 @@ segment `i` (a Bézier segment keeps its curve).
 from ..eco_mb import p
 from .component import enum, imports, record, trap, use, vec
 from . import component, editor_types
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, library
+from ..wasm import math_llvm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "vector-spline.atz"
 
@@ -66,7 +67,7 @@ NODE_COLUMNS = ["x", "y", "hix", "hiy", "hox", "hoy", "t"]
 CTRL_COLUMNS = ["x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"]
 SAMPLE_COLUMNS = ["x", "y", "tx", "ty", "s", "u", "t"]
 
-# The geometries of a segment (enum-wasm.atz `geom`) and the interpolations of a channel over one (`interp`), in
+# The geometries of a segment (enum-llvm.atz `geom`) and the interpolations of a channel over one (`interp`), in
 # the order their indices (the document's, the editor's dropdowns') count.
 GEOMS = ["line", "catmull", "bezier", "bspline", "natural", "hobby"]
 # Newton steps refining the nearest point of a segment (sp_nearest_seg) from the nearest of its SUBDIV + 1 samples
@@ -154,7 +155,7 @@ def draw_segs(e, k, SP, C, cv, segs):
             e.n(17),
             "steps",
             e.let("pt", SP("sp_point", segs, v("s"), k.div(k.to_f64(v("j")), e.n(16)))),
-            k.ifelse(
+            k.if_else(
                 k.and_(k.eq(v("s"), e.n(0)), k.eq(v("j"), e.n(0))),
                 C("cv_move", cv, e.fld(v("pt"), "x"), e.fld(v("pt"), "y")),
                 C("cv_line_to", cv, e.fld(v("pt"), "x"), e.fld(v("pt"), "y")),
@@ -171,18 +172,19 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("enum", "enum-wasm.atz"),
-        ("option", "option-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("enum", "enum-llvm.atz"),
+        ("option", "option-llvm.atz"),
         ("types", editor_types.FILE),
-        ("math", math_wasm.FILE),
+        ("math", math_llvm.FILE),
+        ("libc", "libc-2.42.atz"),
     )
     use(e, x, "types", editor_types.EXPORTS)
     x.append(
         e.let(
             "pt_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(*[p(f, e.v("t_f64")) for f in PT_FIELDS]),
             ),
         )
@@ -192,7 +194,7 @@ def module(e):
         e.let(
             "near_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(p("seg", e.v("t_i32")), p("u", e.v("t_f64"))),
             ),
         )
@@ -380,8 +382,8 @@ def module(e):
         ["spline_mut"],
         "t_i32",
         e.seq(
-            e.let("i", k.dcall("sp_count", v("sp"))),
-            k.m(col(v("sp"), "nodes"), "push", k.dcall("sp_node_new", v("sp"))),
+            e.let("i", k.call("sp_count", v("sp"))),
+            k.m(col(v("sp"), "nodes"), "push", k.call("sp_node_new", v("sp"))),
             e.ret(v("i")),
         ),
     )
@@ -394,7 +396,7 @@ def module(e):
         k.m(
             col(v("sp"), "nodes"),
             "insert",
-            e.tup(v("i"), k.dcall("sp_node_new", v("sp"))),
+            e.tup(v("i"), k.call("sp_node_new", v("sp"))),
         ),
     )
     k.dep(
@@ -421,14 +423,14 @@ def module(e):
         ["spline_mut", "spline_ref"],
         "t_void",
         e.seq(
-            k.dcall("sp_clear", v("dst")),
+            k.call("sp_clear", v("dst")),
             k.set(col(v("dst"), "nch"), col(v("src"), "nch")),
             k.for_(
                 "i",
                 0,
-                k.dcall("sp_count", v("src")),
+                k.call("sp_count", v("src")),
                 "nodes",
-                e.let("j", k.dcall("sp_push", v("dst"))),
+                e.let("j", k.call("sp_push", v("dst"))),
                 *[k.set(nat(v("dst"), c, v("j")), nat(v("src"), c, v("i"))) for c in NODE_COLUMNS + ["geom"]],
                 k.for_(
                     "c",
@@ -479,7 +481,7 @@ def module(e):
         "t_void",
         e.seq(
             k.m(v("segs"), "clear", e.tup()),
-            k.for_("__z", 0, v("n"), "zeros", k.m(v("segs"), "push", k.dcall("seg_zero"))),
+            k.for_("__z", 0, v("n"), "zeros", k.m(v("segs"), "push", k.call("seg_zero"))),
         ),
     )
 
@@ -635,7 +637,7 @@ def module(e):
             e.let("dy", dbez(v("y0"), v("y1"), v("y2"), v("y3"), v("u"))),
             # the unit tangent (the zero vector where the derivative vanishes: coincident nodes)
             e.let("dl", M("m_hypot", v("dx"), v("dy"))),
-            e.let("nl", k.ifelse(k.gt(v("dl"), e.n(0)), v("dl"), f(1))),
+            e.let("nl", k.if_else(k.gt(v("dl"), e.n(0)), v("dl"), f(1))),
             e.ret(
                 k.make(
                     "pt_t",
@@ -666,7 +668,7 @@ def module(e):
                 "steps",
                 e.let(
                     "pt",
-                    k.dcall(
+                    k.call(
                         "sp_point",
                         v("segs"),
                         v("i"),
@@ -692,6 +694,10 @@ def module(e):
     def scratch(name, j):
         """The solve's scratch column `name` at `j`."""
         return k.m(v(name), "at", j)
+
+    def prev_or_zero(bind, name):
+        """Statements binding `bind` to the scratch column `name` at `j - 1`, or 0 at the first row (`j` 1)."""
+        return [e.let(bind, f(0)), k.if_(k.gt(v("j"), e.n(1)), k.set(v(bind), scratch(name, k.sub(v("j"), e.n(1)))))]
 
     # The natural spline through the nodes from..to (a run of natural segments): second derivatives by the Thomas
     # algorithm over chord-length knots, then each segment's Bézier.
@@ -736,10 +742,7 @@ def module(e):
                 e.let("ic", k.add(v("from"), v("j"))),
                 e.let("inx", k.add(k.add(v("from"), v("j")), e.n(1))),
                 e.let("diag", k.mul(e.n(2), k.add(v("hp"), v("hn")))),
-                e.let(
-                    "cprev",
-                    k.ifelse(k.gt(v("j"), e.n(1)), scratch("cp", k.sub(v("j"), e.n(1))), f(0)),
-                ),
+                *prev_or_zero("cprev", "cp"),
                 e.let("den", k.sub(v("diag"), k.mul(v("hp"), v("cprev")))),
                 k.set(scratch("cp", v("j")), k.div(v("hn"), v("den"))),
                 *[
@@ -766,14 +769,7 @@ def module(e):
                                 ),
                             ),
                         ),
-                        e.let(
-                            "dprev" + q,
-                            k.ifelse(
-                                k.gt(v("j"), e.n(1)),
-                                scratch("dp" + q, k.sub(v("j"), e.n(1))),
-                                f(0),
-                            ),
-                        ),
+                        *prev_or_zero("dprev" + q, "dp" + q),
                         k.set(
                             scratch("dp" + q, v("j")),
                             k.div(
@@ -970,7 +966,7 @@ def module(e):
                     ),
                 ),
             ),
-            k.ifelse(
+            k.if_else(
                 k.eq(v("n"), e.n(1)),
                 e.seq(k.set(hv("th", e.n(0)), f(0)), k.set(hv("th", e.n(1)), f(0))),
                 e.seq(
@@ -1015,22 +1011,8 @@ def module(e):
                         1,
                         v("n"),
                         "fwd",
-                        e.let(
-                            "cprev",
-                            k.ifelse(
-                                k.gt(v("j"), e.n(1)),
-                                hv("cp", k.sub(v("j"), e.n(1))),
-                                f(0),
-                            ),
-                        ),
-                        e.let(
-                            "rprev",
-                            k.ifelse(
-                                k.gt(v("j"), e.n(1)),
-                                hv("th", k.sub(v("j"), e.n(1))),
-                                f(0),
-                            ),
-                        ),
+                        *prev_or_zero("cprev", "cp"),
+                        *prev_or_zero("rprev", "th"),
                         e.let(
                             "den",
                             k.sub(hv("b", v("j")), k.mul(hv("a", v("j")), v("cprev"))),
@@ -1086,11 +1068,11 @@ def module(e):
                 e.let("wj", hv("w", v("j"))),
                 e.let(
                     "rho",
-                    k.mul(v("dd"), k.dcall("sp_hobby_velocity", v("tha"), v("phb"))),
+                    k.mul(v("dd"), k.call("sp_hobby_velocity", v("tha"), v("phb"))),
                 ),
                 e.let(
                     "sig",
-                    k.mul(v("dd"), k.dcall("sp_hobby_velocity", v("phb"), v("tha"))),
+                    k.mul(v("dd"), k.call("sp_hobby_velocity", v("phb"), v("tha"))),
                 ),
                 e.let("wa", k.add(v("wj"), v("tha"))),
                 e.let("wb", k.sub(v("wj"), v("phb"))),
@@ -1121,9 +1103,9 @@ def module(e):
         ["spline_ref", "segs_mut"],
         "t_void",
         e.seq(
-            e.let("n", k.dcall("sp_count", v("sp"))),
-            e.let("ns", k.ifelse(k.gt(v("n"), e.n(0)), k.sub(v("n"), e.n(1)), k.i32(0))),
-            k.dcall("segs_resize", v("segs"), v("ns")),
+            e.let("n", k.call("sp_count", v("sp"))),
+            e.let("ns", k.if_else(k.gt(v("n"), e.n(0)), k.sub(v("n"), e.n(1)), k.i32(0))),
+            k.call("segs_resize", v("segs"), v("ns")),
             k.for_(
                 "i",
                 0,
@@ -1137,7 +1119,7 @@ def module(e):
                 *[
                     e.let(
                         "a" + q,
-                        k.ifelse(
+                        k.if_else(
                             k.eq(v("i"), e.n(0)),
                             k.sub(k.mul(e.n(2), v("b" + q)), v("c" + q)),
                             nat(v("sp"), q, k.sub(v("i"), e.n(1))),
@@ -1148,7 +1130,7 @@ def module(e):
                 *[
                     e.let(
                         "d" + q,
-                        k.ifelse(
+                        k.if_else(
                             k.ge(k.add(v("i"), e.n(2)), v("n")),
                             k.sub(k.mul(e.n(2), v("c" + q)), v("b" + q)),
                             nat(v("sp"), q, k.add(v("i"), e.n(2))),
@@ -1183,7 +1165,7 @@ def module(e):
                     ),
                     p(
                         "catmull",
-                        k.dcall(
+                        k.call(
                             "sp_catmull",
                             *[v(n + q) for n in "abcd" for q in "xy"],
                             v("segs"),
@@ -1293,7 +1275,7 @@ def module(e):
                                 p(
                                     "some",
                                     e.seq(
-                                        k.dcall(solve, v("sp"), v("segs"), v("__r"), v("i")),
+                                        k.call(solve, v("sp"), v("segs"), v("__r"), v("i")),
                                         setv("run", k.call("opt_i32_none")),
                                     ),
                                 ),
@@ -1304,7 +1286,7 @@ def module(e):
                 )
                 for kind, solve in [("natural", "sp_natural"), ("hobby", "sp_hobby")]
             ],
-            k.for_("i", 0, v("ns"), "measure", k.dcall("sp_measure", v("segs"), v("i"))),
+            k.for_("i", 0, v("ns"), "measure", k.call("sp_measure", v("segs"), v("i"))),
         ),
     )
     k.dep(
@@ -1334,7 +1316,7 @@ def module(e):
         ["spline_ref", "t_i32", "t_f64", "t_i32"],
         "t_f64",
         e.seq(
-            e.let("n", k.dcall("sp_count", v("sp"))),
+            e.let("n", k.call("sp_count", v("sp"))),
             e.let("v1", chan(v("sp"), v("i"), v("c"))),
             k.if_(k.ge(k.add(v("i"), e.n(1)), v("n")), k.ret(v("v1"))),
             e.let("v2", chan(v("sp"), k.add(v("i"), e.n(1)), v("c"))),
@@ -1363,7 +1345,7 @@ def module(e):
             # Catmull-Rom on the values (phantom values beyond the ends: the ends' reflections of their neighbours)
             e.let(
                 "v0",
-                k.ifelse(
+                k.if_else(
                     k.eq(v("i"), e.n(0)),
                     k.sub(k.mul(e.n(2), v("v1")), v("v2")),
                     chan(v("sp"), k.sub(v("i"), e.n(1)), v("c")),
@@ -1371,7 +1353,7 @@ def module(e):
             ),
             e.let(
                 "v3",
-                k.ifelse(
+                k.if_else(
                     k.ge(k.add(v("i"), e.n(2)), v("n")),
                     k.sub(k.mul(e.n(2), v("v2")), v("v1")),
                     chan(v("sp"), k.add(v("i"), e.n(2)), v("c")),
@@ -1429,7 +1411,7 @@ def module(e):
                     e.let("lp", seg_l(v("segs"), v("i"), k.sub(v("j"), e.n(1)))),
                     e.let(
                         "frac",
-                        k.ifelse(
+                        k.if_else(
                             k.gt(k.sub(v("lj"), v("lp")), e.n(1e-12)),
                             k.div(k.sub(v("l"), v("lp")), k.sub(v("lj"), v("lp"))),
                             f(0),
@@ -1454,7 +1436,7 @@ def module(e):
         ["spline_ref", "segs_ref", "t_i32", "t_f64", "t_f64", "samples_mut"],
         "t_void",
         e.seq(
-            e.let("pt", k.dcall("sp_point", v("segs"), v("i"), v("u"))),
+            e.let("pt", k.call("sp_point", v("segs"), v("i"), v("u"))),
             e.let("cs", k.call("f64s_new", e.tup())),
             k.for_(
                 "c",
@@ -1464,7 +1446,7 @@ def module(e):
                 k.m(
                     v("cs"),
                     "push",
-                    k.dcall("sp_channel", v("sp"), v("i"), v("u"), v("c")),
+                    k.call("sp_channel", v("sp"), v("i"), v("u"), v("c")),
                 ),
             ),
             k.m(
@@ -1515,9 +1497,9 @@ def module(e):
                     k.if_(k.ge(k.sub(v("next"), v("base")), v("len")), k.brk("inside")),
                     e.let(
                         "u",
-                        k.dcall("sp_param", v("segs"), v("i"), k.sub(v("next"), v("base"))),
+                        k.call("sp_param", v("segs"), v("i"), k.sub(v("next"), v("base"))),
                     ),
-                    k.dcall(
+                    k.call(
                         "sp_fill",
                         v("sp"),
                         v("segs"),
@@ -1531,7 +1513,7 @@ def module(e):
                 setv("base", k.add(v("base"), v("len"))),
             ),
             # the end
-            k.dcall(
+            k.call(
                 "sp_fill",
                 v("sp"),
                 v("segs"),
@@ -1557,7 +1539,7 @@ def module(e):
             k.for_(
                 "i",
                 0,
-                k.dcall("sp_count", v("sp")),
+                k.call("sp_count", v("sp")),
                 "nodes",
                 e.let(
                     "d",
@@ -1574,7 +1556,7 @@ def module(e):
                     setv("found", k.b(True)),
                 ),
             ),
-            e.ret(k.ifelse(v("found"), k.call("opt_i32_some", v("bi")), k.call("opt_i32_none"))),
+            e.ret(k.if_else(v("found"), k.call("opt_i32_some", v("bi")), k.call("opt_i32_none"))),
         ),
     )
     k.dep(
@@ -1599,7 +1581,7 @@ def module(e):
                     e.n(SUBDIV + 1),
                     "steps",
                     e.let("u", k.div(k.to_f64(v("j")), e.n(SUBDIV))),
-                    e.let("pt", k.dcall("sp_point", v("segs"), v("i"), v("u"))),
+                    e.let("pt", k.call("sp_point", v("segs"), v("i"), v("u"))),
                     e.let(
                         "d",
                         M(
@@ -1624,11 +1606,11 @@ def module(e):
             *[e.let(c, at(v("segs"), c, v("bi"))) for c in CTRL_COLUMNS],
             e.let(
                 "lo",
-                k.ifelse(k.gt(v("bu"), f(1 / SUBDIV)), k.sub(v("bu"), f(1 / SUBDIV)), f(0)),
+                k.if_else(k.gt(v("bu"), f(1 / SUBDIV)), k.sub(v("bu"), f(1 / SUBDIV)), f(0)),
             ),
             e.let(
                 "hi",
-                k.ifelse(
+                k.if_else(
                     k.lt(v("bu"), f(1 - 1 / SUBDIV)),
                     k.add(v("bu"), f(1 / SUBDIV)),
                     f(1),
@@ -1684,7 +1666,7 @@ def module(e):
         ["spline_mut", "segs_ref", "t_i32", "t_f64"],
         "t_void",
         e.seq(
-            e.let("pt", k.dcall("sp_point", v("segs"), v("si"), v("u"))),
+            e.let("pt", k.call("sp_point", v("segs"), v("si"), v("u"))),
             e.let("px", e.fld(v("pt"), "x")),
             e.let("py", e.fld(v("pt"), "y")),
             e.let("tx", e.fld(v("pt"), "tx")),
@@ -1721,10 +1703,10 @@ def module(e):
                 k.m(
                     v("cvs"),
                     "push",
-                    k.dcall("sp_channel", v("sp"), v("si"), v("u"), v("c")),
+                    k.call("sp_channel", v("sp"), v("si"), v("u"), v("c")),
                 ),
             ),
-            k.dcall("sp_insert", v("sp"), v("sj")),
+            k.call("sp_insert", v("sp"), v("sj")),
             k.set(nat(v("sp"), "x", v("sj")), v("px")),
             k.set(nat(v("sp"), "y", v("sj")), v("py")),
             k.set(nat(v("sp"), "t", v("sj")), v("nt")),

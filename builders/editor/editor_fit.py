@@ -1,4 +1,4 @@
-"""editor-fit.atz: fitting a recorded track into a spline (wat target; dependencies over vector-spline.atz), for
+"""editor-fit.atz: fitting a recorded track into a spline (llvm target; dependencies over vector-spline.atz), for
 editor-smooth.atz.
 
 A recorded track is a vec (`track_t`; `track_new()`) of `tsample` records (`tsample_make`): the time `t` (ms), `x`,
@@ -12,8 +12,9 @@ segments."""
 from .component import imports, record, use
 from . import component, editor_types, vector_spline
 from .vector_spline import channel_at, interp_at, node_at, sample_channel_at
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, library
+from ..wasm import math_llvm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "editor-fit.atz"
 
@@ -31,9 +32,10 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
-        ("math", math_wasm.FILE),
+        ("math", math_llvm.FILE),
+        ("libc", "libc-2.42.atz"),
         ("spline", vector_spline.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
@@ -125,7 +127,7 @@ def module(e):
                 0,
                 v("n"),
                 "speeds",
-                k.ifelse(
+                k.if_else(
                     k.eq(v("j"), e.n(0)),
                     k.m(v("out"), "push", f(0)),
                     e.seq(
@@ -308,7 +310,7 @@ def module(e):
                     e.let("my", k.sub(scratch("sy", v("m")), v("py"))),
                     e.let(
                         "dmb",
-                        k.ifelse(
+                        k.if_else(
                             k.gt(v("bl"), e.n(1e-9)),
                             k.div(
                                 k.fabs(k.sub(k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx")))),

@@ -1,9 +1,9 @@
-"""editor-types.atz: the value types the editor modules share, and the operations on them they all need (wat
+"""editor-types.atz: the value types the editor modules share, and the operations on them they all need (llvm
 target).
 
-`str` (`str_t`) is slice-wasm.atz's `slice(u8)`: a `(ptr(u8), i32)` view of UTF-8 text (`str_of` makes one from the
+`str` (`str_t`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), i32)` view of UTF-8 text (`str_of` makes one from the
 pair; `str_eq(a, b)` compares two; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_t`, `bytes_own`, `bytes_raw`,
-`bytes_new`) is vec-wasm.atz's
+`bytes_new`) is vec-llvm.atz's
 `vec(u8)`, a growable byte buffer (`bytes_new()`, owned); `t_pu8` is `ptr(u8)`. A function taking a `bytes`
 borrows it (`bytes_raw`); `bytes_str(b)` in the Kit views a buffer's contents as a `str`.
 
@@ -20,7 +20,8 @@ absent (the vec's own `remove(i)` keeps the order).
 
 from ..eco_mb import p
 from . import component
-from ..wasm.kit import Kit, library
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "editor-types.atz"
 
@@ -86,16 +87,15 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    x.append(e.let("t_pu8", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_u8"))))
-    x.append(e.let("slice", e.import_local("slice", "slice-wasm.atz")))
-    x.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
-    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
-    x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
+    x.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
+    x.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    x.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
     # a pointer event's kind
     component.enum(e, x, "pkind", ["down", "move", "up", "cancel"])
     # a colour (linear or sRGB by use: three or four f64 in 0..1) and the canvas's blend modes
-    x.append(e.let("rgb_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 3))))
-    x.append(e.let("rgba_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
+    x.append(e.let("rgb_t", e.call(e.fld(e.v("llvm"), "tuple"), e.tup(*[e.v("t_f64")] * 3))))
+    x.append(e.let("rgba_t", e.call(e.fld(e.v("llvm"), "tuple"), e.tup(*[e.v("t_f64")] * 4))))
     component.enum(e, x, "cblend", ["normal", "difference"])
     # an optional index or count
     x.append(e.let("opt_i32_r", e.call(e.fld(e.v("option"), "type"), e.v("t_i32"))))
@@ -109,7 +109,7 @@ def module(e):
         e.let(
             "pointer_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(*[p(f, e.v(t)) for f, t in POINTER_FIELDS]),
             ),
         )
@@ -161,7 +161,7 @@ def module(e):
                 "search",
                 k.if_(k.ge(v("lo"), v("hi")), k.brk("search")),
                 e.let("mid", k.ushr(k.add(v("lo"), v("hi")), e.n(1))),
-                k.ifelse(
+                k.if_else(
                     k.lt(k.m(v("a"), "at", v("mid")), v("n")),
                     e.mb.set(v("lo"), k.add(v("mid"), e.n(1))),
                     e.mb.set(v("hi"), v("mid")),
@@ -177,7 +177,7 @@ def module(e):
         ["ints_mut", "t_i32"],
         "t_void",
         e.seq(
-            e.let("lo", k.dcall("ints_lower", v("a"), v("n"))),
+            e.let("lo", k.call("ints_lower", v("a"), v("n"))),
             k.if_(
                 k.or_(
                     k.ge(v("lo"), e.fld(v("a"), "len")),

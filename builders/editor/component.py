@@ -1,11 +1,12 @@
-"""Shared shape of the editor's component modules (wat target): their imports, the bindings of a library's exported
+"""Shared shape of the editor's component modules (llvm target): their imports, the bindings of a library's exported
 names, record and vec types over the ecosystem's libraries, enumerations and their constants, and the trap
 intrinsic. A component is one module level: every name it binds is reached from its staged bodies by one lowering.
 """
 
 from ..collections import record_wasm
 from ..eco_mb import p
-from ..wasm.kit import Kit
+from ..llvm.kit import Kit
+from ..target_mb import LLVM
 
 RECORD_PARTS = ["t", "own", "raw", "ref", "mut", "make"]
 VEC_PARTS = ["t", "own", "raw", "new", "ref", "mut"]
@@ -24,7 +25,7 @@ def use(e, x, module, names):
 
 
 def record(e, x, name, fields):
-    """A record type `name` over `fields` ((field, type binding) pairs; record-wasm.atz under `record`): binds
+    """A record type `name` over `fields` ((field, type binding) pairs; record-llvm.atz under `record`): binds
     `<name>_t` (owned), `_own`, `_raw`, `_ref`, `_mut` and `_make` (the constructor)."""
     x.append(
         e.let(
@@ -45,8 +46,8 @@ def record(e, x, name, fields):
 
 
 def shared_record(e, x, name, fields):
-    """A component's state `name` over `fields`: an owned record (record-wasm.atz) in a cell (cell-wasm.atz, under
-    `cell`) shared by reference count (shared-wasm.atz, under `shared`): `shared(cell(record))`, Rust's
+    """A component's state `name` over `fields`: an owned record (record-llvm.atz) in a cell (cell-llvm.atz, under
+    `cell`) shared by reference count (shared-llvm.atz, under `shared`): `shared(cell(record))`, Rust's
     `Rc<RefCell<T>>`. Binds `<name>_t` (an owner of the shared state), `<name>_sref` (a borrow of an owner),
     `<name>_ref`/`<name>_mut` (the record's borrow types: what the operations over the state take), `<name>_snew`
     (over an owned record), `<name>_rec_make` (the record from its fields), `<name>_clone` (another owner from a
@@ -109,7 +110,7 @@ def locked(e, k, name, owner, bind, kind, value, returns):
 def made_under(e, k, name, owner, bind, out_t, names, *stmts):
     """Staged expression: `stmts` run over `bind`, the record of the shared `name` state `owner` under its writer
     (`guarded`), in a block yielding the owned values they bound under `names` as a record of the type binding
-    `out_t` (`wasm.record` of those fields): the block ends the borrow and the guard, so the caller can move the
+    `out_t` (`llvm.record` of those fields): the block ends the borrow and the guard, so the caller can move the
     owner afterwards (into its component record, say)."""
     out = e.mb.as_(e.rec(*[p(n, e.v(n)) for n in names]), k.lo(out_t))
     return e.mb.labeled("__mu", e.seq(*guarded(e, k, name, owner, bind), *stmts, e.mb.return_to("__mu", out)))
@@ -150,7 +151,7 @@ def guarded(e, k, name, owner, bind, kind="mut"):
 class StateKit(Kit):
     """The kit of a module over the shared state `state` (`shared_record`): each dependency named in `ops` (the
     module's exported operations over its state, the first parameter `<state>_ref` or `_mut`) is defined as
-    `<op>_in` over the record, and the module's own calls (`dcall`) reach that one: code inside the module already
+    `<op>_in` over the record, and the module's own calls (`call`) reach that one: code inside the module already
     holds the state's guard. `finish(x)` defines the exported `op`s themselves, over a borrow of an owner
     (`<state>_sref`), each holding the state's reader (for a `_ref` first parameter) or writer for the call."""
 
@@ -160,18 +161,18 @@ class StateKit(Kit):
         self.ops = set(ops)
         self.defined = []
 
-    def dep(self, out, name, params, param_types, ret, body_):
+    def dep(self, out, name, params, param_types, ret, *stmts):
         if name not in self.ops:
-            super().dep(out, name, params, param_types, ret, body_)
+            super().dep(out, name, params, param_types, ret, *stmts)
             return
         kind = {self.state + "_ref": "ref", self.state + "_mut": "mut"}.get(param_types[0])
         if kind is None:
             raise ValueError(f"{name}: an operation over {self.state} takes it first (its _ref or _mut)")
         self.defined.append((name, params, param_types, ret, kind))
-        super().dep(out, name + "_in", params, param_types, ret, body_)
+        super().dep(out, name + "_in", params, param_types, ret, *stmts)
 
-    def dcall(self, f, *args):
-        return super().dcall(f + "_in" if f in self.ops else f, *args)
+    def call(self, f, *args):
+        return super().call(f + "_in" if f in self.ops else f, *args)
 
     def finish(self, x):
         missing = self.ops - {name for name, *_ in self.defined}
@@ -179,7 +180,7 @@ class StateKit(Kit):
             raise ValueError(f"operations over {self.state} never defined: {sorted(missing)}")
         e = self.e
         for op, params, types, ret, kind in self.defined:
-            call_ = Kit.dcall(self, op + "_in", e.v("__s"), *[e.v(pn) for pn in params[1:]])
+            call_ = Kit.call(self, op + "_in", e.v("__s"), *[e.v(pn) for pn in params[1:]])
             Kit.dep(
                 self,
                 x,
@@ -205,12 +206,12 @@ def vec(e, x, name, elem, lib="vec"):
 
 
 def map_(e, x, name, key, value):
-    """A map type `name` from the type binding `key` to `value` (map-wasm.atz under `map`)."""
+    """A map type `name` from the type binding `key` to `value` (map-llvm.atz under `map`)."""
     _lib_type(e, x, name, "map", e.tup(e.v(key), e.v(value)))
 
 
 def enum(e, x, name, variants):
-    """An enumeration `name` (enum-wasm.atz under `enum`) of `variants`: binds `<name>_t`, a constructor
+    """An enumeration `name` (enum-llvm.atz under `enum`) of `variants`: binds `<name>_t`, a constructor
     `<name>_<variant>` per variant (`constant` calls one) and `<name>_of_index` (the variant at an index, an
     option)."""
     x.append(e.let(name, e.call(e.fld(e.v("enum"), "type"), e.tup(*[e.s(v) for v in variants]))))
@@ -246,15 +247,15 @@ def with_entry(e, k, map_, key, bind, kind, elem, *body):
         None,
         p(
             "some",
-            e.seq(e.let(bind, getattr(k, kind)(k.elem(e.v("__pl"), 0), elem)), *body),
+            e.seq(e.let(bind, getattr(k, kind)(k.at(e.v("__pl"), 0), elem)), *body),
         ),
         p("none", trap(e)),
     )
 
 
 def trap(e):
-    """The wasm trap, in a staged body."""
-    return e.call(e.lower(e.fld(e.v("wasm"), "trap")), e.tup())
+    """The llvm trap, in a staged body."""
+    return e.call(e.lower(e.fld(e.v("llvm"), "trap")), e.tup())
 
 
 def check_utf8(k, e, s, text):
@@ -267,4 +268,4 @@ def check_utf8(k, e, s, text):
     return out
 
 
-RECORD_FILE = record_wasm.FILE
+RECORD_FILE = record_wasm.FILES[LLVM]

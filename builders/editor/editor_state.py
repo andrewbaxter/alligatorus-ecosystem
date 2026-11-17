@@ -1,4 +1,4 @@
-"""editor-state.atz: an editor's document, kept in the ide's undo history (wat target; dependencies; the ecosystem's
+"""editor-state.atz: an editor's document, kept in the ide's undo history (llvm target; dependencies; the ecosystem's
 records, vecs, maps and editor-types.atz's `str` and `bytes`).
 
 The document is one JSON object of sections, each an object of entries keyed by an entry id (a positive i32 as
@@ -11,9 +11,9 @@ count; `st_t` an owner, `st_sref` a borrow of one; every operation takes an `st_
 writer for the call, so an operation never runs inside another): `st_new()` makes one (owned) and `st_share(st)`
 another owner of the same store (a component keeps one: the store lives while any owner does, so no drop order is
 relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A section holds its entries in an idmap from id to text
-(idmap-wasm.atz, which owns the texts and keeps the ids in ascending order, the iteration order), the changed ids
+(idmap-llvm.atz, which owns the texts and keeps the ids in ascending order, the iteration order), the changed ids
 (sorted) and an index from id to its change since the last commit (`pending`).
-`st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-wasm.atz over
+`st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-llvm.atz over
 its index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
 entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
 `st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)`, `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy)
@@ -22,7 +22,7 @@ walk a section's entries in id order, and `st_next_id(st, sec)` is one past its 
 Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
 and an undo level holding each changed entry before and after (`[["<section>", <id>, <before or null>, <after or
 null>], ...]`), and is true when there was anything to commit (the editor then hands `st_level_text(st)` to `doc_edit`;
-`st_doc(st)` is the serialized document, both copies; `st_doc_addr(st)`/`st_doc_len(st)` are where the document's bytes
+`st_doc(st)` is the serialized document, both copies; `st_doc_addr(st)` (a `ptr(u8)`)/`st_doc_len(st)` are where the document's bytes
 are, for the app's export to merman's host, which reads them before the store changes). `st_level(st, text, redo)` applies a level handed back by
 undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces everything with a document's text
 (empty text: an empty document); both re-serialize the document. Sections in a document that no component
@@ -97,13 +97,13 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("map", "map-wasm.atz"),
-        ("idmap", "idmap-wasm.atz"),
-        ("option", "option-wasm.atz"),
-        ("handle", "handle-wasm.atz"),
-        ("shared", "shared-wasm.atz"),
-        ("cell", "cell-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("map", "map-llvm.atz"),
+        ("idmap", "idmap-llvm.atz"),
+        ("option", "option-llvm.atz"),
+        ("handle", "handle-llvm.atz"),
+        ("shared", "shared-llvm.atz"),
+        ("cell", "cell-llvm.atz"),
         ("types", editor_types.FILE),
         ("json", editor_json.FILE),
     )
@@ -192,7 +192,7 @@ def module(e):
             k.m(ents, "get", id_),
             "pl",
             None,
-            p("some", use(k.bytes_str(k.elem(v("pl"), 0)))),
+            p("some", use(k.bytes_str(k.at(v("pl"), 0)))),
             p("none", trap(e)),
         )
 
@@ -284,7 +284,7 @@ def module(e):
         ["st_mut", "sec_t", "t_i32", "bytes_t"],
         "t_void",
         e.seq(
-            k.dcall("st_mark", v("st"), v("sec"), v("id")),
+            k.call("st_mark", v("st"), v("sec"), v("id")),
             *entries_of(v("sec"), "mut"),
             k.m(v("ents"), "put", e.tup(v("id"), k.m(v("text"), "move", e.tup()))),
         ),
@@ -297,7 +297,7 @@ def module(e):
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
         e.seq(
-            k.dcall("st_mark", v("st"), v("sec"), v("id")),
+            k.call("st_mark", v("st"), v("sec"), v("id")),
             *entries_of(v("sec"), "mut"),
             e.seq(e.let("gone", k.m(v("ents"), "remove", v("id")))),
         ),
@@ -316,7 +316,7 @@ def module(e):
                 None,
                 p(
                     "some",
-                    k.ret(k.call("opt_str_some", k.bytes_str(k.elem(v("pl"), 0)))),
+                    k.ret(k.call("opt_str_some", k.bytes_str(k.at(v("pl"), 0)))),
                 ),
                 p("none", k.ret(k.call("opt_str_none", e.tup()))),
             ),
@@ -356,7 +356,7 @@ def module(e):
                         "some",
                         e.mb.set(
                             v("found"),
-                            k.call("opt_i32_some", k.elem(v("pl"), 0)),
+                            k.call("opt_i32_some", k.at(v("pl"), 0)),
                         ),
                     ),
                     p("none", e.seq()),
@@ -375,7 +375,7 @@ def module(e):
                         # record.
                         e.let("old", k.call("opt_bytes_none")),
                         e.match_of(
-                            k.dcall("st_get_in", v("st"), v("sec"), v("id")),
+                            k.call("st_get_in", v("st"), v("sec"), v("id")),
                             "o",
                             None,
                             p(
@@ -448,7 +448,7 @@ def module(e):
         e.seq(
             *change_recorded(
                 k.bytes_str(v("text")),
-                k.dcall(
+                k.call(
                     "st_set_raw",
                     v("st"),
                     v("sec"),
@@ -465,7 +465,7 @@ def module(e):
         ["st", "sec", "id"],
         ["st_mut", "sec_t", "t_i32"],
         "t_void",
-        e.seq(*change_recorded(None, k.dcall("st_remove_raw", v("st"), v("sec"), v("id")))),
+        e.seq(*change_recorded(None, k.call("st_remove_raw", v("st"), v("sec"), v("id")))),
     )
     k.dep(
         x,
@@ -475,7 +475,7 @@ def module(e):
         "t_void",
         e.seq(
             *bytes_copy("copy", k.bytes_str(v("text"))),
-            k.dcall("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())),
+            k.call("st_change", v("st"), v("sec"), v("id"), k.m(v("copy"), "move", e.tup())),
         ),
     )
     k.dep(
@@ -486,13 +486,13 @@ def module(e):
         "t_void",
         e.seq(
             e.match_of(
-                k.dcall("st_find", v("st"), v("sec"), v("id")),
+                k.call("st_find", v("st"), v("sec"), v("id")),
                 "_",
                 None,
                 p("none", k.ret()),
                 p("some", e.seq()),
             ),
-            k.dcall("st_change_del", v("st"), v("sec"), v("id")),
+            k.call("st_change_del", v("st"), v("sec"), v("id")),
         ),
     )
     k.dep(
@@ -621,8 +621,8 @@ def module(e):
                 ),
                 W("array_end"),
             ),
-            k.dcall("st_changes_clear", v("st")),
-            k.dcall("st_serialize", v("st")),
+            k.call("st_changes_clear", v("st")),
+            k.call("st_serialize", v("st")),
             e.ret(k.b(True)),
         ),
     )
@@ -663,7 +663,7 @@ def module(e):
         "t_void",
         e.seq(
             # a level replaces the document: edits pending since the last commit are discarded, not recorded over it
-            k.dcall("st_changes_clear", v("st")),
+            k.call("st_changes_clear", v("st")),
             e.let("p", J("jp_new", v("text"))),
             expect("array_begin"),
             k.loop(
@@ -679,14 +679,14 @@ def module(e):
                             e.let("sec", k.call("opt_sec_none")),
                             expect(
                                 "string",
-                                e.mb.set(v("sec"), k.dcall("st_section_of", v("st"), v("ev"))),
+                                e.mb.set(v("sec"), k.call("st_section_of", v("st"), v("ev"))),
                             ),
                             e.let("id", k.i32(0)),
                             expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
                             # before, then after: the side the direction wants is kept
                             e.let("val", new_bytes()),
                             e.let("has", k.b(False)),
-                            k.ifelse(
+                            k.if_else(
                                 k.not_(v("redo")),
                                 e.seq(
                                     e.mb.set(
@@ -711,9 +711,9 @@ def module(e):
                                 None,
                                 p(
                                     "some",
-                                    k.ifelse(
+                                    k.if_else(
                                         v("has"),
-                                        k.dcall(
+                                        k.call(
                                             "st_set_raw",
                                             v("st"),
                                             v("s"),
@@ -721,7 +721,7 @@ def module(e):
                                             k.m(v("val"), "move", e.tup()),
                                         ),
                                         e.seq(
-                                            k.dcall(
+                                            k.call(
                                                 "st_remove_raw",
                                                 v("st"),
                                                 v("s"),
@@ -737,7 +737,7 @@ def module(e):
                     ),
                 ),
             ),
-            k.dcall("st_serialize", v("st")),
+            k.call("st_serialize", v("st")),
         ),
     )
     k.dep(
@@ -756,22 +756,22 @@ def module(e):
                 e.let("sh", k.call("sec_of", v("s"))),
                 k.loop(
                     "drop",
-                    e.let("n", k.dcall("st_count", v("st"), v("sh"))),
+                    e.let("n", k.call("st_count", v("st"), v("sh"))),
                     k.if_(k.eq(v("n"), e.n(0)), k.brk("drop")),
-                    k.dcall(
+                    k.call(
                         "st_remove_raw",
                         v("st"),
                         v("sh"),
-                        k.dcall("st_id_at", v("st"), v("sh"), k.sub(v("n"), e.n(1))),
+                        k.call("st_id_at", v("st"), v("sh"), k.sub(v("n"), e.n(1))),
                     ),
                 ),
             ),
             k.m(st("extra"), "clear", e.tup()),
-            k.dcall("st_changes_clear", v("st")),
+            k.call("st_changes_clear", v("st")),
             # an empty text is the empty document
             k.if_(
                 k.eq(e.fld(v("text"), "len"), e.n(0)),
-                k.dcall("st_serialize", v("st")),
+                k.call("st_serialize", v("st")),
                 k.ret(),
             ),
             e.let("p", J("jp_new", v("text"))),
@@ -787,7 +787,7 @@ def module(e):
                         "key",
                         e.seq(
                             e.match_of(
-                                k.dcall("st_section_of", v("st"), v("ev")),
+                                k.call("st_section_of", v("st"), v("ev")),
                                 "sec",
                                 None,
                                 p(
@@ -837,7 +837,7 @@ def module(e):
                                                             v("p"),
                                                             v("ev_text"),
                                                         ),
-                                                        k.dcall(
+                                                        k.call(
                                                             "st_set_raw",
                                                             v("st"),
                                                             v("sec"),
@@ -859,7 +859,7 @@ def module(e):
                     ),
                 ),
             ),
-            k.dcall("st_serialize", v("st")),
+            k.call("st_serialize", v("st")),
         ),
     )
     k.dep(x, "st_doc_in", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
@@ -912,7 +912,7 @@ def module(e):
         e.mb.labeled(
             "__g",
             e.match_of(
-                k.dcall("st_get_in", v("st"), v("sec"), v("id")),
+                k.call("st_get_in", v("st"), v("sec"), v("id")),
                 "t",
                 None,
                 p(
@@ -939,12 +939,11 @@ def module(e):
             e.mb.labeled(
                 "__c",
                 e.seq(
-                    *bytes_copy("c", k.dcall(name + "_in", *[v(pn) for pn in params])),
+                    *bytes_copy("c", k.call(name + "_in", *[v(pn) for pn in params])),
                     e.mb.return_to("__c", k.m(v("c"), "move", e.tup())),
                 ),
             ),
         )
-    for name, part in [("st_doc_addr", "data"), ("st_doc_len", "len")]:
-        value = e.fld(k.dcall("st_doc_in", v("st")), part)
-        copied(name, ["st"], ["st_ref"], "t_i32", k.addr(value) if part == "data" else value)
+    for name, part, ty in [("st_doc_addr", "data", "t_pu8"), ("st_doc_len", "len", "t_i32")]:
+        copied(name, ["st"], ["st_ref"], ty, e.fld(k.call("st_doc_in", v("st")), part))
     return library(e, x, TYPE_EXPORTS, EXPORTS)

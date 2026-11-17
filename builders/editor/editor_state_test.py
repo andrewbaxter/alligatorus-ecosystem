@@ -18,10 +18,7 @@ def module(e):
             return k.lib("json", f, *args)
 
         def text(t):
-            return k.str_of(
-                k.ptr_of(k.addr(e.lower(e.call_m(e.v("m"), "cstr", e.s(t)))), "t_pu8"),
-                k.i32(len(t.encode())),
-            )
+            return k.str_const(t)
 
         def buf(t):
             """A new owned buffer of the UTF-8 of `t` (an expression: a block yielding the owned buffer, moved out)."""

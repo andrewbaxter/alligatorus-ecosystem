@@ -1,4 +1,4 @@
-"""raster-brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (wat target;
+"""raster-brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (llvm target;
 dependencies, typed with the ecosystem's libraries).
 
 The brush is an owned record (`brush_t`, `brush_own`, `brush_raw`; `brush_make({...})` makes one, owned, from every
@@ -25,8 +25,10 @@ from .component import imports, record, use, vec
 from ..eco_mb import p
 from .raster_tiles import TILE
 from . import component, editor_types, raster_color, raster_tiles
-from ..wasm import math_wasm, random_wasm
-from ..wasm.kit import Kit, library
+from ..target_mb import LLVM
+from ..wasm import math_llvm, random_wasm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "raster-brush.atz"
 
@@ -90,12 +92,13 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("random", random_wasm.FILE),
-        ("vec", "vec-wasm.atz"),
+        ("random", random_wasm.FILES[LLVM]),
+        ("libc", "libc-2.42.atz"),
+        ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
         ("color", raster_color.FILE),
         ("tiles", raster_tiles.FILE),
-        ("math", math_wasm.FILE),
+        ("math", math_llvm.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "color", ["ink_t", "rgb_t", "color_t", "rgbs_t", "rgbs_new", "rgbs_ref"])
@@ -110,7 +113,7 @@ def module(e):
         e.let(
             "dab_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(*[p(f, e.v("t_f64")) for f in DAB_FIELDS]),
             ),
         )
@@ -285,7 +288,7 @@ def module(e):
     )
 
     def rand():
-        """The next value of the layout's generator in [0, 1) (random-wasm.atz over the i32 `state`)."""
+        """The next value of the layout's generator in [0, 1) (random-llvm.atz over the i32 `state`)."""
         return e.seq(
             setv("state", k.lib("random", "r_next", v("state"))),
             e.ret(k.lib("random", "r_unit", v("state"))),
@@ -301,16 +304,16 @@ def module(e):
             k.set(j("si"), e.n(0)),
             k.set(j("ki"), e.n(0)),
             k.set(j("before"), f(0)),
-            k.dcall("br_fresh", v("job"), f(0)),
+            k.call("br_fresh", v("job"), f(0)),
             e.let("brs", k.mut(j("bristles"), "bristles")),
             k.m(v("brs"), "clear", e.tup()),
             e.let("state", b("seed")),
             e.let(
                 "count",
-                k.ifelse(
+                k.if_else(
                     k.lt(b("bristles"), e.n(1)),
                     k.i32(1),
-                    k.ifelse(k.gt(b("bristles"), e.n(1024)), k.i32(1024), b("bristles")),
+                    k.if_else(k.gt(b("bristles"), e.n(1024)), k.i32(1024), b("bristles")),
                 ),
             ),
             k.for_(
@@ -379,7 +382,7 @@ def module(e):
             # the run position and the fresh ink there
             e.let(
                 "run",
-                k.ifelse(
+                k.if_else(
                     k.gt(j("total"), e.n(0)),
                     k.div(
                         k.add(j("before"), k.sub(e.fld(v("dab"), "t"), v("t0"))),
@@ -388,7 +391,7 @@ def module(e):
                     f(0),
                 ),
             ),
-            k.dcall("br_fresh", v("job"), v("run")),
+            k.call("br_fresh", v("job"), v("run")),
             # the brush in pixels: its contact radius grows with pressure
             e.let(
                 "rad",
@@ -514,10 +517,10 @@ def module(e):
                     k.add(k.div(v("y1"), e.n(TILE)), e.n(1)),
                     "trows",
                     e.let("ty0", k.mul(v("ty"), e.n(TILE))),
-                    e.let("ry0", k.ifelse(k.gt(v("y0"), v("ty0")), v("y0"), v("ty0"))),
+                    e.let("ry0", k.if_else(k.gt(v("y0"), v("ty0")), v("y0"), v("ty0"))),
                     e.let(
                         "ry1",
-                        k.ifelse(
+                        k.if_else(
                             k.lt(v("y1"), k.add(v("ty0"), e.n(TILE - 1))),
                             v("y1"),
                             k.add(v("ty0"), e.n(TILE - 1)),
@@ -529,10 +532,10 @@ def module(e):
                         k.add(k.div(v("x1"), e.n(TILE)), e.n(1)),
                         "tcols",
                         e.let("tx0", k.mul(v("tx"), e.n(TILE))),
-                        e.let("rx0", k.ifelse(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))),
+                        e.let("rx0", k.if_else(k.gt(v("x0"), v("tx0")), v("x0"), v("tx0"))),
                         e.let(
                             "rx1",
-                            k.ifelse(
+                            k.if_else(
                                 k.lt(v("x1"), k.add(v("tx0"), e.n(TILE - 1))),
                                 v("x1"),
                                 k.add(v("tx0"), e.n(TILE - 1)),
@@ -674,7 +677,7 @@ def module(e):
                 ),
                 e.let("dab", k.m(cur_dabs(), "at", j("ki"))),
                 e.let("t0", at(cur_dabs(), "t", e.n(0))),
-                k.dcall("br_dab", v("job"), v("img"), v("dab"), v("t0")),
+                k.call("br_dab", v("job"), v("img"), v("dab"), v("t0")),
                 k.set(j("ki"), k.add(j("ki"), e.n(1))),
                 setv("left", k.sub(v("left"), e.n(1))),
             ),

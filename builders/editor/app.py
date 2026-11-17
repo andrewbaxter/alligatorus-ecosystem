@@ -1,8 +1,8 @@
-"""The editor protocol around an editor's own code (merman-editor.atz): an `App` makes the wat module, imports
+"""The editor protocol around an editor's own code (merman-editor-llvm.atz): an `App` makes the llvm module (wasm32-browser), imports
 merman's host functions and the component libraries, and defines the exports merman calls, wired to a document
 store (editor-state.atz).
 
-The app's state is one owned record (record-wasm.atz): `st` (the store), `root` (the pane's element, owned), then
+The app's state is one owned record (record-llvm.atz): `st` (the store), `root` (the pane's element, owned), then
 the editor's own fields (`fields`: owned component records, widgets, plain values). The module's one global is a
 static block holding an option of that record (none before `_start` and after `stop`); every handler and export
 matches it for its run and sees the app as a mutable borrow (`app.g(name)` is a field's place through it).
@@ -21,14 +21,14 @@ listener comes before the element it is on (its drop removes it from the element
 borrows.
 
 Event handlers (`app.event(name, body)`) and the frame (`app.frame(body)`) are closures without captures
-(closure-wasm.atz; editor-ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
+(closure-llvm.atz; editor-ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
 is a fresh owned closure of the handler `name`, for a control or a component (each owns the callable it is given).
-A component taking a child interface (iface-wasm.atz; editor-canvas.atz's `cv_child`) gets
+A component taking a child interface (iface-llvm.atz; editor-canvas.atz's `cv_child`) gets
 the app's implementation: `app.implement(name, iface, own, methods)` defines one dependency per method over the
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
 `app.st()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
-(`app.text(name, text)`) are `str` values in staged code (`app.s(name)`) or (address, length) pairs (`app.t(name)`);
+(`app.text(name, text)`) are `str` values in staged code (`app.s(name)`) or (ptr(u8), i32) pairs (`app.ts(name)`);
 `app.let(name, expr)` binds another module-level constant the staged code lowers.
 
 The module is one level: the types, the libraries' types and the app record, the host imports, the cell, the texts,
@@ -37,33 +37,36 @@ taking its child), then the exports.
 """
 
 from ..collections import closure_wasm, iface_wasm, record_wasm
+from ..target_mb import LLVM
 from ..eco_mb import p
 from ..memory import destructor
-from ..merman.merman_editor import FILE as EDITOR_FILE
+from ..merman.merman_editor import FILE_LLVM as EDITOR_FILE
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, as_seq
+from ..wasm import math_llvm
+from ..llvm.kit import Kit
+from ..llvm.llvm_config import config_select
 from .. import target_mb as tm
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
 
 LIBS = [
-    ("math", math_wasm.FILE),
+    ("math", math_llvm.FILE),
     ("mem", editor_mem.FILE),
     ("json", editor_json.FILE),
     ("state", editor_state.FILE),
     ("ui", editor_ui.FILE),
     ("types", editor_types.FILE),
-    ("option", "option-wasm.atz"),
+    ("option", "option-llvm.atz"),
 ]
 
 FN_TYPES = {
     "fn_void_t": ([], "t_void"),
-    "fn_alloc_t": (["t_i32"], "t_i32"),
+    "fn_alloc_t": (["t_i32"], "t_pu8"),
+    "fn_ret_ptr_t": ([], "t_pu8"),
     "fn_ret_i32_t": ([], "t_i32"),
-    "fn_doc_t": (["t_i32", "t_i32"], "t_void"),
-    "fn_level_t": (["t_i32", "t_i32", "t_i32"], "t_void"),
-    "fn_fs_t": (["t_i32", "t_i32", "t_i32", "t_i32"], "t_void"),
+    "fn_doc_t": (["t_pu8", "t_i32"], "t_void"),
+    "fn_level_t": (["t_pu8", "t_i32", "t_i32"], "t_void"),
+    "fn_fs_t": (["t_i32", "t_i32", "t_pu8", "t_i32"], "t_void"),
 }
 
 # The editor-ui and editor-types names the app and its code bind by name.
@@ -95,16 +98,15 @@ class App:
         k = self.k
         # The module's statements: the module, the types, the host functions' types, the libraries' types and the
         # app record, then the exports.
-        x = []
+        x = [config_select(e, "wasm32-browser")]
         k.bind(x)
-        x.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
+        x.append(e.let("m", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
         x.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
         for name, (params, ret) in FN_TYPES.items():
             x.append(e.let(name, k.fn_t(params, ret)))
         for name in HOST:
             x.append(e.let(name + "_t", e.fld(e.fld(e.v("editor"), "fn_types"), name)))
-        x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+        x.append(e.let("record", e.import_local("record", record_wasm.FILES[LLVM])))
         x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
         for name, file in self.libs:
             x.append(e.let(name, e.import_local(name, file)))
@@ -112,8 +114,8 @@ class App:
             x.append(e.let(n, e.fld(e.v("ui"), n)))
         for n in TYPES_NAMES:
             x.append(e.let(n, e.fld(e.v("types"), n)))
-        x.append(e.let("enum", e.import_local("enum", "enum-wasm.atz")))
-        x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
+        x.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
+        x.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[LLVM])))
         # the file protocol's status (`on_fs`)
         component.enum(e, x, "fs_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
@@ -154,13 +156,13 @@ class App:
         )
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("app_" + f, e.fld(e.v("app_r"), "type" if f == "t" else f)))
-        x.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
+        x.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
         for name in HOST:
             x.append(
                 e.let(
                     name,
                     e.call(
-                        e.fld(e.v("wasm"), "import_fn"),
+                        e.fld(e.v("llvm"), "import_fn"),
                         e.rec(
                             p("module", e.fld(e.v("editor"), "module")),
                             p("name", e.s(name)),
@@ -177,7 +179,7 @@ class App:
         x.append(
             e.let(
                 "cell_s",
-                e.call(e.fld(e.v("wasm"), "record"), e.rec(p("app", e.v("app_opt_t")))),
+                e.call(e.fld(e.v("llvm"), "record"), e.rec(p("app", e.v("app_opt_t")))),
             )
         )
         x.append(e.let("cell_lay", e.call(e.fld(e.v("record"), "over"), e.v("cell_s"))))
@@ -186,11 +188,8 @@ class App:
             e.let(
                 "app_cell",
                 e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(
-                        p("name", e.s("app_cell")),
-                        p("size", e.fld(e.v("cell_lay"), "size")),
-                    ),
+                    e.fld(e.v("llvm"), "alloc_dep"),
+                    e.rec(p("name", e.s("app_cell")), p("ty", e.v("cell_s"))),
                 ),
             )
         )
@@ -235,7 +234,7 @@ class App:
             known = k.or_(known, k.eq(tag, e.n(t)))
         out = component.constant(e, k, "fs_req", self.reqs[-1][0])
         for name, t in reversed(self.reqs[:-1]):
-            out = k.ifelse(k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out)
+            out = k.if_else(k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out)
         return [k.if_(k.not_(known), component.trap(e)), e.let("req", out)]
 
     def implement(self, name, iface, own, methods):
@@ -283,13 +282,13 @@ class App:
         e = self.e
         self.fin.append(
             e.call(
-                e.fld(e.v("wasm"), "export_fn"),
+                e.fld(e.v("llvm"), "export_host_fn"),
                 e.rec(
                     p("mod", e.v("m")),
                     p("name", e.s(name)),
                     p("params", e.tup(*[e.s(pn) for pn in params])),
                     p("ty", e.v(fn_type)),
-                    p("body", e.stage(as_seq(e, body_))),
+                    p("body", e.stage(self.k.fn_body([body_]))),
                 ),
             )
         )
@@ -314,7 +313,7 @@ class App:
                                 e.stage(
                                     e.seq(
                                         e.let(param, arg),
-                                        self.with_app(as_seq(e, body_)),
+                                        self.with_app(self.k.fn_body([body_])),
                                     )
                                 ),
                             ),
@@ -404,7 +403,7 @@ class App:
         self.export(
             "doc_ptr",
             [],
-            "fn_ret_i32_t",
+            "fn_ret_ptr_t",
             self.with_app(k.ret(k.lib("state", "st_doc_addr", self.st()))),
         )
         self.export(
@@ -422,7 +421,7 @@ class App:
                     "state",
                     "st_load",
                     self.st(),
-                    k.str_of(k.ptr_of(v("ptr"), "t_pu8"), v("len")),
+                    k.str_of(v("ptr"), v("len")),
                 ),
                 k.lib("mem", "mem_free", v("ptr")),
                 sync,
@@ -438,7 +437,7 @@ class App:
                     "state",
                     "st_level",
                     self.st(),
-                    k.str_of(k.ptr_of(v("ptr"), "t_pu8"), v("len")),
+                    k.str_of(v("ptr"), v("len")),
                     k.ne(v("redo"), e.n(0)),
                 ),
                 k.lib("mem", "mem_free", v("ptr")),
@@ -454,7 +453,7 @@ class App:
                 *self.fs_status_of(v("status_i")),
                 *(self.fs_req_of(v("req_tag")) if self.reqs else []),
                 fs,
-                k.if_(k.ne(v("ptr"), e.n(0)), k.lib("mem", "mem_free", v("ptr"))),
+                k.if_(k.not_(k.is_null(v("ptr"))), k.lib("mem", "mem_free", v("ptr"))),
                 self.ui("invalidate"),
             ),
         )
@@ -474,13 +473,13 @@ class App:
 
         return [
             k.if_(k.or_(k.lt(status_i, e.n(0)), k.gt(status_i, e.n(1))), component.trap(e)),
-            e.let("status", k.ifelse(k.eq(status_i, e.n(0)), c("ok"), c("failed"))),
+            e.let("status", k.if_else(k.eq(status_i, e.n(0)), c("ok"), c("failed"))),
         ]
 
     def cell(self):
         """The global cell's place: the option of the owned app record."""
         k = self.k
-        return self.e.fld(k.ptr_of(k.block_addr("app_cell"), "cell_raw"), "app")
+        return self.e.fld(self.e.mb.as_(k.gptr("app_cell"), k.lo("cell_raw")), "app")
 
     def with_app(self, *body):
         """A statement running `body` with the app record borrowed mutably as `__app` (`g`): a handler's or an
@@ -509,7 +508,7 @@ class App:
         own = [own for n, own in self.impls if n == name]
         assert len(own) == 1, name
         return e.mb.as_(
-            k.dcall(name + "_upcast", k.ptr_of(k.block_addr("app_cell"), "t_pv")),
+            k.call(name + "_upcast", k.cast(k.gptr("app_cell"), "t_pv")),
             e.lower(self._type(own[0])),
         )
 
@@ -517,10 +516,6 @@ class App:
         """The text `name` as a `str` value."""
         k = self.k
         return k.sconst(name)
-
-    def t(self, name):
-        """The text `name` as (address, length) i32 values."""
-        return [self.k.block_addr(name), self.k.clen(name)]
 
     def ts(self, name):
         """The text `name` as (ptr(u8), i32) host-import arguments."""

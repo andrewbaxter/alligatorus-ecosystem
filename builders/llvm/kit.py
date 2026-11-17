@@ -6,6 +6,7 @@ retagged with `Kit.cast`."""
 
 from .. import target_mb as tm
 
+from ..apps import lifetime_func_deps
 from ..eco_mb import p
 from ..target_mb import conv, lib_func_dep
 
@@ -38,6 +39,8 @@ class Kit:
             out.append(e.let("t_" + name, e.fld(e.v("llvm"), name)))
         out.append(e.let("t_pv", self.ptr_t("t_void")))
         out.append(e.let("t_pu8", self.ptr_t("t_u8")))
+        # the boolean: the 1-bit integer comparisons yield and `if` reads
+        out.append(e.let("t_bool", e.v("t_i1")))
 
     def llvm(self, name):
         return self.e.fld(self.e.v("llvm"), name)
@@ -65,7 +68,40 @@ class Kit:
         parameters (names and type bindings), its result type binding and its body, labeled `fn` (`ret` leaves it).
         """
         e = self.e
-        lib_func_dep(e, out, "llvm", name, params, self.fn_t(param_types, ret), e.mb.labeled("fn", e.seq(*stmts)))
+        lib_func_dep(e, out, "llvm", name, params, self.fn_t(param_types, ret), self.fn_body(stmts))
+
+    def fn_body(self, stmts):
+        """A function body labeled `fn`: the statements' sequence, or the one statement when it is a sequence itself
+        (a `return` leaves the innermost block, so its `return` is the function's)."""
+        e = self.e
+        if len(stmts) == 1:
+            ((kind, _),) = stmts[0]["variant"].items()
+            if kind == "seq":
+                return e.mb.labeled("fn", stmts[0])
+        return e.mb.labeled("fn", e.seq(*stmts))
+
+    def ldep(self, out, name, params, param_types, ret, *stmts):
+        """A dependency `name` whose borrows have lifetimes (lifetimes.atz, imported as `lifetimes`): each borrow
+        parameter type an input at its own level, a borrow result type its output (the level after them), which the
+        body can only reach from a borrowed parameter; a call's result keeps the borrowed arguments borrowed while it
+        is held. Binds `<name>_p<i>`, `<name>_ret` (the types) and `<name>_dep` (the function) beside `name` (the
+        callable): `apps.lifetime_func_deps`."""
+        e = self.e
+        out.extend(
+            lifetime_func_deps(
+                e, e.v("llvm"), e.v("lifetimes"), name, params, param_types, ret, self.fn_body(stmts)
+            )
+        )
+
+    def tuple_t(self, names):
+        """A tuple type over type binding names (`t_f64`, ...)."""
+        e = self.e
+        return e.call(self.llvm("tuple"), e.tup(*[e.v(n) for n in names]))
+
+    def record_t(self, fields):
+        """A value record type of `(key, type binding)` fields."""
+        e = self.e
+        return e.call(self.llvm("record"), e.rec(*[p(f, e.v(t)) for f, t in fields]))
 
     def global_(self, out, name, ty):
         """A zeroed global of the type binding `ty`, a dependency bound under `name` (`gptr(name)` its address)."""
@@ -110,6 +146,87 @@ class Kit:
         if isinstance(v, (int, float)):
             v = e.n(v)
         return e.mb.as_(v, self.lo(ty))
+
+    def i32(self, v):
+        return self.num(v, "t_i32")
+
+    def f64(self, v):
+        return self.num(v, "t_f64")
+
+    def b(self, value):
+        """A boolean constant (i1: what comparisons yield and `if` reads)."""
+        e = self.e
+        return e.mb.as_(e.b(value), self.lo("t_bool"))
+
+    def make(self, type_name, **fields):
+        """A record literal of the record type bound as `type_name`, its fields by keyword."""
+        e = self.e
+        return e.mb.as_(e.rec(*[p(f, val) for f, val in fields.items()]), self.lo(type_name))
+
+    def str_of(self, ptr, len_):
+        """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `str_of`) over `ptr` (a `ptr(u8)`)
+        and `len_` (i32)."""
+        e = self.e
+        return e.mb.as_(e.tup(ptr, len_), self.lo("str_of"))
+
+    def sconst(self, name):
+        """The text dependency `name` as a `str`."""
+        return self.str_of(self.cstr(name), self.clen(name))
+
+    def clen(self, name):
+        """The byte length (i32) of the text dependency `name`."""
+        e = self.e
+        return e.mb.field(e.call(self.lo(name), e.tup()), e.n(1))
+
+    def bytes_str(self, b):
+        """A `bytes` buffer's contents as a `str`."""
+        e = self.e
+        return self.str_of(e.fld(b, "data"), e.fld(b, "len"))
+
+    def sargs(self, s):
+        """A `str` value as a hook's text argument: (ptr(u8), u32)."""
+        e = self.e
+        return [e.fld(s, "data"), self.wrap(e.fld(s, "len"), "t_u32")]
+
+    def ref(self, v, name):
+        """The reference `v` borrowed shared, as the type binding `<name>_ref` (lifetimes.atz's borrow type): bind
+        it to hold the borrow."""
+        return self.e.mb.as_(v, self.lo(name + "_ref"))
+
+    def mut(self, v, name):
+        """The reference `v` borrowed mutably, as the type binding `<name>_mut`."""
+        return self.e.mb.as_(v, self.lo(name + "_mut"))
+
+    def to_f64(self, v):
+        """An integer value converted to f64."""
+        return self.m(v, "to_float", self.lo("t_f64"))
+
+    def trunc(self, v):
+        """An f64 truncated toward zero to i32."""
+        return self.m(v, "trunc", self.lo("t_i32"))
+
+    def floor(self, v):
+        """libm's `floor` (libc-2.42.atz bound as `libc`), as the other f64 functions."""
+        return self.lib("libc", "floor", v)
+
+    def ceil(self, v):
+        return self.lib("libc", "ceil", v)
+
+    def sqrt(self, v):
+        return self.lib("libc", "sqrt", v)
+
+    def fabs(self, v):
+        return self.lib("libc", "fabs", v)
+
+    def fmin(self, a, b):
+        return self.lib("libc", "fmin", a, b)
+
+    def fmax(self, a, b):
+        return self.lib("libc", "fmax", a, b)
+
+    def trap(self):
+        """The trap statement."""
+        return self.e.call(self.lof("llvm", "trap"), self.e.tup())
 
     def null(self, ty="t_pv"):
         """The null pointer of the pointer type binding `ty`."""
@@ -276,6 +393,9 @@ class Kit:
 
     def shl(self, a, b):
         return self.e.mb.operator_shl(a, b)
+
+    def shr(self, a, b):
+        return self.e.mb.operator_shr(a, b)
 
     def ushr(self, a, b):
         return self.e.mb.operator_ushr(a, b)

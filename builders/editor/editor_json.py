@@ -1,18 +1,18 @@
-"""editor-json.atz: the editor's JSON over json-wasm.atz (wat target): a writer appending to a `bytes` and a parser
-over a `str` (editor-types.atz), the number conversions the browser provides (webidl-wasm.atz intrinsics) and the
-value-level helpers the components share.
+"""editor-json.atz: the editor's JSON over json-llvm.atz (llvm target): a writer appending to a `bytes` and a parser
+over a `str` (editor-types.atz), the number conversions (text-llvm.atz) and the value-level helpers the components
+share.
 
 Writing: `jw_new(buf)` is a writer (owned, `jw_t`; `jw_mut` its borrow, which the `jw_*` take) appending compact JSON
 to the `bytes` `buf`
-(json-wasm's pieces: `object_begin()`, `key(s)`, `string(s)`, `int(n)`, `bool(b)`, `null()`, `array_begin()`,
+(json-llvm's pieces: `object_begin()`, `key(s)`, `string(s)`, `int(n)`, `bool(b)`, `null()`, `array_begin()`,
 `array_end()`, `object_end()`, each with the comma it needs); `jw_num(w, x)` writes an f64 (the shortest text
 reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w, s)` writes the JSON value in the text
 `s` (parsed and re-emitted: a stored entry into a document).
 
-Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_mut` its borrow) over the text `s`; its events (json-wasm's
+Reading: `jp_new(s)` is a parser (owned, `jp_t`; `jp_mut` its borrow) over the text `s`; its events (json-llvm's
 `event`, read
 with `match`: `key`, `string` and `number` carry a `str` of the content) come from `next_event` in the builders.
-`jr_num(s)` reads a number's text (text-wasm.atz), `jr_int(s)` an integer's and `jr_bool(s)` a
+`jr_num(s)` reads a number's text (text-llvm.atz), `jr_int(s)` an integer's and `jr_bool(s)` a
 boolean's; `jp_skip(p)` skips
 the value after a key (one event, or a container
 to its end); `jp_value(p, out)` writes the value after a key into the `bytes` `out` (emptied), and
@@ -24,8 +24,9 @@ from ..eco_mb import p
 from .component import imports, record, trap, use
 from ..memory import destructor
 from . import component, editor_types
-from ..wasm import text_wasm
-from ..wasm.kit import Kit, library
+from ..wasm import text_llvm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "editor-json.atz"
 # The widest text `f64_text` writes (the shortest round-trip form: at most 17 significant digits, a sign, a point
@@ -70,7 +71,7 @@ def read_object(k, e, J, parser, cases):
         if not remaining:
             return J("jp_skip", parser)
         key, stmts = remaining[0]
-        return k.ifelse(
+        return k.if_else(
             k.lib("types", "str_eq", e.v("ev"), key),
             e.seq(*stmts),
             dispatch(remaining[1:]),
@@ -120,19 +121,17 @@ def module(e):
     imports(
         e,
         x,
-        ("json", "json-wasm.atz"),
+        ("json", "json-llvm.atz"),
         ("types", editor_types.FILE),
         ("destructor", destructor.FILE),
-        ("webidl", "webidl-wasm.atz"),
-        ("text", text_wasm.FILE),
+        ("text", text_llvm.FILE),
         ("record", component.RECORD_FILE),
     )
-    x.append(e.let("t_pv", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_void"))))
     use(
         e,
         x,
         "types",
-        ["t_pu8", "str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"],
+        ["str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"],
     )
     # the reader over a text and the sink into a byte vec, the parser and the writer over them
     for f in ["read", "new", "free"]:
@@ -195,7 +194,7 @@ def module(e):
         # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
         e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
     )
-    # The number's shortest text (text-wasm.atz, in a buffer of the call's own), then the writer's `number`.
+    # The number's shortest text (text-llvm.atz, in a buffer of the call's own), then the writer's `number`.
     k.dep(
         x,
         "jw_num",
@@ -208,7 +207,7 @@ def module(e):
         ),
     )
 
-    # An integer as a key: text-wasm.atz's digits.
+    # An integer as a key: text-llvm.atz's digits.
     k.dep(
         x,
         "jw_key_int",
@@ -286,7 +285,7 @@ def module(e):
             e.let(
                 "rd",
                 e.mb.as_(
-                    k.dcall("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")),
+                    k.call("sr_new", e.fld(v("s"), "data"), e.fld(v("s"), "len")),
                     k.lo("rd_own"),
                 ),
             ),
@@ -315,7 +314,7 @@ def module(e):
         ["w", "s"],
         ["jw_mut", "str_t"],
         "t_void",
-        e.seq(e.let("p", k.dcall("jp_new", v("s"))), *replay("value")),
+        e.seq(e.let("p", k.call("jp_new", v("s"))), *replay("value")),
     )
     k.dep(
         x,
@@ -335,7 +334,7 @@ def module(e):
             e.ret(v("r")),
         ),
     )
-    # An integer's text (a sign and decimal digits) read here (text-wasm.atz): the editor's ids and counts need no
+    # An integer's text (a sign and decimal digits) read here (text-llvm.atz): the editor's ids and counts need no
     # browser; other text is malformed input and traps.
     k.dep(
         x,
@@ -362,7 +361,7 @@ def module(e):
         ["str_t"],
         "t_bool",
         e.seq(
-            e.let("p", k.dcall("jp_new", v("s"))),
+            e.let("p", k.call("jp_new", v("s"))),
             e.let("r", k.b(False)),
             expect(k, e, v("p"), "bool", k.set(v("r"), v("ev"))),
             e.ret(v("r")),
@@ -404,7 +403,7 @@ def module(e):
         ["p", "out"],
         ["jp_mut", "bytes_mut"],
         "t_void",
-        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.dcall("jw_new", v("out"))), *replay("value")),
+        e.seq(k.m(v("out"), "clear", e.tup()), e.let("w", k.call("jw_new", v("out"))), *replay("value")),
     )
     # The value's first event decides: `null` is absent; anything else is written after its first piece.
     k.dep(
@@ -415,7 +414,7 @@ def module(e):
         "t_bool",
         e.seq(
             k.m(v("out"), "clear", e.tup()),
-            e.let("w", k.dcall("jw_new", v("out"))),
+            e.let("w", k.call("jw_new", v("out"))),
             e.let("depth", k.i32(0)),
             e.match_of(
                 pnext(),

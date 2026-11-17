@@ -1,4 +1,4 @@
-"""image-png.atz: PNG files of RGB8 images (wat target; dependencies, typed with the ecosystem's libraries), written
+"""image-png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
 row by row.
 
 `png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` RGB8 pixels appended to the `bytes` `out` (editor-types.atz):
@@ -13,7 +13,8 @@ last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or 
 from .component import imports, record, trap, use
 from ..eco_mb import p
 from . import component, editor_types
-from ..wasm.kit import Kit, library
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "image-png.atz"
 STORED_MAX = 65535
@@ -48,14 +49,14 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE))
+    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-2.42.atz"))
     use(e, x, "types", editor_types.EXPORTS)
     record(e, x, "pw", WRITER_FIELDS)
     x.append(
         e.let(
             "crc_table",
             e.call(
-                e.fld(e.v("wasm"), "data_dep"),
+                e.fld(e.v("llvm"), "data_dep"),
                 e.rec(
                     p("name", e.s("png_crc_table")),
                     p("elem", e.v("t_i32")),
@@ -76,7 +77,7 @@ def module(e):
         """One byte: the low 8 bits of the i32 `val` (a python int: a constant byte)."""
         if isinstance(val, int):
             return k.m(a, "push", e.mb.as_(e.n(val & 0xFF), k.lo("t_u8")))
-        return k.m(a, "push", k.m(k.band(val, e.n(0xFF)), "wrap", k.lo("t_u8")))
+        return k.m(a, "push", k.m(k.and_(val, e.n(0xFF)), "wrap", k.lo("t_u8")))
 
     def be32(a, val):
         """A big-endian 32-bit i32 value (an expression read four times: a binding or a constant)."""
@@ -104,11 +105,11 @@ def module(e):
                 "bytes",
                 e.let(
                     "ix",
-                    k.band(e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)),
+                    k.and_(e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)),
                 ),
                 setv(
                     "c",
-                    e.mb.operator_xor(k.elem(v("table"), v("ix")), k.ushr(v("c"), e.n(8))),
+                    e.mb.operator_xor(k.at(v("table"), v("ix")), k.ushr(v("c"), e.n(8))),
                 ),
             ),
             e.ret(e.mb.operator_xor(v("c"), e.n(-1))),
@@ -129,7 +130,7 @@ def module(e):
                 k.set(
                     k.m(a, "at", k.add(v("len_at"), e.n(i))),
                     k.m(
-                        k.band(k.ushr(v("dlen"), e.n(sh)), e.n(0xFF)),
+                        k.and_(k.ushr(v("dlen"), e.n(sh)), e.n(0xFF)),
                         "wrap",
                         k.lo("t_u8"),
                     ),
@@ -139,10 +140,10 @@ def module(e):
             # bound first: `be32` reads its value four times, and the buffer grows as it writes
             e.let(
                 "crc",
-                k.dcall(
+                k.call(
                     "png_crc",
                     k.str_of(
-                        k.ptr_of(k.add(k.addr(e.fld(a, "data")), v("type_at")), "t_pu8"),
+                        k.add(e.fld(a, "data"), v("type_at")),
                         k.sub(e.fld(a, "len"), v("type_at")),
                     ),
                 ),
@@ -215,7 +216,7 @@ def module(e):
                     put(v("o"), 0x01),
                     k.set(pw("first"), k.b(False)),
                 ),
-                put(v("o"), k.ifelse(v("last"), k.i32(1), k.i32(0))),
+                put(v("o"), k.if_else(v("last"), k.i32(1), k.i32(0))),
                 put(v("o"), v("n")),
                 put(v("o"), k.ushr(v("n"), e.n(8))),
                 put(v("o"), e.mb.operator_xor(v("n"), e.n(0xFFFF))),
@@ -229,7 +230,7 @@ def module(e):
                 ),
                 k.if_(
                     v("last"),
-                    be32(v("o"), k.bor(k.shl(pw("ad_b"), e.n(16)), pw("ad_a"))),
+                    be32(v("o"), k.or_(k.shl(pw("ad_b"), e.n(16)), pw("ad_a"))),
                 ),
             ),
             k.m(v("blk"), "clear", e.tup()),
@@ -246,7 +247,7 @@ def module(e):
             k.set(pw("ad_b"), k.rem(k.add(pw("ad_b"), pw("ad_a")), e.n(65521))),
             k.if_(
                 k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)),
-                k.dcall("png_flush", v("pw"), v("out"), k.b(False)),
+                k.call("png_flush", v("pw"), v("out"), k.b(False)),
             ),
         )
 
@@ -272,7 +273,7 @@ def module(e):
         "t_void",
         e.seq(
             k.if_(k.ne(pw("rows"), pw("h")), trap(e)),
-            k.dcall("png_flush", v("pw"), v("out"), k.b(True)),
+            k.call("png_flush", v("pw"), v("out"), k.b(True)),
             chunk(v("out"), "IEND"),
         ),
     )
