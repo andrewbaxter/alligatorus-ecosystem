@@ -1,7 +1,8 @@
-"""iface-test-wasm.atz: a WASI app exercising iface-wasm.atz: a `counter` interface (`inc(n)`, `get()`) implemented
-by two owned types over a cell (one adds, one multiplies, with destroys counting 1 and 10 into a cell), both used
-through owned interface values whose drops run the right destroys, and by a plain pointer type (`c`: the interface
-value owns nothing, its drop destroys nothing); its exit status has a bit per failed check.
+"""iface-test-wasm.atz / iface-test.atz: apps exercising iface-<kind>.atz (a WASI app, an llvm app): a `counter`
+interface (`inc(n)`, `get()`) implemented by two owned types over a cell (one adds, one multiplies, with destroys
+counting 1 and 10 into a cell), both used through owned interface values whose drops run the right destroys, and by
+a plain pointer type (`c`: the interface value owns nothing, its drop destroys nothing); each exits with its number
+of failed checks.
 """
 
 from .. import target_mb as tm
@@ -10,61 +11,44 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import iface_wasm
-from ..apps import fails_check, wasi_finish, wasi_proc_exit, wasi_setup
+from ..apps import AppTest
 
-TYPES = [
-    "m",
-    "proc_exit_fn_t",
-    "start_fn_t",
-    "t_i32",
-    "t_u32",
-    "t_void",
-    "t_pv",
-    "t_pi32",
-]
+WASM = "wasm"
+LLVM = "llvm"
+FILES = {WASM: "iface-test-wasm.atz", LLVM: "iface-test.atz"}
 CELLS = ["counter_cell", "a_cell", "b_cell"]
-DEPS = ["a_destroy", "b_destroy", "a_inc", "b_inc", "a_get"]
-DECLARED = ["a_t", "a_own", "b_t", "b_own", "counter_t", "counter_own"]
-IMPLS = ["a_up", "b_up", "c_up"]
 
 
-def module(e):
-    # The top, evaluated before the module: the types, the cells and the dependencies.
-    top = []
-    wasi_setup(e, top)
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    top.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-
-    def fn_t(params, ret):
-        return e.call(
-            e.fld(e.v("wasm"), "fn"),
-            e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret))),
-        )
-
-    top.append(e.let("start_fn_t", fn_t([], "t_void")))
-    top.append(e.let("unary_t", fn_t(["t_pv"], "t_void")))
-    top.append(e.let("binary_t", fn_t(["t_pv", "t_i32"], "t_void")))
-    top.append(e.let("getter_t", fn_t(["t_pv"], "t_i32")))
+def module(e, kind):
+    app = AppTest(e, kind)
+    lib = app.lib_v()
+    if kind == LLVM:
+        app.prim("void")
+        app.ptr("t_pv", "t_void")
+    app.ptr("t_pi32", "t_i32")
+    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.fn_type("unary_t", ["t_pv"], "t_void")
+    app.fn_type("binary_t", ["t_pv", "t_i32"], "t_void")
+    app.fn_type("getter_t", ["t_pv"], "t_i32")
     for name in CELLS:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(p("name", e.s(name)), p("size", e.n(4))),
-                ),
-            )
-        )
+        app.block(name, "t_i32", 4)
+    check = app.lower()
+    top = app.top
+    lo = app.lo
 
     # The dependencies' bodies lower the top's values.
     def cell(ptr):
-        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
 
     def block(name):
-        return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
+        """The static block `name` as a `ptr(void)`."""
+        blk = e.call(lo(name), e.tup())
+        if kind == WASM:
+            return e.mb.as_(blk, lo("t_pv"))
+        return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
 
     def dep(name, params, ty_, body_):
-        lib_func_dep(e, top, "wasm", name, params, e.v(ty_), e.seq(*body_))
+        lib_func_dep(e, top, app.lib, name, params, e.v(ty_), e.seq(*body_))
 
     counter = cell(block("counter_cell"))
     dep(
@@ -92,10 +76,11 @@ def module(e):
         [e.mb.set(cell(e.v("v")), e.mb.operator_mul(cell(e.v("v")), e.v("n")))],
     )
     dep("a_get", ["v"], "getter_t", [e.ret(cell(e.v("v")))])
+
     # The owned types and the interface, declared in the top too (a const function's result is a value of the
     # context it ran in, one stage in, so each composition step is a stage of its own).
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    top.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
+    top.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[kind])))
     for name, destroy in [("a", "a_destroy"), ("b", "b_destroy")]:
         top.append(
             e.let(
@@ -177,16 +162,6 @@ def module(e):
             )
         )
 
-    # The module.
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-
-    wasi_proc_exit(e, top)
-
-    def lo(name):
-        return e.lower(e.v(name))
-
-    check = fails_check(e)
-
     def bcell(name):
         return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
@@ -195,10 +170,7 @@ def module(e):
         member = e.fld(e.v(v), key) if isinstance(key, str) else e.mb.field(e.v(v), key)
         return e.call(member, args[0] if len(args) == 1 else e.tup(*args))
 
-    wasi_finish(
-        e,
-        top,
-        lo,
+    return app.finish(
         [
             e.mb.set(bcell("counter_cell"), e.n(0)),
             e.mb.set(bcell("a_cell"), e.n(0)),
@@ -206,11 +178,11 @@ def module(e):
             e.seq(
                 e.let(
                     "a",
-                    e.mb.as_(e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv")), lo("a_own")),
+                    e.mb.as_(block("a_cell"), lo("a_own")),
                 ),
                 e.let(
                     "b",
-                    e.mb.as_(e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")), lo("b_own")),
+                    e.mb.as_(block("b_cell"), lo("b_own")),
                 ),
                 e.let("x", e.call(lo("a_up"), method("a", "forget"))),
                 e.let("y", e.call(lo("b_up"), method("b", "forget"))),
@@ -226,7 +198,7 @@ def module(e):
             e.seq(
                 e.let(
                     "z",
-                    e.call(lo("c_up"), e.mb.as_(e.call(lo("a_cell"), e.tup()), lo("t_pv"))),
+                    e.call(lo("c_up"), block("a_cell")),
                 ),
                 method("z", "inc", e.n(2)),
                 check(e.eq(method("z", e.n(0), e.tup()), e.n(7))),
@@ -234,4 +206,3 @@ def module(e):
             check(e.eq(bcell("counter_cell"), e.n(11))),
         ],
     )
-    return top

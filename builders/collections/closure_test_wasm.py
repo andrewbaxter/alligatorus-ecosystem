@@ -1,7 +1,7 @@
-"""closure-test-wasm.atz: a WASI app exercising closure-wasm.atz: one `callable(i32) -> i32` signature; an
-accumulator closure whose captures are read and written across calls, a closure over an owned capture (destroyed
-with the closure, counted into a cell), and `closure.of` a plain function; its exit status has a bit per failed
-check."""
+"""closure-test-wasm.atz / closure-test.atz: apps exercising closure-<kind>.atz (a WASI app, an llvm app): one
+`callable(i32) -> i32` signature; an accumulator closure whose captures are read and written across calls, a
+closure over an owned capture (destroyed with the closure, counted into a cell), and `closure.of` a plain function;
+each exits with its number of failed checks."""
 
 from .. import target_mb as tm
 
@@ -9,61 +9,44 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import closure_wasm
-from ..apps import fails_check, wasi_finish, wasi_proc_exit, wasi_setup
+from ..apps import AppTest
 
-TYPES = [
-    "m",
-    "proc_exit_fn_t",
-    "start_fn_t",
-    "t_i32",
-    "t_u32",
-    "t_void",
-    "t_pv",
-    "t_pi32",
-]
+WASM = "wasm"
+LLVM = "llvm"
+FILES = {WASM: "closure-test-wasm.atz", LLVM: "closure-test.atz"}
 CELLS = ["counter_cell", "b_cell"]
-DEPS = ["blk_destroy", "dbl"]
-DECLARED = ["blk_t", "blk_own", "callable_t", "callable_own"]
-MADE = ["acc_make", "kacc_make", "over_make", "dbl_make"]
 
 
-def module(e):
-    # The first stage: the types, the cells, the functions, the owned block type and the callable signature.
-    top = []
-    wasi_setup(e, top)
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILE)))
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    top.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-
-    def fn_t(params, ret):
-        return e.call(
-            e.fld(e.v("wasm"), "fn"),
-            e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret))),
-        )
-
-    top.append(e.let("start_fn_t", fn_t([], "t_void")))
-    top.append(e.let("unary_t", fn_t(["t_pv"], "t_void")))
-    top.append(e.let("dbl_t", fn_t(["t_pv", "t_i32"], "t_i32")))
+def module(e, kind):
+    app = AppTest(e, kind)
+    lib = app.lib_v()
+    if kind == LLVM:
+        app.prim("void")
+        app.ptr("t_pv", "t_void")
+    app.ptr("t_pi32", "t_i32")
+    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.fn_type("unary_t", ["t_pv"], "t_void")
+    app.fn_type("dbl_t", ["t_pv", "t_i32"], "t_i32")
     for name in CELLS:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(p("name", e.s(name)), p("size", e.n(4))),
-                ),
-            )
-        )
+        app.block(name, "t_i32", 4)
+    check = app.lower()
+    top = app.top
+    lo = app.lo
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[kind])))
 
     def cell(ptr):
-        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
 
     def block(name):
-        return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
+        """The static block `name` as a `ptr(void)`."""
+        blk = e.call(lo(name), e.tup())
+        if kind == WASM:
+            return e.mb.as_(blk, lo("t_pv"))
+        return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
 
     def dep(name, params, ty_, body_):
-        lib_func_dep(e, top, "wasm", name, params, e.v(ty_), e.seq(*body_))
+        lib_func_dep(e, top, app.lib, name, params, e.v(ty_), e.seq(*body_))
 
     counter = cell(block("counter_cell"))
     dep(
@@ -102,9 +85,7 @@ def module(e):
     top.append(e.let("callable_t", e.fld(e.v("callable_r"), "type")))
     top.append(e.let("callable_own", e.fld(e.v("callable_r"), "own")))
 
-    # The second stage: the closures over the first stage's constants.
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-
+    # The closures over the constants above.
     def self_cap(name):
         return e.fld(e.v("self"), name)
 
@@ -176,15 +157,6 @@ def module(e):
         )
     )
 
-    # The module.
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    wasi_proc_exit(e, top)
-
-    def lo(name):
-        return e.lower(e.v(name))
-
-    check = fails_check(e)
-
     def bcell(name):
         return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
@@ -197,10 +169,7 @@ def module(e):
     def made(name, arg):
         return e.call(lo(name), arg)
 
-    wasi_finish(
-        e,
-        top,
-        lo,
+    return app.finish(
         [
             e.mb.set(bcell("counter_cell"), e.n(0)),
             e.mb.set(bcell("b_cell"), e.n(100)),
@@ -215,10 +184,7 @@ def module(e):
                 check(e.eq(call("g", e.n(21)), e.n(42))),
                 e.let(
                     "b",
-                    e.mb.as_(
-                        e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")),
-                        lo("blk_own"),
-                    ),
+                    e.mb.as_(block("b_cell"), lo("blk_own")),
                 ),
                 e.let(
                     "h",
@@ -238,4 +204,3 @@ def module(e):
             check(e.eq(bcell("counter_cell"), e.n(1))),
         ],
     )
-    return top

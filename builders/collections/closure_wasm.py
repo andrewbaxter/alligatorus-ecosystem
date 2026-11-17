@@ -1,5 +1,7 @@
-"""closure-wasm.atz: closures on the wasm target as sugar over an object and a method (docs/wat-closures.md §3): a
-heap record of explicit captures (record-wasm.atz's machinery) behind a one-method interface (iface-wasm.atz).
+"""closure-wasm.atz / closure-llvm.atz: closures, one module per target from this builder, as sugar over an object
+and a method (docs/wat-closures.md §3): a heap record of explicit captures (record-<kind>.atz's machinery) behind a
+one-method interface (iface-<kind>.atz). Below, the wasm names stand for the target's own (record-llvm.atz,
+iface-llvm.atz; libc's heap on llvm).
 
 `closure.callable({arg, ret})` declares the interface of callables taking `arg` and returning `ret` (one method,
 `call`): `iface.declare`'s `{type, own, raw}`. A module declares it once per signature, so every closure of that
@@ -21,10 +23,10 @@ without captures has no record (a null object pointer).
 (`fn([ptr(void)], ret)` for a `void` arg): `make(())` is an owned callable value over a null object pointer with a
 no-op destroy; its receiver parameter is the null pointer.
 
-`closure.callback_of(c)`, for a callable value `c` (raw, owned, a reference or a borrow), is the wasm tuple `(call,
-object)` a WebIDL
-callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-wasm.atz): the reference
-(`fnref(fn([ptr(void), arg], ret))`, the vtable's first entry) to its `call` function and its object pointer
+`closure.callback_of(c)`, for a callable value `c` (raw, owned, a reference or a borrow), is the target tuple
+`(call, object)` a WebIDL callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-<kind>.atz):
+the reference to its `call` function (the vtable's first entry: wasm's `fnref(fn([ptr(void), arg], ret))`, llvm's
+pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a table index on wasm32) and its object pointer
 (`ptr(void)`). The hook checks the reference's function type against the callback's signature.
 """
 
@@ -63,13 +65,20 @@ from ..target_mb import (
     up,
     xx,
 )
+from ..target_mb import LLVM, WASM
 from . import iface_wasm, record_wasm
 from .record_wasm import BODY_MOD, alloc
 
-FILE = "closure-wasm.atz"
+# A callback's call reference (`callback_of`): its type's host factory over the call's function type and the named
+# conversion from the vtable's first entry (wasm's `fnref` from the table index; llvm's pointer to the function type,
+# a retag of the function pointer).
+CALL_REF = {WASM: ("h_fnref", "int_to_fnref"), LLVM: ("h_ptr", "ptr_cast")}
+
+FILES = {WASM: "closure-wasm.atz", LLVM: "closure-llvm.atz"}
+FILE = FILES[WASM]
 
 
-def _cctor(e, x):
+def _cctor(e, x, tg):
     """The callable constructor types: `cctor_make` (the record, then the pair of its pointer and the vtable's
     address, as the callable type `raw`) and `cctor_of` (the pair over a null pointer).
     """
@@ -79,7 +88,7 @@ def _cctor(e, x):
             e.mb.as_(
                 e.tup(
                     e.mb.as_(e.v("__p"), e.lower(in_(e, "pv"))),
-                    e.mb.as_(e.call(e.lower(in_(e, "vt")), e.tup()), e.lower(in_(e, "pi32"))),
+                    e.mb.as_(e.call(e.lower(in_(e, "vt")), e.tup()), e.lower(in_(e, "pvt"))),
                 ),
                 e.lower(in_(e, "pt")),
             ),
@@ -94,7 +103,7 @@ def _cctor(e, x):
                 e.mb.labeled(
                     "m",
                     e.seq(
-                        e.let("__p", alloc(e, e.lower(in_(e, "size")))),
+                        e.let("__p", alloc(e, tg, e.lower(in_(e, "size")))),
                         e.call(
                             e.lower(in_(e, "store")),
                             e.tup(e.v("__p"), graft(e, a(e, "argument"))),
@@ -110,7 +119,7 @@ def _cctor(e, x):
             e,
             staged_in(
                 e,
-                e.mb.labeled("m", e.seq(e.let("__p", e.n(0)), e.mb.return_to("m", pair()))),
+                e.mb.labeled("m", e.seq(e.let("__p", tg.null(e, BODY_MOD)), e.mb.return_to("m", pair()))),
             ),
         )
     ]
@@ -118,6 +127,7 @@ def _cctor(e, x):
     extra = [
         ("raw", ty(e)),
         ("vt", e.mb.eval_value()),
+        ("pvt", ty(e)),
         ("pt", ty(e)),
         ("store", e.mb.eval_value()),
     ]
@@ -133,6 +143,7 @@ def _callable_lets(e):
     (`owned_m`, `it_m`) `_callable_part` reads."""
     return [
         *record_wasm.host_lets(e),
+        e.let("pvt", e.lower(e.v("pvt"))),
         e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))),
         e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))),
     ]
@@ -205,27 +216,23 @@ def _callable_bind(e):
     ]
 
 
-def _ctor_out(e, kind, call_dep, destroy_dep):
+def _ctor_out(e, tg, ctor, call_dep, destroy_dep):
     """Host expression: the owning constructor type (destructor.owning_of over the callable's adopting type) of the
-    constructor of `kind` over the vtable of the two dependency types (the call first, the destroy last) and the
+    constructor `ctor` (`make` or `of`) over the vtable of the two dependency types (the call first, the destroy last) and the
     host's record and callable types."""
     keys = [e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", d))) for d in [call_dep, destroy_dep]]
-    vt = e.call(
-        e.lower(e.fld(e.v("lib"), "fnref_dep_keys")),
-        e.rec(
-            p("name", e.s("closure_vtable")),
-            p("keys", e.list_new(e.lower(e.fld(e.v("lib"), "fnkey_t")), *keys)),
-        ),
+    vt = iface_wasm.vtable(
+        e, tg.kind, "closure_vtable", e.v("pv"), e.list_new(e.lower(e.fld(e.v("lib"), "fnkey_t")), *keys)
     )
     # The constructor as host code holds it: its lowering wrapper.
     inner = tm.lower_wrap(
         e,
         e.call(
-            e.lower(e.fld(e.v("cctor_" + kind), "new")),
+            e.lower(e.fld(e.v("cctor_" + ctor), "new")),
             e.rec(
                 p("size", e.v("size")),
                 p("rt", e.v("rtt")),
-                *[p(f, e.v(f)) for f in ["pv", "pi32", "i32", "raw", "pt", "store"]],
+                *[p(f, e.v(f)) for f in ["pv", "pvt", "raw", "pt", "store"]],
                 p("vt", vt),
             ),
         ),
@@ -349,7 +356,7 @@ def _callable(e, x):
     )
 
 
-def _new(e, x):
+def _new(e, x, tg):
     """`closure.new`: the captures' record, the destroy dependency, and (in the staged result, where the body's
     stage is a value) the call dependency over the body, the vtable and the `make` constructor.
     """
@@ -428,7 +435,7 @@ def _new(e, x):
             ),
         )
     )
-    parts.append(tm.const_result(e, ("make", _ctor_out(e, "make", e.v("__cd"), e.v("destroy")))))
+    parts.append(tm.const_result(e, ("make", _ctor_out(e, tg, "make", e.v("__cd"), e.v("destroy")))))
     const_fn(
         e,
         x,
@@ -443,7 +450,7 @@ def _new(e, x):
     )
 
 
-def _of(e, x):
+def _of(e, x, tg):
     """`closure.of`: a vtable over the plain function (checked against the callable's signature) and a no-op
     destroy; `make(())` yields the value."""
     parts = []
@@ -533,7 +540,7 @@ def _of(e, x):
             ),
         )
     )
-    parts.append(tm.const_result(e, ("make", _ctor_out(e, "of", e.v("fnt"), e.v("__dd")))))
+    parts.append(tm.const_result(e, ("make", _ctor_out(e, tg, "of", e.v("fnt"), e.v("__dd")))))
     const_fn(
         e,
         x,
@@ -545,7 +552,7 @@ def _of(e, x):
     )
 
 
-def _callback_of(e, x):
+def _callback_of(e, x, kind):
     """`closure.callback_of`: the reference to the callable's `call` function (its vtable's first entry) and its
     object pointer, read from its pair."""
     parts = []
@@ -630,7 +637,7 @@ def _callback_of(e, x):
             ),
         )
     )
-    parts.append(e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), "h_fnref")), e.v("call_t"))))
+    parts.append(e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), CALL_REF[kind][0])), e.v("call_t"))))
     parts.append(
         e.let(
             "pair_t",
@@ -659,7 +666,7 @@ def _callback_of(e, x):
                                     e.tup(
                                         conv(
                                             e,
-                                            up(e, e.v("int_to_fnref"), BODY_MOD),
+                                            up(e, e.fld(e.v("lib"), CALL_REF[kind][1]), BODY_MOD),
                                             tm.ptr_at(
                                                 e,
                                                 e.mb.field(e.v("__s"), e.n(1)),
@@ -681,19 +688,20 @@ def _callback_of(e, x):
     const_fn(e, x, "callback_of_b", "closure.callback_of", body(e, *parts))
 
 
-def module(e):
+def module(e, kind):
+    tg = tm.TargetKind(kind)
     x = []
-    record_wasm.module_lets(e, x)
-    x.append(e.let("iface", e.import_local("iface", iface_wasm.FILE)))
-    x.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    record_wasm.module_lets(e, x, tg)
+    x.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[kind])))
+    x.append(e.let("record", e.import_local("record", record_wasm.FILES[kind])))
     x.append(e.let("handle_m", e.fld(e.v("record"), "handle_m")))
-    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pi32")))))
-    x.append(e.let("int_to_fnref", e.fld(e.v("lib"), "int_to_fnref")))
-    _cctor(e, x)
+    x.append(e.let("pvt", iface_wasm.vtable_ptr_t(e, kind)))
+    x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pvt")))))
+    _cctor(e, x, tg)
     _callable(e, x)
-    _new(e, x)
-    _of(e, x)
-    _callback_of(e, x)
+    _new(e, x, tg)
+    _of(e, x, tg)
+    _callback_of(e, x, kind)
     x.append(e.finish(e.v("d")))
     names = ["callable", "new", "of", "callback_of"]
     x.append(e.ret(e.rec(*[p(n, e.fld(e.v(n + "_b"), "func")) for n in names])))
