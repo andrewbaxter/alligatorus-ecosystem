@@ -271,14 +271,27 @@ def store_parts(e, label):
     call's."""
 
     def fields_loop(part):
+        # in the order of the record value's parts, which is the order its code evaluates them in (a part's value
+        # may be computed by an earlier part's code)
         return e.foreach(
-            acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
-            "c",
+            e.v("fields"),
+            "fen",
             part.block(
                 e.let(
-                    "fcv",
-                    unwrap_or(e, e.call_m(e.v("fields"), "get", _field_access(e, e.v("c"), "key")), part.fail),
+                    "cf",
+                    tm.member_find(
+                        e,
+                        acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
+                        lt(e, "rfield"),
+                        lambda m: _field_access(e, m, "key"),
+                        e.fld(e.v("fen"), "key"),
+                    ),
                 ),
+                e.if_only(
+                    e.not_(e.fld(e.v("cf"), "is_some")),
+                    part.fail(e.cat(e.s(label + ": no field "), key_str(e, e.fld(e.v("fen"), "key")))),
+                ),
+                e.let("c", e.fld(e.v("cf"), "value", "m")),
                 e.let(
                     "vcv",
                     unwrap_or(
@@ -288,7 +301,7 @@ def store_parts(e, label):
                             xx(e),
                             loc(e),
                             _field_access(e, e.v("c"), "ty"),
-                            e.v("fcv"),
+                            unwrap_or(e, e.fld(e.v("fen"), "value"), part.fail),
                         ),
                         part.fail,
                     ),
@@ -339,6 +352,22 @@ def store_parts(e, label):
         e.let("fields", composite_parts(e, e.v("rcv"), "record")),
         e.let("codes", e.list_new(code_t(e))),
         e.push(e.v("codes"), cve_code(e, e.v("pcv"))),
+        # every field is given
+        *tm.parts_each(
+            e,
+            fail_ret(e),
+            "sg",
+            lambda part: e.foreach(
+                acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
+                "c",
+                part.block(
+                    e.let(
+                        "fcv",
+                        unwrap_or(e, e.call_m(e.v("fields"), "get", _field_access(e, e.v("c"), "key")), part.fail),
+                    )
+                ),
+            ),
+        ),
         *tm.parts_each(e, fail_ret(e), "sf", fields_loop),
         ret_m(e, ok_cve(e, cv_no(e, codes_seq(e, e.v("codes"))))),
     ]
