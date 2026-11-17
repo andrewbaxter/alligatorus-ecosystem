@@ -1,0 +1,5 @@
+{
+  "module": "../../code/wasm32/random-test-wasm32.atz",
+  "mode": "run",
+  "stdout": "1015568748\n1586005467\n-2129264258\nok\n"
+}

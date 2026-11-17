@@ -23,6 +23,8 @@ The big integers are fixed arrays of u32 limbs in static blocks (`LIMBS` limbs, 
 past them (a nonzero tail is a tail, whichever its digits: no halfway point has that many digits).
 """
 
+from . import text_digits
+from .text_digits import LIMBS
 from .kit import Kit, library
 
 FILE = "text-wasm.atz"
@@ -42,12 +44,10 @@ TYPE_EXPORTS = [
 ]
 EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 
-# The big integers: u32 limbs after a count, in static blocks.
-LIMBS = 176
+# The big integers: u32 limbs after a count (text_digits.LIMBS), in static blocks.
 BG_BYTES = (1 + LIMBS) * 4
 # Significant decimal digits a parse keeps exactly (a double's halfway points need at most 768).
 DIGITS_MAX = 800
-LOG10_2 = 0.30102999566398114
 
 
 def _out_len(e, k):
@@ -194,8 +194,10 @@ def module(e):
             ),
         ),
     )
-    _bigint(e, k, x, byte_at, trap)
-    _f64_text(e, k, x, byte_at, trap)
+    t = TextWat(e, k, trap)
+    text_digits.bigint(t, x)
+    text_digits.f64_text(t, x)
+    _bg_mul64(e, k, x)
     _f64_parse(e, k, x, char, trap)
     return library(e, x, TYPE_EXPORTS, EXPORTS)
 
@@ -213,225 +215,10 @@ def _as_i64(k, x):
     return k.m(x, "wrap", k.lo("t_i64"))
 
 
-def _as_u32(k, x):
-    return k.m(x, "wrap", k.lo("t_u32"))
-
-
-def _bigint(e, k, x, byte_at, trap):
-    """The big-integer dependencies over limb blocks (addresses): `bg_zero(a)`, `bg_set(a, n: i64)` (a u64 value),
-    `bg_copy(dst, src)`, `bg_mul(a, m: u32)`, `bg_mul64(a, m: i64)` (a u64 factor), `bg_shl(a, bits)`,
-    `bg_pow10(a, k)` (times 10^k), `bg_add(a, b)`, `bg_sub(a, b)` (a >= b), `bg_cmp(a, b)` (-1, 0, 1) and
-    `bg_digit(r, s)` (r / s for a quotient below ten, by subtraction: r becomes the remainder).
-    """
+def _bg_mul64(e, k, x):
+    """`bg_mul64(a, t, m)`: the big integer `a` times the u64 `m` (an i64), `t` the scratch: the low half, plus the
+    high half shifted up a limb."""
     v = e.v
-
-    def n_of(a):
-        return k.at(a, 0, "t_pu32")
-
-    def limb(a, i):
-        """Limb `i` (0-based) of the big integer at `a`: a u32 place."""
-        return k.at(k.add(a, e.n(4)), i, "t_pu32")
-
-    def count(a):
-        return k.m(n_of(a), "wrap", k.lo("t_i32"))
-
-    def set_count(a, n):
-        return k.set(n_of(a), _as_u32(k, k.i32(n)))
-
-    def normalize(a):
-        """Drops the leading zero limbs."""
-        return k.loop(
-            "norm",
-            k.if_(k.eq(count(a), e.n(0)), k.brk("norm")),
-            k.if_(k.ne(limb(a, k.sub(count(a), e.n(1))), e.n(0)), k.brk("norm")),
-            set_count(a, k.sub(count(a), e.n(1))),
-        )
-
-    k.dep(x, "bg_zero", ["a"], ["t_i32"], "t_void", set_count(v("a"), e.n(0)))
-    k.dep(
-        x,
-        "bg_set",
-        ["a", "n"],
-        ["t_i32", "t_i64"],
-        "t_void",
-        e.seq(
-            k.set(limb(v("a"), 0), _as_u32(k, v("n"))),
-            k.set(limb(v("a"), 1), _as_u32(k, k.ushr(v("n"), _i64(k, 32)))),
-            set_count(v("a"), e.n(2)),
-            normalize(v("a")),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_copy",
-        ["dst", "src"],
-        ["t_i32", "t_i32"],
-        "t_void",
-        e.seq(
-            set_count(v("dst"), count(v("src"))),
-            k.for_(
-                "i",
-                0,
-                count(v("src")),
-                "copy",
-                k.set(limb(v("dst"), v("i")), limb(v("src"), v("i"))),
-            ),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_mul",
-        ["a", "m"],
-        ["t_i32", "t_u32"],
-        "t_void",
-        e.seq(
-            e.let("carry", _i64(k, 0)),
-            e.let("mm", _as_i64(k, v("m"))),
-            k.for_(
-                "i",
-                0,
-                count(v("a")),
-                "mul",
-                e.let(
-                    "t",
-                    k.add(k.mul(_as_i64(k, limb(v("a"), v("i"))), v("mm")), v("carry")),
-                ),
-                k.set(limb(v("a"), v("i")), _as_u32(k, v("t"))),
-                e.mb.set(v("carry"), k.ushr(v("t"), _i64(k, 32))),
-            ),
-            k.if_(
-                k.ne(v("carry"), _i64(k, 0)),
-                k.if_(k.ge(count(v("a")), e.n(LIMBS)), trap()),
-                k.set(limb(v("a"), count(v("a"))), _as_u32(k, v("carry"))),
-                set_count(v("a"), k.add(count(v("a")), e.n(1))),
-            ),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_shl",
-        ["a", "bits"],
-        ["t_i32", "t_i32"],
-        "t_void",
-        e.seq(
-            k.if_(k.eq(count(v("a")), e.n(0)), k.ret()),
-            e.let("words", k.div(v("bits"), e.n(32))),
-            e.let("sh", k.rem(v("bits"), e.n(32))),
-            e.let("n", count(v("a"))),
-            k.if_(k.gt(k.add(k.add(v("n"), v("words")), e.n(1)), e.n(LIMBS)), trap()),
-            # from the top (one past the last limb, where its top bits land): limb i moves to i + words, carrying
-            # `sh` bits from the limb below
-            e.let("i", k.add(v("n"), e.n(1))),
-            k.loop(
-                "shift",
-                k.if_(k.eq(v("i"), e.n(0)), k.brk("shift")),
-                e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
-                e.let(
-                    "hi",
-                    k.ifelse(
-                        k.lt(v("i"), v("n")),
-                        _as_i64(k, limb(v("a"), v("i"))),
-                        _i64(k, 0),
-                    ),
-                ),
-                e.let(
-                    "lo",
-                    k.ifelse(
-                        k.gt(v("i"), e.n(0)),
-                        _as_i64(k, limb(v("a"), k.sub(v("i"), e.n(1)))),
-                        _i64(k, 0),
-                    ),
-                ),
-                e.let(
-                    "w",
-                    k.ushr(
-                        k.bor(k.shl(v("hi"), _i64(k, 32)), v("lo")),
-                        _as_i64(k, k.sub(e.n(32), v("sh"))),
-                    ),
-                ),
-                k.set(limb(v("a"), k.add(v("i"), v("words"))), _as_u32(k, v("w"))),
-            ),
-            k.for_(
-                "j",
-                0,
-                v("words"),
-                "zero",
-                k.set(limb(v("a"), v("j")), e.mb.as_(e.n(0), k.lo("t_u32"))),
-            ),
-            set_count(v("a"), k.add(k.add(v("n"), v("words")), e.n(1))),
-            normalize(v("a")),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_pow10",
-        ["a", "p"],
-        ["t_i32", "t_i32"],
-        "t_void",
-        e.seq(
-            e.let("r", v("p")),
-            k.loop(
-                "big",
-                k.if_(k.lt(v("r"), e.n(9)), k.brk("big")),
-                k.dcall("bg_mul", v("a"), e.mb.as_(e.n(1000000000), k.lo("t_u32"))),
-                e.mb.set(v("r"), k.sub(v("r"), e.n(9))),
-            ),
-            k.loop(
-                "small",
-                k.if_(k.eq(v("r"), e.n(0)), k.brk("small")),
-                k.dcall("bg_mul", v("a"), e.mb.as_(e.n(10), k.lo("t_u32"))),
-                e.mb.set(v("r"), k.sub(v("r"), e.n(1))),
-            ),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_add",
-        ["a", "b"],
-        ["t_i32", "t_i32"],
-        "t_void",
-        e.seq(
-            e.let(
-                "n",
-                k.ifelse(k.gt(count(v("a")), count(v("b"))), count(v("a")), count(v("b"))),
-            ),
-            k.if_(k.ge(v("n"), e.n(LIMBS)), trap()),
-            k.for_(
-                "i",
-                count(v("a")),
-                v("n"),
-                "pad",
-                k.set(limb(v("a"), v("i")), e.mb.as_(e.n(0), k.lo("t_u32"))),
-            ),
-            e.let("carry", _i64(k, 0)),
-            k.for_(
-                "i",
-                0,
-                v("n"),
-                "add",
-                e.let(
-                    "t",
-                    k.add(
-                        k.add(
-                            _as_i64(k, limb(v("a"), v("i"))),
-                            k.ifelse(
-                                k.lt(v("i"), count(v("b"))),
-                                _as_i64(k, limb(v("b"), v("i"))),
-                                _i64(k, 0),
-                            ),
-                        ),
-                        v("carry"),
-                    ),
-                ),
-                k.set(limb(v("a"), v("i")), _as_u32(k, v("t"))),
-                e.mb.set(v("carry"), k.ushr(v("t"), _i64(k, 32))),
-            ),
-            k.set(limb(v("a"), v("n")), _as_u32(k, v("carry"))),
-            set_count(v("a"), k.add(v("n"), e.n(1))),
-            normalize(v("a")),
-        ),
-    )
-    # times a u64: the low half, plus the high half shifted up a limb
     k.dep(
         x,
         "bg_mul64",
@@ -440,358 +227,84 @@ def _bigint(e, k, x, byte_at, trap):
         "t_void",
         e.seq(
             k.dcall("bg_copy", v("t"), v("a")),
-            k.dcall("bg_mul", v("a"), _as_u32(k, v("m"))),
-            k.dcall("bg_mul", v("t"), _as_u32(k, k.ushr(v("m"), _i64(k, 32)))),
+            k.dcall("bg_mul", v("a"), k.m(v("m"), "wrap", k.lo("t_u32"))),
+            k.dcall("bg_mul", v("t"), k.m(k.ushr(v("m"), _i64(k, 32)), "wrap", k.lo("t_u32"))),
             k.dcall("bg_shl", v("t"), k.i32(32)),
             k.dcall("bg_add", v("a"), v("t")),
         ),
     )
-    k.dep(
-        x,
-        "bg_sub",
-        ["a", "b"],
-        ["t_i32", "t_i32"],
-        "t_void",
-        e.seq(
-            e.let("borrow", _i64(k, 0)),
-            k.for_(
-                "i",
-                0,
-                count(v("a")),
-                "sub",
-                e.let(
-                    "t",
-                    k.sub(
-                        k.sub(
-                            _as_i64(k, limb(v("a"), v("i"))),
-                            k.ifelse(
-                                k.lt(v("i"), count(v("b"))),
-                                _as_i64(k, limb(v("b"), v("i"))),
-                                _i64(k, 0),
-                            ),
-                        ),
-                        v("borrow"),
-                    ),
-                ),
-                k.set(limb(v("a"), v("i")), _as_u32(k, v("t"))),
-                e.mb.set(
-                    v("borrow"),
-                    k.ifelse(k.lt(v("t"), _i64(k, 0)), _i64(k, 1), _i64(k, 0)),
-                ),
-            ),
-            k.if_(k.ne(v("borrow"), _i64(k, 0)), trap()),
-            normalize(v("a")),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_cmp",
-        ["a", "b"],
-        ["t_i32", "t_i32"],
-        "t_i32",
-        e.seq(
-            k.if_(k.gt(count(v("a")), count(v("b"))), k.ret(k.i32(1))),
-            k.if_(k.lt(count(v("a")), count(v("b"))), k.ret(k.i32(-1))),
-            e.let("i", count(v("a"))),
-            k.loop(
-                "cmp",
-                k.if_(k.eq(v("i"), e.n(0)), k.brk("cmp")),
-                e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
-                e.let("x", _as_i64(k, limb(v("a"), v("i")))),
-                e.let("y", _as_i64(k, limb(v("b"), v("i")))),
-                k.if_(k.gt(v("x"), v("y")), k.ret(k.i32(1))),
-                k.if_(k.lt(v("x"), v("y")), k.ret(k.i32(-1))),
-            ),
-            e.ret(k.i32(0)),
-        ),
-    )
-    k.dep(
-        x,
-        "bg_digit",
-        ["r", "s"],
-        ["t_i32", "t_i32"],
-        "t_i32",
-        e.seq(
-            e.let("q", k.i32(0)),
-            k.loop(
-                "div",
-                k.if_(k.lt(k.dcall("bg_cmp", v("r"), v("s")), e.n(0)), k.brk("div")),
-                k.dcall("bg_sub", v("r"), v("s")),
-                e.mb.set(v("q"), k.add(v("q"), e.n(1))),
-                k.if_(k.gt(v("q"), e.n(9)), trap()),
-            ),
-            e.ret(v("q")),
-        ),
-    )
 
 
-def _f64_text(e, k, x, byte_at, trap):
-    """`f64_text` and its digit generation over the blocks `bg_r`, `bg_s`, `bg_mp`, `bg_mm`, `bg_t` and the digit
-    block `fdigits`; `fbits` holds a double to read its bits."""
-    v = e.v
-    for name in ["bg_r", "bg_s", "bg_mp", "bg_mm", "bg_t"]:
-        k.block(x, name, BG_BYTES)
-    k.block(x, "fdigits", 32)
-    k.block(x, "fbits", 8)
+class TextWat:
+    """text_digits's text kit over the wat kit `k`: the big integers are addresses (i32) of zeroed static blocks
+    (`BG_BYTES`: the count, then the limbs), the digit buffer, the decimal point's position and the double's bits
+    blocks of their own; `ceil` is wasm's."""
 
-    def blk(name):
-        return k.block_addr(name)
+    STORAGE = {"bg": BG_BYTES, "digits": 32, "f64": 8, "i32": 4}
+    bg_t = "t_i32"
+    bool_t = "t_bool"
 
-    def digit_at(i):
-        return k.at(blk("fdigits"), i, "t_pu8")
+    def __init__(self, e, k, trap):
+        self.e = e
+        self.k = k
+        self.trap = trap
 
-    def put(addr, c):
-        """Writes the byte `c` (an i32 expression, or a character) at `addr`."""
-        if isinstance(c, str):
-            c = e.n(ord(c))
-        return k.set(
-            byte_at(addr),
-            k.m(k.i32(c) if isinstance(c, type(e.n(0))) else c, "wrap", k.lo("t_u8")),
-        )
+    def i32(self, n):
+        return self.k.i32(n)
 
-    # The shortest digits of the positive, finite, nonzero double of mantissa `f` (the hidden bit included) and
-    # exponent `ex` (value f * 2^ex): written into `fdigits`, their count returned, `fk` set to the decimal point's
-    # position (value = 0.d1d2... * 10^fk).
-    k.block(x, "fk", 4)
-    k.dep(
-        x,
-        "f64_digits",
-        ["f", "ex", "unequal"],
-        ["t_i64", "t_i32", "t_bool"],
-        "t_i32",
-        e.seq(
-            e.let("r", blk("bg_r")),
-            e.let("s", blk("bg_s")),
-            e.let("mp", blk("bg_mp")),
-            e.let("mm", blk("bg_mm")),
-            # r/s = v with the gaps m+/s and m-/s to the neighbours; a power-of-two mantissa has a smaller gap below
-            k.dcall("bg_set", v("r"), v("f")),
-            k.dcall("bg_set", v("s"), _i64(k, 1)),
-            k.dcall("bg_set", v("mp"), _i64(k, 1)),
-            k.dcall("bg_set", v("mm"), _i64(k, 1)),
-            k.ifelse(
-                k.ge(v("ex"), e.n(0)),
-                e.seq(
-                    k.dcall(
-                        "bg_shl",
-                        v("r"),
-                        k.add(v("ex"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
-                    ),
-                    k.dcall("bg_shl", v("s"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
-                    k.dcall(
-                        "bg_shl",
-                        v("mp"),
-                        k.add(v("ex"), k.ifelse(v("unequal"), k.i32(1), k.i32(0))),
-                    ),
-                    k.dcall("bg_shl", v("mm"), v("ex")),
-                ),
-                e.seq(
-                    k.dcall("bg_shl", v("r"), k.ifelse(v("unequal"), k.i32(2), k.i32(1))),
-                    k.dcall(
-                        "bg_shl",
-                        v("s"),
-                        k.sub(k.ifelse(v("unequal"), k.i32(2), k.i32(1)), v("ex")),
-                    ),
-                    k.if_(v("unequal"), k.dcall("bg_shl", v("mp"), k.i32(1))),
-                ),
-            ),
-            # the decimal exponent, estimated below (from the value's binary magnitude) and fixed up once
-            e.let("bl", k.i32(0)),
-            e.let("fb", v("f")),
-            k.loop(
-                "bits",
-                k.if_(k.eq(v("fb"), _i64(k, 0)), k.brk("bits")),
-                e.mb.set(v("fb"), k.ushr(v("fb"), _i64(k, 1))),
-                e.mb.set(v("bl"), k.add(v("bl"), e.n(1))),
-            ),
-            e.let(
-                "kk",
-                k.trunc(
-                    k.ceil(
-                        k.sub(
-                            k.mul(
-                                k.to_f64(k.add(v("ex"), k.sub(v("bl"), e.n(1)))),
-                                k.f64(LOG10_2),
-                            ),
-                            k.f64(1e-10),
-                        )
-                    )
-                ),
-            ),
-            k.ifelse(
-                k.ge(v("kk"), e.n(0)),
-                k.dcall("bg_pow10", v("s"), v("kk")),
-                e.seq(
-                    k.dcall("bg_pow10", v("r"), k.neg(v("kk"))),
-                    k.dcall("bg_pow10", v("mp"), k.neg(v("kk"))),
-                    k.dcall("bg_pow10", v("mm"), k.neg(v("kk"))),
-                ),
-            ),
-            e.let("even", k.eq(k.band(v("f"), _i64(k, 1)), _i64(k, 0))),
-            e.let("t", blk("bg_t")),
-            k.dcall("bg_copy", v("t"), v("r")),
-            k.dcall("bg_add", v("t"), v("mp")),
-            e.let("c", k.dcall("bg_cmp", v("t"), v("s"))),
-            k.if_(
-                k.or_(k.gt(v("c"), e.n(0)), k.and_(v("even"), k.eq(v("c"), e.n(0)))),
-                e.mb.set(v("kk"), k.add(v("kk"), e.n(1))),
-                k.dcall("bg_mul", v("s"), e.mb.as_(e.n(10), k.lo("t_u32"))),
-            ),
-            k.set(k.at(blk("fk"), 0), v("kk")),
-            e.let("n", k.i32(0)),
-            k.loop(
-                "gen",
-                k.dcall("bg_mul", v("r"), e.mb.as_(e.n(10), k.lo("t_u32"))),
-                k.dcall("bg_mul", v("mp"), e.mb.as_(e.n(10), k.lo("t_u32"))),
-                k.dcall("bg_mul", v("mm"), e.mb.as_(e.n(10), k.lo("t_u32"))),
-                e.let("q", k.dcall("bg_digit", v("r"), v("s"))),
-                e.let("c1", k.dcall("bg_cmp", v("r"), v("mm"))),
-                e.let(
-                    "tc1",
-                    k.or_(k.lt(v("c1"), e.n(0)), k.and_(v("even"), k.eq(v("c1"), e.n(0)))),
-                ),
-                k.dcall("bg_copy", v("t"), v("r")),
-                k.dcall("bg_add", v("t"), v("mp")),
-                e.let("c2", k.dcall("bg_cmp", v("t"), v("s"))),
-                e.let(
-                    "tc2",
-                    k.or_(k.gt(v("c2"), e.n(0)), k.and_(v("even"), k.eq(v("c2"), e.n(0)))),
-                ),
-                k.if_(k.ge(v("n"), e.n(30)), trap()),
-                k.if_(
-                    k.not_(k.or_(v("tc1"), v("tc2"))),
-                    put(k.add(blk("fdigits"), v("n")), k.add(v("q"), e.n(ord("0")))),
-                    e.mb.set(v("n"), k.add(v("n"), e.n(1))),
-                    k.cont("gen"),
-                ),
-                e.let("last", v("q")),
-                k.if_(
-                    k.not_(k.and_(v("tc1"), k.not_(v("tc2")))),
-                    k.ifelse(
-                        k.and_(v("tc2"), k.not_(v("tc1"))),
-                        e.mb.set(v("last"), k.add(v("q"), e.n(1))),
-                        e.seq(
-                            k.dcall("bg_shl", v("r"), k.i32(1)),
-                            k.if_(
-                                k.ge(k.dcall("bg_cmp", v("r"), v("s")), e.n(0)),
-                                e.mb.set(v("last"), k.add(v("q"), e.n(1))),
-                            ),
-                        ),
-                    ),
-                ),
-                put(k.add(blk("fdigits"), v("n")), k.add(v("last"), e.n(ord("0")))),
-                e.mb.set(v("n"), k.add(v("n"), e.n(1))),
-                k.brk("gen"),
-            ),
-            e.ret(v("n")),
-        ),
-    )
+    def i64(self, n):
+        return _i64(self.k, n)
 
-    def write_int(n_):
-        """Statements appending the non-negative i32 binding `n_` (at most three digits) to `out`."""
-        return [
-            k.if_(
-                k.ge(n_, e.n(100)),
-                _push(e, k, k.add(k.div(n_, e.n(100)), e.n(ord("0")))),
-            ),
-            k.if_(
-                k.ge(n_, e.n(10)),
-                _push(e, k, k.add(k.rem(k.div(n_, e.n(10)), e.n(10)), e.n(ord("0")))),
-            ),
-            _push(e, k, k.add(k.rem(n_, e.n(10)), e.n(ord("0")))),
-        ]
+    def u32(self, n):
+        return self.e.mb.as_(self.e.n(n), self.k.lo("t_u32"))
 
-    def copy_digits(start, end):
-        """Statements appending the digits `start` to `end` (i32 expressions) to `out`."""
-        return [k.for_("ci", start, end, "copy", k.m(v("out"), "push", digit_at(v("ci"))))]
+    def f64(self, n):
+        return self.k.f64(n)
 
-    def zeros(start, end):
-        """Statements appending `end - start` zeros to `out`."""
-        return [k.for_("zi", start, end, "zeros", _push(e, k, "0"))]
+    def wrap(self, ty, x):
+        return self.k.m(x, "wrap", self.k.lo(ty))
 
-    k.dep(
-        x,
-        "f64_text",
-        ["out", "x"],
-        ["bytes_mut", "t_f64"],
-        "str_t",
-        e.seq(
-            k.set(k.at(blk("fbits"), 0, "t_pf64"), v("x")),
-            e.let("bits", k.at(blk("fbits"), 0, "t_pi64")),
-            e.let(
-                "ebits",
-                k.m(
-                    k.band(k.ushr(v("bits"), _i64(k, 52)), _i64(k, 0x7FF)),
-                    "wrap",
-                    k.lo("t_i32"),
-                ),
-            ),
-            e.let("frac", k.band(v("bits"), _i64(k, 0xFFFFFFFFFFFFF))),
-            e.let("neg", k.lt(v("bits"), _i64(k, 0))),
-            k.if_(k.eq(v("ebits"), e.n(0x7FF)), trap()),
-            e.let("start", _out_len(e, k)),
-            k.if_(
-                k.and_(k.eq(v("ebits"), e.n(0)), k.eq(v("frac"), _i64(k, 0))),
-                _push(e, k, "0"),
-                k.ret(_appended(e, k, v("start"))),
-            ),
-            k.if_(v("neg"), _push(e, k, "-")),
-            e.let(
-                "f",
-                k.ifelse(
-                    k.eq(v("ebits"), e.n(0)),
-                    v("frac"),
-                    k.bor(v("frac"), _i64(k, 0x10000000000000)),
-                ),
-            ),
-            e.let(
-                "ex",
-                k.ifelse(k.eq(v("ebits"), e.n(0)), k.i32(-1074), k.sub(v("ebits"), e.n(1075))),
-            ),
-            e.let("unequal", k.and_(k.eq(v("frac"), _i64(k, 0)), k.gt(v("ebits"), e.n(1)))),
-            e.let("m", k.dcall("f64_digits", v("f"), v("ex"), v("unequal"))),
-            e.let("n", k.at(blk("fk"), 0)),
-            # ECMAScript's layout: plain digits up to 10^21, a leading `0.` down to 10^-6, else an exponent
-            k.ifelse(
-                k.and_(k.gt(v("n"), e.n(0)), k.le(v("n"), e.n(21))),
-                k.ifelse(
-                    k.ge(v("n"), v("m")),
-                    e.seq(*copy_digits(k.i32(0), v("m")), *zeros(v("m"), v("n"))),
-                    e.seq(
-                        *copy_digits(k.i32(0), v("n")),
-                        _push(e, k, "."),
-                        *copy_digits(v("n"), v("m")),
-                    ),
-                ),
-                k.ifelse(
-                    k.and_(k.gt(v("n"), e.n(-6)), k.le(v("n"), e.n(0))),
-                    e.seq(
-                        _push(e, k, "0"),
-                        _push(e, k, "."),
-                        *zeros(v("n"), k.i32(0)),
-                        *copy_digits(k.i32(0), v("m")),
-                    ),
-                    e.seq(
-                        k.m(v("out"), "push", digit_at(0)),
-                        k.if_(
-                            k.gt(v("m"), e.n(1)),
-                            _push(e, k, "."),
-                            *copy_digits(k.i32(1), v("m")),
-                        ),
-                        _push(e, k, "e"),
-                        e.let("ee", k.sub(v("n"), e.n(1))),
-                        k.ifelse(k.lt(v("ee"), e.n(0)), _push(e, k, "-"), _push(e, k, "+")),
-                        e.let(
-                            "ea",
-                            k.ifelse(k.lt(v("ee"), e.n(0)), k.neg(v("ee")), v("ee")),
-                        ),
-                        *write_int(v("ea")),
-                    ),
-                ),
-            ),
-            e.ret(_appended(e, k, v("start"))),
-        ),
-    )
+    def dep(self, out, name, params, param_types, ret, *stmts):
+        self.k.dep(out, name, params, param_types, ret, self.e.seq(*stmts))
+
+    def ifelse(self, cond, then, else_):
+        return self.k.ifelse(cond, then, else_)
+
+    def ceil(self, f):
+        return self.k.ceil(f)
+
+    def storage(self, out, name, kind):
+        self.k.block(out, name, self.STORAGE[kind])
+
+    def blk(self, name):
+        return self.k.block_addr(name)
+
+    def n_of(self, a):
+        return self.k.at(a, 0, "t_pu32")
+
+    def limb(self, a, i):
+        return self.k.at(self.k.add(a, self.e.n(4)), i, "t_pu32")
+
+    def digit_at(self, i):
+        return self.k.at(self.blk("fdigits"), i, "t_pu8")
+
+    def fk(self):
+        return self.k.at(self.blk("fk"), 0)
+
+    def fbits_f64(self):
+        return self.k.at(self.blk("fbits"), 0, "t_pf64")
+
+    def fbits_i64(self):
+        return self.k.at(self.blk("fbits"), 0, "t_pi64")
+
+    def push(self, c):
+        return _push(self.e, self.k, c)
+
+    def out_len(self):
+        return _out_len(self.e, self.k)
+
+    def appended(self, start):
+        return _appended(self.e, self.k, start)
 
 
 def _f64_parse(e, k, x, char, trap):
