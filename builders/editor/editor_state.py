@@ -6,24 +6,24 @@ text), each entry any JSON value: `{"<section>": {"<id>": <entry>, ...}, ...}`. 
 section (registered with the key the editor gives it) and keeps its entries as JSON text in the store; the store is
 the one truth, and a component rebuilds what it shows from the entries that changed.
 
-The store is a shared record (shared-wasm.atz over the struct of its fields: `st_t` the owned type, `st_raw` the handle,
-`st_ref`/`st_mut` its borrow types; every operation takes the store as a shared or mutable borrow): `st_new()` makes
-one (owned) and `st_share(st)` another owner of the same store (a component keeps one: the store lives while any
-owner does, so no drop order is relied on); it owns its sections, entries, changes and texts, freed when the last
-owner drops. A section holds its entries in an idmap from id to text
+The store is shared state (component.shared_record: an owned record of its fields in a cell, shared by reference
+count; `st_t` an owner, `st_sref` a borrow of one; every operation takes an `st_sref` and holds the store's reader or
+writer for the call, so an operation never runs inside another): `st_new()` makes one (owned) and `st_share(st)`
+another owner of the same store (a component keeps one: the store lives while any owner does, so no drop order is
+relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A section holds its entries in an idmap from id to text
 (idmap-wasm.atz, which owns the texts and keeps the ids in ascending order, the iteration order), the changed ids
 (sorted) and an index from id to its change since the last commit (`pending`).
 `st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-wasm.atz over
 its index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
 entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
-`st_get(st, sec, id)` is `some` of the entry's text (a `str` view into the store, valid until the entry changes) or
-`none` (`opt_str`: option.atz over `str`). `st_count(st, sec)`, `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)`
+`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)`, `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy)
 walk a section's entries in id order, and `st_next_id(st, sec)` is one past its largest id (1 for an empty section).
 
 Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
 and an undo level holding each changed entry before and after (`[["<section>", <id>, <before or null>, <after or
 null>], ...]`), and is true when there was anything to commit (the editor then hands `st_level_text(st)` to `doc_edit`;
-`st_doc(st)` is the serialized document, both `str` views). `st_level(st, text, redo)` applies a level handed back by
+`st_doc(st)` is the serialized document, both copies; `st_doc_addr(st)`/`st_doc_len(st)` are where the document's bytes
+are, for the app's export to merman's host, which reads them before the store changes). `st_level(st, text, redo)` applies a level handed back by
 undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces everything with a document's text
 (empty text: an empty document); both re-serialize the document. Sections in a document that no component
 registered are kept as they are.
@@ -36,10 +36,25 @@ from .component import imports, map_, record, trap, use, vec
 from ..eco_mb import p
 from . import component, editor_json, editor_types
 from .editor_json import next_event
-from ..wasm.kit import Kit, library
+from ..wasm.kit import library
 
 FILE = "editor-state.atz"
 
+# The exported operations over the store (StateKit: each defined as `<op>_in` over the record).
+LOCKED = [
+    "st_section",
+    "st_put",
+    "st_del",
+    "st_count",
+    "st_id_at",
+    "st_next_id",
+    "st_commit",
+    "st_level",
+    "st_load",
+    "st_changed_count",
+    "st_changed_at",
+    "st_changed_clear",
+]
 # The store's fields.
 ST_FIELDS = [
     ("sections", "sections_t"),
@@ -49,7 +64,7 @@ ST_FIELDS = [
     ("extra", "extras_t"),
 ]
 
-TYPE_EXPORTS = ["st_t", "st_raw", "st_ref", "st_mut", "sec_t"]
+TYPE_EXPORTS = ["st_t", "st_sref", "sec_t"]
 EXPORTS = [
     "st_new",
     "st_share",
@@ -65,6 +80,8 @@ EXPORTS = [
     "st_level",
     "st_load",
     "st_doc",
+    "st_doc_addr",
+    "st_doc_len",
     "st_level_text",
     "st_changed_count",
     "st_changed_at",
@@ -73,7 +90,7 @@ EXPORTS = [
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "st", LOCKED)
     x = []
     k.bind(x)
     imports(
@@ -86,6 +103,7 @@ def module(e):
         ("option", "option-wasm.atz"),
         ("handle", "handle-wasm.atz"),
         ("shared", "shared-wasm.atz"),
+        ("cell", "cell-wasm.atz"),
         ("types", editor_types.FILE),
         ("json", editor_json.FILE),
     )
@@ -132,36 +150,9 @@ def module(e):
         ],
     )
     vec(e, x, "sections", "section_t")
-    # The store's block: the struct of its fields, shared (shared-wasm.atz keeps the count beside it): the handle,
-    # the owned type (an owner), the constructor (an owner out) and `clone` (another owner from a borrow).
-    x.append(
-        e.let(
-            "st_s",
-            e.call(
-                e.fld(e.v("wasm"), "record"),
-                e.rec(*[p(f_, e.v(t_)) for f_, t_ in ST_FIELDS]),
-            ),
-        )
-    )
-    x.append(
-        e.let(
-            "st_sh",
-            e.call(
-                e.fld(e.v("shared"), "type"),
-                e.rec(p("struct", e.v("st_s")), p("destroy", e.stage(e.seq()))),
-            ),
-        )
-    )
-    for f_, g in [
-        ("t", "type"),
-        ("own", "own"),
-        ("ref", "ref"),
-        ("mut", "mut"),
-        ("raw", "raw"),
-        ("make", "new"),
-        ("clone", "clone"),
-    ]:
-        x.append(e.let("st_" + f_, e.fld(e.v("st_sh"), g)))
+    # The store: an owned record of its fields in a cell, shared (component.shared_record); the operations below
+    # are over the record (`<op>_in`), the exported ones over a borrow of an owner, holding the store's guard
+    component.shared_record(e, x, "st", ST_FIELDS)
     k.text(x, "st_null", "null")
     v = e.v
 
@@ -220,19 +211,14 @@ def module(e):
             e.let("doc", new_bytes()),
             e.let("level", new_bytes()),
             e.let("extra", k.call("extras_new", e.tup())),
-            e.ret(
-                e.call(
-                    k.lo("st_make"),
-                    e.rec(*[p(f, k.m(v(f), "move", e.tup())) for f, _ in ST_FIELDS]),
-                )
-            ),
+            e.ret(component.shared_new(e, k, "st", [(f, k.m(v(f), "move", e.tup())) for f, _ in ST_FIELDS])),
         ),
     )
     k.dep(
         x,
         "st_share",
         ["st"],
-        ["st_ref"],
+        ["st_sref"],
         "st_t",
         e.ret(e.call(k.lo("st_clone"), v("st"))),
     )
@@ -318,7 +304,7 @@ def module(e):
     )
     k.dep(
         x,
-        "st_get",
+        "st_get_in",
         ["st", "sec", "id"],
         ["st_ref", "sec_t", "t_i32"],
         "opt_str_t",
@@ -389,7 +375,7 @@ def module(e):
                         # record.
                         e.let("old", k.call("opt_bytes_none")),
                         e.match_of(
-                            k.dcall("st_get", v("st"), v("sec"), v("id")),
+                            k.dcall("st_get_in", v("st"), v("sec"), v("id")),
                             "o",
                             None,
                             p(
@@ -527,7 +513,7 @@ def module(e):
     )
     k.dep(
         x,
-        "st_text_at",
+        "st_text_at_in",
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_i32"],
         "str_t",
@@ -876,8 +862,8 @@ def module(e):
             k.dcall("st_serialize", v("st")),
         ),
     )
-    k.dep(x, "st_doc", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
-    k.dep(x, "st_level_text", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level"))))
+    k.dep(x, "st_doc_in", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("doc"))))
+    k.dep(x, "st_level_text_in", ["st"], ["st_ref"], "str_t", e.ret(k.bytes_str(st("level"))))
     k.dep(
         x,
         "st_changed_count",
@@ -902,4 +888,63 @@ def module(e):
         "t_void",
         k.m(e.fld(sec(v("sec")), "changed"), "clear", e.tup()),
     )
+    # The exported operations over a borrow of an owner, each holding the store's guard for the call (StateKit).
+    k.finish(x)
+
+    # The texts leave the store as owned copies (a view into it would outlive the guard and dangle once the entry
+    # changes), but the serialized document's address and length, which the app hands to merman's host (the foreign
+    # boundary) while the store is unchanged.
+    def copied(name, params, types, ret, value):
+        k.dep(
+            x,
+            name,
+            [params[0] + "_o"] + params[1:],
+            ["st_sref"] + types[1:],
+            ret,
+            component.locked(e, k, "st", v(params[0] + "_o"), "st", "ref", value, True),
+        )
+
+    copied(
+        "st_get",
+        ["st", "sec", "id"],
+        ["st_ref", "sec_t", "t_i32"],
+        "opt_bytes_t",
+        e.mb.labeled(
+            "__g",
+            e.match_of(
+                k.dcall("st_get_in", v("st"), v("sec"), v("id")),
+                "t",
+                None,
+                p(
+                    "some",
+                    e.seq(
+                        *bytes_copy("c", v("t")),
+                        e.mb.return_to("__g", k.call("opt_bytes_some", k.m(v("c"), "move", e.tup()))),
+                    ),
+                ),
+                p("none", e.mb.return_to("__g", k.call("opt_bytes_none"))),
+            ),
+        ),
+    )
+    for name, params, types in [
+        ("st_text_at", ["st", "sec", "i"], ["st_ref", "sec_t", "t_i32"]),
+        ("st_doc", ["st"], ["st_ref"]),
+        ("st_level_text", ["st"], ["st_ref"]),
+    ]:
+        copied(
+            name,
+            params,
+            types,
+            "bytes_t",
+            e.mb.labeled(
+                "__c",
+                e.seq(
+                    *bytes_copy("c", k.dcall(name + "_in", *[v(pn) for pn in params])),
+                    e.mb.return_to("__c", k.m(v("c"), "move", e.tup())),
+                ),
+            ),
+        )
+    for name, part in [("st_doc_addr", "data"), ("st_doc_len", "len")]:
+        value = e.fld(k.dcall("st_doc_in", v("st")), part)
+        copied(name, ["st"], ["st_ref"], "t_i32", k.addr(value) if part == "data" else value)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

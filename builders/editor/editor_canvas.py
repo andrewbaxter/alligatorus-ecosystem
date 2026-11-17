@@ -7,9 +7,11 @@ neutral grey, and the grid and vector layers draw by inverting what is under the
 they show over the background, the paper and any ink alike. World coordinates are millimetres, y down; the view has
 a center (the world point at the middle of the area) and a scale (CSS pixels per millimetre).
 
-A canvas is two owned records. Its state (`cv_t`: a record shared by reference count, shared-wasm.atz; `cv_ref`/
-`cv_mut` its borrow types, which the `cv_*` take) holds its elements, contexts, WebGL program and uniform locations,
-its child and its view. The component (`cvc_t`, what `cv_new(parent, fit, child)` makes in `parent`, a node, and
+A canvas is two owned records. Its state (`cv_t`: component.shared_record, a record in a cell shared by reference
+count; `cv_sref` a borrow of an owner, which the exported `cv_*` take, each holding the state's guard for the call)
+holds its elements, contexts, WebGL program and uniform locations and its view. Its child is shared apart (`chd`):
+a pointer closure computes the pointer record under the state's writer and calls the child with the state released,
+since the child reaches the canvas again. The component (`cvc_t`, what `cv_new(parent, fit, child)` makes in `parent`, a node, and
 yields) holds its listeners, toolbar buttons and the `ResizeObserver` on its area, and one owner of the state
 (`state`): every closure the canvas registers owns another, so the state lives while any of them does and none holds
 a bare pointer; dropping the component removes the listeners, disconnects the observer, drops the state's last
@@ -84,7 +86,6 @@ MADE_FIELDS = [
     ("u_alpha", "uloc_t"),
 ]
 FIELDS = MADE_FIELDS + [
-    ("child", "cv_child_t"),
     ("grid_on", "t_bool"),
     ("panning", "t_bool"),
     ("pw", "t_i32"),
@@ -288,9 +289,7 @@ VEC_TYPES = [("listeners", "listener_t")]
 CHILD_METHODS = ["down", "move", "up", "dblclick"]
 TYPE_EXPORTS = [
     "cv_t",
-    "cv_raw",
-    "cv_ref",
-    "cv_mut",
+    "cv_sref",
     "cvc_t",
     "tex_t",
     "tex_own",
@@ -327,7 +326,7 @@ EXPORTS = [
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "cv", [n for n in EXPORTS if n != "cv_new"])
     # Level one: the handle types, the editor-ui types, the WebGL constants.
     x = []
     k.bind(x)
@@ -534,8 +533,15 @@ def module(e):
             )
         )
     x.append(e.let("shared", e.import_local("shared", "shared-wasm.atz")))
+    x.append(e.let("cell", e.import_local("cell", "cell-wasm.atz")))
     x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
     component.shared_record(e, x, "cv", FIELDS)
+    # the child, shared apart from the state: a pointer closure computes the pointer record under the state's guard,
+    # then calls the child with the state released (the child reaches the canvas again)
+    component.shared_cell(e, x, "chd", "cv_child_t")
+    x.append(e.let("opt_ptr_r", e.call(e.fld(e.v("option"), "type"), e.v("pointer_t"))))
+    for f_, g_ in [("t", "type"), ("some", "some"), ("none", "none")]:
+        x.append(e.let("opt_ptr_" + f_, e.fld(e.v("opt_ptr_r"), g_)))
     record(e, x, "cvc", COMPONENT_FIELDS)
     v = e.v
 
@@ -551,7 +557,7 @@ def module(e):
 
     def share():
         """Another owner of the canvas's state, for a closure it registers (cv_new)."""
-        return component.share(e, k, "cv", v("cv"))
+        return component.share(e, k, "cv", v("cv_o"))
 
     def c(name):
         return e.fld(v("cv"), name)
@@ -1392,75 +1398,127 @@ def module(e):
         "t_void",
         k.set(c("grid_on"), k.not_(c("grid_on"))),
     )
-    # The canvas's closures (editor-ui's `ev_cb`), each owning a share of its state: the toolbar's change its view;
-    # the listeners'
-    # pan (`cv_pointer`, else the child gets the event), zoom, suppress the context menu and pass double clicks on.
-    # The event is released after.
+    # The canvas's closures (editor-ui's `ev_cb`), each owning a share of its state (the pointer ones a share of the
+    # child too): the toolbar's change its view; the listeners' pan (`cv_pointer`, else the child gets the event),
+    # zoom, suppress the context menu and pass double clicks on. Each holds the state's writer for its own work only:
+    # the child is called with it released. The event is released after.
     cap = e.fld(e.v("self"), "cv")
 
-    def child(method, ev, kind):
-        """The child's `method` with the pointer record of the event `ev`, as a `kind` event."""
-        return e.call(
-            e.fld(e.fld(cap, "child"), method),
-            k.dcall("cv_event", cap, ev, constant(e, k, "pkind", kind)),
+    def with_cv(*stmts):
+        """`stmts` with `cv` the state's record (its writer held until they end)."""
+        return e.seq(*component.guarded(e, k, "cv", cap, "cv"), *stmts)
+
+    def pointer_of(ev, kind, panned=None):
+        """Statements leaving the block `__ph` with none when the canvas takes the event for its own pan (`panned` the
+        kind it checks, when given), and the option of the pointer record of the event `ev` as a `kind` event; both
+        over the state's record `cv` (its guard held by the caller)."""
+        stmts = []
+        if panned is not None:
+            stmts.append(
+                k.if_(
+                    k.dcall("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", panned)),
+                    e.mb.return_to("__ph", k.call("opt_ptr_none")),
+                )
+            )
+        return stmts, k.call("opt_ptr_some", k.dcall("cv_event", v("cv"), ev, constant(e, k, "pkind", kind)))
+
+    def to_child(method, opt):
+        """The child's `method` with the pointer record `opt` holds (nothing for none), the child's writer held."""
+        return e.match_of(
+            opt,
+            "__p",
+            None,
+            p(
+                "some",
+                e.seq(
+                    e.let("__cg", k.call("chd_wguard", e.call(e.fld(e.fld(e.v("self"), "chd"), "get"), e.tup()))),
+                    e.call(e.fld(e.call(e.fld(v("__cg"), "get"), e.tup()), method), v("__p")),
+                ),
+            ),
+            p("none", e.seq()),
         )
 
-    def coalesced(method, kind):
-        """`method` once per coalesced event of the move `arg` (the event itself when it carries none)."""
+    def phased(method, kind, panned=None, before=()):
+        """The pointer record computed under the state's guard (`before` statements there first), then the child's
+        `method` with the state released."""
+        stmts, value = pointer_of(e.v("arg"), kind, panned)
         return e.seq(
-            e.let("seq", k.call("h_coalesced", down("pev", e.v("arg")))),
-            e.let("n", k.m(k.call("h_seq_len", v("seq")), "wrap", k.lo("t_i32"))),
-            k.ifelse(
-                k.eq(v("n"), e.n(0)),
-                child(method, e.v("arg"), kind),
-                k.for_(
-                    "i",
-                    0,
-                    v("n"),
-                    "coalesced",
-                    e.let(
-                        "one",
-                        k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32"))),
+            e.let(
+                "__pr",
+                e.mb.labeled(
+                    "__ph",
+                    e.seq(*component.guarded(e, k, "cv", cap, "cv"), *stmts, *before, e.mb.return_to("__ph", value)),
+                ),
+            ),
+            to_child(method, v("__pr")),
+        )
+
+    def coalesced():
+        """The child's `move` once per coalesced event of the move `arg` (the event itself when it carries none),
+        unless the canvas took the move for its pan."""
+        def one(ev):
+            _, value = pointer_of(ev, "move")
+            return e.seq(
+                e.let("__pr", e.mb.labeled("__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value)))),
+                to_child("move", v("__pr")),
+            )
+
+        return e.seq(
+            e.let(
+                "__panned",
+                e.mb.labeled(
+                    "__pp",
+                    e.seq(
+                        *component.guarded(e, k, "cv", cap, "cv"),
+                        e.mb.return_to("__pp", k.dcall("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))),
                     ),
-                    child(method, e.mb.as_(v("one"), k.lo("event_ref")), kind),
+                ),
+            ),
+            k.if_(
+                k.not_(v("__panned")),
+                e.let("seq", k.call("h_coalesced", down("pev", e.v("arg")))),
+                e.let("n", k.m(k.call("h_seq_len", v("seq")), "wrap", k.lo("t_i32"))),
+                k.ifelse(
+                    k.eq(v("n"), e.n(0)),
+                    one(e.v("arg")),
+                    k.for_(
+                        "i",
+                        0,
+                        v("n"),
+                        "coalesced",
+                        e.let("one", k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32")))),
+                        one(e.mb.as_(v("one"), k.lo("event_ref"))),
+                    ),
                 ),
             ),
         )
 
-    def unless_panned(kind, then):
-        """`then` when the canvas did not take the `kind` event for its own pan."""
-        return k.if_(
-            k.not_(k.dcall("cv_pointer", cap, e.v("arg"), constant(e, k, "pkind", kind))),
-            then,
-        )
-
+    # (closure, body, whether it shares the child)
     closures = [
-        ("recenter_make", k.dcall("cv_recenter", cap)),
-        ("grid_make", k.dcall("cv_grid", cap)),
+        ("recenter_make", with_cv(k.dcall("cv_recenter", v("cv"))), False),
+        ("grid_make", with_cv(k.dcall("cv_grid", v("cv"))), False),
         # a press the child gets captures the pointer, so its moves and release reach the child too
         (
             "down_make",
-            unless_panned(
+            phased(
                 "down",
-                e.seq(
-                    k.call(
-                        "h_capture",
-                        e.fld(cap, "c_over"),
-                        k.call("h_pointer_id", down("pev", e.v("arg"))),
-                    ),
-                    child("down", e.v("arg"), "down"),
-                ),
+                "down",
+                "down",
+                [k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", down("pev", e.v("arg"))))],
             ),
+            True,
         ),
-        ("move_make", unless_panned("move", coalesced("move", "move"))),
-        ("up_make", unless_panned("up", child("up", e.v("arg"), "up"))),
+        ("move_make", coalesced(), True),
+        ("up_make", phased("up", "up", "up"), True),
         # a cancelled pointer (the browser took it: a gesture, a lost capture) ends what it was doing, as a release
-        ("cancel_make", unless_panned("cancel", child("up", e.v("arg"), "up"))),
-        ("dblclick_make", child("dblclick", e.v("arg"), "down")),
-        ("wheel_make", k.dcall("cv_wheel", cap, e.v("arg"))),
-        ("ctxmenu_make", U("prevent", e.v("arg"))),
+        ("cancel_make", phased("up", "up", "cancel"), True),
+        ("dblclick_make", phased("dblclick", "down"), True),
+        ("wheel_make", with_cv(k.dcall("cv_wheel", v("cv"), e.v("arg"))), False),
+        ("ctxmenu_make", U("prevent", e.v("arg")), False),
     ]
-    for name, body_ in closures:
+    POINTER = {name for name, _, child in closures if child}
+    for name, body_, child in closures:
+        capture = [p("cv", e.v("cv_t"))] + ([p("chd", e.v("chd_t"))] if child else [])
         x.append(
             e.let(
                 name,
@@ -1469,7 +1527,7 @@ def module(e):
                         e.fld(e.v("closure"), "new"),
                         e.rec(
                             p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(p("cv", e.v("cv_t")))),
+                            p("capture", e.rec(*capture)),
                             p("body", e.stage(body_)),
                         ),
                     ),
@@ -1491,7 +1549,7 @@ def module(e):
                         p("capture", e.rec(p("cv", e.v("cv_t")))),
                         p(
                             "body",
-                            e.stage(e.seq(k.dcall("cv_measure", cap), U("invalidate"))),
+                            e.stage(e.seq(with_cv(k.dcall("cv_measure", v("cv"))), U("invalidate"))),
                         ),
                     ),
                 ),
@@ -1501,8 +1559,11 @@ def module(e):
     )
 
     def closure(name):
-        """An owned closure owning a share of the canvas's state."""
-        return component.closure(e, k, name, e.rec(p("cv", share())))
+        """An owned closure owning a share of the canvas's state (and of its child, for a pointer closure)."""
+        captures = [p("cv", share())]
+        if name in POINTER:
+            captures.append(p("chd", component.share(e, k, "chd", v("chd_o"))))
+        return component.closure(e, k, name, e.rec(*captures))
 
     k.dep(
         x,
@@ -1573,15 +1634,15 @@ def module(e):
             k.call("g_uniform1i", v("gl"), k.some("uloc", v("u_tex")), k.i32(0)),
             k.call("g_enable", v("gl"), K("BLEND")),
             k.call("g_blend", v("gl"), K("ONE"), K("ONE_MINUS_SRC_ALPHA")),
+            e.let("chd_o", component.shared_value(e, k, "chd", k.m(v("child"), "move", e.tup()))),
             e.let(
-                "cv",
+                "cv_o",
                 component.shared_new(
                     e,
                     k,
                     "cv",
                     [
                         *[(f, k.m(v(f), "move", e.tup())) for f, _ in MADE_FIELDS],
-                        ("child", k.m(v("child"), "move", e.tup())),
                         ("grid_on", k.b(True)),
                         ("panning", k.b(False)),
                         ("pw", k.i32(0)),
@@ -1598,29 +1659,33 @@ def module(e):
                     ],
                 ),
             ),
-            # the listeners and the toolbar's buttons over closures sharing the state
+            # the listeners and the toolbar's buttons over closures sharing the state (the area and the element
+            # reached under the state's guard, released before the record is made)
             e.let("listeners", k.call("listeners_new", e.tup())),
-            *[
-                k.m(
-                    v("listeners"),
-                    "push",
-                    U("listen", c("c_over"), ts("e_" + ev), closure(ev + "_make")),
-                )
-                for ev in [
-                    "down",
-                    "move",
-                    "up",
-                    "cancel",
-                    "dblclick",
-                    "wheel",
-                    "ctxmenu",
-                ]
-            ],
+            e.seq(
+                *component.guarded(e, k, "cv", v("cv_o"), "cv"),
+                *[
+                    k.m(
+                        v("listeners"),
+                        "push",
+                        U("listen", c("c_over"), ts("e_" + ev), closure(ev + "_make")),
+                    )
+                    for ev in [
+                        "down",
+                        "move",
+                        "up",
+                        "cancel",
+                        "dblclick",
+                        "wheel",
+                        "ctxmenu",
+                    ]
+                ],
+            ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
             e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
             e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
-            k.call("h_ro_observe", v("ro"), c("el"), k.none("any")),
+            e.seq(*component.guarded(e, k, "cv", v("cv_o"), "cv"), k.call("h_ro_observe", v("ro"), c("el"), k.none("any"))),
             e.let(
                 "rrec",
                 k.call(
@@ -1649,10 +1714,11 @@ def module(e):
                         p("listeners", k.m(v("listeners"), "move", e.tup())),
                         *[p(c, k.m(v(c + "_b"), "move", e.tup())) for c in ["recenter", "fit", "grid"]],
                         p("resize", k.m(v("rrec"), "move", e.tup())),
-                        p("state", k.m(v("cv"), "move", e.tup())),
+                        p("state", k.m(v("cv_o"), "move", e.tup())),
                     ),
                 )
             ),
         ),
     )
+    k.finish(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

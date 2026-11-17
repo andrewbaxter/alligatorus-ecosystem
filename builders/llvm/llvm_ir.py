@@ -237,9 +237,14 @@ def _render_t(e, meta_t):
 
 DATA_FACTORIES = ["const_list", "global_list", "const_def", "global_def"]
 
+# The dependency factories whose errors are the module's (`fn_module_throws`): a coroutine's body compiles at its
+# definition and yields types (its frame) the module needs at once, so there is no later use to report them at.
+MODULE_THROWING_FACTORIES = ["coro_dep"]
+
 DEP_FACTORIES = [
     "func_dep",
     "func_dep_strict",
+    "coro_dep",
     "func_declare",
     "func_impl",
     "alloc_dep",
@@ -1049,6 +1054,7 @@ def _int_hash_body(e):
             [],
             e.v("keyp"),
             cv=cv,
+            symbolic=True,
         )
 
     def next_word(x):
@@ -1126,6 +1132,7 @@ def _ptr_hash_body(e):
                 [],
                 e.v("keyp"),
                 cv=e.v("pcv"),
+                symbolic=True,
             )
         ),
     )
@@ -2792,24 +2799,7 @@ def _tuple_type(e, x):
         ),
     )
     aggregate_layout_impls(e, x, "lt_tuple", in_(e, "elems"))
-    # The zero tuple: llvm's aggregate constant.
-    x.append(
-        e.impl_interface(
-            e.v("lt_tuple"),
-            e.fld(e.v("values"), "zero_i"),
-            e.p(
-                "zero",
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        code_none(e, a(e, "loc")),
-                        _lval_new(e, outer(e), e.s("zeroinitializer")),
-                    ),
-                ),
-            ),
-        )
-    )
+    _zero_impl(e, x, "lt_tuple")
     # A parameter whose components drop binds part by part over its component slots (h_param_slot).
     x.append(
         e.impl_interface(
@@ -3307,6 +3297,27 @@ def _arr_parts(e, x):
                 ),
             ),
         ],
+    )
+
+
+def _zero_impl(e, x, obj):
+    """The aggregate type `obj`'s zero (values.atz's `zero_i`): llvm's aggregate constant, all bits zero."""
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.fld(e.v("values"), "zero_i"),
+            e.p(
+                "zero",
+                ok_cve(
+                    e,
+                    cv_of(
+                        e,
+                        code_none(e, a(e, "loc")),
+                        _lval_new(e, outer(e), e.s("zeroinitializer")),
+                    ),
+                ),
+            ),
+        )
     )
 
 
@@ -7326,6 +7337,7 @@ def module(e):
             e.p("loc", loc_t(e)),
             e.p("id", target_mb.unique_t(e)),
             e.p("name", str_(e)),
+            e.p("sym", str_(e)),
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("strict", bool_t(e)),
@@ -7349,7 +7361,7 @@ def module(e):
             ),
             # the builder needs the dependency: its cell, once (the assembler reads the unit from it)
             e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", a(e, "cell")), e.p("loc", loc(e)))),
-            e.let("fref", e.cat(e.s("@"), target_mb.sym_of(e, a(e, "name"), a(e, "id")))),
+            e.let("fref", e.cat(e.s("@"), a(e, "sym"))),
             e.let(
                 "ref",
                 cv_of(e, code_none(e, loc(e)), _lval_new(e, a(e, "ty"), e.v("fref"))),
@@ -7623,6 +7635,7 @@ def module(e):
         "llvm function dependency",
         [
             ("name", str_(e)),
+            ("sym", str_(e)),
             ("params", e.list_type(str_(e))),
             ("ty", ty(e)),
             ("strict", bool_t(e)),
@@ -7776,6 +7789,7 @@ def module(e):
                             "lfdep",
                             e.p("id", e.v("fid")),
                             e.p("name", a(e, "name")),
+                            e.p("sym", target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
                             e.p("params", a(e, "params")),
                             e.p("ty", a(e, "ty")),
                             e.p("strict", e.b(strict)),
@@ -7795,6 +7809,7 @@ def module(e):
         "lfdep",
         "llvm",
         declare_fields=(
+            e.p("sym", target_mb.sym_of(e, a(e, "name"), e.v("__fid"))),
             e.p("strict", e.b(False)),
             e.p("cell", target_mb.cell_new(e, "lcell", e.v("__fid"), a(e, "name"))),
             e.p("sip", a(e, "sip")),
@@ -8889,6 +8904,7 @@ def module(e):
     _define_fn_method(e, x)
     _fn_method(e, x, False)
     _fn_method(e, x, True)
+    coro.dep_defs(e, x)
     # `c_sip_dep`: the SipHash function compiled, when this module compiles, into the module's one cell (the
     # module's exported entry points give it to every builder: `new`, `func_dep`, `func_declare`).
     _fn_def(e, x, "c_sip_dep", e.tup(), t(e, "lcell"))
@@ -10077,6 +10093,7 @@ def module(e):
         e.aspect_dispatch(
             lv(e, "ltype_id"),
             lv(e, "lstruct_id"),
+            lv(e, "zero_id"),
             asp_id(e, "field"),
             asp_id(e, "bind"),
             asp_id(e, "initial_bind"),
@@ -10241,6 +10258,7 @@ def module(e):
     )
     set_impl(e, x, "lt_struct", _xmod(e))
     _struct_parts(e, x)
+    _zero_impl(e, x, "lt_struct")
     x.append(
         e.impl_interface(
             e.v("lt_struct"),
@@ -11244,7 +11262,7 @@ def module(e):
                                 cv_of(
                                     e,
                                     cve_code(e, cv),
-                                    _lval_new(e, to, e.cat(e.s("@"), target_mb.sym_of(e, dep("name"), dep("id")))),
+                                    _lval_new(e, to, e.cat(e.s("@"), dep("sym"))),
                                 ),
                             ),
                         ),
@@ -11515,6 +11533,7 @@ def module(e):
         "range",
         "func_dep",
         "func_dep_strict",
+        "coro_dep",
         "func_declare",
         "func_impl",
         "alloc_dep",
@@ -11575,13 +11594,13 @@ def module(e):
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
+    dep_fields = [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())]
+    # (name, fields, result type)
     SIP_FACTORIES = [
-        ("func_dep", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())]),
-        (
-            "func_dep_strict",
-            [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e)), ("body", e.mb.types_expr())],
-        ),
-        ("func_declare", [("name", str_(e)), ("params", e.list_type(str_(e))), ("ty", ty(e))]),
+        ("func_dep", dep_fields, e.mb.eval_value()),
+        ("func_dep_strict", dep_fields, e.mb.eval_value()),
+        ("func_declare", dep_fields[:3], e.mb.eval_value()),
+        ("coro_dep", dep_fields, coro.co_result_t(e)),
     ]
     y = []
     y.append(e.let("k", e.lower(e.mb.seq(x))))
@@ -11798,14 +11817,10 @@ def module(e):
             )
     # The dependency factories that compile a body (`func_dep`, `func_declare` whose `func_impl` does) take the
     # module's SipHash cell: these wrap the host functions over it.
-    for name, fields in SIP_FACTORIES:
-        _fn_def(
-            e,
-            y,
-            name,
-            e.rec(*[e.p(f, ft) for f, ft in fields]),
-            e.mb.eval_value(),
-        )
+    for name, fields, ret in SIP_FACTORIES:
+        _fn_def(e, y, name, e.rec(*[e.p(f, ft) for f, ft in fields]), ret)
+        if name in MODULE_THROWING_FACTORIES:
+            target_mb.fn_module_throws(e, name)
         fn_impl(
             e,
             y,
@@ -11924,7 +11939,7 @@ def module(e):
         + tm.FLAT_EXPORTS
     ):
         base = name[2:] if name.startswith("h_") else name
-        ydefs.append(e.p(name, e.v(base) if base in dict(SIP_FACTORIES) else e.fld(e.v("k"), name)))
+        ydefs.append(e.p(name, e.v(base) if base in [n for n, _, _ in SIP_FACTORIES] else e.fld(e.v("k"), name)))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
     y.append(e.ret(e.rec(*ydefs)))

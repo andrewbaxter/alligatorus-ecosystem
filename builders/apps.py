@@ -108,6 +108,17 @@ def wasi_proc_exit(e, top):
     )
 
 
+def frame_dep(e, co):
+    """The frame of the coroutine binding `co` as an allocation dependency `<co>_frame` (`llvm.alloc_dep`)."""
+    return e.let(
+        co + "_frame",
+        e.call(
+            e.fld(e.v("llvm"), "alloc_dep"),
+            e.rec(e.p("name", e.s(co + "_frame")), e.p("ty", e.fld(e.v(co), "frame_t"))),
+        ),
+    )
+
+
 def fails_check(e):
     """A check adding one to `fails` when its condition fails."""
     return lambda cond: e.if_only(e.not_(cond), e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.n(1))))

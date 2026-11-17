@@ -27,6 +27,12 @@ function, then splits its instruction list at every `suspend` into a state machi
 - `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is
   then at -2, so a result is read once.
 
+`llvm.coro_dep{name, params, ty, body}` is the same coroutine as dependencies, for a library: the body compiles at
+the definition into a builder of its own, and each of the five functions is a function dependency over the unit
+`<symbol>.<part>` (its cell), so a module using any of them links it, as a `func_dep` (`dep_defs`). An aggregate
+parameter's part places (addresses over its slot, made with the parameter stores) are made again in `resume` and
+`destroy`, whose bodies and glue use them; `init` alone holds the stores.
+
 The split is done here, not by LLVM's coroutine passes (`llvm.coro.*`): the frame is a named struct type a caller
 sizes at compile time (`alloc_dep` over `frame_t`), and `destroy` runs the compiler's drop glue per suspension,
 which the passes' frame (opaque size, no per-state destroy) does not express.
@@ -856,6 +862,18 @@ def split_tail(e, rt):
             push(e, rout, load(e.v(stv), i32, e.v(stp))),
         ]
 
+    def param_places(rout, sfx):
+        """Statements: onto `rout`, the registers the parameter stores (`pre`) define: the places of an aggregate
+        parameter's parts, addresses over its slot (which the prologue gives under its own name), that the body and
+        the glue use; `init` alone holds the stores."""
+        return [
+            e.foreach(
+                e.v("pre"),
+                "pp" + sfx,
+                e.if_only(e.fld(def_of(e.v("pp" + sfx)), "is_some"), push(e, rout, e.v("pp" + sfx))),
+            )
+        ]
+
     def dispatch(rout, stv, lfinished, lstart, labels, ltrap, sfx):
         """Statements: onto `rout`, the switch on the state `stv`: -1 and -2 to `lfinished`, 0 to `lstart`, each
         suspension's number to its label in `labels`, anything else to `ltrap`."""
@@ -1249,6 +1267,7 @@ def split_tail(e, rt):
         # resume: the field addresses, the dispatch, the body.
         e.let("rout", li._insts_new(e)),
         *prologue(e.v("rout"), ""),
+        *param_places(e.v("rout"), "r"),
         e.let("ldone", fresh_label()),
         e.let("l0", fresh_label()),
         e.let("ltrap", fresh_label()),
@@ -1363,6 +1382,7 @@ def split_tail(e, rt):
         # registers the glue reads loaded there, then the state -2; a finished frame needs nothing.
         e.let("dout", li._insts_new(e)),
         *prologue(e.v("dout"), "d"),
+        *param_places(e.v("dout"), "d"),
         e.let("lnothing", fresh_label()),
         e.let("l0d", fresh_label()),
         e.let("ltrapd", fresh_label()),
@@ -1526,6 +1546,137 @@ def split_tail(e, rt):
     ]
 
 
+# The functions a coroutine splits into, each a dependency of its own under `<sym>.<part>`.
+DEP_PARTS = ["init", "resume", "destroy", "result", "new"]
+
+
+def co_result_t(e):
+    """What `coro_fn` and `coro_dep` yield: the frame type, the five functions, the `await`, whether the coroutine
+    throws and returns, where its body is."""
+    return e.rec(
+        p("frame_t", ty(e)),
+        *[p(part, e.mb.eval_value()) for part in DEP_PARTS],
+        p("await", e.mb.eval_value()),
+        p("throws", bool_t(e)),
+        p("returns", bool_t(e)),
+        p("loc", target_mb.loc_t(e)),
+    )
+
+
+def dep_defs(e, x):
+    """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
+    library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
+    into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
+    splits it; each of its five functions is a function dependency (`lfdep`) over its own cell holding that unit,
+    named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an
+    await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
+    record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
+    li._fn_def(
+        e,
+        x,
+        "c_coro_dep",
+        e.rec(
+            p("name", str_(e)),
+            p("params", e.list_type(str_(e))),
+            p("ty", ty(e)),
+            p("body", e.mb.types_expr()),
+            p("sip", t(e, "lcell")),
+        ),
+        co_result_t(e),
+    )
+    target_mb.fn_module_throws(e, "c_coro_dep")
+
+    def part_sym(part):
+        return e.cat(e.v("sym"), e.s("." + part))
+
+    def part_name(part):
+        return e.cat(a(e, "name"), e.s("." + part))
+
+    def dep_of(part, params):
+        """Statements binding `d_<part>` to the dependency type over the unit `<sym>.<part>` and `v_<part>` to its
+        value."""
+        cid = "cid_" + part
+        cell = "cell_" + part
+        return [
+            e.let(cid, target_mb.fresh_unique(e)),
+            e.let(cell, target_mb.cell_new(e, "lcell", e.v(cid), part_name(part))),
+            e.foreach(
+                e.v("fs"),
+                "u_" + part,
+                e.if_else(
+                    e.eq(e.call_m(e.v("u_" + part), "sym", e.tup()), part_sym(part)),
+                    e.seq(e.call_m(e.v(cell), "set_unit", target_mb.obj_value(e, "lfunc", e.v("u_" + part))), e.seq()),
+                    e.seq(),
+                ),
+            ),
+            e.let(
+                "d_" + part,
+                mk(
+                    e,
+                    "lfdep",
+                    p("id", e.v(cid)),
+                    p("name", part_name(part)),
+                    p("sym", part_sym(part)),
+                    p("params", params),
+                    p("ty", e.fld(e.v("r"), part + "_t")),
+                    p("strict", e.b(False)),
+                    p("cell", e.v(cell)),
+                    p("sip", a(e, "sip")),
+                ),
+            ),
+            e.let("v_" + part, lower_wrap(e, e.v("d_" + part))),
+        ]
+
+    fn_impl(
+        e,
+        x,
+        "c_coro_dep",
+        body(
+            e,
+            e.let("fid", target_mb.fresh_unique(e)),
+            *li._mod_new_stmts(e, e.v("fid"), a(e, "sip")),
+            e.let("sym", target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
+            e.let(
+                "r",
+                module_must(
+                    e,
+                    e.call_m(
+                        e.v("m"),
+                        "coro_at",
+                        e.rec(p("sym", e.v("sym")), *[p(f, a(e, f)) for f in ["name", "params", "ty", "body"]]),
+                    ),
+                ),
+            ),
+            e.let("fs", e.call_m(e.v("m"), "funcs", e.tup())),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("fs"), "len"), e.int_of(len(DEP_PARTS)))),
+                e.mb.panic(e.s("c_coro_dep: a coroutine's builder holds its five units")),
+            ),
+            e.let("fr_params", e.list_new(str_(e), e.s("fr"))),
+            e.let("init_params", e.list_new(str_(e), e.s("fr"))),
+            e.foreach(a(e, "params"), "pn", push(e, e.v("init_params"), e.v("pn"))),
+            *dep_of("init", e.v("init_params")),
+            *dep_of("resume", e.v("fr_params")),
+            *dep_of("destroy", e.v("fr_params")),
+            *dep_of("result", e.v("fr_params")),
+            *dep_of("new", a(e, "params")),
+            e.ret(
+                e.rec(
+                    p("frame_t", e.fld(e.v("r"), "frame_t")),
+                    *[p(part, e.v("v_" + part)) for part in DEP_PARTS],
+                    p(
+                        "await",
+                        lower_wrap(e, mk(e, "lawait_t", p("resume", e.v("d_resume")), p("result", e.v("d_result")))),
+                    ),
+                    p("throws", e.fld(e.v("r"), "throws")),
+                    p("returns", e.fld(e.v("r"), "returns")),
+                    p("loc", e.call(e.eval_builtin("expr_loc"), a(e, "body"))),
+                )
+            ),
+        ),
+    )
+
+
 def y_defs(e, y, exported, mod_t):
     """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
     await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other coroutine
@@ -1545,18 +1696,7 @@ def y_defs(e, y, exported, mod_t):
             p("ty", ty(e)),
             p("body", e.mb.types_expr()),
         ),
-        e.rec(
-            p("frame_t", ty(e)),
-            p("init", e.mb.eval_value()),
-            p("resume", e.mb.eval_value()),
-            p("destroy", e.mb.eval_value()),
-            p("result", e.mb.eval_value()),
-            p("await", e.mb.eval_value()),
-            p("new", e.mb.eval_value()),
-            p("throws", bool_t(e)),
-            p("returns", bool_t(e)),
-            p("loc", target_mb.loc_t(e)),
-        ),
+        co_result_t(e),
     )
     fn_module_throws(e, "coro_fn")
     exported.append("coro_fn")

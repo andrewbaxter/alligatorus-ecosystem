@@ -57,7 +57,7 @@ def module(e):
         return k.lib(
             "canvas",
             f,
-            e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_mut"))),
+            e.mb.as_(e.fld(app.g("cv"), "state"), e.lower(app._type("canvas.cv_sref"))),
             *args,
         )
 
@@ -65,7 +65,7 @@ def module(e):
         return k.lib(
             "canvas",
             f,
-            e.mb.as_(e.fld(v("cv"), "state"), e.lower(app._type("canvas.cv_mut"))),
+            e.mb.as_(e.fld(v("cv"), "state"), e.lower(app._type("canvas.cv_sref"))),
             *args,
         )
 

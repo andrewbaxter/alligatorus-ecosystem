@@ -11,14 +11,15 @@ DEBOUNCE_MS: the image covers the strokes and the brush's reach; the painting ru
 (abandoned for a fresh one when something changes on the way), and the painted tiles show as they are done. When
 it is done the PNG is ready.
 
-The layer is two owned records. Its state (`rs_t`: a record shared by reference count, shared-wasm.atz; `rs_ref`/
-`rs_mut` its borrow types, which the `rs_*` take) owns its image, job, textures, buffers, settings and the controls'
+The layer is two owned records. Its state (`rs_t`: component.shared_record, a record in a cell shared by reference
+count; `rs_sref` a borrow of an owner, which the exported `rs_*` take, each holding the state's guard for the call;
+`rs_png`/`rs_path` are copies) owns its image, job, textures, buffers, settings and the controls'
 elements (owned dups the handlers read and set). The component (`rsc_t`, what `rs_new(st, key, cp, cv, ctx,
 cty, parent, changed)` makes with its controls in `parent` and yields; `cp`, `cv`, `ctx`, `cty`: the splines'
 pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each control's closure owns
 another share of the state, so none holds a bare pointer, and the component's drop removes the controls before the
 state's last owner goes. A change writes the settings and then calls the editor's callable `changed` (editor-ui.atz
-`ev_cb`, owned) with the event. `rs_sync(rs)` follows the document. Each
+`ev_cb`, owned; shared apart from the state, called with it released) with the event. `rs_sync(rs)` follows the document. Each
 frame `rs_frame(rs, ed, cv)` paints (editor-spline.atz's splines; the tiles shown on the canvas `cv`) and is true when
 a PNG is ready: `rs_png(rs)` and `rs_path(rs)` (`str` views; the editor writes it, then calls `rs_written(rs,
 status)`). `rs_draw(rs, cv, alpha)` shows the image."""
@@ -155,7 +156,7 @@ UI_TYPES = [
     "rgb_t",
 ]
 
-TYPE_EXPORTS = ["rs_t", "rs_ref", "rs_mut", "rsc_t"]
+TYPE_EXPORTS = ["rs_t", "rs_sref", "rsc_t"]
 EXPORTS = [
     "rs_new",
     "rs_sync",
@@ -168,8 +169,8 @@ EXPORTS = [
 
 
 LIB_TYPES = [
-    ("canvas", ["cv_raw", "cv_ref", "cv_mut", "tex_t", "tex_own", "tex_raw"]),
-    ("edit", ["ed_ref", "eff_ref"]),
+    ("canvas", ["cv_sref", "tex_t", "tex_own", "tex_raw"]),
+    ("edit", ["ed_sref", "ed_ref", "ed_rguard", "eff_ref"]),
     (
         "spline",
         [
@@ -211,12 +212,12 @@ LIB_TYPES = [
             "rgbs_new",
         ],
     ),
-    ("state", ["st_t", "st_mut", "sec_t"]),
+    ("state", ["st_t", "st_sref", "sec_t"]),
 ]
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "rs", [n for n in EXPORTS if n != "rs_new"])
     x = []
     k.bind(x)
     imports(
@@ -240,6 +241,7 @@ def module(e):
         ("text", text_wasm.FILE),
         ("closure", closure_wasm.FILE),
         ("shared", "shared-wasm.atz"),
+        ("cell", "cell-wasm.atz"),
         ("mem", editor_mem.FILE),
         ("webidl", "webidl-wasm.atz"),
         ("union", "union-wasm.atz"),
@@ -324,7 +326,6 @@ def module(e):
             ("model_sel", "select_t"),
             ("ink_els", "inels_t"),
             ("brush_els", "inels_t"),
-            ("changed", "ev_cb_t"),
             ("ch_p", "opt_i32_t"),
             ("ch_v", "opt_i32_t"),
             ("ch_tx", "opt_i32_t"),
@@ -335,8 +336,12 @@ def module(e):
             ("changed_at", "t_f64"),
         ],
     )
+    # the editor's callable, shared apart from the state: the change closure calls it with the state released (the
+    # editor then reads the layer again)
+    component.shared_cell(e, x, "chg", "ev_cb_t")
     # the component: the controls (dropped first, in order: the dpi range, the output path textbox, the model
-    # select, the three ink colours and the brush ranges of `BRUSH_CONTROLS`) and the state's owner
+    # select, the three ink colours and the brush ranges of `BRUSH_CONTROLS`), the state's owner and the editor's
+    # callable
     record(
         e,
         x,
@@ -348,7 +353,21 @@ def module(e):
             ("inks", "inputws_t"),
             ("brush_ranges", "inputws_t"),
             ("state", "rs_t"),
+            ("chg", "chg_t"),
         ],
+    )
+    # the controls as `rs_new` makes them under the state's writer
+    x.append(
+        e.let(
+            "rsctl_t",
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(
+                    *[p(n, e.v("listener_t")) for n in ["dpi_l", "out_l", "model_l"]],
+                    *[p(n, e.v("inputws_t")) for n in ["inks", "brush_ranges"]],
+                ),
+            ),
+        )
     )
     for name, text in TEXTS.items():
         k.text(x, name, text)
@@ -497,16 +516,20 @@ def module(e):
         return e.seq(*out)
 
     def with_eff(i, *body_):
-        """A statement running `body_` with `eff` a shared borrow of the spline editor's edit record `i`."""
-        return with_entry(
-            e,
-            k,
-            e.fld(v("ed"), "effs"),
-            ED("ed_id", v("ed"), v("i")),
-            "eff",
-            "ref",
-            "eff",
-            *body_,
+        """A statement running `body_` with `eff` a shared borrow of the spline editor's edit record `i` (the spline
+        editor's reader held)."""
+        return e.seq(
+            *component.guarded(e, k, "ed", v("ed"), "edr", "ref"),
+            with_entry(
+                e,
+                k,
+                e.fld(v("edr"), "effs"),
+                ED("ed_id", v("ed"), v("i")),
+                "eff",
+                "ref",
+                "eff",
+                *body_,
+            ),
         )
 
     k.dep(
@@ -602,8 +625,9 @@ def module(e):
             S("st_put", rs("st"), rs("sec"), k.i32(0), v("buf")),
         ),
     )
-    # The controls' closure (editor-ui's `ev_cb`): owns a share of the layer's state, writes the settings, then the
-    # editor's `changed` with the event.
+    # The controls' closure (editor-ui's `ev_cb`): owns a share of the layer's state and of the editor's callable,
+    # writes the settings (the state's writer held), then the editor's `changed` with the event (the state released:
+    # the editor reads the layer again).
     cap = e.fld(e.v("self"), "rs")
     x.append(
         e.let(
@@ -613,15 +637,14 @@ def module(e):
                     e.fld(e.v("closure"), "new"),
                     e.rec(
                         p("callable", e.v("ev_cb_t")),
-                        p("capture", e.rec(p("rs", e.v("rs_t")))),
+                        p("capture", e.rec(p("rs", e.v("rs_t")), p("chg", e.v("chg_t")))),
                         p(
                             "body",
                             e.stage(
                                 e.seq(
-                                    k.dcall("rs_on_change", cap),
-                                    e.call(
-                                        e.fld(e.fld(cap, "changed"), "call"),
-                                        k.m(e.v("arg"), "move", e.tup()),
+                                    e.seq(*component.guarded(e, k, "rs", cap, "rs"), k.dcall("rs_on_change", v("rs"))),
+                                    component.notify(
+                                        e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
                                     ),
                                 )
                             ),
@@ -635,7 +658,7 @@ def module(e):
 
     def change_cb():
         """An owned closure of the one change handler, owning a share of the state."""
-        return component.closure(e, k, "change_make", e.rec(p("rs", component.share(e, k, "rs", v("rs")))))
+        return component.notifying_closure(e, k, "change_make", "rs")
 
     def control(widgets, els, name, make):
         """Statements making the control `name` (`make`, an owned widget, one of a uniform set), pushed into the
@@ -656,7 +679,7 @@ def module(e):
         "rs_new",
         ["st", "key", "cp", "cv", "ctx", "cty", "parent", "changed"],
         [
-            "st_mut",
+            "st_sref",
             "str_t",
             "opt_i32_t",
             "opt_i32_t",
@@ -694,8 +717,9 @@ def module(e):
             e.let("out_in", U("input_text", v("out_row"))),
             e.let("model_sel", U("select_el", v("parent"), ts("t_model"))),
             *[U("option", v("model_sel"), ts("t_" + m)) for m in MODELS],
+            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
             e.let(
-                "rs",
+                "rs_o",
                 component.shared_new(
                     e,
                     k,
@@ -721,7 +745,6 @@ def module(e):
                         ("model_sel", k.m(v("model_sel"), "move", e.tup())),
                         ("ink_els", k.call("inels_new", e.tup())),
                         ("brush_els", k.call("inels_new", e.tup())),
-                        ("changed", k.m(v("changed"), "move", e.tup())),
                         ("ch_p", v("cp")),
                         ("ch_v", v("cv")),
                         ("ch_tx", v("ctx")),
@@ -735,52 +758,64 @@ def module(e):
             ),
             # the named controls' listeners, each a closure of the one change handler sharing the state; the uniform
             # sets (the inks, the brush ranges) are widget vecs with dups of their elements in the state; then the
-            # component record once
-            e.let("dpi_l", U("listen", rs("dpi_in"), ts("t_input_ev"), change_cb())),
-            e.let("out_l", U("listen", rs("out_in"), ts("t_change"), change_cb())),
-            e.let("model_l", U("listen", rs("model_sel"), ts("t_change"), change_cb())),
-            e.let("inks", k.call("inputws_new", e.tup())),
-            *[
-                stmt
-                for i in range(3)
-                for stmt in control(
-                    v("inks"),
-                    rs("ink_els"),
-                    "ink_w",
-                    U("color", v("parent"), ts("t_ink%d" % i), change_cb()),
-                )
-            ],
-            e.let("brush_ranges", k.call("inputws_new", e.tup())),
-            *[
-                stmt
-                for (field, _, lo, hi, step), dflt in zip(
-                    BRUSH_CONTROLS,
-                    [DEFAULTS["b"][field] for field, *_ in BRUSH_CONTROLS],
-                )
-                for stmt in control(
-                    v("brush_ranges"),
-                    rs("brush_els"),
-                    "brush_w",
-                    U(
-                        "range",
-                        v("parent"),
-                        ts("l_" + field),
-                        f(lo),
-                        f(hi),
-                        f(step),
-                        f(dflt),
-                        change_cb(),
-                    ),
-                )
-            ],
-            k.dcall("rs_defaults", v("rs")),
-            k.dcall("rs_show", v("rs")),
+            # component record once (the state reached under its writer, which ends with the block)
+            e.let(
+                "ctl",
+                component.made_under(
+                    e,
+                    k,
+                    "rs",
+                    v("rs_o"),
+                    "rs",
+                    "rsctl_t",
+                    ["dpi_l", "out_l", "model_l", "inks", "brush_ranges"],
+                    e.let("dpi_l", U("listen", rs("dpi_in"), ts("t_input_ev"), change_cb())),
+                    e.let("out_l", U("listen", rs("out_in"), ts("t_change"), change_cb())),
+                    e.let("model_l", U("listen", rs("model_sel"), ts("t_change"), change_cb())),
+                    e.let("inks", k.call("inputws_new", e.tup())),
+                    *[
+                        stmt
+                        for i in range(3)
+                        for stmt in control(
+                            v("inks"),
+                            rs("ink_els"),
+                            "ink_w",
+                            U("color", v("parent"), ts("t_ink%d" % i), change_cb()),
+                        )
+                    ],
+                    e.let("brush_ranges", k.call("inputws_new", e.tup())),
+                    *[
+                        stmt
+                        for (field, _, lo, hi, step), dflt in zip(
+                            BRUSH_CONTROLS,
+                            [DEFAULTS["b"][field] for field, *_ in BRUSH_CONTROLS],
+                        )
+                        for stmt in control(
+                            v("brush_ranges"),
+                            rs("brush_els"),
+                            "brush_w",
+                            U(
+                                "range",
+                                v("parent"),
+                                ts("l_" + field),
+                                f(lo),
+                                f(hi),
+                                f(step),
+                                f(dflt),
+                                change_cb(),
+                            ),
+                        )
+                    ],
+                    k.dcall("rs_defaults", v("rs")),
+                    k.dcall("rs_show", v("rs")),
+                ),
+            ),
             e.ret(
                 k.call(
                     "rsc_make",
                     e.rec(
                         *[
-                            p(c, k.m(v(c), "move", e.tup()))
+                            p(c, e.fld(v("ctl"), c))
                             for c in [
                                 "dpi_l",
                                 "out_l",
@@ -789,7 +824,8 @@ def module(e):
                                 "brush_ranges",
                             ]
                         ],
-                        p("state", k.m(v("rs"), "move", e.tup())),
+                        p("state", k.m(v("rs_o"), "move", e.tup())),
+                        p("chg", k.m(v("chg_o"), "move", e.tup())),
                     ),
                 )
             ),
@@ -862,7 +898,7 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        e.let("p", J("jp_new", v("text"))),
+                        e.let("p", J("jp_new", k.bytes_str(v("text")))),
                         e.let("path", k.mut(rs("path"), "bytes")),
                         *read_object(
                             k,
@@ -992,7 +1028,7 @@ def module(e):
         x,
         "rs_start",
         ["rs", "ed"],
-        ["rs_mut", "ed_ref"],
+        ["rs_mut", "ed_sref"],
         "t_void",
         e.seq(
             k.if_(
@@ -1128,7 +1164,7 @@ def module(e):
         x,
         "tex_new_paper",
         ["cv", "buf"],
-        ["cv_mut", "bytes_mut"],
+        ["cv_sref", "bytes_mut"],
         "tex_t",
         e.seq(
             k.m(v("buf"), "clear", e.tup()),
@@ -1144,7 +1180,7 @@ def module(e):
         x,
         "rs_upload",
         ["rs", "cv", "deadline"],
-        ["rs_mut", "cv_mut", "t_f64"],
+        ["rs_mut", "cv_sref", "t_f64"],
         "t_bool",
         e.match_of(
             rs("painting"),
@@ -1244,7 +1280,7 @@ def module(e):
         x,
         "rs_frame",
         ["rs", "ed", "cv"],
-        ["rs_mut", "ed_ref", "cv_mut"],
+        ["rs_mut", "ed_sref", "cv_sref"],
         "t_bool",
         e.seq(
             e.let("now", U("now")),
@@ -1360,8 +1396,20 @@ def module(e):
             e.ret(k.b(True)),
         ),
     )
-    k.dep(x, "rs_png", ["rs"], ["rs_ref"], "str_t", e.ret(k.bytes_str(rs("png"))))
-    k.dep(x, "rs_path", ["rs"], ["rs_ref"], "str_t", e.ret(k.bytes_str(rs("path"))))
+    # the PNG and its path leave as owned copies (a view would outlive the state's guard)
+    for name, field in [("rs_png", "png"), ("rs_path", "path")]:
+        k.dep(
+            x,
+            name,
+            ["rs"],
+            ["rs_ref"],
+            "bytes_t",
+            e.seq(
+                e.let("c", k.call("bytes_new", e.tup())),
+                k.m(v("c"), "extend", k.bytes_str(rs(field))),
+                e.ret(k.m(v("c"), "move", e.tup())),
+            ),
+        )
     k.dep(
         x,
         "rs_written",
@@ -1381,7 +1429,7 @@ def module(e):
         x,
         "rs_draw",
         ["rs", "cv", "alpha"],
-        ["rs_ref", "cv_mut", "t_f64"],
+        ["rs_ref", "cv_sref", "t_f64"],
         "t_void",
         e.match_of(
             rs("painting"),
@@ -1450,4 +1498,5 @@ def module(e):
             ),
         ),
     )
+    k.finish(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

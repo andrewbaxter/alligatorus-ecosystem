@@ -57,12 +57,12 @@ def module(e):
         )
 
     def entry(id_, some, none):
-        """`some(text)` (a `str`) when the entry `id_` exists, else `none`."""
+        """`some(text)` (a `str` view of the entry's copy) when the entry `id_` exists, else `none`."""
         return e.match_of(
             S("st_get", app.st(), app.g("sec"), e.n(id_)),
             "text",
             None,
-            p("some", some(v("text"))),
+            p("some", some(k.bytes_str(v("text")))),
             p("none", none),
         )
 
@@ -136,15 +136,15 @@ def module(e):
                     e.seq(
                         k.if_(
                             k.eq(v("id"), e.n(2)),
-                            app.ui("set_value", widget_el("rng"), J("jr_num", v("text"))),
+                            app.ui("set_value", widget_el("rng"), J("jr_num", k.bytes_str(v("text")))),
                         ),
                         k.if_(
                             k.eq(v("id"), e.n(3)),
-                            app.ui("set_selected", widget_el("sel"), J("jr_int", v("text"))),
+                            app.ui("set_selected", widget_el("sel"), J("jr_int", k.bytes_str(v("text")))),
                         ),
                         k.if_(
                             k.eq(v("id"), e.n(4)),
-                            app.ui("set_checked", widget_el("chk"), J("jr_bool", v("text"))),
+                            app.ui("set_checked", widget_el("chk"), J("jr_bool", k.bytes_str(v("text")))),
                         ),
                     ),
                 ),

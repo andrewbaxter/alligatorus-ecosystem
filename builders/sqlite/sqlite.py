@@ -51,8 +51,7 @@ make.
 """
 
 from ..eco_mb import p
-from ..llvm.extern import bind_types, llvm_top
-from ..memory import destructor
+from ..llvm import scratch
 from ..target_mb import LLVM, TargetKind, conv, lib_func_dep
 from . import sqlite_raw
 
@@ -62,6 +61,8 @@ FILE = "sqlite-3.51.atz"
 CONSTS = [name for name, _ in sqlite_raw.CONSTS if name.split("_")[0] in ("result", "type", "open")]
 
 _TG = TargetKind(LLVM)
+# the out-parameter block's bytes: two pointer slots
+BLK_BYTES = 16
 
 # Function bodies are staged one level below the module: module bindings arrive lowered once.
 _D = 1
@@ -82,11 +83,10 @@ def _x(e, name, *args):
     return e.call(e.lower(e.fld(e.v("raw"), name)), arg)
 
 
-# (binding, destroy body over `self`): the connection, the statement and a heap block
+# (binding, destroy body over `self`): the connection and the statement
 _OWNED = [
     ("db", lambda e: _x(e, "sqlite3_close_v2", e.v("self"))),
     ("stmt", lambda e: _x(e, "sqlite3_finalize", e.v("self"))),
-    ("mem", lambda e: _TG.free(e, e.v("self"), _D)),
 ]
 
 
@@ -107,7 +107,7 @@ def _checked(e, call_):
 def _slot_ptr(e, ptr_type, index):
     """The address of slot `index` of the out-parameter block `blk`, as `ptr_type`."""
     return e.mb.operator_add(
-        conv(e, _lo(e, "ptr_cast"), e.call(e.fld(e.v("blk"), "raw"), e.tup()), _lo(e, ptr_type)),
+        conv(e, _lo(e, "ptr_cast"), e.v("blk_p"), _lo(e, ptr_type)),
         e.n(index),
     )
 
@@ -118,8 +118,9 @@ def _raw_at(e, ptr_type, index):
 
 
 def _blk(e):
-    """The out-parameter block (two pointer slots), owned by the call."""
-    return e.let("blk", e.mb.as_(_TG.malloc(e, e.n(16), _D), _lo(e, "own_mem")))
+    """Statements binding the out-parameter block (two pointer slots) `blk`, a stack local of the call, and its
+    address `blk_p`."""
+    return scratch.block(e, "blk", BLK_BYTES)
 
 
 def _bytes(e, ptr, length):
@@ -136,35 +137,6 @@ def _cstr_bytes(e, ptr):
     return [
         e.if_only(e.eq(e.v(ptr), _lo(e, "null_pu8")), _TG.trap(e, _D)),
         e.ret(_bytes(e, e.v(ptr), _cstr_len(e, ptr))),
-    ]
-
-
-def _cstr_copy(e, name, b):
-    """Statements binding `name` to a NUL-terminated copy (a `ptr(u8)` into a heap block owned by the call) of the
-    bound bytes `b`, and `<name>_whole` to whether the copy reads as all of them (no NUL byte among them)."""
-    n = e.fld(e.v(b), "len")
-    return [
-        e.let(name + "_m", e.mb.as_(_TG.malloc(e, e.mb.operator_add(n, e.n(1)), _D), _lo(e, "own_mem"))),
-        e.let(name, conv(e, _lo(e, "ptr_cast"), e.call(e.fld(e.v(name + "_m"), "raw"), e.tup()), _lo(e, "t_pu8"))),
-        # an empty slice may have no data pointer, which memcpy must not be given
-        e.if_only(
-            e.not_(e.eq(n, e.n(0))),
-            e.seq(
-                e.let(
-                    name + "_c",
-                    e.call(
-                        _lo(e, "memcpy"),
-                        e.tup(
-                            conv(e, _lo(e, "ptr_cast"), e.v(name), _lo(e, "t_pv")),
-                            conv(e, _lo(e, "ptr_cast"), e.fld(e.v(b), "data"), _lo(e, "t_pv")),
-                            _TG.size(e, n, _D),
-                        ),
-                    ),
-                )
-            ),
-        ),
-        e.mb.set(e.call(e.fld(e.v(name), "at"), n), e.mb.as_(e.n(0), _lo(e, "t_u8"))),
-        e.let(name + "_whole", e.eq(_cstr_len(e, name), n)),
     ]
 
 
@@ -197,9 +169,9 @@ def _fns(e):
         "db",
         True,
         e.let("pb", e.v("path")),
-        *_cstr_copy(e, "cpath", "pb"),
+        *scratch.cstr_copy(e, "cpath", "pb"),
         e.if_only(e.not_(e.v("cpath_whole")), _throw(e, e.mb.as_(_k(e, "result_cantopen"), _lo(e, "t_i32")))),
-        _blk(e),
+        *_blk(e),
         e.let("rc", _x(e, "sqlite3_open_v2", e.v("cpath"), _slot_ptr(e, "t_ppv", 0), e.v("flags"), _lo(e, "null_pu8"))),
         e.let("h", e.mb.as_(_raw_at(e, "t_ppv", 0), _lo(e, "own_db"))),
         _throw_unless(e, "rc", "result_ok"),
@@ -211,7 +183,7 @@ def _fns(e):
         ["db_ref", "bytes"],
         "stmt",
         True,
-        _blk(e),
+        *_blk(e),
         e.let("q", e.v("sql")),
         e.let(
             "rc",
@@ -239,7 +211,7 @@ def _fns(e):
         ["db_ref", "bytes"],
         "t_void",
         True,
-        _blk(e),
+        *_blk(e),
         e.let("q", e.v("sql")),
         e.let("at", e.fld(e.v("q"), "data")),
         e.let("end", e.mb.operator_add(addr(e.v("at")), e.mb.as_(e.fld(e.v("q"), "len"), _lo(e, "t_i64")))),
@@ -371,7 +343,7 @@ def _fns(e):
         "t_i32",
         False,
         e.let("nb", e.v("name")),
-        *_cstr_copy(e, "cname", "nb"),
+        *scratch.cstr_copy(e, "cname", "nb"),
         # a name holding a NUL byte names no parameter
         e.if_only(e.not_(e.v("cname_whole")), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32")))),
         e.ret(_x(e, "sqlite3_bind_parameter_index", e.v("s"), e.v("cname"))),
@@ -451,40 +423,14 @@ def _fns(e):
 
 def module(e):
     x = []
-    _TG.imports(e, x, heap=True, libs=("slice",))
-    x.append(e.let("raw", e.import_local("sqlite", sqlite_raw.FILE)))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    llvm = llvm_top(e)
-    x.append(e.let("llvm", e.v("lib")))
-    bind_types(e, x, llvm)
-    # TargetKind's helpers read these names
-    x.append(e.let("i64", e.v("t_i64")))
-    x.append(e.let("pv", e.v("t_pv")))
-    for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:
-        x.append(e.let(name, llvm(name)))
-    for name in ["strlen", "memcpy"]:
-        x.append(e.let(name, e.fld(e.v("heap"), name)))
+    llvm = scratch.prelude(e, x, "sqlite", sqlite_raw.FILE, [BLK_BYTES])
     x.append(e.let("t_ppv", e.call(llvm("ptr"), e.v("t_pv"))))
     x.append(e.let("t_ppu8", e.call(llvm("ptr"), e.v("t_pu8"))))
     for name, ty in [("null_pv", "t_pv"), ("null_pu8", "t_pu8"), ("null_ppu8", "t_ppu8")]:
         x.append(e.let(name, e.call(llvm("ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v(ty))))))
     x.append(e.let("empty_text", e.call(llvm("cstr_dep"), e.rec(p("name", e.s("sqlite_empty")), p("text", e.s(""))))))
-    x.append(e.let("bytes_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    x.append(e.let("bytes", e.fld(e.v("bytes_r"), "type")))
-    x.append(e.let("bytes_of", e.fld(e.v("bytes_r"), "of")))
     for name, destroy in _OWNED:
-        x.append(
-            e.let(
-                name + "_r",
-                e.call(
-                    e.fld(e.v("destructor"), "type"),
-                    e.rec(p("under", e.v("t_pv")), p("destroy", e.stage(e.seq(destroy(e))))),
-                ),
-            )
-        )
-        x.append(e.let(name, e.fld(e.v(name + "_r"), "type")))
-        for part in ["own", "ref", "mut"]:
-            x.append(e.let(part + "_" + name if part == "own" else name + "_" + part, e.fld(e.v(name + "_r"), part)))
+        scratch.owned(e, x, name, "t_pv", lambda destroy=destroy: destroy(e))
     fns = _fns(e)
     for name, params, types, ret, throws, fbody in fns:
         fn_t = e.call(

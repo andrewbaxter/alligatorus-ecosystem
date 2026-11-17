@@ -2609,7 +2609,8 @@ def _lbb_impl(e, x):
 
 def _lmeth(e, x):
     """`lmeth`: a bound method reached through a reference: its call borrows the receiver as the method's type
-    declares (values.atz's `mkind_i`) and gives a `borrow` result the receiver's provenance and reservation (`held`);
+    declares (values.atz's `mkind_i`) and gives a `borrow` result the receiver's provenance and reservation (`held`)
+    and its capability, shared when the method only shares its receiver (`ms_shared`: a shared value's element, say);
     a value result ends the reservation (the receiver is consumed by the call)."""
     no = e.mb.as_(e.b(False), bool_t(e))
     self_type(
@@ -2716,7 +2717,7 @@ def _lmeth(e, x):
                             wrap_m(
                                 e,
                                 e.v("r"),
-                                in_(e, "cap"),
+                                e.if_else(ms_is(e, e.v("sk"), "shared"), bk(e, False), in_(e, "cap")),
                                 in_(e, "origin"),
                                 in_(e, "path"),
                                 e.dstr("*"),

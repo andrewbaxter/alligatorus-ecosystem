@@ -118,7 +118,7 @@ def module(e):
     # The components' functions over the app's records.
     def cvs():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_mut")))
+        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_sref")))
 
     def CV(fn, *args):
         return CV0(fn, cvs(), *args)
@@ -129,9 +129,10 @@ def module(e):
     def REC(fn, *args):
         return REC0(fn, g("rec"), *args)
 
-    def state(name, lib_, mut="mut"):
-        """A component's state as a borrow (what its operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_" + mut)))
+    def state(name, lib_):
+        """A component's state as a borrow of its owner (what its operations take, each holding the state's guard
+        for the call; the app owns the component)."""
+        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_sref")))
 
     def sms():
         return state("sm", "smooth.sm")
@@ -282,7 +283,7 @@ def module(e):
                 app.s("k_splines"),
                 k.m(v("chans"), "move", e.tup()),
                 v("props_splines"),
-                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_ref"))),
+                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_sref"))),
                 app.handler("on_edit"),
             ),
         ),

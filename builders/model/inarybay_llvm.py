@@ -34,7 +34,8 @@ types.
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
 one record; `ctx` is `ctx.type` `{node, offset, writing}` (`offset` -1 writing), `inputs`/`context` the value of
 the node's single input (context input), a tuple of them in creation order when there are several, `()` when there
-are none (a written value is a borrow):
+are none (a written value is a borrow); every record also holds `bytes_new`, the graph's byte vec constructor
+(`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
 - `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
   tuple; nothing without inputs);
 - `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte

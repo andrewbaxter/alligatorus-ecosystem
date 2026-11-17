@@ -20,7 +20,8 @@ custom error at the node's position (`ctx`)."""
 from ..eco_mb import p
 from .iby_snip import up
 
-# The argument record's fields by the mode a node's function runs in (inarybay_llvm.py).
+# The argument record's fields by the mode a node's function runs in (inarybay_llvm.py); every one also holds
+# `bytes_new` (`LlvmFns.new_bytes`).
 READ = ["ctx", "inputs", "context"]
 WRITE = ["ctx", "value", "context"]
 DERIVE = ["ctx", "context"]
@@ -61,6 +62,11 @@ class LlvmFns:
 
     def wrap(self, x, prim):
         return self.e.call(self.e.fld(x, "wrap"), self.T(prim))
+
+    def new_bytes(self):
+        """In a body: a new owned byte vec (the argument record's `bytes_new`)."""
+        e = self.e
+        return e.call(self.arg("bytes_new"), e.tup())
 
     def valued(self, label, *stmts):
         e = self.e

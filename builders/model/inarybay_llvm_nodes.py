@@ -1045,7 +1045,7 @@ def _array_read(e, k):
                 e,
                 e.seq(
                     *pre(),
-                    e.let("__ar", e.mb.as_(e.call(lo(e, "lnew"), e.tup()), lo(e, "lown"))),
+                    e.let("__ar", e.call(lo(e, "lnew"), e.tup())),
                     e.let("__ai", i32(e, e.n(0))),
                     _loop(
                         e,
@@ -1075,7 +1075,7 @@ def _array_read(e, k):
             S(
                 e,
                 e.seq(
-                    e.let("__ar", e.mb.as_(e.call(lo(e, "lnew"), e.tup()), lo(e, "lown"))),
+                    e.let("__ar", e.call(lo(e, "lnew"), e.tup())),
                     _loop(
                         e,
                         "__al",
@@ -1095,7 +1095,6 @@ def _array_read(e, k):
         *_elem_lets(e, _first_elem(e)),
         _info(e, "list_of", tm_ref(e, "list", e.v("elem_ref")), "li"),
         e.let("lnew", e.call_m0(e.v("li"), "new")),
-        e.let("lown", e.call_m0(e.v("li"), "own")),
         e.let("mode", e.fld(k, "mode")),
         e.if_only(
             e.eq(e.v("mode"), e.int_of(0)),
@@ -2176,9 +2175,10 @@ def _stream_arms(e):
 def fn_args(e, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARG_MODES): a
     procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
-    `{ctx, inputs, context}` and kin (`inputs`/`context` the value of a single port, a tuple of several, `()` for
-    none; a serial function's input `data` (at the position) and `len` (what remains of the region), its output
-    `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result
+    `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
+    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a
+    function making bytes or text; a serial function's input `data` (at the position) and `len` (what remains of the
+    region), its output `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result
     stored to the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
     elements of the tuple `r` (a binding) stored."""
     ck = e.mb.types_constkey()
@@ -2307,7 +2307,13 @@ def fn_args(e, top):
             *args(e, "gen_args", [("codec", codec_spec(e)), ("scope", "scope"), ("node", "node"), ("mode", "int")]),
             e.let("nid", e.call_m(e.v("codec"), "id_by", key(e, e.fld(e.v("node"), "uid")))),
             e.let("bmut", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "mut")),
+            e.let("bnew", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "new")),
             e.let("rf", e.map_new(ck, e.call(e.mb.types_eresult(), e.mb.types_cve()))),
+            # a function (not a procedure's call) can make byte vecs: the codec's constructor and adopting type
+            e.if_only(
+                e.mb.operator_ge(e.v("mode"), e.int_of(ARG_MODES["serial_read"])),
+                put("bytes_new", S(e, lo(e, "bnew"))),
+            ),
             mode(
                 "call_read",
                 put_i(e.int_of(0), S(e, e.v("__data"))),

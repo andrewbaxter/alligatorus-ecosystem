@@ -63,16 +63,9 @@ from ..net import socket
 from ..target_mb import (
     LLVM,
     TargetKind,
-    body,
+    cf_lib_module,
     const_arg,
-    const_eval_in,
-    errs_t,
     lib_func_dep,
-    loc,
-    ok_cve,
-    ret_m,
-    unwrap_cve_m,
-    xx,
 )
 from . import proto
 
@@ -509,48 +502,7 @@ def module(e):
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
     top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
     top.append(e.let("proto", e.import_local("proto", proto.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    top.append(e.let("client_b", e.call_m(e.v("d"), "const_func", e.s("postgres.client"))))
-    x, members = client_body(e)
-    # The body makes llvm types and dependencies, which throw their misuse to module-level code: the constant function
-    # declares the module-level exception type (what `fn_module_throws` gives a definition function).
-    top.append(
-        e.call_m(
-            e.v("client_b"),
-            "impl",
-            e.rec(
-                p(
-                    "impl_body",
-                    e.stage(
-                        body(
-                            e,
-                            *x,
-                            ret_m(
-                                e,
-                                ok_cve(
-                                    e,
-                                    unwrap_cve_m(
-                                        e,
-                                        const_eval_in(
-                                            e,
-                                            xx(e),
-                                            loc(e),
-                                            e.stage(e.lower(e.rec(*[p(m, e.v(m)) for m in members]))),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
-                p("exception_type", e.option_type_some(errs_t(e))),
-                p("description", e.opt_none(e.mb.types_string())),
-            ),
-        )
-    )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(p("setup", e.fld(e.v("proto"), "setup")), p("client", e.fld(e.v("client_b"), "func")))))
+    cf_lib_module(e, top, "postgres.client", "client", client_body, "proto")
     return top
 
 

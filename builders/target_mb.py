@@ -4757,15 +4757,15 @@ def lib_fn_t(e, lib, params, ret):
     return e.call(e.fld(e.v(lib), "fn"), e.rec(p("params", e.tup(*[e.v(pn) for pn in params])), p("ret", e.v(ret))))
 
 
-def lib_func_dep(e, out, lib, name, params, ty_, body_):
-    """A function dependency `name` (bound in `out`) over the target binding `lib` (a module-level value): its
-    parameters' names, its type `ty_` (an expression) and its body (an expression, staged here).
-    """
+def lib_dep(e, out, lib, factory, name, params, ty_, body_):
+    """A dependency `name` (bound in `out`) made by the target binding `lib`'s `factory` (`func_dep`, `coro_dep`;
+    `lib` a module-level value): its parameters' names, its type `ty_` (an expression) and its body (an expression,
+    staged here)."""
     out.append(
         e.let(
             name,
             e.call(
-                e.fld(e.v(lib), "func_dep"),
+                e.fld(e.v(lib), factory),
                 e.rec(
                     p("name", e.s(name)),
                     p("params", e.tup(*[e.s(pn) for pn in params])),
@@ -4775,6 +4775,62 @@ def lib_func_dep(e, out, lib, name, params, ty_, body_):
             ),
         )
     )
+
+
+def lib_func_dep(e, out, lib, name, params, ty_, body_):
+    """A function dependency (`lib_dep` over `func_dep`)."""
+    lib_dep(e, out, lib, "func_dep", name, params, ty_, body_)
+
+
+def lib_coro_dep(e, out, lib, name, params, ty_, body_):
+    """A coroutine dependency (`lib_dep` over `coro_dep`)."""
+    lib_dep(e, out, lib, "coro_dep", name, params, ty_, body_)
+
+
+def cf_lib_module(e, top, label, name, body_fn, setup_lib):
+    """The tail of a module whose one constant function `name` (`label` its qualified name) makes a library over its
+    argument, the protocol setup of the module `setup_lib` (re-exported as `setup`): the definition set, the
+    function declared and implemented over `body_fn(e)` (the body's host statements, binding the members it
+    yields: llvm types, dependencies and coroutines, whose misuse is thrown to module-level code, so the function
+    declares the module-level exception type; the record of the members, lowered, is its result), the module's
+    record `{setup, <name>}`."""
+    top.append(e.let("d", e.define()))
+    top.append(e.option_type_let())
+    top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s(label))))
+    x, members = body_fn(e)
+    top.append(
+        e.call_m(
+            e.v(name + "_b"),
+            "impl",
+            e.rec(
+                p(
+                    "impl_body",
+                    e.stage(
+                        body(
+                            e,
+                            *x,
+                            ret_m(
+                                e,
+                                ok_cve(
+                                    e,
+                                    unwrap_cve_m(
+                                        e,
+                                        const_eval_in(
+                                            e, xx(e), loc(e), e.stage(e.lower(e.rec(*[p(m, e.v(m)) for m in members])))
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+                p("exception_type", e.option_type_some(errs_t(e))),
+                p("description", e.opt_none(e.mb.types_string())),
+            ),
+        )
+    )
+    top.append(e.finish(e.v("d")))
+    top.append(e.ret(e.rec(p("setup", e.fld(e.v(setup_lib), "setup")), p(name, e.fld(e.v(name + "_b"), "func")))))
 
 
 def composite_parts(e, cv, kind):
@@ -5488,18 +5544,24 @@ def sip_fields(e, siphash_t, extra=()):
     }
 
 
-def sip_hash_dep(e, strict, *args, **kw):
+def sip_hash_dep(e, strict, *args, symbolic=False, **kw):
     """`sip_hash` over a target's function dependency: the module's identities (`sip_key_id`, `sip_fn_id`) and the
     builder's SipHash cell (`sipmod.sip_cell()`: the module's one, handed to every builder: see the design doc, the
     definitions level can construct no object and lowers no shared state); `strict` is the dependency's strict flag
-    for a target that has one (None otherwise)."""
+    for a target that has one (None otherwise); `symbolic` for a target whose dependencies carry their symbol (`sym`,
+    llvm)."""
     cell = e.call_m(e.v("sipmod"), "sip_cell", e.tup())
     return sip_hash(
         e,
         *args,
         key_id=lv(e, "sip_key_id"),
         fn_id=lv(e, "sip_fn_id"),
-        dep_fields=(*([] if strict is None else [p("strict", e.b(strict))]), p("cell", cell), p("sip", cell)),
+        dep_fields=(
+            *([] if strict is None else [p("strict", e.b(strict))]),
+            *([p("sym", sym_of(e, e.s(SIP_NAME), lv(e, "sip_fn_id")))] if symbolic else []),
+            p("cell", cell),
+            p("sip", cell),
+        ),
         **kw,
     )
 

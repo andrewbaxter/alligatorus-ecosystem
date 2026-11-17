@@ -631,9 +631,12 @@ def _delimited_string(m, scope, id_, delimiter):
     return scope.string_utf8(id_, b.output()).output()
 
 
-def _header_lines(m, scope, id_):
+def header_lines(m, scope, id_, presented=True):
     """HTTP header lines up to and including the blank line ending them, as a list of `Header`: the first byte of a
-    line is read as the enum tag (`\\r` for the blank line) and, for a header, put back onto the front of the name."""
+    line is read as the enum tag (`\\r` for the blank line) and, for a header, put back onto the front of the name.
+    The node functions are `header_name_read/write`, `header_value_read/write`, the mirror's `<name>_line_is_end`
+    and, when `presented`, `<name>_headers_read/write` presenting the lines as just the headers (else the lines are
+    the output, the end line last: http/proto.py's on the llvm target)."""
     lines, el = scope.serial().array_until(f"{id_}_lines")
     first = uint(m, el, f"{id_}_first", 1)
     en = el.serial().enum_(f"{id_}_line", "HeaderLine")
@@ -658,6 +661,8 @@ def _header_lines(m, scope, id_):
     is_end = el.derive(f"{id_}_is_end", "bool", f"{m.name}_line_is_end")
     m.connect(en.output(), is_end.input("line"))
     m.connect(is_end.output(), lines.stop())
+    if not presented:
+        return lines.output()
     # the lines presented as just the headers
     headers = scope.custom(id_, "Vec<Header>", f"{m.name}_headers_read", f"{m.name}_headers_write")
     m.connect(lines.output(), headers.input("lines"))
@@ -708,7 +713,7 @@ def _http_body(m, scope, headers, request):
     data_chunks = v.custom("data_chunks", "Vec<Vec<u8>>", "data_chunks_read", "data_chunks_write")
     m.connect(chunks.output(), data_chunks.input("chunks"))
     m.connect(data_chunks.output(), co.field("chunks"))
-    m.connect(_header_lines(m, v, "trailers"), co.field("trailers"))
+    m.connect(header_lines(m, v, "trailers"), co.field("trailers"))
     return en.output()
 
 
@@ -720,7 +725,7 @@ def http_request(m):
     m.connect(_delimited_string(m, scope, "method", b" "), o.field("method"))
     m.connect(_delimited_string(m, scope, "target", b" "), o.field("target"))
     m.connect(_delimited_string(m, scope, "version", b"\r\n"), o.field("version"))
-    headers = _header_lines(m, scope, "headers")
+    headers = header_lines(m, scope, "headers")
     m.connect(headers, o.field("headers"))
     m.connect(_http_body(m, scope, headers, True), o.field("body"))
 
@@ -736,7 +741,7 @@ def http_response(m):
     m.connect(status_raw.output(), status.input("raw"))
     m.connect(status.output(), o.field("status"))
     m.connect(_delimited_string(m, scope, "reason", b"\r\n"), o.field("reason"))
-    headers = _header_lines(m, scope, "headers")
+    headers = header_lines(m, scope, "headers")
     m.connect(headers, o.field("headers"))
     m.connect(_http_body(m, scope, headers, False), o.field("body"))
 

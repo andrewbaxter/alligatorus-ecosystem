@@ -13,8 +13,10 @@ descriptors (`chd_t`; `ed_chd(kind, slot, scale, name)` makes one, owned): `kind
 around the node; `angle`, in degrees: a line from it; `point`, a 2D value: a handle, in the slots `slot` and
 `slot` + 1), the channel `slot`, `scale` (mm per unit), and the name (a constant `str`).
 
-The layer is two owned records. Its state (`ed_t`: a record shared by reference count, shared-wasm.atz; `ed_ref`/
-`ed_mut` its borrow types, which the `ed_*` take; an edit record is borrowed through `ed.effs`, `eff_ref`) holds the
+The layer is two owned records. Its state (`ed_t`: component.shared_record, a record in a cell shared by reference
+count; `ed_sref` a borrow of an owner, which the exported `ed_*` take, each holding the state's guard for the call;
+another module borrows an edit record through `ed.effs` under the state's reader, `ed_rguard`, as `ed_ref`,
+`eff_ref`; the editor's callable is shared apart, called by a control's closure with the state released) holds the
 store share, the section, the descriptors, the edits, the selection and drag state, the status label and the
 controls' elements (`geom_sel`, `interp_sel`: the geometry and interpolation selects the handlers read). The component
 (`edc_t`, what `ed_new(st, key, chans, parent, sm, changed)` makes with its controls in `parent` and yields) holds
@@ -134,7 +136,7 @@ SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in 
 NODE_FIXED = [("col", c) for c in NODE_COLUMNS] + [("geom", None)]
 
 TYPE_EXPORTS = (
-    ["ed_t", "ed_ref", "ed_mut", "edc_t", "eff_ref", "chk_t"]
+    ["ed_t", "ed_sref", "ed_ref", "ed_rguard", "edc_t", "eff_ref", "chk_t"]
     + ["chk_" + kind for kind in KINDS]
     + ["chds_" + f for f in ["t", "raw", "new", "ref", "mut"]]
 )
@@ -155,7 +157,7 @@ EXPORTS = [
 
 
 def module(e):
-    k = Kit(e)
+    k = component.StateKit(e, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
     x = []
     k.bind(x)
     imports(
@@ -177,6 +179,7 @@ def module(e):
         ("math", math_wasm.FILE),
         ("closure", closure_wasm.FILE),
         ("shared", "shared-wasm.atz"),
+        ("cell", "cell-wasm.atz"),
         ("mem", editor_mem.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
@@ -199,17 +202,15 @@ def module(e):
         x,
         "canvas",
         [
-            "cv_raw",
-            "cv_ref",
-            "cv_mut",
+            "cv_sref",
             "rect_t",
             "rect_opt_t",
             "rect_opt_some",
             "rect_opt_none",
         ],
     )
-    use(e, x, "smooth", ["sm_t", "sm_own", "sm_clone", "sm_ref", "sm_mut", "fit_ref"])
-    use(e, x, "state", ["st_t", "st_ref", "st_mut", "sec_t"])
+    use(e, x, "smooth", ["sm_t", "sm_sref", "sm_clone", "sm_ref", "sm_rguard", "fit_ref"])
+    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
     use(e, x, "spline", SPLINE_TYPES)
     enum(e, x, "chk", KINDS)
     enum(e, x, "dragkind", DRAG_KINDS)
@@ -269,12 +270,14 @@ def module(e):
             ("label", "el_t"),
             ("geom_sel", "select_t"),
             ("interp_sel", "select_t"),
-            ("changed", "ev_cb_t"),
             ("version", "t_i32"),
         ],
     )
+    # the editor's callable, shared apart from the state: a control's closure calls it with the state released
+    # (the editor then reads the layer again)
+    component.shared_cell(e, x, "chg", "ev_cb_t")
     # the component: the controls (dropped first, in order: the geometry and interpolation selects, the reset
-    # button) and the state's owner
+    # button), the state's owner and the editor's callable
     record(
         e,
         x,
@@ -284,7 +287,18 @@ def module(e):
             ("interp_l", "listener_t"),
             ("reset", "button_t"),
             ("state", "ed_t"),
+            ("chg", "chg_t"),
         ],
+    )
+    # the controls as `ed_new` makes them under the state's writer
+    x.append(
+        e.let(
+            "edctl_t",
+            e.call(
+                e.fld(e.v("wasm"), "record"),
+                e.rec(p("geom_l", e.v("listener_t")), p("interp_l", e.v("listener_t")), p("reset", e.v("button_t"))),
+            ),
+        )
     )
     for bind, kind, iface, member in HOOKS:
         x.append(
@@ -491,7 +505,7 @@ def module(e):
         x,
         "ed_read",
         ["st", "sec", "id", "sp"],
-        ["st_ref", "sec_t", "t_i32", "spline_mut"],
+        ["st_sref", "sec_t", "t_i32", "spline_mut"],
         "t_bool",
         e.match_of(
             S("st_get", v("st"), v("sec"), v("id")),
@@ -501,7 +515,7 @@ def module(e):
                 "some",
                 e.seq(
                     SP("sp_clear", v("sp")),
-                    e.let("p", J("jp_new", v("text"))),
+                    e.let("p", J("jp_new", k.bytes_str(v("text")))),
                     *read_object(
                         k,
                         e,
@@ -591,7 +605,7 @@ def module(e):
         x,
         "ed_write",
         ["ed", "sm", "id"],
-        ["ed_mut", "sm_ref", "t_i32"],
+        ["ed_mut", "sm_sref", "t_i32"],
         "t_void",
         with_sp(
             v("id"),
@@ -712,7 +726,7 @@ def module(e):
         x,
         "ed_sync",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_void",
         e.seq(
             # edited strokes rebuild
@@ -799,9 +813,11 @@ def module(e):
                     ),
                     k.if_(
                         k.not_(e.fld(v("ea"), "own")),
-                        # the smoothing layer's fit, borrowed through its map
-                        e.match_of(
-                            k.m(e.fld(v("sm"), "fits"), "get", v("id")),
+                        # the smoothing layer's fit, borrowed through its map (its reader held)
+                        e.seq(
+                            *component.guarded(e, k, "sm", v("sm"), "smr", "ref"),
+                            e.match_of(
+                            k.m(e.fld(v("smr"), "fits"), "get", v("id")),
                             "fpl",
                             None,
                             p(
@@ -813,6 +829,7 @@ def module(e):
                                 ),
                             ),
                             p("none", trap(e)),
+                        ),
                         ),
                     ),
                     SP("sp_prepare", e.fld(v("ea"), "sp"), e.fld(v("ea"), "segs")),
@@ -850,7 +867,7 @@ def module(e):
         x,
         "ed_stale",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_void",
         e.seq(
             e.let("i", k.i32(0)),
@@ -859,7 +876,7 @@ def module(e):
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
                 e.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
                 e.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
-                e.let("p", J("jp_new", v("text"))),
+                e.let("p", J("jp_new", k.bytes_str(v("text")))),
                 e.let("base", f(0)),
                 *read_object(
                     k,
@@ -915,7 +932,7 @@ def module(e):
         x,
         "ed_on_geom",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_bool",
         with_selection(
             k.set(
@@ -928,7 +945,7 @@ def module(e):
         x,
         "ed_on_interp",
         ["ed", "sm"],
-        ["ed_mut", "sm_ref"],
+        ["ed_mut", "sm_sref"],
         "t_bool",
         with_selection(
             *chd_at(ed("active")),
@@ -958,16 +975,20 @@ def module(e):
     )
 
     # The controls' closures (editor-ui's `ev_cb`): each owns a share of the layer's state (and of the smoothing
-    # layer's, which writing an edit reads) and runs its handler; when it changed the document the editor's
-    # `changed` gets the event, else the event is released.
+    # layer's, which writing an edit reads) and of the editor's callable, and runs its handler (the state's writer
+    # held); when it changed the document the editor's `changed` gets the event (the state released: the editor
+    # reads the layer again), else the event is released.
     for name, handler, with_sm in [
         ("geom_make", "ed_on_geom", True),
         ("interp_make", "ed_on_interp", True),
         ("reset_make", "ed_on_reset", False),
     ]:
         cap = e.fld(e.v("self"), "ed")
-        call = k.dcall(handler, cap, e.fld(e.v("self"), "sm")) if with_sm else k.dcall(handler, cap)
-        captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else [])
+        handled = k.dcall(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.dcall(handler, v("ed"))
+        call = e.mb.labeled(
+            "__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled))
+        )
+        captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else []) + [p("chg", e.v("chg_t"))]
         x.append(
             e.let(
                 name,
@@ -982,9 +1003,8 @@ def module(e):
                                 e.stage(
                                     k.ifelse(
                                         call,
-                                        e.call(
-                                            e.fld(e.fld(cap, "changed"), "call"),
-                                            k.m(e.v("arg"), "move", e.tup()),
+                                        component.notify(
+                                            e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
                                         ),
                                         e.seq(
                                             e.let(
@@ -1003,11 +1023,10 @@ def module(e):
         )
 
     def closure(name, with_sm=True):
-        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`)."""
-        captures = [p("ed", component.share(e, k, "ed", v("ed")))]
-        if with_sm:
-            captures.append(p("sm", component.share(e, k, "sm", v("sm"))))
-        return component.closure(e, k, name, e.rec(*captures))
+        """An owned closure owning a share of the layer's state (and of the smoothing layer's, `sm`) and of the
+        editor's callable (in `ed_new`)."""
+        extra = [("sm", component.share(e, k, "sm", v("sm")))] if with_sm else []
+        return component.notifying_closure(e, k, name, "ed", extra)
 
     def select_el(text, name, options):
         """Statements making the select `name`'s element with `options` in `parent`, bound as `<name>_sel` (the
@@ -1028,15 +1047,16 @@ def module(e):
         x,
         "ed_new",
         ["st", "key", "chans", "parent", "sm", "changed"],
-        ["st_mut", "str_t", "chds_t", "node_ref", "sm_ref", "ev_cb_t"],
+        ["st_sref", "str_t", "chds_t", "node_ref", "sm_sref", "ev_cb_t"],
         "edc_t",
         e.seq(
             e.let("label", U("el", v("parent"), ts("t_div"), ts("c_status"))),
             *select_el("t_geom", "geom", ["g%d" % i for i in range(len(GEOMS))]),
             *select_el("t_interp", "interp", ["i%d" % i for i in range(len(INTERPS))]),
             e.let("sec", S("st_section", v("st"), v("key"))),
+            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
             e.let(
-                "ed",
+                "ed_o",
                 component.shared_new(
                     e,
                     k,
@@ -1055,30 +1075,34 @@ def module(e):
                         ("label", k.m(v("label"), "move", e.tup())),
                         ("geom_sel", k.m(v("geom_sel"), "move", e.tup())),
                         ("interp_sel", k.m(v("interp_sel"), "move", e.tup())),
-                        ("changed", k.m(v("changed"), "move", e.tup())),
                         ("version", k.i32(0)),
                     ],
                 ),
             ),
-            # the controls' listeners and the button, each with a closure sharing the state, then the component
-            # record once
-            select_listener("geom"),
-            select_listener("interp"),
+            # the controls' listeners and the button, each with a closure sharing the state (the selects reached
+            # under the state's writer, which ends with the block), then the component record once
             e.let(
-                "reset",
-                U(
-                    "button",
-                    v("parent"),
-                    ts("t_reset"),
-                    closure("reset_make", with_sm=False),
+                "ctl",
+                component.made_under(
+                    e,
+                    k,
+                    "ed",
+                    v("ed_o"),
+                    "ed",
+                    "edctl_t",
+                    ["geom_l", "interp_l", "reset"],
+                    select_listener("geom"),
+                    select_listener("interp"),
+                    e.let("reset", U("button", v("parent"), ts("t_reset"), closure("reset_make", with_sm=False))),
                 ),
             ),
             e.ret(
                 k.call(
                     "edc_make",
                     e.rec(
-                        *[p(c, k.m(v(c), "move", e.tup())) for c in ["geom_l", "interp_l", "reset"]],
-                        p("state", k.m(v("ed"), "move", e.tup())),
+                        *[p(c, e.fld(v("ctl"), c)) for c in ["geom_l", "interp_l", "reset"]],
+                        p("state", k.m(v("ed_o"), "move", e.tup())),
+                        p("chg", k.m(v("chg_o"), "move", e.tup())),
                     ),
                 )
             ),
@@ -1144,7 +1168,7 @@ def module(e):
         x,
         "ed_pointer",
         ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_mut", "cv_ref", "pointer_t"],
+        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         e.seq(
             e.let("kind", e.fld(v("ptr"), "kind")),
@@ -1484,7 +1508,7 @@ def module(e):
         x,
         "ed_insert",
         ["ed", "sm", "cv", "ptr"],
-        ["ed_mut", "sm_mut", "cv_ref", "pointer_t"],
+        ["ed_mut", "sm_sref", "cv_sref", "pointer_t"],
         "t_bool",
         e.seq(
             e.let("wx", e.fld(v("ptr"), "x")),
@@ -1563,7 +1587,7 @@ def module(e):
         x,
         "ed_key",
         ["ed", "sm", "ev"],
-        ["ed_mut", "sm_mut", "event_ref"],
+        ["ed_mut", "sm_sref", "event_ref"],
         "t_bool",
         e.seq(
             e.let("key", U("key", v("ev"))),
@@ -1605,7 +1629,7 @@ def module(e):
         x,
         "ed_glyph",
         ["cv", "ch", "x", "y", "v0", "v1"],
-        ["cv_mut", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
+        ["cv_sref", "chd_ref", "t_f64", "t_f64", "t_f64", "t_f64"],
         "t_void",
         e.seq(
             e.let("scale", cd("scale")),
@@ -1662,7 +1686,7 @@ def module(e):
         x,
         "ed_draw",
         ["ed", "cv", "alpha"],
-        ["ed_mut", "cv_mut", "t_f64"],
+        ["ed_mut", "cv_sref", "t_f64"],
         "t_void",
         e.seq(
             e.let("px", k.div(e.n(1), C("cv_scale", v("cv")))),
@@ -1824,4 +1848,5 @@ def module(e):
             ),
         ),
     )
+    k.finish(x)
     return library(e, x, TYPE_EXPORTS, EXPORTS)

@@ -78,6 +78,17 @@ class Io:
         k = self.k
         return self._await(k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode))
 
+    def resolve(self, host, port):
+        """Resolves `host` (a NUL-terminated name or address) and `port`: an `ex.resolved` union, `addrs` the owned
+        address list or `err` the status."""
+        k = self.k
+        return self._await(k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port))
+
+    def tcp_connect(self, stream, addrs, i, ms):
+        """Connects the fresh TCP `stream` to address `i` of `addrs` (an `ex.addrs`) within `ms` milliseconds: 0,
+        `uv.e_timedout` or an error."""
+        return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addrs, i, ms))
+
     def read(self, stream, buf, at, len_):
         """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at`: the byte count, `uv.e_eof` or an
         error."""

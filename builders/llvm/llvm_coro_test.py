@@ -14,7 +14,7 @@ number of failed checks.
 """
 
 from .. import target_mb as tm
-from ..apps import fails_check, func, llvm_setup
+from ..apps import fails_check, frame_dep, func, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 
@@ -71,13 +71,7 @@ def module(e, mode=APP):
         return func(e, "llvm", "ll", name, [param], fn_t, body_, kind="coro_fn")
 
     def frame(co):
-        return e.let(
-            co + "_frame",
-            e.call(
-                e.fld(e.v("llvm"), "alloc_dep"),
-                e.rec(e.p("name", e.s(co + "_frame")), e.p("ty", e.fld(e.v(co), "frame_t"))),
-            ),
-        )
+        return frame_dep(e, co)
 
     def try_(body_, name, exc_t, catch_body):
         return e.mb.try_catch_finally(body_, (name, exc_t, catch_body), None)

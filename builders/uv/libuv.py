@@ -3,7 +3,8 @@
 Handles and requests are opaque here: their sizes come from `uv_handle_size`/`uv_req_size` at runtime and their user
 data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents
 as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
-(`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`). Callbacks are
+(`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`), `addrinfo`
+(`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
 `ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
 run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal numbers
 (Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor-uv.atz is the typed layer over it.
@@ -37,6 +38,10 @@ EXTERNS = [
     Extern("uv_tcp_init", ["pv", "pv"], "i32", False),
     Extern("uv_tcp_bind", ["pv", "p_sockaddr_in", "u32"], "i32", False),
     Extern("uv_tcp_nodelay", ["pv", "i32"], "i32", False),
+    Extern("uv_tcp_connect", ["pv", "pv", "pv", "pv"], "i32", False),
+    Extern("uv_tcp_getsockname", ["pv", "pv", "pv"], "i32", False),
+    Extern("uv_getaddrinfo", ["pv", "pv", "pv", "pu8", "pu8", "pv"], "i32", False),
+    Extern("uv_freeaddrinfo", ["pv"], "void", False),
     Extern("uv_ip4_addr", ["pu8", "i32", "p_sockaddr_in"], "i32", False),
     Extern("uv_pipe_init", ["pv", "pv", "i32"], "i32", False),
     Extern("uv_pipe_open", ["pv", "i32"], "i32", False),
@@ -84,7 +89,22 @@ STRUCTS = [
         "sockaddr_in",
         [_Field("family", "u16"), _Field("port", "u16"), _Field("addr", "u32"), _Field("zero", "u64")],
     ),
+    (
+        "addrinfo",
+        [
+            _Field("flags", "i32"),
+            _Field("family", "i32"),
+            _Field("socktype", "i32"),
+            _Field("protocol", "i32"),
+            _Field("addrlen", "u32"),
+            _Field("addr", "pv"),
+            _Field("canonname", "pu8"),
+            _Field("next", "pv"),
+        ],
+    ),
 ]
+# The size of `struct sockaddr_storage`: a block any socket address fits.
+SOCKADDR_STORAGE = 128
 
 KONSTS = [
     # uv_handle_type
@@ -96,9 +116,15 @@ KONSTS = [
     ("handle_signal", 16),
     ("handle_file", 17),
     # uv_req_type
+    ("req_connect", 2),
     ("req_write", 3),
     ("req_shutdown", 4),
     ("req_fs", 6),
+    ("req_getaddrinfo", 8),
+    # address families and socket types (`addrinfo` hints)
+    ("af_unspec", 0),
+    ("sock_stream", 1),
+    ("sockaddr_storage", SOCKADDR_STORAGE),
     # uv_run_mode
     ("run_default", 0),
     ("run_once", 1),
@@ -115,6 +141,8 @@ KONSTS = [
     ("e_mfile", -24),
     ("e_nametoolong", -36),
     ("e_timedout", -110),
+    ("e_connrefused", -111),
+    ("e_ai_noname", -3008),
     # uv_fs_open flags (Linux) and the file kind bits of `stat.mode`
     ("o_rdonly", 0),
     ("o_wronly", 1),

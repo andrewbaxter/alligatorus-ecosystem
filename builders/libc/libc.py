@@ -27,6 +27,7 @@ EXTERNS = [
     Extern("fabs", ["f64"], "f64", False),
     Extern("memset", ["pv", "i32", "u64"], "pv", False),
     Extern("memcpy", ["pv", "pv", "u64"], "pv", False),
+    Extern("memmove", ["pv", "pv", "u64"], "pv", False),
     Extern("puts", ["pu8"], "i32", False),
     Extern("getchar", [], "i32", False),
     Extern("putchar", ["i32"], "i32", False),

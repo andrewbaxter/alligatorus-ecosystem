@@ -405,13 +405,13 @@ class App:
             "doc_ptr",
             [],
             "fn_ret_i32_t",
-            self.with_app(k.ret(k.addr(e.fld(k.lib("state", "st_doc", self.st()), "data")))),
+            self.with_app(k.ret(k.lib("state", "st_doc_addr", self.st()))),
         )
         self.export(
             "doc_len",
             [],
             "fn_ret_i32_t",
-            self.with_app(k.ret(e.fld(k.lib("state", "st_doc", self.st()), "len"))),
+            self.with_app(k.ret(k.lib("state", "st_doc_len", self.st()))),
         )
         self.export(
             "on_doc",

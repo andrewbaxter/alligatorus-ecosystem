@@ -38,10 +38,10 @@ def module(e):
             return check_utf8(k, e, s, t)
 
         def doc_is(t):
-            return same(S("st_doc", v("st")), t)
+            return [e.seq(e.let("__d", S("st_doc", v("st"))), *same(v("__d"), t))]
 
         def level_is(t):
-            return same(S("st_level_text", v("st")), t)
+            return [e.seq(e.let("__l", S("st_level_text", v("st"))), *same(v("__l"), t))]
 
         def has(opt):
             return e.match_of(opt, "o", None, p("some", k.i32(1)), p("none", k.i32(0)))
@@ -74,8 +74,7 @@ def module(e):
             k.check(S("st_commit", v("st"))),
             *doc_is('{"a":{"1":{"x":2}},"bb":{"2":"s"}}'),
             *level_is('[["a",1,{"x":1},{"x":2}],["a",3,[2],null]]'),
-            e.let("l2", buf("")),
-            k.m(v("l2"), "extend", S("st_level_text", v("st"))),
+            e.let("l2", S("st_level_text", v("st"))),
             S("st_changed_clear", v("st"), v("a")),
             S("st_level", v("st"), k.bytes_str(v("l2")), k.b(False)),
             *doc_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),

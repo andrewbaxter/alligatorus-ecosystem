@@ -56,9 +56,7 @@ CHANNELS = [
 PCHAN = {c: ("time" if c == "t" else c) for c in CHANNELS}
 
 CANVAS_TYPES = [
-    "cv_raw",
-    "cv_ref",
-    "cv_mut",
+    "cv_sref",
     "rect_t",
     "rect_opt_t",
     "rect_opt_some",
@@ -103,7 +101,7 @@ def module(e):
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "canvas", CANVAS_TYPES)
-    use(e, x, "state", ["st_t", "st_mut", "sec_t"])
+    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
     enum(e, x, "pchan", [PCHAN[c] for c in CHANNELS])
     record(e, x, "point", [(c, "opt_f64_t") for c in CHANNELS])
     vec(e, x, "points", "point_t")
@@ -190,7 +188,7 @@ def module(e):
         x,
         "rec_new",
         ["st", "key"],
-        ["st_mut", "str_t"],
+        ["st_sref", "str_t"],
         "rc_t",
         e.seq(
             e.let("sec", S("st_section", v("st"), v("key"))),
@@ -344,7 +342,7 @@ def module(e):
                         "some",
                         e.seq(
                             e.let("sr", new_stroke(v("id"))),
-                            e.let("p", J("jp_new", v("text"))),
+                            e.let("p", J("jp_new", k.bytes_str(v("text")))),
                             *[e.let("f_" + c, k.call("opt_f64_none", e.tup())) for c in CHANNELS],
                             *read_object(
                                 k,
@@ -536,7 +534,7 @@ def module(e):
         x,
         "rec_draw_stroke",
         ["s", "cv", "alpha"],
-        ["stroke_ref", "cv_mut", "t_f64"],
+        ["stroke_ref", "cv_sref", "t_f64"],
         "t_void",
         k.for_(
             "j",
@@ -565,7 +563,7 @@ def module(e):
         x,
         "rec_draw",
         ["rc", "cv", "alpha"],
-        ["rc_ref", "cv_mut", "t_f64"],
+        ["rc_ref", "cv_sref", "t_f64"],
         "t_void",
         e.seq(
             k.for_(

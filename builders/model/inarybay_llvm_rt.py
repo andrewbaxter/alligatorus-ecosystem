@@ -100,13 +100,26 @@ def _at(e, ptr, i):
 
 def types(e, x):
     """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`; the
-    conversions `ptr_cast` and `ptr_to_int`."""
+    conversions `ptr_cast` and `ptr_to_int`; `t_scratch`, the stack block a float's bytes go through (a struct of
+    one i64: 8 bytes, 8-byte aligned)."""
     for name in PRIMS:
         x.append(e.let("t_" + name, e.fld(e.v("lib"), name)))
     for name, elem in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(elem))))
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
     x.append(e.let("ptr_to_int", e.fld(e.v("lib"), "ptr_to_int")))
+    x.append(
+        e.let(
+            "t_scratch",
+            e.call(
+                e.fld(e.v("lib"), "struct"),
+                e.rec(
+                    p("name", e.s("iby.scratch")),
+                    p("fields", e.tup(e.call(e.fld(e.v("lib"), "field"), e.rec(p("key", e.s("w")), p("ty", e.v("t_i64")))))),
+                ),
+            ),
+        )
+    )
 
 
 def errors(e, x):
@@ -193,26 +206,19 @@ def _bodies(e):
             mb.operator_mod(pos, e.n(8)),
         )
 
-    def scratch(size):
-        """Statements binding `tm`, a heap block of `size` bytes (libc's `malloc`; a failed allocation traps: a
-        value in a register has no address, so the bytes go through memory), and `t`, it as a byte pointer."""
+    def scratch():
+        """Statements binding `tm`, a zeroed stack block a float fits (a value in a register has no address, so the
+        bytes go through memory), and `t`, its address as a byte pointer."""
         return [
-            e.let("tm", e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(size))),
-            e.if_only(
-                e.eq(conv(e, lo(e, "ptr_to_int"), e.v("tm"), lo(e, "t_i64")), _c(e, 0, "t_i64")),
-                e.call(e.lower(e.fld(e.v("lib"), "trap")), e.tup()),
-            ),
-            e.let("t", conv(e, lo(e, "ptr_cast"), e.v("tm"), lo(e, "t_pu8"))),
+            e.let("tm", e.call(e.lower(e.fld(e.v("values"), "zero")), lo(e, "t_scratch"))),
+            e.let("t", e.call(e.lower(e.fld(e.v("lib"), "addr_of")), e.rec(p("value", e.v("tm")), p("to", lo(e, "t_pu8"))))),
         ]
-
-    def unscratch():
-        return e.call(e.lower(e.fld(e.v("c"), "free")), e.v("tm"))
 
     def f_get(fty, pty, size):
         """A float of `size` bytes read through an aligned scratch block (reversed when big-endian)."""
         return body(
             e,
-            *scratch(size),
+            *scratch(),
             i0("i"),
             _while(
                 e,
@@ -226,7 +232,6 @@ def _bodies(e):
             ),
             e.let("r", ptr_at(e, conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, pty)), e.n(0))),
             e.let("rv", mb.as_(e.v("r"), lo(e, fty))),
-            unscratch(),
             ret_m(e, e.v("rv")),
         )
 
@@ -234,7 +239,7 @@ def _bodies(e):
         """A float of `size` bytes written through a scratch block (reversed when big-endian)."""
         return body(
             e,
-            *scratch(size),
+            *scratch(),
             mb.set(ptr_at(e, conv(e, lo(e, "ptr_cast"), e.v("t"), lo(e, pty)), e.n(0)), e.v("v")),
             i0("i"),
             _while(
@@ -247,7 +252,6 @@ def _bodies(e):
                 ),
                 _inc(e, "i"),
             ),
-            unscratch(),
         )
 
     return {

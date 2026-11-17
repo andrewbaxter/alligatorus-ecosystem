@@ -1,0 +1,5 @@
+{
+  "module": "../../code/llvm/llvm-coro-dep-test.atz",
+  "mode": "run",
+  "stdout": ""
+}
