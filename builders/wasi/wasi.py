@@ -1,8 +1,10 @@
-"""wasi-0.1.atz: WASI preview1 function types, derived from the upstream witx spec.
+"""wasi-0.1.atz / wasi-0.1-llvm.atz: WASI preview1 function types, derived from the upstream witx spec, one module per
+target from this builder (the wat target's types, or the llvm target's: an llvm app for a wasm32 configuration
+imports WASI's functions with them, `llvm.import_fn`).
 
-Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its wasm
-function type (a constant: an app passes `wasi.fd_write_t` to `import_fn` directly). The spec is parsed when
-this module is built, and the export record is built from the parsed names by a const function, with the
+Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its function type
+in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_fn` directly). The spec is parsed
+when this module is built, and the export record is built from the parsed names by a const function, with the
 compiler's expression constructors.
 """
 
@@ -46,6 +48,12 @@ MODULE = "wasi_snapshot_preview1"
 SPEC_REPO = "https://github.com/WebAssembly/WASI"
 
 SPEC_COMMIT = "fae981bae14809d91f9bc2d63852d461f331d161"
+
+WASM = "wasm"
+LLVM = "llvm"
+FILES = {WASM: "wasi-0.1.atz", LLVM: "wasi-0.1-llvm.atz"}
+# The target module whose types the function types are made of.
+TARGETS = {WASM: "wat-2.0.atz", LLVM: "llvm-ir-22.atz"}
 
 
 def _fn_def(e, out, name, arg_type, ret):
@@ -92,16 +100,16 @@ def _is_ref(e, atom):
     return hf(e, "h_is_ref", atom)
 
 
-def _wasm_field(e, name):
-    return e.fld(e.lower_v("wasm"), name)
+def _target_field(e, name):
+    return e.fld(e.lower_v("target"), name)
 
 
-def _wasm_type(e, name):
-    return e.mb.as_(_wasm_field(e, name), ty(e))
+def _target_type(e, name):
+    return e.mb.as_(_target_field(e, name), ty(e))
 
 
 def _ptr_of(e, pointee):
-    return e.call(_wasm_field(e, "h_ptr"), pointee)
+    return e.call(_target_field(e, "h_ptr"), pointee)
 
 
 def _value_type(e, node):
@@ -228,9 +236,9 @@ def _exports_const_fn(e, x):
     const_fn(e, x, "exports_b", "wasi.exports", body(e, *parts))
 
 
-def module(e):
+def module(e, kind):
     x = []
-    x.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
+    x.append(e.let("target", e.import_local(kind, TARGETS[kind])))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     def_obj(
@@ -511,7 +519,7 @@ def module(e):
 
     _fn_def(e, x, "h_scalar", str_(e), ty(e))
     cases = []
-    for witx_name, wasm_name in [
+    for witx_name, target_name in [
         ("u8", "u8"),
         ("u16", "u16"),
         ("u32", "u32"),
@@ -524,7 +532,7 @@ def module(e):
         ("f32", "f32"),
         ("f64", "f64"),
     ]:
-        cases.append(e.if_only(e.eq(e.v("arg"), e.s(witx_name)), ret_m(e, _wasm_type(e, wasm_name))))
+        cases.append(e.if_only(e.eq(e.v("arg"), e.s(witx_name)), ret_m(e, _target_type(e, target_name))))
     cases.append(e.mb.panic(e.cat(e.s("witx: not a scalar type: "), e.v("arg"))))
     fn_impl(e, x, "h_scalar", body(e, *cases))
     _fn_def(e, x, "h_value_type", e.rec(p("types", _types_t(e)), p("node", _sx_t(e))), ty(e))
@@ -567,10 +575,10 @@ def module(e):
             ),
             e.let("wt", e.call_m(a(e, "types"), "get", e.v("atom"))),
             e.let("kind", _kind_of(e, e.v("wt"))),
-            e.if_only(e.eq(e.v("kind"), e.s("handle")), ret_m(e, _wasm_type(e, "i32"))),
+            e.if_only(e.eq(e.v("kind"), e.s("handle")), ret_m(e, _target_type(e, "i32"))),
             e.if_only(
                 or_b(e, e.eq(e.v("kind"), e.s("record")), e.eq(e.v("kind"), e.s("union"))),
-                ret_m(e, _wasm_type(e, "void")),
+                ret_m(e, _target_type(e, "void")),
             ),
             e.if_only(
                 e.eq(e.v("kind"), e.s("list")),
@@ -607,14 +615,14 @@ def module(e):
             e.if_else(
                 e.eq(e.v("atom"), e.s("string")),
                 e.seq(
-                    push(e, a(e, "out"), _ptr_of(e, _wasm_field(e, "u8"))),
-                    push(e, a(e, "out"), _wasm_field(e, "u32")),
+                    push(e, a(e, "out"), _ptr_of(e, _target_field(e, "u8"))),
+                    push(e, a(e, "out"), _target_field(e, "u32")),
                 ),
                 e.if_else(
                     e.v("is_list"),
                     e.seq(
-                        push(e, a(e, "out"), _ptr_of(e, _wasm_field(e, "void"))),
-                        push(e, a(e, "out"), _wasm_field(e, "u32")),
+                        push(e, a(e, "out"), _ptr_of(e, _target_field(e, "void"))),
+                        push(e, a(e, "out"), _target_field(e, "u32")),
                     ),
                     push(e, a(e, "out"), _value_type(e, e.v("tn"))),
                 ),
@@ -756,7 +764,7 @@ def module(e):
                                 e.tup(
                                     e.v("name"),
                                     e.call(
-                                        _wasm_field(e, "h_fn"),
+                                        _target_field(e, "h_fn"),
                                         e.rec(
                                             p("params", e.v("params")),
                                             p(
@@ -764,7 +772,7 @@ def module(e):
                                                 e.if_else(
                                                     e.fld(e.v("ret"), "v", "is_some"),
                                                     e.fld(e.v("ret"), "v", "value"),
-                                                    _wasm_type(e, "void"),
+                                                    _target_type(e, "void"),
                                                 ),
                                             ),
                                         ),
