@@ -1,20 +1,25 @@
-"""webidl-events-test-llvm.atz: webidl-events-test.atz on the llvm target (wasm32-browser): typed WebIDL callbacks and
-the intrinsics. A callback is a function dependency of the callback's signature behind an object pointer (the
-`(call, object)` pair a callback hook takes, the call a pointer to the function type): `_start` creates a canvas and listens for `pointerdown` and `keydown`
-on the body, both listeners over one heap struct holding the canvas, body and a number input's handles. The pointer
-listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
+"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: webidl-events-test.atz on the llvm target
+(wasm32-browser): typed WebIDL callbacks and the intrinsics, one module per way of making the callbacks. In
+webidl-events-test-llvm.atz a callback is a function dependency of the callback's signature behind an object pointer
+(the `(call, object)` pair a callback hook takes, the call a pointer to the function type) the program makes itself:
+`_start` creates a canvas and listens for `pointerdown` and `keydown` on the body, both listeners over one heap struct
+holding the canvas, body and a number input's handles. In webidl-events-test-closure-llvm.atz each listener is a
+closure (closure-llvm.atz, `callback_of`) owning its captures: the pointer listener the canvas, a duplicate of the
+body and the number input, the key listener a duplicate of the body. The pointer listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
 `pressure + 1` into `data-q` (each the number input's `value` once its `valueAsNumber` is set: a number's text without
 libc's stdio, whose FILE machinery would import WASI's fd functions, which a browser does not provide), reads `data-p`
 back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
-body's `data-key` attribute (tests/web/webidl-events-test-llvm.att)."""
+body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/webidl-events-test-closure-llvm.att)."""
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..llvm.llvm_config import config_select
 from . import webidl_events_test
 from .webidl_events_test import KEY_CAP
+from ..collections import closure_wasm
+from ..target_mb import LLVM
 
 NUM_CAP = 32
 HOOKS = webidl_events_test.HOOKS + [
@@ -26,7 +31,12 @@ HANDLES = webidl_events_test.HANDLES + [("num_h", "HTMLInputElement")]
 STRINGS = webidl_events_test.STRINGS + ["input", "number"]
 
 
-def module(e):
+# How the listeners are made: function dependencies over a struct the program allocates, or closures.
+PAIR = "pair"
+CLOSURE = "closure"
+
+
+def module(e, mode):
     top = [config_select(e, "wasm32-browser")]
     k = Kit(e)
     k.bind(top)
@@ -36,6 +46,8 @@ def module(e):
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    if mode == CLOSURE:
+        top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
     # the options of the hooks' optional arguments: a text, any handle (a callback interface's is one)
     top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
     top.append(e.let("any_h", e.call(e.fld(v("webidl"), "handle_any"), e.tup())))
@@ -48,9 +60,15 @@ def module(e):
     top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
     # the callback signature behind the object pointer: the owned event in, nothing out
     top.append(e.let("t_ev", e.fld(v("ev_h"), "type")))
-    top.append(e.let("ev_cb_t", k.fn_t(["t_pv", "t_ev"], "t_void")))
-    # the call's reference a callback hook takes: a pointer to the function type
-    top.append(e.let("t_pev_cb", k.ptr_t("ev_cb_t")))
+    if mode == PAIR:
+        top.append(e.let("ev_cb_t", k.fn_t(["t_pv", "t_ev"], "t_void")))
+        # the call's reference a callback hook takes: a pointer to the function type
+        top.append(e.let("t_pev_cb", k.ptr_t("ev_cb_t")))
+    else:
+        top.append(
+            e.let("ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void")))))
+        )
+        top.append(e.let("ev_cb_t", e.fld(v("ev_cb"), "type")))
     # what the listeners share: the canvas and the body handles, kept for the page's lifetime
     top.append(e.let("t_caps", k.struct_t("caps", [("canvas", "t_i32"), ("body", "t_i32"), ("num", "t_i32")])))
     top.append(e.let("t_pcaps", k.ptr_t("t_caps")))
@@ -68,8 +86,37 @@ def module(e):
         return [k.cstr("s_" + name), k.num(len(name.encode()), "t_u32")]
 
     def caps(field):
-        """The handle the shared struct holds in `field`, as the raw handle of its interface."""
-        return e.mb.as_(k.fld(k.cast(v("obj"), "t_pcaps"), field), k.lof(field + "_h", "raw"))
+        """The handle the listener holds in `field` (the shared struct's, or the closure's capture), as the raw handle
+        of its interface."""
+        if mode == PAIR:
+            return e.mb.as_(k.fld(k.cast(v("obj"), "t_pcaps"), field), k.lof(field + "_h", "raw"))
+        return e.mb.as_(e.fld(v("self"), field), k.lof(field + "_h", "raw"))
+
+    # the listener's event: the dependency's parameter, the closure's argument
+    ev = v("ev" if mode == PAIR else "arg")
+
+    def listener(name, captures, *stmts):
+        """The listener `name` over the event: a dependency (`obj` the shared struct), or the closure constructor
+        `<name>_make` over the `captures` (handle names)."""
+        if mode == PAIR:
+            k.dep(top, name, ["obj", "ev"], ["t_pv", "t_ev"], "t_void", *stmts)
+            return
+        top.append(
+            e.let(
+                name + "_make",
+                e.fld(
+                    e.call(
+                        e.fld(v("closure"), "new"),
+                        e.rec(
+                            e.p("callable", v("ev_cb_t")),
+                            e.p("capture", e.rec(*[e.p(c, e.fld(v(c + "_h"), "type")) for c in captures])),
+                            e.p("body", e.stage(e.seq(*stmts))),
+                        ),
+                    ),
+                    "make",
+                ),
+            )
+        )
 
     def number(name, x):
         """Statements: the text of `x` (the number input's `value`) copied into the buffer `name`, its length bound
@@ -81,13 +128,10 @@ def module(e):
             k.call("h_string_copy", v(name + "_s"), buf(name), e.n(NUM_CAP)),
         ]
 
-    k.dep(
-        top,
+    listener(
         "on_down",
-        ["obj", "ev"],
-        ["t_pv", "t_ev"],
-        "t_void",
-        e.let("pe", e.mb.as_(e.call(e.fld(v("ev"), "move"), e.tup()), k.lof("pe_h", "own"))),
+        ["canvas", "body", "num"],
+        e.let("pe", e.mb.as_(e.call(e.fld(ev, "move"), e.tup()), k.lof("pe_h", "own"))),
         e.let("p", e.mb.as_(k.call("h_pressure", v("pe")), k.lo("t_f64"))),
         *number("p_buf", k.call("h_pow", v("p"), e.n(1))),
         k.call("h_set_attr", caps("body"), *text("data-p"), buf("p_buf"), v("p_buf_n")),
@@ -120,13 +164,10 @@ def module(e):
         e.let("seq", k.call("h_coalesced", v("pe"))),
         k.call("h_tab_index", caps("body"), e.call(e.fld(k.call("h_seq_len", v("seq")), "wrap"), k.lo("t_i32"))),
     )
-    k.dep(
-        top,
+    listener(
         "on_key",
-        ["obj", "ev"],
-        ["t_pv", "t_ev"],
-        "t_void",
-        e.let("ke", e.mb.as_(e.call(e.fld(v("ev"), "move"), e.tup()), k.lof("ke_h", "own"))),
+        ["body"],
+        e.let("ke", e.mb.as_(e.call(e.fld(ev, "move"), e.tup()), k.lof("ke_h", "own"))),
         e.let("key", k.call("h_key", v("ke"))),
         e.let("n", k.call("h_string_len", v("key"))),
         k.call("h_string_copy", v("key"), buf("key_buf"), e.n(KEY_CAP)),
@@ -134,14 +175,78 @@ def module(e):
     )
 
     def listen(target, event, dep):
-        """Registers the listener `dep` over the shared struct for `event`; the JS function handle outlives
-        `_start`."""
-        cb = e.tup(k.cast(k.fn_ptr(dep), "t_pev_cb"), v("shared"))
+        """Registers the listener `dep` for `event` (over the shared struct, or the closure bound as `dep`); the JS
+        function handle and the closure outlive `_start`."""
+        if mode == PAIR:
+            cb = e.tup(k.cast(k.fn_ptr(dep), "t_pev_cb"), v("shared"))
+        else:
+            cb = e.call(k.lof("closure", "callback_of"), v(dep))
         return e.seq(
             e.let("js_" + dep, k.call("h_listener", cb)),
             k.call("h_listen", target, *text(event), k.some("any_h", v("js_" + dep)), k.none("any_h")),
             e.call(e.fld(v("js_" + dep), "forget"), e.tup()),
+            *([] if mode == PAIR else [e.call(e.fld(v(dep), "forget"), e.tup())]),
         )
+
+    def number_input():
+        """Statements: the number input (never attached) as `num`, its handle adopted as an HTMLInputElement's."""
+        return [
+            e.let("num0", k.call("h_create", v("doc"), *text("input"), k.none("opt_bytes"))),
+            e.let(
+                "num",
+                e.mb.as_(e.mb.as_(e.call(e.fld(v("num0"), "forget"), e.tup()), k.lo("t_i32")), k.lof("num_h", "own")),
+            ),
+            k.call("h_input_type", v("num"), *text("number")),
+        ]
+
+    def body_dup():
+        """A duplicate of the body handle, owned (`handle_dup` yields any handle; adopted as the body's type)."""
+        return e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own"))
+
+    def listeners():
+        """Statements: the listeners made and registered. The shared struct (or the pointer closure) holds the
+        canvas, a duplicate of the body handle and the number input, never released (the page keeps the
+        listeners); the listeners borrow the body, released when `_start` returns."""
+        if mode == CLOSURE:
+            return [
+                *number_input(),
+                e.let(
+                    "on_down",
+                    e.call(
+                        k.lo("on_down_make"),
+                        e.rec(
+                            e.p("canvas", e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own"))),
+                            e.p("body", body_dup()),
+                            e.p("num", e.call(e.fld(v("num"), "move"), e.tup())),
+                        ),
+                    ),
+                ),
+                e.let("on_key", e.call(k.lo("on_key_make"), e.rec(e.p("body", body_dup())))),
+                listen(v("body"), "pointerdown", "on_down"),
+                listen(v("body"), "keydown", "on_key"),
+            ]
+        return [
+            e.let(
+                "shared",
+                tm.alloc_or_trap(
+                    e,
+                    k.lib("libc", "malloc", k.sizeof(k.lo("t_pcaps"))),
+                    k.lof("llvm", "ptr_to_int"),
+                    k.lo("t_isize"),
+                    e.call(k.lof("llvm", "trap"), e.tup()),
+                ),
+            ),
+            k.set(
+                k.fld(k.cast(v("shared"), "t_pcaps"), "canvas"),
+                e.call(e.fld(v("canvas"), "forget"), e.tup()),
+            ),
+            e.let("body2", body_dup()),
+            *number_input(),
+            k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "num"), e.call(e.fld(v("num"), "forget"), e.tup())),
+            k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "body"), e.call(e.fld(v("body2"), "forget"), e.tup())),
+            listen(v("body"), "pointerdown", "on_down"),
+            listen(v("body"), "keydown", "on_key"),
+        ]
 
     start = e.seq(
         e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
@@ -158,34 +263,7 @@ def module(e):
                     e.let("body", e.mb.as_(e.call(e.fld(v("body0"), "move"), e.tup()), k.lof("body_h", "own"))),
                     e.let("canvas", k.call("h_create", v("doc"), *text("canvas"), k.none("opt_bytes"))),
                     k.call("h_append", v("body"), v("canvas")),
-                    # the shared struct holds the canvas and a duplicate of the body handle, never released (the
-                    # page keeps the listeners); the listeners borrow the body, released when `_start` returns
-                    e.let(
-                        "shared",
-                        tm.alloc_or_trap(
-                            e,
-                            k.lib("libc", "malloc", k.sizeof(k.lo("t_pcaps"))),
-                            k.lof("llvm", "ptr_to_int"),
-                            k.lo("t_isize"),
-                            e.call(k.lof("llvm", "trap"), e.tup()),
-                        ),
-                    ),
-                    k.set(
-                        k.fld(k.cast(v("shared"), "t_pcaps"), "canvas"),
-                        e.call(e.fld(v("canvas"), "forget"), e.tup()),
-                    ),
-                    e.let("body2", e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own"))),
-                    # the number input (never attached): its handle adopted as an HTMLInputElement's
-                    e.let("num0", k.call("h_create", v("doc"), *text("input"), k.none("opt_bytes"))),
-                    e.let(
-                        "num",
-                        e.mb.as_(e.mb.as_(e.call(e.fld(v("num0"), "forget"), e.tup()), k.lo("t_i32")), k.lof("num_h", "own")),
-                    ),
-                    k.call("h_input_type", v("num"), *text("number")),
-                    k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "num"), e.call(e.fld(v("num"), "forget"), e.tup())),
-                    k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "body"), e.call(e.fld(v("body2"), "forget"), e.tup())),
-                    listen(v("body"), "pointerdown", "on_down"),
-                    listen(v("body"), "keydown", "on_key"),
+                    *listeners(),
                 ),
             ),
         ),
