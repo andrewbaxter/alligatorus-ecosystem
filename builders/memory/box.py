@@ -407,7 +407,7 @@ def module(e, kind, variant=BOX):
     bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    for name in ["i32", "i64", "u8", "void"]:
+    for name in ["i32", "u8", "void"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
     for name, to in [("pv", "void"), ("pi32", "i32"), ("pu8", "u8")]:
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(to))))
