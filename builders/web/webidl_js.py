@@ -1,5 +1,6 @@
 """webidl-js.atz: the JS side of WebIDL bindings, built on the js target (js-es2020.atz): the runtime (a handle table
-with a free list, string and byte views over the wasm memory) and, per webidl import of a wasm module, the function
+with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
+assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm module, the function
 implementing it. `runtime({mod})` declares the runtime in the js module and yields its values and types
 (`rt_t`); `define({mod, name, rt})` yields the function (a declared value, `js.gen_fn`'s) for the import `name`:
 `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its signature
@@ -62,6 +63,7 @@ RT_VALUES = [
     "free_handles",
     "encoder",
     "instance",
+    "table",
     "reflect_get",
     "reflect_set",
     "reflect_apply",
@@ -202,7 +204,7 @@ def _runtime(e):
     for obj, fields, methods in [
         ("u8array_t", [("length", number)], []),
         ("memory_t", [("buffer", e.v("buffer_t"))], []),
-        ("exports_t", [("memory", e.v("memory_t")), ("table", e.v("any_t"))], []),
+        ("exports_t", [("memory", e.v("memory_t"))], []),
         ("instance_t", [("exports", e.v("exports_t"))], []),
         ("decoder_t", [], [("decode", _fn_t(e, [e.v("u8array_t")], string))]),
         (
@@ -216,12 +218,14 @@ def _runtime(e):
     ]:
         rt.append(_members(e, e.v(obj), fields, methods))
     # The module variables: the table of objects (handles index it), its free slots, the freed-slot marker, the wasm
-    # instance (assigned by the loader once instantiated), the string coders.
+    # instance and its function table (assigned by the loader once instantiated: the table's export name is the
+    # target's), the string coders.
     for g, ty_ in [
         ("handles", "anys_t"),
         ("free_handles", "numbers_t"),
         ("freed", "any_t"),
         ("instance", "instance_t"),
+        ("table", "any_t"),
         ("decoder", "decoder_t"),
         ("encoder", "encoder_t"),
     ]:
@@ -1171,11 +1175,7 @@ def _cb_hook_gen(e, x):
                                         e.fld(
                                             _any_cast(
                                                 e,
-                                                e.fld(
-                                                    _R(e, "instance"),
-                                                    "exports",
-                                                    "table",
-                                                ),
+                                                _as_any(e, _R(e, "table")),
                                                 e.lower(tm.in_(e, "table_t")),
                                             ),
                                             "get",

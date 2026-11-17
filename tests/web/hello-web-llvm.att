@@ -1,0 +1,31 @@
+{
+  "module": "../../code/web/hello-web-llvm.atz",
+  "mode": "build",
+  "files": {
+    "frames.json": [
+      "frames.json"
+    ],
+    "index.html": [
+      "index.html"
+    ],
+    "main.js": [
+      "main.js"
+    ],
+    "main.js.frames.json": [
+      "main.js.frames.json"
+    ],
+    "main.js.map": [
+      "main.js.map"
+    ],
+    "main.wasm": [
+      "main.wasm"
+    ],
+    "main.wasm.map": [
+      "main.wasm.map"
+    ]
+  },
+  "check": [
+    "sh",
+    "hello-web-llvm.sh"
+  ]
+}

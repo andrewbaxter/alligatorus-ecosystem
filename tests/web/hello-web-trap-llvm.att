@@ -1,0 +1,32 @@
+{
+  "module": "../../code/web/hello-web-llvm.atz",
+  "mode": "build",
+  "files": {
+    "frames.json": [
+      "frames.json"
+    ],
+    "main.js": [
+      "main.js"
+    ],
+    "main.js.frames.json": [
+      "main.js.frames.json"
+    ],
+    "main.js.map": [
+      "main.js.map"
+    ],
+    "main.wasm": [
+      "main.wasm"
+    ],
+    "main.wasm.map": [
+      "main.wasm.map"
+    ]
+  },
+  "check": [
+    "sh",
+    "hello-web-trap.sh",
+    "code/web/hello-web-llvm.atz"
+  ],
+  "exclusive": [
+    "chromium"
+  ]
+}
