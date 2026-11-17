@@ -135,6 +135,7 @@ def _refs_of(e, lv, out):
         p("ssa", push(e, out, e.v("s"))),
         p("mem", push(e, out, e.v("s"))),
         p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
+        p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
     )
 
 
@@ -282,6 +283,7 @@ def h_defs(e, x):
                     p("ssa", e.call(e.lower_v("ls_ssa"), sub_ref(e.v("s")))),
                     p("mem", e.call(e.lower_v("ls_mem"), sub_ref(e.v("s")))),
                     p("comps", e.mb.panic(e.s("llvm: composite not materialized"))),
+                    p("slot", e.mb.panic(e.s("llvm: a composite part read before its binding adopts its slot"))),
                 ),
             ),
         )

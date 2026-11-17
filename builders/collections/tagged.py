@@ -26,6 +26,7 @@ from ..memory.borrows import (
     is_owner_over,
     lb,
     lb_acc,
+    lb_addr_er,
     merge_gen,
     origin_of,
     root_drop_m,
@@ -898,12 +899,22 @@ def _bound_ref(e, sh, x):
             _refuse_moved(e, sh, ub, cve_t(e), " (by a match): nothing to borrow"),
             e.let("uv", retag_values(e, _use(e, e.call_m(ub, "pair", e.tup()), _usetter(e), cve_t(e)), ut)),
             e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
+            # the borrow is the address of the union's place (read as the borrow's under: itself, what it reads as,
+            # or a type it converts to)
             e.let(
                 "uc",
-                e.if_else(
-                    or_b(e, is_equal(e, xx(e), ut, e.v("du")), is_owner_over(e, ut, e.v("du"))),
-                    retag_values(e, e.v("uv"), e.v("du")),
-                    unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("uv")), cve_t(e)),
+                unwrap_m(
+                    e,
+                    lb_addr_er(
+                        e,
+                        e.v("du"),
+                        e.if_else(
+                            or_b(e, is_equal(e, xx(e), ut, e.v("du")), is_owner_over(e, ut, e.v("du"))),
+                            retag_values(e, e.v("uv"), e.v("du")),
+                            unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("uv")), cve_t(e)),
+                        ),
+                    ),
+                    cve_t(e),
                 ),
             ),
             e.let(

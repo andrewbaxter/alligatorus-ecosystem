@@ -149,6 +149,8 @@ from .borrows import (
     is_owner_over,
     lb,
     lb_acc,
+    lb_addr_er,
+    lb_addr_m,
     lunion_dispatch,
     merge_gen,
     must,
@@ -1538,7 +1540,7 @@ def _owned(e, x):
                 body(
                     e,
                     e.let("mt", hf_rec(e, "c_mut", p("xx", xx(e)), p("loc", loc(e)), p("type", outer(e)))),
-                    e.ret(ok_cve(e, retag_m(e, a(e, "cv"), e.v("mt"), cve_t(e)))),
+                    e.ret(ok_cve(e, lb_addr_m(e, in_(e, "under"), a(e, "cv"), e.v("mt"), cve_t(e)))),
                 ),
             ),
             p(
@@ -1894,11 +1896,9 @@ def _oref(e, x):
                     e.let("bk", lb_acc(e, a(e, "dest_type"), "kind")),
                     e.let("__u", use_(e.v("bk"), cve_t(e))),
                     e.let("du", lb_acc(e, a(e, "dest_type"), "under")),
-                    # the value the borrow carries is the view (an owned part of a composite reads as an owner-typed
-                    # value: no materialization of the borrow moves it out of its owner); over the under itself or
-                    # what it reads as (an owner's under), or over a type it converts to (an upcast), the binding as
-                    # the root
-                    *_view_under(e),
+                    # the borrow is the address of the binding's place: over the under itself or what it reads as
+                    # (an owner's under: the same place), or over a type it converts to (an upcast: the converted
+                    # value's place), the binding as the root
                     e.let(
                         "uc",
                         e.if_else(
@@ -1907,8 +1907,24 @@ def _oref(e, x):
                                 is_equal(e, xx(e), _ref_under(e), e.v("du")),
                                 is_owner_over(e, _ref_under(e), e.v("du")),
                             ),
-                            retag_m(e, e.v("vw"), e.v("du"), cve_t(e)),
-                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("vw"))),
+                            unwrap_cve_m(e, lb_addr_er(e, _ref_under(e), a(e, "cv"))),
+                            e.mb.labeled(
+                                "__uv",
+                                e.seq(
+                                    *_view_under(e),
+                                    e.mb.return_to(
+                                        "__uv",
+                                        unwrap_cve_m(
+                                            e,
+                                            lb_addr_er(
+                                                e,
+                                                e.v("du"),
+                                                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("du"), e.v("vw"))),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
                         ),
                     ),
                     ret_m(

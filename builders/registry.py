@@ -256,6 +256,8 @@ PROJECTS = {
         ("shared-wasm.atz", "box", ("wasm", "shared")),
         ("cell-llvm.atz", "box", ("llvm", "cell")),
         ("cell-wasm.atz", "box", ("wasm", "cell")),
+        ("borrow-ref-test.atz", "borrow_ref_test", ("llvm",)),
+        ("borrow-ref-test-wasm.atz", "borrow_ref_test", ("wasm",)),
         ("box-test.atz", "box_test", ("llvm",)),
         ("box-test-wasm.atz", "box_test", ("wasm",)),
         ("box-test-err-borrow-elem.atz", "box_test", ("llvm", "borrow_elem")),
