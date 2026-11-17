@@ -25,7 +25,8 @@ the host provides (a wasm import, symbol `<module>.<name>`), `import_t` the type
 building imports in host code); a call of one adds an `import {module, name}` dependency to the module's meta, the
 host functions the module's host must provide. `export_host_fn` exports a function to the host as well (a wasm
 export under its name).
-Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by name: two
+Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of function
+pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
 
@@ -242,6 +243,9 @@ def _lmod_opt_t(e):
 
 
 META_EXPORTS = ["meta_t", "meta_other", "meta_new"]
+
+# Function keys and the function pointer table dependency over them (`_fnptr_dep_fns`), for libraries' host code.
+FNKEY_EXPORTS = ["fn_key", "dep_key", "key_fn", "fnptr_dep_keys", "fnkey_t"]
 
 
 def _render_t(e, meta_t):
@@ -4993,6 +4997,154 @@ def _fn_method(e, x, is_coro):
     )
 
 
+def _fnptr_dep_fns(e, x):
+    """Function references by identity, for libraries' host code (vtables: iface-llvm.atz, closure-llvm.atz).
+    `h_fn_key{xx, loc, ty}` is the key `lfkey{ty}` of the function of type `ty` (what a lowering wrapper names in
+    host code, or a body's function value's type): a function dependency or a declared function (`func_fn`,
+    `export_fn`); anything else is an error. `h_dep_key{dep}` keys a function dependency as host code holds it (its
+    lowering wrapper; no context to check it: `h_key_fn` panics on a key that is neither). `h_key_fn{xx, key}` is
+    the key's function type. `fnptr_dep_keys({name, elem, keys})` is a data dependency (its lowering wrapper) whose
+    function value defines, once per module that uses it, a constant array of the keys' function pointers in order
+    and yields the pointer to its first element as `ptr(elem)` (`elem` a pointer type: an entry is read as it and
+    converted with `ptr_to_fn` or `ptr_cast`); a dependency key's cell is used then (its unit joins the assembly)
+    and its body's compile errors are the call's, every key's together."""
+    def_obj(e, x, "lfkey", "llvm function key", e.rec(e.p("ty", ty(e))))
+    accessor(e, x, "lfkey", "ty", ty(e))
+    _fn_def(e, x, "h_fn_key", e.rec(e.p("xx", xx_t(e)), e.p("loc", loc_t(e)), e.p("ty", ty(e))), t(e, "lfkey"))
+    fn_fails(e, "h_fn_key")
+    st = a(e, "ty")
+
+    def is_declared_fn(ty_):
+        return and_b(
+            e,
+            has(e, xx(e), ty_, "lgtype_m"),
+            has(e, xx(e), acc(e, xx(e), ty_, "lgtype_m", "base"), "lfn"),
+        )
+
+    fn_impl(
+        e,
+        x,
+        "h_fn_key",
+        body(
+            e,
+            e.if_only(
+                e.not_(or_b(e, has(e, xx(e), st, "lfdep_m"), is_declared_fn(st))),
+                fail_err(
+                    e,
+                    loc(e),
+                    e.cat(e.s("llvm: not a function dependency or declared function: "), ty_desc(e, st)),
+                ),
+            ),
+            e.ret(mk(e, "lfkey", e.p("ty", st))),
+        ),
+    )
+    _fn_def(e, x, "h_dep_key", e.rec(e.p("dep", e.mb.eval_value())), t(e, "lfkey"))
+    fn_impl(
+        e,
+        x,
+        "h_dep_key",
+        body(e, e.ret(mk(e, "lfkey", e.p("ty", target_mb.wrap_type(e, a(e, "dep")))))),
+    )
+    _fn_def(e, x, "h_key_fn", e.rec(e.p("xx", xx_t(e)), e.p("key", t(e, "lfkey"))), ty(e))
+    kt = e.call_m(a(e, "key"), "ty", e.tup())
+    fn_impl(
+        e,
+        x,
+        "h_key_fn",
+        body(
+            e,
+            e.if_only(has(e, xx(e), kt, "lfdep_m"), e.ret(acc(e, xx(e), kt, "lfdep_m", "ty"))),
+            e.if_only(is_declared_fn(kt), e.ret(acc(e, xx(e), kt, "lgtype_m", "base"))),
+            e.mb.panic(e.cat(e.s("llvm: a function key over a non-function: "), ty_desc(e, kt))),
+        ),
+    )
+    _fn_def(
+        e,
+        x,
+        "h_fnptrdep_call",
+        e.rec(
+            e.p("xx", xx_t(e)),
+            e.p("loc", loc_t(e)),
+            e.p("id", target_mb.unique_t(e)),
+            e.p("name", str_(e)),
+            e.p("elem", ty(e)),
+            e.p("keys", e.list_type(t(e, "lfkey"))),
+        ),
+        cve_t(e),
+    )
+    fn_fails(e, "h_fnptrdep_call")
+    k0 = e.call_m(e.v("k0"), "ty", e.tup())
+    fn_impl(
+        e,
+        x,
+        "h_fnptrdep_call",
+        body(
+            e,
+            e.let("mod", _xmod_must(e)),
+            e.if_only(
+                e.not_(has(e, xx(e), a(e, "elem"), "lptr")),
+                fail_err(
+                    e,
+                    loc(e),
+                    e.cat(e.s("llvm fnptr_dep_keys elem must be a pointer type, not "), ty_desc(e, a(e, "elem"))),
+                ),
+            ),
+            e.let("eir", e.call_m(e.v("mod"), "ir", a(e, "elem"))),
+            e.let("parts", e.list_new(str_(e))),
+            # every dependency key's body errors are the call's, all of them together
+            e.let("__fpc", e.call(errs_fn(e, "collector"), e.tup())),
+            e.foreach(
+                a(e, "keys"),
+                "k0",
+                e.if_else(
+                    has(e, xx(e), k0, "lfdep_m"),
+                    e.seq(
+                        e.let("__fc", acc(e, xx(e), k0, "lfdep_m", "cell")),
+                        e.foreach(e.call_m(e.v("__fc"), "errs", e.tup()), "__fe", push(e, e.v("__fpc"), e.v("__fe"))),
+                        e.call_m(e.v("mod"), "use_cell", e.rec(e.p("cell", e.v("__fc")), e.p("loc", loc(e)))),
+                        push(
+                            e,
+                            e.v("parts"),
+                            e.cat(e.v("eir"), e.s(" @"), acc(e, xx(e), k0, "lfdep_m", "sym")),
+                        ),
+                    ),
+                    push(
+                        e,
+                        e.v("parts"),
+                        e.cat(e.v("eir"), e.s(" "), acc(e, xx(e), k0, "lgtype_m", "ref")),
+                    ),
+                ),
+            ),
+            fail_if_any(e, e.v("__fpc")),
+            count_let(e, "n"),
+            count_loop(e, "n", a(e, "keys")),
+            e.let(
+                "ref",
+                e.call_m(
+                    e.v("mod"),
+                    "const_once",
+                    e.rec(
+                        e.p("id", a(e, "id")),
+                        e.p("name", a(e, "name")),
+                        e.p(
+                            "ty",
+                            mk(e, "lt_arr", e.p("elem", a(e, "elem")), e.p("count", e.fld(e.v("n"), "v"))),
+                        ),
+                        e.p("init", e.cat(e.s("["), e.join(e.v("parts"), ", "), e.s("]"))),
+                    ),
+                ),
+            ),
+            e.ret(
+                cv_of(
+                    e,
+                    code_none(e, loc(e)),
+                    _lval_new(e, mk(e, "lt_ptr", e.p("pointee", a(e, "elem"))), e.v("ref")),
+                )
+            ),
+        ),
+    )
+
+
 def module(e):
     x = []
     x.append(e.let("meta", e.import_local("meta", meta.FILE)))
@@ -7826,6 +7978,17 @@ def module(e):
         False,
         "lebinding",
     )
+    _fnptr_dep_fns(e, x)
+    target_mb.dep_type(
+        e,
+        x,
+        "lpdep",
+        "llvm function pointer data dependency",
+        [("name", str_(e)), ("elem", ty(e)), ("keys", e.list_type(t(e, "lfkey")))],
+        "h_fnptrdep_call",
+        False,
+        "lebinding",
+    )
     # The range constructor as a callable type: its function value makes the range of its argument.
     def_iface(e, x, "lrng_m", e.p("elem", ty(e)))
     def_obj(e, x, "lrng", "llvm range constructor", e.rec(e.p("elem", ty(e))))
@@ -7995,6 +8158,34 @@ def module(e):
                         e.p("name", a(e, "name")),
                         e.p("elem", a(e, "elem")),
                         e.p("values", a(e, "values")),
+                    ),
+                )
+            ),
+        ),
+    )
+    _fn_def(
+        e,
+        x,
+        "c_fnptr_dep_keys",
+        e.rec(e.p("name", str_(e)), e.p("elem", ty(e)), e.p("keys", e.list_type(t(e, "lfkey")))),
+        e.mb.eval_value(),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_fnptr_dep_keys",
+        body(
+            e,
+            e.ret(
+                target_mb.lower_wrap(
+                    e,
+                    mk(
+                        e,
+                        "lpdep",
+                        e.p("id", target_mb.fresh_unique(e)),
+                        e.p("name", a(e, "name")),
+                        e.p("elem", a(e, "elem")),
+                        e.p("keys", a(e, "keys")),
                     ),
                 )
             ),
@@ -11724,6 +11915,12 @@ def module(e):
     defs.append(e.p("field_t", t(e, "lfield")))
     defs.append(e.p("init_t", t(e, "linit_u")))
     defs.append(e.p("init_count", e.v("h_init_count")))
+    # function keys and the function pointer table dependency over them, for libraries' host code (vtables)
+    defs.append(e.p("fn_key", e.v("h_fn_key")))
+    defs.append(e.p("dep_key", e.v("h_dep_key")))
+    defs.append(e.p("key_fn", e.v("h_key_fn")))
+    defs.append(e.p("fnptr_dep_keys", e.v("c_fnptr_dep_keys")))
+    defs.append(e.p("fnkey_t", t(e, "lfkey")))
     for form in INIT_FORMS:
         defs.append(e.p("init_" + form, e.v("lin_" + form)))
     for name in passthrough[1:]:
@@ -12116,6 +12313,8 @@ def module(e):
     ydefs.append(e.p("mod_t", e.fld(e.v("mod_o"), "type")))
     for name in META_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
+    for name in FNKEY_EXPORTS:
+        ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in INIT_EXPORTS:
         ydefs.append(e.p(name, e.fld(e.v("k"), name)))
     for name in (
@@ -12137,6 +12336,8 @@ def module(e):
     for name in ["new", "build", "config", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in META_EXPORTS:
+        exports.append(e.p(name, e.fld(e.v("k"), name)))
+    for name in FNKEY_EXPORTS:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in INIT_EXPORTS:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
