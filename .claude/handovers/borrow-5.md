@@ -25,3 +25,16 @@ Scope: http-test, level refs `lat` as pointers, all llvm suites, full regen + --
   destructor oref -> lat = lb_addr_er of the (converted) place.
 - borrow_ref_test.py check 8: lifetimes.own record, `ol = o as L0`, `ol.n = 6`, owner sees 6. Verified: status 8
   without the lat change, passes with it.
+- Core run after step 2 (.work/tmp/b5/c1.log): memory + collections + llvm + http non-wasm: 102 tests, only
+  http-test fails (runtime garbage bytes in parsed names, see step 1).
+
+## Step 3: remaining suites (in progress)
+- batch A: uv sqlite net postgres ormning json* synth matrix-llvm -> .work/tmp/b5/r1.log; batch B: jiff non-wasm.
+- NOTE zsh does not split $F: run lists via `bash -c 'F=$(ls ...); at test $F'`.
+- http-test runtime ROOT CAUSE: the test app's snprintf (variadic host import) got `req.method.len` (a derived
+  `ref i32`) as the borrow's POINTER (boundary_arg only converted borrows answering plain_i, i.e. owned ones).
+  Fix: target_mb.boundary_arg reads any other reference through its place (read_ref). http-test PASSES (t4.log).
+- batch A: 294 tests, 0 failed (.work/tmp/b5/r1.log)
+- jiff non-wasm: 265 tests, 0 failed (r2.log). --check: only wat-2.0/webidl-wasm stale (boundary_arg) -> regenerated.
+- FINAL: memory+collections+llvm+http+model non-wasm 172/172 (f1.log); batch A 294/294; jiff non-wasm 265/265;
+  `python3 -m builders` clean, `--check` rc=0. wasm suites not run (expected failures on this branch).

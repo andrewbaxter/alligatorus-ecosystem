@@ -4119,7 +4119,8 @@ def fn_call_impl(
 
 def boundary_arg(e, ec, fail=None):
     """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
-    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is; a
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other reference as the value
+    of its place (`read_ref`: a variadic argument has no parameter type to convert it), any other value as it is; a
     failing conversion leaves by `fail` (the error result by default).
     """
     plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
@@ -4136,7 +4137,7 @@ def boundary_arg(e, ec, fail=None):
             ),
             fail or fail_ret(e),
         ),
-        ec,
+        unwrap_or(e, read_ref(e, ec), fail or fail_ret(e)),
     )
 
 
