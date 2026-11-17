@@ -21,8 +21,10 @@ llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its na
 lowered into an llvm body.
 Internal symbols are minted per module from a hint; only externs and exported functions carry user names (an
 exported `main`, the C entry point, the configuration's symbol for it). `import_fn({module, name, ty})` is a function
-the host provides (a wasm import, symbol `<module>.<name>`); `export_host_fn` exports a function to the host as well
-(a wasm export under its name).
+the host provides (a wasm import, symbol `<module>.<name>`), `import_t` the type its empty value is (for a library
+building imports in host code); a call of one adds an `import {module, name}` dependency to the module's meta, the
+host functions the module's host must provide. `export_host_fn` exports a function to the host as well (a wasm
+export under its name).
 Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
@@ -30,7 +32,8 @@ libraries naming a dependency alike define two items. The module's SipHash key b
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
 (a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
 ones of the target configuration (llvm_config.py, imported once: the data layout, the triple, the pointer width, the
-C entry symbol and how `build` compiles and runs a program), the integers of that width. Floats are `f32`, `f64`
+C entry symbol and how `build` compiles and runs a program; exported as `config`, for a module building the
+rendered IR itself), the integers of that width. Floats are `f32`, `f64`
 and `f80` (x87 `x86_fp80`, the x86_64 configuration's only, stored as x86-64's long double, 16 bytes aligned to 16;
 its constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
 (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
@@ -198,6 +201,15 @@ def _siphash_t(e):
 def _unwrap_s(e, res):
     """The `ok` of `res` in a hook yielding `eresult(str)` (the function compile): its errors are the hook's result."""
     return unwrap_m(e, res, str_(e))
+
+
+def _host_t(e):
+    """The host function a wasm import names: `{module, name}`."""
+    return e.rec(e.p("module", str_(e)), e.p("name", str_(e)))
+
+
+def _host_opt_t(e):
+    return e.call(e.mb.types_option(), _host_t(e))
 
 
 def _lval_t(e):
@@ -3452,6 +3464,25 @@ def _def_extern_type(e, x):
                 "l",
                 push(e, e.v("out"), _dep_inst(e, "ld_lib", e.p("name", e.v("l")))),
             ),
+            e.match_of(
+                in_(e, "host"),
+                "hi",
+                None,
+                e.p(
+                    "some",
+                    push(
+                        e,
+                        e.v("out"),
+                        _dep_inst(
+                            e,
+                            "ld_import",
+                            e.p("module", e.fld(e.v("hi"), "module")),
+                            e.p("name", e.fld(e.v("hi"), "name")),
+                        ),
+                    ),
+                ),
+                e.p("none", e.seq()),
+            ),
             append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
             e.let("fnv", _lval_new(e, in_(e, "base"), e.cat(e.s("@"), in_(e, "name")))),
         ],
@@ -3788,6 +3819,7 @@ def _lmod_meta_method(e):
                                     ),
                                 ),
                                 e.p("lib", e.cat(e.s("lib "), p_(e, "name"))),
+                                e.p("import", e.cat(e.s("import "), p_(e, "module"), e.s(" "), p_(e, "name"))),
                             ),
                         ),
                         e.let("dup", e.rec(e.p("v", e.int_of(0)))),
@@ -3985,6 +4017,7 @@ def _lmod_render(e, x):
                                 ),
                             ),
                             e.p("lib", push(e, e.v("libs"), p_(e, "name"))),
+                            e.p("import", e.seq()),
                         ),
                     ),
                     e.p("other", e.seq()),
@@ -4327,6 +4360,7 @@ def _declaration_fns(e, y):
                                 e.p("base", a(e, "ty")),
                                 e.p("libs", a(e, "libs")),
                                 e.p("attrs", e.dstr("")),
+                                e.p("host", e.opt_none(_host_t(e))),
                             ),
                         ),
                         ty(e),
@@ -4354,26 +4388,9 @@ def _declaration_fns(e, y):
             e.ret(
                 e.call(
                     e.mb.eval_lower_empty(),
-                    e.mb.as_(
-                        e.call(
-                            e.fld(e.lower_v("k"), "lt_extern_new"),
-                            e.rec(
-                                e.p("name", e.cat(a(e, "module"), e.s("."), a(e, "name"))),
-                                e.p("base", a(e, "ty")),
-                                e.p("libs", e.list_new(str_(e))),
-                                e.p(
-                                    "attrs",
-                                    e.cat(
-                                        e.s(' "wasm-import-module"="'),
-                                        a(e, "module"),
-                                        e.s('" "wasm-import-name"="'),
-                                        a(e, "name"),
-                                        e.s('"'),
-                                    ),
-                                ),
-                            ),
-                        ),
-                        ty(e),
+                    e.call(
+                        e.fld(e.lower_v("k"), "h_import_t"),
+                        e.rec(e.p("module", a(e, "module")), e.p("name", a(e, "name")), e.p("ty", a(e, "ty"))),
                     ),
                 )
             ),
@@ -5297,6 +5314,21 @@ def module(e):
             ),
         )
     )
+    # a wasm import a call reaches (`import_fn`): the host function `name` of the host module `module` (its
+    # declaration is the extern's; the variant tells the module's host which functions it must provide)
+    x.append(
+        e.let(
+            "ld_import",
+            e.call_m(
+                e.v("ldep_u"),
+                "variant",
+                e.rec(
+                    e.p("tag", e.s("import")),
+                    e.p("type_ref", e.rec(e.p("module", str_(e)), e.p("name", str_(e)))),
+                ),
+            ),
+        )
+    )
     def_obj(e, x, "ldep", "llvm dependency", e.rec(e.p("k", t(e, "ldep_u"))))
     accessor(e, x, "ldep", "k", t(e, "ldep_u"))
     x.append(e.let("lmeta_u", e.call_m0(e.v("d"), "union")))
@@ -5599,6 +5631,8 @@ def module(e):
             e.p("base", ty(e)),
             e.p("libs", e.list_type(str_(e))),
             e.p("attrs", str_(e)),
+            # the wasm import it is (`import_fn`): `{module, name}` of the host function
+            e.p("host", _host_opt_t(e)),
         ),
     )
     def_iface(e, x, "lextern_m", e.p("name", str_(e)), e.p("base", ty(e)))
@@ -7062,6 +7096,42 @@ def module(e):
     )
     _fn_def(e, x, "c_ptr", ty(e), ty(e))
     fn_impl(e, x, "c_ptr", body(e, e.ret(mk(e, "lt_ptr", e.p("pointee", e.v("arg"))))))
+    # `import_t{module, name, ty}`: the type of the host function `name` of the host module `module` (a wasm import):
+    # an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes; its empty value
+    # is the callable import (`import_fn` lowers it).
+    _fn_def(e, x, "c_import_t", e.rec(e.p("module", str_(e)), e.p("name", str_(e)), e.p("ty", ty(e))), ty(e))
+    fn_impl(
+        e,
+        x,
+        "c_import_t",
+        body(
+            e,
+            e.ret(
+                mk(
+                    e,
+                    "lt_extern",
+                    # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
+                    e.p("name", e.cat(e.s('"'), a(e, "module"), e.s("."), a(e, "name"), e.s('"'))),
+                    e.p("base", a(e, "ty")),
+                    e.p("libs", e.list_new(str_(e))),
+                    e.p(
+                        "attrs",
+                        e.cat(
+                            e.s(' "wasm-import-module"="'),
+                            a(e, "module"),
+                            e.s('" "wasm-import-name"="'),
+                            a(e, "name"),
+                            e.s('"'),
+                        ),
+                    ),
+                    e.p(
+                        "host",
+                        e.opt_some(_host_t(e), e.rec(e.p("module", a(e, "module")), e.p("name", a(e, "name")))),
+                    ),
+                )
+            ),
+        ),
+    )
     _fn_def(e, x, "c_array", e.rec(e.p("elem", ty(e)), e.p("count", int_t(e))), ty(e))
     fn_impl(
         e,
@@ -11605,6 +11675,7 @@ def module(e):
             "fn_throws",
             ("rec", [("params", ("tuple", "type", tm.ty(e))), ("ret", "type"), ("throws", "type")]),
         ),
+        ("import_t", ("rec", [("module", "str"), ("name", "str"), ("ty", "type")])),
     ]:
         tm.const_factory(e, x, name + "_b", "llvm." + name, e.v("c_" + name), spec, result="type")
     # `range(elem)`: the range constructor's lowering wrapper (its function value in a body).
@@ -11622,6 +11693,7 @@ def module(e):
         "fn",
         "fn_varargs",
         "fn_throws",
+        "import_t",
         "tuple",
         "record",
         "record_declare",
@@ -12038,6 +12110,7 @@ def module(e):
     ydefs = []
     ydefs.append(e.p("new", e.fld(e.v("llvm_b"), "func")))
     ydefs.append(e.p("build", e.fld(e.v("build_b"), "func")))
+    ydefs.append(e.p("config", e.fld(e.v("k"), "config")))
     for factory in DATA_FACTORIES:
         ydefs.append(e.p(factory, e.fld(e.v(factory + "_b"), "func")))
     ydefs.append(e.p("mod_t", e.fld(e.v("mod_o"), "type")))
@@ -12061,7 +12134,7 @@ def module(e):
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
     exports = []
-    for name in ["new", "build", "mod_t"]:
+    for name in ["new", "build", "config", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in META_EXPORTS:
         exports.append(e.p(name, e.fld(e.v("k"), name)))

@@ -12,7 +12,7 @@ and every library compiled under the program see the one configuration. A config
   sysroot is wasi-libc and whose runtime is compiler-rt's wasm32 builtins) and `cc_args` its arguments before the
   input (wasm32: `--no-wasm-opt`, the driver would otherwise run binaryen's `wasm-opt` over the linked module when
   it is on PATH, which rewrites the DWARF the line tables are, and rejects DWARF 5), and `executor`: what runs the
-  program (none for a native executable, wasmtime for a WASI command)."""
+  program (none for a native executable or a browser module, wasmtime for a WASI command)."""
 
 from collections import namedtuple
 
@@ -43,6 +43,28 @@ CONFIGS = {
         "wasm32-unknown-wasi-clang",
         ["--no-wasm-opt"],
         "wasmtime",
+    ),
+    # A browser module (web-llvm.atz builds it): wasi-libc's reactor (no `_start`: the host calls `_initialize`,
+    # then the module's exports), which links malloc and memcpy without any WASI import; the function table exported
+    # (`__indirect_function_table`: the host calls callbacks through it); aggregate results returned as multiple
+    # values (the host ABI of the wat target: an import returning a pair returns two values, not through memory).
+    "wasm32-browser": Config(
+        "wasm32-unknown-wasi",
+        "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
+        "u32",
+        "i32",
+        "__main_void",
+        "wasm32-unknown-wasi-clang",
+        [
+            "--no-wasm-opt",
+            "-mexec-model=reactor",
+            "-Wl,--export-table",
+            "-Xclang",
+            "-target-abi",
+            "-Xclang",
+            "experimental-mv",
+        ],
+        None,
     ),
 }
 

@@ -222,6 +222,14 @@ class Kit:
     def if_else(self, cond, then, else_):
         return self.e.if_else(cond, then, else_)
 
+    def some(self, opt, value):
+        """`some(value)` of the option types bound as `opt` (option.type's, or webidl.handle's: `{some, none}`)."""
+        return self.e.call(self.lof(opt, "some"), value)
+
+    def none(self, opt):
+        """`none` of the option types bound as `opt`."""
+        return self.e.call(self.lof(opt, "none"), self.e.tup())
+
     def ret(self, value=None):
         """Leaves the dependency body (labeled `fn`), yielding `value` when given."""
         e = self.e
