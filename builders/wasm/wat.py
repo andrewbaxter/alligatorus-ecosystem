@@ -2030,7 +2030,7 @@ def _tuple_type(e, x):
                     e,
                     # A composite of component code values (a literal, or a use of a composite binding) drops its
                     # components as they are: a part read through its binding drops as that part's use does.
-                    *tm.comps_drop(e, _wval_of(e, a(e, "cv"))),
+                    *tm.comps_drop(e, _wval_of(e, a(e, "cv")), lambda comps: comps),
                     e.let("codes", e.list_new(code_t(e))),
                     e.let(
                         "mv",
@@ -6755,7 +6755,8 @@ def module(e):
             lambda cv: _is_wasm(e, xx(e), cv),
             lambda cv: _wval_of(e, cv),
             lambda v: _wv_ty(e, v),
-            lambda ty_, parts: _wval_comps(e, ty_, parts),
+            lambda ty_, parts, _comps: _wval_comps(e, ty_, parts),
+            lambda comps: comps,
         ),
     )
     fn_impl(
@@ -6767,7 +6768,8 @@ def module(e):
             lambda cv: _is_wasm(e, xx(e), cv),
             lambda cv: _wval_of(e, cv),
             lambda v: _wv_ty(e, v),
-            lambda ty_, parts: _wval_comps(e, ty_, parts),
+            lambda ty_, parts, _comps: _wval_comps(e, ty_, parts),
+            lambda comps: comps,
             "wtuple",
         ),
     )

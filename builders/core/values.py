@@ -41,8 +41,19 @@ Aspects on types (looked up through the type's aspect dispatch):
   for a part of the receiver, which keeps the receiver's provenance; destructor.atz checks calls through tracked
   references). The kinds are closed unions (`bkind_t` with `bk_ref`/`bk_mut` for borrows and uses, `mself_t`,
   `mresult_t`), read with `match`.
-- `deref_i`: `pointee(()) -> type`, answered by a target's pointer types: the type a pointer's element place has
-  (destructor.atz keeps a reference's provenance through a pointer to a borrow, as a container's `get` yields).
+- `deref_i`: `pointee(()) -> type`, answered by a target's pointer types: the type a pointer's element place has.
+- `under_i`: `under(()) -> type`, answered by a reference type represented as the address of its place
+  (lifetimes.atz's borrows): the type of the place it reads as. A target reading a value where nothing fixes its type
+  (a pointer offset, an element index) casts a reference to its under, which reads the place.
+- `addr_i`: answered by every target type whose values have places (a binding, a field, an element), through the
+  dispatch of a type reading as one (a wrapper delegating to its representation): `addr({xx, loc, cv}) ->
+  eresult(cve)`, the address of the place `cv`, a value of `ptr_type` (an error for a value that is not a place: a
+  register or a literal, a temporary), `is_place({xx, cv}) -> bool` (whether the runtime value `cv` is a
+  place), `ptr_type({xx}) -> type`, the target's pointer type over the type, whose
+  `at(0)` is the place again, and `rep({xx, key}) -> option(aspect)`, the pointer type's aspect for `key` when `key`
+  is one of the target's representation aspects (what a value is to the target: its storage type, size, alignment,
+  zero), none otherwise. What lifetimes.atz's borrows are: a borrow is the address of the place it borrows, a value
+  represented as `ptr_type` (`rep`) that reads as the place (every other aspect is the borrow's or the place's).
 - `ident_i`: `ident(()) -> unique`, the identity of the type's kind. A type answers it for itself, never by
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
@@ -56,8 +67,8 @@ target's values and the target libraries' value objects alike (a constant is a b
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`, `parts_id`, `loans_id`) are exported
-for type dispatch tables.
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`, `under_id`, `addr_id`,
+`parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
 from .. import target_mb as tm
@@ -458,6 +469,21 @@ def module(e):
         id_name="view_id",
     )
     def_iface(e, top, "deref_i", ("pointee", e.tup(), e.mb.eval_type()), id_name="deref_id")
+    def_iface(e, top, "under_i", ("under", e.tup(), e.mb.eval_type()), id_name="under_id")
+    def_iface(
+        e,
+        top,
+        "addr_i",
+        ("addr", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        ("ptr_type", e.rec(p("xx", xx_t(e))), e.mb.eval_type()),
+        ("is_place", e.rec(p("xx", xx_t(e)), p("cv", cve_t(e))), e.mb.types_bool()),
+        (
+            "rep",
+            e.rec(p("xx", xx_t(e)), p("key", e.mb.types_unique())),
+            e.call(e.mb.types_option(), e.mb.types_aspect()),
+        ),
+        id_name="addr_id",
+    )
     # `parts_i`: a composite type's parts (a target's record, tuple, array or struct): `part_types(())`, the type of
     # every part by key (a constant held in the type by the constant's type). A library reading a composite's parts
     # (destructor.atz's level floors) needs no code of the target's.
@@ -809,6 +835,8 @@ def module(e):
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
         p("deref_i", e.fld(e.v("deref_i"), "type")),
+        p("under_i", e.fld(e.v("under_i"), "type")),
+        p("addr_i", e.fld(e.v("addr_i"), "type")),
         p("parts_i", e.fld(e.v("parts_i"), "type")),
         p("loans_i", e.fld(e.v("loans_i"), "type")),
         p("bkind_t", e.fld(e.v("bkind_u"), "type")),
@@ -834,6 +862,8 @@ def module(e):
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
         p("deref_id", e.v("deref_id")),
+        p("under_id", e.v("under_id")),
+        p("addr_id", e.v("addr_id")),
         p("parts_id", e.v("parts_id")),
         p("loans_id", e.v("loans_id")),
         p("size", e.fld(e.v("size_b"), "func")),

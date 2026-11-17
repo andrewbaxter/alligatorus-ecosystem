@@ -2586,6 +2586,18 @@ def ptr_at(e, ptr, index):
     return e.call(e.fld(ptr, "at"), index)
 
 
+def read_ref(e, cv):
+    """eresult(cve): the value `cv` where nothing fixes its type (a named conversion's source, a pointer offset, an
+    element index): a reference (values.atz's `under_i`: a borrow, the address of its place) cast to its under, which
+    reads the place; any other value as it is."""
+    ui = e.lower(e.fld(e.v("values"), "under_i"))
+    return e.if_else(
+        has_b(e, xx(e), cve_type(e, cv), ui),
+        cast_value(e, xx(e), loc(e), bim0(e, ui, "under", lookup_v(e, xx(e), cve_type(e, cv), ui)), cv),
+        ok_cve(e, cv),
+    )
+
+
 def named_conv(e, x, bind, name, src_ok, to_ok, make):
     """A named conversion as a const function `{value, to}`: `make(cv, to)` (an eresult(cve)) when the value's type
     satisfies `src_ok` and the constant type `to` satisfies `to_ok`, else an error naming both. The unsafe
@@ -2645,7 +2657,9 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
             fail_gathered(e, "__nc", fail_ret(e)),
             part_value(e, "valuecv"),
             part_value(e, "to"),
-            e.let("st", cve_type(e, e.v("valuecv"))),
+            # a reference converts as the value of its place
+            e.let("readcv", unwrap_cve_m(e, read_ref(e, e.v("valuecv")))),
+            e.let("st", cve_type(e, e.v("readcv"))),
             e.if_only(
                 e.not_(and_b(e, src_ok(e.v("st")), to_ok(e.v("to")))),
                 ret_m(
@@ -2662,7 +2676,7 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                     ),
                 ),
             ),
-            e.ret(make(e.v("valuecv"), e.v("to"))),
+            e.ret(make(e.v("readcv"), e.v("to"))),
         ),
     )
 
@@ -4105,7 +4119,8 @@ def fn_call_impl(
 
 def boundary_arg(e, ec, fail=None):
     """A host import's argument: a borrow of an owned binding as its plain value (values.atz's `plain_i`; the one
-    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other value as it is; a
+    place a borrow becomes plain: the foreign call boundary, where tracking ends), any other reference as the value
+    of its place (`read_ref`: a variadic argument has no parameter type to convert it), any other value as it is; a
     failing conversion leaves by `fail` (the error result by default).
     """
     plain_i = e.lower(e.fld(e.v("values"), "plain_i"))
@@ -4122,7 +4137,7 @@ def boundary_arg(e, ec, fail=None):
             ),
             fail or fail_ret(e),
         ),
-        ec,
+        unwrap_or(e, read_ref(e, ec), fail or fail_ret(e)),
     )
 
 
@@ -6227,6 +6242,29 @@ def elem_view(e, x):
     def values_fn(name, *fields):
         return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
 
+    # The view's place is the element's: its address (values.atz's `addr_i`) is the under's of the place.
+    addr_t = e.lower(e.fld(e.v("values"), "addr_i"))
+
+    def under_addr():
+        return lookup_v(e, xx(e), in_(e, "under"), addr_t)
+
+    x.append(
+        e.impl_interface(
+            e.v("eview"),
+            e.fld(e.v("values"), "addr_i"),
+            p(
+                "addr",
+                bim(e, addr_t, "addr", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))),
+            ),
+            p(
+                "is_place",
+                bim(e, addr_t, "is_place", under_addr(), e.rec(p("xx", xx(e)), p("cv", place(a(e, "cv"))))),
+            ),
+            p("ptr_type", bim(e, addr_t, "ptr_type", under_addr(), e.rec(p("xx", xx(e))))),
+            p("rep", bim(e, addr_t, "rep", under_addr(), e.rec(p("xx", a(e, "xx")), p("key", a(e, "key"))))),
+        )
+    )
+
     self_type(
         e,
         x,
@@ -6238,6 +6276,14 @@ def elem_view(e, x):
                     (e.eq(a(e, "key"), k), e.opt_some(e.mb.types_aspect(), outer(e)))
                     for k in [asp_id(e, "field"), asp_id(e, "set"), asp_id(e, "bind"), lv(e, "eview_m_id")]
                 ],
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "addr_id"))),
+                        has_b(e, xx(e), in_(e, "under"), addr_t),
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 (
                     and_b(
                         e,
@@ -6608,7 +6654,7 @@ def composite_elem(e, x, obj):
     )
 
 
-def composite_binding(e, x, b, comps_of):
+def composite_binding(e, x, b, comps_of, place_t=None):
     """The binding of a register target's composite whose components drop (`<b>cbinding{ty, parts}` and its setter
     `<b>csetter`): each component is bound through its own type's bind aspect (`parts`, in the composite's component
     order), so an owned component tracks its own moves. A use composes the parts' uses into the composite value
@@ -6616,13 +6662,27 @@ def composite_binding(e, x, b, comps_of):
     part's reference: a borrow of it), consuming the whole consumes every part. A part's setter is a handle through the
     composite's: it reads the composite binding as it is in the context used and replaces its part in it, so several
     parts changing through one use (a whole move) all keep their changes, and a fork's use works on the fork's own
-    binding; drop, fork and merge go part by part (the drops last first)."""
+    binding; drop, fork and merge go part by part (the drops last first). With `place_t` the binding has a `place`
+    (the target's one slot of the composite, its parts places within it) and a use is `comps_of(ty, uses, place)`."""
     binding = b + "cbinding"
     setter = b + "csetter"
     bt = e.mb.eval_binding()
     st = e.mb.builtin("eval", "binding_setter")
     parts_t = e.list_type(bt)
-    def_obj(e, x, binding, "composite binding", e.rec(p("ty", ty(e)), p("parts", parts_t)))
+    place_fields = [] if place_t is None else [p("place", place_t)]
+    def_obj(e, x, binding, "composite binding", e.rec(p("ty", ty(e)), p("parts", parts_t), *place_fields))
+    if place_t is not None:
+        accessor(e, x, binding, "place", place_t)
+
+    def kept_place(of):
+        """The place field of the binding `of` (a binding object expression) carried into a rebuilt one."""
+        return [] if place_t is None else [p("place", e.call_m(of, "place", e.tup()))]
+
+    def use_of(uses):
+        if place_t is None:
+            return comps_of(in_(e, "ty"), uses)
+        return comps_of(in_(e, "ty"), uses, in_(e, "place"))
+
     def_obj(
         e,
         x,
@@ -6679,7 +6739,7 @@ def composite_binding(e, x, b, comps_of):
                             e.incr(e.fld(e.v("ui"), "v")),
                         ),
                     ),
-                    e.ret(e.eresult_ok(cve_t(e), cv_of(e, a(e, "code"), comps_of(in_(e, "ty"), e.v("uses"))))),
+                    e.ret(e.eresult_ok(cve_t(e), cv_of(e, a(e, "code"), use_of(e.v("uses"))))),
                 ),
             ),
             p(
@@ -6709,7 +6769,7 @@ def composite_binding(e, x, b, comps_of):
                 e.seq(
                     e.let("forked", e.list_new(bt)),
                     e.foreach(in_(e, "parts"), "pb", e.push(e.v("forked"), bim0(e, bt, "fork", e.v("pb")))),
-                    e.ret(mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("forked")))),
+                    e.ret(mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("forked")), *kept_place(outer(e)))),
                 ),
             ),
             p(
@@ -6742,7 +6802,11 @@ def composite_binding(e, x, b, comps_of):
                             e.incr(e.fld(e.v("mi"), "v")),
                         ),
                     ),
-                    e.ret(e.eresult_ok(bt, mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("merged"))))),
+                    e.ret(
+                        e.eresult_ok(
+                            bt, mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("merged")), *kept_place(outer(e)))
+                        )
+                    ),
                 ),
             ),
         )
@@ -6808,7 +6872,13 @@ def composite_binding(e, x, b, comps_of):
                                         rec_xl(
                                             p(
                                                 "new_binding",
-                                                mk(e, binding, p("ty", in_(e, "ty")), p("parts", e.v("replaced"))),
+                                                mk(
+                                                    e,
+                                                    binding,
+                                                    p("ty", in_(e, "ty")),
+                                                    p("parts", e.v("replaced")),
+                                                    *kept_place(reinterpret(e, e.v("__g"), binding)),
+                                                ),
                                             ),
                                             p("drop_modified", a(e, "drop_modified")),
                                         ),
@@ -6874,9 +6944,10 @@ def composite_part_bind(e, br_t, qcs, elems):
     ]
 
 
-def comps_drop(e, val):
+def comps_drop(e, val, parts_of):
     """Statements opening a composite's drop: when the composite value `val` (the target's value object) is made of
-    component code values, they drop last first after the value's own code, and the method returns."""
+    component code values (`parts_of(comps)`, `comps` the source's payload), they drop last first after the value's
+    own code, and the method returns."""
     return [
         e.match_of(
             e.call_m(val, "source", e.tup()),
@@ -6887,7 +6958,7 @@ def comps_drop(e, val):
                 e.seq(
                     e.let("dcs", e.list_new(code_t(e))),
                     e.foreach(
-                        e.v("__ds"),
+                        parts_of(e.v("__ds")),
                         "dpc",
                         e.push(
                             e.v("dcs"),
@@ -6927,7 +6998,7 @@ def comps_drop(e, val):
     ]
 
 
-def view_body(e, is_target, val_of, val_ty, comps_of):
+def view_body(e, is_target, val_of, val_ty, comps_of, parts_of):
     """The body of a register target's `h_view{xx, loc, cv}` (values.atz's `view_i` for its composites): a composite
     of component code values comes back with each component viewed through its own type's `view_i` when it has one
     (an owned part's reference reads as its owner-typed value, nothing moves) and as it is otherwise; a materialized
@@ -6946,7 +7017,7 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
                 e.seq(
                     e.let("vparts", e.list_new(cve_t(e))),
                     e.foreach(
-                        e.v("vs"),
+                        parts_of(e.v("vs")),
                         "vpc",
                         e.seq(
                             e.let("vpi", lookup(e, xx(e), cve_type(e, e.v("vpc")), vi)),
@@ -6969,7 +7040,7 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
                             ),
                         ),
                     ),
-                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("vlv")), e.v("vparts")))),
+                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("vlv")), e.v("vparts"), e.v("vs")))),
                 ),
             ),
         ),
@@ -6977,13 +7048,14 @@ def view_body(e, is_target, val_of, val_ty, comps_of):
     )
 
 
-def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
+def settle_body(e, is_target, val_of, val_ty, comps_of, parts_of, tuple_iface):
     """The body of a register target's `h_settle{xx, loc, cv}`: a composite of component code values (a composite
     binding's use holds its parts as they were read: an owned part's reference) comes back with each component cast to
     its component type (an owned reference moves out of its binding) and settled in turn, so it materializes from the
     target's values; any other value comes back as it is. `is_target(cv)` tells the target's values, `val_of(cv)` the
-    value object, `val_ty(v)` its type, `comps_of(ty, parts)` makes the composite, `tuple_iface` names the composite
-    types' interface (its `elems`)."""
+    value object, `val_ty(v)` its type, `parts_of(comps)` a composite's parts (`comps` the source's payload),
+    `comps_of(ty, parts, comps)` makes the composite of new parts as `comps` was (at its place), `tuple_iface` names
+    the composite types' interface (its `elems`)."""
     return body(
         e,
         e.if_only(e.not_(is_target(a(e, "cv"))), ret_m(e, a(e, "cv"))),
@@ -6999,7 +7071,7 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
                     e.let("sparts", e.list_new(cve_t(e))),
                     count_let(e, "si"),
                     e.foreach(
-                        e.v("ss"),
+                        parts_of(e.v("ss")),
                         "spc",
                         e.seq(
                             e.let(
@@ -7022,7 +7094,7 @@ def settle_body(e, is_target, val_of, val_ty, comps_of, tuple_iface):
                             e.incr(e.fld(e.v("si"), "v")),
                         ),
                     ),
-                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("slv")), e.v("sparts")))),
+                    ret_m(e, cv_of(e, cve_code(e, a(e, "cv")), comps_of(val_ty(e.v("slv")), e.v("sparts"), e.v("ss")))),
                 ),
             ),
         ),

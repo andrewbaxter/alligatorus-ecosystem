@@ -18,7 +18,9 @@ dropping the forked bindings speculatively. The set therefore keeps one live tab
 its source generation's table, events in a branch only touch that branch's table, and a merge (one per binding of a
 join, likewise) continues from the table of a branch that did not drop the merged binding (one that did had exited).
 
-Owners and references have the runtime representation of `under` (they are retagged values).
+Owners have the runtime representation of `under` (they are retagged values); a level reference `L<i>(under)` is the
+address of the owner's place (values.atz's `addr_i`), as a borrow is: writes through it reach the owner, and it reads
+as the place (its fields, operators and conversions are the place's).
 
 A set is also a borrow tracker, and the module keeps one (`tracker`) for the borrow checking it provides over any
 owner type (`owner_m`, a type over an `under` it owns: destructor.atz's owned types; borrows.py builds this part):
@@ -121,6 +123,7 @@ from ..target_mb import (
     type_aspect,
     type_can_cast_from,
     unwrap_m,
+    lookup_v,
     xx,
 )
 
@@ -1579,9 +1582,10 @@ def _luref(e, x):
                             ),
                         ),
                     ),
+                    # the level reference is the owner's place's address
                     ret_m(
                         e,
-                        ok_cve(e, retag_m(e, a(e, "cv"), a(e, "dest_type"), cve_t(e))),
+                        ok_cve(e, borrows.lb_addr_m(e, under(), a(e, "cv"), a(e, "dest_type"), cve_t(e))),
                     ),
                 ),
             ),
@@ -1670,8 +1674,26 @@ def _lat(e, x):
                 asp_id(e, "initial_bind"),
                 drop_id(e),
                 lv(e, "lat_m_id"),
+                e.lower(e.fld(e.v("values"), "under_id")),
             ],
-            type_aspect(e, xx(e), under(), a(e, "key")),
+            # An operator is the under's, which takes its operands by casting them to its type (the reference reads
+            # as its place); what the reference is to the target (its storage, size, alignment, zero) is the pointer
+            # type's (values.atz's `addr_i` `rep`); nothing else.
+            e.if_else(
+                borrows.is_operator_key(e, a(e, "key")),
+                type_aspect(e, xx(e), under(), a(e, "key")),
+                e.if_else(
+                    borrows.has_addr(e, under()),
+                    bim(
+                        e,
+                        borrows.addr_t(e),
+                        "rep",
+                        lookup_v(e, xx(e), under(), borrows.addr_t(e)),
+                        e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
+                    ),
+                    e.opt_none(e.mb.types_aspect()),
+                ),
+            ),
         ),
         body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "source_type")))),
         cast_from_self(e),
@@ -1696,7 +1718,8 @@ def _lat(e, x):
                 is_equal(e, xx(e), outer(e), a(e, "dest_type")),
                 ret_m(e, ok_cve(e, a(e, "cv"))),
             ),
-            e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
+            # the referenced place, as its under
+            e.let("v", borrows.lb_deref_m(e, under(), a(e, "cv"), cve_t(e))),
             e.if_only(
                 is_equal(e, xx(e), under(), a(e, "dest_type")),
                 ret_m(e, ok_cve(e, e.v("v"))),
@@ -1730,20 +1753,24 @@ def _lat(e, x):
             ),
         ),
     )
+    # fields are the referenced place's
     borrows.delegate_field(
         e,
         x,
         "lat",
         under,
         "lifetime reference: the value has no fields",
+        read=lambda cv: borrows.lb_deref_m(e, under(), cv, cve_t(e)),
     )
-    # bound or a parameter: live at this level until the binding drops
+    # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
+    x.append(e.impl_interface(e.v("lat"), e.fld(e.v("values"), "under_i"), p("under", under())))
+    # bound or a parameter: the pointer, live at this level until the binding drops
     borrows.bind_wrapping(
         e,
         x,
         "lat",
         "lifetimes",
-        under(),
+        borrows.lb_ptr_t(e, under()),
         lambda inner, rt: _latb(
             e,
             inner,
@@ -1757,7 +1784,8 @@ def _lat(e, x):
             e.let("__n", _acquire(e, in_(e, "set"), e.v("gen"), in_(e, "level"))),
         ],
     )
-    # A reference value outside a binding (a temporary) carries no live count of its own.
+    # A reference value outside a binding (a temporary) carries no live count of its own; dropping it drops the
+    # pointer (the referent is the owner's).
     x.append(
         e.impl_interface(
             e.v("lat"),
@@ -1766,7 +1794,7 @@ def _lat(e, x):
                 "drop",
                 body(
                     e,
-                    e.let("v", retag_m(e, a(e, "cv"), under(), code_t(e))),
+                    e.let("v", retag_m(e, a(e, "cv"), borrows.lb_ptr_t(e, under()), code_t(e))),
                     e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
                 ),
             ),
