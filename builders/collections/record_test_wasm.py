@@ -175,10 +175,14 @@ def module(e, kind):
                 ),
                 check(e.eq(fld("r", "n"), e.n(3))),
                 check(e.eq(fld("r", "x"), e.n(2.5))),
-                # the owned field reads as its under: the block's cell
+                # the owned field's raw block (a reference to an owned field is not its plain under): the block's cell
                 check(
                     e.eq(
-                        tm.ptr_at(e, conv(e, lo("ptr_cast"), fld("r", "b"), lo("t_pi32")), e.n(0)),
+                        tm.ptr_at(
+                            e,
+                            conv(e, lo("ptr_cast"), e.call(e.fld(fld("r", "b"), "raw"), e.tup()), lo("t_pi32")),
+                            e.n(0),
+                        ),
                         e.n(7),
                     )
                 ),
