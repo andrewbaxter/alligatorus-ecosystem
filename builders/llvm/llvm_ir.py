@@ -1224,14 +1224,15 @@ def _lv_mem(e, lval_tp):
 
 
 def _lv_place(e, lval_tp):
-    """option(str): the address of the value `lval_tp` when it is a place (in memory, or a composite binding's use
-    at its one slot)."""
+    """option(str): the address of the value `lval_tp` when it is a place (in memory, a composite binding's use at
+    its one slot, or a part stored at its place within a composite being bound)."""
     return e.match_of(
         e.call_m(lval_tp, "source", e.tup()),
         "__ps",
         e.opt_none(str_(e)),
         e.p("mem", e.opt_some(str_(e), e.v("__ps"))),
         e.p("comps", e.call_m(e.v("__ps"), "place", e.tup())),
+        e.p("slot", e.opt_some(str_(e), e.v("__ps"))),
     )
 
 
@@ -7084,12 +7085,13 @@ def module(e):
         body(
             e,
             # the key as a gep index: an integer ssa value
+            e.let("k0", must_ok(e, target_mb.read_ref(e, a(e, "key")))),
             e.let(
                 "k",
                 e.if_else(
-                    _is_llvm(e, xx(e), a(e, "key")),
-                    target_mb.ssa(e, xx(e), loc(e), a(e, "mod"), a(e, "key")),
-                    must_ok(e, cast_value(e, xx(e), loc(e), _int_ty(e, "i32"), a(e, "key"))),
+                    _is_llvm(e, xx(e), e.v("k0")),
+                    target_mb.ssa(e, xx(e), loc(e), a(e, "mod"), e.v("k0")),
+                    must_ok(e, cast_value(e, xx(e), loc(e), _int_ty(e, "i32"), e.v("k0"))),
                 ),
             ),
             e.if_only(
@@ -10151,13 +10153,24 @@ def module(e):
                                 "__pai",
                                 e.seq(
                                     e.let(
+                                        "ir0",
+                                        e.match_er(
+                                            target_mb.read_ref(e, a(e, "reference")),
+                                            "__irr",
+                                            e.v("__irr"),
+                                            e.mb.return_to(
+                                                "__pai", e.eresult_errs(e.mb.types_cve(), e.v("__irr"))
+                                            ),
+                                        ),
+                                    ),
+                                    e.let(
                                         "i0",
                                         e.match_er(
                                             e.if_else(
-                                                _is_llvm(e, xx(e), a(e, "reference")),
+                                                _is_llvm(e, xx(e), e.v("ir0")),
                                                 as_er(
                                                     e,
-                                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), a(e, "reference")),
+                                                    target_mb.ssa(e, xx(e), loc(e), _xmod(e), e.v("ir0")),
                                                     cve_t(e),
                                                 ),
                                                 cast_value(
@@ -10165,7 +10178,7 @@ def module(e):
                                                     xx(e),
                                                     loc(e),
                                                     _int_ty(e, "i64"),
-                                                    a(e, "reference"),
+                                                    e.v("ir0"),
                                                 ),
                                             ),
                                             "__ir",

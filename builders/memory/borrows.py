@@ -1778,6 +1778,10 @@ def _lborrow(e, x):
                     e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "loans_id"))),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
+                (
+                    e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "under_id"))),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
@@ -2167,6 +2171,9 @@ def _lborrow(e, x):
         )
     )
 
+    # what the borrow reads as where nothing fixes a type for it (values.atz's `under_i`): its cast to it reads the place
+    x.append(e.impl_interface(e.v("lborrow"), e.fld(e.v("values"), "under_i"), p("under", under())))
+
     for vi, method, args in [("hash_i", "hash", ["cv"]), ("eq_i", "eq", ["a", "b"])]:
         iface = e.lower(e.fld(e.v("values"), vi))
         x.append(
@@ -2376,11 +2383,12 @@ def _lborrow(e, x):
     # Binding: a declared borrow type, or a derived reference to an owned thing (at the kind it allows: cast it to
     # its ref type to hold less), binds as a tracked borrow (registered with its root when it has one; a root itself
     # for what is derived from it): the pointer is bound (the pointer type's binding: the borrow moves). A derived
-    # plain reference binds a copy of the place's value, unless its under drops. One question decides it, the one
-    # Rust's Copy answers: a type that drops (values.atz's `drop_i`: an owner, or a composite with owned parts) is a
-    # place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding derive from the
-    # borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy, read once where
-    # it is bound.
+    # plain reference binds a copy of the place's value, unless its under drops or the reference is itself stored (a
+    # composite's part bound at its place in the composite's slot, as the composite's type holds it). One question
+    # decides it, the one Rust's Copy answers: a type that drops (values.atz's `drop_i`: an owner, or a composite with
+    # owned parts) is a place, never copied; a borrow of it is bound as the borrow it is. Reads through the binding
+    # derive from the borrow (`h_wrap`). A type that does not drop is a value: a derived reference to one is a copy,
+    # read once where it is bound.
     def no_addr(ret_t, what):
         return e.if_only(
             e.not_(has_addr(e, under())),
@@ -2401,7 +2409,13 @@ def _lborrow(e, x):
     copied = and_b(
         e,
         e.not_(in_(e, "declared")),
-        and_b(e, e.not_(has_owned(e, in_(e, "owned"))), e.not_(has_b(e, xx(e), under(), drop_i(e)))),
+        and_b(
+            e,
+            and_b(e, e.not_(has_owned(e, in_(e, "owned"))), e.not_(has_b(e, xx(e), under(), drop_i(e)))),
+            # the reference held at a place already (a composite's part bound where the composite stores it) is
+            # bound as the pointer it is there: the composite's type holds the borrow
+            e.not_(is_place(e, lb_ptr_t(e, under()), a(e, "cv"))),
+        ),
     )
     x.append(
         e.impl_interface(
@@ -2412,13 +2426,14 @@ def _lborrow(e, x):
                 body(
                     e,
                     no_addr(br_t, "be bound"),
+                    e.let("__lcp", copied),
                     e.let(
                         "r",
                         e.mb.labeled(
                             "__lbr",
                             e.seq(
                                 e.if_only(
-                                    copied,
+                                    e.v("__lcp"),
                                     e.seq(
                                         *under_bind(
                                             e,
@@ -2443,7 +2458,7 @@ def _lborrow(e, x):
                             ),
                         ),
                     ),
-                    e.if_only(copied, ret_m(e, e.eresult_ok(br_t, e.v("r")))),
+                    e.if_only(e.v("__lcp"), ret_m(e, e.eresult_ok(br_t, e.v("r")))),
                     e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.if_only(

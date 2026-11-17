@@ -2586,6 +2586,18 @@ def ptr_at(e, ptr, index):
     return e.call(e.fld(ptr, "at"), index)
 
 
+def read_ref(e, cv):
+    """eresult(cve): the value `cv` where nothing fixes its type (a named conversion's source, a pointer offset, an
+    element index): a reference (values.atz's `under_i`: a borrow, the address of its place) cast to its under, which
+    reads the place; any other value as it is."""
+    ui = e.lower(e.fld(e.v("values"), "under_i"))
+    return e.if_else(
+        has_b(e, xx(e), cve_type(e, cv), ui),
+        cast_value(e, xx(e), loc(e), bim0(e, ui, "under", lookup_v(e, xx(e), cve_type(e, cv), ui)), cv),
+        ok_cve(e, cv),
+    )
+
+
 def named_conv(e, x, bind, name, src_ok, to_ok, make):
     """A named conversion as a const function `{value, to}`: `make(cv, to)` (an eresult(cve)) when the value's type
     satisfies `src_ok` and the constant type `to` satisfies `to_ok`, else an error naming both. The unsafe
@@ -2645,7 +2657,9 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
             fail_gathered(e, "__nc", fail_ret(e)),
             part_value(e, "valuecv"),
             part_value(e, "to"),
-            e.let("st", cve_type(e, e.v("valuecv"))),
+            # a reference converts as the value of its place
+            e.let("readcv", unwrap_cve_m(e, read_ref(e, e.v("valuecv")))),
+            e.let("st", cve_type(e, e.v("readcv"))),
             e.if_only(
                 e.not_(and_b(e, src_ok(e.v("st")), to_ok(e.v("to")))),
                 ret_m(
@@ -2662,7 +2676,7 @@ def named_conv(e, x, bind, name, src_ok, to_ok, make):
                     ),
                 ),
             ),
-            e.ret(make(e.v("valuecv"), e.v("to"))),
+            e.ret(make(e.v("readcv"), e.v("to"))),
         ),
     )
 
