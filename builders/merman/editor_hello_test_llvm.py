@@ -1,0 +1,179 @@
+"""editor-hello-test-llvm.atz: editor-hello-test.atz on the llvm target (wasm32-browser), on the raw protocol of
+merman-editor-llvm.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
+document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
+and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles. The host reads the
+document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and hands bytes in at what `alloc`
+returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
+
+from .. import target_mb as tm
+from ..llvm.kit import Kit
+from ..llvm.llvm_config import config_select
+from .merman_editor import FILE_LLVM as EDITOR_FILE
+
+EDITED = "edited"
+HOST = ["doc_open", "doc_edit", "fs_write", "log"]
+TEXTS = [
+    ("s_p", "p"),
+    ("s_hello", "hello"),
+    ("s_doc", "hello.txt"),
+    ("s_key", "1"),
+    ("s_edited", EDITED),
+    ("s_level", "L"),
+    ("s_out", "out.txt"),
+    ("s_fs", "fs done"),
+    ("s_stopped", "stopped"),
+]
+
+
+def module(e):
+    top = [config_select(e, "wasm32-browser")]
+    k = Kit(e)
+    k.bind(top)
+    v = e.v
+    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
+    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
+    top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    # the option of a hook's optional text argument
+    top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
+    for name, iface in [("root_h", "HTMLElement"), ("p_h", "HTMLElement"), ("node_h", "Node")]:
+        top.append(e.let(name, e.call(e.fld(v("webidl"), "handle"), e.s(iface))))
+    for bind, kind, iface, member in [
+        ("h_owner", "get", "Node", "ownerDocument"),
+        ("h_create", "op", "Document", "createElement"),
+        ("h_append", "op", "Node", "appendChild"),
+        ("h_text", "set", "Node", "textContent"),
+    ]:
+        top.append(
+            e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
+        )
+    types = {
+        "void_t": ([], "t_void"),
+        "alloc_t": (["t_i32"], "t_pu8"),
+        "ret_ptr_t": ([], "t_pu8"),
+        "ret_i32_t": ([], "t_i32"),
+        "doc_t": (["t_pu8", "t_i32"], "t_void"),
+        "level_t": (["t_pu8", "t_i32", "t_i32"], "t_void"),
+        "fs_t": (["t_i32", "t_i32", "t_pu8", "t_i32"], "t_void"),
+    }
+    for name, (params, ret) in types.items():
+        top.append(e.let(name, k.fn_t(params, ret)))
+    # `_start` takes the pane's element owned.
+    top.append(e.let("t_root", e.fld(v("root_h"), "type")))
+    top.append(e.let("start_t", k.fn_t(["t_root"], "t_void")))
+    for name in HOST:
+        top.append(
+            e.let(
+                name,
+                e.call(
+                    k.llvm("import_fn"),
+                    e.rec(
+                        e.p("module", e.fld(v("editor"), "module")),
+                        e.p("name", e.s(name)),
+                        e.p("ty", e.fld(e.fld(v("editor"), "fn_types"), name)),
+                    ),
+                ),
+            )
+        )
+    for name, text in TEXTS:
+        k.text(top, name, text)
+    # the cells: the root's and the paragraph's handles, the document's text (pointer and length)
+    top.append(
+        e.let(
+            "t_cells",
+            k.struct_t("cells", [("root", "t_i32"), ("para", "t_i32"), ("doc", "t_pu8"), ("len", "t_i32")]),
+        )
+    )
+    k.global_(top, "cells", "t_cells")
+
+    def cell(name):
+        return k.fld(k.gptr("cells"), name)
+
+    def length(text):
+        return k.num(len(text.encode()), "t_i32")
+
+    def show(ptr, len_):
+        """Sets the paragraph's text to the `len_` bytes at `ptr`."""
+        return k.call(
+            "h_text",
+            e.mb.as_(cell("para"), k.lof("node_h", "raw")),
+            k.some("opt_bytes", e.tup(ptr, k.numc(len_, "t_u32"))),
+        )
+
+    start = e.seq(
+        e.let("root", e.call(e.fld(v("r"), "move"), e.tup())),
+        # the root's document (nullable in the spec: an attached element has one; none traps)
+        e.match_of(
+            k.call("h_owner", v("root")),
+            "doc",
+            None,
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+            e.p(
+                "some",
+                e.seq(
+                    e.let("para", k.call("h_create", v("doc"), k.cstr("s_p"), e.n(1), k.none("opt_bytes"))),
+                    k.call("h_text", v("para"), k.some("opt_bytes", e.tup(k.cstr("s_hello"), e.n(len("hello"))))),
+                    k.call("h_append", v("root"), v("para")),
+                    k.set(cell("para"), e.call(e.fld(v("para"), "forget"), e.tup())),
+                ),
+            ),
+        ),
+        k.set(cell("root"), e.call(e.fld(v("root"), "forget"), e.tup())),
+        k.call("doc_open", k.cstr("s_doc"), length("hello.txt"), k.cstr("s_key"), length("1")),
+    )
+    on_doc = e.seq(
+        k.set(cell("doc"), v("ptr")),
+        k.set(cell("len"), v("len")),
+        k.if_(
+            k.eq(v("len"), e.n(0)),
+            k.set(cell("doc"), k.cstr("s_edited")),
+            k.set(cell("len"), length(EDITED)),
+            k.call("doc_edit", k.cstr("s_level"), length("L")),
+        ),
+        show(cell("doc"), cell("len")),
+        k.call("fs_write", k.num(7, "t_i32"), k.cstr("s_out"), length("out.txt"), cell("doc"), cell("len")),
+    )
+    on_level = e.seq(
+        k.set(cell("doc"), k.cstr("s_edited")),
+        k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_i32"), length(EDITED))),
+        show(cell("doc"), cell("len")),
+    )
+    stop = e.seq(
+        show(k.cstr("s_stopped"), length("stopped")),
+        # Adopted back, the handles are released when these bindings drop.
+        e.let("para", e.mb.as_(cell("para"), k.lof("p_h", "own"))),
+        e.let("root", e.mb.as_(cell("root"), k.lof("root_h", "own"))),
+    )
+    alloc = tm.alloc_or_trap(
+        e,
+        k.lib("libc", "malloc", k.numc(v("n"), "t_usize")),
+        k.lof("llvm", "ptr_to_int"),
+        k.lo("t_isize"),
+        e.call(k.lof("llvm", "trap"), e.tup()),
+    )
+    exports = [
+        ("_start", ["r"], "start_t", start),
+        ("stop", [], "void_t", stop),
+        ("alloc", ["n"], "alloc_t", e.ret(k.cast(alloc, "t_pu8"))),
+        ("doc_ptr", [], "ret_ptr_t", e.ret(cell("doc"))),
+        ("doc_len", [], "ret_i32_t", e.ret(cell("len"))),
+        ("on_doc", ["ptr", "len"], "doc_t", on_doc),
+        ("on_level", ["ptr", "len", "redo"], "level_t", on_level),
+        ("on_fs", ["req", "status", "ptr", "len"], "fs_t", k.call("log", k.cstr("s_fs"), length("fs done"))),
+    ]
+    for name, params, ty_, body_ in exports:
+        top.append(
+            e.call(
+                k.llvm("export_host_fn"),
+                e.rec(
+                    e.p("mod", v("m")),
+                    e.p("name", e.s(name)),
+                    e.p("params", e.tup(*[e.s(pn) for pn in params])),
+                    e.p("ty", v(ty_)),
+                    e.p("body", e.stage(e.seq(body_))),
+                ),
+            )
+        )
+    top.append(e.ret(e.call(e.fld(v("editor"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
+    return top
