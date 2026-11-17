@@ -8,25 +8,31 @@ an in-memory global to a pointer type: its address), `fn_to_ptr` (a function und
 function's symbol, a function dependency's, defined in the module on first use, or a function reference),
 `ptr_to_fn` (a pointer value under a function type: a call of it is an indirect call), `addr_of` (the address of a
 struct or array place: a binding, field or element),
-`ptr_to_int` (`ptrtoint` to a 64-bit integer), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
+`ptr_to_int` (`ptrtoint` to the address-sized `isize`), `int_to_ptr` (`inttoptr` from one) and `num_cast` (the C numeric
 conversion: integers wrap, floats truncate into integers, anything rounds into a float; a constant must convert
 losslessly). The lossy numeric conversions are also methods on values (`wrap`, `trunc`, `to_float`), each naming one
 rule. Binary operators (not shifts) over two numeric types widen losslessly to the type holding the other
 (`target_mb.num_op`); signed with unsigned and an integer too wide for the float are errors; a number constant takes
 the other operand's type. A null of a given pointer type is `ref_fn({ref: "null", ty})`; a global's address is
 `ptr_cast({value: g, to: ptr(elem)})` in target code (its symbol is minted, so a reference is never spelled from the
-hint). Declarations (`extern_fn`, `func_fn`, `export_fn`, `ref_fn`, the module's `null` and `cstr`, the data
-factories' results) are host values: the lowering wrapper (`eval.lower_empty`) over the llvm type naming the symbol
-(`lt_global` with its `ref`, `lt_extern` with its name), an empty of that type once lowered into an llvm body.
-Internal symbols are minted per module from a hint; only externs and exported functions carry user names.
+hint). Declarations (`extern_fn`, `import_fn`, `func_fn`, `export_fn`, `export_host_fn`, `ref_fn`, the module's
+`null` and `cstr`, the data factories' results) are host values: the lowering wrapper (`eval.lower_empty`) over the
+llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its name), an empty of that type once
+lowered into an llvm body.
+Internal symbols are minted per module from a hint; only externs and exported functions carry user names (an
+exported `main`, the C entry point, the configuration's symbol for it). `import_fn({module, name, ty})` is a function
+the host provides (a wasm import, symbol `<module>.<name>`); `export_host_fn` exports a function to the host as well
+(a wasm export under its name).
 Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
-(a constant of it is a number literal within ±2^53, as for every integer). Floats are `f32`, `f64` and `f80` (x87
-`x86_fp80`, stored as x86-64's long double, 16 bytes aligned to 16; its constants the `0xK` spelling of the host
-double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
+(a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
+ones of the target configuration (llvm_config.py, imported once: the data layout, the triple, the pointer width, the
+C entry symbol and how `build` compiles and runs a program), the integers of that width. Floats are `f32`, `f64`
+and `f80` (x87 `x86_fp80`, the x86_64 configuration's only, stored as x86-64's long double, 16 bytes aligned to 16;
+its constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
 (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
 constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and f80
 arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
@@ -38,7 +44,7 @@ from collections import namedtuple
 
 from ..core import elem_view, errs, meta, srcmap, values
 from .. import target_mb
-from . import coro, exc
+from . import coro, exc, llvm_config
 from ..target_mb import (
     bind_value_aspects,
     drop_i,
@@ -3438,6 +3444,7 @@ def _def_extern_type(e, x):
                     "ld_extern",
                     e.p("name", in_(e, "name")),
                     e.p("ty", in_(e, "base")),
+                    e.p("attrs", in_(e, "attrs")),
                 ),
             ),
             e.foreach(
@@ -3777,6 +3784,7 @@ def _lmod_meta_method(e):
                                         e.s("("),
                                         e.call_m(outer(e), "params_ir", p_(e, "ty")),
                                         e.s(")"),
+                                        p_(e, "attrs"),
                                     ),
                                 ),
                                 e.p("lib", e.cat(e.s("lib "), p_(e, "name"))),
@@ -3810,9 +3818,9 @@ def _lmod_render(e, x):
     # `lneeds.gather`: the needs closure (target_mb.needs_gather); a dependency used but never implemented fails it.
     target_mb.needs_gather(e, x, "lneeds", "lfunc", "llvm")
     # `render`: the application assembled from this module's units and everything they need, rendered once: the
-    # structs (declared in dependency order as the types render), the externs and libs, the globals and constants
-    # (each symbol once), every unit as a function under its own debug subprogram, then the debug nodes. Its
-    # errors are the gather's.
+    # configuration's data layout and triple, the structs (declared in dependency order as the types render), the
+    # externs and libs, the globals and constants (each symbol once), every unit as a function under its own debug
+    # subprogram, then the debug nodes. Its errors are the gather's.
     method(
         e,
         x,
@@ -3972,6 +3980,7 @@ def _lmod_render(e, x):
                                         e.s("("),
                                         e.call_m(outer(e), "params_ir", p_(e, "ty")),
                                         e.s(")"),
+                                        p_(e, "attrs"),
                                     ),
                                 ),
                             ),
@@ -4015,7 +4024,15 @@ def _lmod_render(e, x):
                     e.incr(e.fld(e.v("di"), "v")),
                 ),
             ),
-            e.let("all", e.list_new(str_(e))),
+            # the configuration's target first
+            e.let(
+                "all",
+                e.list_new(
+                    str_(e),
+                    e.cat(e.s('target datalayout = "'), e.fld(lv(e, "config"), "data_layout"), e.s('"')),
+                    e.cat(e.s('target triple = "'), e.fld(lv(e, "config"), "triple"), e.s('"')),
+                ),
+            ),
             e.foreach(in_(e, "struct_lines"), "l", push(e, e.v("all"), e.v("l"))),
             e.foreach(e.v("out"), "l", push(e, e.v("all"), e.v("l"))),
             e.ret(
@@ -4309,6 +4326,7 @@ def _declaration_fns(e, y):
                                 e.p("name", a(e, "name")),
                                 e.p("base", a(e, "ty")),
                                 e.p("libs", a(e, "libs")),
+                                e.p("attrs", e.dstr("")),
                             ),
                         ),
                         ty(e),
@@ -4317,11 +4335,57 @@ def _declaration_fns(e, y):
             ),
         ),
     )
-    for name, public, strict in [
-        ("func_fn", False, False),
-        ("export_fn", True, False),
-        ("func_strict_fn", False, True),
-        ("export_strict_fn", True, True),
+    # `import_fn{module, name, ty}`: a function the host provides (a wasm import: `name` of the host module
+    # `module`), an extern under the symbol `<module>.<name>` whose declaration carries the import's attributes.
+    target_mb.fn_def(
+        e,
+        y,
+        "llvm",
+        "import_fn",
+        e.rec(e.p("module", str_(e)), e.p("name", str_(e)), e.p("ty", ty(e))),
+        e.mb.eval_value(),
+    )
+    target_mb.fn_impl(
+        e,
+        y,
+        "import_fn",
+        body(
+            e,
+            e.ret(
+                e.call(
+                    e.mb.eval_lower_empty(),
+                    e.mb.as_(
+                        e.call(
+                            e.fld(e.lower_v("k"), "lt_extern_new"),
+                            e.rec(
+                                e.p("name", e.cat(a(e, "module"), e.s("."), a(e, "name"))),
+                                e.p("base", a(e, "ty")),
+                                e.p("libs", e.list_new(str_(e))),
+                                e.p(
+                                    "attrs",
+                                    e.cat(
+                                        e.s(' "wasm-import-module"="'),
+                                        a(e, "module"),
+                                        e.s('" "wasm-import-name"="'),
+                                        a(e, "name"),
+                                        e.s('"'),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        ty(e),
+                    ),
+                )
+            ),
+        ),
+    )
+    # `export_host_fn` is `export_fn` also exported to the host under its name (`wasm-export-name`: a wasm export).
+    for name, public, strict, host in [
+        ("func_fn", False, False, False),
+        ("export_fn", True, False, False),
+        ("export_host_fn", True, False, True),
+        ("func_strict_fn", False, True, False),
+        ("export_strict_fn", True, True, False),
     ]:
         target_mb.fn_def(
             e,
@@ -4358,6 +4422,7 @@ def _declaration_fns(e, y):
                                 e.p("body", a(e, "body")),
                                 e.p("public", e.b(public)),
                                 e.p("strict", e.b(strict)),
+                                e.p("host", e.b(host)),
                             ),
                         ),
                     ),
@@ -4421,7 +4486,7 @@ _DEP = tm.DepCompile(
     "lfunc",
     ".",
     lambda e, f: _mod_new_stmts(e, f("id"), f("sip")),
-    lambda e, field: (e.p("public", e.b(False)), e.p("strict", field("strict"))),
+    lambda e, field: (e.p("public", e.b(False)), e.p("strict", field("strict")), e.p("host", e.b(False))),
 )
 
 
@@ -4485,6 +4550,7 @@ def _plain_tail(e):
                 e.p("allocas", e.v("allocas")),
                 e.p("loc", e.v("loc")),
                 e.p("public", a(e, "public")),
+                e.p("host", a(e, "host")),
             ),
         ),
         e.ret(e.eresult_ok(str_(e), e.cat(e.s("@"), e.v("fname")))),
@@ -4492,9 +4558,9 @@ def _plain_tail(e):
 
 
 def _define_fn_method(e, x):
-    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public}`: the function `name` rendered (its define head,
-    the allocas, then `render_insts` over the instructions; strict as this builder is) and recorded as a unit of this
-    builder, for the assembler."""
+    """`lmod.define_fn{name, ret, sig, insts, allocas, loc, public, host}`: the function `name` rendered (its define
+    head, exported to the host under its name when `host`, the allocas, then `render_insts` over the instructions;
+    strict as this builder is) and recorded as a unit of this builder, for the assembler."""
     method(
         e,
         x,
@@ -4508,6 +4574,7 @@ def _define_fn_method(e, x):
             e.p("allocas", e.list_type(t(e, "lalloca"))),
             e.p("loc", loc_t(e)),
             e.p("public", bool_t(e)),
+            e.p("host", bool_t(e)),
         ),
         e.tup(),
         e.seq(
@@ -4551,6 +4618,11 @@ def _define_fn_method(e, x):
                             e.join(a(e, "sig"), ", "),
                             e.s(") nounwind"),
                             _strictfp(e),
+                            e.if_else(
+                                a(e, "host"),
+                                e.cat(e.dstr(' "wasm-export-name"="'), a(e, "name"), e.s('"')),
+                                e.dstr(""),
+                            ),
                         ),
                     ),
                     e.p("lines", e.v("out")),
@@ -4589,7 +4661,7 @@ def _fn_method(e, x, is_coro):
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("body", e.mb.types_expr()),
-            *([] if is_coro else [e.p("public", bool_t(e)), e.p("strict", bool_t(e))]),
+            *([] if is_coro else [e.p("public", bool_t(e)), e.p("strict", bool_t(e)), e.p("host", bool_t(e))]),
         ),
         e.call(e.mb.types_eresult(), rt),
         body(
@@ -4912,6 +4984,8 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
+    # The target configuration (llvm_config.py): a program compiling for another one redirects this import.
+    x.append(e.let("config", e.import_local("config", llvm_config.file_of(llvm_config.DEFAULT))))
     for vid in ["size_id", "align_id", "hash_id", "eq_id", "zero_id", "deref_id", "view_id", "parts_id"]:
         x.append(e.let(vid, e.fld(e.v("values"), vid)))
     # The SipHash key block and function are one dependency each for every program: identities minted here, once.
@@ -5208,7 +5282,7 @@ def module(e):
                 "variant",
                 e.rec(
                     e.p("tag", e.s("extern")),
-                    e.p("type_ref", e.rec(e.p("name", str_(e)), e.p("ty", ty(e)))),
+                    e.p("type_ref", e.rec(e.p("name", str_(e)), e.p("ty", ty(e)), e.p("attrs", str_(e)))),
                 ),
             ),
         )
@@ -5520,7 +5594,12 @@ def module(e):
         x,
         "lt_extern",
         "llvm extern function type",
-        e.rec(e.p("name", str_(e)), e.p("base", ty(e)), e.p("libs", e.list_type(str_(e)))),
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("base", ty(e)),
+            e.p("libs", e.list_type(str_(e))),
+            e.p("attrs", str_(e)),
+        ),
     )
     def_iface(e, x, "lextern_m", e.p("name", str_(e)), e.p("base", ty(e)))
     def_obj(
@@ -8847,14 +8926,24 @@ def module(e):
             e.p("body", e.mb.types_expr()),
             e.p("public", bool_t(e)),
             e.p("strict", bool_t(e)),
+            e.p("host", bool_t(e)),
         ),
         er_str_t(e),
         body(
             e,
-            # A public function keeps its name and is exported under it (the name is its interface); any other
-            # function's name is a hint, its symbol minted from the function's identity. The body compiles into a
-            # builder of its own; the unit joins this module's.
+            # A public function keeps its name and is exported under it (the name is its interface), `main` (the C
+            # entry point) under the configuration's symbol for it; any other function's name is a hint, its symbol
+            # minted from the function's identity. The body compiles into a builder of its own; the unit joins this
+            # module's.
             e.let("fid", target_mb.fresh_unique(e)),
+            e.let(
+                "fsym",
+                e.if_else(a(e, "public"), a(e, "name"), target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
+            ),
+            e.if_only(
+                and_b(e, a(e, "public"), e.eq(a(e, "name"), e.s("main"))),
+                e.mb.set(e.v("fsym"), e.fld(lv(e, "config"), "main")),
+            ),
             e.if_only(
                 a(e, "public"),
                 e.foreach(
@@ -8864,7 +8953,7 @@ def module(e):
                         and_b(
                             e,
                             e.call_m(e.v("u0"), "public", e.tup()),
-                            e.eq(e.call_m(e.v("u0"), "sym", e.tup()), a(e, "name")),
+                            e.eq(e.call_m(e.v("u0"), "sym", e.tup()), e.v("fsym")),
                         ),
                         ret_m(
                             e,
@@ -8884,11 +8973,8 @@ def module(e):
                     e.v("b"),
                     "func_at",
                     e.rec(
-                        e.p(
-                            "sym",
-                            e.if_else(a(e, "public"), a(e, "name"), target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
-                        ),
-                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict"]],
+                        e.p("sym", e.v("fsym")),
+                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict", "host"]],
                     ),
                 ),
             ),
@@ -8947,7 +9033,16 @@ def module(e):
         e.if_else(_f80(e), e.dstr("0xK00000000000000000000"), e.dstr("0.0")),
         _lval_new,
     )
-    value_aspects(e, x, "lt_ptr", num(e, 8), _ptr_hash_body(e), e.s("null"), _lval_new)
+    # a pointer is as wide as the configuration's address-sized integer
+    value_aspects(
+        e,
+        x,
+        "lt_ptr",
+        e.mb.operator_div(e.fld(lv(e, "config"), "usize", "bits"), e.int_of(8)),
+        _ptr_hash_body(e),
+        e.s("null"),
+        _lval_new,
+    )
     self_type(
         e,
         x,
@@ -11207,7 +11302,8 @@ def module(e):
     _initial_bind_impl(e, x, "lt_void")
 
     # The unsafe conversions, named: a pointer to another pointer type and a function to a pointer (retags, every
-    # pointer being `ptr`), a pointer to a 64-bit integer (`ptrtoint`), a 64-bit integer to a pointer (`inttoptr`).
+    # pointer being `ptr`), a pointer to an address-sized integer (`ptrtoint`, the configuration's `isize` width) and
+    # one to a pointer (`inttoptr`).
     def base_of(ty_):
         return e.if_else(has(e, xx(e), ty_, "lgtype_m"), acc(e, xx(e), ty_, "lgtype_m", "base"), ty_)
 
@@ -11224,11 +11320,11 @@ def module(e):
     def lfn(ty_):
         return has(e, xx(e), base_of(ty_), "lfn")
 
-    def lint64(ty_):
+    def laddr(ty_):
         return and_b(
             e,
             has(e, xx(e), base_of(ty_), "lint"),
-            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), num(e, 64)),
+            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), e.fld(lv(e, "config"), "isize", "bits")),
         )
 
     def fn_ref(cv, to):
@@ -11441,7 +11537,7 @@ def module(e):
         "ptr_to_int_b",
         "llvm.ptr_to_int",
         lptr,
-        lint64,
+        laddr,
         lambda cv, to: loaded(cv, lambda v: _conv(e, e.s("ptrtoint"), v, to)),
     )
     target_mb.named_conv(
@@ -11449,7 +11545,7 @@ def module(e):
         x,
         "int_to_ptr_b",
         "llvm.int_to_ptr",
-        lint64,
+        laddr,
         lptr,
         lambda cv, to: _conv(e, e.s("inttoptr"), cv, to),
     )
@@ -11549,6 +11645,7 @@ def module(e):
     # the type and integer interface ids, for a type delegating a chosen set of an llvm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("ltype_id")))
     defs.append(e.p("int_id", e.v("lint_id")))
+    defs.append(e.p("config", e.v("config")))
     defs.append(e.p("meta_t", t(e, "lmeta")))
     defs.append(e.p("meta_other", e.v("lm_other")))
     defs.append(e.p("meta_new", e.fld(e.v("lmeta"), "new")))
@@ -11624,6 +11721,11 @@ def module(e):
                 ),
             )
         )
+    # the address-sized integers (`size_t`, `ssize_t`): the configuration's, the same types as the integers of
+    # their width
+    for name in ["usize", "isize"]:
+        exported.append(name)
+        y.append(e.let(name, lty(e, "lt_int", e.fld(e.v("k"), "config", name))))
     for bits in [32, 64, 80]:
         exported.append("f" + str(bits))
         y.append(e.let("f" + str(bits), lty(e, "lt_float", e.rec(e.p("bits", e.int_of(bits))))))
@@ -11637,7 +11739,19 @@ def module(e):
     exported.append("trap")
     y.append(e.let("trap", target_mb.lower_wrap(e, lty(e, "ltrap_t", e.tup()))))
     y.append(e.let("d", e.define()))
-    exported.extend(["extern_fn", "func_fn", "export_fn", "ref_fn", "func_strict_fn", "export_strict_fn", "asm_fn"])
+    exported.extend(
+        [
+            "extern_fn",
+            "import_fn",
+            "func_fn",
+            "export_fn",
+            "export_host_fn",
+            "ref_fn",
+            "func_strict_fn",
+            "export_strict_fn",
+            "asm_fn",
+        ]
+    )
     y.append(e.option_type_let())
     y.append(e.let("mod_o", e.def_object(e.v("d"), "llvm module")))
     y.append(e.object_impl(e.v("mod_o"), e.rec(e.p("m", e.fld(e.v("k"), "mod_t")))))
@@ -11854,6 +11968,8 @@ def module(e):
             ),
         )
     )
+    # `build`: the rendered IR compiled and linked by the configuration's compiler driver (its arguments, then `-l`
+    # each library) into the app the configuration's executor runs.
     y.append(e.let("build_b", e.def_func(e.v("d"), "build")))
     y.append(
         e.func_impl(
@@ -11863,10 +11979,9 @@ def module(e):
             e.mb.opt_none_type(),
             e.stage(
                 e.seq(
-                    e.let(
-                        "args",
-                        e.str_list(e.s("-O2"), e.s("app.ll"), e.s("-o"), e.s("app")),
-                    ),
+                    e.let("args", e.str_list(e.s("-O2"))),
+                    e.foreach(e.fld(e.lower_v("k"), "config", "cc_args"), "ca", push(e, e.v("args"), e.v("ca"))),
+                    *[push(e, e.v("args"), e.s(arg)) for arg in ["app.ll", "-o", "app"]],
                     e.foreach(
                         a(e, "libs"),
                         "l",
@@ -11877,7 +11992,7 @@ def module(e):
                         e.call(
                             e.mb.builtin("exec"),
                             e.rec(
-                                e.p("command", e.s("clang")),
+                                e.p("command", e.fld(e.lower_v("k"), "config", "cc")),
                                 e.p("args", e.v("args")),
                                 e.p("env", e.map_new(str_(e), str_(e))),
                                 e.p(
@@ -11900,7 +12015,7 @@ def module(e):
                         e.call(
                             e.mb.builtin("app"),
                             e.rec(
-                                e.p("executor", e.mb.opt_none_string()),
+                                e.p("executor", e.fld(e.lower_v("k"), "config", "executor")),
                                 e.p(
                                     "bytes",
                                     e.call_m(

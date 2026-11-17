@@ -9,7 +9,7 @@ def llvm_top(e):
 
 
 def bind_types(e, out, llvm):
-    for t in ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "void"]:
+    for t in ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "isize", "f32", "f64", "void"]:
         out.append(e.let("t_" + t, llvm(t)))
     out.append(e.let("t_pv", e.call(llvm("ptr"), e.v("t_void"))))
     out.append(e.let("t_pu8", e.call(llvm("ptr"), e.v("t_u8"))))

@@ -4546,19 +4546,23 @@ INT_SPECS = [
 ]
 
 
-def int_ty(e, obj, name):
-    """The target's integer type object `obj` for the integer type `name` of `INT_SPECS`."""
+def int_spec(name):
+    """The integer type `name` of `INT_SPECS`."""
     for spec in INT_SPECS:
         if spec.name == name:
-            return mk(
-                e,
-                obj,
-                p("bits", num(e, spec.bits)),
-                p("signed", e.b(spec.signed)),
-                p("min", e.n(spec.min)),
-                p("max", e.n(spec.max)),
-            )
+            return spec
     raise ValueError("no int type " + name)
+
+
+def int_fields(e, spec, bits):
+    """The fields of an integer type object for `spec` (an `IntSpec`), its width the expression `bits`."""
+    return [p("bits", bits), p("signed", e.b(spec.signed)), p("min", e.n(spec.min)), p("max", e.n(spec.max))]
+
+
+def int_ty(e, obj, name):
+    """The target's integer type object `obj` for the integer type `name` of `INT_SPECS`."""
+    spec = int_spec(name)
+    return mk(e, obj, *int_fields(e, spec, num(e, spec.bits)))
 
 
 def int_is_bool(e):
@@ -5678,18 +5682,20 @@ class TargetKind:
         return up(e, e.v(var), depth)
 
     def size(self, e, n, depth):
-        """`n` (i32) as the allocator's size argument."""
+        """`n` (i32) as the allocator's size argument (llvm's `usize`, the configuration's `size_t`)."""
         if self.kind == WASM:
             return n
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "u64"), depth))
+        return int_as(e, n, up(e, e.fld(e.v("lib"), "usize"), depth))
 
     def trap(self, e, depth):
         """A trap statement in target code: the target's trap (a lowering wrapper), called where it arrives lowered."""
         return e.call(up(e, e.fld(e.v("lib"), "trap"), depth), e.tup())
 
     def addr_int(self, e, depth):
-        """The address-sized integer type (module let)."""
-        return up(e, e.v("i32" if self.kind == WASM else "i64"), depth)
+        """The address-sized integer type: wasm's `i32` (module let), llvm's `isize` (the configuration's)."""
+        if self.kind == WASM:
+            return up(e, e.v("i32"), depth)
+        return up(e, e.fld(e.v("lib"), "isize"), depth)
 
     def loop(self, e, depth):
         """An infinite loop value: the intrinsic's declaration (a lowering wrapper, made at the module level) lowered

@@ -1,0 +1,6 @@
+{
+  "module": "../../code/wasm32/box-test-wasm32.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

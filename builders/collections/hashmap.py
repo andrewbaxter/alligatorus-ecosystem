@@ -1035,7 +1035,6 @@ def module(e, kind, with_values):
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
-    x.append(e.let("i64", e.fld(e.v("lib"), "i64")))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     if kind != WASM:

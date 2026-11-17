@@ -47,8 +47,15 @@ PROJECTS = {
         ("hello-wasi.atz", "hello_wasi", ("app",)),
         ("hello-wasi-wat.atz", "hello_wasi", ("wat",)),
     ],
+    "wasm32": [
+        ("hello-wasm32.atz", "hello", ()),
+        ("box-test-wasm32.atz", "port", ("box-test",)),
+        ("vec-test-wasm32.atz", "port", ("vec-test",)),
+    ],
     "llvm": [
         ("llvm-ir-22.atz", "llvm_ir", ()),
+        ("llvm-config-x86_64.atz", "llvm_config", ("x86_64",)),
+        ("llvm-config-wasm32.atz", "llvm_config", ("wasm32",)),
         ("llvm-record-test.atz", "llvm_record_test", ()),
         ("llvm-coro-test.atz", "llvm_coro_test", ()),
         ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),

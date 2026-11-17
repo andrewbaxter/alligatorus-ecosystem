@@ -10,7 +10,7 @@ from ..eco_mb import p
 from ..target_mb import conv, lib_func_dep
 
 # The primitive types every module binds as `t_<name>` (with `t_pv` = ptr(void), `t_pu8` = ptr(u8)).
-PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "void"]
+PRIMS = ["i1", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "f32", "f64", "void"]
 
 
 class Kit:
@@ -125,7 +125,7 @@ class Kit:
 
     def null_of(self, ty_expr):
         """The null pointer of the pointer type `ty_expr` (an expression at this depth)."""
-        return conv(self.e, self.lof("llvm", "int_to_ptr"), self.num(0, "t_i64"), ty_expr)
+        return conv(self.e, self.lof("llvm", "int_to_ptr"), self.num(0, "t_isize"), ty_expr)
 
     def fn_ptr(self, f):
         """The module-level function `f` as a `ptr(void)` (a C callback)."""
@@ -136,13 +136,13 @@ class Kit:
         return conv(self.e, self.lof("llvm", "ptr_to_fn"), ptr, self.lo(fn_t))
 
     def to_int(self, ptr):
-        """A pointer's address (i64)."""
-        return conv(self.e, self.lof("llvm", "ptr_to_int"), ptr, self.lo("t_i64"))
+        """A pointer's address (`isize`)."""
+        return conv(self.e, self.lof("llvm", "ptr_to_int"), ptr, self.lo("t_isize"))
 
     def sizeof(self, ptr_t_expr):
-        """The byte size (u64) of the pointee of the pointer type `ptr_t_expr` (an expression at this depth): the
+        """The byte size (`usize`) of the pointee of the pointer type `ptr_t_expr` (an expression at this depth): the
         address one element past a null pointer."""
-        return self.numc(self.to_int(self.add(self.null_of(ptr_t_expr), self.e.n(1))), "t_u64")
+        return self.numc(self.to_int(self.add(self.null_of(ptr_t_expr), self.e.n(1))), "t_usize")
 
     def wrap(self, v, ty):
         """`v` wrapped (truncated or extended) to the integer type binding `ty`."""
