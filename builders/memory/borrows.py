@@ -1301,9 +1301,10 @@ def _host_fns(e, x):
     # h_wrap({xx, loc, r, cap, has_origin, root, gen, path, key, held}): the result `r` of a field access, element
     # access or match on a reference, given the reference's provenance: a bound method becomes a tracked method
     # (`lmeth`), a borrow place a reference at the path extended by `key` (its kind narrowed to `cap`), any other
-    # runtime value a plain reference at that path when there is a root (one that binds tracked when it is a pointer
-    # to a borrow place, as a container's `get` yields: values.atz's `deref_i`), else itself (a constant stays what it
-    # is). A reference that would bind tracked holds a reservation from here on: the reference's own (`held`, passed
+    # runtime place a plain reference at that path when there is a root (one that binds tracked when it is a pointer
+    # to a borrow place, as a container's `get` yields: values.atz's `deref_i`), a runtime temporary that drops an error
+    # (a borrow needs a place), else itself (a constant stays what it is, a temporary that does not drop is a plain
+    # value). A reference that would bind tracked holds a reservation from here on: the reference's own (`held`, passed
     # down a chain of accesses) or a new one.
     fn_def(
         e,
@@ -1533,7 +1534,7 @@ def _host_fns(e, x):
                 ),
             ),
             # Any other runtime place reached from a root is a place of it: a plain reference to it at the path (its
-            # address); a temporary (a value computed or loaded from it) is a plain value.
+            # address); a temporary (a value computed or loaded from it) that does not drop is a plain value.
             e.if_only(
                 and_b(
                     e,
@@ -1558,6 +1559,24 @@ def _host_fns(e, x):
                                 e.v("h2"),
                             ),
                         ),
+                    ),
+                ),
+            ),
+            # A temporary reached from a root (a value computed or loaded from a place) whose type drops would be a
+            # copy of what the root owns: a borrow of it needs a place.
+            e.if_only(
+                and_b(
+                    e,
+                    and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+                    has_b(e, xx(e), e.v("rt"), drop_i(e)),
+                ),
+                tm.fail_err(
+                    e,
+                    loc(e),
+                    e.cat(
+                        e.s("borrow: a temporary "),
+                        ty_desc(e, e.v("rt")),
+                        e.s(" (which drops) reached through a reference is not a place: a borrow needs a place"),
                     ),
                 ),
             ),
