@@ -1,33 +1,19 @@
-"""record-test-wasm.atz: a WASI app exercising record-wasm.atz: a record of an i32, an f64, an owned block
-(destroyed with the record, counted into a cell), an (i32, i32) pair and an (f64, i32) tuple, read and assigned
-through its field places, an empty record; its exit status has a bit per failed check.
+"""record-test-wasm.atz / record-test.atz: apps exercising record-<kind>.atz (a WASI app, an llvm app): a record
+of an i32, an f64, an owned block (destroyed with the record, counted into a cell), an (i32, i32) pair and an
+(f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys; each
+exits with its number of failed checks.
 """
 
 from .. import target_mb as tm
 
 from ..eco_mb import p
-from ..memory import destructor
 from ..target_mb import conv
 from . import record_wasm
-from ..apps import fails_check, wasi_finish, wasi_proc_exit, wasi_setup
+from ..apps import AppTest
 
-TYPES = [
-    "m",
-    "proc_exit_fn_t",
-    "start_fn_t",
-    "t_i32",
-    "t_u32",
-    "t_void",
-    "t_f64",
-    "t_pv",
-    "t_pi32",
-    "pair_t",
-    "q_t",
-]
-CELLS = ["counter_cell", "b_cell"]
-DEPS = ["blk_destroy"]
-DECLARED = ["blk_t", "blk_own"]
-MADE = ["r_own", "r_new", "empty_own", "empty_new", "kr_own", "kr_new"]
+WASM = "wasm"
+LLVM = "llvm"
+FILES = {WASM: "record-test-wasm.atz", LLVM: "record-test.atz"}
 
 
 def _keys(e, staged):
@@ -42,57 +28,40 @@ def _keys(e, staged):
     ]
 
 
-def module(e):
-    # Level one: the types, the cells, the destroy function and the owned block type.
-    top = []
-    wasi_setup(e, top)
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    top.append(e.let("t_pi32", e.call(e.fld(e.v("wasm"), "ptr"), e.v("t_i32"))))
-    top.append(
-        e.let(
-            "pair_t",
-            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
-        )
-    )
-    top.append(
-        e.let(
-            "q_t",
-            e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_f64"), e.v("t_i32"))),
-        )
-    )
-
-    def fn_t(params, ret):
-        return e.call(
-            e.fld(e.v("wasm"), "fn"),
-            e.rec(p("params", e.tup(*[e.v(n) for n in params])), p("ret", e.v(ret))),
-        )
-
-    top.append(e.let("start_fn_t", fn_t([], "t_void")))
-    top.append(e.let("unary_t", fn_t(["t_pv"], "t_void")))
-    for name in CELLS:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("wasm"), "alloc_dep"),
-                    e.rec(p("name", e.s(name)), p("size", e.n(4))),
-                ),
-            )
-        )
+def module(e, kind):
+    app = AppTest(e, kind)
+    lib = app.lib_v()
+    if kind == LLVM:
+        for name in ["void", "f64"]:
+            app.prim(name)
+        app.ptr("t_pv", "t_void")
+    app.ptr("t_pi32", "t_i32")
+    app.let("ptr_cast", e.fld(lib, "ptr_cast"))
+    app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
+    app.let("q_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_f64"), e.v("t_i32"))))
+    app.fn_type("unary_t", ["t_pv"], "t_void")
+    for name in ["counter_cell", "b_cell"]:
+        app.block(name, "t_i32", 4)
+    check = app.lower()
+    top = app.top
+    lo = app.lo
 
     def cell(ptr):
-        return tm.ptr_at(e, conv(e, e.lower(e.v("ptr_cast")), ptr, e.lower(e.v("t_pi32"))), e.n(0))
+        return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
 
     def block(name):
-        return e.mb.as_(e.call(e.lower(e.v(name)), e.tup()), e.lower(e.v("t_pv")))
+        """The static block `name` as a `ptr(void)`."""
+        blk = e.call(lo(name), e.tup())
+        if kind == WASM:
+            return e.mb.as_(blk, lo("t_pv"))
+        return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
 
     counter = cell(block("counter_cell"))
     top.append(
         e.let(
             "blk_destroy",
             e.call(
-                e.fld(e.v("wasm"), "func_dep"),
+                e.fld(lib, "func_dep"),
                 e.rec(
                     p("name", e.s("blk_destroy")),
                     p("params", e.tup(e.s("v"))),
@@ -105,6 +74,7 @@ def module(e):
             ),
         )
     )
+    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
     top.append(
         e.let(
             "blk_r",
@@ -123,8 +93,8 @@ def module(e):
     top.append(e.let("blk_t", e.fld(e.v("blk_r"), "type")))
     top.append(e.let("blk_own", e.fld(e.v("blk_r"), "own")))
 
-    # Level two: the record types.
-    top.append(e.let("record", e.import_local("record", record_wasm.FILE)))
+    # The record types.
+    top.append(e.let("record", e.import_local("record", record_wasm.FILES[kind])))
     top.append(
         e.let(
             "r",
@@ -163,14 +133,6 @@ def module(e):
     top.append(e.let("kr_own", e.fld(e.v("kr"), "own")))
     top.append(e.let("kr_new", e.fld(e.v("kr"), "new")))
 
-    top.append(e.let("ptr_cast", e.fld(e.v("wasm"), "ptr_cast")))
-    wasi_proc_exit(e, top)
-
-    def lo(name):
-        return e.lower(e.v(name))
-
-    check = fails_check(e)
-
     def bcell(name):
         return tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo(name), e.tup()), lo("t_pi32")), e.n(0))
 
@@ -180,10 +142,7 @@ def module(e):
     def pair(a, b):
         return e.mb.as_(e.tup(e.n(a), e.n(b)), lo("pair_t"))
 
-    wasi_finish(
-        e,
-        top,
-        lo,
+    return app.finish(
         [
             e.mb.set(bcell("counter_cell"), e.n(0)),
             e.mb.set(bcell("b_cell"), e.n(7)),
@@ -191,7 +150,7 @@ def module(e):
                 e.let(
                     "b",
                     e.mb.as_(
-                        e.mb.as_(e.call(lo("b_cell"), e.tup()), lo("t_pv")),
+                        block("b_cell"),
                         lo("blk_own"),
                     ),
                 ),
@@ -254,4 +213,3 @@ def module(e):
             check(e.eq(bcell("counter_cell"), e.n(1))),
         ],
     )
-    return top

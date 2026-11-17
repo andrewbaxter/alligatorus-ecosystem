@@ -1,5 +1,7 @@
-"""record-wasm.atz: heap records with typed fields on the wasm target: a heap-allocated struct with an owner and
-mutable field places, built on the target's composite (`wasm.record`, the struct: its C layout is the one layout).
+"""record-wasm.atz / record-llvm.atz: heap records with typed fields, one module per target from this builder: a
+heap-allocated struct with an owner and mutable field places, built on the target's composite (`wasm.record` /
+`llvm.record`, below `wasm.record` for both: the struct, its C layout the one layout). Memory comes from
+wasm-alloc.atz (wasm) or libc (llvm); an allocation that fails traps.
 
 `record.type({fields: {name: type, ...}})` yields `{type, own, raw, new}` for constant field types (each with
 values.atz's `size` aspect): `raw` is the record handle type (the struct's pointer type `ptr(st)` by
@@ -41,6 +43,9 @@ from ..memory.destructor import (
 from ..core import values
 from ..memory import destructor, lifetimes
 from ..target_mb import (
+    LLVM,
+    WASM,
+    TargetKind,
     bind_value_aspects,
     code_none,
     cv_of,
@@ -55,7 +60,6 @@ from ..target_mb import (
     acc,
     conv,
     accessor,
-    alloc_or_trap,
     and_b,
     asp_id,
     asp_iface,
@@ -112,7 +116,8 @@ from ..target_mb import (
 )
 from .vec import size_of
 
-FILE = "record-wasm.atz"
+FILES = {WASM: "record-wasm.atz", LLVM: "record-llvm.atz"}
+FILE = FILES[WASM]
 
 # Stage depths: a dependency body made in a const function's host body, or a `staged_in` in a module-level method
 # body, is two stages below the module and one below the enclosing body's locals.
@@ -122,7 +127,7 @@ BODY_HOST = 1
 # The constructor kinds: `new` allocates and stores (through `store`, over the record argument), `drop` destroys the
 # owned fields. A constructor carries the record handle type and the target types it allocates and frees with; the
 # pointer conversion is the module's.
-CTOR_TYPES = ["rt", "pv", "pi32", "i32"]
+CTOR_TYPES = ["rt", "pv"]
 
 
 def _field_access(e, c, name):
@@ -248,19 +253,10 @@ def codes_seq(e, codes):
     )
 
 
-def alloc(e, size_expr):
-    """Staged (in a module method body): the record's pointer, null for a record without storage."""
-    return e.if_else(
-        e.eq(size_expr, e.n(0)),
-        e.mb.as_(e.n(0), e.lower(in_(e, "pv"))),
-        alloc_or_trap(
-            e,
-            e.call(up(e, e.fld(e.v("heap"), "malloc"), BODY_MOD), size_expr),
-            up(e, e.v("ptr_to_int"), BODY_MOD),
-            e.lower(in_(e, "i32")),
-            e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup()),
-        ),
-    )
+def alloc(e, tg, size_expr):
+    """Staged (in a module method body): the record's pointer, null for a record without storage (the module's
+    `null_v` on llvm, a host declaration)."""
+    return e.if_else(e.eq(size_expr, e.n(0)), tg.null(e, BODY_MOD), tg.malloc(e, size_expr, BODY_MOD))
 
 
 def _staged_or(e, expr, fail):
@@ -446,7 +442,7 @@ def ctor_type(e, x, obj, desc, call_stmts, extra_fields):
     return spec
 
 
-def rctor(e, x):
+def rctor(e, x, tg):
     """The record constructor types: `rctor_new` (allocate, store the fields, yield the raw record), `rctor_store`
     and `rctor_drop`."""
 
@@ -476,7 +472,7 @@ def rctor(e, x):
                                 conv(
                                     e,
                                     up(e, e.v("ptr_cast"), BODY_MOD),
-                                    alloc(e, e.lower(in_(e, "size"))),
+                                    alloc(e, tg, e.lower(in_(e, "size"))),
                                     e.lower(acc(e, xx(e), in_(e, "rt"), "rt_m", "pst")),
                                 ),
                             ),
@@ -667,7 +663,7 @@ def ctor(e, obj, extra):
             obj,
             p("size", e.v("size")),
             p("rt", e.v("rtt")),
-            *[p(f, e.v(f)) for f in ["pv", "pi32", "i32"]],
+            p("pv", e.v("pv")),
             *extra,
         ),
     )
@@ -693,10 +689,9 @@ def destroy_body(e, dropt_expr, hooks):
     return e.stage(e.seq(*steps))
 
 
-def module_lets(e, x):
-    """The module-level imports and types the record machinery lowers (for closure-wasm.atz too)."""
-    x.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-    x.append(e.let("heap", e.import_local("heap", "wasm-alloc.atz")))
+def module_lets(e, x, tg):
+    """The module-level imports and types the record machinery lowers (for closure-<kind>.atz too)."""
+    tg.imports(e, x, heap=True)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -706,15 +701,22 @@ def module_lets(e, x):
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
     x.append(e.let("ptr_to_int", e.fld(e.v("lib"), "ptr_to_int")))
     x.append(e.let("int_to_ptr", e.fld(e.v("lib"), "int_to_ptr")))
+    if tg.kind == LLVM:
+        # llvm's null pointer: a declaration (wasm's is the constant 0 as `pv`)
+        x.append(
+            e.let(
+                "null_v",
+                e.call(e.fld(e.v("lib"), "ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v("pv")))),
+            )
+        )
 
 
 def host_lets(e):
     """Host statements binding the target types the constructors take."""
-    return [e.let(n, e.lower(e.v(n))) for n in ["pv", "pi32", "i32"]]
+    return [e.let("pv", e.lower(e.v("pv")))]
 
 
 def _owned_result(e, destroy):
@@ -882,12 +884,13 @@ def _owning(e, x):
     )
 
 
-def module(e):
+def module(e, kind):
+    tg = TargetKind(kind)
     x = []
-    module_lets(e, x)
+    module_lets(e, x, tg)
     rfield(e, x)
     rt(e, x, "record")
-    rctor(e, x)
+    rctor(e, x, tg)
     _type(e, x)
     _over(e, x)
     _owning(e, x)
