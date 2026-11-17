@@ -16,3 +16,12 @@ Scope: http-test, level refs `lat` as pointers, all llvm suites, full regen + --
   inarybay-llvm.atz, 10 = lifetimes.atz in http-test builds.
 - http-test now BUILDS; runtime: parsed method/header names carry 1-2 trailing garbage bytes ("POST\xabd",
   "Host\x06") -> investigating (log .work/tmp/b5/t1.log).
+- tests/model: 70/70 pass with step 1 (.work/tmp/b5/t2.log).
+
+## Step 2: level references `L<i>` (lat) as pointers (done)
+- lifetimes.py `_lat`: dispatch = own keys (+ under_id) / operators -> under's / rep keys -> addr_i rep (pointer) /
+  none; cast_to under derefs (lb_deref_m); fields read the deref'd place (delegate_field read=); bind/initial_bind
+  over lb_ptr_t(under); temp drop drops the pointer; answers under_i. luref -> lat = lb_addr_m (owner's address);
+  destructor oref -> lat = lb_addr_er of the (converted) place.
+- borrow_ref_test.py check 8: lifetimes.own record, `ol = o as L0`, `ol.n = 6`, owner sees 6. Verified: status 8
+  without the lat change, passes with it.

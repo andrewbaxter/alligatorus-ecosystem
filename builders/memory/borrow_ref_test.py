@@ -5,9 +5,11 @@ number of the first check that failed:
 2. a record's field assigned in a function taking a mutable borrow of the record (`setn`);
 3. an i32 binding assigned in a function taking a mutable borrow of it (`seti`);
 4. a function reading through a shared borrow sees the caller's current value (`getn` after 2);
-5. an owned block (destructor.atz, counting its destroys) replaced in a function taking a mutable borrow of it
+5-7. an owned block (destructor.atz, counting its destroys) replaced in a function taking a mutable borrow of it
    (`swap`, marking the new block 42): the old block destroyed there, once (count 1); the caller's binding holds the
-   new block (its mark read back), which drops once at the end of its scope (count 2: no block destroyed twice).
+   new block (its mark read back), which drops once at the end of its scope (count 2: no block destroyed twice);
+8. a record owned through a lifetime set (`lifetimes.own`) has a field assigned through a level reference `L0` to it:
+   the owner sees the write (a level reference is the address of the owner's place).
 """
 
 from .. import target_mb as tm
@@ -79,6 +81,17 @@ def module(e, kind):
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
     for name, of in [("rec_ref", ("ref_type", "rec_t")), ("rec_mut", ("mut_type", "rec_t")), ("i32_mut", ("mut_type", "t_i32"))]:
         top.append(e.let(name, e.call(e.fld(e.v("lt"), of[0]), e.v(of[1]))))
+    top.append(e.let("lset", e.call(e.fld(e.v("lt"), "set"), e.rec(e.p("name", e.s("b")), e.p("count", e.n(1))))))
+    top.append(e.let("rec_own", e.call(e.fld(e.v("lt"), "own"), e.rec(e.p("set", e.v("lset")), e.p("under", e.v("rec_t"))))))
+    top.append(
+        e.let(
+            "rec_L0",
+            e.call(
+                e.fld(e.v("lt"), "at"),
+                e.rec(e.p("set", e.v("lset")), e.p("index", e.n(0)), e.p("under", e.v("rec_t"))),
+            ),
+        )
+    )
 
     def i32(n):
         return e.mb.as_(e.n(n), _lo(e, "t_i32"))
@@ -138,6 +151,12 @@ def module(e, kind):
             check(e.eq(marker(e.v("b")), e.n(42))),
         ),
         check(e.eq(cell(), e.n(2))),
+        e.seq(
+            e.let("o", e.mb.as_(e.rec(e.p("n", i32(1)), e.p("k", i32(9))), _lo(e, "rec_own"))),
+            e.let("ol", e.mb.as_(e.v("o"), _lo(e, "rec_L0"))),
+            e.mb.set(e.fld(e.v("ol"), "n"), i32(6)),
+            check(e.eq(e.fld(e.v("o"), "n"), e.n(6))),
+        ),
     ]
     if wasm:
         wasi_proc_exit(e, top)

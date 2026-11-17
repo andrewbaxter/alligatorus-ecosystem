@@ -2040,13 +2040,20 @@ def _oref(e, x):
                             ),
                         ),
                     ),
+                    # the level reference is the address of the binding's place: over the under itself, or over a
+                    # type it converts to (the converted value's place)
                     e.let("rv", retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e))),
                     e.let(
                         "uc",
                         e.if_else(
                             is_equal(e, xx(e), _ref_under(e), e.v("lu")),
-                            e.v("rv"),
-                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv"))),
+                            unwrap_cve_m(e, lb_addr_er(e, e.v("lu"), e.v("rv"))),
+                            unwrap_cve_m(
+                                e,
+                                lb_addr_er(
+                                    e, e.v("lu"), unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("lu"), e.v("rv")))
+                                ),
+                            ),
                         ),
                     ),
                     ret_m(e, ok_cve(e, retag_m(e, e.v("uc"), a(e, "dest_type"), cve_t(e)))),
