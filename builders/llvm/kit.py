@@ -236,3 +236,46 @@ class Kit:
         if value is None:
             return e.mb.return_label("fn")
         return e.mb.return_to("fn", value)
+
+    def m(self, v, method, *args):
+        """A method call on a value: `v.method(args)`; no arguments pass `()`."""
+        e = self.e
+        return e.call(e.fld(v, method), args[0] if len(args) == 1 else e.tup(*args))
+
+    def for_(self, var, start, end, label, *body):
+        """`var` from `start` (a Python int: an i32, or an expression) up to (not including) `end`, stepping 1;
+        `brk`/`cont` with `label`."""
+        e = self.e
+        return e.seq(
+            e.let(var, self.num(start, "t_i32") if isinstance(start, int) else start),
+            e.mb.labeled(
+                label,
+                e.mb.loop(
+                    e.seq(
+                        self.if_(self.ge(e.v(var), end), self.brk(label)),
+                        e.mb.labeled(label + "_c", e.seq(*body)),
+                        e.mb.set(e.v(var), self.add(e.v(var), e.n(1))),
+                    )
+                ),
+            ),
+        )
+
+    def neg(self, a):
+        return self.e.mb.operator_neg(a)
+
+    def not_(self, a):
+        return self.e.not_(a)
+
+    def and_(self, a, b):
+        """Both conditions (i1); `b` is evaluated only when `a` holds. On integers: the bitwise and."""
+        return self.e.mb.operator_and(a, b)
+
+    def or_(self, a, b):
+        """Either condition (i1); `b` is evaluated only when `a` fails. On integers: the bitwise or."""
+        return self.e.mb.operator_or(a, b)
+
+    def shl(self, a, b):
+        return self.e.mb.operator_shl(a, b)
+
+    def ushr(self, a, b):
+        return self.e.mb.operator_ushr(a, b)

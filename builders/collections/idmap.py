@@ -1,9 +1,11 @@
-"""idmap-wasm.atz: maps from i32 ids to values whose ids stay in ascending order (wat target; over map-wasm.atz and
-vec-wasm.atz).
+"""idmap-wasm.atz / idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order, one module per
+target from this builder (over the target's map, vec and option: map-wasm.atz, vec-wasm.atz, option-wasm.atz or
+their llvm modules).
 
 `idmap.type(value)` yields `{type, own, raw, new}` for a constant value type `value` (one map-wasm.atz takes):
 `new()` yields an owned empty map (destructor.atz; `raw` the unowned handle type, `own` its adopting type). An idmap
-is a pointer to an 8-byte header holding the map and the vec of its ids in ascending order (wasm-alloc.atz). On an
+is a pointer to a header holding the map and the vec of its ids in ascending order, two pointer cells (wasm-alloc.atz
+on wasm; libc on llvm, 16 bytes: room for 64-bit pointers whatever the configuration). On an
 idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz: `some` of the value's place, a
 borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it has a destructor), adding
 the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of both; `index_of(id)`
@@ -25,13 +27,15 @@ from ..memory.destructor import (
 )
 from ..memory import destructor, readonly
 from ..target_mb import (
+    LLVM,
+    WASM,
+    TargetKind,
     bind_value_aspects,
     drop_i,
     header_cell,
     func_dep,
     owned_result,
     a,
-    alloc_or_trap,
     body,
     const_fn,
     conv,
@@ -57,7 +61,9 @@ from ..target_mb import (
 )
 from .vec import const_type_arg
 
-FILE = "idmap-wasm.atz"
+FILES = {WASM: "idmap-wasm.atz", LLVM: "idmap-llvm.atz"}
+# The header's bytes: two pointer cells.
+HEADER = {WASM: 8, LLVM: 16}
 
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
 BODY_MOD = 2
@@ -113,7 +119,7 @@ def _map(e):
     return e.mb.as_(_cell(e, e.v("m"), 0), up(e, e.v("map_raw"), BODY_SETUP))
 
 
-def _index_body(e):
+def _index_body(e, tg):
     """index(m, id) -> (i1, i32): a binary search of the order: whether `id` is there, and its position or the one
     it would take."""
     i32 = up(e, e.v("i32"), BODY_SETUP)
@@ -132,7 +138,7 @@ def _index_body(e):
             e.mb.labeled(
                 "search",
                 e.foreach(
-                    up(e, e.call(e.fld(e.v("lib"), "loop_fn"), e.rec()), BODY_MOD),
+                    tg.loop(e, BODY_MOD),
                     "_",
                     e.seq(
                         e.if_only(
@@ -161,7 +167,7 @@ def _index_body(e):
     )
 
 
-def _find_body(e):
+def _find_body(e, tg):
     """find(m, id) -> option(i32): the id's position in the order, none when absent."""
     return e.seq(
         e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
@@ -175,7 +181,7 @@ def _find_body(e):
     )
 
 
-def _put_body(e):
+def _put_body(e, tg):
     """put(m, id, v): the value into the map (taken when it has a destructor), the id into the order when new."""
     stored = e.if_else(
         up(e, e.v("drops"), BODY_SETUP),
@@ -195,7 +201,7 @@ def _put_body(e):
     )
 
 
-def _remove_body(e):
+def _remove_body(e, tg):
     """remove(m, id) -> i1: the id out of the order when present, then out of the map (its result)."""
     return e.seq(
         e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
@@ -212,20 +218,11 @@ def _remove_body(e):
     )
 
 
-def _new_body(e):
+def _new_body(e, tg):
     """new() -> pv: the header over a new map and a new order (the caller's owning constructor adopts it)."""
     pv = up(e, e.v("pv"), BODY_SETUP)
     return e.seq(
-        e.let(
-            "m",
-            alloc_or_trap(
-                e,
-                e.call(up(e, e.fld(e.v("heap"), "malloc"), BODY_MOD), e.n(8)),
-                up(e, e.v("ptr_to_int"), BODY_MOD),
-                up(e, e.v("i32"), BODY_SETUP),
-                e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup()),
-            ),
-        ),
+        e.let("m", tg.malloc(e, e.n(HEADER[tg.kind]), BODY_MOD)),
         e.let("__map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
         e.let("__order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
         e.mb.set(
@@ -240,7 +237,7 @@ def _new_body(e):
     )
 
 
-def _free_body(e):
+def _free_body(e, tg):
     """free(m): the map and the order adopted into dropping bindings, then the header freed."""
     return e.seq(
         e.seq(e.let("__m", e.mb.as_(_map(e), up(e, e.v("map_own"), BODY_SETUP)))),
@@ -249,7 +246,7 @@ def _free_body(e):
     )
 
 
-def _setup(e, out):
+def _setup(e, out, tg):
     """In the const function's host body: the map and order types over the value (their const functions, run in the
     caller's context), the dependencies and the idmap types; the result constant."""
     label = "idmap.type"
@@ -296,7 +293,7 @@ def _setup(e, out):
                     name.replace("m_", ""),
                     params,
                     fn_type_of(e, lib, fn_params, ret),
-                    fbody(e),
+                    fbody(e, tg),
                 ),
             )
         )
@@ -420,13 +417,10 @@ def _it(e, x):
     )
 
 
-def module(e):
+def module(e, kind):
+    tg = TargetKind(kind)
     x = []
-    x.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-    x.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-    x.append(e.let("map", e.import_local("map", "map-wasm.atz")))
-    x.append(e.let("vec", e.import_local("vec", "vec-wasm.atz")))
-    x.append(e.let("option", e.import_local("option", "option-wasm.atz")))
+    tg.imports(e, x, heap=True, libs=("map", "vec", "option"))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -456,7 +450,7 @@ def module(e):
         e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
         e.let("drops", has_b(e, xx(e), e.v("value"), drop_i(e))),
     ]
-    _setup(e, parts)
+    _setup(e, parts, tg)
     const_fn(
         e,
         x,
