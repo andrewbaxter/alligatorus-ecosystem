@@ -52,7 +52,7 @@ from .component import (
     vec,
     with_entry,
 )
-from .editor_json import expect, read_array, read_object
+from .editor_json import expect, read_array, read_object, written
 from . import (
     component,
     editor_canvas,
@@ -263,7 +263,6 @@ def module(e):
             ("sec", "sec_t"),
             ("chans", "chds_t"),
             ("effs", "effs_t"),
-            ("buf", "bytes_t"),
             ("smp", "samples_t"),
             ("sel", "sel_opt_t"),
             ("active", "t_i32"),
@@ -516,7 +515,7 @@ def module(e):
                 "some",
                 e.seq(
                     SP("sp_clear", v("sp")),
-                    e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                    e.let("p", J("jp_new", v("text"))),
                     *read_object(
                         k,
                         e,
@@ -611,25 +610,23 @@ def module(e):
         with_sp(
             v("id"),
             "ref",
-            e.let("buf", k.mut(ed("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_a")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), SM("sm_amount", v("sm"), v("id"))),
-            k.m(v("w"), "key", ts("k_n")),
-            k.m(v("w"), "array_begin", e.tup()),
+            J("jw_key", v("w"), ts("k_n")),
+            J("jw_array_begin", v("w")),
             k.for_(
                 "i",
                 0,
                 SP("sp_count", v("sp")),
                 "nodes",
-                k.m(v("w"), "array_begin", e.tup()),
+                J("jw_array_begin", v("w")),
                 *[
                     (
-                        k.m(
+                        J(
+                            "jw_string",
                             v("w"),
-                            "string",
                             SP("sp_geom_name", node_value(v("sp"), v("i"), what, c)),
                         )
                         if what == "geom"
@@ -642,9 +639,9 @@ def module(e):
                     0,
                     nch(v("sp")),
                     "interps",
-                    k.m(
+                    J(
+                        "jw_string",
                         v("w"),
-                        "string",
                         SP("sp_interp_name", chani(v("sp"), v("i"), v("c"))),
                     ),
                 ),
@@ -655,11 +652,11 @@ def module(e):
                     "values",
                     J("jw_num", v("w"), chan(v("sp"), v("i"), v("c"))),
                 ),
-                k.m(v("w"), "array_end", e.tup()),
+                J("jw_array_end", v("w")),
             ),
-            k.m(v("w"), "array_end", e.tup()),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", ed("st"), ed("sec"), v("id"), v("buf")),
+            J("jw_array_end", v("w")),
+            J("jw_object_end", v("w")),
+            S("st_put", ed("st"), ed("sec"), v("id"), written(e, v("w"))),
         ),
     )
 
@@ -877,7 +874,7 @@ def module(e):
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
                 e.let("id", S("st_id_at", ed("st"), ed("sec"), v("i"))),
                 e.let("text", S("st_text_at", ed("st"), ed("sec"), v("i"))),
-                e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                e.let("p", J("jp_new", v("text"))),
                 e.let("base", f(0)),
                 *read_object(
                     k,
@@ -1066,7 +1063,6 @@ def module(e):
                         ("sec", v("sec")),
                         ("chans", k.m(v("chans"), "move", e.tup())),
                         ("effs", k.call("effs_new", e.tup())),
-                        ("buf", k.call("bytes_new", e.tup())),
                         ("smp", SP("samples_new")),
                         ("sel", k.call("sel_opt_none")),
                         ("active", k.i32(0)),

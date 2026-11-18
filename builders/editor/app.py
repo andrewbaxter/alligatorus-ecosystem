@@ -429,13 +429,13 @@ class App:
             ["ptr", "len"],
             "fn_doc_t",
             self.with_app(
+                *self.host_text("text"),
                 k.lib(
                     "state",
                     "st_load",
                     self.st(),
-                    k.str_of(v("ptr"), v("len")),
+                    v("text"),
                 ),
-                k.lib("mem", "mem_free", v("ptr")),
                 sync,
                 self.ui("invalidate"),
             ),
@@ -445,14 +445,14 @@ class App:
             ["ptr", "len", "redo"],
             "fn_level_t",
             self.with_app(
+                *self.host_text("text"),
                 k.lib(
                     "state",
                     "st_level",
                     self.st(),
-                    k.str_of(v("ptr"), v("len")),
+                    v("text"),
                     k.ne(v("redo"), e.n(0)),
                 ),
-                k.lib("mem", "mem_free", v("ptr")),
                 sync,
                 self.ui("invalidate"),
             ),
@@ -473,6 +473,16 @@ class App:
         return self.fin
 
     # --- staged ---
+
+    def host_text(self, name):
+        """Statements binding `name` to new `bytes` holding the host's buffer `ptr` of `len` bytes (copied), then
+        freeing the buffer (the protocol hands it over)."""
+        e, k = self.e, self.k
+        return [
+            e.let(name, k.call("bytes_new", e.tup())),
+            k.m(e.v(name), "extend", k.str_of(e.v("ptr"), e.v("len"))),
+            k.lib("mem", "mem_free", e.v("ptr")),
+        ]
 
     def fs_status_of(self, status_i):
         """Statements binding `status` to the `fs_status` of the protocol's integer `status_i` (another value traps:

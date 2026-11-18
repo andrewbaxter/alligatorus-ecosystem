@@ -73,30 +73,29 @@ def module(e):
             *level_is('[["a",1,{"x":1},{"x":2}],["a",3,[2],null]]'),
             e.let("l2", S("st_level_text", v("st"))),
             S("st_changed_clear", v("st"), v("a")),
-            S("st_level", v("st"), k.bytes_str(v("l2")), k.b(False)),
+            S("st_level", v("st"), v("l2"), k.b(False)),
             *doc_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
             k.check(k.eq(S("st_changed_count", v("st"), v("a")), e.n(2))),
-            S("st_level", v("st"), k.bytes_str(v("l2")), k.b(True)),
+            S("st_level", v("st"), v("l2"), k.b(True)),
             *doc_is('{"a":{"1":{"x":2}},"bb":{"2":"s"}}'),
             k.check(k.not_(S("st_commit", v("st")))),
             # a level discards the edits pending since the last commit
             put("a", 1, '{"x":9}'),
-            S("st_level", v("st"), k.bytes_str(v("l2")), k.b(False)),
+            S("st_level", v("st"), v("l2"), k.b(False)),
             *doc_is('{"a":{"1":{"x":1},"3":[2]},"bb":{"2":"s"}}'),
             k.check(k.not_(S("st_commit", v("st")))),
-            S("st_level", v("st"), k.bytes_str(v("l2")), k.b(True)),
+            S("st_level", v("st"), v("l2"), k.b(True)),
             # A loaded document replaces everything (its values re-emitted compactly); a section nobody registered
             # stays as it is.
-            S(
-                "st_load",
-                v("st"),
-                text(' {"zz": {"9" : true}, "a": {"5": 5, "2": [ 1 ]}} '),
+            e.seq(
+                e.let("__l", buf(' {"zz": {"9" : true}, "a": {"5": 5, "2": [ 1 ]}} ')),
+                S("st_load", v("st"), v("__l")),
             ),
             *doc_is('{"a":{"2":[1],"5":5},"bb":{},"zz":{"9":true}}'),
             k.check(k.eq(has(S("st_get", v("st"), v("b"), e.n(2))), e.n(0))),
             k.check(k.eq(has(S("st_get", v("st"), v("a"), e.n(5))), e.n(1))),
             k.check(k.eq(S("st_changed_count", v("st"), v("b")), e.n(1))),
-            S("st_load", v("st"), text("")),
+            e.seq(e.let("__l", buf("")), S("st_load", v("st"), v("__l"))),
             *doc_is('{"a":{},"bb":{}}'),
         ]
 

@@ -44,7 +44,7 @@ from .component import (
     with_entry,
 )
 from ..eco_mb import p
-from .editor_json import expect, read_object
+from .editor_json import expect, read_object, written
 from .vector_spline import draw_segs
 from . import (
     component,
@@ -93,7 +93,6 @@ STATE_FIELDS = [
     ("lsec", "sec_t"),
     ("map", "ssels_t"),
     ("fits", "fits_t"),
-    ("buf", "bytes_t"),
     ("selected", "opt_i32_t"),
     ("amount_in", "input_t"),
     ("own_in", "input_t"),
@@ -256,7 +255,7 @@ def module(e):
             p(
                 "some",
                 e.seq(
-                    e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                    e.let("p", J("jp_new", v("text"))),
                     e.let("a", f(0)),
                     *read_object(
                         k,
@@ -325,14 +324,12 @@ def module(e):
         ["sm_mut", "sec_t", "t_i32", "t_f64"],
         "t_void",
         e.seq(
-            e.let("buf", k.mut(sm("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_a")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_a")),
             J("jw_num", v("w"), v("amount")),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", sm("st"), v("sec"), v("id"), v("buf")),
+            J("jw_object_end", v("w")),
+            S("st_put", sm("st"), v("sec"), v("id"), written(e, v("w"))),
         ),
     )
 
@@ -517,7 +514,6 @@ def module(e):
                         ("lsec", v("lsec")),
                         ("map", k.m(v("map"), "move", e.tup())),
                         ("fits", k.call("fits_new", e.tup())),
-                        ("buf", k.call("bytes_new", e.tup())),
                         ("selected", k.call("opt_i32_none")),
                         ("amount_in", k.m(v("amount_in"), "move", e.tup())),
                         ("own_in", k.m(v("own_in"), "move", e.tup())),

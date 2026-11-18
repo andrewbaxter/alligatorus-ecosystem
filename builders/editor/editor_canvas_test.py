@@ -6,6 +6,7 @@ element."""
 
 from ..eco_mb import p
 from .app import App
+from .editor_json import written
 from . import editor_canvas
 from .component import constant, white
 from .editor_types import POINTER_FIELDS, RECT_FIELDS
@@ -70,16 +71,14 @@ def module(e):
     # the canvas's child: a press logs its world position and the view's world rectangle (the test checks both
     # against the canvas's size and scale)
     logged = e.seq(
-        e.let("buf", k.call("bytes_new", e.tup())),
         e.let("view", C("cv_view")),
-        e.seq(
-            e.let("w", k.lib("json", "jw_new", v("buf"))),
-            k.m(v("w"), "array_begin", e.tup()),
-            k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "x")),
-            k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "y")),
-            *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
-            k.m(v("w"), "array_end", e.tup()),
-        ),
+        e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+        k.lib("json", "jw_array_begin", v("w")),
+        k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "x")),
+        k.lib("json", "jw_num", v("w"), e.fld(v("ptr"), "y")),
+        *[k.lib("json", "jw_num", v("w"), e.fld(v("view"), n)) for n in RECT_FIELDS],
+        k.lib("json", "jw_array_end", v("w")),
+        e.let("buf", written(e, v("w"))),
         k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
     )
     app.implement(
@@ -115,19 +114,20 @@ def module(e):
             app.ui("remove", v("scratch")),
         ),
         e.let("after", k.call("h_count")),
-        e.let("buf", k.call("bytes_new", e.tup())),
         e.seq(
-            e.let("w", k.lib("json", "jw_new", v("buf"))),
-            k.m(
+            e.let("w", k.lib("json", "jw_new", k.call("bytes_new", e.tup()))),
+            k.lib(
+                "json",
+                "jw_int",
                 v("w"),
-                "int",
                 k.sub(
                     k.m(v("after"), "wrap", k.lo("t_i32")),
                     k.m(v("before"), "wrap", k.lo("t_i32")),
                 ),
             ),
+            e.let("buf", written(e, v("w"))),
+            k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
         ),
-        k.call("log", e.fld(v("buf"), "data"), e.fld(v("buf"), "len")),
         e.let("main", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
         e.let(
             "cv",

@@ -6,6 +6,7 @@ the widgets (and so their listeners and elements) and the byte buffer the entrie
 
 from ..eco_mb import p
 from .app import App
+from .editor_json import written
 
 
 def module(e):
@@ -16,7 +17,6 @@ def module(e):
         [],
         [
             ("sec", "state.sec_t"),
-            ("buf", "bytes_t"),
             ("btn", "button_t"),
             ("rng", "inputw_t"),
             ("sel", "selectw_t"),
@@ -47,12 +47,11 @@ def module(e):
         return k.lib("json", f, *args)
 
     def put(id_, piece, value):
-        """Writes the entry `id_` as the writer's `piece` of `value` (into the buffer `buf`) and commits."""
+        """Writes the entry `id_` as the writer's `piece` of `value` and commits."""
         return e.seq(
-            k.m(app.g("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", app.g("buf"))),
-            J("jw_num", v("w"), value) if piece == "num" else k.m(v("w"), piece, value),
-            S("st_put", app.st(), app.g("sec"), e.n(id_), app.g("buf")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_" + piece, v("w"), value),
+            S("st_put", app.st(), app.g("sec"), e.n(id_), written(e, v("w"))),
             app.commit(),
         )
 
@@ -72,7 +71,6 @@ def module(e):
 
     start = e.seq(
         e.let("sec", S("st_section", v("st"), app.s("s_t"))),
-        e.let("buf", k.call("bytes_new", e.tup())),
         e.let("side", app.ui("el", v("root"), app.s("s_div"), app.s("s_side"))),
         e.let("btn", app.ui("button", v("side"), app.s("s_bump"), app.handler("on_bump"))),
         e.let(
@@ -99,7 +97,6 @@ def module(e):
     )
     fields = {
         "sec": v("sec"),
-        "buf": k.m(v("buf"), "move", e.tup()),
         **{w: k.m(v(w), "move", e.tup()) for w in ["btn", "rng", "sel", "chk", "txt"]},
     }
     app.event(
@@ -144,7 +141,7 @@ def module(e):
                         ),
                         k.if_(
                             k.eq(v("id"), e.n(4)),
-                            app.ui("set_checked", widget_el("chk"), J("jr_bool", k.bytes_str(v("text")))),
+                            app.ui("set_checked", widget_el("chk"), J("jr_bool", v("text"))),
                         ),
                     ),
                 ),
