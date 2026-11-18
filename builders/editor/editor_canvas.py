@@ -118,10 +118,11 @@ HOOKS = [
     ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
     ("h_as_ctx2d", "cast", "CanvasRenderingContext2D", ""),
     ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
-    ("h_as_event", "cast", "Event", ""),
-    ("h_as_mouse", "cast", "MouseEvent", ""),
-    ("h_as_pev", "cast", "PointerEvent", ""),
-    ("h_as_wheel", "cast", "WheelEvent", ""),
+    # the borrow casts: a borrow of the same handle as the interface's (none when the object is not one)
+    ("h_ref_event", "cast_ref", "Event", ""),
+    ("h_ref_mouse", "cast_ref", "MouseEvent", ""),
+    ("h_ref_pev", "cast_ref", "PointerEvent", ""),
+    ("h_ref_wheel", "cast_ref", "WheelEvent", ""),
     ("h_set_w", "set", "HTMLCanvasElement", "width"),
     ("h_set_h", "set", "HTMLCanvasElement", "height"),
     ("h_client_w", "get", "Element", "clientWidth"),
@@ -340,6 +341,7 @@ def module(e):
     x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
     x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))
     for n in UI_TYPES:
         x.append(e.let(n, e.fld(e.v("ui"), n)))
@@ -558,8 +560,8 @@ def module(e):
         return k.lib("ui", f, *args)
 
     def down(pre, val):
-        """`val` (an event handle, a reference to one) as an owned handle of `pre`'s interface (`cv_as_<pre>`: the
-        checked downcast, a new handle)."""
+        """`val` (a reference to an event handle) as a borrow of the same handle as `pre`'s interface's (`cv_as_<pre>`:
+        the borrow cast, no new handle), held as long as `val`'s handle is."""
         return k.call("cv_as_" + pre, val)
 
     def share():
@@ -597,9 +599,24 @@ def module(e):
             p("none", trap(e)),
         )
 
-    # an event handle as its interface's (the listeners' events, a coalesced event `seq_get` yields as any handle)
+    # a reference to an event handle as a borrow of it as its interface's (the listeners' events, a coalesced event
+    # `seq_get` yields as any handle): the result borrows the argument (lifetimes.atz), a cast that holds here (none
+    # traps)
     for pre, src in [("event", "any_ref"), ("mouse", "event_ref"), ("pev", "event_ref"), ("wheel", "event_ref")]:
-        k.dep(x, "cv_as_" + pre, ["ev"], [src], pre + "_t", cast_ret(k.call("h_as_" + pre, v("ev"))))
+        k.ldep(
+            x,
+            "cv_as_" + pre,
+            ["ev"],
+            [src],
+            pre + "_ref",
+            e.match_of(
+                k.call("h_ref_" + pre, v("ev")),
+                "c",
+                None,
+                p("some", k.ret(v("c"))),
+                p("none", trap(e)),
+            ),
+        )
     # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
     k.dep(
         x,

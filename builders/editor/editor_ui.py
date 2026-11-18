@@ -84,7 +84,8 @@ HOOKS = [
     ("h_as_target", "cast", "EventTarget", ""),
     ("h_as_input", "cast", "HTMLInputElement", ""),
     ("h_as_select", "cast", "HTMLSelectElement", ""),
-    ("h_as_key", "cast", "KeyboardEvent", ""),
+    # the borrow cast: a borrow of the same handle as the interface's (none when the object is not one)
+    ("h_ref_key", "cast_ref", "KeyboardEvent", ""),
     ("h_owner", "get", "Node", "ownerDocument"),
     ("h_create", "op", "Document", "createElement"),
     ("h_append", "op", "Node", "appendChild"),
@@ -1028,7 +1029,7 @@ def module(e):
         "t_void",
         k.call("h_set_value_str", v("el"), *s(v("s"))),
     )
-    # a keyboard event's key name (`Delete`, `a`, ...; the event's cast to a `KeyboardEvent`, any other traps)
+    # a keyboard event's key name (`Delete`, `a`, ...; the event's borrow cast to a `KeyboardEvent`, any other traps)
     dep(
         "key",
         ["ev"],
@@ -1037,7 +1038,7 @@ def module(e):
         e.seq(
             e.let("buf", k.call("bytes_new", e.tup())),
             e.match_of(
-                k.call("h_as_key", v("ev")),
+                k.call("h_ref_key", v("ev")),
                 "ke",
                 None,
                 p(
