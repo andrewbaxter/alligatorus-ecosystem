@@ -1,8 +1,129 @@
 """platform-linux.atz: the platform layer of a Linux command (driver.py) on x86_64: glibc's C runtime calls `main`;
-clang compiles and links it into a native executable, which runs itself."""
+clang compiles and links it into a native executable, which runs itself.
 
+The heap balance check: the app is linked with `--wrap` over `malloc`, `calloc`, `realloc`, `free` and `main`, so
+every reference to them from the app's own object (and the C runtime's reference to `main`) goes to the layer's
+`__wrap_*` definitions, which forward to the `__real_*` ones and keep `heap_live`, the count of the app's live heap
+blocks: +1 for a non-null result of `malloc` or `calloc`, and of `realloc(NULL, n)`; -1 for `free(p)` of a non-null
+`p`, and for `realloc(p, 0)` of a non-null `p` returning NULL (glibc frees `p` then); any other `realloc(p, n)` keeps
+the count (it moves the block, or fails and leaves `p` live). `__wrap_main` runs the app's `main`; a nonzero count
+after it returns prints `heap: N blocks live at exit` to stderr and makes the process exit with status 86 instead of
+`main`'s (a status no trap, signal (128 + n) or sanitizer convention uses). References from shared libraries (libc,
+libuv, sqlite) are not wrapped: a block a library allocates and the app frees (or the reverse) unbalances the count.
+The count is not atomic: the app's code runs on one thread."""
+
+from ..eco_mb import p
+from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.kit import Kit
+from ..target_mb import a, str_
 from . import driver
+
+# The real functions the wrappers forward to, and the stderr printer.
+EXTERNS = [
+    Extern("__real_malloc", ["usize"], "pv", False),
+    Extern("__real_calloc", ["usize", "usize"], "pv", False),
+    Extern("__real_realloc", ["pv", "usize"], "pv", False),
+    Extern("__real_free", ["pv"], "void", False),
+    Extern("__real_main", ["i32", "pv", "pv"], "i32", False),
+    Extern("dprintf", ["i32", "pu8"], "i32", True),
+]
+LEAK_STATUS = 86
 
 
 def module(e):
-    return driver.module(e, "main", "clang", [], e.opt_none(e.mb.types_string()))
+    llvm = llvm_top(e)
+    defs = []
+    bind_types(e, defs, llvm)
+    for ex in EXTERNS:
+        defs.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+        defs.append(e.let(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"))))
+    defs.append(
+        e.let("heap_live", e.call(llvm("alloc_dep"), e.rec(p("name", e.s("heap_live")), p("ty", e.v("t_i64")))))
+    )
+    defs.append(
+        e.let(
+            "heap_live_text",
+            e.call(
+                llvm("cstr_dep"),
+                e.rec(p("name", e.s("heap_live_text")), p("text", e.s("heap: %ld blocks live at exit\n"))),
+            ),
+        )
+    )
+    # The wrappers' bodies, staged in `main_fn`: module-level names two stages up.
+    k = Kit(e, depth=2)
+    v = e.v
+    live = k.at(k.gptr("heap_live"))
+
+    def count(delta):
+        return k.set(live, k.add(live, e.n(delta)))
+
+    def real(name, *args):
+        return k.call("__real_" + name, *args)
+
+    wrappers = [
+        (
+            "malloc",
+            ["n"],
+            e.seq(
+                e.let("r", real("malloc", v("n"))),
+                k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                e.ret(v("r")),
+            ),
+        ),
+        (
+            "calloc",
+            ["n", "size"],
+            e.seq(
+                e.let("r", real("calloc", v("n"), v("size"))),
+                k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                e.ret(v("r")),
+            ),
+        ),
+        (
+            "realloc",
+            ["q", "n"],
+            e.seq(
+                e.let("r", real("realloc", v("q"), v("n"))),
+                k.if_else(
+                    k.is_null(v("q")),
+                    k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                    k.if_(k.and_(k.is_null(v("r")), k.eq(v("n"), e.n(0))), count(-1)),
+                ),
+                e.ret(v("r")),
+            ),
+        ),
+        (
+            "free",
+            ["q"],
+            e.seq(k.if_(k.not_(k.is_null(v("q"))), count(-1)), real("free", v("q"))),
+        ),
+        (
+            "main",
+            ["argc", "argv", "envp"],
+            e.seq(
+                e.let("status", real("main", v("argc"), v("argv"), v("envp"))),
+                e.let("live", live),
+                k.if_(
+                    k.ne(v("live"), e.n(0)),
+                    k.call("dprintf", k.i32(2), k.cstr("heap_live_text"), v("live")),
+                    k.set(v("status"), k.i32(LEAK_STATUS)),
+                ),
+                e.ret(v("status")),
+            ),
+        ),
+    ]
+    main_defs = [
+        e.call(
+            e.lower(llvm("export_fn")),
+            e.rec(
+                p("mod", a(e, "mod")),
+                p("name", e.s("__wrap_" + name)),
+                p("params", e.list_new(str_(e), *[e.s(pn) for pn in params])),
+                p("ty", e.lower(v("__real_" + name + "_fn_t"))),
+                p("body", e.stage(body)),
+            ),
+        )
+        for name, params, body in wrappers
+    ]
+    cc_args = ["-Wl," + ",".join(f"--wrap={name}" for name in ["malloc", "calloc", "realloc", "free", "main"])]
+    return driver.module(e, "main", "clang", cc_args, e.opt_none(e.mb.types_string()), defs, main_defs)

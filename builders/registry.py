@@ -174,7 +174,11 @@ PROJECTS = {
         ("http-test.atz", "test_app", ()),
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
-    "platform": [("platform-linux.atz", "linux", ())],
+    "platform": [
+        ("platform-linux.atz", "linux", ()),
+        ("heap-balance-test.atz", "heap_balance_test", ()),
+        ("heap-balance-test-leak.atz", "heap_balance_test", (True,)),
+    ],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
         ("sqlite-3.51.atz", "sqlite", ()),

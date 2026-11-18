@@ -16,8 +16,8 @@ executor's teardown, over pipes. Four runs:
 The exit status is the failed checks. ERR_PENDING_STREAM moves a stream out while a read on it is pending, which must
 fail to compile."""
 
-from ..llvm.kit import Kit
 from ..eco_mb import p
+from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
@@ -206,6 +206,7 @@ def module(e, mode=APP):
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
         tasks.spawn(e, k, "eof", fd(4)),
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
+        k.lib("c", "free", k.cast(v("fds"), "t_pv")),
         e.ret(fails()),
     )
     top.append(platform_let(e))

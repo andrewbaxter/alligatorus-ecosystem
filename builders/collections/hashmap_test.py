@@ -33,7 +33,8 @@ def module(e):
     def cell():
         return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
 
-    # the owned block: its destroy counts into the cell (the block itself is never freed: a test's identity key)
+    # the owned block: its destroy counts into the cell (the block itself is a test's identity key, owned by several
+    # keys in turn: the test frees it at the end)
     top.append(
         typed_func_dep(
             e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
@@ -116,6 +117,8 @@ def module(e):
         check(e.eq(got("om", ref("p2")), e.n(-1))),
         method("om", "clear", e.tup()),
         check(e.eq(cell(), e.n(6))),
+        e.call(e.fld(lo("c"), "free"), e.v("p1")),
+        e.call(e.fld(lo("c"), "free"), e.v("p2")),
     ]
 
     return app.finish(
@@ -128,7 +131,7 @@ def module(e):
                     method("mp", "put", e.v("i"), e.mb.operator_mul(e.v("i"), e.n(3))),
                 ),
                 check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT))),
-                check((method("mp", "has", e.n(150)))),
+                check(method("mp", "has", e.n(150))),
                 check(
                     e.eq(
                         got("mp", e.n(7)),
@@ -142,7 +145,7 @@ def module(e):
                     )
                 ),
                 check(e.not_(method("mp", "has", e.n(500)))),
-                check((method("mp", "remove", e.n(100)))),
+                check(method("mp", "remove", e.n(100))),
                 check(e.not_(method("mp", "has", e.n(100)))),
                 check(e.eq(e.fld(e.v("mp"), "len"), e.n(COUNT - 1))),
                 method("mp", "put", e.n(100), e.n(5)),
@@ -160,8 +163,8 @@ def module(e):
                 e.let("st", e.call(lo("iset_new"), e.tup())),
                 app.counted_loop("fills", 50, method("st", "add", e.v("i"))),
                 check(e.eq(e.fld(e.v("st"), "len"), e.n(50))),
-                check((method("st", "has", e.n(25)))),
-                check((method("st", "remove", e.n(25)))),
+                check(method("st", "has", e.n(25))),
+                check(method("st", "remove", e.n(25))),
                 check(e.eq(e.fld(e.v("st"), "len"), e.n(49))),
                 check(e.not_(method("st", "has", e.n(25)))),
                 method("st", "add", e.n(25)),
