@@ -21,6 +21,17 @@ up with destructor-sys.atz's `forget` (the block pointer, one count with it) and
 as `destructor.owner_parts(type).own` (its drop releases that count).
 The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`,
 `_count`) are dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
+
+A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
+functions `h_declare({xx, loc, elem})` and `h_define({xx, loc, decl, elem})` split `type(elem)` in two.
+`h_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it yields
+a `bdecl` (exported as `bdecl.type`) whose `type()`, `ref()`, `mut()` (and shared's `clone()`/`count()`, a cell's
+guards) are `type(elem)`'s, the dependencies whose bodies read the layout (`_elem`, `_free`/`_release`) declared
+only, with no level floor. `h_define` once the element is complete (`elem` the declared element or the type over it
+the element is in the end: an owned union over its declared view, whose drop the box's drop runs; `get()` reads the
+declared element) checks it (no borrow part, a size and an alignment, no lifetime levels), gives those dependencies
+their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the complete element. `type(elem)`
+is `h_declare` with the element's floor followed by `h_define` over the same type.
 """
 
 from .. import target_mb as tm
@@ -31,8 +42,11 @@ from ..eco_mb import p
 from ..collections.vec import size_of
 from .destructor import floor_join, floor_none, levels_dispatch, levels_impl, refuse_borrow_part
 from ..target_mb import (
+    Fail,
     TargetLlvm,
     a,
+    accessor,
+    and_b,
     bind_value_aspects,
     body,
     const_fn,
@@ -41,23 +55,32 @@ from ..target_mb import (
     cve_has,
     cve_t,
     cve_value,
+    def_obj,
     drop_i,
     err_cve,
-    fail_ret,
+    errs_t,
+    fail_err,
+    fail_errs,
     fn_type_of,
     func_dep,
     handle_methods,
     handle_type,
     has_b,
     header_cell,
+    hf_rec,
     ident_of,
     loc,
+    mk,
+    must_ok,
     ret_m,
     self_v,
+    set_func,
     staged_in,
+    t,
     ty,
     ty_desc,
     unwrap_cve_m,
+    unwrap_m,
     up,
     xx,
 )
@@ -101,8 +124,10 @@ def _count(e, blk):
 
 
 def _elem_place(e, blk):
-    """The element's place in the block `blk` (through the element dependency)."""
-    return tm.ptr_at(e, _dep(e, "m_elem", blk), e.n(0))
+    """The element's place in the block `blk` (through the element dependency), as the defined element type (`pfin`:
+    the declared element's pointer cast to it)."""
+    cast = up(e, e.v("ptr_cast"), BODY_HOST)
+    return tm.ptr_at(e, conv(e, cast, _dep(e, "m_elem", blk), up(e, e.v("pfin"), BODY_HOST)), e.n(0))
 
 
 def _elem_body(e, variant):
@@ -235,64 +260,71 @@ def _handle(e, x, obj, desc, kinds):
     handle_methods(e, x, obj, obj + "_m", fields, methods, method_body, host=tuple(methods))
 
 
-def _host(e, tg, variant, label, out):
-    """In the const function's host body, after the element checks: the layout, the dependencies, the handle and the
-    owned types; the result constant."""
-    for name in ["pv", "pi32", "void", "i32", "ptr_cast", "ptr_to_int"]:
-        out.append(e.let(name, e.lower(e.v(name))))
-    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
-    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
-    # the element at its alignment after the header (shared, cell); a block of at least one byte
-    if variant != BOX:
-        out.append(e.let("off", tm.round_up(e, e.int_of(COUNT_BYTES), e.v("elem_align"))))
-    else:
-        out.append(e.let("off", e.int_of(0)))
-    out.append(e.let("bsum", e.mb.operator_add(e.v("off"), e.v("elem_size"))))
-    out.append(e.let("bsize", e.if_else(e.eq(e.v("bsum"), e.int_of(0)), e.int_of(1), e.v("bsum"))))
+def _failing(e):
+    """The `Fail` of a failing host function's body: its messages and errors leave it as its error result."""
+    return Fail(lambda msg: fail_err(e, loc(e), msg), lambda errs: fail_errs(e, errs), True)
 
-    def fn_t(params, ret):
-        return fn_type_of(e, e.lower(e.v("lib")), params, ret)
 
-    release = "release" if variant == SHARED else "free"
-    for local, suffix, params, fn_type, fbody in [
-        ("m_elem", "elem", ("b",), fn_t([e.v("pv")], e.v("pelem")), e.stage(_elem_body(e, variant))),
-        ("new_dep", "new", ("x",), fn_t([e.v("elem")], e.v("pv")), e.stage(_new_body(e, tg, variant))),
-        ("free_dep", release, ("b",), fn_t([e.v("pv")], e.v("void")), _free_body(e, tg, variant)),
-    ]:
-        out.append(
-            e.let(
-                local,
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_" + suffix)),
-                    params,
-                    fn_type,
-                    fbody,
-                ),
-            )
-        )
-    out.append(
-        e.let(
-            "raw",
-            _raw_of(e, "bt"),
-        )
+def _lowered(e):
+    """Host statements: the module's llvm bindings a dependency body uses, as host locals."""
+    return [e.let(name, e.lower(e.v(name))) for name in ["pv", "pi32", "void", "i32", "ptr_cast", "ptr_to_int"]]
+
+
+def _fn_t(e, params, ret):
+    return fn_type_of(e, e.lower(e.v("lib")), params, ret)
+
+
+def _declared(e, name, suffix, params, fn_type):
+    """Host expression: the dependency `<name>_<suffix>` declared (its body given by `h_define`)."""
+    return e.call(
+        e.lower(e.fld(e.v("lib"), "h_func_declare")),
+        e.rec(
+            p("name", e.cat(e.v(name), e.s("_" + suffix))),
+            p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+            p("ty", fn_type),
+        ),
     )
+
+
+def _decl_parts(e, variant):
+    """The `bdecl` object's parts (name, type): what `type(elem)` yields but `new`, and what `h_define` reads (the
+    owned type's adopting type `own`, the declared element `elem` and its pointer `pelem`, the floor it was declared
+    with, the dependency name prefix and the two declared dependencies)."""
+    vt = e.mb.eval_value()
+    parts = [(f, ty(e)) for f in ["type", "ref", "mut", "own", "elem", "pelem"]]
+    parts += [("floor", e.fld(e.v("destructor"), "floor_t")), ("name", e.mb.types_string())]
+    parts += [("m_elem", vt), ("free_dep", vt)]
+    if variant == SHARED:
+        parts += [("clone", vt), ("count", vt)]
+    if variant == CELL:
+        parts += [("read", vt), ("write", vt)]
+        parts += [(n, ty(e)) for n, _, _ in _cell_types()]
+    return parts
+
+
+def _declare(e, variant, label):
+    """The body of `declare_h({xx, loc, elem, floor})`: what needs only the element type and the level floor (the
+    handle and owned types, the dependencies declared, shared's `clone`/`count` and the cell's guards, whose bodies do
+    not depend on the layout), as a `bdecl`."""
+    fail = _failing(e)
+    out = [e.let("elem", a(e, "elem")), e.let("floor", a(e, "floor")), *_lowered(e)]
+    out.append(e.let("name", e.cat(e.s(variant + "_"), ident_of(e, ty_desc(e, e.v("elem"))))))
+    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
+    release = "release" if variant == SHARED else "free"
+    out.append(e.let("m_elem", _declared(e, "name", "elem", ("b",), _fn_t(e, [e.v("pv")], e.v("pelem")))))
+    out.append(e.let("free_dep", _declared(e, "name", release, ("b",), _fn_t(e, [e.v("pv")], e.v("void")))))
+    out.append(e.let("raw", _raw_of(e, "bt")))
     out.append(
         e.let(
             "owned_r",
             e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning")),
-                e.rec(
-                    p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("free_dep")), e.v("self")))),
-                    p("new", e.v("new_dep")),
-                ),
+                e.lower(e.fld(e.v("destructor"), "h_type")),
+                e.rec(p("under", e.v("raw")), p("destroy", e.stage(e.call(e.lower(e.v("free_dep")), e.v("self"))))),
             ),
         )
     )
-    # no adopting type and no raw handle: `new` (and `clone`) are the only ways to an owner
-    results = [*[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]], ("new", e.fld(e.v("owned_r"), "new"))]
+    parts = [(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut", "own"]]
+    parts += [(f, e.v(f)) for f in ["elem", "pelem", "floor", "name", "m_elem", "free_dep"]]
     if variant == SHARED:
         # over the owned type's borrow: made after it, a constant the module's own dependencies may lower
         out.append(
@@ -303,7 +335,7 @@ def _host(e, tg, variant, label, out):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_clone")),
                     ("r",),
-                    fn_t([e.fld(e.v("owned_r"), "ref")], e.v("pv")),
+                    _fn_t(e, [e.fld(e.v("owned_r"), "ref")], e.v("pv")),
                     e.stage(_clone_body(e)),
                 ),
             )
@@ -317,7 +349,6 @@ def _host(e, tg, variant, label, out):
                 ),
             )
         )
-        results.append(("clone", e.v("clone")))
         out.append(
             e.let(
                 "count",
@@ -326,22 +357,110 @@ def _host(e, tg, variant, label, out):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_count")),
                     ("r",),
-                    fn_t([e.fld(e.v("owned_r"), "ref")], e.v("i32")),
+                    _fn_t(e, [e.fld(e.v("owned_r"), "ref")], e.v("i32")),
                     e.stage(_count_body(e)),
                 ),
             )
         )
-        results.append(("count", e.v("count")))
+        parts += [(f, e.v(f)) for f in ["clone", "count"]]
     if variant == CELL:
-        out += _guards(e, label, fn_t)
-        results += [("read", e.v("read")), ("write", e.v("write"))]
-        results += [
-            (role + suffix, e.fld(e.v(g + "_r"), part))
-            for g, role in [("rg", "reader"), ("wg", "writer")]
-            for suffix, part in [("", "type"), ("_ref", "ref"), ("_mut", "mut")]
-            if not (g == "rg" and part == "mut")
-        ]
-    out.append(tm.const_result(e, *results))
+        out += _guards(e, label, fail)
+        parts += [(f, e.v(f)) for f in ["read", "write"]]
+        parts += [(n, e.fld(e.v(g + "_r"), part)) for n, g, part in _cell_types()]
+    out.append(e.ret(mk(e, "bdecl", *[p(f, v) for f, v in parts])))
+    return body(e, *out)
+
+
+def _define(e, tg, variant, label):
+    """The body of `h_define({xx, loc, decl, elem})`: the element checks (no borrow part, a size and an alignment, no
+    level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s dependency;
+    yields `new`, the owning constructor."""
+    fail = _failing(e)
+    d = e.v("decl")
+    out = [e.let("decl", a(e, "decl")), e.let("elem", a(e, "elem")), *_lowered(e)]
+    # the element type's borrow, size, alignment and floor checks: all errors together
+    out += [
+        tm.gather_let(e, "__tc"),
+        refuse_borrow_part(e, label, e.s("the element type"), e.v("elem"), tm.fail_collect(e, "__tc", e.seq())),
+        tm.part_opt(e, "__tc", "elem_size", tm.int_t(e), lambda pf: size_of(e, label, e.v("elem"), "elem_size", pf)),
+        tm.part_opt(
+            e,
+            "__tc",
+            "elem_align",
+            tm.int_t(e),
+            lambda pf: tm.layout_of(e, label, e.v("elem"), "elem_align", "align_i", "align", "alignment", pf),
+        ),
+        e.if_only(
+            and_b(
+                e,
+                e.not_(e.fld(e.call_m0(d, "floor"), "is_some")),
+                e.fld(floor_join(e, floor_none(e), e.v("elem"), None), "is_some"),
+            ),
+            tm.fail_collect(e, "__tc", e.seq())(
+                e.s(label + ": the element type holds lifetime levels, but the box was declared without (h_declare)")
+            ),
+        ),
+        tm.fail_gathered(e, "__tc", fail),
+        tm.part_value(e, "elem_size"),
+        tm.part_value(e, "elem_align"),
+    ]
+    out += [e.let(f, e.call_m0(d, f)) for f in ["name", "pelem", "m_elem", "free_dep"]]
+    out.append(e.let("pfin", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
+    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
+    # the element at its alignment after the header (shared, cell); a block of at least one byte
+    if variant != BOX:
+        out.append(e.let("off", tm.round_up(e, e.int_of(COUNT_BYTES), e.v("elem_align"))))
+    else:
+        out.append(e.let("off", e.int_of(0)))
+    out.append(e.let("bsum", e.mb.operator_add(e.v("off"), e.v("elem_size"))))
+    out.append(e.let("bsize", e.if_else(e.eq(e.v("bsum"), e.int_of(0)), e.int_of(1), e.v("bsum"))))
+
+    # `h_func_impl` throws its misuse (a body given twice) to module-level code: caught, it leaves as the error result
+    def impl(dep, body_):
+        return e.call(e.lower(e.fld(e.v("lib"), "h_func_impl")), e.rec(p("dep", e.v(dep)), p("body", body_)))
+
+    out.append(
+        e.mb.try_catch_finally(
+            e.seq(
+                e.let("__di", impl("m_elem", e.stage(_elem_body(e, variant)))),
+                e.let("__dj", impl("free_dep", _free_body(e, tg, variant))),
+            ),
+            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
+            None,
+        )
+    )
+    out.append(
+        e.let(
+            "new_dep",
+            func_dep(
+                e,
+                e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                e.cat(e.v("name"), e.s("_new")),
+                ("x",),
+                _fn_t(e, [e.v("elem")], e.v("pv")),
+                e.stage(_new_body(e, tg, variant)),
+            ),
+        )
+    )
+    out.append(
+        e.ret(
+            e.call(
+                e.lower(e.fld(e.v("destructor"), "owning_of")),
+                e.rec(p("own", e.call_m0(d, "own")), p("new", e.v("new_dep"))),
+            )
+        )
+    )
+    return body(e, *out)
+
+
+def _cell_types():
+    """The cell's guard types: (result name, guard, owned-type part)."""
+    return [
+        (role + suffix, g, part)
+        for g, role in [("rg", "reader"), ("wg", "writer")]
+        for suffix, part in [("", "type"), ("_ref", "ref"), ("_mut", "mut")]
+        if not (g == "rg" and part == "mut")
+    ]
 
 
 def _raw_of(e, obj):
@@ -349,18 +468,23 @@ def _raw_of(e, obj):
     return e.mb.as_(e.call(e.lower(e.fld(e.v(obj), "new")), e.rec(*[p(f, e.v(f)) for f in FIELDS])), e.mb.eval_type())
 
 
-def _guards(e, label, fn_t):
-    """Host statements after the cell's owned type (`owned_r`): per guard, its handle and owned types (`<g>_raw`,
-    `<g>_type`, `<g>_own`; dropping one releases its borrow), and `read`/`write`, the lifetime functions
-    (lifetimes.call_of) over a shared borrow of the cell yielding one."""
+def _guards(e, label, fail):
+    """Host statements (in `declare_h`, leaving by `fail`) after the cell's owned type (`owned_r`): per guard, its
+    handle and owned types (`<g>_raw`, `<g>_type`, `<g>_own`; dropping one releases its borrow), and `read`/`write`,
+    the lifetime functions (lifetimes.call_of) over a shared borrow of the cell yielding one."""
     out = [
-        *tm.macro_type(
-            e,
-            label,
-            e.fld(e.v("lifetimes"), "input"),
-            e.rec(p("level", e.n(0)), p("type", e.lower(e.fld(e.v("owned_r"), "ref")))),
-            "cin",
-        )
+        e.let(
+            "cin_cv",
+            must_ok(
+                e,
+                tm.macro_result(
+                    e,
+                    e.fld(e.v("lifetimes"), "input"),
+                    e.rec(p("level", e.n(0)), p("type", e.lower(e.fld(e.v("owned_r"), "ref")))),
+                ),
+            ),
+        ),
+        *const_type_arg(e, label, e.v("cin_cv"), "cin", fail),
     ]
     for g, _, _, kind, release in GUARDS:
         out.append(e.let(g + "_raw", _raw_of(e, g)))
@@ -372,7 +496,7 @@ def _guards(e, label, fn_t):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_" + release)),
                     ("b",),
-                    fn_t([e.v("pv")], e.v("void")),
+                    _fn_t(e, [e.v("pv")], e.v("void")),
                     e.stage(_release_body(e, kind)),
                 ),
             )
@@ -401,7 +525,7 @@ def _guards(e, label, fn_t):
                     e.lower(e.fld(e.v("lib"), "h_func_dep")),
                     e.cat(e.v("name"), e.s("_" + kind)),
                     ("c",),
-                    fn_t([e.v("cin")], e.v(g + "_type")),
+                    _fn_t(e, [e.v("cin")], e.v(g + "_type")),
                     e.stage(_guard_body(e, kind)),
                 ),
             )
@@ -411,13 +535,16 @@ def _guards(e, label, fn_t):
                 kind,
                 cve_value(
                     e,
-                    tm.macro_call(
+                    must_ok(
                         e,
-                        e.fld(e.v("lifetimes"), "call_of"),
-                        e.rec(
-                            p("dep", e.lower(e.v(g + "_dep"))),
-                            p("params", e.tup(e.lower(e.v("cin")))),
-                            p("ret", e.lower(e.v(g + "_type"))),
+                        tm.macro_result(
+                            e,
+                            e.fld(e.v("lifetimes"), "call_of"),
+                            e.rec(
+                                p("dep", e.lower(e.v(g + "_dep"))),
+                                p("params", e.tup(e.lower(e.v("cin")))),
+                                p("ret", e.lower(e.v(g + "_type"))),
+                            ),
                         ),
                     ),
                 ),
@@ -447,35 +574,83 @@ def module(e, variant=BOX):
     if variant == CELL:
         for g, desc, kinds, _, _ in GUARDS:
             _handle(e, x, g, desc, kinds)
+    def_obj(e, x, "bdecl", label + " declaration", e.rec(*[p(f, ft) for f, ft in _decl_parts(e, variant)]))
+    for f, ft in _decl_parts(e, variant):
+        accessor(e, x, "bdecl", f, ft)
+    xl = [p("xx", tm.xx_t(e)), p("loc", tm.loc_t(e))]
+    floor_t = e.fld(e.v("destructor"), "floor_t")
+    set_func(
+        e,
+        x,
+        variant,
+        "declare_h",
+        e.rec(*xl, p("elem", ty(e)), p("floor", floor_t)),
+        t(e, "bdecl"),
+        _declare(e, variant, label),
+        fails=True,
+    )
+    set_func(
+        e,
+        x,
+        variant,
+        "h_declare",
+        e.rec(*xl, p("elem", ty(e))),
+        t(e, "bdecl"),
+        e.seq(
+            e.ret(
+                hf_rec(
+                    e, "declare_h", p("xx", xx(e)), p("loc", loc(e)), p("elem", a(e, "elem")), p("floor", floor_none(e))
+                )
+            )
+        ),
+        fails=True,
+    )
+    set_func(
+        e,
+        x,
+        variant,
+        "h_define",
+        e.rec(*xl, p("decl", t(e, "bdecl")), p("elem", ty(e))),
+        e.mb.eval_value(),
+        _define(e, tg, variant, label),
+        fails=True,
+    )
+    results = [(f, e.call_m0(e.v("__bd"), f)) for f in ["type", "ref", "mut"]] + [("new", e.v("__bn"))]
+    if variant == SHARED:
+        results += [(f, e.call_m0(e.v("__bd"), f)) for f in ["clone", "count"]]
+    if variant == CELL:
+        results += [(f, e.call_m0(e.v("__bd"), f)) for f in ["read", "write"]]
+        results += [(n, e.call_m0(e.v("__bd"), n)) for n, _, _ in _cell_types()]
     parts = [
         e.let("argv", a(e, "argument")),
         e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), label + ": argument has no value"))),
         *const_type_arg(e, label, e.v("argv"), "elem"),
-        # the element type's borrow, size and alignment checks: all errors together
-        tm.gather_let(e, "__tc"),
-        refuse_borrow_part(e, label, e.s("the element type"), e.v("elem"), tm.fail_collect(e, "__tc", e.seq())),
-        tm.part_opt(
-            e, "__tc", "elem_size", tm.int_t(e), lambda fail: size_of(e, label, e.v("elem"), "elem_size", fail)
-        ),
-        tm.part_opt(
-            e,
-            "__tc",
-            "elem_align",
-            tm.int_t(e),
-            lambda fail: tm.layout_of(e, label, e.v("elem"), "elem_align", "align_i", "align", "alignment", fail),
-        ),
-        tm.fail_gathered(e, "__tc", fail_ret(e)),
-        tm.part_value(e, "elem_size"),
-        tm.part_value(e, "elem_align"),
         e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
-        e.let("name", e.cat(e.s(variant + "_"), ident_of(e, ty_desc(e, e.v("elem"))))),
+        e.let(
+            "__bd",
+            unwrap_m(
+                e,
+                hf_rec(
+                    e, "declare_h", p("xx", xx(e)), p("loc", loc(e)), p("elem", e.v("elem")), p("floor", e.v("floor"))
+                ),
+                cve_t(e),
+            ),
+        ),
+        e.let(
+            "__bn",
+            unwrap_m(
+                e,
+                hf_rec(e, "h_define", p("xx", xx(e)), p("loc", loc(e)), p("decl", e.v("__bd")), p("elem", e.v("elem"))),
+                cve_t(e),
+            ),
+        ),
+        tm.const_result(e, *results),
     ]
-    _host(e, tg, variant, label, parts)
     spec = [("type", "type"), ("ref", "type"), ("mut", "type"), ("new", "wrapper")]
     spec += [("clone", "wrapper"), ("count", "wrapper")] if variant == SHARED else []
     if variant == CELL:
         spec += [("read", "wrapper"), ("write", "wrapper")]
-        spec += [(n, "type") for n in ["reader", "reader_ref", "writer", "writer_ref", "writer_mut"]]
+        spec += [(n, "type") for n, _, _ in _cell_types()]
     const_fn(
         e,
         x,
@@ -486,5 +661,14 @@ def module(e, variant=BOX):
         arg="type",
     )
     x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("box_b"), "func")))))
+    x.append(
+        e.ret(
+            e.rec(
+                p("type", e.fld(e.v("box_b"), "func")),
+                p("h_declare", e.v("h_declare")),
+                p("h_define", e.v("h_define")),
+                p("bdecl", e.rec(p("type", t(e, "bdecl")))),
+            )
+        )
+    )
     return x

@@ -277,7 +277,7 @@ def _boxed(e, net_expr, x):
 def _unboxed(e, x):
     """Snippet: the value a holder stores as the box `x`, in place (the box's one element: a borrow of the box
     reads as a borrow of the value)."""
-    return e.call(e.fld(x, "at"), i32(e, e.n(0)))
+    return e.call(e.fld(x, "get"), e.tup())
 
 
 def _elem_lets(e, elem_expr, var="elem"):
@@ -482,10 +482,10 @@ def _host_loop(e, label, cond, *stmts):
 
 
 def fn_eval(e, top):
-    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering
-    it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns;
-    anything else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope nested in
-    the generator's where each field of the record is bound under its key through its type's bind aspect (as
+    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering it):
+    the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns; anything
+    else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope
+    nested in the generator's where each field of the record is bound under its key through its type's bind aspect (as
     `eval.scope_with`: pushed on the generator's scope, so the body's branches fork and merge every live binding
     together and the tracker's generations stay one chain; a field that is the constant `()`, the `context` or
     `inputs` of a node without ports, binds as an empty composite); the result's code is the record's, the bindings',
@@ -2176,10 +2176,10 @@ def fn_args(e, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARG_MODES): a
     procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
     `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
-    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a
-    function making bytes or text; a serial function's input `data` (at the position) and `len` (what remains of the
-    region), its output `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result
-    stored to the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
+    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a function making bytes
+    or text; a serial function's input `data` (at the position) and `len` (what remains of the region), its output
+    `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result stored to
+    the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
     elements of the tuple `r` (a binding) stored."""
     ck = e.mb.types_constkey()
 

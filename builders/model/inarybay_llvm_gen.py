@@ -1360,7 +1360,7 @@ def values(e, top):
         """The value `mk()` (a snippet, made once per use), read out of its holder, as the result: a boxed net's
         through its box (the box's one element, in place: a borrow of the box reads as a borrow of the value)."""
         return e.seq(
-            e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "at"), i32(e, e.n(0)))))),
+            e.if_only(e.v("bxd"), ret_code(e, S(e, e.call(e.fld(mk(), "get"), e.tup())))),
             ret_code(e, S(e, mk())),
         )
 

@@ -1,10 +1,10 @@
 """themodel-llvm-test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
-`fail N` per failed check, exiting with their count (25 checks): a struct of floats made from a record literal (fields read and assigned), a
-struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a list of bytes and a
-map (its fields owned: the struct's drop frees them), union values made with the graph's constructors and with
-`make`, read with `match`, and the recursive types: `Node{value, next: option(Node)}` (self reference: `Node` is
-boxed, a chain of two nodes is read through the box and dropped with its root) and `A{b: option(B)}`,
-`B{a: option(A)}` (mutual recursion: `A`, implemented first, is boxed; `B` is held by value).
+`fail N` per failed check, exiting with their count (25 checks): a struct of floats made from a record literal (fields
+read and assigned), a struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a
+list of bytes and a map (its fields owned: the struct's drop frees them), union values made with the graph's
+constructors and with `make`, read with `match`, and the recursive types: `Node{value, next: option(Node)}` (self
+reference: `Node` is boxed, a chain of two nodes is read through the box and dropped with its root) and `A{b:
+option(B)}`, `B{a: option(A)}` (mutual recursion: `A`, implemented first, is boxed; `B` is held by value).
 
 The model is the shared fixture with int map keys (`string_keys=False`): llvm's byte vec has no hash aspect, so a
 string cannot key a map there.
@@ -213,7 +213,7 @@ def module(e):
         check(mb.as_(lo("boxed_a_"), lo("t_i1"))),
         check(e.not_(mb.as_(lo("boxed_b_"), lo("t_i1")))),
         # a chain of two nodes: the second boxed into the first's `next`; read through the box (the option's payload,
-        # matched through a borrow, is the plain pointer: `at(0)` the node's place)
+        # matched through a borrow, is a borrow of the box: `get()` the node's place)
         e.let("n2", mb.as_(e.rec(p("value", i64(2)), p("next", e.call(lo("node_opt_none"), e.tup()))), lo("node_t"))),
         e.let(
             "n1",
@@ -229,7 +229,7 @@ def module(e):
                     mb.as_(e.fld(e.v("n1"), "next"), lo("node_opt_ref")),
                     "bx",
                     None,
-                    p("some", mb.as_(e.fld(e.call(e.fld(e.v("bx"), "at"), e.n(0)), "value"), lo("t_i64"))),
+                    p("some", mb.as_(e.fld(e.call(e.fld(e.v("bx"), "get"), e.tup()), "value"), lo("t_i64"))),
                     p("none", i64(-1)),
                 ),
                 i64(2),
@@ -246,7 +246,7 @@ def module(e):
                     mb.as_(e.fld(e.v("b1"), "a"), lo("a_opt_ref")),
                     "pa",
                     None,
-                    p("some", present(mb.as_(e.fld(e.call(e.fld(e.v("pa"), "at"), e.n(0)), "b"), lo("b_opt_ref")))),
+                    p("some", present(mb.as_(e.fld(e.call(e.fld(e.v("pa"), "get"), e.tup()), "b"), lo("b_opt_ref")))),
                     p("none", i32(-1)),
                 ),
                 e.n(1),
