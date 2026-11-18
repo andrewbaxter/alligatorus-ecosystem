@@ -33,6 +33,7 @@ from .spec import (
     Case,
     fn,
     option,
+    ref_,
     struct,
 )
 from .spec import case_ts, case_utc, case_wall
@@ -43,6 +44,7 @@ from .tz import (
     DISAMBIGUATION,
     RESOLVERS,
     TIME_ZONE,
+    TZ_REF,
     UNKNOWN,
     UTC,
     WALL_MAX,
@@ -62,6 +64,9 @@ from .tzif import BYTES, tzif_of
 
 ZONED = struct("zoned", ("timestamp", TS), ("datetime", DATETIME), ("offset", OFFSET), ("time_zone", TIME_ZONE))
 AMBIGUOUS_ZONED = struct("ambiguous_zoned", ("timestamp", AMBIGUOUS_TS), ("time_zone", TIME_ZONE))
+# borrowed zoned datetimes (jiff's `&Zoned`, `&AmbiguousZoned`): what reads one takes
+ZONED_REF = ref_(ZONED)
+AMBIGUOUS_ZONED_REF = ref_(AMBIGUOUS_ZONED)
 
 TZ_KINDS = ["utc", "unknown", "fixed", "posix", "tzif"]
 
@@ -188,11 +193,17 @@ def posix_tz_eq(c):
     )
 
 
-@fn("time_zone_eq", [("a", TIME_ZONE), ("b", TIME_ZONE)], "bool", calls=["posix_tz_eq", "text_eq", "tzif_checksum"])
+@fn(
+    "time_zone_eq",
+    [("a", TZ_REF), ("b", TZ_REF)],
+    "bool",
+    calls=["posix_tz_eq", "text_eq", "tzif_checksum", "posix_zone_view", "tzif_zone_view"],
+)
 def time_zone_eq(c):
     """jiff's `PartialEq` of time zones: the same kind, and the same offset (fixed), the same POSIX time zone, or
     the same name (an option: unnamed zones' are equal) and checksum (TZif)."""
-    x = lambda *f: c.get(c.v("za"), *f)  # noqa: E731
+    x = lambda *f: c.get(c.call("tzif_zone_view", c.v("za")), *f)  # noqa: E731
+    view = lambda y: c.call("tzif_zone_view", y())  # noqa: E731
 
     def checksum(z):
         return c.call("tzif_checksum", c.get(z, "data"), c.get(z, "tzif", "end"))
@@ -200,19 +211,19 @@ def time_zone_eq(c):
     def tzif_eq(y):
         # the same name: both none (unnamed), or both some of the same text
         some = c.match(
-            c.get(y(), "name"),
+            c.get(view(y), "name"),
             [("some", c.call("text_eq", c.v("na"), c.v("nb"))), ("none", _no(c))],
             bind="nb",
         )
-        none = c.match(c.get(y(), "name"), [("some", _no(c)), ("none", _yes(c))], bind="nc")
+        none = c.match(c.get(view(y), "name"), [("some", _no(c)), ("none", _yes(c))], bind="nc")
         name = c.match(x("name"), [("some", some), ("none", none)], bind="na")
-        return c.if_(name, c.eq(checksum(x()), checksum(y())), _no(c))
+        return c.if_(name, c.eq(checksum(x()), checksum(view(y))), _no(c))
 
     then = {
         "utc": lambda y: _yes(c),
         "unknown": lambda y: _yes(c),
-        "fixed": lambda y: _seconds_eq(c, x(), y()),
-        "posix": lambda y: c.call("posix_tz_eq", x(), y()),
+        "fixed": lambda y: _seconds_eq(c, c.v("za"), y()),
+        "posix": lambda y: c.call("posix_tz_eq", c.call("posix_zone_view", c.v("za")), c.call("posix_zone_view", y())),
         "tzif": tzif_eq,
     }
     arms = [(kind, _same_variant(c, lambda: c.p("b"), TZ_KINDS, kind, then[kind])) for kind in TZ_KINDS]
@@ -241,7 +252,7 @@ def timestamp_to_zoned(c):
     return c.ret(c.call("zoned_new", c.p("timestamp"), c.p("tz")))
 
 
-@fn("zoned_with_time_zone", [("zoned", ZONED), ("tz", TIME_ZONE)], ZONED, calls=["zoned_new"])
+@fn("zoned_with_time_zone", [("zoned", ZONED_REF), ("tz", TIME_ZONE)], ZONED, calls=["zoned_new"])
 def zoned_with_time_zone(c):
     return c.ret(c.call("zoned_new", c.get(c.p("zoned"), "timestamp"), c.p("tz")))
 
@@ -296,18 +307,19 @@ def date_to_zoned(c):
 
 @fn(
     "time_zone_to_ambiguous_zoned",
-    [("tz", TIME_ZONE), ("datetime", DATETIME)],
+    [("tz", TZ_REF), ("datetime", DATETIME)],
     AMBIGUOUS_ZONED,
-    calls=["time_zone_to_ambiguous_timestamp"],
+    calls=["time_zone_to_ambiguous_timestamp", "time_zone_clone"],
 )
 def time_zone_to_ambiguous_zoned(c):
+    """jiff's `TimeZone::to_ambiguous_zoned` (`&self`): the zone cloned into it."""
     ambiguous = c.call("time_zone_to_ambiguous_timestamp", c.p("tz"), c.p("datetime"))
-    return c.ret(c.new(AMBIGUOUS_ZONED, timestamp=ambiguous, time_zone=c.p("tz")))
+    return c.ret(c.new(AMBIGUOUS_ZONED, timestamp=ambiguous, time_zone=c.call("time_zone_clone", c.p("tz"))))
 
 
 @fn(
     "time_zone_to_zoned",
-    [("tz", TIME_ZONE), ("datetime", DATETIME)],
+    [("tz", TZ_REF), ("datetime", DATETIME)],
     ZONED,
     fallible=True,
     calls=["time_zone_to_ambiguous_zoned", "ambiguous_zoned_compatible"],
@@ -325,24 +337,25 @@ def _az(c, *fields):
     return c.get(c.p("ambiguous"), *fields)
 
 
-@fn("ambiguous_zoned_time_zone", [("ambiguous", AMBIGUOUS_ZONED)], TIME_ZONE)
+@fn("ambiguous_zoned_time_zone", [("ambiguous", AMBIGUOUS_ZONED_REF)], TIME_ZONE, calls=["time_zone_clone"])
 def ambiguous_zoned_time_zone(c):
-    return c.ret(_az(c, "time_zone"))
+    """jiff's `&TimeZone` of it, cloned."""
+    return c.ret(c.call("time_zone_clone", _az(c, "time_zone")))
 
 
-@fn("ambiguous_zoned_datetime", [("ambiguous", AMBIGUOUS_ZONED)], DATETIME)
+@fn("ambiguous_zoned_datetime", [("ambiguous", AMBIGUOUS_ZONED_REF)], DATETIME)
 def ambiguous_zoned_datetime(c):
     return c.ret(_az(c, "timestamp", "datetime"))
 
 
-@fn("ambiguous_zoned_offset", [("ambiguous", AMBIGUOUS_ZONED)], AMBIGUOUS)
+@fn("ambiguous_zoned_offset", [("ambiguous", AMBIGUOUS_ZONED_REF)], AMBIGUOUS)
 def ambiguous_zoned_offset(c):
     return c.ret(_az(c, "timestamp", "offset"))
 
 
 @fn(
     "ambiguous_zoned_is_ambiguous",
-    [("ambiguous", AMBIGUOUS_ZONED)],
+    [("ambiguous", AMBIGUOUS_ZONED_REF)],
     "bool",
     calls=["ambiguous_timestamp_is_ambiguous"],
 )
@@ -395,9 +408,22 @@ def _z(c, *fields):
 
 
 def _getter_fn(name, ret, *path):
-    @fn("zoned_" + name, [("zoned", ZONED)], ret)
+    @fn("zoned_" + name, [("zoned", ZONED_REF)], ret)
     def gen(c):
         return c.ret(_z(c, *path))
+
+
+@fn("zoned_time_zone", [("zoned", ZONED_REF)], TIME_ZONE, calls=["time_zone_clone"])
+def zoned_time_zone(c):
+    """jiff's `&TimeZone` of it, cloned."""
+    return c.ret(c.call("time_zone_clone", _z(c, "time_zone")))
+
+
+@fn("zoned_clone", [("zoned", ZONED_REF)], ZONED, calls=["time_zone_clone"])
+def zoned_clone(c):
+    """jiff's `Clone`: the same zoned datetime, its zone cloned."""
+    fields = {n: _z(c, n) for n in ["timestamp", "datetime", "offset"]}
+    return c.ret(c.new(ZONED, **fields, time_zone=c.call("time_zone_clone", _z(c, "time_zone"))))
 
 
 for _name, _ret, _path in [
@@ -406,7 +432,6 @@ for _name, _ret, _path in [
     ("date", DATE, ["datetime", "date"]),
     ("time", TIME, ["datetime", "time"]),
     ("offset", OFFSET, ["offset"]),
-    ("time_zone", TIME_ZONE, ["time_zone"]),
 ]:
     _getter_fn(_name, _ret, *_path)
 for _name, _ret in [("year", "i16"), ("month", "i8"), ("day", "i8")]:
@@ -431,7 +456,7 @@ QUERIES = [
 
 
 def _query_fn(name, ret):
-    @fn("zoned_" + name, [("zoned", ZONED)], ret, calls=["datetime_" + name])
+    @fn("zoned_" + name, [("zoned", ZONED_REF)], ret, calls=["datetime_" + name])
     def gen(c):
         return c.ret(c.call("datetime_" + name, _z(c, "datetime")))
 
@@ -449,7 +474,7 @@ def _timestamp_cmp(c, a, b):
     return c.if_(lt("second"), k(-1), c.if_(gt("second"), k(1), by_nano))
 
 
-@fn("zoned_eq", [("zoned", ZONED), ("other", ZONED)], "bool")
+@fn("zoned_eq", [("zoned", ZONED_REF), ("other", ZONED_REF)], "bool")
 def zoned_eq(c):
     """jiff's `PartialEq` of zoned datetimes: the same timestamp (the time zones aside)."""
     t = lambda name: c.get(c.p(name), "timestamp")  # noqa: E731
@@ -461,7 +486,7 @@ def zoned_eq(c):
     )
 
 
-@fn("zoned_cmp", [("zoned", ZONED), ("other", ZONED)], "i8")
+@fn("zoned_cmp", [("zoned", ZONED_REF), ("other", ZONED_REF)], "i8")
 def zoned_cmp(c):
     """jiff's `Ord` of zoned datetimes: their timestamps'."""
     return c.ret(_timestamp_cmp(c, lambda: _z(c, "timestamp"), lambda: c.get(c.p("other"), "timestamp")))
@@ -476,10 +501,13 @@ def _move_fn(name, params=()):
     callee = "datetime_" + name
     params = list(params)
 
-    @fn("zoned_" + name, [("zoned", ZONED)] + params, ZONED, fallible=True, calls=[callee, "datetime_to_zoned"])
+    calls = [callee, "datetime_to_zoned", "time_zone_clone"]
+
+    @fn("zoned_" + name, [("zoned", ZONED_REF)] + params, ZONED, fallible=True, calls=calls)
     def gen(c):
         moved = c.call(callee, _z(c, "datetime"), *[c.p(n) for n, _ in params])
-        return c.seq(c.let("dt", moved), c.ret(c.call("datetime_to_zoned", c.v("dt"), _z(c, "time_zone"))))
+        tz = c.call("time_zone_clone", _z(c, "time_zone"))
+        return c.seq(c.let("dt", moved), c.ret(c.call("datetime_to_zoned", c.v("dt"), tz)))
 
 
 _MOVES = ["start_of_day", "first_of_month", "last_of_month", "first_of_year", "last_of_year", "tomorrow", "yesterday"]
@@ -491,10 +519,16 @@ _move_fn("nth_weekday", [("nth", "i32"), ("weekday", WEEKDAY)])
 
 @fn(
     "zoned_end_of_day",
-    [("zoned", ZONED)],
+    [("zoned", ZONED_REF)],
     ZONED,
     fallible=True,
-    calls=["datetime_end_of_day", "time_zone_to_ambiguous_timestamp", "offset_to_timestamp", "zoned_new"],
+    calls=[
+        "datetime_end_of_day",
+        "time_zone_to_ambiguous_timestamp",
+        "offset_to_timestamp",
+        "zoned_new",
+        "time_zone_clone",
+    ],
 )
 def zoned_end_of_day(c):
     """`Zoned::end_of_day`: the civil day's last datetime at its offset, or (in a gap or fold) the offset after."""
@@ -507,7 +541,7 @@ def zoned_end_of_day(c):
         c.let("end", c.call("datetime_end_of_day", _z(c, "datetime"))),
         c.let("amb", amb),
         c.let("ts", c.call("offset_to_timestamp", offset, c.v("end"))),
-        c.ret(c.call("zoned_new", c.v("ts"), _z(c, "time_zone"))),
+        c.ret(c.call("zoned_new", c.v("ts"), c.call("time_zone_clone", _z(c, "time_zone")))),
     )
 
 

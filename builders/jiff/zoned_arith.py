@@ -39,7 +39,21 @@ from .spec import OFFSET_TOTAL_SECONDS_MAX, Case, error, fn, option, struct
 from .spec import case_ts, case_utc
 from .timestamp import TS, as_duration, ts_value
 from .tz import CONFLICT, DISAMBIGUATION, UTC, off
-from .zoned import APIA, EST, F_MAX, F_MIN, LORD_HOWE, NY, SAO_PAULO, TS_MAX, TS_MIN, ZONED, _rust_zoned, zoned
+from .zoned import (
+    APIA,
+    EST,
+    F_MAX,
+    F_MIN,
+    LORD_HOWE,
+    NY,
+    SAO_PAULO,
+    TS_MAX,
+    TS_MIN,
+    ZONED,
+    ZONED_REF,
+    _rust_zoned,
+    zoned,
+)
 
 SPAN, UNIT, ROUND_BUILDER = sp.SPAN, r.UNIT, sp.ROUND_BUILDER
 TIMESTAMP_DIFFERENCE = struct("timestamp_difference", ("timestamp", TS), ("round", ROUND_BUILDER))
@@ -292,13 +306,14 @@ def _z(c, *fields):
 
 
 def _in_zone(c, ts):
-    """The zoned datetime of the timestamp `ts` in the parameter's time zone (`Timestamp::to_zoned`)."""
-    return c.call("zoned_new", ts, _z(c, "time_zone"))
+    """The zoned datetime of the timestamp `ts` in the (borrowed) parameter's time zone, cloned
+    (`Timestamp::to_zoned`)."""
+    return c.call("zoned_new", ts, c.call("time_zone_clone", _z(c, "time_zone")))
 
 
 @fn(
     "zoned_checked_add",
-    [("zoned", ZONED), ("span", SPAN)],
+    [("zoned", ZONED_REF), ("span", SPAN)],
     ZONED,
     fallible=True,
     calls=[
@@ -308,6 +323,7 @@ def _in_zone(c, ts):
         "datetime_checked_add",
         "time_zone_to_timestamp",
         "zoned_new",
+        "time_zone_clone",
     ],
 )
 def zoned_checked_add(c):
@@ -333,10 +349,10 @@ def zoned_checked_add(c):
 
 @fn(
     "zoned_checked_add_duration",
-    [("zoned", ZONED), ("duration", d.SD)],
+    [("zoned", ZONED_REF), ("duration", d.SD)],
     ZONED,
     fallible=True,
-    calls=["timestamp_checked_add", "zoned_new"],
+    calls=["timestamp_checked_add", "zoned_new", "time_zone_clone"],
 )
 def zoned_checked_add_duration(c):
     """jiff's `Zoned::checked_add_duration`: the timestamp's (no context)."""
@@ -347,10 +363,10 @@ def zoned_checked_add_duration(c):
 
 
 def _saturated(name):
-    return ([name, "zoned_new"], lambda c: _in_zone(c, c.call(name)))
+    return ([name, "zoned_new", "time_zone_clone"], lambda c: _in_zone(c, c.call(name)))
 
 
-arith_fns("zoned", ZONED, "zoned", _saturated("timestamp_min"), _saturated("timestamp_max"))
+arith_fns("zoned", ZONED, "zoned", ZONED_REF, _saturated("timestamp_min"), _saturated("timestamp_max"))
 
 
 # --- rounding ---
@@ -392,7 +408,7 @@ def _round_days(c, o):
 
 @fn(
     "zoned_round",
-    [("zoned", ZONED), ("options", r.builder_name("zoned"))],
+    [("zoned", ZONED_REF), ("options", r.builder_name("zoned"))],
     ZONED,
     fallible=True,
     calls=[
@@ -407,6 +423,7 @@ def _round_days(c, o):
         "offset_conflict_resolve",
         "ambiguous_timestamp_compatible",
         "zoned_new",
+        "time_zone_clone",
     ],
 )
 def zoned_round(c):
@@ -428,13 +445,14 @@ def zoned_round(c):
 # --- the builder (`Zoned::with`) ---
 
 
-@fn("zoned_with", [("zoned", ZONED)], ZONED_WITH, calls=["datetime_with"])
+@fn("zoned_with", [("zoned", ZONED_REF)], ZONED_WITH, calls=["datetime_with", "zoned_clone"])
 def zoned_with(c):
-    """jiff's `Zoned::with`: the civil datetime's builder, the offset unset, `Compatible`, `PreferOffset`."""
+    """jiff's `Zoned::with`: the original cloned, the civil datetime's builder, the offset unset, `Compatible`,
+    `PreferOffset`."""
     return c.ret(
         c.new(
             ZONED_WITH,
-            original=c.p("zoned"),
+            original=c.call("zoned_clone", c.p("zoned")),
             datetime_with=c.call("datetime_with", _z(c, "datetime")),
             offset=c.none(option(OFFSET)),
             disambiguation=c.enum(DISAMBIGUATION, "compatible"),

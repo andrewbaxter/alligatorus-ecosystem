@@ -8,9 +8,11 @@ the app's own object (and the C runtime's reference to `main`) goes to the layer
 to the `__real_*` ones and keep `heap_live`, the count of the app's live heap blocks: +1 for a non-null result of
 `malloc` or `calloc`, and of `realloc(NULL, n)`; -1 for `free(p)` of a non-null `p`, and for `realloc(p, 0)` of a
 non-null `p` returning NULL (glibc frees `p` then); any other `realloc(p, n)` keeps the count (it moves the block, or
-fails and leaves `p` live). `__wrap_main` runs the app's `main`; a nonzero count after it returns prints
-`heap: N blocks live at exit` to stderr and makes the process exit with status 86 instead of `main`'s (a status no
-trap, signal (128 + n) or sanitizer convention uses).
+fails and leaves `p` live). `__wrap_main` registers `heap_at_exit` with `atexit` and runs the app's `main`, marking
+that it returned (`heap_returned`); the C runtime's `exit` then runs the exit handlers in reverse order of
+registration, the app's own first (a static owned slot dropping its value), `heap_at_exit` last: after a return from
+`main`, a nonzero count prints `heap: N blocks live at exit` to stderr and ends the process with status 86 instead of
+`main`'s (`_exit`; a status no trap, signal (128 + n) or sanitizer convention uses).
 
 What it does not check: an app ending through `exit()` or a trap never returns from `main`, so its count is never
 read; references from shared libraries (libc, libuv, sqlite) are not wrapped, so a block a library allocates and the
@@ -31,6 +33,8 @@ EXTERNS = [
     Extern("__real_free", ["pv"], "void", False),
     Extern("__real_main", ["i32", "pv", "pv"], "i32", False),
     Extern("dprintf", ["i32", "pu8"], "i32", True),
+    Extern("atexit", ["pv"], "i32", False),
+    Extern("_exit", ["i32"], "void", False),
 ]
 LEAK_STATUS = 86
 
@@ -46,6 +50,9 @@ def module(e):
         e.let("heap_live", e.call(llvm("alloc_dep"), e.rec(p("name", e.s("heap_live")), p("ty", e.v("t_i64")))))
     )
     defs.append(
+        e.let("heap_returned", e.call(llvm("alloc_dep"), e.rec(p("name", e.s("heap_returned")), p("ty", e.v("t_i8")))))
+    )
+    defs.append(
         e.let(
             "heap_live_text",
             e.call(
@@ -53,6 +60,20 @@ def module(e):
                 e.rec(p("name", e.s("heap_live_text")), p("text", e.s("heap: %ld blocks live at exit\n"))),
             ),
         )
+    )
+    # The exit handler, a module-level dependency (its body one stage up).
+    k1 = Kit(e, depth=1)
+    k1.dep(
+        defs,
+        "heap_at_exit",
+        [],
+        [],
+        "t_void",
+        k1.if_(
+            k1.and_(k1.ne(k1.at(k1.gptr("heap_returned")), e.n(0)), k1.ne(k1.at(k1.gptr("heap_live")), e.n(0))),
+            k1.call("dprintf", k1.i32(2), k1.cstr("heap_live_text"), k1.at(k1.gptr("heap_live"))),
+            k1.call("_exit", k1.i32(LEAK_STATUS)),
+        ),
     )
     # The wrappers' bodies, staged in `main_fn`: module-level names two stages up.
     k = Kit(e, depth=2)
@@ -106,13 +127,9 @@ def module(e):
             "main",
             ["argc", "argv", "envp"],
             e.seq(
+                k.call("atexit", k.fn_ptr("heap_at_exit")),
                 e.let("status", real("main", v("argc"), v("argv"), v("envp"))),
-                e.let("live", live),
-                k.if_(
-                    k.ne(v("live"), e.n(0)),
-                    k.call("dprintf", k.i32(2), k.cstr("heap_live_text"), v("live")),
-                    k.set(v("status"), k.i32(LEAK_STATUS)),
-                ),
+                k.set(k.at(k.gptr("heap_returned")), e.n(1)),
                 e.ret(v("status")),
             ),
         ),

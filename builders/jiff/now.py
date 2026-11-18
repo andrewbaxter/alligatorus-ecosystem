@@ -10,31 +10,35 @@ rules for that platform (which the reading's variant names):
   `clock_gettime(CLOCK_REALTIME)`), `nanos(i64)` (llvm on wasi: WASI's `clock_time_get(realtime)`, an unsigned
   64-bit count as the i64 of its bits) or
   `millis(f64)` (js: `Date.now()`, which jiff's `js` feature converts as `system_time_of_reading` does).
-- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes)` (llvm: `getenv`; js: `process.env.TZ`
-  as UTF-8).
+- `system_env_tz()`: the `TZ` environment variable, `unset` or `value(bytes_buf)`, an owned copy (llvm: `getenv`'s;
+  js: `process.env.TZ` as UTF-8).
 - `system_zone_default()`: where the platform keeps its own zone (jiff's `sys::get`): `path(text)` (llvm on linux,
   Unix: the file `/etc/localtime`, read as `system_read`), `name(text)` (js:
   `Intl.DateTimeFormat().resolvedOptions().timeZone`, looked up in the database) or `none` (llvm on wasi: jiff has no
   system zone there).
 - `system_monotonic()`: the monotonic clock as a reading (llvm: `CLOCK_MONOTONIC`, WASI's monotonic clock on wasi),
-  none on js (jiff's `js` feature has none). `system_cache_get()`, `system_cache_store(entry)`: the cache cell.
+  none on js (jiff's `js` feature has none). `system_cache_take()`: the cache cell's entry, taken out (the cell left
+  empty; Rust's `Option::take`), `system_cache_replace(entry)`: the entry put in, the one it replaces taken out
+  (`Option::replace`): the cell owns its entry, dropped at the program's exit where the platform drops it.
 - `system_read_link(path)`: a symbolic link's target (llvm on linux: `readlink`; none elsewhere: jiff reads links on
   Unix only), `system_read_file(path)`: a file's bytes (llvm: libc, on wasi wasi-libc's `open` under the preopened
-  directories, as Rust's `fs::read` there; none on js, where jiff's `std::fs` has no file system).
-  Both none when the platform call fails.
+  directories, as Rust's `fs::read` there; none on js, where jiff's `std::fs` has no file system), each an owned
+  buffer (jiff's `Vec<u8>`: a zone read from it is parsed into data of its own, as the constructors copy). Both none
+  when the platform call fails.
 
 `system_get_force` is jiff's `tz::system::get_force`: `TZ` first (empty: UTC; jiff-core's `TzEnv` parse (system.py):
 a POSIX rule is the zone, an implementation's name or (the parse failing) the whole value, as UTF-8 (else
 `tz_system_failed_posix_tz_and_utf8`), is looked up in the bundled database (tzdb.py) by the part after its last
 `zoneinfo/`, or whole when it has none, else read as a file (`system_read`), else
 `tz_system_failed_env_tz_as_tzif`), then the platform's zone, else `tz_system_failed_system_time_zone`. A file is
-read as jiff's Unix `sys::read` does: a link whose target has a `zoneinfo/` names a database zone, else the file's
-TZif data is an unnamed zone (tz.py's `time_zone_tzif_system`). jiff's context error `FailedEnvTz` wraps the `TZ`
-errors: the port keeps their kinds. `time_zone_try_system` is jiff's cached `tz::system::get`: a zone found is kept
-(`system_cache_store`, read back by `system_cache_get`: the kit's one cell per process) with an expiration five
-minutes later on the monotonic clock (`system_monotonic`: none where the platform has none, js, so that nothing is
-ever read back), and returned until then; `time_zone_system` is the zone, or the unknown zone on any error;
-`timestamp_now`, `zoned_now` fail where jiff panics (a clock outside the timestamp's range)."""
+read as jiff's Unix `sys::read` does: a link whose target has a `zoneinfo/` names a database zone, else the file's TZif
+data is an unnamed zone (tz.py's `time_zone_tzif_system`). jiff's context error `FailedEnvTz` wraps the `TZ` errors: the
+port keeps their kinds. `time_zone_try_system` is jiff's cached `tz::system::get`: a clone of a zone found is kept
+(`system_cache_replace`, the kit's one cell per process) with an expiration five minutes later on the monotonic clock
+(`system_monotonic`: none where the platform has none, js, so that nothing is ever read back), and a clone of it
+returned until then (the entry taken out, `system_cache_take`, and put back); `time_zone_system` is the zone, or the
+unknown zone on any error; `timestamp_now`, `zoned_now` fail where jiff panics (a clock outside the timestamp's
+range)."""
 
 import json
 import os
@@ -53,9 +57,9 @@ from .zoned import ZONED
 KITS = ["llvm", "js"]
 
 CLOCK = enum("system_clock_reading", ("timespec", SYSTEM_TIME), ("nanos", "i64"), ("millis", "f64"))
-ENV = enum("system_env_reading", "unset", ("value", BYTES))
+ENV = enum("system_env_reading", "unset", ("value", "bytes_buf"))
 DEFAULT = enum("system_zone_default_kind", "none", ("path", TEXT), ("name", TEXT))
-O_BYTES = option(BYTES)
+O_BYTES_BUF = option("bytes_buf")
 O_TIME_ZONE = option(TIME_ZONE)
 O_I64 = option("i64")
 O_CLOCK = option(CLOCK)
@@ -69,12 +73,12 @@ TTL_SECONDS = 5 * 60
 
 kit_fn("system_clock", [], CLOCK)
 kit_fn("system_monotonic", [], O_CLOCK)
-kit_fn("system_cache_get", [], O_CACHE)
-kit_fn("system_cache_store", [("entry", CACHE)], TIME_ZONE)
+kit_fn("system_cache_take", [], O_CACHE)
+kit_fn("system_cache_replace", [("entry", CACHE)], O_CACHE)
 kit_fn("system_env_tz", [], ENV)
 kit_fn("system_zone_default", [], DEFAULT)
-kit_fn("system_read_link", [("path", TEXT)], O_BYTES)
-kit_fn("system_read_file", [("path", TEXT)], O_BYTES)
+kit_fn("system_read_link", [("path", TEXT)], O_BYTES_BUF)
+kit_fn("system_read_file", [("path", TEXT)], O_BYTES_BUF)
 
 error("tz_system_failed_env_tz_as_tzif")
 error("tz_system_failed_posix_tz_and_utf8")
@@ -236,6 +240,7 @@ def _db_get(c, name, found, missing):
     calls=[
         "system_read_link",
         "system_read_file",
+        "bytes_buf_bytes",
         "bytes_len",
         "bytes_text",
         "tzif_utf8_valid",
@@ -250,7 +255,8 @@ def _db_get(c, name, found, missing):
 def system_read(c):
     """jiff's Unix `sys::read(db, path)`: a link whose target (UTF-8) has a `zoneinfo/` names the zone after it in
     the database; else the file's TZif data is an unnamed zone; none when neither works (the platform's kit reads
-    no link where jiff doesn't, and no file where it can't)."""
+    no link where jiff doesn't, and no file where it can't). The buffers read are viewed (`target`, `data`) while
+    they live: a zone made from them owns copies."""
     v = c.v
     n = lambda: c.call("bytes_len", v("target"))  # noqa: E731
     named = c.if_(
@@ -278,22 +284,30 @@ def system_read(c):
         ),
     )
     unnamed = c.e.call(c.op("f_time_zone_tzif_system"), v("data"))
+    viewed = lambda name, then: c.seq(c.let(name, c.call("bytes_buf_bytes", v(name + "_buf"))), then)  # noqa: E731
     return c.seq(
-        c.match(c.call("system_read_link", c.p("path")), [("some", named), ("none", c.seq())], bind="target"),
+        c.match(
+            c.call("system_read_link", c.p("path")),
+            [("some", viewed("target", named)), ("none", c.seq())],
+            bind="target_buf",
+        ),
         c.match(
             c.call("system_read_file", c.p("path")),
             [
                 (
                     "some",
-                    c.match(
-                        unnamed,
-                        [("ok", c.ret(c.some(O_TIME_ZONE, v("tz")))), ("err", c.ret(c.none(O_TIME_ZONE)))],
-                        bind="tz",
+                    viewed(
+                        "data",
+                        c.match(
+                            unnamed,
+                            [("ok", c.ret(c.some(O_TIME_ZONE, v("tz")))), ("err", c.ret(c.none(O_TIME_ZONE)))],
+                            bind="tz",
+                        ),
                     ),
                 ),
                 ("none", c.ret(c.none(O_TIME_ZONE))),
             ],
-            bind="data",
+            bind="data_buf",
         ),
     )
 
@@ -308,6 +322,7 @@ def system_read(c):
         "bytes_text",
         "tzif_utf8_valid",
         "tz_env_parse",
+        "time_zone_posix",
         "time_zone_utc",
         "system_rfind_zoneinfo",
         "text_len",
@@ -327,7 +342,8 @@ def system_env_tz_zone(c):
         c.yield_("name", c.call("bytes_text", c.p("value"), c.k64(0), n())),
         c.fail("tz_system_failed_posix_tz_and_utf8"),
     )
-    env = lambda p: c.ret(c.enum("time_zone", "posix", p))  # noqa: E731
+    # jiff's `TimeZone::posix` of the rule: the zone owns a copy of the text
+    env = c.ret(c.call("time_zone_posix", c.call("bytes_text", c.p("value"), c.k64(0), n())))
     read = c.match(
         c.call("system_read", v("name")),
         [("some", c.ret(v("read"))), ("none", c.fail("tz_system_failed_env_tz_as_tzif"))],
@@ -341,7 +357,7 @@ def system_env_tz_zone(c):
             [
                 (
                     "ok",
-                    c.match(v("env"), [("rule", env(v("k"))), ("implementation", c.yield_("name", v("k")))], bind="k"),
+                    c.match(v("env"), [("rule", env), ("implementation", c.yield_("name", v("k")))], bind="k"),
                 ),
                 ("err", name_of_value),
             ],
@@ -378,6 +394,7 @@ def system_env_tz_zone(c):
     fallible=True,
     calls=[
         "system_env_tz",
+        "bytes_buf_bytes",
         "system_env_tz_zone",
         "system_zone_default",
         "system_read",
@@ -386,9 +403,10 @@ def system_env_tz_zone(c):
     ],
 )
 def system_get_force(c):
-    """jiff's `tz::system::get_force`: `TZ` when set, else the platform's zone (never cached)."""
+    """jiff's `tz::system::get_force`: `TZ` when set (its value viewed while it lives), else the platform's zone
+    (never cached)."""
     v = c.v
-    from_env = lambda value: c.ret(c.call("system_env_tz_zone", value))  # noqa: E731
+    from_env = lambda value: c.ret(c.call("system_env_tz_zone", c.call("bytes_buf_bytes", value)))  # noqa: E731
     platform = c.match(
         c.call("system_zone_default"),
         [
@@ -481,30 +499,33 @@ def system_expiration_is_expired(c):
     TIME_ZONE,
     fallible=True,
     calls=[
-        "system_cache_get",
+        "system_cache_take",
         "system_expiration_is_expired",
+        "time_zone_clone",
+        "system_cache_replace",
         "system_get_force",
         "system_expiration_after",
-        "system_cache_store",
     ],
 )
 def time_zone_try_system(c):
-    """`TimeZone::try_system`, jiff's `tz::system::get`: the cached zone while it hasn't expired, else
-    `get_force`'s, cached for the TTL (a failure is not cached)."""
+    """`TimeZone::try_system`, jiff's `tz::system::get`: a clone of the cached zone while it hasn't expired (the
+    entry taken out and put back; an expired one dropped), else `get_force`'s, a clone of it cached for the TTL (a
+    failure is not cached)."""
     v = c.v
     cached = c.if_(
         c.not_(c.call("system_expiration_is_expired", c.get(v("cache"), "expiration"))),
-        c.ret(c.get(v("cache"), "tz")),
-    )
-    return c.seq(
-        c.match(c.call("system_cache_get"), [("some", cached), ("none", c.seq())], bind="cache"),
-        c.let("tz", c.call("system_get_force")),
-        c.ret(
-            c.call(
-                "system_cache_store",
-                c.new(CACHE, tz=v("tz"), expiration=c.call("system_expiration_after")),
-            )
+        c.seq(
+            c.let("tz", c.call("time_zone_clone", c.get(v("cache"), "tz"))),
+            c.let("emptied", c.call("system_cache_replace", v("cache"))),
+            c.ret(v("tz")),
         ),
+    )
+    entry = c.new(CACHE, tz=c.call("time_zone_clone", v("tz")), expiration=c.call("system_expiration_after"))
+    return c.seq(
+        c.match(c.call("system_cache_take"), [("some", cached), ("none", c.seq())], bind="cache"),
+        c.let("tz", c.call("system_get_force")),
+        c.let("replaced", c.call("system_cache_replace", entry)),
+        c.ret(v("tz")),
     )
 
 
@@ -585,7 +606,8 @@ def system_report(c):
             bind="tz",
         ),
         lit("\nsystem "),
-        zone(c.call("time_zone_system")),
+        c.let("system", c.call("time_zone_system")),
+        zone(v("system")),
         lit("\nmonotonic "),
         monotonic,
         lit("\nnow "),

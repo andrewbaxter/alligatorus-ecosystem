@@ -3,19 +3,22 @@ jiff-llvm.atz built for the platform's triple (kit_native.py: its `setup` types,
 `fns`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every platform's
 libc is reached through libc-2.42.atz (`size_t` and `ssize_t` its `usize` and `isize`).
 
-- every platform: `TZ` is `getenv`'s value, copied (a zone keeps views into what it was read from); a file is
-  `open(O_RDONLY | O_CLOEXEC)` then `read` to the end (retrying `EINTR`, as Rust's `read_to_end`); a path holding a
-  NUL is no C string (Rust's `run_path_with_cstr` fails), so neither is read. The flags and the errno are the
-  platform's libc's (`Libc`).
-- the cache cell (jiff's `CACHE`, one per process) is a zeroed static block of the entry beside a flag, read and
-  written in place; the programs are single-threaded (jiff's lock guards threads).
+- every platform: `TZ` is `getenv`'s value, copied into an owned buffer; a file is `open(O_RDONLY | O_CLOEXEC)` then
+  `read` to the end in chunks (retrying `EINTR`, as Rust's `read_to_end`), each chunk's bytes appended to the owned
+  buffer; a path holding a NUL is no C string (Rust's `run_path_with_cstr` fails), so neither is read. The flags and
+  the errno are the platform's libc's (`Libc`).
+- the cache cell (jiff's `CACHE`, one per process) is a static block holding an option of the entry (zeroed: none):
+  values.atz's element operations take the option out of its place (`elem_take`) and put one into it (`elem_put`), as
+  box-llvm.atz does with its block's element; the first entry put in registers
+  `jiff_cache_clear` with libc's `atexit`, which takes the entry out (dropping it) at the program's normal
+  exit. The programs are single-threaded (jiff's lock guards threads).
 - the clocks, the platform's zone and links are the platform's (`Platform.bodies`)."""
 
 from collections import namedtuple
 
-from .. import target_mb as tm
 from ..eco_mb import p
-from ..memory import destructor
+from ..core import values
+from ..apps import typed_func_dep
 from ..target_mb import conv, ptr_at
 from . import core, kit_native, spec
 
@@ -30,11 +33,11 @@ PLATFORM_FNS = ["system_clock", "system_monotonic", "system_zone_default", "syst
 READ_CHUNK = 8192
 
 # the setup block's bindings (types), the module level's too
-SETUP = ["t_i64_p", "t_u64_p", "t_pv", "t_i32_p", "t_i8_p", "t_system_cache_p"]
+SETUP = ["t_i64_p", "t_u64_p", "t_pv", "t_i32_p", "t_i8_p", "t_cache", "t_cache_p"]
 
 
 def setup_types(e, out):
-    """The types of the bodies, made in the module's setup block (after `s_system_cache`)."""
+    """The types of the bodies, made in the module's setup block (after `o_system_cache`)."""
     lib = e.v("lib")
 
     def ptr(to):
@@ -42,7 +45,9 @@ def setup_types(e, out):
 
     out.append(e.let("t_pv", ptr(e.fld(lib, "void"))))
     out.append(e.let("t_i32_p", ptr(e.fld(lib, "i32"))))
-    out.append(e.let("t_system_cache_p", ptr(e.v("s_system_cache"))))
+    # the cache cell: the option of the entry
+    out.append(e.let("t_cache", e.fld(e.v("o_system_cache"), "type")))
+    out.append(e.let("t_cache_p", ptr(e.v("t_cache"))))
     out.append(e.let("t_i64_p", ptr(e.fld(lib, "i64"))))
     out.append(e.let("t_u64_p", ptr(e.fld(lib, "u64"))))
     out.append(e.let("t_i8_p", ptr(e.fld(lib, "i8"))))
@@ -57,8 +62,9 @@ def top(e, x):
 
     x.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     dep("jiff_c_tz", "cstr_dep", p("text", e.s("TZ")))
-    dep("jiff_cache_flag", "alloc_dep", p("ty", e.fld(lib, "i8")))
-    dep("jiff_cache", "alloc_dep", p("ty", e.v("s_system_cache")))
+    dep("jiff_cache_registered", "alloc_dep", p("ty", e.fld(lib, "i8")))
+    dep("jiff_cache", "alloc_dep", p("ty", e.v("t_cache")))
+    x.append(e.let("t_void", e.fld(lib, "void")))
 
 
 class Code:
@@ -92,17 +98,12 @@ class Code:
         """The pointer `value` as the pointer type binding `ty`."""
         return self.conv("ptr_cast", value, self.lo(ty))
 
-    def addr(self, ptr):
-        """A pointer's address, an `isize`."""
-        return self.conv("ptr_to_int", ptr, self.t("isize"))
-
-    def offset(self, ptr, n, ty):
-        """The pointer `n` (an i32) bytes after `ptr`, as the pointer type binding `ty`."""
-        moved = self.e.mb.operator_add(self.addr(ptr), self.wrap(n, "isize"))
-        return self.conv("int_to_ptr", moved, self.lo(ty))
-
     def is_null(self, ptr):
-        return self.e.eq(self.addr(ptr), self.n(0, "isize"))
+        return self.e.eq(self.conv("ptr_to_int", ptr, self.t("isize")), self.n(0, "isize"))
+
+    def fn_ptr(self, f):
+        """The module-level function `f` as a `ptr(void)` (a C callback)."""
+        return self.conv("fn_to_ptr", self.lo(f), self.lo("t_pv"))
 
     def call(self, f, *args):
         """A call of the module-level callable `f`."""
@@ -171,15 +172,16 @@ class Code:
 
     def fresh_bytes(self, name, n):
         """Statements binding `name` to a new owned byte vec of `n` (an i32) zero bytes (freed when the binding
-        drops, unless `kept` takes its bytes)."""
+        drops)."""
         e = self.e
         return [e.let(name, e.call(self.lo("bytes_new"), e.tup())), e.call_m(e.v(name), "zeroed", n)]
 
-    def kept(self, name, n):
-        """The `str` over the first `n` (an i32) bytes of the owned byte vec binding `name`, whose ownership is
-        given up (`forget`): its bytes outlive the function (a zone keeps views into what it was read from)."""
+    def head(self, name, n):
+        """Statements binding `out` to a new owned byte vec of the first `n` (an i32) bytes of the byte vec binding
+        `name` (its sub-slice appended)."""
         e = self.e
-        return self.str_of(e.fld(tm.sys_forget(e, e.v(name), self.lof("destructor", "forget_key")), "data"), n)
+        sub = e.call_m(e.call_m(e.v(name), "slice", e.tup()), "sub", e.tup(self.n(0, "i32"), n))
+        return [e.let("out", e.call(self.lo("bytes_new"), e.tup())), e.call_m(e.v("out"), "extend", sub)]
 
     def data(self, name):
         return self.e.fld(self.e.v(name), "data")
@@ -203,33 +205,52 @@ class Code:
 
 
 def _cache_cell(k):
-    """The places of the cache block's entry and flag."""
-    entry = ptr_at(k.e, k.cast(k.call("jiff_cache", k.e.tup()), "t_system_cache_p"), k.e.n(0))
-    flag = ptr_at(k.e, k.cast(k.call("jiff_cache_flag", k.e.tup()), "t_i8_p"), k.e.n(0))
-    return entry, flag
+    """The cache cell's place: the option of the entry."""
+    e = k.e
+    return ptr_at(e, k.cast(k.call("jiff_cache", e.tup()), "t_cache_p"), e.n(0))
+
+
+def _registered(k):
+    """The place of the flag set once `jiff_cache_clear` is registered."""
+    e = k.e
+    return ptr_at(e, k.cast(k.call("jiff_cache_registered", e.tup()), "t_i8_p"), e.n(0))
 
 
 def _cache_bodies(k):
     e = k.e
-    flag_t = "i8"
 
-    def get():
-        entry, flag = _cache_cell(k)
+    def swap(value):
+        """Statements leaving with the cell's option, `value` (an option) put in its place."""
+        return [
+            e.let("old", e.call(k.lof("values", "elem_take"), _cache_cell(k))),
+            e.call(k.lof("values", "elem_put"), e.tup(_cache_cell(k), value)),
+            k.leave(e.call_m(e.v("old"), "move", e.tup())),
+        ]
+
+    def take():
+        return k.block(*swap(k.none("system_cache")))
+
+    def replace():
         return k.block(
-            k.if_(k.eq(flag, k.n(0, flag_t)), k.leave(k.none("system_cache"))),
-            k.leave(k.some("system_cache", entry)),
+            k.if_(
+                k.eq(_registered(k), k.n(0, "i8")),
+                e.mb.set(_registered(k), k.n(1, "i8")),
+                k.libc("atexit", k.fn_ptr("jiff_cache_clear")),
+            ),
+            *swap(k.some("system_cache", e.v("entry"))),
         )
 
-    def store():
-        entry, flag = _cache_cell(k)
-        entry2, _ = _cache_cell(k)
-        return k.block(
-            e.mb.set(entry, e.v("entry")),
-            e.mb.set(flag, k.n(1, flag_t)),
-            k.leave(e.fld(entry2, "tz")),
-        )
+    return {"system_cache_take": take, "system_cache_replace": replace}
 
-    return {"system_cache_get": get, "system_cache_store": store}
+
+def _cache_clear(e, x, k):
+    """`jiff_cache_clear()`, the cell's exit handler: the cell's option taken out (dropped with its binding), none put
+    in its place."""
+    body = e.seq(
+        e.let("old", e.call(k.lof("values", "elem_take"), _cache_cell(k))),
+        e.call(k.lof("values", "elem_put"), e.tup(_cache_cell(k), k.none("system_cache"))),
+    )
+    x.append(typed_func_dep(e, e.v("lib"), "jiff_cache_clear", [], [], "t_void", body))
 
 
 def c_path(k, name):
@@ -243,7 +264,7 @@ def c_path(k, name):
         k.loop(
             "cpath",
             k.if_(k.ge(e.v("ci"), k.length(path)), k.brk("cpath")),
-            k.if_(k.eq(k.byte(path, e.v("ci")), k.n(0, "i32")), k.leave(k.none("bytes"))),
+            k.if_(k.eq(k.byte(path, e.v("ci")), k.n(0, "i32")), k.leave(k.none("bytes_buf"))),
             e.call_m(e.v(name), "push", e.call_m(path(), "at", e.v("ci"))),
             e.mb.set(e.v("ci"), k.add(e.v("ci"), k.n(1, "i32"))),
         ),
@@ -256,14 +277,13 @@ def _libc_bodies(k):
     e = k.e
 
     def env_tz():
-        value = k.union("n_system_env_reading", "value", k.kept("tz", k.wrap(e.v("n"), "i32")))
         return k.block(
             e.let("p", k.libc("getenv", k.cstr("jiff_c_tz"))),
             k.if_(k.is_null(e.v("p")), k.leave(k.union("n_system_env_reading", "unset"))),
             e.let("n", k.libc("strlen", e.v("p"))),
-            *k.fresh_bytes("tz", k.wrap(e.v("n"), "i32")),
-            k.libc("memcpy", k.cast(k.data("tz"), "t_pv"), k.cast(e.v("p"), "t_pv"), e.v("n")),
-            k.leave(value),
+            e.let("tz", e.call(k.lo("bytes_new"), e.tup())),
+            e.call_m(e.v("tz"), "extend", k.str_of(e.v("p"), k.wrap(e.v("n"), "i32"))),
+            k.leave(k.union("n_system_env_reading", "value", e.v("tz"))),
         )
 
     def read_file():
@@ -271,32 +291,29 @@ def _libc_bodies(k):
         return k.block(
             *c_path(k, "cp"),
             e.let("fd", k.libc("open", k.data("cp"), k.n(k.libc_consts.o_rdonly | k.libc_consts.o_cloexec, "i32"))),
-            k.if_(k.lt(e.v("fd"), k.n(0, "i32")), k.leave(k.none("bytes"))),
+            k.if_(k.lt(e.v("fd"), k.n(0, "i32")), k.leave(k.none("bytes_buf"))),
             e.let("buf", e.call(k.lo("bytes_new"), e.tup())),
-            e.let("len", k.n(0, "i32")),
+            *k.fresh_bytes("chunk", k.n(READ_CHUNK, "i32")),
             k.loop(
                 "read",
-                e.call_m(e.v("buf"), "zeroed", k.add(e.v("len"), k.n(READ_CHUNK, "i32"))),
-                e.let(
-                    "got",
-                    k.libc(
-                        "read",
-                        e.v("fd"),
-                        k.offset(k.data("buf"), e.v("len"), "t_pv"),
-                        k.n(READ_CHUNK, "usize"),
-                    ),
-                ),
+                e.let("got", k.libc("read", e.v("fd"), k.cast(k.data("chunk"), "t_pv"), k.n(READ_CHUNK, "usize"))),
                 k.if_(
                     k.lt(e.v("got"), k.n(0, "isize")),
                     k.if_(k.eq(errno, k.n(k.libc_consts.eintr, "i32")), k.cont("read")),
                     k.libc("close", e.v("fd")),
-                    k.leave(k.none("bytes")),
+                    k.leave(k.none("bytes_buf")),
                 ),
                 k.if_(k.eq(e.v("got"), k.n(0, "isize")), k.brk("read")),
-                e.mb.set(e.v("len"), k.add(e.v("len"), k.wrap(e.v("got"), "i32"))),
+                e.call_m(
+                    e.v("buf"),
+                    "extend",
+                    e.call_m(
+                        e.call_m(e.v("chunk"), "slice", e.tup()), "sub", e.tup(k.n(0, "i32"), k.wrap(e.v("got"), "i32"))
+                    ),
+                ),
             ),
             k.libc("close", e.v("fd")),
-            k.leave(k.some("bytes", k.kept("buf", e.v("len")))),
+            k.leave(k.some("bytes_buf", e.v("buf"))),
         )
 
     return {"system_env_tz": env_tz, "system_read_file": read_file}
@@ -322,8 +339,7 @@ def module(e, platform):
         e.let("jiff_" + kit_native.NOW, e.import_local("jiff_" + kit_native.NOW, core.file_of(kit_native.NOW))),
         e.let("lib", e.import_local("lib", kit_native.LIB)),
         e.let("jl", e.import_local("jl", kit_native.FILE)),
-        # `kept` gives up a byte vec's ownership (sys: a zone keeps views into what it was read from)
-        e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)),
+        e.let("values", e.import_local("values", values.FILE)),
     ]
     # jiff-llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
     fn_types = {"fn_t_" + f.name for f in spec.fns_for(kit_native.KIT) if f.name not in now_names}
@@ -337,7 +353,7 @@ def module(e, platform):
         x.append(e.let(n, e.fld(jl, "texts", n)))
     # the bodies' own types, made in a setup block of their own
     setup = [e.let("lib", e.import_local("lib", kit_native.LIB)), e.let("jl", e.import_local("jl", kit_native.FILE))]
-    setup.append(e.let("s_system_cache", e.fld(jl, "setup", "s_system_cache")))
+    setup.append(e.let("o_system_cache", e.fld(jl, "setup", "o_system_cache")))
     setup_types(e, setup)
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in SETUP])))
     x.append(e.let("kn", e.lower(e.mb.seq(setup))))
@@ -348,6 +364,7 @@ def module(e, platform):
     for f in now:
         kit_native.declare(e, x, f)
     body = kit_native.Body(e)
+    _cache_clear(e, x, Code(e, body, platform.libc))
     kit_native.impl_fns(e, x, body, now, _kit_bodies(e, body, platform))
     x.append(e.ret(e.rec(*kit_native.fn_exports(e, now))))
     return x

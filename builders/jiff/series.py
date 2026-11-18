@@ -26,7 +26,7 @@ from .spec import I64_MAX, Case, fn, option, struct
 from .spec import case_ts, case_utc
 from .time import _jiff_datetime, _jiff_time
 from .timestamp import TS
-from .zoned import APIA, LORD_HOWE, NY, TS_MAX, TS_MIN, UTC, ZONED, _rust_zoned, _timestamp_cmp, zoned
+from .zoned import APIA, LORD_HOWE, NY, TS_MAX, TS_MIN, UTC, ZONED, ZONED_REF, _rust_zoned, _timestamp_cmp, zoned
 
 SPAN = sp.SPAN
 O_TS = option(TS)
@@ -75,7 +75,7 @@ def _stepped(c, ty, add, accept):
                     c.if_(c.eq(c.v("step"), c.k64(I64_MAX)), c.ret(c.none(o))),
                     c.set(c.v("step"), c.add(c.v("step"), c.k64(1))),
                     c.match(
-                        call_result(c, add, _s(c, "start"), c.v("span")),
+                        call_result(c, add, c.v("start"), c.v("span")),
                         [("err", c.ret(c.none(o))), ("ok", c.seq(*on_value))],
                         bind="v",
                     ),
@@ -84,20 +84,21 @@ def _stepped(c, ty, add, accept):
         ],
         bind="span",
     )
-    return c.seq(c.let("step", _s(c, "step")), c.loop("steps", added))
+    # the start taken out of the state once (a zoned one is moved into the item's state, borrowed by each step)
+    return c.seq(c.let("start", _s(c, "start")), c.let("step", _s(c, "step")), c.loop("steps", added))
 
 
 def _state(c, ty):
-    """The state after the item `v` at the step `step` (locals)."""
+    """The state after the item `v` at the step `step` from `start` (locals)."""
     if ty == ZONED:
         return c.new(
             ITERS[ty],
-            start=_s(c, "start"),
+            start=c.v("start"),
             prev=c.some(O_TS, c.get(c.v("v"), "timestamp")),
             period=_s(c, "period"),
             step=c.v("step"),
         )
-    return c.new(ITERS[ty], start=_s(c, "start"), period=_s(c, "period"), step=c.v("step"))
+    return c.new(ITERS[ty], start=c.v("start"), period=_s(c, "period"), step=c.v("step"))
 
 
 def _civil_fns(ty, param, add):
@@ -144,9 +145,11 @@ for _ty, _param, _add in CIVIL:
     _civil_fns(_ty, _param, _add)
 
 
-@fn("zoned_series", [("zoned", ZONED), ("period", SPAN)], ITERS[ZONED])
+@fn("zoned_series", [("zoned", ZONED_REF), ("period", SPAN)], ITERS[ZONED], calls=["zoned_clone"])
 def zoned_series(c):
-    return c.ret(c.new(ITERS[ZONED], start=c.p("zoned"), prev=c.none(O_TS), period=c.p("period"), step=c.k64(0)))
+    """jiff's `Zoned::series(&self, period)`: the series starts at a clone of it."""
+    start = c.call("zoned_clone", c.p("zoned"))
+    return c.ret(c.new(ITERS[ZONED], start=start, prev=c.none(O_TS), period=c.p("period"), step=c.k64(0)))
 
 
 @fn("zoned_series_next", [("series", ITERS[ZONED])], O_ITEMS[ZONED], calls=["span_checked_mul", "zoned_checked_add"])

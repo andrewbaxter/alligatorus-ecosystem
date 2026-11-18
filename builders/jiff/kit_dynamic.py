@@ -57,7 +57,8 @@ class Body:
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
-        if prim in ("text", "bytes"):
+        if prim in ("text", "bytes", "text_buf", "bytes_buf"):
+            # an owned buffer (spec.BUF_TYPES) is the text or bytes itself: memory is managed
             return text_t(self.e)
         if prim == "sink":
             return self.sink()
@@ -72,6 +73,14 @@ class Body:
 
     def struct(self, name):
         return self.e.lower(self.e.fld(self.e.v("rb_" + name), "type"))
+
+    def ref_type(self, ty):
+        """A borrow is the value (spec.ref_: memory is managed)."""
+        return kit.ty_of(self, ty)
+
+    def shared_type(self, name):
+        """A counted struct is the struct (spec.shared_: memory is managed)."""
+        return self.struct(name)
 
     def sink(self):
         return self.e.lower(self.e.fld(self.e.v("ob_sink"), "type"))
@@ -266,6 +275,7 @@ def _kit_body(e, body, f):
         "tzdb_name": lambda: tzdb_view("tzdb_name_bytes", kit.TZDB_NAME),
         "tzdb_tzif": lambda: tzdb_view("tzdb_data_bytes", kit.TZDB_TZIF),
         "tzdb_bundled": lambda: e.mb.as_(e.rec(), body.prim("tzdb")),
+        **kit.managed_bodies(e, lambda x: x, body.struct, a),
     }
     assert sorted(bodies) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()

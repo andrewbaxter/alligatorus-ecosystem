@@ -35,7 +35,7 @@ from .text import TEXT
 from .timestamp import TS
 from .tz import TIME_ZONE, TS_MAX, TS_MIN, UTC, WALL_MAX, WALL_MIN
 from .tzif import BYTES
-from .zoned import ZONED, zoned
+from .zoned import ZONED, ZONED_REF, zoned
 from .zicc_lang import zfn
 
 TZDB = "tzdb"
@@ -200,7 +200,7 @@ def _in_tz(name, param, ty, to_zoned):
 
 
 _in_tz("timestamp_in_tz", "timestamp", TS, "timestamp_to_zoned")
-_in_tz("zoned_in_tz", "zoned", ZONED, "zoned_with_time_zone")
+_in_tz("zoned_in_tz", "zoned", ZONED_REF, "zoned_with_time_zone")
 _in_tz("datetime_in_tz", "datetime", DATETIME, "datetime_to_zoned")
 _in_tz("date_in_tz", "date", DATE, "date_to_zoned")
 

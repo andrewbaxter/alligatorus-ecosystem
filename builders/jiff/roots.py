@@ -100,8 +100,8 @@ class DynamicBody:
     def prim(self, prim):
         if prim == "bool":
             return self.e.mb.types_bool()
-        if prim in ("text", "bytes"):
-            # a list's or option's element (zic_compiler.py): the kit's `list(byte)`
+        if prim in ("text", "bytes", "text_buf", "bytes_buf"):
+            # a list's or option's element (zic_compiler.py, an owned buffer's: spec.BUF_TYPES): the kit's `list(byte)`
             return kit_dynamic.text_t(self.e)
         return self.e.mb.builtin("types", kit_dynamic.PRIMS[prim])
 
@@ -134,6 +134,10 @@ class DynamicBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """The owned `x` itself (checks.py): memory is managed."""
+        return x
 
     def sink(self):
         return None
@@ -205,6 +209,11 @@ class NativeBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """A borrow of the owned `x` of the type reference `ty` (checks.py): the kit's borrow type of it."""
+        e = self.e
+        return e.mb.as_(x, e.lower(e.fld(e.fld(e.v("jiff"), "setup"), kit_native.ref_name(ty))))
 
     def sink(self):
         return self.e.mb.as_(self.e.v("out"), self._jl("bytes_mut"))
@@ -340,6 +349,10 @@ class JsBody:
 
     def text_out(self, x):
         return self.e.call(self.fn("text_to_string"), x)
+
+    def borrow(self, ty, x):
+        """The owned `x` itself (checks.py): memory is managed."""
+        return x
 
     def sink(self):
         return None

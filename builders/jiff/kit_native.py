@@ -40,10 +40,14 @@ UNION = "union-llvm.atz"
 OPTION = "option-llvm.atz"
 SLICE = "slice-llvm.atz"
 VEC = "vec-llvm.atz"
+SHARED = "shared-llvm.atz"
+LIFETIMES = "lifetimes.atz"
 
 # The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
 # types and constructor, the byte.
 TEXT_BINDINGS = ["t_text", "str_of", "bytes_t", "t_sink", "bytes_new", "t_u8"]
+# The owned buffers (spec.BUF_TYPES): byte vecs, `bytes_t`.
+BUF_BINDINGS = ["t_text_buf", "t_bytes_buf"]
 # The bundled time zone database's bindings (tzdb.py, made in the setup block, exported): its record type (spec
 # KIT_TYPES `tzdb`), the index's constructing type.
 TZDB_BINDINGS = ["t_tzdb", "tzdb_index_of"]
@@ -76,6 +80,12 @@ class Body:
 
     def struct(self, name):
         return self._lo("s_" + name)
+
+    def ref_type(self, ty):
+        return self._lo(ref_name(ty))
+
+    def shared_type(self, name):
+        return self.e.lower(self.e.fld(self.e.v("sh_" + name), "type"))
 
     def union(self, name):
         return self._lo("u_" + name)
@@ -119,6 +129,12 @@ class SetupBody:
     def struct(self, name):
         return self.e.v("s_" + name)
 
+    def ref_type(self, ty):
+        return self.e.v(ref_name(ty))
+
+    def shared_type(self, name):
+        return self.e.fld(self.e.v("sh_" + name), "type")
+
     def enum_type(self, name):
         return self.e.v("ut_n_" + name)
 
@@ -126,10 +142,48 @@ class SetupBody:
         return self.e.fld(self.e.v("o_" + ty), "type")
 
 
+def ref_name(ty):
+    """The setup binding of the borrow type of the type reference `ty` (spec.ref_)."""
+    return "rf_" + ty
+
+
+def refs():
+    """The type references whose borrows the kit's functions take (spec.ref_) and those of the owning values they
+    return (a test root reads one through a borrow: checks.py), in order."""
+    out = []
+    for f in spec.fns_for(KIT):
+        borrowed = [spec.ref_inner(t) for _, t in f.params if spec.is_ref(t)]
+        for ty in borrowed + ([f.ret] if spec.owns(f.ret) else []):
+            if ty not in out:
+                out.append(ty)
+    return out
+
+
+def handles():
+    """The handles (spec.HANDLES) the kit builds: those whose kit functions it has."""
+    names = {f.name for f in spec.fns_for(KIT)}
+    return [h for h in spec.HANDLES.values() if h.name + "_new" in names]
+
+
+def _ref_type(e, ty):
+    """The borrow type of the type reference `ty` (spec.ref_): a vec's, a union's, an option's or a counted type's own
+    `ref`, a struct's lifetimes.atz `ref_type` (a plain record holding owned fields)."""
+    if ty in spec.BUF_TYPES:
+        return e.fld(e.v("bytes_r"), "ref")
+    if spec.is_shared(ty):
+        return e.fld(e.v("sh_" + spec.shared_inner(ty)), "ref")
+    if spec.is_option(ty):
+        return e.fld(e.v("o_" + spec.option_inner(ty)), "ref")
+    if spec.is_enum(ty):
+        return e.fld(e.v("ui_n_" + ty), "ref")
+    return e.call(e.fld(e.v("lt"), "ref_type"), e.v("s_" + ty))
+
+
 def _by_value_order(structs):
     """The structs' fields, the enums and the options in an order where each comes after every type it holds by
     value (data is by value here: a struct, a union's payload and an option's element must be complete where they
-    are held): (`"struct"`, struct), (`"enum"`, name) or (`"option"`, element type reference)."""
+    are held): (`"struct"`, struct), (`"enum"`, name), (`"option"`, element type reference) or (`"shared"`, the
+    counted struct's name: a counted block's element is complete before its type is made)."""
     by_name = {s.name: s for s in structs}
     out, done = [], set()
 
@@ -137,6 +191,8 @@ def _by_value_order(structs):
         """The item the type reference `ty` names, if it is one that must be complete first."""
         if spec.is_option(ty):
             return ("option", spec.option_inner(ty))
+        if spec.is_shared(ty):
+            return ("shared", spec.shared_inner(ty))
         if spec.is_enum(ty):
             return ("enum", ty)
         if ty in by_name:
@@ -153,6 +209,7 @@ def _by_value_order(structs):
         elif kind_ == "enum":
             deps = [ty for ty in spec.enum_named(name).payloads.values() if ty is not None]
         else:
+            # an option's element, a counted struct
             deps = [name]
         for ty in deps:
             dep = held(ty)
@@ -222,6 +279,9 @@ def _text_setup(e, out):
     out.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
     for name, field in [("bytes_t", "type"), ("t_sink", "mut"), ("bytes_new", "new")]:
         out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
+    # the owned buffers (spec.BUF_TYPES) are byte vecs
+    for name in BUF_BINDINGS:
+        out.append(e.let(name, e.v("bytes_t")))
 
 
 def _tzdb_setup(e, out):
@@ -285,6 +345,14 @@ def _kit_body(e, body, f):
     def tzdb_view(field, k):
         return [e.ret(e.call_m(e.fld(v("db"), field), "sub", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
 
+    def buf_of(name):
+        """A new byte vec holding the bytes of the view parameter `name`."""
+        return [
+            e.let("out", e.call(e.lower(v("bytes_new")), e.tup())),
+            e.call_m(v("out"), "extend", v(name)),
+            e.ret(v("out")),
+        ]
+
     def tzdb_data(field, values, _, of):
         """The field `field` of the record of views: the view on the data `values` (`_tzdb_data`)."""
         n = e.mb.as_(e.lower(e.v(values + "_n")), body.prim("i32"))
@@ -310,8 +378,45 @@ def _kit_body(e, body, f):
         "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
         # the record of views on the kit's data (`_tzdb_data`)
         "tzdb_bundled": lambda: [e.ret(e.mb.as_(e.rec(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb")))],
+        # an owned buffer (spec.BUF_TYPES) is a byte vec: a copy of the view's bytes, viewed as its slice
+        "text_buf_of": lambda: buf_of("t"),
+        "text_buf_text": lambda: [e.ret(e.call_m(v("b"), "slice", e.tup()))],
+        "bytes_buf_of": lambda: buf_of("b"),
+        "bytes_buf_bytes": lambda: [e.ret(e.call_m(v("b"), "slice", e.tup()))],
     }
+    for h in handles():
+        bodies.update(_handle_bodies(e, body, h))
     return bodies[f.name]()
+
+
+def _handle_bodies(e, body, h):
+    """{kit function: body} of the handle `h` (spec.handle): shared-llvm.atz's counted block of the owned struct,
+    `new` moving it in, `clone` counting a borrow once more, `view` the view struct of the element (each buffer's
+    slice, an option of one matched in place) or its field `h.field`."""
+    v = e.v
+    sh = lambda f: e.lower(e.fld(e.v("sh_" + h.owned), f))  # noqa: E731
+    elem = lambda: e.call_m(v("h"), "get", e.tup())  # noqa: E731
+
+    def viewed(name, ty):
+        field = e.fld(elem(), name)
+        if ty in spec.BUF_TYPES:
+            return e.call_m(field, "slice", e.tup())
+        if spec.is_option(ty) and spec.option_inner(ty) in spec.BUF_TYPES:
+            o = body.option(spec.view_of(spec.option_inner(ty)))
+            some = e.call(e.fld(o, "some"), e.call_m(v("__b"), "slice", e.tup()))
+            return e.match_of(field, "__b", None, e.p("some", some), e.p("none", e.call(e.fld(o, "none"), e.tup())))
+        return field
+
+    if h.field is not None:
+        view = e.fld(elem(), h.field)
+    else:
+        fields = spec.struct_named(h.owned).fields
+        view = e.mb.as_(e.rec(*[p(n, viewed(n, ty)) for n, ty in fields]), body.struct(h.view))
+    return {
+        h.name + "_new": lambda: [e.ret(e.call(sh("new"), v("value")))],
+        h.name + "_clone": lambda: [e.ret(e.call(sh("clone"), v("h")))],
+        h.name + "_view": lambda: [e.ret(view)],
+    }
 
 
 def own_fns():
@@ -383,10 +488,12 @@ def printers(fns):
 
 def setup_names():
     """The setup block's bindings, the module level's too (exported as `setup`): the types."""
-    out = ["t_" + prim for prim in BOUND_PRIMS] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
+    out = ["t_" + prim for prim in BOUND_PRIMS] + TEXT_BINDINGS + ["t_bytes"] + BUF_BINDINGS + TZDB_BINDINGS
+    out += ["fn_t_text_to_string"]
     out += ["s_" + s.name for s in spec.structs_for(REPR, KIT)]
     out += ["u_" + name for name, _ in kit.enums(KIT) + kit.unions(KIT)]
     out += ["o_" + ty for ty in spec.options_for(KIT)]
+    out += ["sh_" + h.owned for h in handles()] + [ref_name(ty) for ty in refs()]
     out += ["fn_t_" + f.name for f in spec.fns_for(KIT)]
     out += ["fn_tp_" + f.name for f in printers(spec.fns_for(KIT))]
     return out
@@ -448,6 +555,8 @@ def module(e):
     structs = spec.structs_for(REPR, KIT)
     setup = [e.let("lib", e.import_local("lib", LIB)), e.let("union", e.import_local("union", UNION))]
     setup.append(e.let("option", e.import_local("option", OPTION)))
+    setup.append(e.let("shared", e.import_local("shared", SHARED)))
+    setup.append(e.let("lt", e.import_local("lifetimes", LIFETIMES)))
     for prim in BOUND_PRIMS:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
     _text_setup(e, setup)
@@ -459,6 +568,8 @@ def module(e):
             _union(e, setup, sb, "n_" + item, kit.enums_by_name(KIT)[item])
         elif kind_ == "option":
             setup.append(e.let("o_" + item, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, item))))
+        elif kind_ == "shared":
+            setup.append(e.let("sh_" + item, e.call(e.fld(e.v("shared"), "type"), e.v("s_" + item))))
         else:
             fields = e.rec(*[p(n, kit.ty_of(sb, ty)) for n, ty in item.fields])
             setup.append(
@@ -466,6 +577,8 @@ def module(e):
             )
     for name, variants in kit.unions(KIT):
         _union(e, setup, sb, name, variants)
+    for ty in refs():
+        setup.append(e.let(ref_name(ty), _ref_type(e, ty)))
     for f in spec.fns_for(KIT):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, kit.fn_t(e, "lib", params, _ret_t(sb, f))))

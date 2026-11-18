@@ -231,8 +231,11 @@ def _round_d24(c, o):
 # binding the reference (failing with the error `variant` when given, the kind's conversion error) and `start()`
 # reads it; `nudge(c, inc, largest, calendar, invariant)` chooses the nudge of `Relative::round` (`calendar` and
 # `invariant` the two nudge calls, `inc` the increment reader, `largest` the largest unit thunk); `round_calls` are
-# the extra functions that choice calls.
-RelativeKind = namedtuple("RelativeKind", ["names", "ref", "rspan", "param", "by_relative", "nudge", "round_calls"])
+# the extra functions that choice calls; `keep(c, x)` is the relative span's copy of the reference `x` (a parameter:
+# the zoned one's is cloned, jiff's `Relative::Zoned` holding a borrow), calling `keep_calls`.
+RelativeKind = namedtuple(
+    "RelativeKind", ["names", "ref", "rspan", "param", "by_relative", "nudge", "round_calls", "keep", "keep_calls"]
+)
 
 
 def kind_name(kind, name):
@@ -274,7 +277,7 @@ def _civil_nudge(c, inc, largest, calendar, invariant):
     return c.if_(_rank_cmp(c, c.gt, inc("unit"), "day"), calendar, invariant)
 
 
-CIVIL = RelativeKind({}, RELATIVE_CIVIL, RELATIVE_SPAN, REL, _by_relative, _civil_nudge, [])
+CIVIL = RelativeKind({}, RELATIVE_CIVIL, RELATIVE_SPAN, REL, _by_relative, _civil_nudge, [], lambda c, x: x, [])
 
 
 # --- the relative reference ---
@@ -410,7 +413,7 @@ def into_relative_span_fn(kind):
         [("relative", kind.ref), ("largest", UNIT), ("span", SPAN)],
         kind.rspan,
         fallible=True,
-        calls=[add, until],
+        calls=[add, until] + kind.keep_calls,
     )
     def into_relative_span(c):
         """`Relative::into_relative_span`: the span balanced up to `largest` (jiff's assertion that the sign is kept
@@ -418,7 +421,7 @@ def into_relative_span_fn(kind):
         return c.seq(
             c.let("end", c.call(add, c.p("relative"), c.p("span"))),
             c.let("s", c.call(until, c.p("relative"), c.p("largest"), c.v("end"))),
-            c.ret(c.new(kind.rspan, span=c.v("s"), start=c.p("relative"), end=c.v("end"))),
+            c.ret(c.new(kind.rspan, span=c.v("s"), start=kind.keep(c, c.p("relative")), end=c.v("end"))),
         )
 
 
@@ -586,21 +589,22 @@ def _saturate(sat):
     return sat
 
 
-def arith_fns(t, ty, param, saturate_min, saturate_max):
+def arith_fns(t, ty, param, param_ty, saturate_min, saturate_max):
     """`<t>_checked_sub`, `_checked_sub_duration`, `_saturating_add`, `_saturating_add_duration`,
     `_saturating_sub` and `_saturating_sub_duration` over the type's `<t>_checked_add` and
-    `<t>_checked_add_duration` (jiff's `*Arithmetic` shared forms). `saturate_min` and `saturate_max` are the
+    `<t>_checked_add_duration` (jiff's `*Arithmetic` shared forms), taking the parameter `param` of the type
+    `param_ty` (`ty`, or a borrow of it: spec.ref_) and returning a `ty`. `saturate_min` and `saturate_max` are the
     extremes (`_saturate`'s forms)."""
     add, add_d = t + "_checked_add", t + "_checked_add_duration"
     p = lambda c: c.p(param)  # noqa: E731
     (min_calls, make_min), (max_calls, make_max) = _saturate(saturate_min), _saturate(saturate_max)
     extreme_calls = list(dict.fromkeys(min_calls + max_calls))
 
-    @fn(t + "_checked_sub", [(param, ty), ("span", SPAN)], ty, fallible=True, calls=["span_negate", add])
+    @fn(t + "_checked_sub", [(param, param_ty), ("span", SPAN)], ty, fallible=True, calls=["span_negate", add])
     def checked_sub(c):
         return c.ret(c.call(add, p(c), c.call("span_negate", c.p("span"))))
 
-    @fn(t + "_checked_sub_duration", [(param, ty), ("duration", d.SD)], ty, fallible=True, calls=[add_d])
+    @fn(t + "_checked_sub_duration", [(param, param_ty), ("duration", d.SD)], ty, fallible=True, calls=[add_d])
     def checked_sub_duration(c):
         dur = lambda: c.p("duration")  # noqa: E731
         return c.seq(
@@ -612,7 +616,7 @@ def arith_fns(t, ty, param, saturate_min, saturate_max):
         return c.if_(negative, make_min(c), make_max(c))
 
     def saturating(suffix, arg, ty_arg, add_fn, negative):
-        @fn(t + "_saturating_add" + suffix, [(param, ty), (arg, ty_arg)], ty, calls=[add_fn] + extreme_calls)
+        @fn(t + "_saturating_add" + suffix, [(param, param_ty), (arg, ty_arg)], ty, calls=[add_fn] + extreme_calls)
         def saturating_add(c):
             """jiff's `saturating_add`: the extreme value on the argument's side when the addition fails."""
             result = r.call_result(c, add_fn, p(c), c.p(arg))
@@ -621,13 +625,13 @@ def arith_fns(t, ty, param, saturate_min, saturate_max):
     saturating("", "span", SPAN, add, lambda c: c.lt(c.get(c.p("span"), "sign"), c.k(0, "i8")))
     saturating("_duration", "duration", d.SD, add_d, lambda c: d.is_negative(c, lambda: c.p("duration")))
 
-    @fn(t + "_saturating_sub", [(param, ty), ("span", SPAN)], ty, calls=["span_negate", t + "_saturating_add"])
+    @fn(t + "_saturating_sub", [(param, param_ty), ("span", SPAN)], ty, calls=["span_negate", t + "_saturating_add"])
     def saturating_sub(c):
         return c.ret(c.call(t + "_saturating_add", p(c), c.call("span_negate", c.p("span"))))
 
     @fn(
         t + "_saturating_sub_duration",
-        [(param, ty), ("duration", d.SD)],
+        [(param, param_ty), ("duration", d.SD)],
         ty,
         calls=list(dict.fromkeys([t + "_saturating_add_duration"] + max_calls)),
     )
@@ -641,7 +645,7 @@ def arith_fns(t, ty, param, saturate_min, saturate_max):
         )
 
 
-arith_fns("time", TIME, "time", "time_min", "time_max")
+arith_fns("time", TIME, "time", TIME, "time_min", "time_max")
 
 WRAP_CALLS = ["i128_from_i64", "i128_from_parts", "i128_rem", "i128_add", "i128_sub", "i128_le", "i128_lt"]
 
@@ -762,14 +766,16 @@ def time_wrapping_sub_duration(c):
 DIFFERENCE_DEFAULTS = {"date": ("trunc", "day"), "datetime": ("trunc", "nanosecond"), "time": ("trunc", "nanosecond")}
 
 
-def difference_fns(t, ty, s, mode, smallest):
+def difference_fns(t, ty, s, mode, smallest, keep=(lambda c, x: x, [])):
     """jiff's `<Type>Difference` builder of the type `t` (the struct `s` of the value `t` and `round`): `new` (the
-    rounding mode `mode` to the unit `smallest`) and the setters."""
+    rounding mode `mode` to the unit `smallest`) and the setters. `keep`: (make(c, x), calls), the builder's copy of
+    the parameter `x` of the type `ty` (a borrow of a zoned datetime, cloned)."""
+    make, keep_calls = keep
 
-    @fn(t + "_difference_new", [(t, ty)], s)
+    @fn(t + "_difference_new", [(t, ty)], s, calls=keep_calls)
     def new(c):
         """jiff's `<Type>Difference::new`: truncating, to the day for a date, to the nanosecond otherwise."""
-        return c.ret(c.new(s, **{t: c.p(t)}, round=_round_default(c, mode, smallest)))
+        return c.ret(c.new(s, **{t: make(c, c.p(t))}, round=_round_default(c, mode, smallest)))
 
     def setter(name, params, value):
         @fn(t + "_difference_" + name, [("builder", s)] + params, s)
@@ -987,7 +993,7 @@ def date_checked_add_duration(c):
     )
 
 
-arith_fns("date", DATE, "date", "date_min", "date_max")
+arith_fns("date", DATE, "date", DATE, "date_min", "date_max")
 
 
 @fn(
@@ -1203,7 +1209,7 @@ def datetime_checked_add_duration(c):
     )
 
 
-arith_fns("datetime", DATETIME, "datetime", "datetime_min", "datetime_max")
+arith_fns("datetime", DATETIME, "datetime", DATETIME, "datetime_min", "datetime_max")
 
 
 def _datetime_duration(c, dt):
