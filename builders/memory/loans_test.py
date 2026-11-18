@@ -15,14 +15,29 @@ mutable loan on it (`read`), a result passed where an owned record without its l
 that type (`typed`), the block reassigned while a result moved on from the first still lives (`moved`), a result
 reassigned with one over another block in one branch only (`branch`), and a result carried out of the block holding
 its argument (`escape`: the block drops while the result, whose loans were registered at the call, lives), as is a
-borrow result of a lifetime function (`escape_borrow`: `idf`, returning its mutable borrow).
+borrow result of a lifetime function (`escape_borrow`: `idf`, returning its mutable borrow); through the borrow a
+lifetime function returns of a record (a reference without a root), its plain field assigned through the shared one
+(`wrap_set`) and its owned field passed where an owned block is taken (`wrap_take`: a borrow of the field).
 """
 
 from .. import target_mb as tm
 from ..apps import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
-ERR_STEPS = ["move", "set", "mut", "read", "pass", "typed", "moved", "branch", "escape", "escape_borrow"]
+ERR_STEPS = [
+    "move",
+    "set",
+    "mut",
+    "read",
+    "pass",
+    "typed",
+    "moved",
+    "branch",
+    "escape",
+    "escape_borrow",
+    "wrap_set",
+    "wrap_take",
+]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
     ("hold", 1),
@@ -117,6 +132,22 @@ def module(e, mode=APP):
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "pendm", ["b"], ["blk_mut"], "prec_type", result(e.v("b"))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idf", ["b"], ["blk_mut"], "blk_mut", e.seq(e.ret(e.v("b")))))
     top.append(fn_dep("msink", ["q"], ["blk_mut"], "t_void", e.seq()))
+    # a record of a plain field and an owned one, and lifetime functions returning their borrow of it (references
+    # without a root: what is reached through them is wrapped at the borrow's kind)
+    top.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    top.append(
+        e.let(
+            "hrec",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(e.p("fields", e.rec(e.p("n", e.v("t_i32")), e.p("b", e.v("blk_type"))))),
+            ),
+        )
+    )
+    for f in ["new", "ref", "mut"]:
+        top.append(e.let("hrec_" + f, e.fld(e.v("hrec"), f)))
+    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idr", ["h"], ["hrec_ref"], "hrec_ref", e.seq(e.ret(e.v("h")))))
+    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idm", ["h"], ["hrec_mut"], "hrec_mut", e.seq(e.ret(e.v("h")))))
 
     def block():
         return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
@@ -199,6 +230,15 @@ def module(e, mode=APP):
     steps["escape_borrow"] = e.seq(
         e.let("r", e.mb.labeled("lb", e.seq(e.let("x", block()), e.mb.return_to("lb", call("idf", e.v("x")))))),
     )
+
+    def hrec():
+        return e.call(_lo(e, "hrec_new"), e.rec(e.p("n", i32(1)), e.p("b", block())))
+
+    # the plain field assigned through the shared result (its place is a shared borrow)
+    steps["wrap_set"] = e.seq(e.let("x", hrec()), e.mb.set(e.fld(call("idr", e.v("x")), "n"), i32(5)))
+    # the owned field passed where an owned block is taken through the mutable result (a borrow of the record's
+    # field: nothing moves out of the record through a reference)
+    steps["wrap_take"] = e.seq(e.let("x", hrec()), call("bsink", e.fld(call("idm", e.v("x")), "b")))
     stmts = [e.let("fails", i32(0))]
     if err is not None:
         stmts.append(steps[err])

@@ -325,6 +325,8 @@ PROJECTS = {
         ("loans-test-err-branch.atz", "loans_test", ("err_branch",)),
         ("loans-test-err-escape.atz", "loans_test", ("err_escape",)),
         ("loans-test-err-escape-borrow.atz", "loans_test", ("err_escape_borrow",)),
+        ("loans-test-err-wrap-set.atz", "loans_test", ("err_wrap_set",)),
+        ("loans-test-err-wrap-take.atz", "loans_test", ("err_wrap_take",)),
         ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
