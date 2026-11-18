@@ -169,7 +169,7 @@ def _exec_files(e, body, triple):
             e.call_m(
                 e.v("files"),
                 "put",
-                e.tup(e.fld(e.v("f"), "key"), e.call(e.mb.eval_str_utf8(), e.join(e.fld(e.v("f"), "value"), ""))),
+                e.tup(e.fld(e.v("f"), "key"), e.call(e.mb.eval_str_utf8(), e.fld(e.v("f"), "value"))),
             ),
         )
     )
