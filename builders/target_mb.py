@@ -861,13 +861,13 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `cv` as
     `spec` describes it: `"type"` (a type value), `"str"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"voc"` (a
     constant host object of any type, as the `eval.value` it is), `"code"` (any code value, taken as it is: an
-    argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering wrapper, `eval.lower_empty`: a declaration, a
-    dependency or a constructor as host code holds it; `wrap_type` names its type), `("obj", host type expression)`
-    (a host object lifted as a constant), `("tuple", element spec, host element type expression)` (a constant
-    tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map", spec)` (a map from names to values of
-    `spec`, bound as the host map: a record argument's fields by name, or a constant map's entries; the names are
-    string keys), `("keyed", spec)` (the same keyed by the constkeys themselves: any kind of key). A constant is
-    recognised by the aspect the spec
+    argument the function grafts into a body), `"key"` (a constant key, as the constkey it is), `"wrapper"` (a lowering
+    wrapper, `eval.lower_empty`: a declaration, a dependency or a constructor as host code holds it; `wrap_type` names
+    its type), `("obj", host type expression)` (a host object lifted as a constant), `("tuple", element spec, host
+    element type expression)` (a constant tuple, bound as a host list), `("rec", [(field, spec), ...])` or `("map",
+    spec)` (a map from names to values of `spec`, bound as the host map: a record argument's fields by name, or a
+    constant map's entries; the names are string keys), `("keyed", spec)` (the same keyed by the constkeys themselves:
+    any kind of key). A constant is recognised by the aspect the spec
     asks for (a register's type, the dynamic form, has none of them); a missing value, or one of another shape, is
     the const function's error (`fail(message)`, a statement leaving with it; the error result by default).
     """
@@ -5200,8 +5200,8 @@ def match_hook(e, arms_body):
 
 def value_aspects(e, x, obj, size_expr, hash_stage, zero_text, konst):
     """Implements values.atz's `size_i`, `eq_i`, `zero_i` (the constant `zero_text`, a text expression when given:
-    `konst(e, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object: eq stages
-    the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
+    `konst(e, type, text)` is the target's constant value) and (when `hash_stage` is given) `hash_i` for a type object:
+    eq stages the type's own `==`; hash stages a 32-bit hash of the value `cv`."""
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "size_i"), e.p("size", size_expr)))
     x.append(e.impl_interface(e.v(obj), e.fld(e.v("values"), "align_i"), e.p("align", size_expr)))
     if zero_text is not None:

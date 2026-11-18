@@ -728,8 +728,8 @@ def _data_defs(e, x):
                     form,
                     e.mb.panic(
                         e.s(
-                            "llvm: a list global takes a list initializer (bytes, ubytes, ints, floats, ptrs or agg), not "
-                            + form
+                            "llvm: a list global takes a list initializer (bytes, ubytes, ints, floats, ptrs or "
+                            "agg), not " + form
                         )
                     ),
                 )
@@ -1151,8 +1151,8 @@ def _ptr_hash_body(e):
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to every
-# builder (`new(cell)`, `child`, the dependency factories); target_mb.sip_hash_dep reads it from the builder.
+# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to
+# every builder (`new(cell)`, `child`, the dependency factories); target_mb.sip_hash_dep reads it from the builder.
 
 
 def _lval_of(e, cve_tp):
@@ -3085,9 +3085,9 @@ def _tuple_type(e, x):
         )
     )
     # A composite whose components drop binds part by part in one slot (h_bind_parts, target_mb.composite_binding), so
-    # an owned component tracks its own moves and the whole is a place; any other binds whole into one slot. A composite value (one with a view, values.atz's `view_i`:
-    # the composite itself, or a slot of it) binds by parts; a borrow of an owned composite (handed down as the
-    # borrow it is, no view) binds whole, the owner keeps its parts.
+    # an owned component tracks its own moves and the whole is a place; any other binds whole into one slot. A composite
+    # value (one with a view, values.atz's `view_i`: the composite itself, or a slot of it) binds by parts; a borrow of
+    # an owned composite (handed down as the borrow it is, no view) binds whole, the owner keeps its parts.
     br_t = e.mb.types_bind_result()
     x.append(
         e.impl_interface(
