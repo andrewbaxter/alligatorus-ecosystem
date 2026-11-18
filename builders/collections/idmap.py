@@ -1,46 +1,44 @@
-"""idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map-llvm.atz, vec-llvm.atz
-and option-llvm.atz).
+"""idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map-llvm.atz, vec-llvm.atz,
+record-llvm.atz and option-llvm.atz).
 
-`idmap.type(value)` yields `{type, own, raw, new}` for a constant value type `value` (one map-llvm.atz takes): `new()`
-yields an owned empty map (destructor.atz; `raw` the unowned handle type, `own` its adopting type). An idmap is a
-pointer to a header holding the map and the vec of its ids in ascending order, two pointer cells (libc, 16 bytes: room
-for 64-bit pointers whatever the configuration). On an idmap value: `len` is a read-only place; `get(id)` is the map's
-`get` (option.atz: `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under
-`id` (taken when it has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present)
-takes the id out of both; `index_of(id)` is the id's position in the order as an `option(i32)` (none when absent);
-`id_at(i)` is the id at position `i` (traps outside the order). Dropping an owned idmap destroys the values. The methods
-are dependencies (`idmap_<value>_index`, `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses
-them.
+`idmap.type(value)` yields `{type, ref, mut, new}` for a constant value type `value` (one map-llvm.atz takes): `new()`
+yields an owned empty map (destructor.atz). An idmap is a record (record-llvm.atz's `over`, the struct
+`{map, order}`) holding the owned map and the owned vec of its ids in ascending order: `new` allocates it and moves a
+new map and a new order into its fields, the methods reach them as the fields' in-place uses (mutable borrows), and
+dropping an owned idmap is the record's destroy (the map, destroying the values, and the order dropped, then the
+record freed). On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz: `some` of the
+value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it has a
+destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
+both; `index_of(id)` is the id's position in the order as an `option(i32)` (none when absent); `id_at(i)` is the id at
+position `i` (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`, `_put`,
+`_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
 from .. import target_mb as tm
-
 from ..core import errs, values
 from ..eco_mb import p
+from ..memory import destructor, readonly
 from ..memory.destructor import (
-    refuse_borrow_part,
-    floor_none,
     floor_join,
+    floor_none,
     levels_dispatch,
     levels_impl,
+    refuse_borrow_part,
 )
-from ..memory import destructor, readonly
 from ..target_mb import (
     TargetLlvm,
-    bind_value_aspects,
-    drop_i,
-    header_cell,
-    func_dep,
-    owner_result,
     a,
+    bind_value_aspects,
     body,
     const_fn,
     conv,
     cve_has,
     cve_t,
+    drop_i,
     err_cve,
     fail_ret,
     fn_type_of,
+    func_dep,
     graft,
     handle_methods,
     handle_type,
@@ -48,6 +46,7 @@ from ..target_mb import (
     ident_of,
     in_,
     loc,
+    owner_result,
     ret_m,
     self_v,
     tuple_elements,
@@ -59,21 +58,16 @@ from ..target_mb import (
 from .vec import const_type_arg
 
 FILE = "idmap-llvm.atz"
-# The header's bytes: two pointer cells.
-HEADER = 16
 
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
 BODY_MOD = 2
 BODY_SETUP = 1
 FIELDS = [
     "floor",
-    "pv",
-    "ppv",
+    "rtt",
     "value",
     "i32",
     "ro_i32",
-    "map_raw",
-    "ints_raw",
     "m_find",
     "m_put",
     "m_remove",
@@ -95,7 +89,7 @@ def _func_dep(e, name, params, ty_, body_):
         e.cat(e.v("name"), e.s("_" + name)),
         params,
         ty_,
-        e.stage(body_),
+        body_,
     )
 
 
@@ -103,17 +97,14 @@ def _dep(e, name, *args):
     return e.call(up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args))
 
 
-def _cell(e, m, index):
-    """Header cell `index` (a pointer) of the idmap `m` in a dependency body."""
-    return header_cell(e, m, index, "ppv", BODY_SETUP, cast_depth=BODY_MOD)
-
-
 def _order(e):
-    return e.mb.as_(_cell(e, e.v("m"), 1), up(e, e.v("ints_raw"), BODY_SETUP))
+    """The order field of the record `m` (a dependency's parameter): the owned vec's in-place use."""
+    return e.fld(e.v("m"), "order")
 
 
 def _map(e):
-    return e.mb.as_(_cell(e, e.v("m"), 0), up(e, e.v("map_raw"), BODY_SETUP))
+    """The map field of the record `m`: the owned map's in-place use."""
+    return e.fld(e.v("m"), "map")
 
 
 def _index_body(e, tg):
@@ -216,38 +207,29 @@ def _remove_body(e, tg):
 
 
 def _new_body(e, tg):
-    """new() -> pv: the header over a new map and a new order (the caller's owning constructor adopts it)."""
-    pv = up(e, e.v("pv"), BODY_SETUP)
+    """new() -> the record: allocated (libc), a new map and a new order moved into its fields (the caller's owning
+    constructor owns it)."""
     return e.seq(
-        e.let("m", tg.malloc(e, e.n(HEADER), BODY_MOD)),
-        e.let("__map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
-        e.let("__order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
-        e.mb.set(
-            _cell(e, e.v("m"), 0),
-            e.mb.as_(e.call(e.fld(e.v("__map"), "forget"), e.tup()), pv),
+        e.let("__p", tg.malloc(e, up(e, e.v("lay_size"), BODY_SETUP), BODY_MOD)),
+        e.call(
+            up(e, e.v("lay_store"), BODY_SETUP),
+            e.tup(
+                e.v("__p"),
+                e.rec(
+                    p("map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
+                    p("order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
+                ),
+            ),
         ),
-        e.mb.set(
-            _cell(e, e.v("m"), 1),
-            e.mb.as_(e.call(e.fld(e.v("__order"), "forget"), e.tup()), pv),
-        ),
-        e.ret(e.v("m")),
-    )
-
-
-def _free_body(e, tg):
-    """free(m): the map and the order adopted into dropping bindings, then the header freed."""
-    return e.seq(
-        e.seq(e.let("__m", e.mb.as_(_map(e), up(e, e.v("map_own"), BODY_SETUP)))),
-        e.seq(e.let("__o", e.mb.as_(_order(e), up(e, e.v("ints_own"), BODY_SETUP)))),
-        e.call(up(e, e.fld(e.v("heap"), "free"), BODY_MOD), e.v("m")),
+        e.ret(conv(e, up(e, e.v("ptr_cast"), BODY_SETUP), e.v("__p"), up(e, e.v("rtt"), BODY_SETUP))),
     )
 
 
 def _setup(e, out, tg):
     """In the const function's host body: the map and order types over the value (their const functions, run in the
-    caller's context), the dependencies and the idmap types; the result constant."""
+    caller's context), the record holding both, the dependencies and the idmap types; the result constant."""
     label = "idmap.type"
-    for name in ["i32", "i1", "ix_t", "void", "pv", "ppv", "ptr_cast", "ptr_to_int"]:
+    for name in ["i32", "i1", "ix_t", "void", "ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, e.lower(e.v(name))))
     out += tm.macros_deferred(
         e,
@@ -255,32 +237,42 @@ def _setup(e, out, tg):
         (
             e.fld(e.v("map"), "type"),
             e.tup(e.lower(e.v("i32")), e.lower(e.v("value"))),
-            "mapr",
-            ["raw", "own"],
+            "map",
+            ["type"],
             ["new"],
         ),
-        (e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "intsr", ["raw", "own"], ["new"]),
+        (e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "ints", ["type"], ["new"]),
         (e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32", None, ()),
         # a position in the order, or none: `index_of`'s result
         (e.fld(e.v("option"), "type"), e.lower(e.v("i32")), "idx", ["type"], ["some", "none"]),
     )
-    for pre, src in [("map", "mapr"), ("ints", "intsr")]:
-        for f in ["raw", "own", "new"]:
-            out.append(e.let(pre + "_" + f, e.v(src + "_" + f)))
+    # the idmap's storage: a record of the owned map and the owned order
+    out += tm.macro_types(
+        e,
+        label,
+        e.fld(e.v("record"), "over"),
+        e.call(
+            up(e, e.fld(e.v("lib"), "record"), BODY_MOD),
+            e.rec(p("map", e.lower(e.v("map_type"))), p("order", e.lower(e.v("ints_type")))),
+        ),
+        "lay",
+        ["raw"],
+        ["store", "destroy", "size"],
+    )
+    out.append(e.let("rtt", e.v("lay_raw")))
     lib = e.lower(e.v("lib"))
     for name, params, fn_params, ret, fbody in [
-        ("m_index", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("ix_t"), _index_body),
-        ("m_find", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("idx_type"), _find_body),
+        ("m_index", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("ix_t"), _index_body),
+        ("m_find", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("idx_type"), _find_body),
         (
             "m_put",
             ("m", "id", "v"),
-            [e.v("pv"), e.v("i32"), e.v("value")],
+            [e.v("rtt"), e.v("i32"), e.v("value")],
             e.v("void"),
             _put_body,
         ),
-        ("m_remove", ("m", "id"), [e.v("pv"), e.v("i32")], e.v("i1"), _remove_body),
-        ("new", (), [], e.v("pv"), _new_body),
-        ("free", ("m",), [e.v("pv")], e.v("void"), _free_body),
+        ("m_remove", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("i1"), _remove_body),
+        ("new", (), [], e.v("rtt"), _new_body),
     ]:
         out.append(
             e.let(
@@ -290,10 +282,23 @@ def _setup(e, out, tg):
                     name.replace("m_", ""),
                     params,
                     fn_type_of(e, lib, fn_params, ret),
-                    fbody(e, tg),
+                    e.stage(fbody(e, tg)),
                 ),
             )
         )
+    # the destroy: the record's (the owned fields dropped, then the record freed)
+    out.append(
+        e.let(
+            "free",
+            _func_dep(
+                e,
+                "free",
+                ("self",),
+                fn_type_of(e, lib, [e.v("rtt")], e.v("void")),
+                e.call(e.eval_builtin("expr_cell"), e.v("lay_destroy")),
+            ),
+        )
+    )
     out.append(
         e.let(
             "raw",
@@ -319,14 +324,7 @@ def _setup(e, out, tg):
             ),
         )
     )
-    out.append(
-        tm.const_result(
-            e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
-            ("new", e.fld(e.v("owned_r"), "new")),
-        )
-    )
+    out.append(tm.const_result(e, *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut", "new"]]))
 
 
 def _it(e, x):
@@ -345,11 +343,8 @@ def _it(e, x):
         for f in FIELDS
     ]
 
-    def part(self_as, index, field):
-        return e.mb.as_(tm.ptr_at(e, self_as("ppv"), e.n(index)), e.lower(in_(e, field)))
-
     places = {
-        "len": lambda self_as: e.mb.as_(e.fld(part(self_as, 1, "ints_raw"), "len"), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(e.fld(self_as("rtt"), "order", "len"), e.lower(in_(e, "ro_i32"))),
     }
     handle_type(
         e,
@@ -360,10 +355,9 @@ def _it(e, x):
         fields,
         places,
         METHODS,
-        under="pv",
+        under="rtt",
         desc_expr=e.cat(e.s("idmap("), ty_desc(e, in_(e, "value")), e.s(")")),
         identity="value",
-        ptr_cast=e.lower(e.v("ptr_cast")),
         kinds=KINDS,
         extra_dispatch=[levels_dispatch(e)],
     )
@@ -372,34 +366,28 @@ def _it(e, x):
     def dep(kind):
         return e.lower(e.v("m_" + kind))
 
-    def self_part(index, field):
-        return e.mb.as_(
-            tm.ptr_at(
-                e,
-                conv(e, up(e, e.v("ptr_cast"), 2), self_v(e), e.lower(e.v("ppv"))),
-                e.n(index),
-            ),
-            e.lower(e.v(field)),
-        )
+    def self_part(field):
+        """The record field `field` of the receiver: the owned map's or order's in-place use."""
+        return e.fld(self_v(e, "rtt"), field)
 
     def method_body(kind):
         if kind == "index_of":
-            return e.call(dep("find"), e.tup(self_v(e), graft(e, a(e, "argument"))))
+            return e.call(dep("find"), e.tup(self_v(e, "rtt"), graft(e, a(e, "argument"))))
         if kind == "put":
             return e.call(
                 dep("put"),
                 e.tup(
-                    self_v(e),
+                    self_v(e, "rtt"),
                     graft(e, e.call_m(e.v("__put"), "get", e.int_of(0))),
                     graft(e, e.call_m(e.v("__put"), "get", e.int_of(1))),
                 ),
             )
         if kind == "remove":
-            return e.call(dep("remove"), e.tup(self_v(e), graft(e, a(e, "argument"))))
+            return e.call(dep("remove"), e.tup(self_v(e, "rtt"), graft(e, a(e, "argument"))))
         if kind == "get":
-            return e.call(e.fld(self_part(0, "map_raw"), "get"), graft(e, a(e, "argument")))
+            return e.call(e.fld(self_part("map"), "get"), graft(e, a(e, "argument")))
         if kind == "id_at":
-            return e.call(e.fld(self_part(1, "ints_raw"), "at"), graft(e, a(e, "argument")))
+            return e.call(e.fld(self_part("order"), "at"), graft(e, a(e, "argument")))
         raise AssertionError(kind)
 
     handle_methods(
@@ -417,7 +405,7 @@ def _it(e, x):
 def module(e):
     tg = TargetLlvm()
     x = []
-    tg.imports(e, x, heap=True, libs=("map", "vec", "option"))
+    tg.imports(e, x, heap=True, libs=("map", "vec", "option", "record"))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -430,8 +418,6 @@ def module(e):
     # index's result: whether the id is in the order, and a position
     x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32")))))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
-    x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     for name in ["ptr_cast", "ptr_to_int"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
     _it(e, x)
@@ -454,7 +440,7 @@ def module(e):
         "idmap_b",
         "idmap.type",
         body(e, *parts),
-        result=owner_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg="type",
     )
     x.append(e.finish(e.v("d")))
