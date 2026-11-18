@@ -1,9 +1,9 @@
 """vector-spline.atz: splines with per-node parameters, shared by the spline editor and the rasterizer so both get the
 same curve (llvm target; dependencies, typed with the ecosystem's libraries).
 
-A spline is an owned record (`spline_t`, `spline_own`, `spline_raw`; `sp_new(nch)` makes an empty one with `nch`
+A spline is an owned record (`spline_t`; `sp_new(nch)` makes an empty one with `nch`
 channels, owned; `spline_ref`/`spline_mut` its borrow types, which every `sp_*` takes) of its channel count `nch`
-and its `nodes`, a vec of node records (`node_t`, `node_raw`; `sp.nodes.at(i)` is node `i`'s place, a borrow of the
+and its `nodes`, a vec of node records (`node_t`; `sp.nodes.at(i)` is node `i`'s place, a borrow of the
 record): the position `x`, `y`; the Bézier handles relative to the node, in (`hix`, `hiy`) and out
 (`hox`, `hoy`); the time `t` (ms); `geom`, the geometry of the segment to the next node (the enumeration `geom`,
 enum-llvm.atz: `geom_t`, constants `geom.line`...); and per channel the channel's value (`c`, an `f64s` of `nch`)
@@ -78,9 +78,8 @@ HOBBY_A = (5**0.5 - 1) / 2
 HOBBY_B = (3 - 5**0.5) / 2
 INTERPS = ["step", "linear", "smooth", "catmull"]
 
-TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "own", "raw", "ref", "mut"]] + [
+TYPE_EXPORTS = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "ref", "mut"]] + [
     "node_t",
-    "node_raw",
     "node_mut",
     "geom",
     "geom_t",
@@ -221,7 +220,7 @@ def module(e):
     # the vecs of those (their constructors are the `*_new` dependencies below, so the vec's own is `_vnew`)
     for name, elem in [("segs", "seg_t"), ("samples", "sample_t")]:
         x.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f_ in ["t", "own", "raw", "ref", "mut"]:
+        for f_ in ["t", "ref", "mut"]:
             x.append(
                 e.let(
                     name + "_" + f_,

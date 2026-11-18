@@ -24,7 +24,7 @@ Event handlers (`app.event(name, body)`) and the frame (`app.frame(body)`) are c
 (closure-llvm.atz; editor-ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
 is a fresh owned closure of the handler `name`, for a control or a component (each owns the callable it is given).
 A component taking a child interface (iface-llvm.atz; editor-canvas.atz's `cv_child`) gets
-the app's implementation: `app.implement(name, iface, own, methods)` defines one dependency per method over the
+the app's implementation: `app.implement(name, iface, methods)` defines one dependency per method over the
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
 `app.st()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
@@ -155,7 +155,7 @@ class App:
                 ),
             )
         )
-        for f in ["t", "own", "raw", "new", "ref", "mut"]:
+        for f in ["t", "new", "ref", "mut"]:
             x.append(e.let("app_" + f, e.fld(e.v("app_r"), "type" if f == "t" else f)))
         x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
         for name in HOST:
@@ -238,11 +238,11 @@ class App:
             out = k.if_else(k.eq(tag, e.n(t)), component.constant(e, k, "fs_req", name), out)
         return [k.if_(k.not_(known), component.trap(e)), e.let("req", out)]
 
-    def implement(self, name, iface, own, methods):
-        """The app's implementation `name` of the interface `iface` (its declared type and `own` its owned type,
-        `lib.name` bindings): `methods` lists (method, parameter name, parameter type, body) for every method
-        (results void); each is a dependency `<name>_<method>(self, param)` over the cell handle, its body seeing
-        the parameter under its name. `child(name)` is the owned interface value."""
+    def implement(self, name, iface, methods):
+        """The app's implementation `name` of the interface `iface` (its declared type, a `lib.name` binding):
+        `methods` lists (method, parameter name, parameter type, body) for every method (results void); each is a
+        dependency `<name>_<method>(self, param)` over the cell handle, its body seeing the parameter under its name.
+        `child(name)` is the owned interface value."""
         e = self.e
         v = e.v
         for method, param, param_type, body_ in methods:
@@ -276,7 +276,7 @@ class App:
                 ),
             )
         )
-        self.impls.append((name, own))
+        self.impls.append(name)
 
     def export(self, name, params, fn_type, body_):
         """An export `name` (parameter names, a FN_TYPES name); its body is labeled `fn` (kit.ret)."""
@@ -514,15 +514,10 @@ class App:
 
     def child(self, name):
         """The owned interface value of the implementation `name` (`implement`) over the app's cell handle, for the
-        component taking it."""
-        e = self.e
+        component taking it (the upcast's result, owned)."""
         k = self.k
-        own = [own for n, own in self.impls if n == name]
-        assert len(own) == 1, name
-        return e.mb.as_(
-            k.call(name + "_upcast", k.cast(k.gptr("app_cell"), "t_pv")),
-            e.lower(self._type(own[0])),
-        )
+        assert self.impls.count(name) == 1, name
+        return k.call(name + "_upcast", k.cast(k.gptr("app_cell"), "t_pv"))
 
     def s(self, name):
         """The text `name` as a `str` value."""

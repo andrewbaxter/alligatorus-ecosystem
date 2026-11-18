@@ -2,12 +2,12 @@
 target).
 
 `str` (`str_t`) is slice-llvm.atz's `slice(u8)`: a `(ptr(u8), i32)` view of UTF-8 text (`str_of` makes one from the
-pair; `str_eq(a, b)` compares two; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_t`, `bytes_own`, `bytes_raw`,
-`bytes_new`) is vec-llvm.atz's
-`vec(u8)`, a growable byte buffer (`bytes_new()`, owned); `t_pu8` is `ptr(u8)`. A function taking a `bytes`
-borrows it (`bytes_raw`); `bytes_str(b)` in the Kit views a buffer's contents as a `str`.
+pair; `str_eq(a, b)` compares two; `Kit.sconst`/`Kit.str_of`); `bytes` (`bytes_t`, `bytes_new`, `bytes_ref`,
+`bytes_mut`) is vec-llvm.atz's `vec(u8)`, a growable byte buffer (`bytes_new()`, owned); `t_pu8` is `ptr(u8)`. A
+function taking a `bytes` borrows it (`bytes_ref`/`bytes_mut`); `bytes_str(b)` in the Kit views a buffer's contents
+as a `str`.
 
-`ints` (`ints_t`, `ints_own`, `ints_raw`, `ints_new`) is `vec(i32)`, `f64s` (`f64s_t`, ...) `vec(f64)` and `f32s`
+`ints` (`ints_t`, `ints_new`, `ints_ref`, `ints_mut`) is `vec(i32)`, `f64s` (`f64s_t`, ...) `vec(f64)` and `f32s`
 `vec(f32)`. `pkind` (`pkind_t`, `pkind_down/move/up/cancel`) is a pointer event's kind; `pointer` (`pointer_t`, a
 value record) is a pointer event as the canvas hands it to its child: its kind, the world position `x, y` and the
 device position `px, py` (CSS pixels on the canvas), the button, the stylus channels (pressure, tilts, twist,
@@ -49,7 +49,7 @@ EXPORTS = [
     "cblend_t",
     "cblend_normal",
     "cblend_difference",
-] + [pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "own", "raw", "new", "ref", "mut"]]
+] + [pre + "_" + f for pre in ["bytes", "ints", "f64s", "f32s"] for f in ["t", "new", "ref", "mut"]]
 FN_EXPORTS = ["ints_lower", "ints_add", "str_eq"]
 # A pointer event's record: the stylus channels are the recorder's columns (editor-record.atz).
 # The stylus fields (and the contact size): what the device may not give, options decided where the DOM is read.
@@ -124,7 +124,7 @@ def module(e):
         ("f32s", "t_f32"),
     ]:
         x.append(e.let(pre + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["t", "own", "raw", "new", "ref", "mut"]:
+        for f in ["t", "new", "ref", "mut"]:
             x.append(e.let(pre + "_" + f, e.fld(e.v(pre + "_r"), "type" if f == "t" else f)))
     v = e.v
     k.dep(

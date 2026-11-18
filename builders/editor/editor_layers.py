@@ -9,7 +9,8 @@ the list. Visibility and opacity are entries of the document's section the list 
 The list is two owned records. Its state (`ll_t`: component.shared_record, a record in a cell shared by reference
 count; the operations reach its record under its guard) holds its elements, the rows' elements and values and the
 selection; the editor's callable is shared apart (`chg`), called by a row's closure with the state released (the
-editor then reads the list again). The component (`llc_t`, what `ll_new(st, key, parent, changed)` makes in `parent` (a node;
+editor then reads the list again). The component (`llc_t`, what `ll_new(st, key, parent, changed)` makes in `parent` (a
+node;
 the properties under it), its section under `key`, taking the editor's callable `changed` (editor-ui.atz `ev_cb`,
 owned), called with the event after a row changes the document (the editor commits)) holds the rows' listeners and
 one owner of the state: every row listener's closure owns another, so the state lives while any does and none holds
@@ -18,7 +19,8 @@ take the component (`llc_ref`/`llc_mut`). `ll_add(ll, id, name)` adds a layer at
 selected): its row's listeners are closures sharing the state and capturing the id, so a row knows which layer it is.
 `ll_remove(ll, id)` removes a layer, its row and its entry (the selection moves to the first layer);
 `ll_move(ll, id, to)` moves a layer's row to position `to`. `ll_props(ll, id)` is another owned handle of the
-element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`, `ll_opacity(ll, id)`, `ll_selected(ll)` (an option).
+element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`, `ll_opacity(ll, id)`,
+`ll_selected(ll)` (an option).
 `ll_sync(ll)` follows the document."""
 
 from ..collections import closure as closure_lib
@@ -69,7 +71,6 @@ UI_TYPES = [
     "input_ref",
     "event_raw",
     "listener_t",
-    "listener_own",
     "ev_cb_t",
 ]
 # The row's record (in the state): the elements and the entry's values.
@@ -352,7 +353,9 @@ def module(e):
         ("range_make", "ll_on_opacity", True),
     ]:
         cap = e.v("self")
-        steps = [e.seq(*component.guarded(e, k, "ll", e.fld(cap, "ll"), "ll"), k.call(handler, v("ll"), e.fld(cap, "id")))]
+        steps = [
+            e.seq(*component.guarded(e, k, "ll", e.fld(cap, "ll"), "ll"), k.call(handler, v("ll"), e.fld(cap, "id")))
+        ]
         if notify:
             steps.append(component.notify(e, k, "chg", e.fld(cap, "chg"), k.m(e.v("arg"), "move", e.tup())))
         x.append(
@@ -402,60 +405,66 @@ def module(e):
                     "__add",
                     over(
                         "mut",
-            k.if_(k.eq(v("id"), e.n(0)), trap(e)),
-            e.match_of(
-                k.call("ll_find", v("ll"), v("id")),
-                "_",
-                None,
-                p("some", trap(e)),
-                p("none", e.seq()),
-            ),
-            e.let("row", U("el", ll("list"), ts("t_div"), ts("c_layer"))),
-            e.let("l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))),
-            e.let("check", U("input_check", v("row"), k.b(True))),
-            e.let(
-                "l_check",
-                U("listen", v("check"), ts("t_change"), row_closure("check_make")),
-            ),
-            e.let("label", U("el", v("row"), ts("t_span"), ts("c_name"))),
-            U("text", v("label"), v("name")),
-            e.let("range", U("input_range", v("row"), f(0), f(1), f(0.05), f(1))),
-            e.let(
-                "l_range",
-                U("listen", v("range"), ts("t_input_ev"), row_closure("range_make")),
-            ),
-            e.let("props", U("el", ll("props"), ts("t_div"), ts("c_section"))),
-            k.m(
-                ll("rows"),
-                "push",
-                k.call(
-                    "row_make",
-                    e.rec(
-                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["row", "check", "range", "props"]],
-                        p("visible", k.b(True)),
-                        p("opacity", f(1)),
-                        p("id", v("id")),
-                    ),
-                ),
-            ),
-            e.match_of(
-                ll("selected"),
-                "_",
-                None,
-                p("none", k.set(ll("selected"), k.call("opt_i32_some", v("id")))),
-                p("some", e.seq()),
-            ),
-            k.call("ll_show", v("ll")),
-            e.mb.return_to(
-                "__add",
-                k.call(
-                    "rowl_make",
-                    e.rec(
-                        *[p(name, k.m(v(name), "move", e.tup())) for name in ["l_sel", "l_check", "l_range"]],
-                        p("id", v("id")),
-                    ),
-                ),
-            ),
+                        k.if_(k.eq(v("id"), e.n(0)), trap(e)),
+                        e.match_of(
+                            k.call("ll_find", v("ll"), v("id")),
+                            "_",
+                            None,
+                            p("some", trap(e)),
+                            p("none", e.seq()),
+                        ),
+                        e.let("row", U("el", ll("list"), ts("t_div"), ts("c_layer"))),
+                        e.let("l_sel", U("listen", v("row"), ts("t_click"), row_closure("sel_make"))),
+                        e.let("check", U("input_check", v("row"), k.b(True))),
+                        e.let(
+                            "l_check",
+                            U("listen", v("check"), ts("t_change"), row_closure("check_make")),
+                        ),
+                        e.let("label", U("el", v("row"), ts("t_span"), ts("c_name"))),
+                        U("text", v("label"), v("name")),
+                        e.let("range", U("input_range", v("row"), f(0), f(1), f(0.05), f(1))),
+                        e.let(
+                            "l_range",
+                            U("listen", v("range"), ts("t_input_ev"), row_closure("range_make")),
+                        ),
+                        e.let("props", U("el", ll("props"), ts("t_div"), ts("c_section"))),
+                        k.m(
+                            ll("rows"),
+                            "push",
+                            k.call(
+                                "row_make",
+                                e.rec(
+                                    *[
+                                        p(name, k.m(v(name), "move", e.tup()))
+                                        for name in ["row", "check", "range", "props"]
+                                    ],
+                                    p("visible", k.b(True)),
+                                    p("opacity", f(1)),
+                                    p("id", v("id")),
+                                ),
+                            ),
+                        ),
+                        e.match_of(
+                            ll("selected"),
+                            "_",
+                            None,
+                            p("none", k.set(ll("selected"), k.call("opt_i32_some", v("id")))),
+                            p("some", e.seq()),
+                        ),
+                        k.call("ll_show", v("ll")),
+                        e.mb.return_to(
+                            "__add",
+                            k.call(
+                                "rowl_make",
+                                e.rec(
+                                    *[
+                                        p(name, k.m(v(name), "move", e.tup()))
+                                        for name in ["l_sel", "l_check", "l_range"]
+                                    ],
+                                    p("id", v("id")),
+                                ),
+                            ),
+                        ),
                     ),
                 ),
             ),

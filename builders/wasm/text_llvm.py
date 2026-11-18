@@ -15,8 +15,8 @@ of u32 limbs in zeroed globals (`LIMBS` limbs after a count). `f64_parse(s)` rea
 (correctly rounded; it links without imports in a browser module) over a NUL-terminated copy; `none` for any other
 text, and for a magnitude past the f64 range (a JSON number cannot be an infinity).
 
-The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_own`, `bytes_mut`,
-`bytes_new`, `opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's
+The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_mut`, `bytes_new`,
+`opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's
 own `slice(u8)`, `vec(u8)` and options are equal to them (they compare by element type). Every function is a
 dependency a module gets on first use.
 """
@@ -31,7 +31,6 @@ TYPE_EXPORTS = [
     "str_t",
     "str_of",
     "bytes_t",
-    "bytes_own",
     "bytes_mut",
     "bytes_new",
     "opt_i32_t",
@@ -86,7 +85,7 @@ def module(e):
     x.append(e.let("str_t", e.fld(e.v("str_r"), "type")))
     x.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
     x.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
-    for f, g in [("t", "type"), ("own", "own"), ("mut", "mut"), ("new", "new")]:
+    for f, g in [("t", "type"), ("mut", "mut"), ("new", "new")]:
         x.append(e.let("bytes_" + f, e.fld(e.v("bytes_r"), g)))
     x.append(e.let("opt_r", e.call(e.fld(e.v("option"), "type"), e.v("t_i32"))))
     for f, g in [("t", "type"), ("some", "some"), ("none", "none")]:

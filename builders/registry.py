@@ -98,6 +98,9 @@ SYS_IMPORTERS = (
         ("net", "socket"),
         # its parser parks the buffers' vecs in its header (until the header is a record of owned fields)
         ("json", "json_target"),
+        # its reader block is adopted (destructor.type) and its parser and writer keep raw pointers to the block and
+        # the buffer (until the json reader is an owned type and a writer holds a loan on its buffer)
+        ("editor", "editor_json"),
     }
 )
 

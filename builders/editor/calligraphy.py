@@ -195,7 +195,6 @@ def module(e):
     app.implement(
         "tool",
         "canvas.cv_child_t",
-        "canvas.cv_child_own",
         [
             *[(kind, "ptr", "pointer_t", pointer) for kind in ["down", "move", "up"]],
             (

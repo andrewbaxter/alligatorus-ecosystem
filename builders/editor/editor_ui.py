@@ -25,11 +25,13 @@ with one such input, take their callable `cb` owned (the listener keeps it) and 
 listener}` (owned: the element and the listener reporting its event, both released when the widget is dropped):
 `button(parent, label, cb)` (no row: the button itself, reporting `click`; `button_t`, `el` an `Element`);
 `range(parent, label, min, max, step, value, cb)` (a slider reporting `input`), `check(parent, label, checked, cb)`
-(a checkbox reporting `change`; `checked` a bool), `textbox(parent, label, cb)` (a text field reporting `change`) and `color(parent,
+(a checkbox reporting `change`; `checked` a bool), `textbox(parent, label, cb)` (a text field reporting `change`) and
+`color(parent,
 label, cb)` (a color picker reporting `input`) (`inputw_t`, `el` an `HTMLInputElement`); `select(parent, label,
 cb)` (a dropdown reporting `change`, its options added with `option(select, text)`; `selectw_t`, `el` an
 `HTMLSelectElement`). Their values: `value(el)` / `set_value(el, x)` (a slider's number),
-`selected(el)` / `set_selected(el, i)`, `checked(el)` / `set_checked(el, on)` (bools), `textbox_get(el, into)` (appends the
+`selected(el)` / `set_selected(el, i)`, `checked(el)` / `set_checked(el, on)` (bools), `textbox_get(el, into)` (appends
+the
 text to the `bytes` vec `into`) / `textbox_set(el, s)`, `color_get(el)` (its color as an `(f64, f64, f64)` tuple,
 0..1) / `color_set(el, rgb)`.
 
@@ -166,8 +168,6 @@ SHARED_TYPES = (
         "str_t",
         "str_of",
         "bytes_t",
-        "bytes_own",
-        "bytes_raw",
         "bytes_ref",
         "bytes_mut",
         "bytes_new",
@@ -176,19 +176,13 @@ SHARED_TYPES = (
     + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "own", "ref", "mut"]]
     + [
         "ev_cb_t",
-        "ev_cb_raw",
         "ev_cb_ref",
         "frame_cb_t",
-        "frame_cb_raw",
         "frame_cb_ref",
     ]
 )
 WIDGETS = [("button", "el_t"), ("inputw", "input_t"), ("selectw", "select_t")]
-TYPE_EXPORTS = (
-    SHARED_TYPES
-    + ["listener_t", "listener_own"]
-    + [w + "_" + f for w, _ in WIDGETS for f in ["t", "own", "raw", "ref", "mut"]]
-)
+TYPE_EXPORTS = SHARED_TYPES + ["listener_t"] + [w + "_" + f for w, _ in WIDGETS for f in ["t", "ref", "mut"]]
 EXPORTS = [
     "init",
     "style",
@@ -285,7 +279,7 @@ def shared_types(e, k, x):
                 ),
             )
         )
-        for f in ["t", "raw", "ref", "mut"]:
+        for f in ["t", "ref", "mut"]:
             x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
 
 
@@ -387,7 +381,6 @@ def module(e):
         )
     )
     x.append(e.let("listener_t", e.fld(e.v("listener_r"), "type")))
-    x.append(e.let("listener_own", e.fld(e.v("listener_r"), "own")))
     x.append(e.let("lrec_new", e.fld(e.v("listener_r"), "new")))
 
     # The widget records and the dependencies.
@@ -418,7 +411,7 @@ def module(e):
                 ),
             )
         )
-        for f in ["t", "own", "raw", "new", "ref", "mut"]:
+        for f in ["t", "new", "ref", "mut"]:
             x.append(e.let(w + "_" + f, e.fld(e.v(w + "_r"), "type" if f == "t" else f)))
 
     def s(value):

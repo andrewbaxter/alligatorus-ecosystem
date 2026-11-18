@@ -18,7 +18,7 @@ from ..wasm.kit import library
 
 FILE = "editor-fit.atz"
 
-TYPE_EXPORTS = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
+TYPE_EXPORTS = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
 EXPORTS = ["track_new", "fit_speeds", "fit_spline"]
 
 track_channel_at = sample_channel_at
@@ -48,7 +48,7 @@ def module(e):
     record(e, x, "tsample", [(c, "t_f64") for c in ["t", "x", "y"]] + [("c", "f64s_t")])
     # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vnew`)
     x.append(e.let("track_r", e.call(e.fld(e.v("vec"), "type"), e.v("tsample_t"))))
-    for f_ in ["t", "own", "raw", "ref", "mut"]:
+    for f_ in ["t", "ref", "mut"]:
         x.append(e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_)))
     x.append(e.let("track_vnew", e.fld(e.v("track_r"), "new")))
     v = e.v
