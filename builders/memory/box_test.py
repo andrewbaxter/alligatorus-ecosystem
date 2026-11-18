@@ -1,4 +1,4 @@
-"""box-test.atz (llvm) / box-test-wasm.atz (wasi): an app over box-, shared- and cell-<target>.atz. The element is a
+"""box-test.atz: an llvm app over box-, shared- and cell-llvm.atz. The element is a
 record `{a: block, n: i32}` whose `block` is a destructor.atz type over `ptr(void)` counting its destroys into a
 zeroed global. The app exits with 0, else the number of the first check that failed:
 - a box of the record: `n` read through `get()` (5), assigned in place and read again (7), the block assigned in
@@ -13,19 +13,16 @@ zeroed global. The app exits with 0, else the number of the first check that fai
   of its round);
 - a shared cell (the editor's state shape): a writer through one owner, a reader through another seeing the write,
   the last owner's drop (7).
-`ERRS` (llvm) must fail to compile; `TRAPS` (both targets) must trap: a writer while a reader lives (`rw`), a
+`ERRS` must fail to compile; `TRAPS` must trap: a writer while a reader lives (`rw`), a
 reader while a writer lives (`wr`), two writers (`ww`).
 """
 
 from .. import target_mb as tm
 
-from ..apps import typed_func_dep, wasi_proc_exit
+from ..apps import typed_func_dep
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import LLVM, WASM
-from ..wasm.wat import bind_types
 
-FILES = {LLVM: "box-test.atz", WASM: "box-test-wasm.atz"}
-# llvm modules that must fail to compile: a box of a borrow type (`borrow_elem`: a stored reference carries a
+# modules that must fail to compile: a box of a borrow type (`borrow_elem`: a stored reference carries a
 # lifetime level), a shared value's element assigned through `get()` (`shared_set`: owners only share it), a box's
 # element assigned through a shared borrow of the box (`ref_set`), a cell's element assigned through a reader
 # (`reader_set`), a cell moved while a guard over it lives (`guard_move`: the guard holds a loan on it)
@@ -37,25 +34,15 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def module(e, kind, err=None):
-    wasm = kind == WASM
+def module(e, err=None):
     top = []
-    if wasm:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        lib = e.v("wasm")
-        bind_types(e, top)
-        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-    else:
-        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            top.append(e.let("t_" + t, e.fld(lib, t)))
-        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+    lib = e.v("llvm")
+    for t in ["i32", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     top.append(
@@ -63,7 +50,7 @@ def module(e, kind, err=None):
             "count",
             e.call(
                 e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)) if wasm else e.p("ty", e.v("t_i32"))),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
             ),
         )
     )
@@ -89,13 +76,13 @@ def module(e, kind, err=None):
     for f in ["type", "own", "ref"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
     top.append(e.let("rec_t", e.call(e.fld(lib, "record"), e.rec(e.p("a", e.v("blk_type")), e.p("n", e.v("t_i32"))))))
-    top.append(e.let("box", e.import_local("box", "box-%s.atz" % kind)))
+    top.append(e.let("box", e.import_local("box", "box-llvm.atz")))
     top.append(e.let("br", e.call(e.fld(e.v("box"), "type"), e.v("rec_t"))))
     top.append(e.let("bi", e.call(e.fld(e.v("box"), "type"), e.v("t_i32"))))
     top.append(e.let("bb", e.call(e.fld(e.v("box"), "type"), e.fld(e.v("br"), "type"))))
-    top.append(e.let("shared", e.import_local("shared", "shared-%s.atz" % kind)))
+    top.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
     top.append(e.let("sr", e.call(e.fld(e.v("shared"), "type"), e.v("rec_t"))))
-    top.append(e.let("cellm", e.import_local("cell", "cell-%s.atz" % kind)))
+    top.append(e.let("cellm", e.import_local("cell", "cell-llvm.atz")))
     top.append(e.let("cr", e.call(e.fld(e.v("cellm"), "type"), e.v("rec_t"))))
     top.append(e.let("sc", e.call(e.fld(e.v("shared"), "type"), e.fld(e.v("cr"), "type"))))
     if err == "borrow_elem":
@@ -161,7 +148,7 @@ def module(e, kind, err=None):
     def guard(kind, c):
         return e.call(e.lower(e.fld(e.v("cr"), kind)), c)
 
-    loop = e.lower(e.call(e.fld(lib, "loop_fn"), e.rec())) if wasm else e.lower(e.fld(lib, "loop"))
+    loop = e.lower(e.fld(lib, "loop"))
     stmts += [
         e.seq(
             e.let("s", new("sr", row(9))),
@@ -240,29 +227,6 @@ def module(e, kind, err=None):
             e.let("r", e.mb.as_(e.v("b"), e.fld(_lo(e, "br"), "ref"))),
             e.mb.set(e.fld(get(e.v("r")), "n"), i32(2)),
         ]
-    if wasm:
-        wasi_proc_exit(e, top)
-        top.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
-        )
-        status = e.call(e.fld(e.v("fails"), "wrap"), _lo(e, "t_u32"))
-        top.append(
-            e.let(
-                "start",
-                e.call(
-                    e.fld(lib, "export_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s("_start")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("start_fn_t")),
-                        e.p("body", e.stage(e.seq(*stmts, e.call(_lo(e, "proc_exit"), status)))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-        return top
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
     top.append(
         e.let(

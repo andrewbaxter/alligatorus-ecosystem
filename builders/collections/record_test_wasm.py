@@ -1,6 +1,6 @@
-"""record-test-wasm.atz / record-test.atz: apps exercising record-<kind>.atz (a WASI app, an llvm app): a record
+"""record-test.atz: an llvm app exercising record-llvm.atz: a record
 of an i32, an f64, an owned block (destroyed with the record, counted into a cell), an (i32, i32) pair and an
-(f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys; each
+(f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys; it
 exits with its number of failed checks.
 """
 
@@ -9,11 +9,7 @@ from .. import target_mb as tm
 from ..eco_mb import p
 from ..target_mb import conv
 from . import record_wasm
-from ..apps import AppTest
-
-WASM = "wasm"
-LLVM = "llvm"
-FILES = {WASM: "record-test-wasm.atz", LLVM: "record-test.atz"}
+from ..apps import LLVM, AppTest
 
 
 def _keys(e, staged):
@@ -28,13 +24,12 @@ def _keys(e, staged):
     ]
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
+def module(e):
+    app = AppTest(e, LLVM)
     lib = app.lib_v()
-    if kind == LLVM:
-        for name in ["void", "f64"]:
-            app.prim(name)
-        app.ptr("t_pv", "t_void")
+    for name in ["void", "f64"]:
+        app.prim(name)
+    app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(lib, "ptr_cast"))
     app.let("pair_t", e.call(e.fld(lib, "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))))
@@ -52,8 +47,6 @@ def module(e, kind):
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         blk = e.call(lo(name), e.tup())
-        if kind == WASM:
-            return e.mb.as_(blk, lo("t_pv"))
         return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
 
     counter = cell(block("counter_cell"))
@@ -94,7 +87,7 @@ def module(e, kind):
     top.append(e.let("blk_own", e.fld(e.v("blk_r"), "own")))
 
     # The record types.
-    top.append(e.let("record", e.import_local("record", record_wasm.FILES[kind])))
+    top.append(e.let("record", e.import_local("record", record_wasm.FILES[LLVM])))
     top.append(
         e.let(
             "r",

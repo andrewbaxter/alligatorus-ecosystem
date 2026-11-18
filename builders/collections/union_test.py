@@ -1,21 +1,21 @@
-"""union-test-wasm.atz / union-test.atz: apps exercising union.atz over the targets' tuple values: a union of a unit
+"""union-test.atz: an llvm app exercising union-llvm.atz over the target's tuple values: a union of a unit
 variant, an i32 variant and a pair variant made by its constructors, read with `match` (exhaustive and with a fallback),
 passed to and returned from a function, assigned through its binding; and a union over an owned block (destructor.atz, a
 destroy counting into a cell) beside a unit variant, declared and implemented with a type made at runtime: a consumed
 temporary's payload is destroyed with the case binding, a bound union destroys its payload at its scope's end, `.move()`
 consumes, an unmatched union destroys its payload when dropped or assigned over, a unit variant destroys nothing, a
-match without `.move()` reads the payload in place; and a union whose variants lay out differently (over scalar pools on
-wasm), each variant read back bound and through a function. Both apps exit with the number of failed checks. The `ERR_*`
-apps (llvm) must fail to compile.
+match without `.move()` reads the payload in place; and a union whose variants lay out differently, each variant
+read back bound and through a function. The app exits with the number of failed checks. The `ERR_*` apps must fail to
+compile.
 """
 
 from .. import target_mb as tm
-from ..apps import typed_func_dep
+from ..apps import LLVM, typed_func_dep
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
 
 CHECKS = 55
-# The llvm apps that must fail to compile, each the app with one refused use of an owned union (`_bad`): dropped while
+# The apps that must fail to compile, each the app with one refused use of an owned union (`_bad`): dropped while
 # borrowed, used after a drop, its payload moved by a match in one branch of an `if` and not the other, taken whole
 # or borrowed after a match moved its payload.
 ERR_DROP_BORROWED = "err_drop_borrowed"
@@ -23,9 +23,8 @@ ERR_DROP_USE = "err_drop_use"
 ERR_IF_MOVED = "err_if_moved"
 ERR_TAKE_MOVED = "err_take_moved"
 ERR_BORROW_MOVED = "err_borrow_moved"
-# The layout union: variants of different shapes, each payload's components with the type binding they are made of. On
-# wasm they lay out over different scalar pools in first-use order (i32, f64 by `p`; i64 by `q`, whose i32 shares
-# `p`'s pool; `r` takes a second f64 slot); on llvm each is the one storage, sized for the largest (`r`).
+# The layout union: variants of different shapes, each payload's components with the type binding they are made of;
+# each is the one storage, sized for the largest (`r`).
 LAYOUT = [
     ("p", [(3, "t_i32"), (2.5, "lay_f64")]),
     ("q", [(5000000000, "lay_i64"), (-4, "t_i32")]),
@@ -239,9 +238,9 @@ def _union_lets(e, top, lib):
     top.append(typed_func_dep(e, e.v(lib), "lay_id", ["u"], ["lay_t"], "lay_t", e.seq(e.ret(e.v("u")))))
 
 
-def _owned_union_lets(e, top, lib, kind):
+def _owned_union_lets(e, top, lib):
     """Top-level statements: the union of an owned block or nothing (from the lowered block type: a type made at
-    runtime, so `impl` takes its host-runtime twin), its constructors and consumers (`eat_lets`); on llvm, a union over
+    runtime, so `impl` takes its host-runtime twin), its constructors and consumers (`eat_lets`); a union over
     an llvm array (a type with no zero: the storage holds a payload whole, so a payload needs none)."""
     _union(
         e,
@@ -251,9 +250,8 @@ def _owned_union_lets(e, top, lib, kind):
         [("empty", e.fld(e.v(lib), "unit")), ("blk", e.v("blk_type"))],
     )
     eat_lets(e, top, lib, "ou_t")
-    if kind == "llvm":
-        arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
-        _union(e, top, "zu", ("a",), [("a", arr)])
+    arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
+    _union(e, top, "zu", ("a",), [("a", arr)])
     top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
     top.append(
@@ -277,13 +275,13 @@ def _owned_union_lets(e, top, lib, kind):
     )
 
 
-def module(e, kind, mode=APP):
+def module(e, mode=APP):
     return app_module(
         e,
-        kind,
+        LLVM,
         "union",
         _union_lets,
-        lambda e_, top, lib: _owned_union_lets(e_, top, lib, kind),
+        _owned_union_lets,
         ("bump", "u", "u_t", _bump_body),
         _checks,
         lambda e_, lo, check, malloc: _owned(e_, lo, check, malloc, mode),

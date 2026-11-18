@@ -2,21 +2,44 @@
 by wasmtime, linked against wasi-libc): the app's own module, its first statement the configuration's selection
 (`llvm_config.config_select`), so the target and every library it imports compile for wasm32."""
 
-from ..collections import idmap_test, vec_test
+from ..collections import (
+    closure_test_wasm,
+    hashmap_test,
+    idmap_test,
+    iface_tagged_test,
+    orec_test,
+    owned_test,
+    record_test_wasm,
+    union_test,
+    vec_test,
+)
 from ..llvm.llvm_config import config_select
-from ..memory import box_test
+from ..memory import borrow_ref_test, box_test, leveled_test, loans_test
 from ..root_mode import APP
 from ..wasm import float_test_llvm, math_test_llvm, random_test_wasm, text_test_llvm
 
 # app name -> (builder module, builder arguments)
 PORTS = {
-    "box-test": (box_test, ("llvm",)),
+    "box-test": (box_test, ()),
+    "box-trap-rw": (box_test, ("rw",)),
+    "box-trap-wr": (box_test, ("wr",)),
+    "box-trap-ww": (box_test, ("ww",)),
+    "borrow-ref-test": (borrow_ref_test, ()),
+    "loans-test": (loans_test, ()),
     "vec-test": (vec_test, (APP,)),
+    "closure-test": (closure_test_wasm, ()),
+    "hashmap-test": (hashmap_test, ()),
+    "iface-tagged-test": (iface_tagged_test, ()),
+    "orec-test": (orec_test, ()),
+    "owned-test": (owned_test, ()),
+    "record-test": (record_test_wasm, ()),
+    "union-test": (union_test, ()),
     "text-test": (text_test_llvm, ()),
     "float-test": (float_test_llvm, ()),
     "math-test": (math_test_llvm, ()),
-    "random-test": (random_test_wasm, ("llvm",)),
-    "idmap-test": (idmap_test, ("llvm",)),
+    "random-test": (random_test_wasm, ()),
+    "idmap-test": (idmap_test, ()),
+    "leveled-test": (leveled_test, (APP,)),
 }
 
 

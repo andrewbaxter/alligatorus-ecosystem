@@ -1,5 +1,5 @@
-"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: webidl-events-test.atz on the llvm target
-(wasm32-browser): typed WebIDL callbacks and the intrinsics, one module per way of making the callbacks. In
+"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: web apps on the llvm target (wasm32-browser)
+exercising typed WebIDL callbacks and the intrinsics, one module per way of making the callbacks. In
 webidl-events-test-llvm.atz a callback is a function dependency of the callback's signature behind an object pointer
 (the `(call, object)` pair a callback hook takes, the call a pointer to the function type) the program makes itself:
 `_start` creates a canvas and listens for `pointerdown` and `keydown` on the body, both listeners over one heap struct
@@ -16,19 +16,45 @@ body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/we
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..llvm.llvm_config import config_select
-from . import webidl_events_test
-from .webidl_events_test import KEY_CAP
 from ..collections import closure_wasm
 from ..target_mb import LLVM
 
+KEY_CAP = 64
 NUM_CAP = 32
-HOOKS = webidl_events_test.HOOKS + [
+HOOKS = [
+    ("h_dup", "intrinsic", "", "handle_dup"),
+    ("h_document", "get", "Window", "document"),
+    ("h_body", "get", "Document", "body"),
+    ("h_create", "op", "Document", "createElement"),
+    ("h_append", "op", "Node", "appendChild"),
+    ("h_listen", "op", "EventTarget", "addEventListener"),
+    ("h_listener", "callback", "EventListener", ""),
+    ("h_pressure", "get", "PointerEvent", "pressure"),
+    ("h_tilt_x", "get", "PointerEvent", "tiltX"),
+    ("h_coalesced", "op", "PointerEvent", "getCoalescedEvents"),
+    ("h_key", "get", "KeyboardEvent", "key"),
+    ("h_width", "set", "HTMLCanvasElement", "width"),
+    ("h_height", "set", "HTMLCanvasElement", "height"),
+    ("h_tab_index", "set", "HTMLElement", "tabIndex"),
+    ("h_set_attr", "op", "Element", "setAttribute"),
+    ("h_seq_len", "intrinsic", "", "seq_len"),
+    ("h_string_len", "intrinsic", "", "string_len"),
+    ("h_string_copy", "intrinsic", "", "string_copy"),
+    ("h_get_attr", "op", "Element", "getAttribute"),
+    ("h_pow", "intrinsic", "", "pow"),
     ("h_input_type", "set", "HTMLInputElement", "type"),
     ("h_value_num", "set", "HTMLInputElement", "valueAsNumber"),
     ("h_value", "get", "HTMLInputElement", "value"),
 ]
-HANDLES = webidl_events_test.HANDLES + [("num_h", "HTMLInputElement")]
-STRINGS = webidl_events_test.STRINGS + ["input", "number"]
+HANDLES = [
+    ("ev_h", "Event"),
+    ("body_h", "HTMLElement"),
+    ("canvas_h", "HTMLCanvasElement"),
+    ("pe_h", "PointerEvent"),
+    ("ke_h", "KeyboardEvent"),
+    ("num_h", "HTMLInputElement"),
+]
+STRINGS = ["canvas", "pointerdown", "keydown", "data-key", "data-p", "data-q", "input", "number"]
 
 
 # How the listeners are made: function dependencies over a struct the program allocates, or closures.

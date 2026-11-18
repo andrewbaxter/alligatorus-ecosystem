@@ -1,0 +1,6 @@
+{
+  "module": "../../code/wasm32/box-trap-ww-wasm32.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 134
+}

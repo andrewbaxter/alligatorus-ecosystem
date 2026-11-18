@@ -1,5 +1,0 @@
-{
-  "module": "../../code/collections/hashmap-test-wasm.atz",
-  "mode": "run",
-  "stdout": ""
-}

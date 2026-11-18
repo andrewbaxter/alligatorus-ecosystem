@@ -1,4 +1,4 @@
-"""loans-test.atz (llvm) / loans-test-wasm.atz (wasi): owned results of lifetime functions (lifetimes.atz's
+"""loans-test.atz (an llvm app): owned results of lifetime functions (lifetimes.atz's
 `call_of`) holding loans on their borrowed arguments (an owned value whose type holds loans, destructor.atz). A
 block (destructor.atz, a destroy counting into a cell) is passed to `pend`, a lifetime function taking a shared borrow
 of it and returning an owned record holding its plain pointer, or to `pendm`, the same over a mutable borrow; each
@@ -9,7 +9,7 @@ over the same block, in one branch only, a result as a temporary, the block move
 borrow result of `idf` (returning its mutable borrow) passed to a plain function and the block moved out after the
 call (the call borrows it for its duration only).
 
-ERR_<step> (llvm) builds one step that must fail to compile: the block moved out while a result lives (`move`),
+ERR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
 reassigned (`set`) or borrowed mutably (`mut`) while a result holds a shared loan on it, read while a result holds a
 mutable loan on it (`read`), a result passed where an owned record without its loans is taken (`pass`) or bound as
 that type (`typed`), the block reassigned while a result moved on from the first still lives (`moved`), a result
@@ -19,13 +19,9 @@ borrow result of a lifetime function (`escape_borrow`: `idf`, returning its muta
 """
 
 from .. import target_mb as tm
-from ..apps import lifetime_func_deps, typed_func_dep, wasi_proc_exit
+from ..apps import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, root_mode_finish
-from ..wasm.wat import bind_types
 
-LLVM = "llvm"
-WASM = "wasm"
-FILES = {LLVM: "loans-test.atz", WASM: "loans-test-wasm.atz"}
 ERR_STEPS = ["move", "set", "mut", "read", "pass", "typed", "moved", "branch", "escape", "escape_borrow"]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -44,26 +40,16 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def module(e, kind, mode=APP):
-    wasm = kind == WASM
+def module(e, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
     top = []
-    if wasm:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        lib = e.v("wasm")
-        bind_types(e, top)
-        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-    else:
-        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            top.append(e.let("t_" + t, e.fld(lib, t)))
-        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    lib = e.v("llvm")
+    for t in ["i32", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
@@ -72,7 +58,7 @@ def module(e, kind, mode=APP):
             "count",
             e.call(
                 e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)) if wasm else e.p("ty", e.v("t_i32"))),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
             ),
         )
     )
@@ -130,8 +116,7 @@ def module(e, kind, mode=APP):
     top.append(fn_dep("msink", ["q"], ["blk_mut"], "t_void", e.seq()))
 
     def block():
-        heap = e.fld(_lo(e, "heap"), "malloc") if wasm else e.fld(_lo(e, "c"), "malloc")
-        return e.mb.as_(e.call(heap, e.n(16)), _lo(e, "blk_own"))
+        return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
 
     def i32(n):
         return e.mb.as_(e.n(n), _lo(e, "t_i32"))
@@ -220,29 +205,6 @@ def module(e, kind, mode=APP):
             stmts.append(steps[name])
             total += delta
             stmts.append(e.if_only(e.not_(e.eq(cell(), e.n(total))), fail(number)))
-    if wasm:
-        wasi_proc_exit(e, top)
-        top.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
-        )
-        status = e.call(e.fld(e.v("fails"), "wrap"), _lo(e, "t_u32"))
-        top.append(
-            e.let(
-                "start",
-                e.call(
-                    e.fld(lib, "export_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s("_start")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("start_fn_t")),
-                        e.p("body", e.stage(e.seq(*stmts, e.call(_lo(e, "proc_exit"), status)))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-        return top
     top.append(
         e.let(
             "main",
