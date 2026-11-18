@@ -42,11 +42,10 @@ Functions (each throws `error`):
   `type` its type byte;
 - `auth {code}`: an authentication method this client does not do (`code` the Authentication code: 5 md5, 10 SASL,
   ...);
-- `server {fields}`: an ErrorResponse: `fields` is the raw handle (`error_fields_raw`: the owned vec's handle,
-  released from ownership so it can leave through the exception) of the `ErrorField` vec, each `field {code,
-  value}` (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`: the catcher adopts it (`fields as
-  error_fields_own`) to read and free it, or leaks it. `error_fields` is that vec's vecinfo (`error_fields_ref`,
-  `error_fields_new` its parts; `error_fields_own` and `error_fields_raw` its adopting and under types).
+- `server {fields}`: an ErrorResponse: `fields` is the owned vec of its `ErrorField`s, each `field {code, value}`
+  (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`; the error owns it, so it drops with the error
+  wherever that goes (caught and dropped, or unwinding). `error_fields` is that vec's vecinfo (`error_fields_ref`,
+  `error_fields_new` its parts).
 
 Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
 with a length under the header's own 4 bytes is a `protocol` error.
@@ -56,9 +55,7 @@ domain sockets only), the extended query protocol (Parse/Bind/Execute: no parame
 requests (the backend key data is dropped).
 """
 
-from .. import target_mb as tm
 from ..eco_mb import p
-from ..memory import destructor
 from ..model import inarybay_llvm, themodel, themodel_llvm
 from ..net import socket
 from ..target_mb import (
@@ -73,7 +70,7 @@ FILE = "postgres.atz"
 
 _TG = TargetLlvm()
 # the module-level imports the constant function's body lowers in
-IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "destructor", "sk", "tm", "tml", "ibl"]
+IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "sk", "tm", "tml", "ibl"]
 
 MODEL_TYPES = [
     "Header",
@@ -110,7 +107,7 @@ ERROR_KINDS = {
     "io": [("code", "t_i32")],
     "protocol": [("type", "t_u8")],
     "auth": [("code", "t_i32")],
-    "server": [("fields", "error_fields_raw")],
+    "server": [("fields", "error_fields")],
 }
 
 
@@ -337,15 +334,14 @@ def _fns(e):
         ),
         e.ret(e.mb.as_(e.rec(p("type", e.fld(e.v("h"), "type")), p("body", e.v("body"))), _lo(e, "message"))),
     )
-    # server_error(body): the fields of an ErrorResponse body, released from ownership for the exception
+    # server_error(body): the fields of an ErrorResponse body (owned: they leave with the exception)
     fn(
         "server_error",
         ["body", "type"],
         ["buf_ref", "t_u8"],
-        "error_fields_raw",
+        "error_fields",
         e.let("r", _read(e, "fields", e.v("body"), e.v("type"))),
-        e.let("f", e.fld(e.v("r"), "fields")),
-        e.ret(tm.sys_forget(e, e.v("f"), e.lower(e.fld(e.v("destructor"), "forget_key")))),
+        e.ret(e.call_m0(e.fld(e.v("r"), "fields"), "move")),
     )
     # open(path): the connected socket, a failure as `io`
     fn(
@@ -496,7 +492,6 @@ def _fns(e):
 def module(e):
     top = []
     _TG.imports(e, top, heap=True, libs=("slice", "vec", "option", "union"))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
@@ -541,10 +536,6 @@ def client_body(e):
         for part in ["type", "ref", "new"]:
             x.append(e.let(f"{name}_{part}", e.call_m0(e.v(name + "_r"), part)))
         x.append(e.let(name, e.v(name + "_type")))
-    # the error fields leave through the exception as their vec's under (until the payload is owned)
-    x.append(e.let("error_fields_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("error_fields_type"))))
-    for part in ["own", "raw"]:
-        x.append(e.let("error_fields_" + part, e.fld(e.v("error_fields_parts"), part)))
     for name in ["bytes", "bytes_of", "socket", "socket_ref"]:
         x.append(e.let(name, e.fld(e.v("sk"), name)))
     # the error
@@ -600,9 +591,7 @@ def client_body(e):
         )
         lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
     members = ["conn", "conn_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
-    members += [
-        f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["ref", "new"]
-    ] + ["error_fields_own", "error_fields_raw"]
+    members += [f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["ref", "new"]]
     members += ["buf", "fields", "rows", "error_fields"]
     members += ["t_" + n for n in MODEL_TYPES] + [f"v_{u}_{v}" for u, v in VARIANTS]
     members += [name for name, *_ in fns if name in ("connect", "query", "close")]

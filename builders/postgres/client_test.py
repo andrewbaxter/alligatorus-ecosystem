@@ -89,7 +89,7 @@ def module(e):
 
     def server_error(ok, body, sqlstate):
         """Statements: `body` must throw `server` whose field 'C' is `sqlstate`; `ok` (an i1 binding) says so. The
-        fields are adopted from the error and read by popping them (an element holding a struct cannot be bound in
+        fields are moved out of the error and read by popping them (an element holding a struct cannot be bound in
         place)."""
         fields = e.v("__f")
         return [
@@ -100,13 +100,13 @@ def module(e):
                     "__err",
                     pg("error"),
                     e.match_of(
-                        e.v("__err"),
+                        e.call(e.fld(e.v("__err"), "move"), e.tup()),
                         "__p",
                         e.seq(),
                         (
                             "server",
                             e.seq(
-                                e.let("__f", mb.as_(e.fld(e.v("__p"), "fields"), pg("error_fields_own"))),
+                                e.let("__f", e.call(e.fld(e.fld(e.v("__p"), "fields"), "move"), e.tup())),
                                 mb.labeled(
                                     "__pop",
                                     e.foreach(
