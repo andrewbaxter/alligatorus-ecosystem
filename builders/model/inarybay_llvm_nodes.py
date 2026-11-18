@@ -274,10 +274,11 @@ def _boxed(e, net_expr, x):
     )
 
 
-def _unboxed(e, x):
-    """Snippet: the value a holder stores as the box `x`, in place (the box's one element: a borrow of the box
-    reads as a borrow of the value)."""
-    return e.call(e.fld(x, "get"), e.tup())
+def _unboxed(e, net_expr, x):
+    """Snippet: the value a holder stores as the box `x` (the net's), in place: the box's element as the one type the
+    net's value is lent as (its netinfo's `lent`: a borrow of it when it drops), which a payload binding holds."""
+    lent = e.call_m0(e.call_m(e.v("codec"), "info", net_expr), "lent")
+    return e.mb.as_(e.call(e.fld(x, "get"), e.tup()), e.lower(lent))
 
 
 def _elem_lets(e, elem_expr, var="elem"):
@@ -1643,7 +1644,7 @@ def _write_arms(e):
                                 (
                                     e.mb.str("some"),
                                     e.seq(
-                                        e.mb.bind_key(lo(e, "elem_rk"), _unboxed(e, e.v("__ob0"))),
+                                        e.mb.bind_key(lo(e, "elem_rk"), _unboxed(e, e.v("elem_rnet"), e.v("__ob0"))),
                                         e.let("__ob", _run(e, "elem", True)),
                                         _seg_set(e, e.v("__ob")),
                                         e.let("__pr", _true(e)),
@@ -1939,7 +1940,9 @@ def _enum_write(e):
     def by_box(mk):
         """Host: the case with the payload read through its box when the variant's scope root net is held as one,
         else as it is (`mk(root)` the case over the root binding statement)."""
-        return e.if_else(_box_has(e, e.v("vs_rnet")), mk(root(lambda x: _unboxed(e, x))), mk(root(lambda x: x)))
+        return e.if_else(
+            _box_has(e, e.v("vs_rnet")), mk(root(lambda x: _unboxed(e, e.v("vs_rnet"), x))), mk(root(lambda x: x))
+        )
 
     def lit_tag(kind):
         return [e.let("__tv", _const_value(e, kind, "tt")), _A(e, "p_tag", e.v("__tv"), True)]
