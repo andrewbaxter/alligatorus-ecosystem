@@ -173,6 +173,8 @@ PROJECTS = {
     "core": [
         ("meta.atz", "meta", ()),
         ("srcmap.atz", "srcmap", ()),
+        ("srcmap-wasm.atz", "srcmap_wasm", ()),
+        ("srcmap-wasm-test.atz", "srcmap_wasm_test", ()),
         ("values.atz", "values", ()),
         ("elem-view.atz", "elem_view", ()),
         ("errs.atz", "errs", ()),

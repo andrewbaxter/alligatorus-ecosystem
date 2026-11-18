@@ -6,14 +6,14 @@ instead (no index.html): main.js exports `start({root, host, wasm})`, which give
 `_start(root)` with an owned handle of the element `root`.
 
 The llvm IR is compiled and linked by the configuration's driver (wasi-libc's reactor: the loader calls
-`_initialize` before anything else) with its DWARF line table, whose lines are frame indices plus one; `WASM_MAP`
-turns that table into the map (a segment per row at the row's offset in the module: the code section's payload offset
-plus the row's address; a row of another file, of line 0 or ending a sequence ends a range), then strips the DWARF
-and names the map in the module's `sourceMappingURL` section. Needs llvm-readobj, llvm-dwarfdump, llvm-objcopy and
-awk on PATH.
+`_initialize` before anything else) with its DWARF line table, whose lines are frame indices plus one; srcmap-wasm.atz
+then turns that table into the map (a segment per row at the row's offset in the module: the code section's payload
+offset plus the row's address; a row of another file, of line 0 or ending a sequence ends a range), strips the DWARF
+and names the map in the module's `sourceMappingURL` section, in the build step itself.
 """
 
 from .. import target_mb as tm
+from ..core import srcmap_wasm
 from . import webidl_hooks
 from .webidl_js import h_members, jsc
 from ..target_mb import errs_t, module_must, p_, ty
@@ -29,49 +29,17 @@ HTML = """<!doctype html>
 # What the browser module exports beside the memory: the function table's name (wasm-ld's).
 TABLE = "__indirect_function_table"
 
-# The llvm module's build (`sh -c`, its arguments the driver, the driver's arguments and the libraries): app.ll
-# compiled and linked into linked.wasm, the line table of frames.json read into main.wasm.map, main.wasm the module
-# without its DWARF and with the map's URL.
-WASM_MAP = r"""set -eu
+# The llvm module's link (`sh -c`, its arguments the driver, the driver's arguments and the libraries): app.ll
+# compiled and linked into linked.wasm.
+LINK = r"""set -eu
 cc="$1"
 shift
 "$cc" -O2 "$@" app.ll -o linked.wasm
-off="$(llvm-readobj --sections linked.wasm | awk '/Type: CODE/ { code = 1 } code && /Offset:/ { print $2; exit }')"
-llvm-dwarfdump --debug-line linked.wasm | awk -v off="$off" '
-function hex(s,    i, n) {
-    n = 0
-    s = tolower(substr(s, 3))
-    for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
-    return n
-}
-/^debug_line\[/ { split("", names); fi = -1 }
-/^file_names\[/ { fi = $0; sub(/^file_names\[ */, "", fi); sub(/\].*/, "", fi) }
-/^ +name: "/ && fi != -1 { n = $0; sub(/^ +name: "/, "", n); sub(/"$/, "", n); names[fi] = n; fi = -1 }
-/^0x[0-9a-f]+ / {
-    a = off + hex($1)
-    if ($0 ~ / end_sequence/ || $2 == 0 || names[$4] != "frames.json") at[a] = -1
-    else at[a] = $2 - 1
-}
-END { for (a in at) print a, at[a] }
-' | sort -n -k1,1 | awk '
-BEGIN { B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; pc = 0; pl = 0; out = "" }
-function vlq(v,    s, d) {
-    v = v < 0 ? -2 * v + 1 : 2 * v
-    s = ""
-    do { d = v % 32; v = int(v / 32); if (v > 0) d += 32; s = s substr(B, d + 1, 1) } while (v > 0)
-    return s
-}
-{
-    seg = vlq($1 - pc)
-    pc = $1
-    if ($2 >= 0) { seg = seg "A" vlq($2 - pl) "A"; pl = $2 }
-    out = out (NR > 1 ? "," : "") seg
-}
-END { printf "{\"version\":3,\"sources\":[\"frames.json\"],\"names\":[],\"mappings\":\"%s\"}\n", out }
-' > main.wasm.map
-printf '\015main.wasm.map' > url.bin
-llvm-objcopy --strip-debug --add-section=sourceMappingURL=url.bin linked.wasm main.wasm
 """
+
+# The linked module's map, named in it by its sourceMappingURL, and the map's one source (the frame sidecar).
+MAP = "main.wasm.map"
+FRAMES = "frames.json"
 
 
 def _bytes_t(e):
@@ -135,9 +103,9 @@ def _declare(e, body, start_params):
 
 
 def _exec_files(e, body):
-    """Runs the driver and `WASM_MAP` over `arg` into `r`, the run whose dir holds main.wasm and main.wasm.map."""
+    """Runs the driver and `LINK` over `arg` into `r`, the run whose dir holds linked.wasm."""
     config = e.lower(e.fld(e.v("target"), "config"))
-    body.append(e.let("args", e.str_list(e.s("-c"), e.s(WASM_MAP), e.s("sh"), e.fld(config, "cc"))))
+    body.append(e.let("args", e.str_list(e.s("-c"), e.s(LINK), e.s("sh"), e.fld(config, "cc"))))
     body.append(e.foreach(e.fld(config, "cc_args"), "ca", tm.push(e, e.v("args"), e.v("ca"))))
     body.append(
         e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l"))))
@@ -163,23 +131,34 @@ def _exec_files(e, body):
 
 
 def _assemble(e, body):
-    """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`."""
+    """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`: the linked module read back and handed
+    to srcmap-wasm.atz."""
     _exec_files(e, body)
-    for var, name in [("wasm_bytes", "main.wasm"), ("wasm_map", "main.wasm.map")]:
-        body.append(e.let(var + "_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s(name))))
-        body.append(
-            e.let(
-                var,
-                e.call_m(
-                    e.v(var + "_f"),
-                    "read",
+    body.append(e.let("linked_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("linked.wasm"))))
+    linked = e.call_m(
+        e.v("linked_f"),
+        "read",
+        e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("linked_f"), "len"))),
+    )
+    sw = e.v("srcmap_wasm")
+    body.append(
+        e.let(
+            "built",
+            e.call(
+                e.lower(e.fld(sw, "build")),
+                e.mb.as_(
                     e.rec(
-                        e.p("offset", e.int_of(0)),
-                        e.p("len", e.fld(e.v(var + "_f"), "len")),
+                        e.p("wasm", e.mb.as_(linked, e.list_type(e.mb.types_byte()))),
+                        e.p("source", e.s(FRAMES)),
+                        e.p("url", e.s(MAP)),
                     ),
+                    e.lower(e.fld(sw, "input_t")),
                 ),
-            )
+            ),
         )
+    )
+    body.append(e.let("wasm_bytes", e.mb.as_(e.fld(e.v("built"), "wasm"), _bytes_t(e))))
+    body.append(e.let("wasm_map", e.call(e.mb.eval_str_utf8(), e.fld(e.v("built"), "map"))))
 
 
 def _module(e, body):
@@ -312,8 +291,8 @@ def _dir(e, html):
             e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "frames")),
         ),
         e.p("main.wasm", e.v("wasm_bytes")),
-        e.p("main.wasm.map", e.v("wasm_map")),
-        e.p("frames.json", e.call(e.mb.eval_str_utf8(), e.fld(e.v("arg"), "frames"))),
+        e.p(MAP, e.v("wasm_map")),
+        e.p(FRAMES, e.call(e.mb.eval_str_utf8(), e.fld(e.v("arg"), "frames"))),
     ]
     return e.call(e.mb.builtin("dir"), e.map_new(e.mb.types_string(), _bytes_t(e), *entries))
 
@@ -364,6 +343,7 @@ def module(e):
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
     top.append(e.let("target", e.import_local("llvm", "llvm-ir-22.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-js.atz")))
+    top.append(e.let("srcmap_wasm", e.import_local("srcmap_wasm", srcmap_wasm.FILE)))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
