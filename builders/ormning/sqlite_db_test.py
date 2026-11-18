@@ -1,11 +1,13 @@
 """good-ormning-sqlite-db-<case>.atz: one of the crate's sqlite integration tests (sqlite_db_spec.py, `case_name`) on a
-real database, an llvm app over sqlite-3.51.atz (tests/ormning/good-ormning-sqlite-db-<case>.att runs it). At compile time good-ormning-sqlite.atz builds each case's versions and queries; the
-migration statements (one text per version, run with `exec`) and the query texts become constant texts of the app,
-and each parameter is bound by its placeholder name (`?N`, from the built query's parameters). At run time every
-case runs on a fresh in-memory database; a failed check prints `fail <case>: <check>` and counts, an SQLite failure
-prints `fail <case>: threw` and counts (a query expected to fail is run in its own catch). The exit status is the number of failures.
+real database, an llvm app over sqlite-3.51.atz (tests/ormning/good-ormning-sqlite-db-<case>.att runs it). At compile
+time good-ormning-sqlite.atz builds each case's versions and queries; the migration statements (one text per version,
+run with `exec`) and the query texts become constant texts of the app, and each parameter is bound by its placeholder
+name (`?N`, from the built query's parameters). At run time every case runs on a fresh in-memory database; a failed
+check prints `fail <case>: <check>` and counts, an SQLite failure prints `fail <case>: threw` and counts (a query
+expected to fail is run in its own catch). The exit status is the number of failures.
 Each case's connection has sqlite-rarray-3.51.atz's `rarray` module registered, and an array parameter value is an
-array of its elements bound with `bind_array`, as the crate binds its `Rc<Vec<Value>>` arrays.
+array of its elements (built as a `values`, then shared with `new`) bound with `bind_array`, as the crate binds its
+`Rc<Vec<Value>>` arrays.
 """
 
 from ..apps import func, llvm_setup, main_func
@@ -35,7 +37,10 @@ class CaseDb(Case):
         if x[0] == "agg":
             e, mb = self.e, self.mb
             _, call, filter_, order = x
-            c = lambda k: e.fld(e.v("call"), k)
+
+            def c(k):
+                return e.fld(e.v("call"), k)
+
             et = self.lib("expr", "type")
             order_by = e.list_new(
                 self.lib("expr", "order_by_type"),
@@ -159,7 +164,10 @@ def _host(e, c, case, texts):
     mig = {"init": texts.add(), "set": texts.add(), "get": texts.add()}
     for number, _ in case["versions"]:
         mig[number] = texts.add()
-    script = lambda stmts: e.join(stmts, ";\n")
+
+    def script(stmts):
+        return e.join(stmts, ";\n")
+
     ok = [
         e.push(e.v(qs), script(e.fld(e.v("m"), "init"))),
         e.push(e.v(qs), e.fld(e.v("m"), "set_version")),
@@ -212,14 +220,30 @@ def module(e, case_name):
             )
         return literals[text]
 
-    lo = lambda name: e.lower(e.v(name))
-    sq = lambda name: e.lower(e.fld(e.v("sq"), name))
-    i32 = lambda n: e.mb.as_(e.n(n), lo("t_i32"))
-    i64 = lambda n: e.mb.as_(e.n(n), lo("t_i64"))
-    text = lambda name: e.mb.as_(e.call(lo(name), e.tup()), sq("bytes_of"))
-    call = lambda name, *args: e.call(sq(name), args[0] if len(args) == 1 else e.tup(*args))
-    ra = lambda name, *args: e.call(e.lower(e.fld(e.v("rarray"), name)), args[0] if len(args) == 1 else e.tup(*args))
-    rm = lambda name, *args: e.call(e.lower(e.fld(e.v("ra"), name)), args[0] if len(args) == 1 else e.tup(*args))
+    def lo(name):
+        return e.lower(e.v(name))
+
+    def sq(name):
+        return e.lower(e.fld(e.v("sq"), name))
+
+    def i32(n):
+        return e.mb.as_(e.n(n), lo("t_i32"))
+
+    def i64(n):
+        return e.mb.as_(e.n(n), lo("t_i64"))
+
+    def text(name):
+        return e.mb.as_(e.call(lo(name), e.tup()), sq("bytes_of"))
+
+    def call(name, *args):
+        return e.call(sq(name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def ra(name, *args):
+        return e.call(e.lower(e.fld(e.v("rarray"), name)), args[0] if len(args) == 1 else e.tup(*args))
+
+    def rm(name, *args):
+        return e.call(e.lower(e.fld(e.v("ra"), name)), args[0] if len(args) == 1 else e.tup(*args))
+
     puts = e.lower(e.fld(e.v("c"), "puts"))
 
     case_names = []
@@ -256,7 +280,7 @@ def module(e, case_name):
             return out
 
         def push(arr, value):
-            """Appends `value` (a spec value) to the array `arr`."""
+            """Appends `value` (a spec value) to the array elements `arr`."""
             if value is None:
                 return ra("push_null", arr)
             if isinstance(value, bool) or isinstance(value, int):
@@ -277,8 +301,9 @@ def module(e, case_name):
                 return [call("bind_double", stmt, idx, e.mb.as_(e.n(value), e.fld(e.lower(e.v("llvm")), "f64")))]
             if isinstance(value, tuple) and value[0] == "array":
                 return [
-                    e.let(arr, ra("new", e.tup())),
-                    *[push(e.v(arr), x) for x in value[1]],
+                    e.let(arr + "_v", ra("values_new", e.tup())),
+                    *[push(e.v(arr + "_v"), x) for x in value[1]],
+                    e.let(arr, ra("new", e.call(e.fld(e.v(arr + "_v"), "move"), e.tup()))),
                     rm("bind_array", stmt, idx, e.v(arr)),
                 ]
             if isinstance(value, tuple):

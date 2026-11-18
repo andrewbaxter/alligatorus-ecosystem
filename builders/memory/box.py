@@ -12,11 +12,15 @@ values.atz's `size` and `align` aspects and may not be a borrow type):
 - dropping the owner drops the element (when its type drops) and frees the block.
 Neither the adopting type nor the unowned handle type is exported: no pointer becomes a box (or a shared owner) but
 through `new` (or `clone`), so the block is always one this module allocated and initialized.
-`shared.type(elem)` yields `{type, ref, mut, new, clone}`: the block holds a count (i32, single-threaded) before the
-element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow of a shared value, counts one more and yields another owner; `get()` is
-the element's shared in-place use whatever the receiver (owners share it); dropping an owner counts one less and, at
-zero, drops the element and frees the block.
-The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`) are
+`shared.type(elem)` yields `{type, ref, mut, new, clone, count}`: the block holds a count (i32, single-threaded)
+before the element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow
+of a shared value, counts one more and yields another owner; `count(r)` is the number of owners (an i32, rusqlite's
+`Rc::strong_count`); `get()` is the element's shared in-place use whatever the receiver (owners share it); dropping an
+owner counts one less and, at zero, drops the element and frees the block. A sys layer handing an owner to C gives it
+up with destructor-sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting the pointer
+as `destructor.owner_parts(type).own` (its drop releases that count).
+The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`,
+`_count`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
 """
 
@@ -148,6 +152,11 @@ def _clone_body(e):
         e.mb.set(_count(e, e.v("b")), e.mb.operator_add(_count(e, e.v("b")), e.n(1))),
         e.ret(e.v("b")),
     )
+
+
+def _count_body(e):
+    """count(r) -> i32: over a borrow of a shared value, its owners (rusqlite's `Rc::strong_count`)."""
+    return e.seq(e.ret(_count(e, tm.sys_raw(e, e.v("r"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD)))))
 
 
 def _guard_body(e, kind):
@@ -310,6 +319,20 @@ def _host(e, tg, variant, label, out):
             )
         )
         results.append(("clone", e.v("clone")))
+        out.append(
+            e.let(
+                "count",
+                func_dep(
+                    e,
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                    e.cat(e.v("name"), e.s("_count")),
+                    ("r",),
+                    fn_t([e.fld(e.v("owned_r"), "ref")], e.v("i32")),
+                    e.stage(_count_body(e)),
+                ),
+            )
+        )
+        results.append(("count", e.v("count")))
     if variant == CELL:
         out += _guards(e, label, fn_t)
         results += [("read", e.v("read")), ("write", e.v("write"))]
@@ -450,7 +473,7 @@ def module(e, variant=BOX):
     ]
     _host(e, tg, variant, label, parts)
     spec = [("type", "type"), ("ref", "type"), ("mut", "type"), ("new", "wrapper")]
-    spec += [("clone", "wrapper")] if variant == SHARED else []
+    spec += [("clone", "wrapper"), ("count", "wrapper")] if variant == SHARED else []
     if variant == CELL:
         spec += [("read", "wrapper"), ("write", "wrapper")]
         spec += [(n, "type") for n in ["reader", "reader_ref", "writer", "writer_ref", "writer_mut"]]

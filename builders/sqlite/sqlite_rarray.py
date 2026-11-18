@@ -3,43 +3,47 @@ SQLite's carray extension) for the llvm target, over sqlite-raw-3.51.atz and sql
 values of an array bound as a statement parameter as rows, `select value from rarray(?1)` or
 `x in rarray(?1)`.
 
-The array (rusqlite's `Rc<Vec<Value>>`) is a reference-counted heap block of typed elements, each NULL, an integer
-(`i64`), a real (`f64`), a text or a blob (the text and blob bytes copied into the array). `array` is a destructor.atz
-type over `ptr(void)`: a binding holding one drops its reference when dropped, and the array is freed (its copies
-with it) when its last reference is dropped. `own_array`, `array_ref` and `array_mut` are its adopting and borrow
-types. A bound array is one more reference, which SQLite drops when the statement is finalized, rebound or its
-bindings cleared, so an array and the statements it is bound to drop in any order.
+The array is rusqlite's `Rc<Vec<Value>>`, built in two phases: `values` (vec-llvm.atz's vec of elements, each a
+record `{kind, int, real, bytes}`: NULL, an integer (`i64`), a real (`f64`), a text or a blob (the bytes an owned
+byte vec, copied in)) is filled, then moved into `new`, which shares it (shared-llvm.atz): `array` is the shared
+owner, read-only from then on; it is freed (its elements with it) when its last owner drops. `array_ref`,
+`values_ref` and `values_mut` are the borrows. A bound array is one more owner, which SQLite drops when the
+statement is finalized, rebound or its bindings cleared, so an array and the statements it is bound to drop in any
+order; a cursor reading one holds an owner of its own while it scans.
 
 The module record (no target module argument: these are dependencies, `func_dep`):
-- `new(())`: an empty array, as an owned `array`.
-- `push_null(a)`, `push_int64(a, v)` (`i64`), `push_double(a, v)` (`f64`), `push_text(a, b)` and `push_blob(a, b)`
-  (sqlite-3.51.atz's `bytes`, copied) append an element to the array `a` (an `array_mut`); an empty text or blob is
-  the empty text or blob, never NULL.
-- `len(a)` (`i64`): the number of elements; `refs(a)` (`i64`): the number of references to the array (the owned
-  binding's and one per statement parameter it is bound to; rusqlite's `Rc::strong_count`).
+- `values_new(())`: no elements, as an owned `values`.
+- `push_null(vs)`, `push_int64(vs, v)` (`i64`), `push_double(vs, v)` (`f64`), `push_text(vs, b)` and
+  `push_blob(vs, b)` (sqlite-3.51.atz's `bytes`, copied) append an element to `vs` (a `values_mut`); an empty text or
+  blob is the empty text or blob, never NULL.
+- `new(vs)`: the elements `vs` (moved) as an owned `array`.
+- `len(a)` (`i64`): the number of elements; `refs(a)` (`i64`): the number of owners of the array (the bindings', one
+  per statement parameter it is bound to, one per cursor reading it; rusqlite's `Rc::strong_count`, shared's
+  `count`).
 - `module(ll)` (`ll` the llvm module of the app) defines the virtual table's methods (C functions SQLite calls) and
   its `sqlite3_module` (a constant struct) in `ll`, and yields `{register, bind_array}`, functions of `ll`:
   `register(db)` (`db` sqlite-3.51.atz's `db_ref`) registers the eponymous-only module `rarray` on the connection
   (`sqlite3_create_module_v2`), and `bind_array(s, i, a)` (`s` a `stmt_mut`, `i` an `i32`, `a` an `array_ref`)
-  binds the array to parameter `i` (`sqlite3_bind_pointer` under the pointer type `rarray`, its destructor dropping
-  the reference); both throw the SQLite result code (an `i32`), `bind_array` `result_range` for an index out of
-  range.
+  binds the array to parameter `i` (`sqlite3_bind_pointer` under the pointer type `rarray`: a clone given up to
+  SQLite with destructor-sys.atz's `forget`, its destructor adopting it back and dropping it); both throw the
+  SQLite result code (an `i32`), `bind_array` `result_range` for an index out of range.
 
 The table is rusqlite's: `create table x(value, pointer hidden)`, eponymous only (`xCreate` NULL, `xConnect`
 declaring the table). The query planner's `xBestIndex` takes a usable `pointer = ?` constraint as the filter's one
 argument (cost 1, 100 rows, index 1), else plans a full scan of nothing (cost and rows 2147483647, index 0);
 `xFilter` reads the array with `sqlite3_value_pointer` under the pointer type `rarray` (a parameter holding anything
-else is no array: no rows), and the cursor yields one row per element, `rowid` from 1, `value` the element (a text or
-blob copied by SQLite, the empty blob as a zero-length blob) and `pointer` NULL. The table and cursor blocks come
-from `sqlite3_malloc64` (a failed allocation is `result_nomem` to SQLite); the array's from libc, where a failed
-allocation traps.
+else is no array: no rows) and keeps a clone of it (released by the next `xFilter` and by `xClose`), and the cursor
+yields one row per element, `rowid` from 1, `value` the element (a text or blob copied by SQLite, the empty blob as
+a zero-length blob) and `pointer` NULL. The table and cursor blocks come
+from `sqlite3_malloc64` (a failed allocation is `result_nomem` to SQLite); the array's from libc (its vecs and
+shared block), where a failed allocation traps.
 """
 
 from ..apps import func as func_fn
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
-from ..memory import destructor
-from ..target_mb import TargetLlvm, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, sys_raw, up
+from ..memory import box, destructor
+from ..target_mb import TargetLlvm, conv, errs_t, lib_func_dep, ptr_at, sys_forget, up
 from . import sqlite, sqlite_raw
 
 FILE = "sqlite-rarray-3.51.atz"
@@ -54,13 +58,15 @@ SCHEMA = "CREATE TABLE x(value,pointer hidden)"
 # Column numbers: the value, the hidden pointer argument
 _COLUMN_POINTER = 1
 
-# (struct, [(field, type binding)]): the element, the array's header block, SQLite's table and cursor bases (the
-# cursor with the scan's state after it), the planner's structures
+# The element: SQLite's datatype code, the integer, the real, the text or blob bytes (an owned byte vec, empty for the
+# other kinds).
+_VALUE = [("kind", "t_i32"), ("int", "t_i64"), ("real", "t_f64"), ("bytes", "bytes_vec")]
+
+# (struct, [(field, type binding)]): SQLite's table and cursor bases (the cursor with the scan's state after it: the
+# row and the cursor's own owner of the array, a block pointer, null for none), the planner's structures
 _STRUCTS = [
-    ("rarray_value", [("kind", "t_i32"), ("len", "t_i32"), ("int", "t_i64"), ("real", "t_f64"), ("data", "t_pu8")]),
-    ("rarray_array", [("refs", "t_i64"), ("len", "t_i64"), ("cap", "t_i64"), ("items", "t_pvalue")]),
     ("sqlite3_vtab", [("pModule", "t_pv"), ("nRef", "t_i32"), ("zErrMsg", "t_pu8")]),
-    ("rarray_cursor", [("pVtab", "t_pv"), ("row_id", "t_i64"), ("arr", "t_parray")]),
+    ("rarray_cursor", [("pVtab", "t_pv"), ("row_id", "t_i64"), ("arr", "t_pv")]),
     ("sqlite3_index_constraint", [("iColumn", "t_i32"), ("op", "t_u8"), ("usable", "t_u8"), ("iTermOffset", "t_i32")]),
     ("sqlite3_index_constraint_usage", [("argvIndex", "t_i32"), ("omit", "t_u8")]),
     (
@@ -85,8 +91,6 @@ _STRUCTS = [
 
 # Each struct's pointer type is bound as `t_p<suffix>`, right after the struct (before the structs that refer to it).
 _PTRS = {
-    "rarray_value": "value",
-    "rarray_array": "array",
     "sqlite3_vtab": "vtab",
     "rarray_cursor": "cursor",
     "sqlite3_index_constraint": "constraint",
@@ -126,9 +130,7 @@ _METHODS = [
 # Value kinds: SQLite's fundamental datatype codes
 _KINDS = {name: code for name, code in sqlite_raw.TYPES}
 
-# The size of an element and of the header, table and cursor blocks, in bytes (64-bit layouts).
-_VALUE_SIZE = 32
-_ARRAY_SIZE = 32
+# The size of the table and cursor blocks, in bytes (64-bit layouts).
 _VTAB_SIZE = 24
 _CURSOR_SIZE = 24
 
@@ -175,152 +177,80 @@ def _text(e, d, name):
     return e.mb.field(e.call(_lo(e, name, d), e.tup()), e.n(0))
 
 
-def _raw_arr(e, a):
-    """The header of the array `a` (an owned array's borrow), as a pointer."""
-    return _cast(e, 1, sys_raw(e, a, up(e, e.fld(e.v("destructor"), "raw_key"), 1)), "t_parray")
+def _adopt(e, ptr, d):
+    """The block pointer `ptr` (`ptr(void)`) of an array owner given up with `forget`, adopted back as an owner (its
+    drop releases that owner's count)."""
+    return e.mb.as_(e.mb.as_(ptr, _lo(e, "array_raw", d)), _lo(e, "array_own", d))
 
 
-def _release(e, d):
-    """The body of `release(p)`: drops one reference to the array at `p` (`ptr(void)`), freeing it and its copies
-    with the last."""
-    arr = e.v("arr")
-    item = e.v("item")
-    return e.seq(
-        e.let("arr", _cast(e, d, e.v("p"), "t_parray")),
-        e.mb.set(_at(e, arr, "refs"), e.mb.operator_sub(_at(e, arr, "refs"), e.n(1))),
-        e.if_only(
-            e.eq(_at(e, arr, "refs"), e.n(0)),
-            e.seq(
-                e.let("i", _i64(e, d, 0)),
-                e.mb.labeled(
-                    "items",
-                    e.foreach(
-                        _TG.loop(e, d),
-                        "_",
-                        e.seq(
-                            e.if_only(e.eq(e.v("i"), _at(e, arr, "len")), e.mb.return_label("items")),
-                            e.let("item", _elem(e, _at(e, arr, "items"), e.v("i"))),
-                            e.if_only(
-                                e.not_(e.eq(_at(e, item, "data"), _lo(e, "null_pu8", d))),
-                                _TG.free(e, _cast(e, d, _at(e, item, "data"), "t_pv"), d),
-                            ),
-                            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
-                        ),
-                    ),
-                ),
-                e.if_only(
-                    e.not_(e.eq(_at(e, arr, "items"), _lo(e, "null_pvalue", d))),
-                    _TG.free(e, _cast(e, d, _at(e, arr, "items"), "t_pv"), d),
-                ),
-                _TG.free(e, e.v("p"), d),
-            ),
+def _forget(e, owner, d):
+    """The owner binding `owner` given up (destructor-sys's `forget`): its block pointer, its count with it."""
+    return sys_forget(e, owner, up(e, e.fld(e.v("destructor"), "forget_key"), d))
+
+
+def _values(e, h):
+    """The elements (the shared vec, borrowed shared) of the array `h` (a borrow, an owner or the raw handle)."""
+    return e.call(e.fld(h, "get"), e.tup())
+
+
+def _value(e, kind, d, int_=None, real=None, bytes_=None):
+    """An element of the kind `kind`: its integer, real and bytes (an owned byte vec), each zero or empty when not
+    given."""
+    return e.mb.as_(
+        e.rec(
+            p("kind", _i32(e, d, _KINDS[kind])),
+            p("int", _i64(e, d, 0) if int_ is None else int_),
+            p("real", e.mb.as_(e.n(0.0), _lo(e, "t_f64", d)) if real is None else real),
+            p("bytes", e.call(_lo(e, "bytes_vec_new", d), e.tup()) if bytes_ is None else bytes_),
         ),
+        _lo(e, "t_value", d),
     )
 
 
-def _push(e, kind, *sets):
-    """The body of a push of an element of the kind `kind` onto `a`: room made (the capacity doubled, from 4), the
-    element's `kind` set, then each of `sets(item)`."""
-    arr = e.v("arr")
-    return e.seq(
-        e.let("arr", _raw_arr(e, e.v("a"))),
-        e.if_only(
-            e.eq(_at(e, arr, "len"), _at(e, arr, "cap")),
-            e.seq(
-                e.let("cap", _i64(e, 1, 4)),
-                e.if_only(
-                    e.not_(e.eq(_at(e, arr, "cap"), e.n(0))),
-                    e.mb.set(e.v("cap"), e.mb.operator_mul(_at(e, arr, "cap"), e.n(2))),
-                ),
-                e.let(
-                    "grown",
-                    _realloc(
-                        e,
-                        _cast(e, 1, _at(e, arr, "items"), "t_pv"),
-                        e.call(e.fld(e.mb.operator_mul(e.v("cap"), e.n(_VALUE_SIZE)), "wrap"), _lo(e, "t_u64", 1)),
-                    ),
-                ),
-                e.mb.set(_at(e, arr, "items"), _cast(e, 1, e.v("grown"), "t_pvalue")),
-                e.mb.set(_at(e, arr, "cap"), e.v("cap")),
-            ),
-        ),
-        e.let("item", _elem(e, _at(e, arr, "items"), _at(e, arr, "len"))),
-        e.mb.set(_at(e, e.v("item"), "kind"), _i32(e, 1, _KINDS[kind])),
-        e.mb.set(_at(e, e.v("item"), "len"), _i32(e, 1, 0)),
-        e.mb.set(_at(e, e.v("item"), "int"), _i64(e, 1, 0)),
-        e.mb.set(_at(e, e.v("item"), "real"), e.mb.as_(e.n(0.0), _lo(e, "t_f64", 1))),
-        e.mb.set(_at(e, e.v("item"), "data"), _lo(e, "null_pu8", 1)),
-        *[s(_at(e, e.v("item"), f)) for f, s in sets],
-        e.mb.set(_at(e, arr, "len"), e.mb.operator_add(_at(e, arr, "len"), e.n(1))),
-    )
+def _push(e, value, *pre):
+    """The body of a push onto `vs`: `pre` statements, then `value` appended."""
+    return e.seq(*pre, e.call(e.fld(e.v("vs"), "push"), value))
 
 
-def _realloc(e, ptr, size):
-    """`realloc(ptr, size)` (`size` a `u64`), or a trap when it fails."""
-    return alloc_or_trap(
+def _copied(e, kind):
+    """The body of a push of the bytes `b` (bound) as an element of the kind `kind`: a byte vec copy of them."""
+    return _push(
         e,
-        e.call(e.lower(e.fld(e.v("heap"), "realloc")), e.tup(ptr, size)),
-        _lo(e, "ptr_to_int", 1),
-        _lo(e, "t_i64", 1),
-        _TG.trap(e, 1),
+        _value(e, kind, 1, bytes_=e.call(e.fld(e.v("copy"), "move"), e.tup())),
+        e.let("copy", e.call(_lo(e, "bytes_vec_new", 1), e.tup())),
+        e.call(e.fld(e.v("copy"), "extend"), e.v("b")),
     )
 
 
-def _copy(e, b):
-    """The set of an element's bytes to a copy of the bytes `b` (bound): `len` and `data` (null for none)."""
-    n = e.fld(e.v(b), "len")
-
-    def data(place):
-        return e.if_only(
-            e.not_(e.eq(n, e.n(0))),
-            e.seq(
-                e.let("copy", _TG.malloc(e, n, 1)),
-                e.let(
-                    "copied",
-                    e.call(
-                        e.lower(e.fld(e.v("heap"), "memcpy")),
-                        e.tup(e.v("copy"), _cast(e, 1, e.fld(e.v(b), "data"), "t_pv"), _TG.size(e, n, 1)),
-                    ),
-                ),
-                e.mb.set(place, _cast(e, 1, e.v("copy"), "t_pu8")),
-            ),
-        )
-
-    return [("len", lambda place: e.mb.set(place, n)), ("data", data)]
+def _wide(e, n, d):
+    """The i32 `n` as an i64."""
+    return e.call(e.fld(e.mb.as_(n, _lo(e, "t_i32", d)), "wrap"), _lo(e, "t_i64", d))
 
 
 def _fns(e):
     """(name, parameter names, parameter type bindings, result type binding, body): the module's dependencies."""
-    pushes = [
-        ("push_null", [], [], "null", []),
-        ("push_int64", ["v"], ["t_i64"], "integer", [("int", lambda place: e.mb.set(place, e.v("v")))]),
-        ("push_double", ["v"], ["t_f64"], "float", [("real", lambda place: e.mb.set(place, e.v("v")))]),
-        ("push_text", ["b"], ["bytes"], "text", _copy(e, "b")),
-        ("push_blob", ["b"], ["bytes"], "blob", _copy(e, "b")),
-    ]
-    fns = []
-    fns.append(
+    fns = [
+        ("push_null", ["vs"], ["values_mut"], "t_void", _push(e, _value(e, "null", 1))),
+        (
+            "push_int64",
+            ["vs", "v"],
+            ["values_mut", "t_i64"],
+            "t_void",
+            _push(e, _value(e, "integer", 1, int_=e.v("v"))),
+        ),
+        ("push_double", ["vs", "v"], ["values_mut", "t_f64"], "t_void", _push(e, _value(e, "float", 1, real=e.v("v")))),
+        ("push_text", ["vs", "b"], ["values_mut", "bytes"], "t_void", _copied(e, "text")),
+        ("push_blob", ["vs", "b"], ["values_mut", "bytes"], "t_void", _copied(e, "blob")),
         (
             "new",
-            [],
-            [],
+            ["vs"],
+            ["values"],
             "array",
-            e.seq(
-                e.let("blk", _TG.malloc(e, e.n(_ARRAY_SIZE), 1)),
-                e.let("arr", _cast(e, 1, e.v("blk"), "t_parray")),
-                e.mb.set(_at(e, e.v("arr"), "refs"), _i64(e, 1, 1)),
-                e.mb.set(_at(e, e.v("arr"), "len"), _i64(e, 1, 0)),
-                e.mb.set(_at(e, e.v("arr"), "cap"), _i64(e, 1, 0)),
-                e.mb.set(_at(e, e.v("arr"), "items"), _lo(e, "null_pvalue", 1)),
-                e.let("h", e.mb.as_(e.v("blk"), _lo(e, "own_array", 1))),
-                e.ret(e.call(e.fld(e.v("h"), "move"), e.tup())),
-            ),
-        )
-    )
-    for name, params, types, kind, sets in pushes:
-        fns.append((name, ["a"] + params, ["array_mut"] + types, "t_void", _push(e, kind, *sets)))
-    for name in ["len", "refs"]:
-        fns.append((name, ["a"], ["array_ref"], "t_i64", e.seq(e.ret(_at(e, _raw_arr(e, e.v("a")), name)))))
+            e.seq(e.ret(e.call(_lo(e, "array_new", 1), e.call(e.fld(e.v("vs"), "move"), e.tup())))),
+        ),
+        ("len", ["a"], ["array_ref"], "t_i64", e.seq(e.ret(_wide(e, e.fld(_values(e, e.v("a")), "len"), 1)))),
+        ("refs", ["a"], ["array_ref"], "t_i64", e.seq(e.ret(_wide(e, e.call(_lo(e, "array_count", 1), e.v("a")), 1)))),
+    ]
     return fns
 
 
@@ -340,7 +270,10 @@ def _ok(e):
 
 def _methods(e):
     d = _D
-    lo = lambda name: _lo(e, name, d)
+
+    def lo(name):
+        return _lo(e, name, d)
+
     cur = e.v("cur")
 
     def cursor():
@@ -410,49 +343,69 @@ def _methods(e):
         _ok(e),
     )
 
+    def held():
+        """The cursor's array (its owner's raw handle), bound as `h`."""
+        return e.let("h", e.mb.as_(_at(e, cur, "arr"), lo("array_raw")))
+
+    def has_array():
+        return e.not_(e.eq(_at(e, cur, "arr"), lo("null_pv")))
+
+    def release():
+        """The cursor's owner of its array (if any) dropped."""
+        return e.if_only(
+            has_array(),
+            e.seq(e.let("__held", _adopt(e, _at(e, cur, "arr"), d)), e.mb.set(_at(e, cur, "arr"), lo("null_pv"))),
+        )
+
     def row_len():
         """The cursor's array's length (0 for none), bound as `n`."""
         return [
             e.let("n", _i64(e, d, 0)),
-            e.if_only(
-                e.not_(e.eq(_at(e, cur, "arr"), lo("null_parray"))),
-                e.mb.set(e.v("n"), _at(e, _at(e, cur, "arr"), "len")),
-            ),
+            e.if_only(has_array(), e.seq(held(), e.mb.set(e.v("n"), _wide(e, e.fld(_values(e, e.v("h")), "len"), d)))),
         ]
 
-    item = e.v("item")
+    def item(field, *more):
+        """The field `field` (then each of `more`) of the cursor's row's element (`h` and `row` bound)."""
+        place = e.fld(e.call(e.fld(_values(e, e.v("h")), "at"), e.v("row")), field)
+        for f in more:
+            place = e.fld(place, f)
+        return place
+
     transient = conv(e, lo("int_to_ptr"), _i64(e, d, -1), lo("t_pv"))
     column = e.seq(
         cursor(),
         e.if_only(e.eq(e.v("i"), e.n(_COLUMN_POINTER)), _ok(e)),
-        e.if_only(e.eq(_at(e, cur, "arr"), lo("null_parray")), _ok(e)),
+        e.if_only(e.not_(has_array()), _ok(e)),
+        held(),
         e.let(
-            "item",
-            _elem(e, _at(e, _at(e, cur, "arr"), "items"), e.mb.operator_sub(_at(e, cur, "row_id"), e.n(1))),
+            "row",
+            e.call(e.fld(e.mb.operator_sub(_at(e, cur, "row_id"), e.n(1)), "wrap"), lo("t_i32")),
         ),
-        e.let("kind", _at(e, item, "kind")),
+        e.let("kind", item("kind")),
+        e.let("blen", e.mb.as_(item("bytes", "len"), lo("t_i32"))),
+        e.let("bdata", _cast(e, d, item("bytes", "data"), "t_pu8")),
         e.if_only(e.eq(e.v("kind"), e.n(_KINDS["null"])), _x(e, d, "sqlite3_result_null", e.v("ctx"))),
         e.if_only(
             e.eq(e.v("kind"), e.n(_KINDS["integer"])),
-            _x(e, d, "sqlite3_result_int64", e.v("ctx"), _at(e, item, "int")),
+            _x(e, d, "sqlite3_result_int64", e.v("ctx"), item("int")),
         ),
         e.if_only(
             e.eq(e.v("kind"), e.n(_KINDS["float"])),
-            _x(e, d, "sqlite3_result_double", e.v("ctx"), _at(e, item, "real")),
+            _x(e, d, "sqlite3_result_double", e.v("ctx"), item("real")),
         ),
         e.if_only(
             e.eq(e.v("kind"), e.n(_KINDS["text"])),
             e.seq(
-                e.let("tdata", _at(e, item, "data")),
-                # the empty text has no copy, which SQLite would read as NULL: it is a constant
-                e.if_only(e.eq(_at(e, item, "len"), e.n(0)), e.mb.set(e.v("tdata"), _text(e, d, "s_empty"))),
+                e.let("tdata", e.v("bdata")),
+                # the empty text may have no data, which SQLite would read as NULL: it is a constant
+                e.if_only(e.eq(e.v("blen"), e.n(0)), e.mb.set(e.v("tdata"), _text(e, d, "s_empty"))),
                 _x(
                     e,
                     d,
                     "sqlite3_result_text64",
                     e.v("ctx"),
                     e.v("tdata"),
-                    e.call(e.fld(_at(e, item, "len"), "wrap"), lo("t_u64")),
+                    e.call(e.fld(e.v("blen"), "wrap"), lo("t_u64")),
                     transient,
                     _k(e, "enc_utf8", d),
                 ),
@@ -461,15 +414,15 @@ def _methods(e):
         e.if_only(
             e.eq(e.v("kind"), e.n(_KINDS["blob"])),
             e.if_else(
-                e.eq(_at(e, item, "len"), e.n(0)),
+                e.eq(e.v("blen"), e.n(0)),
                 _x(e, d, "sqlite3_result_zeroblob", e.v("ctx"), _i32(e, d, 0)),
                 _x(
                     e,
                     d,
                     "sqlite3_result_blob64",
                     e.v("ctx"),
-                    _cast(e, d, _at(e, item, "data"), "t_pv"),
-                    e.call(e.fld(_at(e, item, "len"), "wrap"), lo("t_u64")),
+                    _cast(e, d, e.v("bdata"), "t_pv"),
+                    e.call(e.fld(e.v("blen"), "wrap"), lo("t_u64")),
                     transient,
                 ),
             ),
@@ -504,7 +457,13 @@ def _methods(e):
             "t_i32",
             e.seq(*alloc(_CURSOR_SIZE, "pp_cursor"), _ok(e)),
         ),
-        ("x_close", ["cursor"], ["t_pv"], "t_i32", e.seq(_x(e, d, "sqlite3_free", e.v("cursor")), _ok(e))),
+        (
+            "x_close",
+            ["cursor"],
+            ["t_pv"],
+            "t_i32",
+            e.seq(cursor(), release(), _x(e, d, "sqlite3_free", e.v("cursor")), _ok(e)),
+        ),
         (
             "x_filter",
             ["cursor", "idx_num", "idx_str", "argc", "argv"],
@@ -512,16 +471,23 @@ def _methods(e):
             "t_i32",
             e.seq(
                 cursor(),
-                e.mb.set(_at(e, cur, "arr"), lo("null_parray")),
+                release(),
+                # the statement's owner, borrowed for a clone of the cursor's own (rusqlite's `Rc` clone)
                 e.if_only(
                     e.mb.operator_gt(e.v("idx_num"), e.n(0)),
-                    e.mb.set(
-                        _at(e, cur, "arr"),
-                        _cast(
-                            e,
-                            d,
+                    e.seq(
+                        e.let(
+                            "bound",
                             _x(e, d, "sqlite3_value_pointer", ptr_at(e, e.v("argv"), e.n(0)), _text(e, d, "s_name")),
-                            "t_parray",
+                        ),
+                        e.if_only(
+                            e.not_(e.eq(e.v("bound"), lo("null_pv"))),
+                            e.seq(
+                                e.let("stmt_owner", _adopt(e, e.v("bound"), d)),
+                                e.let("mine", e.call(lo("array_clone"), e.v("stmt_owner"))),
+                                e.mb.set(_at(e, cur, "arr"), _forget(e, e.v("mine"), d)),
+                                _forget(e, e.v("stmt_owner"), d),
+                            ),
                         ),
                     ),
                 ),
@@ -560,14 +526,16 @@ def _methods(e):
             "t_i32",
             e.seq(cursor(), e.mb.set(ptr_at(e, e.v("p_rowid"), e.n(0)), _at(e, cur, "row_id")), _ok(e)),
         ),
-        # the bound array's destructor: drops the statement's reference
-        ("x_free_array", ["p"], ["t_pv"], "t_void", e.seq(e.call(_lo(e, "release", d), e.v("p")))),
+        # the bound array's destructor: drops the statement's owner
+        ("x_free_array", ["p"], ["t_pv"], "t_void", e.seq(e.let("__owner", _adopt(e, e.v("p"), d)))),
     ]
 
 
 def _module_fn(e, x, llvm):
     """`module(ll)`: the methods and the `sqlite3_module` defined in `ll`, then `{register, bind_array}`."""
-    lo1 = lambda name: _lo(e, name, 1)
+
+    def lo1(name):
+        return _lo(e, name, 1)
 
     def fn_t(params, ret, throws):
         return e.call(
@@ -587,7 +555,9 @@ def _module_fn(e, x, llvm):
         ]
 
     d = _D
-    lo = lambda name: _lo(e, name, d)
+
+    def lo(name):
+        return _lo(e, name, d)
 
     def throw_unless_ok():
         return e.if_only(
@@ -598,7 +568,10 @@ def _module_fn(e, x, llvm):
     body = [e.let("ll_lib", e.lower(e.v("lib")))]
     for name, params, types, ret, fbody in _methods(e):
         body += func(name, params, types, ret, False, fbody)
-    init = lambda form, *args: e.call(e.lower(llvm("init_" + form)), args[0] if args else e.tup())
+
+    def init(form, *args):
+        return e.call(e.lower(llvm("init_" + form)), args[0] if args else e.tup())
+
     fields = [init("int", e.n(1))] + [init("null") if fn is None else init("ptr", e.v(fn)) for _, fn in _METHODS]
     body.append(
         e.let(
@@ -647,10 +620,10 @@ def _module_fn(e, x, llvm):
             "t_void",
             True,
             e.seq(
-                e.let("raw_a", sys_raw(e, e.v("a"), up(e, e.fld(e.v("destructor"), "raw_key"), d))),
-                e.let("arr", _cast(e, d, e.v("raw_a"), "t_parray")),
-                # the statement's reference, which SQLite drops through the destructor (also when binding fails)
-                e.mb.set(_at(e, e.v("arr"), "refs"), e.mb.operator_add(_at(e, e.v("arr"), "refs"), e.n(1))),
+                # the statement's owner, given up to SQLite, which drops it through the destructor (also when
+                # binding fails)
+                e.let("stmt_owner", e.call(lo("array_clone"), e.v("a"))),
+                e.let("raw_a", _forget(e, e.v("stmt_owner"), d)),
                 e.let(
                     "rc",
                     _x(
@@ -687,7 +660,8 @@ def _module_fn(e, x, llvm):
 
 def module(e):
     x = []
-    _TG.imports(e, x, heap=True)
+    _TG.imports(e, x, heap=True, libs=("vec",))
+    x.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
     x.append(e.let("raw", e.import_local("sqlite", sqlite_raw.FILE)))
     x.append(e.let("sq", e.import_local("sqlite", sqlite.FILE)))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
@@ -716,46 +690,39 @@ def module(e):
             e.call(llvm("struct"), e.rec(p("name", e.s("sqlite3_module")), p("fields", e.tup(*module_fields)))),
         )
     )
-    for name, ty in [
-        ("null_pv", "t_pv"),
-        ("null_pu8", "t_pu8"),
-        ("null_pvalue", "t_pvalue"),
-        ("null_parray", "t_parray"),
-    ]:
+    for name, ty in [("null_pv", "t_pv")]:
         x.append(e.let(name, e.call(llvm("ref_fn"), e.rec(p("ref", e.s("null")), p("ty", e.v(ty))))))
     for name, text in [("empty", ""), ("name", NAME), ("schema", SCHEMA)]:
         x.append(
             e.let("s_" + name, e.call(llvm("cstr_dep"), e.rec(p("name", e.s("rarray_" + name)), p("text", e.s(text)))))
         )
-    lib_func_dep(
-        e,
-        x,
-        "lib",
-        "release",
-        ["p"],
-        e.call(llvm("fn"), e.rec(p("params", e.tup(e.v("t_pv"))), p("ret", e.v("t_void")))),
-        _release(e, 1),
-    )
-    x.append(
-        e.let(
-            "array_r",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(p("under", e.v("t_pv")), p("destroy", e.stage(e.call(e.lower(e.v("release")), e.v("self"))))),
-            ),
-        )
-    )
-    x.append(e.let("array", e.fld(e.v("array_r"), "type")))
-    x.append(e.let("own_array", e.fld(e.v("array_r"), "own")))
-    x.append(e.let("array_ref", e.fld(e.v("array_r"), "ref")))
-    x.append(e.let("array_mut", e.fld(e.v("array_r"), "mut")))
+    # the elements: a byte vec per text or blob, a vec of the elements built up, then shared as the array
+    x.append(e.let("bytes_vec_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
+    x.append(e.let("bytes_vec", e.fld(e.v("bytes_vec_r"), "type")))
+    x.append(e.let("bytes_vec_new", e.fld(e.v("bytes_vec_r"), "new")))
+    x.append(e.let("t_value", e.call(llvm("record"), e.rec(*[p(f, e.v(t)) for f, t in _VALUE]))))
+    x.append(e.let("values_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_value"))))
+    for name, part in [("values", "type"), ("values_ref", "ref"), ("values_mut", "mut"), ("values_new", "new")]:
+        x.append(e.let(name, e.fld(e.v("values_r"), part)))
+    x.append(e.let("array_r", e.call(e.fld(e.v("shared"), "type"), e.v("values"))))
+    for name, part in [
+        ("array", "type"),
+        ("array_ref", "ref"),
+        ("array_new", "new"),
+        ("array_clone", "clone"),
+        ("array_count", "count"),
+    ]:
+        x.append(e.let(name, e.fld(e.v("array_r"), part)))
+    x.append(e.let("array_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("array"))))
+    x.append(e.let("array_raw", e.fld(e.v("array_parts"), "raw")))
+    x.append(e.let("array_own", e.fld(e.v("array_parts"), "own")))
     fns = _fns(e)
     for name, params, types, ret, fbody in fns:
         fn_t = e.call(llvm("fn"), e.rec(p("params", e.tup(*[e.v(t) for t in types])), p("ret", e.v(ret))))
         x.append(e.let(name + "_fn_t", fn_t))
         lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
     _module_fn(e, x, llvm)
-    members = ["array", "own_array", "array_ref", "array_mut"] + [name for name, *_ in fns]
+    members = ["array", "array_ref", "values", "values_ref", "values_mut", "values_new"] + [name for name, *_ in fns]
     fields = [p(m, e.v(m)) for m in members] + [p("module", e.fld(e.v("module_b"), "func"))]
     x.append(e.ret(e.rec(*fields)))
     return x
