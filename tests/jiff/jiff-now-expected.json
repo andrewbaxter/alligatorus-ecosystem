@@ -29,7 +29,7 @@
      "system": "UTC",
      "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok UTC +00 +00 +00",
      "system": "UTC",
      "zoned_at": "2023-11-14T22:13:20+00:00[UTC]"
@@ -52,7 +52,7 @@
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
@@ -75,7 +75,7 @@
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok America/New_York -05 -05 -04",
      "system": "America/New_York",
      "zoned_at": "2023-11-14T17:13:20-05:00[America/New_York]"
@@ -98,7 +98,7 @@
      "system": "EST5EDT,M3.2.0,M11.1.0",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok EST5EDT,M3.2.0,M11.1.0 -05 -05 -04",
      "system": "EST5EDT,M3.2.0,M11.1.0",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -121,7 +121,7 @@
      "system": "<+0330>-3:30",
      "zoned_at": "2023-11-15T01:43:20+03:30[+03:30]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok <+0330>-3:30 +03:30 +03:30 +03:30",
      "system": "<+0330>-3:30",
      "zoned_at": "2023-11-15T01:43:20+03:30[+03:30]"
@@ -144,7 +144,7 @@
      "system": "Europe/Paris",
      "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Paris]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok Europe/Paris +01 +01 +02",
      "system": "Europe/Paris",
      "zoned_at": "2023-11-14T23:13:20+01:00[Europe/Paris]"
@@ -167,7 +167,7 @@
      "system": "Asia/Kolkata",
      "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Kolkata]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok Asia/Kolkata +05:30 +05:30 +05:30",
      "system": "Asia/Kolkata",
      "zoned_at": "2023-11-15T03:43:20+05:30[Asia/Kolkata]"
@@ -190,7 +190,7 @@
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
@@ -213,7 +213,7 @@
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
@@ -236,7 +236,7 @@
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -259,7 +259,7 @@
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -282,7 +282,7 @@
      "system": "Asia/Tokyo",
      "zoned_at": "2023-11-15T07:13:20+09:00[Asia/Tokyo]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -305,7 +305,7 @@
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
     },
-    "wasm": {
+    "wasm32": {
      "try_system": "ok !unnamed -05 -05 -04",
      "system": "!unnamed",
      "zoned_at": "2023-11-14T17:13:20-05:00[-05:00]"
@@ -328,7 +328,7 @@
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": null,
+    "wasm32": null,
     "js": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",
@@ -347,7 +347,7 @@
      "system": "Etc/Unknown",
      "zoned_at": "2023-11-14T22:13:20Z[Etc/Unknown]"
     },
-    "wasm": null,
+    "wasm32": null,
     "js": {
      "try_system": "err tz_system_failed_env_tz_as_tzif",
      "system": "Etc/Unknown",

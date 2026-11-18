@@ -1,0 +1,13 @@
+{
+  "module": "../../code/jiff/jiff-wasm32-test-now.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "jiff-now.py",
+    "wasm32"
+  ],
+  "timeout": 600000
+}
