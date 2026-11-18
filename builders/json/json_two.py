@@ -1,17 +1,31 @@
 """json-two-libc.atz: an llvm app parsing two documents at once through one parser definition (json-two-wasm32.atz
 runs it as a WASI command).
 
-Two parsers read two embedded documents through json-llvm.atz's slice reader, their `next` calls
-interleaved, and two writers collect compact json into two byte vecs through its vec sink; the app then prints
-the vecs, one document per line. The module holds one `next` for the reader and one of each writer piece for the
-sink, shared by both parsers and both writers.
+Two parsers read two embedded documents (each copied into a byte vec) through json-llvm.atz's `bytes_parser`,
+their `next` calls interleaved, and two writers (`vec_writer`) collect compact json into the byte vecs they own; the
+app then moves the vecs out of the writers and prints them, one document per line. The module holds one `next` for
+the parser and one of each writer piece, shared by both parsers and both writers.
 """
 
-from .. import target_mb as tm
-from ..memory import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import fn_const_type, int_as
 
+PIECES = [
+    "null",
+    "bool",
+    "int",
+    "number",
+    "string",
+    "key",
+    "object_begin",
+    "object_end",
+    "array_begin",
+    "array_end",
+]
+# ERR_<step> builds one step that must fail to compile: a parser carried out of the block holding its text
+# (`parser_escape`: the text drops while the parser's loan on it lives), the text changed while a parser over it lives
+# (`text_mut`), and a byte vec used after it moved into a writer (`writer_moved`).
+ERR_STEPS = ["parser_escape", "text_mut", "writer_moved"]
 DOCS = ['{"a": [1, 2, 3], "b": "x"}', '[true, null, {"k": "v"}, -5.5e1]']
 
 
@@ -24,65 +38,74 @@ def _byte(e, b):
     return int_as(e, b, _lo(e, "t_u8"))
 
 
-def _json_lets(e, top, lib_file, vec_file, t_u8):
-    """The parser over the slice reader, the writer over the vec sink, and the byte vec type."""
+def _json_lets(e, top, lib_file, vec_file, slice_file, t_u8):
+    """The parser over a byte vec and the writer into one, the byte vec type and the byte slice constructor."""
     top.append(e.let("json", e.import_local("json", lib_file)))
-    # the writers keep their buffers' raw pointers (sys: until a writer holds a loan on its buffer)
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec_file)))
+    top.append(e.let("slice", e.import_local("slice", slice_file)))
     top.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v(t_u8))))
-    for f in ["type", "new"]:
-        top.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
-    top.append(e.let("sr", e.fld(e.v("json"), "slice_reader")))
-    for f in ["read", "new", "free"]:
-        top.append(e.let("sr_" + f, e.fld(e.v("sr"), f)))
-    top.append(e.let("vw_write", e.fld(e.fld(e.v("json"), "vec_writer"), "write")))
-    top.append(
-        e.let(
-            "jp",
-            e.call(
-                e.fld(e.v("json"), "parser"),
-                e.rec(e.p("name", e.s("slice")), e.p("read", e.v("sr_read"))),
-            ),
-        )
-    )
-    for f in ["type", "new"]:
-        top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
-    top.append(
-        e.let(
-            "jw",
-            e.call(
-                e.fld(e.v("json"), "writer"),
-                e.rec(e.p("name", e.s("vec")), e.p("write", e.v("vw_write"))),
-            ),
-        )
-    )
-    for f in ["type", "new"]:
-        top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
+    top.append(e.let("bytes_new", e.fld(e.v("bytes"), "new")))
+    top.append(e.let("bytes_of", e.fld(e.call(e.fld(e.v("slice"), "type"), e.v(t_u8)), "of")))
+    for f in ["new", "next"]:
+        top.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
+    for f in ["new"] + PIECES:
+        top.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
 
 
-def _body(e, docs, write_byte, t_i32):
-    """The interleaved parse of the two documents into two vecs, then the vecs to stdout."""
+def _err_step(e, err, doc):
+    """The step of ERR_STEPS `err` (must fail to compile) over the document `doc` (a (pointer, length) pair)."""
+
+    def call(name, *args):
+        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def text(name):
+        return [
+            e.let(name, call("bytes_new", e.tup())),
+            e.call(e.fld(e.v(name), "extend"), e.mb.as_(e.tup(*doc), _lo(e, "bytes_of"))),
+        ]
+
+    if err == "parser_escape":
+        return e.let(
+            "pe",
+            e.mb.labeled("lb", e.seq(*text("t"), e.mb.return_to("lb", call("jp_new", e.v("t"))))),
+        )
+    if err == "text_mut":
+        return e.seq(*text("t"), e.let("pt", call("jp_new", e.v("t"))), e.call(e.fld(e.v("t"), "clear"), e.tup()))
+    if err == "writer_moved":
+        return e.seq(
+            e.let("b", call("bytes_new", e.tup())),
+            e.let("wb", call("jw_new", e.v("b"))),
+            e.call(e.fld(e.v("b"), "clear"), e.tup()),
+        )
+    raise AssertionError(err)
+
+
+def _body(e, docs, write_byte, t_i32, err=None):
+    """The interleaved parse of the two documents into two vecs, then the vecs to stdout; with `err`, the error step
+    first."""
 
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+
+    def call(name, *args):
+        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
 
     def step(i):
         """One event of document `i` into its writer; `done<i>` set at the end (an error is reported there too)."""
         w = f"w{i}"
 
         def piece(name, *args):
-            return e.p(name, method(w, name, *args) if args else method(w, name, e.tup()))
+            return e.p(name, call("jw_" + name, e.v(w), *args))
 
         return e.match_of(
-            method(f"p{i}", "next", e.tup()),
+            call("jp_next", e.v(f"p{i}")),
             "ev",
             None,
             e.p("end", e.mb.set(e.v(f"done{i}"), e.n(1))),
             e.p(
                 "error",
                 e.seq(
-                    method(w, "int", e.mb.operator_sub(e.n(0), e.v("ev"))),
+                    call("jw_int", e.v(w), e.mb.operator_sub(e.n(0), e.v("ev"))),
                     e.mb.set(e.v(f"done{i}"), e.n(1)),
                 ),
             ),
@@ -117,21 +140,14 @@ def _body(e, docs, write_byte, t_i32):
             write_byte(e.n(ord("\n"))),
         )
 
-    parts = []
+    parts = [] if err is None else [_err_step(e, err, docs[0])]
     for i, (doc_ptr, doc_len) in enumerate(docs):
-        parts.append(e.let(f"r{i}", e.call(_lo(e, "sr_new"), e.tup(doc_ptr, doc_len))))
-        parts.append(e.let(f"p{i}", e.call(_lo(e, "jp_new"), e.v(f"r{i}"))))
-        parts.append(e.let(f"v{i}p", e.call(_lo(e, "bytes_new"), e.tup())))
-        # the writer keeps the buffer's raw pointer; the buffer's binding outlives it
-        parts.append(
-            e.let(
-                f"w{i}",
-                e.call(
-                    _lo(e, "jw_new"),
-                    tm.sys_raw(e, e.v(f"v{i}p"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
-                ),
-            )
-        )
+        # the document copied into a byte vec the parser borrows (shared) while it lives
+        parts.append(e.let(f"r{i}", call("bytes_new", e.tup())))
+        parts.append(method(f"r{i}", "extend", e.mb.as_(e.tup(doc_ptr, doc_len), _lo(e, "bytes_of"))))
+        parts.append(e.let(f"p{i}", call("jp_new", e.v(f"r{i}"))))
+        # the writer owns the byte vec it writes into until it is moved out at the end
+        parts.append(e.let(f"w{i}", call("jw_new", call("bytes_new", e.tup()))))
         parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))
     parts.append(
         e.mb.labeled(
@@ -148,10 +164,10 @@ def _body(e, docs, write_byte, t_i32):
             ),
         )
     )
+    for i in range(len(docs)):
+        parts.append(e.let(f"v{i}p", e.fld(e.v(f"w{i}"), "ctx")))
     parts.append(print_vec(0))
     parts.append(print_vec(1))
-    for i in range(len(docs)):
-        parts.append(e.call(_lo(e, "sr_free"), e.v(f"r{i}")))
     return e.seq(*parts)
 
 
@@ -166,13 +182,16 @@ def module(e, mode=APP):
     top = setup
     for i, doc in enumerate(DOCS):
         top.append(e.let(f"doc{i}", e.call_m(e.v("ll"), "cstr", e.s(doc))))
-    _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "t_u8")
+    _json_lets(e, top, "json-llvm.atz", "vec-llvm.atz", "slice-llvm.atz", "t_u8")
 
     def write_byte(b):
         return e.seq(e.call(e.lower(e.fld(e.v("c"), "putchar")), b), e.seq())
 
     docs = [(_lo(e, f"doc{i}"), e.n(len(doc.encode()))) for i, doc in enumerate(DOCS)]
-    body = e.seq(_body(e, docs, write_byte, "t_i32"), e.ret(e.n(0)))
+    err = mode[4:] if mode.startswith("err_") else None
+    if err is not None:
+        mode = APP
+    body = e.seq(_body(e, docs, write_byte, "t_i32", err), e.ret(e.n(0)))
     top.append(platform_let(e))
     top.append(
         e.let(

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/json/json-two-libc-err-writer-moved.atz",
+  "mode": "build_fail"
+}
