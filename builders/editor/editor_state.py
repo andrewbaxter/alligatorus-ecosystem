@@ -23,11 +23,10 @@ sec)` is one past its largest id (1 for an empty section).
 Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
 and an undo level holding each changed entry before and after (`[["<section>", <id>, <before or null>, <after or
 null>], ...]`), and is true when there was anything to commit (the editor then hands `st_level_text(st)` to `doc_edit`;
-`st_doc(st)` is the serialized document, both copies; `st_doc_addr(st)` (a `ptr(u8)`)/`st_doc_len(st)` are where
-the document's bytes are, for the app's export to merman's host, which reads them before the store changes).
-`st_level(st, text, redo)` applies a level handed back by undo (the `before`s) or redo (the `after`s), and `st_load(st,
-text)` replaces everything with a document's text (empty text: an empty document; `text` a borrowed `bytes`, both); both
-re-serialize the document. Sections in a document that no component registered are kept as they are.
+`st_doc(st)` is the serialized document, both copies). `st_level(st, text, redo)` applies a level handed back by
+undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces everything with a document's text
+(empty text: an empty document; `text` a borrowed `bytes`, both); both re-serialize the document. Sections in a document
+that no component registered are kept as they are.
 
 Every entry that a put, delete, level or load touches is listed as changed in its section until the component
 takes the list: `st_changed_count(st, sec)`, `st_changed_at(st, sec, i)` (an id, ascending; the entry may be gone),
@@ -81,8 +80,6 @@ EXPORTS = [
     "st_level",
     "st_load",
     "st_doc",
-    "st_doc_addr",
-    "st_doc_len",
     "st_level_text",
     "st_changed_count",
     "st_changed_at",
@@ -898,8 +895,7 @@ def module(e):
     k.finish(x)
 
     # The texts leave the store as owned copies (a view into it would outlive the guard and dangle once the entry
-    # changes), but the serialized document's address and length, which the app hands to merman's host (the foreign
-    # boundary) while the store is unchanged.
+    # changes).
     def copied(name, params, types, ret, value):
         k.dep(
             x,
@@ -950,6 +946,4 @@ def module(e):
                 ),
             ),
         )
-    for name, part, ty in [("st_doc_addr", "data", "t_pu8"), ("st_doc_len", "len", "t_i32")]:
-        copied(name, ["st"], ["st_ref"], ty, e.fld(k.call("st_doc_in", v("st")), part))
     return library(e, x, TYPE_EXPORTS, EXPORTS)

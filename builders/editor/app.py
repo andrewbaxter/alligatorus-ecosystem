@@ -12,10 +12,11 @@ document, hands the frame handler to editor-ui's frame state and requests the fi
 handler, runs the editor's `stop` code and drops the record by assigning the global `none` (every listener,
 element, closure and component with it, the store last); `on_doc` loads the document and
 `on_level` applies an undo level, then run the editor's `sync` code (which reads the store's changed lists);
-`doc_ptr`/`doc_len` are
-the serialized document; `alloc` hands merman zeroed memory (freed after the store copied what was delivered);
-`on_fs(req, status, ptr, len)` runs the editor's `fs` code (seeing `req`, the request as the `fs_req` enumeration
-`requests` declares, and `status`, an `fs_status`: `ok` or `failed`, both converted once here from the
+`doc_ptr` copies the serialized document into the record's own `doc_out` (the copy merman reads: the store's own
+bytes stay behind its guard and may change while the host holds the address) and is its address, `doc_len` that copy's
+length (merman calls `doc_ptr` first); `alloc` hands merman zeroed memory (freed after the store copied what was
+delivered); `on_fs(req, status, ptr, len)` runs the editor's `fs` code (seeing `req`, the request as the `fs_req`
+enumeration `requests` declares, and `status`, an `fs_status`: `ok` or `failed`, both converted once here from the
 protocol's integers). The record drops its fields in their order, so a
 listener comes before the element it is on (its drop removes it from the element), and a component before what it
 borrows.
@@ -71,10 +72,10 @@ FN_TYPES = {
 # The editor-ui and editor-types names the app and its code bind by name.
 UI_TYPES = editor_ui.TYPE_EXPORTS + ["t_pu8"]
 TYPES_NAMES = [n for n in editor_types.EXPORTS if n not in UI_TYPES]
-# The record's own fields before the editor's: the root element and the frame closure;
+# The record's own fields before the editor's: the root element and the document's copy for merman (`doc_ptr`);
 # the handlers follow the editor's fields (whose listeners borrow them), and the store comes last (the components
 # borrow it).
-OWN_FIELDS = [("root", "el_t")]
+OWN_FIELDS = [("root", "el_t"), ("doc_out", "bytes_t")]
 STORE_FIELD = ("st", "state.st_t")
 
 
@@ -372,6 +373,7 @@ class App:
         own_values = [
             p("st", k.m(v("st"), "move", e.tup())),
             p("root", k.m(v("root"), "move", e.tup())),
+            p("doc_out", k.call("bytes_new", e.tup())),
         ]
         self.entry(
             ["r"],
@@ -416,13 +418,16 @@ class App:
             "doc_ptr",
             [],
             "fn_ret_ptr_t",
-            self.with_app(k.ret(k.lib("state", "st_doc_addr", self.st()))),
+            self.with_app(
+                k.set(self.g("doc_out"), k.lib("state", "st_doc", self.st())),
+                k.ret(e.fld(self.g("doc_out"), "data")),
+            ),
         )
         self.export(
             "doc_len",
             [],
             "fn_ret_i32_t",
-            self.with_app(k.ret(k.lib("state", "st_doc_len", self.st()))),
+            self.with_app(k.ret(e.fld(self.g("doc_out"), "len"))),
         )
         self.export(
             "on_doc",

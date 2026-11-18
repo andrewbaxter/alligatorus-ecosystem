@@ -6,7 +6,8 @@ ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `bu
 (web-llvm.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
 `main.js` and starts it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds
 the editor inside it; before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after
-which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames, timers).
+which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames,
+timers).
 
 The imports below come from the module `merman` (pointers are byte offsets into the module's exported memory):
 `fs_read(req, path)` and `fs_write(req, path, bytes)` take a path relative to the directory of the module that
@@ -18,7 +19,8 @@ every server round trip in the browser is asynchronous.
 A document is a file the editor serializes itself, kept in the ide's undo history. `doc_open(name, key)` opens the
 file named `name` next to the module that exported the editor, under an undo tag made of that module and `key`
 (the editor's format version), and the contents arrive by `on_doc(ptr, len)`. The editor exposes the document
-through `doc_ptr() -> ptr` and `doc_len() -> len`; after `doc_edit(level)`, where `level` is whatever the editor
+through `doc_ptr() -> ptr` and `doc_len() -> len`, called in that order (`doc_ptr` takes the copy the host reads,
+`doc_len` is its length); after `doc_edit(level)`, where `level` is whatever the editor
 needs to undo or redo that change, the host records the level and reads the new contents from there. Undo and redo
 hand a level back through `on_level(ptr, len, redo)`, after which the host reads the contents again. A change to
 the file from outside arrives as another `on_doc`.
