@@ -660,6 +660,11 @@ _APPS_BROWSER = {
         ("hello-web-llvm.atz", "hello_web", ()),
         ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ()),
         ("webidl-events-test-err-pair-llvm.atz", "webidl_events_test_llvm", ("err_pair",)),
+        ("webidl-events-test-err-i32-llvm.atz", "webidl_events_test_llvm", ("err_i32",)),
+        ("webidl-events-test-err-adopt-llvm.atz", "webidl_events_test_llvm", ("err_adopt",)),
+        ("webidl-events-test-err-downcast-llvm.atz", "webidl_events_test_llvm", ("err_downcast",)),
+        ("webidl-events-test-err-outlive-llvm.atz", "webidl_events_test_llvm", ("err_outlive",)),
+        ("webidl-events-test-err-listener-type-llvm.atz", "webidl_events_test_llvm", ("err_listener_type",)),
         ("web-wiggle.atz", "web_wiggle", ()),
     ],
 }

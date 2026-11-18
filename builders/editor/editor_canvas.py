@@ -21,8 +21,10 @@ by closures the canvas owns, fitting by the editor's callable `fit` (editor-ui.a
 the extent, and calls `cv_fit`). The canvas listens
 on its top element: panning (the middle or right button) and zooming (the wheel) are its own, the context menu is
 suppressed, and every other pointer event goes to the `child` (an owned `cv_child` interface value, iface-llvm.atz:
-`down(ev)`, `move(ev)`, `up(ev)`, `dblclick(ev)`, each with the raw `Event`; `cv_wx`/`cv_wy` give its world
-position; `cv_capture(cv, ev)` captures the pointer on the area for a drag).
+`down(p)`, `move(p)`, `up(p)`, `dblclick(p)`, each with the pointer record the canvas reads from the event, editor-types
+`pointer_t`; a double click's is a `MouseEvent`'s, without pen readings; a move's coalesced events each give one).
+The listeners are typed (editor-ui's `listen_<event>`): each closure takes its event's interface, so no event is
+cast, but for a move's coalesced events (any handles: borrowed as the `PointerEvent`s they are).
 
 The area's size follows its element through the observer (the device pixel ratio is read each frame). Each frame:
 `cv_begin(cv)` sizes the canvases to the area, clears, draws the grid and the origin, and sets the vector canvas to
@@ -30,7 +32,7 @@ world coordinates. Then layers draw: raster layers with `cv_image(cv, tex, x0,
 y0, x1, y1, alpha)` (a texture over a world rectangle, premultiplied RGBA, mipmapped), vector layers with
 `cv_style(cv, alpha, width)` (`width` in CSS pixels whatever the zoom) and `cv_line`, `cv_circle(cv, x, y, r,
 fill)` (`fill` a bool: filled, else stroked), `cv_move`/`cv_line_to`/`cv_stroke` (a path). Textures
-(`WebGLTexture` handles: `tex_t`, `tex_own`, `tex_raw`): `cv_tex_new(cv)` (owned),
+(`WebGLTexture` handles: `tex_t`, `tex_raw`): `cv_tex_new(cv)` (owned),
 `cv_tex_set(cv, tex, w, h, px)` (RGBA8 rows, top row first: `px` a borrowed `bytes` of exactly `w * h * 4` bytes,
 any other length traps) and `cv_tex_sub(cv, tex, x, y, w, h, px)` (a rectangle at (x, y) replaced, `px` the same).
 
@@ -114,6 +116,13 @@ COMPONENT_FIELDS = [
 ]
 HOOKS = [
     ("h_context", "op", "HTMLCanvasElement", "getContext"),
+    # the checked downcasts: a new handle of the interface (none when the object is not one)
+    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
+    ("h_as_ctx2d", "cast", "CanvasRenderingContext2D", ""),
+    ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
+    # the borrow cast of a coalesced event (any handle, a sequence's element) to the `PointerEvent` it is: a borrow of
+    # the same handle (none when the object is not one); the listeners' events are typed (editor-ui's `listen_*`)
+    ("h_ref_pev", "cast_ref", "PointerEvent", ""),
     ("h_set_w", "set", "HTMLCanvasElement", "width"),
     ("h_set_h", "set", "HTMLCanvasElement", "height"),
     ("h_client_w", "get", "Element", "clientWidth"),
@@ -230,13 +239,6 @@ TEXTS = {
     "t_u_rect": "u_rect",
     "t_u_alpha": "u_alpha",
     "t_u_tex": "u_tex",
-    "e_down": "pointerdown",
-    "e_move": "pointermove",
-    "e_up": "pointerup",
-    "e_cancel": "pointercancel",
-    "e_dblclick": "dblclick",
-    "e_wheel": "wheel",
-    "e_ctxmenu": "contextmenu",
     "c_canvas": "ed_canvas",
     "c_toolbar": "ed_toolbar",
     "t_css": """
@@ -261,30 +263,55 @@ HANDLES = [
     ("shader", "WebGLShader"),
     ("tex", "WebGLTexture"),
     ("uloc", "WebGLUniformLocation"),
-    ("mouse", "MouseEvent"),
-    ("pev", "PointerEvent"),
-    ("wheel", "WheelEvent"),
     ("ro", "ResizeObserver"),
     ("ro_fn", "ResizeObserverCallback"),
     ("any", None),
 ]
 UI_TYPES = [
     "el_t",
-    "el_own",
     "el_raw",
     "el_ref",
     "node_raw",
     "node_ref",
     "target_raw",
+    "event_t",
     "event_raw",
     "event_ref",
+    "mouse_ref",
+    "pev_ref",
+    "wheel_ref",
     "button_t",
     "str_t",
     "str_of",
     "ev_cb_t",
+    "mouse_cb_t",
+    "pev_cb_t",
+    "wheel_cb_t",
     "listener_t",
 ]
 VEC_TYPES = [("listeners", "listener_t")]
+# The event each pointer closure (`<name>_make`) listens for on the top canvas (editor-ui's `listen_<event>`).
+LISTENED = {
+    "down": "pointerdown",
+    "move": "pointermove",
+    "up": "pointerup",
+    "cancel": "pointercancel",
+    "dblclick": "dblclick",
+    "wheel": "wheel",
+    "ctxmenu": "contextmenu",
+}
+# The callable of each closure the canvas registers (editor-ui's): the interface of the event it listens for.
+CLOSURE_CALLABLES = {
+    "recenter_make": "ev_cb_t",
+    "grid_make": "ev_cb_t",
+    "down_make": "pev_cb_t",
+    "move_make": "pev_cb_t",
+    "up_make": "pev_cb_t",
+    "cancel_make": "pev_cb_t",
+    "dblclick_make": "mouse_cb_t",
+    "wheel_make": "wheel_cb_t",
+    "ctxmenu_make": "pev_cb_t",
+}
 # The child interface's methods, each taking the pointer record (editor-types `pointer_t`) the canvas read from
 # the event: a child never sees the DOM.
 CHILD_METHODS = ["down", "move", "up", "dblclick"]
@@ -293,7 +320,6 @@ TYPE_EXPORTS = [
     "cv_sref",
     "cvc_t",
     "tex_t",
-    "tex_own",
     "tex_raw",
     "cv_child_t",
     "cv_opts_t",
@@ -550,10 +576,6 @@ def module(e):
     def U(f, *args):
         return k.lib("ui", f, *args)
 
-    def down(pre, val):
-        """`val` (a handle, a reference to one) as a reference to `pre`'s handle type (a downcast)."""
-        return e.mb.as_(val, k.lo(pre + "_ref"))
-
     def share():
         """Another owner of the canvas's state, for a closure it registers (cv_new)."""
         return component.share(e, k, "cv", v("cv_o"))
@@ -579,15 +601,26 @@ def module(e):
     def f64(i):
         return e.mb.as_(i, k.lo("t_f64"))
 
+    def cast_ret(opt):
+        """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
+        return e.match_of(
+            opt,
+            "c",
+            None,
+            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
+            p("none", trap(e)),
+        )
+
+    # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
     k.dep(
         x,
         "cv_canvas",
         ["parent"],
         ["node_ref"],
-        "el_t",
+        "canvas_t",
         e.seq(
             e.let("el", U("el", v("parent"), ts("t_canvas"), k.sconst("t_empty"))),
-            e.ret(k.m(v("el"), "move", e.tup())),
+            cast_ret(k.call("h_as_canvas", v("el"))),
         ),
     )
 
@@ -636,9 +669,23 @@ def module(e):
         ),
     )
 
-    def context(canvas, kind, own_name):
-        """The canvas's context of `kind` as the owned context type `own_name`."""
-        return e.mb.as_(k.call("cv_context", canvas, *t(kind)), k.lo(own_name))
+    # The canvas's context of a kind as its interface's handle (`getContext` yields any handle: the context's cast).
+    for name, ret, hook in [("cv_ctx2d", "ctx2d_t", "h_as_ctx2d"), ("cv_gl", "gl_t", "h_as_gl")]:
+        k.dep(
+            x,
+            name,
+            ["canvas", "kind", "len"],
+            ["canvas_ref", "t_pu8", "t_u32"],
+            ret,
+            e.seq(
+                e.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
+                cast_ret(k.call(hook, v("any"))),
+            ),
+        )
+
+    def context(canvas, kind, dep):
+        """The canvas's context of `kind` by the dependency `dep` (`cv_ctx2d`, `cv_gl`)."""
+        return k.call(dep, canvas, *t(kind))
 
     def shader(glv, prog, kind, text):
         """Statements compiling a shader and attaching it to `prog` (the shader handle released after)."""
@@ -1188,57 +1235,54 @@ def module(e):
             ),
         )
 
-    k.dep(
-        x,
-        "cv_event",
-        ["cv", "ev", "kind"],
-        ["cv_ref", "event_ref", "pkind_t"],
-        "pointer_t",
-        e.seq(
-            e.let("me", down("mouse", v("ev"))),
-            e.let("pe", down("pev", v("ev"))),
-            e.let("ox", k.call("h_offset_x", v("me"))),
-            e.let("oy", k.call("h_offset_y", v("me"))),
-            e.ret(
-                e.mb.as_(
-                    e.rec(
-                        p("kind", v("kind")),
-                        p("x", wx_of(v("ox"))),
-                        p("y", wy_of(v("oy"))),
-                        p("px", v("ox")),
-                        p("py", v("oy")),
-                        p(
-                            "button",
-                            e.mb.as_(k.call("h_button", v("me")), k.lo("t_i32")),
-                        ),
-                        p("pressure", given(f64(k.call("h_pressure", v("pe"))))),
-                        p(
-                            "tilt_x",
-                            k.call("opt_f64_some", k.to_f64(k.call("h_tilt_x", v("pe")))),
-                        ),
-                        p(
-                            "tilt_y",
-                            k.call("opt_f64_some", k.to_f64(k.call("h_tilt_y", v("pe")))),
-                        ),
-                        p(
-                            "twist",
-                            k.call("opt_f64_some", k.to_f64(k.call("h_twist", v("pe")))),
-                        ),
-                        p("tangential", given(f64(k.call("h_tangential", v("pe"))))),
-                        p("altitude", given(k.call("h_altitude", v("pe")))),
-                        p("azimuth", given(k.call("h_azimuth", v("pe")))),
-                        p("width", given(k.call("h_width", v("pe")))),
-                        p("height", given(k.call("h_height", v("pe")))),
-                        p("time", k.call("h_time", v("ev"))),
-                        p("shift", k.call("h_shift", v("me"))),
-                        p("ctrl", k.call("h_ctrl", v("me"))),
-                        p("alt", k.call("h_alt", v("me"))),
-                    ),
-                    k.lo("pointer_t"),
-                )
+    def pointer_record(me, pe):
+        """The pointer record of the event `me` (a `MouseEvent` borrow) as a `kind` event, its pen readings from `pe`
+        (a `PointerEvent` borrow of the same event; None: a mouse event has none)."""
+
+        def pen(f):
+            return f(pe) if pe is not None else k.call("opt_f64_none", e.tup())
+
+        return e.ret(
+            e.mb.as_(
+                e.rec(
+                    p("kind", v("kind")),
+                    p("x", wx_of(v("ox"))),
+                    p("y", wy_of(v("oy"))),
+                    p("px", v("ox")),
+                    p("py", v("oy")),
+                    p("button", e.mb.as_(k.call("h_button", me), k.lo("t_i32"))),
+                    p("pressure", pen(lambda pe: given(f64(k.call("h_pressure", pe))))),
+                    p("tilt_x", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_x", pe))))),
+                    p("tilt_y", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_tilt_y", pe))))),
+                    p("twist", pen(lambda pe: k.call("opt_f64_some", k.to_f64(k.call("h_twist", pe))))),
+                    p("tangential", pen(lambda pe: given(f64(k.call("h_tangential", pe))))),
+                    p("altitude", pen(lambda pe: given(k.call("h_altitude", pe)))),
+                    p("azimuth", pen(lambda pe: given(k.call("h_azimuth", pe)))),
+                    p("width", pen(lambda pe: given(k.call("h_width", pe)))),
+                    p("height", pen(lambda pe: given(k.call("h_height", pe)))),
+                    p("time", k.call("h_time", me)),
+                    p("shift", k.call("h_shift", me)),
+                    p("ctrl", k.call("h_ctrl", me)),
+                    p("alt", k.call("h_alt", me)),
+                ),
+                k.lo("pointer_t"),
+            )
+        )
+
+    # a pointer event's record (`cv_event`) and a mouse event's (`cv_event_mouse`, a double click: no pen readings)
+    for name, ref, pen_of in [("cv_event", "pev_ref", v("ev")), ("cv_event_mouse", "mouse_ref", None)]:
+        k.dep(
+            x,
+            name,
+            ["cv", "ev", "kind"],
+            ["cv_ref", ref, "pkind_t"],
+            "pointer_t",
+            e.seq(
+                e.let("ox", k.call("h_offset_x", v("ev"))),
+                e.let("oy", k.call("h_offset_y", v("ev"))),
+                pointer_record(v("ev"), pen_of),
             ),
-        ),
-    )
+        )
     # The visible world rectangle.
     k.dep(
         x,
@@ -1260,15 +1304,14 @@ def module(e):
         x,
         "cv_pointer",
         ["cv", "ev", "kind"],
-        ["cv_mut", "event_ref", "pkind_t"],
+        ["cv_mut", "pev_ref", "pkind_t"],
         "t_bool",
         e.seq(
-            e.let("me", down("mouse", v("ev"))),
-            e.let("px", f64(k.call("h_client_x", v("me")))),
-            e.let("py", f64(k.call("h_client_y", v("me")))),
+            e.let("px", f64(k.call("h_client_x", v("ev")))),
+            e.let("py", f64(k.call("h_client_y", v("ev")))),
             k.if_(
                 k.eq(v("kind"), constant(e, k, "pkind", "down")),
-                e.let("button", e.mb.as_(k.call("h_button", v("me")), k.lo("t_i32"))),
+                e.let("button", e.mb.as_(k.call("h_button", v("ev")), k.lo("t_i32"))),
                 k.if_(
                     k.and_(k.ne(v("button"), e.n(1)), k.ne(v("button"), e.n(2))),
                     k.ret(k.b(False)),
@@ -1276,11 +1319,7 @@ def module(e):
                 k.set(c("panning"), k.b(True)),
                 k.set(c("pan_x"), v("px")),
                 k.set(c("pan_y"), v("py")),
-                k.call(
-                    "h_capture",
-                    c("c_over"),
-                    k.call("h_pointer_id", down("pev", v("ev"))),
-                ),
+                k.call("h_capture", c("c_over"), k.call("h_pointer_id", v("ev"))),
                 U("prevent", v("ev")),
                 k.ret(k.b(True)),
             ),
@@ -1306,24 +1345,17 @@ def module(e):
         x,
         "cv_wheel",
         ["cv", "ev"],
-        ["cv_mut", "event_ref"],
+        ["cv_mut", "wheel_ref"],
         "t_void",
         e.seq(
             U("prevent", v("ev")),
-            e.let("dy", k.call("h_delta_y", down("wheel", v("ev")))),
+            e.let("dy", k.call("h_delta_y", v("ev"))),
             # lines and pages as about 16 and 400 pixels
-            e.let(
-                "mode",
-                k.m(
-                    k.call("h_delta_mode", down("wheel", v("ev"))),
-                    "wrap",
-                    k.lo("t_i32"),
-                ),
-            ),
+            e.let("mode", k.m(k.call("h_delta_mode", v("ev")), "wrap", k.lo("t_i32"))),
             k.if_(k.eq(v("mode"), e.n(1)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(16)))),
             k.if_(k.eq(v("mode"), e.n(2)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(400)))),
-            e.let("ox", k.call("h_offset_x", down("mouse", v("ev")))),
-            e.let("oy", k.call("h_offset_y", down("mouse", v("ev")))),
+            e.let("ox", k.call("h_offset_x", v("ev"))),
+            e.let("oy", k.call("h_offset_y", v("ev"))),
             e.let("wx", wx_of(v("ox"))),
             e.let("wy", wy_of(v("oy"))),
             e.let("f", M("m_exp", k.mul(v("dy"), e.n(-0.0015)))),
@@ -1412,10 +1444,11 @@ def module(e):
         """`stmts` with `cv` the state's record (its writer held until they end)."""
         return e.seq(*component.guarded(e, k, "cv", cap, "cv"), *stmts)
 
-    def pointer_of(ev, kind, panned=None):
+    def pointer_of(ev, kind, panned=None, record="cv_event"):
         """Statements leaving the block `__ph` with none when the canvas takes the event for its own pan (`panned` the
-        kind it checks, when given), and the option of the pointer record of the event `ev` as a `kind` event; both
-        over the state's record `cv` (its guard held by the caller)."""
+        kind it checks, when given), and the option of the pointer record of the event `ev` as a `kind` event
+        (`record`: `cv_event` of a pointer event, `cv_event_mouse` of a mouse event); both over the state's record
+        `cv` (its guard held by the caller)."""
         stmts = []
         if panned is not None:
             stmts.append(
@@ -1424,7 +1457,7 @@ def module(e):
                     e.mb.return_to("__ph", k.call("opt_ptr_none")),
                 )
             )
-        return stmts, k.call("opt_ptr_some", k.call("cv_event", v("cv"), ev, constant(e, k, "pkind", kind)))
+        return stmts, k.call("opt_ptr_some", k.call(record, v("cv"), ev, constant(e, k, "pkind", kind)))
 
     def to_child(method, opt):
         """The child's `method` with the pointer record `opt` holds (nothing for none), the child's writer held."""
@@ -1442,10 +1475,10 @@ def module(e):
             p("none", e.seq()),
         )
 
-    def phased(method, kind, panned=None, before=()):
+    def phased(method, kind, panned=None, before=(), record="cv_event"):
         """The pointer record computed under the state's guard (`before` statements there first), then the child's
         `method` with the state released."""
-        stmts, value = pointer_of(e.v("arg"), kind, panned)
+        stmts, value = pointer_of(e.v("arg"), kind, panned, record)
         return e.seq(
             e.let(
                 "__pr",
@@ -1488,7 +1521,7 @@ def module(e):
             ),
             k.if_(
                 k.not_(v("__panned")),
-                e.let("seq", k.call("h_coalesced", down("pev", e.v("arg")))),
+                e.let("seq", k.call("h_coalesced", e.v("arg"))),
                 e.let("n", k.m(k.call("h_seq_len", v("seq")), "wrap", k.lo("t_i32"))),
                 k.if_else(
                     k.eq(v("n"), e.n(0)),
@@ -1499,13 +1532,22 @@ def module(e):
                         v("n"),
                         "coalesced",
                         e.let("one", k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32")))),
-                        one(e.mb.as_(v("one"), k.lo("event_ref"))),
+                        # a sequence's element is any handle: borrowed as the PointerEvent the spec's
+                        # `getCoalescedEvents` yields (none traps)
+                        e.match_of(
+                            k.call("h_ref_pev", v("one")),
+                            "one_ev",
+                            None,
+                            p("some", one(v("one_ev"))),
+                            p("none", trap(e)),
+                        ),
                     ),
                 ),
             ),
         )
 
-    # (closure, body, whether it shares the child)
+    # (closure, body, whether it shares the child); the callable is the closure's event's (`CLOSURE_CALLABLES`: a
+    # pointer event's, a double click's mouse event, a wheel event; a toolbar button's click an `Event`)
     closures = [
         ("recenter_make", with_cv(k.call("cv_recenter", v("cv"))), False),
         ("grid_make", with_cv(k.call("cv_grid", v("cv"))), False),
@@ -1516,7 +1558,7 @@ def module(e):
                 "down",
                 "down",
                 "down",
-                [k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", down("pev", e.v("arg"))))],
+                [k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", e.v("arg")))],
             ),
             True,
         ),
@@ -1524,7 +1566,7 @@ def module(e):
         ("up_make", phased("up", "up", "up"), True),
         # a cancelled pointer (the browser took it: a gesture, a lost capture) ends what it was doing, as a release
         ("cancel_make", phased("up", "up", "cancel"), True),
-        ("dblclick_make", phased("dblclick", "down"), True),
+        ("dblclick_make", phased("dblclick", "down", record="cv_event_mouse"), True),
         ("wheel_make", with_cv(k.call("cv_wheel", v("cv"), e.v("arg"))), False),
         ("ctxmenu_make", U("prevent", e.v("arg")), False),
     ]
@@ -1538,7 +1580,7 @@ def module(e):
                     e.call(
                         e.fld(e.v("closure"), "new"),
                         e.rec(
-                            p("callable", e.v("ev_cb_t")),
+                            p("callable", e.v(CLOSURE_CALLABLES[name])),
                             p("capture", e.rec(*capture)),
                             p("body", e.stage(body_)),
                         ),
@@ -1603,17 +1645,7 @@ def module(e):
                     k.m(e.fld(v("css"), "len"), "wrap", k.lo("t_u32")),
                 ),
             ),
-            *[
-                stmt
-                for cn in ["c_grid", "c_gl", "c_over"]
-                for stmt in [
-                    e.let("cv_el", k.call("cv_canvas", v("el"))),
-                    e.let(
-                        cn,
-                        e.mb.as_(k.m(v("cv_el"), "move", e.tup()), k.lo("canvas_own")),
-                    ),
-                ]
-            ],
+            *[e.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],
             # the grid and vector layers blend over the picture as the options say
             e.match_of(
                 e.fld(v("opts"), "blend"),
@@ -1628,9 +1660,9 @@ def module(e):
                 ),
             ),
             e.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
-            e.let("x_grid", context(v("c_grid"), "t_2d", "ctx2d_own")),
-            e.let("x_over", context(v("c_over"), "t_2d", "ctx2d_own")),
-            e.let("gl", context(v("c_gl"), "t_webgl2", "gl_own")),
+            e.let("x_grid", context(v("c_grid"), "t_2d", "cv_ctx2d")),
+            e.let("x_over", context(v("c_over"), "t_2d", "cv_ctx2d")),
+            e.let("gl", context(v("c_gl"), "t_webgl2", "cv_gl")),
             k.call("x_cap", v("x_over"), *t("t_round")),
             k.call("x_join", v("x_over"), *t("t_round")),
             # The tile program.
@@ -1680,17 +1712,9 @@ def module(e):
                     k.m(
                         v("listeners"),
                         "push",
-                        U("listen", c("c_over"), ts("e_" + ev), closure(ev + "_make")),
+                        U("listen_" + LISTENED[ev], c("c_over"), closure(ev + "_make")),
                     )
-                    for ev in [
-                        "down",
-                        "move",
-                        "up",
-                        "cancel",
-                        "dblclick",
-                        "wheel",
-                        "ctxmenu",
-                    ]
+                    for ev in LISTENED
                 ],
             ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)

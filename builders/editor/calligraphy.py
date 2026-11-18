@@ -63,7 +63,6 @@ TEXTS = {
     "n_splines": "Splines",
     "n_brush": "Brush",
     "t_clear": "Remove all strokes",
-    "e_keydown": "keydown",
     **{"c_name%d" % i: ch[3] for i, ch in enumerate(CHANNELS)},
 }
 
@@ -303,7 +302,7 @@ def module(e):
         ),
         e.let(
             "l_key",
-            app.ui("listen", v("app_el"), app.s("e_keydown"), app.handler("on_key")),
+            app.ui("listen_keydown", v("app_el"), app.handler("on_key")),
         ),
     )
     fields = {
@@ -317,6 +316,7 @@ def module(e):
             sel_is(LAYER_SPLINES),
             k.if_(ED("ed_key", sms(), v("ev")), app.ui("stop", v("ev")), changed()),
         ),
+        "key_cb_t",
     )
     # fit: the splines' extent
     app.event("on_fit", CV("cv_fit", ED("ed_extent")))

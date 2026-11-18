@@ -106,6 +106,7 @@ from ..target_mb import (
     as_er,
     type_aspect,
     ubytes,
+    ustr,
     unwrap_cve_m,
     xx,
 )
@@ -416,15 +417,6 @@ def _utf8(e, bytes_):
     )
 
 
-def _ustr(e, ubytes):
-    """The string of json-dynamic.atz's unsigned bytes (keys and strings)."""
-    return e.seq(
-        e.let("__sb", e.list_new(e.mb.types_byte())),
-        e.foreach(ubytes, "__ub", push(e, e.v("__sb"), e.call_m(e.v("__ub"), "wrap", e.mb.types_byte()))),
-        e.ret(_utf8(e, e.v("__sb"))),
-    )
-
-
 # ---- function declarations: every function is declared before any body, so bodies call each other ----
 
 
@@ -566,8 +558,13 @@ def _spec(e, x):
     x.append(e.let("fors", e.str_list()))
     x.append(e.let("dnames", e.str_list()))
     x.append(e.let("dsyntaxes", e.str_list()))
-    st = lambda f: e.fld(e.v("st"), f)
-    depth_is = lambda n: e.eq(st("depth"), e.n(n))
+
+    def st(f):
+        return e.fld(e.v("st"), f)
+
+    def depth_is(n):
+        return e.eq(st("depth"), e.n(n))
+
     commit = e.seq(
         e.if_only(
             e.eq(st("section"), e.s("properties")), e.call_m(e.v("props"), "put", e.tup(st("name"), st("syntax")))
@@ -661,7 +658,7 @@ def _spec(e, x):
                     p(
                         "key",
                         e.seq(
-                            e.let("kk", _ustr(e, e.v("ev"))),
+                            e.let("kk", ustr(e, e.v("ev"), "css")),
                             e.if_only(depth_is(1), e.mb.set(st("section"), e.v("kk"))),
                             e.if_only(depth_is(3), e.mb.set(st("key3"), e.v("kk"))),
                             e.if_only(depth_is(5), e.mb.set(st("key5"), e.v("kk"))),
@@ -670,7 +667,7 @@ def _spec(e, x):
                     p(
                         "string",
                         e.seq(
-                            e.let("sv", _ustr(e, e.v("ev"))),
+                            e.let("sv", ustr(e, e.v("ev"), "css")),
                             e.if_only(
                                 depth_is(3),
                                 e.seq(
@@ -723,12 +720,16 @@ def _hand_written(e, x):
     hand-written definition is to be removed. Each error is located at the hand-written entry."""
     expr_err_t = e.mb.builtin("types", "expr_err")
     x.append(e.let("hw_errs", e.list_new(expr_err_t)))
-    spec_syntax = lambda name: e.call_m(e.v("types"), "get", e.s(name))
-    spec_has = lambda name: and_b(
-        e,
-        e.call_m(e.v("types"), "has", e.s(name)),
-        e.not_(e.eq(spec_syntax(name), e.s(""))),
-    )
+
+    def spec_syntax(name):
+        return e.call_m(e.v("types"), "get", e.s(name))
+
+    def spec_has(name):
+        return and_b(
+            e,
+            e.call_m(e.v("types"), "has", e.s(name)),
+            e.not_(e.eq(spec_syntax(name), e.s(""))),
+        )
 
     def err(entry, msg):
         return e.match_er(
@@ -1503,7 +1504,10 @@ def _gtok(e, kind, text):
 
 def _syntax_fns(e, x):
     cs = e.v("cs")
-    c_at = lambda i: _get(e, cs, i)
+
+    def c_at(i):
+        return _get(e, cs, i)
+
     ln = _len(e, cs)
 
     def word_char(c):
@@ -1679,7 +1683,9 @@ def _syntax_fns(e, x):
     peek = _m0(e, gp, "peek")
     text = _m0(e, gp, "text")
     adv = _m0(e, gp, "adv")
-    gnodes = lambda *xs: e.list_new(lt(e, "gnode"), *xs)
+
+    def gnodes(*xs):
+        return e.list_new(lt(e, "gnode"), *xs)
 
     def at_sym(s):
         return and_b(e, e.eq(peek, e.s("sym")), e.eq(text, e.s(s)))
@@ -2087,7 +2093,10 @@ def _match_fns(e, x):
     cs = a(e, "cs")
     pos = a(e, "pos")
     ctx = a(e, "ctx")
-    ints = lambda *xs: e.list_new(int_t(e), *xs)
+
+    def ints(*xs):
+        return e.list_new(int_t(e), *xs)
+
     at_end = e.not_(_lt(e, pos, _len(e, cs)))
     comp = _get(e, cs, pos)
 
@@ -2103,7 +2112,10 @@ def _match_fns(e, x):
         p("pos", int_t(e)),
         p("ctx", e.list_type(str_(e))),
     )
-    lower_ = lambda v: e.call_m(v, "toLowerCase", e.tup())
+
+    def lower_(v):
+        return e.call_m(v, "toLowerCase", e.tup())
+
     # extend(out, more): `more`'s positions not in `out` yet
     _impl_fn(
         e,

@@ -742,6 +742,24 @@ def push(e, list_, element):
     return e.push(list_, element)
 
 
+def ustr(e, ubytes_, what):
+    """The string of json-dynamic.atz's unsigned bytes `ubytes_` (a key's or a string's), each byte wrapped back; not
+    UTF-8 panics (`what`: the module's name)."""
+    return e.seq(
+        e.let("__sb", e.list_new(e.mb.types_byte())),
+        e.foreach(ubytes_, "__ub", e.push(e.v("__sb"), e.call_m(e.v("__ub"), "wrap", e.mb.types_byte()))),
+        e.ret(
+            e.match_of(
+                e.call(e.eval_builtin("str_from_utf8"), e.v("__sb")),
+                "__s",
+                None,
+                p("some", e.v("__s")),
+                p("none", e.mb.panic(e.s(what + ": a JSON text is not UTF-8"))),
+            )
+        ),
+    )
+
+
 def ubytes(e, signed):
     """The host bytes `signed` (a `list(byte)`, as `str_utf8` and a file's `read` give them) as a `list(ubyte)`,
     each byte wrapped."""
