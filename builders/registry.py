@@ -515,6 +515,7 @@ PROJECTS = {
         ("iface-test.atz", "iface_test", ()),
         ("record-llvm.atz", "record", ()),
         ("record-test.atz", "record_test", ()),
+        ("record-test-err-take-use.atz", "record_test", ("take_use",)),
         ("closure-llvm.atz", "closure", ()),
         ("closure-test.atz", "closure_test", ()),
         ("closure-test-err-cb-binding.atz", "closure_test", ("err_cb_binding",)),
