@@ -21,7 +21,7 @@ def module(e):
         e,
         "editor-canvas-test.json",
         "1",
-        [("canvas", "editor-canvas.atz"), ("webidl", "webidl-wasm.atz")],
+        [("canvas", "editor-canvas.atz"), ("webidl", "webidl-llvm.atz")],
         [("cv", "canvas.cvc_t"), ("tex", "canvas.tex_t")],
     )
     k = app.k
@@ -42,13 +42,11 @@ def module(e):
     app.let(
         "pixels",
         e.call(
-            e.fld(e.v("wasm"), "data_fn"),
+            e.fld(e.v("llvm"), "data_dep"),
             e.rec(
-                e.p("mod", e.v("m")),
                 e.p("name", e.s("pixels")),
                 e.p("elem", e.v("t_u8")),
-                e.p("values", e.tup(*[e.n(b) for b in PIXELS])),
-                e.p("relocs", e.list_new(e.rec(e.p("index", e.mb.types_int()), e.p("decl", e.mb.eval_value())))),
+                e.p("values", e.list_new(e.mb.types_int(), *[e.n(b) for b in PIXELS])),
             ),
         ),
     )
@@ -149,7 +147,7 @@ def module(e):
             v("tex"),
             e.n(2),
             e.n(2),
-            k.ptr_of(k.addr(k.lo("pixels")), "t_pu8"),
+            k.gptr("pixels"),
         ),
     )
     fields = {name: k.m(v(name), "move", e.tup()) for name in ["cv", "tex"]}

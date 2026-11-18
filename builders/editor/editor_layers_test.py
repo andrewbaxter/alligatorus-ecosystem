@@ -16,7 +16,7 @@ def module(e):
         e,
         "editor-layers-test.json",
         "1",
-        [("layers", editor_layers.FILE), ("webidl", "webidl-wasm.atz")],
+        [("layers", editor_layers.FILE), ("webidl", "webidl-llvm.atz")],
         [
             ("b_move", "button_t"),
             ("b_remove", "button_t"),

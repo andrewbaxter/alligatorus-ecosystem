@@ -1,4 +1,4 @@
-"""editor-layers.atz: an editor's list of layers (wat target; dependencies over editor-ui.atz, typed with the
+"""editor-layers.atz: an editor's list of layers (llvm target; dependencies over editor-ui.atz, typed with the
 ecosystem's libraries).
 
 Each layer has an id (the editor's, not 0) and a row: a visibility checkbox, its name, an opacity slider; clicking a
@@ -22,11 +22,13 @@ element for the layer's properties (the element goes with the layer); `ll_visibl
 `ll_sync(ll)` follows the document."""
 
 from ..collections import closure_wasm
+from ..target_mb import LLVM
 from ..eco_mb import p
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from .component import imports, record, trap, use, vec
 from .editor_json import expect, read_object
-from ..wasm.kit import Kit, library
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "editor-layers.atz"
 
@@ -124,12 +126,12 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("json", editor_json.FILE),
-        ("closure", closure_wasm.FILE),
+        ("closure", closure_wasm.FILES[LLVM]),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "ui", UI_TYPES)
@@ -138,8 +140,8 @@ def module(e):
     vec(e, x, "rows", "row_t")
     record(e, x, "rowl", ROWL_FIELDS)
     vec(e, x, "rowls", "rowl_t")
-    x.append(e.let("shared", e.import_local("shared", "shared-wasm.atz")))
-    x.append(e.let("cell", e.import_local("cell", "cell-wasm.atz")))
+    x.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
+    x.append(e.let("cell", e.import_local("cell", "cell-llvm.atz")))
     x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
     component.shared_record(e, x, "ll", STATE_FIELDS)
     component.shared_cell(e, x, "chg", "ev_cb_t")
@@ -194,7 +196,7 @@ def module(e):
     def found(id_, bind, *body_):
         """A statement running `body_` with `bind` the position of layer `id_`'s row; a missing layer traps."""
         return e.match_of(
-            k.dcall("ll_find", v("ll"), id_),
+            k.call("ll_find", v("ll"), id_),
             bind,
             None,
             p("some", e.seq(*body_)),
@@ -276,7 +278,7 @@ def module(e):
             e.fld(ll("rows"), "len"),
             "rows",
             *row_at(v("i")),
-            k.ifelse(
+            k.if_else(
                 sel_is(rf("id")),
                 U("class", rf("row"), ts("c_layer_sel")),
                 U("class", rf("row"), ts("c_layer")),
@@ -317,7 +319,7 @@ def module(e):
         "t_void",
         e.seq(
             with_row(v("id"), "mut", k.set(rf("visible"), U("checked", rf("check")))),
-            k.dcall("ll_put", v("ll"), v("id")),
+            k.call("ll_put", v("ll"), v("id")),
         ),
     )
     k.dep(
@@ -328,7 +330,7 @@ def module(e):
         "t_void",
         e.seq(
             with_row(v("id"), "mut", k.set(rf("opacity"), U("value", rf("range")))),
-            k.dcall("ll_put", v("ll"), v("id")),
+            k.call("ll_put", v("ll"), v("id")),
         ),
     )
     k.dep(
@@ -339,7 +341,7 @@ def module(e):
         "t_void",
         e.seq(
             k.set(ll("selected"), k.call("opt_i32_some", v("id"))),
-            k.dcall("ll_show", v("ll")),
+            k.call("ll_show", v("ll")),
         ),
     )
     # The rows' closures (editor-ui's `ev_cb`): each captures the list, its layer's id and the editor's callable,
@@ -351,7 +353,7 @@ def module(e):
         ("range_make", "ll_on_opacity", True),
     ]:
         cap = e.v("self")
-        steps = [e.seq(*component.guarded(e, k, "ll", e.fld(cap, "ll"), "ll"), k.dcall(handler, v("ll"), e.fld(cap, "id")))]
+        steps = [e.seq(*component.guarded(e, k, "ll", e.fld(cap, "ll"), "ll"), k.call(handler, v("ll"), e.fld(cap, "id")))]
         if notify:
             steps.append(component.notify(e, k, "chg", e.fld(cap, "chg"), k.m(e.v("arg"), "move", e.tup())))
         x.append(
@@ -403,7 +405,7 @@ def module(e):
                         "mut",
             k.if_(k.eq(v("id"), e.n(0)), trap(e)),
             e.match_of(
-                k.dcall("ll_find", v("ll"), v("id")),
+                k.call("ll_find", v("ll"), v("id")),
                 "_",
                 None,
                 p("some", trap(e)),
@@ -444,7 +446,7 @@ def module(e):
                 p("none", k.set(ll("selected"), k.call("opt_i32_some", v("id")))),
                 p("some", e.seq()),
             ),
-            k.dcall("ll_show", v("ll")),
+            k.call("ll_show", v("ll")),
             e.mb.return_to(
                 "__add",
                 k.call(
@@ -494,7 +496,7 @@ def module(e):
                 S("st_del", ll("st"), ll("sec"), v("id")),
                 k.if_(
                     sel_is(v("id")),
-                    k.ifelse(
+                    k.if_else(
                         k.gt(e.fld(ll("rows"), "len"), e.n(0)),
                         k.set(
                             ll("selected"),
@@ -503,7 +505,7 @@ def module(e):
                         k.set(ll("selected"), k.call("opt_i32_none")),
                     ),
                 ),
-                k.dcall("ll_show", v("ll")),
+                k.call("ll_show", v("ll")),
             ),
         ),
     )
@@ -529,7 +531,7 @@ def module(e):
                     e.tup(v("to"), k.m(v("moved"), "move", e.tup())),
                 ),
                 *row_at(v("to")),
-                k.ifelse(
+                k.if_else(
                     k.lt(k.add(v("to"), e.n(1)), e.fld(ll("rows"), "len")),
                     U(
                         "insert_before",
@@ -598,7 +600,7 @@ def module(e):
                 "changed",
                 e.let("id", S("st_changed_at", ll("st"), ll("sec"), v("c"))),
                 e.match_of(
-                    k.dcall("ll_find", v("ll"), v("id")),
+                    k.call("ll_find", v("ll"), v("id")),
                     "i",
                     None,
                     p("none", k.cont("changed")),
