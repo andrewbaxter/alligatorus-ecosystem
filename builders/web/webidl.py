@@ -442,8 +442,13 @@ def _event_iface_body(e):
     interface every declared one is or inherits from (the meet along `parent`); "" when they meet nowhere. Every event
     is an `Event`: a declaration naming no interface, or one the table lacks, is only known to be one (it meets at
     `Event`)."""
-    cell = lambda: e.fld(e.v("common"), "v")  # noqa: E731
-    defs = lambda: e.call_m(a(e, "table"), "defs", e.tup())  # noqa: E731
+
+    def cell():
+        return e.fld(e.v("common"), "v")
+
+    def defs():
+        return e.call_m(a(e, "table"), "defs", e.tup())
+
     return body(
         e,
         e.let("common", e.rec(e.p("v", e.list_new(str_(e))), e.p("first", target_mb.dtrue(e)))),
@@ -508,23 +513,39 @@ def _event_iface_body(e):
     )
 
 
-def _event_decls(e):
-    """Statements binding `event_decls`: every event type of the spec's event data (`SPEC_EVENT_FILES`, read with
-    json-dynamic.atz's parser) -> the interface of each of its declarations, in file order ("" for one naming
-    none). The walk: depth 1 a file's document, 2 its `events` array, 3 an event (its `type` and `interface`
-    strings)."""
+def _event_reads(e):
+    """The bytes of every file of the spec's event data (`SPEC_EVENT_FILES`), in order: `h_events`'s argument."""
     byte_list = e.list_type(e.mb.types_byte())
     reads = []
     for file in SPEC_EVENT_FILES:
-        f = lambda file=file: e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "events", file)  # noqa: E731
         reads.append(
-            e.mb.as_(
-                e.call_m(f(), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(f(), "len")))),
-                byte_list,
+            e.seq(
+                e.let("f", e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "events", file)),
+                e.ret(
+                    e.mb.as_(
+                        e.call_m(
+                            e.v("f"), "read", e.rec(e.p("offset", e.int_of(0)), e.p("len", e.fld(e.v("f"), "len")))
+                        ),
+                        byte_list,
+                    )
+                ),
             )
         )
-    st = lambda f: e.fld(e.v("est"), f)  # noqa: E731
-    depth_is = lambda n: e.eq(st("depth"), e.int_of(n))  # noqa: E731
+    return e.list_new(byte_list, *reads)
+
+
+def _events_body(e):
+    """`h_events(files)`: every event type of the spec's event data (`files`, each file's bytes, parsed with
+    json-dynamic.atz's parser) -> the interface of each of its declarations, in file order ("" for one naming
+    none). A compiled function, like `h_parse`: evaluated at the module's level the walk was most of the module's
+    compile. The walk: depth 1 a file's document, 2 its `events` array, 3 an event (its `type` and `interface`
+    strings)."""
+
+    def st(f):
+        return e.fld(e.v("est"), f)
+
+    def depth_is(n):
+        return e.eq(st("depth"), e.int_of(n))
 
     def dec(f):
         return e.mb.set(st(f), e.mb.operator_sub(st(f), e.int_of(1)))
@@ -539,28 +560,32 @@ def _event_decls(e):
             e.let(
                 "ifaces",
                 e.if_else(
-                    e.call_m(e.v("event_decls"), "has", st("ty")),
-                    e.call_m(e.v("event_decls"), "get", st("ty")),
+                    e.call_m(e.v("decls"), "has", st("ty")),
+                    e.call_m(e.v("decls"), "get", st("ty")),
                     e.list_new(str_(e)),
                 ),
             ),
             push(e, e.v("ifaces"), st("iface")),
-            e.call_m(e.v("event_decls"), "put", e.tup(st("ty"), e.v("ifaces"))),
+            e.call_m(e.v("decls"), "put", e.tup(st("ty"), e.v("ifaces"))),
         ),
     )
-    return [
-        e.let("jd", e.import_local("jd", "json-dynamic.atz")),
-        e.let("event_decls", e.map_new(str_(e), e.list_type(str_(e)))),
+
+    def jd(obj):
+        return e.lower(e.fld(e.v("jd"), obj, "new"))
+
+    return body(
+        e,
+        e.let("decls", e.map_new(str_(e), e.list_type(str_(e)))),
         e.foreach(
-            e.list_new(byte_list, *reads),
+            e.v("arg"),
             "efile",
             e.seq(
                 e.let(
                     "ejp",
                     e.call(
-                        e.fld(e.fld(e.v("jd"), "parser"), "new"),
+                        jd("parser"),
                         e.call(
-                            e.fld(e.fld(e.v("jd"), "reader"), "new"),
+                            jd("reader"),
                             e.rec(e.p("bytes", target_mb.ubytes(e, e.v("efile"))), e.p("pos", e.int_of(0))),
                         ),
                     ),
@@ -621,7 +646,8 @@ def _event_decls(e):
                 ),
             ),
         ),
-    ]
+        e.ret(e.v("decls")),
+    )
 
 
 def _itype(e, name, nullable, args):
@@ -728,6 +754,7 @@ def module(e):
                 )
             )
     x.append(e.let("values", e.import_local("values", values.FILE)))
+    x.append(e.let("jd", e.import_local("jd", "json-dynamic.atz")))
     x.append(e.option_type_let())
     def_obj(e, x, "tok", "webidl token", e.rec(e.p("kind", str_(e)), e.p("text", str_(e))))
     accessor(e, x, "tok", "kind", str_(e))
@@ -1030,6 +1057,7 @@ def module(e):
         e.tup(),
     )
     _fn_def(e, x, "h_parse", str_(e), e.list_type(t(e, "idef")))
+    _fn_def(e, x, "h_events", e.list_type(e.list_type(e.mb.types_byte())), e.map_type(str_(e), e.list_type(str_(e))))
     _fn_def(
         e,
         x,
@@ -2373,6 +2401,7 @@ def module(e):
         ),
     )
     fn_impl(e, x, "h_event_iface", _event_iface_body(e))
+    fn_impl(e, x, "h_events", _events_body(e))
     # The interface `iface` and the ones it inherits from (along `parent`), nearest first.
     fn_impl(
         e,
@@ -3579,6 +3608,7 @@ def module(e):
     defs = []
     defs.append(e.p("parse", e.v("h_parse")))
     defs.append(e.p("table", e.v("h_table")))
+    defs.append(e.p("events", e.v("h_events")))
     for fn in [
         "has",
         "resolve",
@@ -3643,7 +3673,7 @@ def module(e):
         texts.append(e.s("\n"))
     y.append(e.let("text", e.cat(*texts)))
     y.append(e.let("spec_defs", e.call(e.fld(e.v("k"), "parse"), e.v("text"))))
-    y += _event_decls(e)
+    y.append(e.let("event_decls", e.call(e.fld(e.v("k"), "events"), _event_reads(e))))
     y.append(
         e.let(
             "spec",
