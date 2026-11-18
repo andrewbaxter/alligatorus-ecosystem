@@ -1510,16 +1510,18 @@ def float_fmt(e, bits, ir, size, int_bound, strict, hex_):
         e.p("strict", e.b(strict)),
         e.p(
             "hex",
-            e.opt_none(hex_t)
-            if hex_ is None
-            else e.opt_some(
-                hex_t,
-                e.rec(
-                    e.p("prefix", e.s(hex_[0])),
-                    e.p("exponent", e.int_of(hex_[1])),
-                    e.p("explicit", e.b(hex_[2])),
-                    e.p("fraction", e.int_of(hex_[3])),
-                ),
+            (
+                e.opt_none(hex_t)
+                if hex_ is None
+                else e.opt_some(
+                    hex_t,
+                    e.rec(
+                        e.p("prefix", e.s(hex_[0])),
+                        e.p("exponent", e.int_of(hex_[1])),
+                        e.p("explicit", e.b(hex_[2])),
+                        e.p("fraction", e.int_of(hex_[3])),
+                    ),
+                )
             ),
         ),
     )
@@ -3550,7 +3552,9 @@ def _addr_impl(e, x, obj):
                             e,
                             loc(e),
                             e.cat(
-                                e.s("llvm: a temporary "), ty_desc(e, outer(e)), e.s(" is not a place: it has no address")
+                                e.s("llvm: a temporary "),
+                                ty_desc(e, outer(e)),
+                                e.s(" is not a place: it has no address"),
                             ),
                         ),
                     ),
@@ -3751,7 +3755,9 @@ def _float_lit_fn(e, x):
                     e.mb.operator_ge(e.fld(e.v("ev"), "v"), e.fld(e.v("ev"), "p")),
                     e.seq(
                         bit(1),
-                        e.mb.set(e.fld(e.v("ev"), "v"), e.mb.operator_sub(e.fld(e.v("ev"), "v"), e.fld(e.v("ev"), "p"))),
+                        e.mb.set(
+                            e.fld(e.v("ev"), "v"), e.mb.operator_sub(e.fld(e.v("ev"), "v"), e.fld(e.v("ev"), "p"))
+                        ),
                     ),
                     bit(0),
                 ),
@@ -3861,64 +3867,64 @@ def _float_lit_fn(e, x):
         body(
             e,
             e.match_of(
-            a(e, "fmt", "hex"),
-            "lay",
-            None,
-            e.p(
-                "none",
-                ret_m(
-                    e,
-                    e.if_else(
-                        e.eq(a(e, "fmt", "bits"), num(e, 64)),
-                        to_str(e, a(e, "d")),
-                        to_str(e, e.mb.as_(e.call_m(a(e, "d"), "to_float", e.types_float()), dbl)),
-                    ),
-                ),
-            ),
-            e.p(
-                "some",
-                e.seq(
-                    e.let("bs", e.list_new(int_t(e))),
-                    # The sign: -0 is told from 0 by the infinity it divides one into; a NaN is positive.
-                    e.let("nan", e.not_(e.eq(a(e, "d"), a(e, "d")))),
-                    e.let(
-                        "neg",
-                        and_b(
-                            e,
-                            e.not_(e.v("nan")),
-                            or_b(
-                                e,
-                                e.mb.operator_lt(a(e, "d"), d(0.0)),
-                                and_b(
-                                    e,
-                                    e.eq(a(e, "d"), d(0.0)),
-                                    e.mb.operator_lt(e.mb.operator_div(d(1.0), a(e, "d")), d(0.0)),
-                                ),
-                            ),
+                a(e, "fmt", "hex"),
+                "lay",
+                None,
+                e.p(
+                    "none",
+                    ret_m(
+                        e,
+                        e.if_else(
+                            e.eq(a(e, "fmt", "bits"), num(e, 64)),
+                            to_str(e, a(e, "d")),
+                            to_str(e, e.mb.as_(e.call_m(a(e, "d"), "to_float", e.types_float()), dbl)),
                         ),
                     ),
-                    e.if_else(e.v("neg"), bit(1), bit(0)),
-                    e.if_else(
-                        e.v("nan"),
-                        special(1),
-                        e.if_else(
-                            e.eq(a(e, "d"), d(0.0)),
-                            zero(),
-                            e.if_else(
+                ),
+                e.p(
+                    "some",
+                    e.seq(
+                        e.let("bs", e.list_new(int_t(e))),
+                        # The sign: -0 is told from 0 by the infinity it divides one into; a NaN is positive.
+                        e.let("nan", e.not_(e.eq(a(e, "d"), a(e, "d")))),
+                        e.let(
+                            "neg",
+                            and_b(
+                                e,
+                                e.not_(e.v("nan")),
                                 or_b(
                                     e,
-                                    e.eq(a(e, "d"), e.mb.operator_div(d(1.0), d(0.0))),
-                                    e.eq(a(e, "d"), e.mb.operator_div(d(-1.0), d(0.0))),
+                                    e.mb.operator_lt(a(e, "d"), d(0.0)),
+                                    and_b(
+                                        e,
+                                        e.eq(a(e, "d"), d(0.0)),
+                                        e.mb.operator_lt(e.mb.operator_div(d(1.0), a(e, "d")), d(0.0)),
+                                    ),
                                 ),
-                                special(0),
-                                finite,
                             ),
                         ),
+                        e.if_else(e.v("neg"), bit(1), bit(0)),
+                        e.if_else(
+                            e.v("nan"),
+                            special(1),
+                            e.if_else(
+                                e.eq(a(e, "d"), d(0.0)),
+                                zero(),
+                                e.if_else(
+                                    or_b(
+                                        e,
+                                        e.eq(a(e, "d"), e.mb.operator_div(d(1.0), d(0.0))),
+                                        e.eq(a(e, "d"), e.mb.operator_div(d(-1.0), d(0.0))),
+                                    ),
+                                    special(0),
+                                    finite,
+                                ),
+                            ),
+                        ),
+                        hexed,
                     ),
-                    hexed,
                 ),
             ),
-        ),
         ),
     )
 
@@ -4457,6 +4463,8 @@ def _mod_new_stmts(e, id_expr, sip):
                 e.p("uses", e.list_new(lt(e, "ldepuse"))),
                 e.p("sip_cell", sip),
                 e.p("exc_slots", e.map_new(str_(e), str_(e))),
+                e.p("catch_slots", e.list_new(str_(e))),
+                e.p("catch_n", e.int_of(0)),
                 e.p("exit_slots", e.map_new(str_(e), str_(e))),
                 e.p("suspends", e.map_new(str_(e), code_t(e))),
                 e.p("labels", e.list_new(lt(e, "llabel"))),
@@ -5947,6 +5955,11 @@ def module(e):
             # The slot carrying an exception into each landing, by the landing's label (exc.py), and the drop glue
             # of each coroutine suspension point, by its state number (coro.py).
             e.p("exc_slots", e.map_type(str_(e), str_(e))),
+            # The slots of the catch bindings made and not yet given their exception (exc.py: `catch_push` when the
+            # target's `initial_bind` makes one, `catch_pop` when its try's `try_catch_finally` stores into it; the
+            # pairs nest): the first `catch_n` of `catch_slots`, the innermost last.
+            e.p("catch_slots", e.list_type(str_(e))),
+            e.p("catch_n", int_t(e)),
             # The slot carrying a block's result into its landing, by the landing's label (`exit`/`land`).
             e.p("exit_slots", e.map_type(str_(e), str_(e))),
             e.p("suspends", e.map_type(str_(e), code_t(e))),
@@ -7163,7 +7176,9 @@ def module(e):
                     e.if_only(
                         e.not_(e.fld(e.v("bub"), "is_some")),
                         fail_err(
-                            e, loc(e), e.cat(e.s("composite component "), ty_desc(e, e.v("bet")), e.s(" cannot be bound"))
+                            e,
+                            loc(e),
+                            e.cat(e.s("composite component "), ty_desc(e, e.v("bet")), e.s(" cannot be bound")),
                         ),
                     ),
                     e.let(
@@ -8924,6 +8939,35 @@ def module(e):
         e,
         x,
         "lmod",
+        "catch_push",
+        str_(e),
+        e.tup(),
+        e.seq(
+            e.if_else(
+                e.mb.operator_lt(in_(e, "catch_n"), e.fld(in_(e, "catch_slots"), "len")),
+                e.call_m(in_(e, "catch_slots"), "set", e.tup(in_(e, "catch_n"), e.v("arg"))),
+                push(e, in_(e, "catch_slots"), e.v("arg")),
+            ),
+            e.incr(in_(e, "catch_n")),
+            e.ret(e.tup()),
+        ),
+    )
+    method(
+        e,
+        x,
+        "lmod",
+        "catch_pop",
+        e.tup(),
+        str_(e),
+        e.seq(
+            e.mb.set(in_(e, "catch_n"), e.mb.operator_sub(in_(e, "catch_n"), e.int_of(1))),
+            e.ret(e.call_m(in_(e, "catch_slots"), "get", in_(e, "catch_n"))),
+        ),
+    )
+    method(
+        e,
+        x,
+        "lmod",
         "label_of",
         e.types_jump_key(),
         str_(e),
@@ -10621,9 +10665,7 @@ def module(e):
                                             target_mb.read_ref(e, a(e, "reference")),
                                             "__irr",
                                             e.v("__irr"),
-                                            e.mb.return_to(
-                                                "__pai", e.eresult_errs(e.mb.types_cve(), e.v("__irr"))
-                                            ),
+                                            e.mb.return_to("__pai", e.eresult_errs(e.mb.types_cve(), e.v("__irr"))),
                                         ),
                                     ),
                                     e.let(

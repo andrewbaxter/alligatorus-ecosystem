@@ -166,6 +166,7 @@ PROJECTS = {
         ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", ("app",)),
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
+        ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
