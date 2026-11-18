@@ -12,7 +12,10 @@ reference); a hook returning a handle yields an owned one of the returned interf
 it is dropped (a handle kept for the app's lifetime is held where the app keeps its state: a global static block holding
 an option of it). The downcast is a hook: `cast({iface})` takes any handle and yields an option of a new owned handle of
 `iface` (none when the handle's object does not implement the interface: JS tests its prototype chain), the argument
-staying the caller's. A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one
+staying the caller's. Its borrow form, `cast_ref({iface})`, makes no handle: it takes a borrow of any handle and
+yields what `match` reads as an option of a shared borrow of `iface`'s owned handle over the same handle place, with
+the argument's provenance (lifetimes.atz: binding the payload borrows the argument's root, so it cannot outlive the
+handle), one JS test and no new table slot; it is matched where it is made (it does not bind). A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one
 tuple type. An optional or nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_t` for a
 string or buffer; an option of an option when both), the import taking the option's pair: `handle(name)` yields `opt`
 (the option of the raw handle), `some` (a const function making one from an owned handle or a borrow of one: the handle
@@ -28,6 +31,7 @@ slot and calls it when the handle is released (webidl-js.atz).
 
 from .. import target_mb as tm
 from ..wasm.wat import bind_types
+from ..memory import borrows, lifetimes
 from ..core import values
 from ..memory import destructor
 from ..eco_mb import p
@@ -38,6 +42,7 @@ from ..target_mb import (
     asp_id,
     asp_iface,
     bim,
+    bim0,
     bind_empty,
     body,
     bool_t,
@@ -616,6 +621,229 @@ def _handle_adopter(e, name):
     )
 
 
+def _cast_ref_types(e, x):
+    """The borrow cast: `wcref{ity, name, src, ptr, opt, some, none, under, owned}`, a `cast_ref` hook (the import
+    `ity` named `name`, testing whether any handle's object implements the interface), and `wi_cref{opt, elem}`, what
+    its call yields (`nonev` the option's `none` variant).
+
+    The hook takes a borrow of any handle (a reference to an owned handle's binding, a borrow of one): the argument
+    converts to `src`, the shared borrow of the any handle (the pointer to a handle's place, an upcast keeping the
+    argument's provenance: lifetimes.atz), the import tests the handle that place holds, and the result is an option
+    of that pointer (`opt` over `ptr`, `some`/`none` its constructors' lowering wrappers): no new handle, one JS call.
+    The result's type is a `wi_cref` whose `some` payload is the shared borrow of the interface's owned handle
+    (`under` its raw handle, `owned` its owned type) over the same place, with the argument's provenance: binding it
+    borrows the argument's root, so it cannot outlive the handle it was cast from. A `wi_cref` is matched where it is
+    made: it does not bind (a bound one would hold the pointer untracked)."""
+    # The result: the option's representation and match, the `some` payload retagged as the borrow `elem`.
+    variant_t = e.mb.builtin("types", "aspect_union_variant")
+    def_iface(e, x, "wi_cref_m", p("opt", ty(e)), p("elem", ty(e)))
+    def_obj(e, x, "wi_cref", "webidl borrow cast", e.rec(p("opt", ty(e)), p("elem", ty(e)), p("nonev", variant_t)))
+    x.append(e.impl_interface(e.v("wi_cref"), t(e, "wi_cref_m"), p("opt", in_(e, "opt")), p("elem", in_(e, "elem"))))
+    union_t = asp_iface(e, "union")
+    self_type(
+        e,
+        x,
+        "wi_cref",
+        e.cat(e.s("webidl borrow cast to "), ty_desc(e, in_(e, "elem"))),
+        e.mb.if_of(
+            [
+                (e.eq(a(e, "key"), asp_id(e, "union")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (e.eq(a(e, "key"), lv(e, "wi_cref_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                # matched where it is made, never bound
+                (e.eq(a(e, "key"), asp_id(e, "bind")), e.opt_none(e.mb.types_aspect())),
+                (e.eq(a(e, "key"), asp_id(e, "initial_bind")), e.opt_none(e.mb.types_aspect())),
+            ],
+            type_aspect(e, xx(e), in_(e, "opt"), a(e, "key")),
+        ),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "wi_cref_m"),
+                    and_b(
+                        e,
+                        is_equal(e, xx(e), in_(e, "opt"), acc(e, xx(e), a(e, "other"), "wi_cref_m", "opt")),
+                        is_equal(e, xx(e), in_(e, "elem"), acc(e, xx(e), a(e, "other"), "wi_cref_m", "elem")),
+                    ),
+                )
+            ),
+        ),
+    )
+
+    def inner():
+        return lookup_v(e, xx(e), in_(e, "opt"), union_t)
+
+    def inner_call(method):
+        return bim(
+            e,
+            union_t,
+            method,
+            inner(),
+            e.rec(
+                p("xx", xx(e)),
+                p("loc", loc(e)),
+                p("base", retag_values(e, a(e, "base"), in_(e, "opt"))),
+                p("variant_index", a(e, "variant_index")),
+            ),
+        )
+
+    x.append(
+        e.impl_interface(
+            e.v("wi_cref"),
+            union_t,
+            p(
+                "variants",
+                e.list_new(
+                    e.mb.builtin("types", "aspect_union_variant"),
+                    e.call(
+                        e.eval_builtin("aspect_union_variant"),
+                        e.rec(p("key", e.mb.as_(e.s("some"), e.mb.types_constkey())), p("type", in_(e, "elem"))),
+                    ),
+                    in_(e, "nonev"),
+                ),
+            ),
+            p("test", body(e, e.ret(inner_call("test")))),
+            p(
+                "extract",
+                body(
+                    e,
+                    e.let("rx", unwrap_cve_m(e, inner_call("extract"))),
+                    e.if_only(
+                        e.eq(a(e, "variant_index"), e.int_of(0)),
+                        ret_m(e, ok_cve(e, retag_values(e, e.v("rx"), in_(e, "elem")))),
+                    ),
+                    e.ret(ok_cve(e, e.v("rx"))),
+                ),
+            ),
+        )
+    )
+    def_iface(e, x, "wcref_m")
+    def_obj(
+        e,
+        x,
+        "wcref",
+        "webidl borrow cast hook",
+        e.rec(
+            p("ity", ty(e)),
+            p("name", str_(e)),
+            p("src", ty(e)),
+            p("ptr", ty(e)),
+            p("opt", ty(e)),
+            p("some", e.mb.eval_value()),
+            p("none", e.mb.eval_value()),
+            p("under", ty(e)),
+            p("owned", ty(e)),
+        ),
+    )
+    self_type(
+        e,
+        x,
+        "wcref",
+        e.cat(e.s("webidl borrow cast hook "), in_(e, "name")),
+        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
+        can_cast_from_self(e),
+        cast_from_self(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(e, e.ret(has(e, xx(e), a(e, "other"), "wcref_m"))),
+    )
+    x.append(e.impl_interface(e.v("wcref"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "wiebinding"))))
+    x.append(e.impl_interface(e.v("wcref"), t(e, "wcref_m")))
+    x.append(
+        e.impl_interface(
+            e.v("wcref"),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    e.let("sb", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "src"), a(e, "argument")))),
+                    e.let("st", cve_type(e, e.v("sb"))),
+                    e.let("pcv", retag_values(e, e.v("sb"), in_(e, "ptr"))),
+                    e.let(
+                        "fnv",
+                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("value_empty"), in_(e, "ity"))),
+                    ),
+                    e.let(
+                        "r",
+                        unwrap_cve_m(
+                            e,
+                            const_eval_in(
+                                e,
+                                xx(e),
+                                loc(e),
+                                e.stage(
+                                    e.mb.labeled(
+                                        "c",
+                                        e.seq(
+                                            e.let("__p", graft(e, e.v("pcv"))),
+                                            e.mb.return_to(
+                                                "c",
+                                                e.if_else(
+                                                    e.call(graft(e, e.v("fnv")), tm.ptr_at(e, e.v("__p"), e.n(0))),
+                                                    e.call(e.lower(in_(e, "some")), e.v("__p")),
+                                                    e.call(e.lower(in_(e, "none")), e.tup()),
+                                                ),
+                                            ),
+                                        ),
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "elem",
+                        borrows.lb(
+                            e,
+                            borrows.lb_acc(e, e.v("st"), "kind"),
+                            in_(e, "under"),
+                            e.opt_some(ty(e), in_(e, "owned")),
+                            e.b(True),
+                            borrows.lb_acc(e, e.v("st"), "origin"),
+                            borrows.lb_acc(e, e.v("st"), "path"),
+                            e.opt_none(int_t(e)),
+                            loans=borrows.lb_acc(e, e.v("st"), "loans"),
+                        ),
+                    ),
+                    *call_result(
+                        e,
+                        retag_values(
+                            e,
+                            e.v("r"),
+                            mk(
+                                e,
+                                "wi_cref",
+                                p("opt", in_(e, "opt")),
+                                p("elem", e.v("elem")),
+                                # the option's `none` variant, as it is
+                                p(
+                                    "nonev",
+                                    e.call_m(
+                                        bim0(
+                                            e,
+                                            asp_iface(e, "union"),
+                                            "variants",
+                                            lookup_v(e, xx(e), in_(e, "opt"), asp_iface(e, "union")),
+                                        ),
+                                        "get",
+                                        e.int_of(1),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
+        )
+    )
+
+
 def _hook_name(e, name, fail):
     """Host statements binding `name` to the string of the binding hook argument's field `name` (`fields`); its
     errors leave by `fail`."""
@@ -719,7 +947,11 @@ def module(e):
     _some_type(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    # The borrow machinery (lifetimes.atz) under the names borrows.py's builders use: the borrow cast's payload.
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
+    borrows.bind_exports(e, x, e.v("lifetimes"))
     _handle_fn(e, x)
+    _cast_ref_types(e, x)
     self_type(
         e,
         x,
@@ -1012,7 +1244,7 @@ def module(e):
                     tm.part_opt(e, "__wpc", "iface", str_(e), lambda fail: _hook_name(e, "iface", fail)),
                     e.let("mcell", e.rec(p("v", e.dstr("constructor")))),
                     e.if_only(
-                        e.not_(_kind_is(e, "ctor", "callback", "cast")),
+                        e.not_(_kind_is(e, "ctor", "callback", "cast", "cast_ref")),
                         e.mb.labeled(
                             "__wpm",
                             e.seq(
@@ -1068,7 +1300,7 @@ def module(e):
                                 p(
                                     "member",
                                     e.if_else(
-                                        _kind_is(e, "callback", "cast"),
+                                        _kind_is(e, "callback", "cast", "cast_ref"),
                                         e.opt_none(str_(e)),
                                         e.opt_some(str_(e), e.v("member")),
                                     ),
@@ -1263,9 +1495,15 @@ def module(e):
                                                     e.mb.as_(e.lower_v("t_bytes"), ty(e)),
                                                     e.if_else(
                                                         variant_is(e, e.v("ak"), "handle"),
-                                                        _raw_of(
-                                                            e,
-                                                            e.call_m(e.v("ap"), "iface", e.tup()),
+                                                        # a borrow cast's import takes the handle its argument's
+                                                        # place holds as the i32 it is (wcref)
+                                                        e.if_else(
+                                                            _kind_is(e, "cast_ref"),
+                                                            e.mb.as_(e.lower_v("t_i32"), ty(e)),
+                                                            _raw_of(
+                                                                e,
+                                                                e.call_m(e.v("ap"), "iface", e.tup()),
+                                                            ),
                                                         ),
                                                         _kind_type(
                                                             e,
@@ -1328,6 +1566,51 @@ def module(e):
                                 p("module", e.s(MODULE)),
                                 p("name", e.v("name")),
                                 p("ty", e.v("fnty")),
+                            ),
+                        ),
+                    ),
+                    # A borrow cast: the `wcref` over the import, with the types its calls need (made here, where
+                    # the spec table is read).
+                    e.if_only(
+                        _kind_is(e, "cast_ref"),
+                        e.seq(
+                            e.let("crt", _handle_types(e, e.opt_some(str_(e), e.v("iface")))),
+                            e.let("cra", _handle_types(e, e.opt_none(str_(e)))),
+                            e.let("crraw", _raw_of(e, e.opt_none(str_(e)))),
+                            e.let("crp", borrows.lb_ptr_t(e, e.v("crraw"))),
+                            e.let("cro", _opt_types(e, e.v("crp"), tm.fail_ret(e))),
+                            ret_m(
+                                e,
+                                ok_cve(
+                                    e,
+                                    cv_of(
+                                        e,
+                                        code_none(e, loc(e)),
+                                        e.call(
+                                            e.eval_builtin("value_object_const"),
+                                            e.rec(
+                                                p(
+                                                    "type",
+                                                    mk(
+                                                        e,
+                                                        "wcref",
+                                                        p("ity", e.v("ity")),
+                                                        p("name", e.v("name")),
+                                                        p("src", e.fld(e.v("cra"), "ref")),
+                                                        p("ptr", e.v("crp")),
+                                                        p("opt", e.fld(e.v("cro"), "type")),
+                                                        p("some", e.fld(e.v("cro"), "some")),
+                                                        p("none", e.fld(e.v("cro"), "none")),
+                                                        p("under", _raw_of(e, e.opt_some(str_(e), e.v("iface")))),
+                                                        p("owned", e.fld(e.v("crt"), "type")),
+                                                    ),
+                                                ),
+                                                # The import's name: the data a lifted hook exports (as a string).
+                                                p("data", e.v("name")),
+                                            ),
+                                        ),
+                                    ),
+                                ),
                             ),
                         ),
                     ),

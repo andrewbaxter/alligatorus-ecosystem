@@ -3,9 +3,11 @@ callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owni
 the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
 moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
 `pointerdown` and `keydown` on the body; the two handles are kept for the page's lifetime in the one global, a static
-block holding an option of each. The pointer listener casts the event to a `PointerEvent` (the `cast` hook: a new
-handle, checked by the JS side; the canvas, the number input and the body's duplicates are cast likewise, and the
-canvas cast to an `HTMLInputElement` must fail: the body's `data-cast` is "none"), writes the text of
+block holding an option of each. The pointer listener borrows the event as a `PointerEvent` (the `cast_ref` hook: a
+borrow of the same handle, checked by the JS side; the canvas cast to an `HTMLInputElement` by it must fail: the body's
+`data-cref` is "none"), the key listener casts its event to a `KeyboardEvent` (the `cast` hook: a new handle; the
+canvas, the number input and the body's duplicates are cast likewise, and the canvas cast to an `HTMLInputElement`
+must fail: `data-cast` is "none"); the pointer listener writes the text of
 `pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
 its `valueAsNumber` is set: a number's text without libc's stdio, whose FILE machinery would import WASI's fd functions,
 which a browser does not provide), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
@@ -47,11 +49,14 @@ HOOKS = [
     ("h_value_num", "set", "HTMLInputElement", "valueAsNumber"),
     ("h_value", "get", "HTMLInputElement", "value"),
     # the checked downcasts (a new handle of the interface, none when the object is not one)
-    ("h_as_pe", "cast", "PointerEvent", ""),
     ("h_as_ke", "cast", "KeyboardEvent", ""),
     ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
     ("h_as_input", "cast", "HTMLInputElement", ""),
     ("h_as_body", "cast", "HTMLElement", ""),
+    # the borrow casts (a borrow of the same handle as the interface's, none when the object is not one)
+    ("h_ref_pe", "cast_ref", "PointerEvent", ""),
+    ("h_ref_input", "cast_ref", "HTMLInputElement", ""),
+    ("h_ref_canvas", "cast_ref", "HTMLCanvasElement", ""),
 ]
 HANDLES = [
     ("ev_h", "Event"),
@@ -72,6 +77,7 @@ STRINGS = [
     "input",
     "number",
     "data-cast",
+    "data-cref",
     "some",
     "none",
 ]
@@ -82,7 +88,8 @@ def module(e, err=None):
     callback is only an owned closure moved in by `closure.callback_of`); "err_i32" an i32 converted into a handle;
     "err_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a handle);
     "err_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the downcast
-    is the checked `cast` hook)."""
+    is the checked `cast` hook); "err_outlive" a borrow cast's result used after the handle it borrows was moved away
+    (the borrow holds the handle's binding)."""
     top = []
     k = Kit(e)
     k.bind(top)
@@ -188,7 +195,7 @@ def module(e, err=None):
         "on_down",
         ["canvas", "body", "num"],
         must(
-            k.call("h_as_pe", ev),
+            k.call("h_ref_pe", ev),
             "pe",
             e.let("p", e.mb.as_(k.call("h_pressure", v("pe")), k.lo("t_f64"))),
             *number("p_buf", k.call("h_pow", v("p"), e.n(1))),
@@ -337,6 +344,15 @@ def module(e, err=None):
         "err_i32": lambda: [e.let("forged", e.mb.as_(k.num(3, "t_i32"), k.lof("body_h", "raw")))],
         "err_adopt": lambda: [e.let("forged", e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own")))],
         "err_downcast": lambda: [k.call("h_width", v("canvas0"), k.num(1, "t_u32"))],
+        "err_outlive": lambda: [
+            e.let("c2", k.call("h_create", v("doc"), *text("canvas"), k.none("opt_bytes"))),
+            must(
+                k.call("h_ref_canvas", v("c2")),
+                "c2c",
+                e.let("gone", e.call(e.fld(v("c2"), "move"), e.tup())),
+                k.call("h_width", v("c2c"), k.num(1, "t_u32")),
+            ),
+        ],
     }
     start = e.seq(
         e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
@@ -361,6 +377,14 @@ def module(e, err=None):
                         None,
                         e.p("some", k.call("h_set_attr", v("body"), *text("data-cast"), *text("some"))),
                         e.p("none", k.call("h_set_attr", v("body"), *text("data-cast"), *text("none"))),
+                    ),
+                    # the borrow cast likewise
+                    e.match_of(
+                        k.call("h_ref_input", v("canvas0")),
+                        "wrong_r",
+                        None,
+                        e.p("some", k.call("h_set_attr", v("body"), *text("data-cref"), *text("some"))),
+                        e.p("none", k.call("h_set_attr", v("body"), *text("data-cref"), *text("none"))),
                     ),
                     *listeners(),
                 ),

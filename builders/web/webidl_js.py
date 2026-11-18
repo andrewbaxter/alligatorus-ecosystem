@@ -1065,8 +1065,8 @@ def _finish(e, rk, ret_out, r):
 def _hook_gen(e, x):
     """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global, a cast) from
     its parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
-    converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast tests
-    the interface's prototype against its argument's), the result converted."""
+    converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast or a
+    borrow cast tests the interface's prototype against its argument's), the result converted."""
     sig = tm.in_(e, "sig")
 
     def S(field):
@@ -1074,6 +1074,28 @@ def _hook_gen(e, x):
 
     def reflect(name, *args):
         return e.call(_R(e, name), e.tup(*args))
+
+    def is_proto():
+        """In the js body (a cast's: the receiver is `globalThis`): whether the interface's prototype is on the
+        argument's prototype chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), an `any`."""
+        return reflect(
+            "reflect_apply",
+            reflect(
+                "reflect_get",
+                reflect(
+                    "reflect_get",
+                    reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, e.s("Object"))),
+                    _lit(e, e.s("prototype")),
+                ),
+                _lit(e, e.s("isPrototypeOf")),
+            ),
+            reflect(
+                "reflect_get",
+                reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, S("iface"))),
+                _lit(e, e.s("prototype")),
+            ),
+            graft(e, e.v("args_v")),
+        )
 
     callable_type(
         e,
@@ -1214,7 +1236,7 @@ def _hook_gen(e, x):
                 ),
             ),
             # a cast (the receiver is `globalThis`): the argument when the interface's prototype is on its prototype
-            # chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), else null
+            # chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), else null; a borrow cast: that test
             e.if_only(
                 variant_is(e, e.v("kind"), "cast"),
                 e.mb.set(
@@ -1224,34 +1246,17 @@ def _hook_gen(e, x):
                         staged_in(
                             e,
                             e.if_else(
-                                _any_cast(
-                                    e,
-                                    reflect(
-                                        "reflect_apply",
-                                        reflect(
-                                            "reflect_get",
-                                            reflect(
-                                                "reflect_get",
-                                                reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, e.s("Object"))),
-                                                _lit(e, e.s("prototype")),
-                                            ),
-                                            _lit(e, e.s("isPrototypeOf")),
-                                        ),
-                                        reflect(
-                                            "reflect_get",
-                                            reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, S("iface"))),
-                                            _lit(e, e.s("prototype")),
-                                        ),
-                                        graft(e, e.v("args_v")),
-                                    ),
-                                    _T(e, "bool"),
-                                ),
+                                _any_cast(e, is_proto(), _T(e, "bool")),
                                 e.call(e.fld(graft(e, e.v("args_v")), "at"), e.mb.as_(e.n(0), _T(e, "number"))),
                                 _nullish(e, "null"),
                             ),
                         ),
                     ),
                 ),
+            ),
+            e.if_only(
+                variant_is(e, e.v("kind"), "cast_ref"),
+                e.mb.set(e.fld(e.v("r_opt"), "v"), e.opt_some(e.mb.types_cve(), staged_in(e, is_proto()))),
             ),
             e.match_of(
                 e.fld(e.v("r_opt"), "v"),

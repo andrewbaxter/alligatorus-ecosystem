@@ -5,7 +5,8 @@
 # hook's argument tuple, body tabIndex 3), a keydown's `key` must come back through string_len/string_copy, and a
 # click on the listener whose handle was released must throw a JS Error (window `error` event) without running it
 # (no data-click); the canvas cast to an HTMLInputElement (the checked downcast on the wrong interface) must yield none
-# (data-cast "none").
+# (data-cast "none"), and so must its borrow cast (data-cref "none"; the pointer listener reads the event through the
+# borrow cast to a PointerEvent).
 # Usage: the check of webidl-events-test-closure-llvm.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
@@ -15,10 +16,10 @@ cat > "$W/events.json" <<'JSON'
  {"until": "document.body.getAttribute('data-key') !== null && document.body.getAttribute('data-p') !== null"},
  {"eval": "(() => { let got = 'none'; const h = ev => { got = (ev.error instanceof Error && String(ev.error.message).includes('released')) ? 'error' : 'other'; ev.preventDefault(); }; window.addEventListener('error', h); document.body.dispatchEvent(new MouseEvent('click', {bubbles: true})); window.removeEventListener('error', h); document.body.setAttribute('data-released', got); return true; })()"}]
 JSON
-got="$(node "../tools/browser.mjs" "$W" --until 'document.querySelector("canvas") !== null' --events "$W/events.json" --expr '[document.querySelector("canvas").width, document.querySelector("canvas").height, document.body.tabIndex, document.body.getAttribute("data-key"), document.body.getAttribute("data-p"), document.body.getAttribute("data-q"), document.body.getAttribute("data-released"), String(document.body.getAttribute("data-click")), document.body.getAttribute("data-cast")].join(" ")' | grep '^result: ')"
-if [ "$got" != 'result: "750 130 3 Ä 0.75 1.75 error null none"' ]; then
+got="$(node "../tools/browser.mjs" "$W" --until 'document.querySelector("canvas") !== null' --events "$W/events.json" --expr '[document.querySelector("canvas").width, document.querySelector("canvas").height, document.body.tabIndex, document.body.getAttribute("data-key"), document.body.getAttribute("data-p"), document.body.getAttribute("data-q"), document.body.getAttribute("data-released"), String(document.body.getAttribute("data-click")), document.body.getAttribute("data-cast"), document.body.getAttribute("data-cref")].join(" ")' | grep '^result: ')"
+if [ "$got" != 'result: "750 130 3 Ä 0.75 1.75 error null none none"' ]; then
     echo "FAIL webidl-events-test-closure-llvm: '$got'"; exit 1
 fi
 if ! node "../tools/mapcheck.mjs" "$W" --wasm; then echo "FAIL webidl-events-test-closure-llvm wasm map check"; exit 1; fi
-echo "ok: webidl-events-test-closure-llvm read the pointer event, its coalesced events and the key; the released callback threw; the wrong downcast failed"
+echo "ok: webidl-events-test-closure-llvm read the pointer event, its coalesced events and the key; the released callback threw; the wrong downcasts failed"
 echo "ALL PASS"
