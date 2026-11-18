@@ -10,23 +10,23 @@ The store is shared state (component.shared_record: an owned record of its field
 count; `st_t` an owner, `st_sref` a borrow of one; every operation takes an `st_sref` and holds the store's reader or
 writer for the call, so an operation never runs inside another): `st_new()` makes one (owned) and `st_share(st)`
 another owner of the same store (a component keeps one: the store lives while any owner does, so no drop order is
-relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A section holds its entries in an idmap from id to text
-(idmap-llvm.atz, which owns the texts and keeps the ids in ascending order, the iteration order), the changed ids
-(sorted) and an index from id to its change since the last commit (`pending`).
+relied on); it owns its sections, entries, changes and texts, freed when the last owner drops. A section holds its
+entries in an idmap from id to text (idmap-llvm.atz, which owns the texts and keeps the ids in ascending order, the
+iteration order), the changed ids (sorted) and an index from id to its change since the last commit (`pending`).
 `st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-llvm.atz over
 its index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
 entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
-`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)`, `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy)
-walk a section's entries in id order, and `st_next_id(st, sec)` is one past its largest id (1 for an empty section).
+`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)`,
+`st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy) walk a section's entries in id order, and `st_next_id(st,
+sec)` is one past its largest id (1 for an empty section).
 
 Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
 and an undo level holding each changed entry before and after (`[["<section>", <id>, <before or null>, <after or
 null>], ...]`), and is true when there was anything to commit (the editor then hands `st_level_text(st)` to `doc_edit`;
-`st_doc(st)` is the serialized document, both copies; `st_doc_addr(st)` (a `ptr(u8)`)/`st_doc_len(st)` are where the document's bytes
-are, for the app's export to merman's host, which reads them before the store changes). `st_level(st, text, redo)` applies a level handed back by
+`st_doc(st)` is the serialized document, both copies). `st_level(st, text, redo)` applies a level handed back by
 undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces everything with a document's text
-(empty text: an empty document); both re-serialize the document. Sections in a document that no component
-registered are kept as they are.
+(empty text: an empty document; `text` a borrowed `bytes`, both); both re-serialize the document. Sections in a document
+that no component registered are kept as they are.
 
 Every entry that a put, delete, level or load touches is listed as changed in its section until the component
 takes the list: `st_changed_count(st, sec)`, `st_changed_at(st, sec, i)` (an id, ascending; the entry may be gone),
@@ -80,8 +80,6 @@ EXPORTS = [
     "st_level",
     "st_load",
     "st_doc",
-    "st_doc_addr",
-    "st_doc_len",
     "st_level_text",
     "st_changed_count",
     "st_changed_at",
@@ -193,6 +191,17 @@ def module(e):
             "pl",
             None,
             p("some", use(k.bytes_str(k.at(v("pl"), 0)))),
+            p("none", trap(e)),
+        )
+
+    def with_entry(ents, id_, use):
+        """A statement running `use(b)` with `b` the `bytes` of entry `id_` in the map `ents` (its place there; a
+        missing entry traps)."""
+        return e.match_of(
+            k.m(ents, "get", id_),
+            "pl",
+            None,
+            p("some", use(k.at(v("pl"), 0))),
             p("none", trap(e)),
         )
 
@@ -537,7 +546,7 @@ def module(e):
     )
 
     def W(piece, *args):
-        return k.m(v("w"), piece, args[0] if len(args) == 1 else e.tup(*args))
+        return J("jw_" + piece, v("w"), *args)
 
     k.dep(
         x,
@@ -546,9 +555,7 @@ def module(e):
         ["st_mut"],
         "t_void",
         e.seq(
-            e.let("d", k.mut(st("doc"), "bytes")),
-            k.m(v("d"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("d"))),
+            e.let("w", J("jw_new", new_bytes())),
             W("object_begin"),
             k.for_(
                 "s",
@@ -566,7 +573,7 @@ def module(e):
                     "ents",
                     e.let("id", k.m(v("ents"), "id_at", v("i"))),
                     J("jw_key_int", v("w"), v("id")),
-                    with_text(v("ents"), v("id"), lambda s_: J("jw_text", v("w"), s_)),
+                    with_entry(v("ents"), v("id"), lambda b_: J("jw_text", v("w"), b_)),
                 ),
                 W("object_end"),
             ),
@@ -577,9 +584,10 @@ def module(e):
                 "extra",
                 e.let("ex", k.ref(k.m(st("extra"), "at", v("j")), "extra")),
                 W("key", k.bytes_str(e.fld(v("ex"), "key"))),
-                J("jw_text", v("w"), k.bytes_str(e.fld(v("ex"), "value"))),
+                J("jw_text", v("w"), e.fld(v("ex"), "value")),
             ),
             W("object_end"),
+            k.set(st("doc"), J("jw_bytes", v("w"))),
         ),
     )
     k.dep(
@@ -590,37 +598,43 @@ def module(e):
         "t_bool",
         e.seq(
             k.if_(k.eq(e.fld(st("changes"), "len"), e.n(0)), k.ret(k.b(False))),
-            # the borrows end with this block, before the store is cleared and serialized
-            e.seq(
-                e.let("lv", k.mut(st("level"), "bytes")),
-                k.m(v("lv"), "clear", e.tup()),
-                e.let("w", J("jw_new", v("lv"))),
-                e.let("chs", k.ref(st("changes"), "changes")),
-                W("array_begin"),
-                k.for_(
-                    "i",
-                    0,
-                    e.fld(v("chs"), "len"),
-                    "chs",
-                    e.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
-                    e.let("sa", k.ref(sec(e.fld(v("c"), "sec")), "section")),
-                    W("array_begin"),
-                    W("string", key_of(v("sa"))),
-                    W("int", e.fld(v("c"), "id")),
-                    *[
-                        e.match_of(
-                            e.fld(v("c"), side),
-                            "t",
-                            None,
-                            p("some", J("jw_text", v("w"), k.bytes_str(v("t")))),
-                            p("none", W("null")),
-                        )
-                        for side in ["before", "after"]
-                    ],
-                    W("array_end"),
+            # the borrows end with this block (the level's text its value), before the store is cleared and serialized
+            e.let(
+                "lv",
+                e.mb.labeled(
+                    "lv",
+                    e.seq(
+                        e.let("w", J("jw_new", new_bytes())),
+                        e.let("chs", k.ref(st("changes"), "changes")),
+                        W("array_begin"),
+                        k.for_(
+                            "i",
+                            0,
+                            e.fld(v("chs"), "len"),
+                            "chs",
+                            e.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
+                            e.let("sa", k.ref(sec(e.fld(v("c"), "sec")), "section")),
+                            W("array_begin"),
+                            W("string", key_of(v("sa"))),
+                            W("int", e.fld(v("c"), "id")),
+                            *[
+                                e.match_of(
+                                    e.fld(v("c"), side),
+                                    "t",
+                                    None,
+                                    p("some", J("jw_text", v("w"), v("t"))),
+                                    p("none", W("null")),
+                                )
+                                for side in ["before", "after"]
+                            ],
+                            W("array_end"),
+                        ),
+                        W("array_end"),
+                        e.mb.return_to("lv", J("jw_bytes", v("w"))),
+                    ),
                 ),
-                W("array_end"),
             ),
+            k.set(st("level"), k.m(v("lv"), "move", e.tup())),
             k.call("st_changes_clear", v("st")),
             k.call("st_serialize", v("st")),
             e.ret(k.b(True)),
@@ -659,7 +673,7 @@ def module(e):
         x,
         "st_level",
         ["st", "text", "redo"],
-        ["st_mut", "str_t", "t_bool"],
+        ["st_mut", "bytes_ref", "t_bool"],
         "t_void",
         e.seq(
             # a level replaces the document: edits pending since the last commit are discarded, not recorded over it
@@ -683,26 +697,21 @@ def module(e):
                             ),
                             e.let("id", k.i32(0)),
                             expect("number", e.mb.set(v("id"), J("jr_int", v("ev")))),
-                            # before, then after: the side the direction wants is kept
+                            # before, then after: the side the direction wants is kept (empty: null, the entry
+                            # absent)
                             e.let("val", new_bytes()),
-                            e.let("has", k.b(False)),
                             k.if_else(
                                 k.not_(v("redo")),
                                 e.seq(
-                                    e.mb.set(
-                                        v("has"),
-                                        J("jp_value_or_null", v("p"), v("val")),
-                                    ),
+                                    e.mb.set(v("val"), J("jp_value_or_null", v("p"))),
                                     J("jp_skip", v("p")),
                                 ),
                                 e.seq(
                                     J("jp_skip", v("p")),
-                                    e.mb.set(
-                                        v("has"),
-                                        J("jp_value_or_null", v("p"), v("val")),
-                                    ),
+                                    e.mb.set(v("val"), J("jp_value_or_null", v("p"))),
                                 ),
                             ),
+                            e.let("has", k.gt(e.fld(v("val"), "len"), e.n(0))),
                             expect("array_end"),
                             # a change of a section nobody registered is not applied
                             e.match_of(
@@ -744,7 +753,7 @@ def module(e):
         x,
         "st_load",
         ["st", "text"],
-        ["st_mut", "str_t"],
+        ["st_mut", "bytes_ref"],
         "t_void",
         e.seq(
             # Every entry there was is changed (it may be gone).
@@ -795,8 +804,7 @@ def module(e):
                                     # a section nobody registered: kept as it is
                                     e.seq(
                                         *bytes_copy("ka", v("ev")),
-                                        e.let("va", new_bytes()),
-                                        J("jp_value", v("p"), v("va")),
+                                        e.let("va", J("jp_value", v("p"))),
                                         k.m(
                                             st("extra"),
                                             "push",
@@ -831,12 +839,7 @@ def module(e):
                                                     "key",
                                                     e.seq(
                                                         e.let("id", J("jr_int", v("ev"))),
-                                                        e.let("ev_text", new_bytes()),
-                                                        J(
-                                                            "jp_value",
-                                                            v("p"),
-                                                            v("ev_text"),
-                                                        ),
+                                                        e.let("ev_text", J("jp_value", v("p"))),
                                                         k.call(
                                                             "st_set_raw",
                                                             v("st"),
@@ -892,8 +895,7 @@ def module(e):
     k.finish(x)
 
     # The texts leave the store as owned copies (a view into it would outlive the guard and dangle once the entry
-    # changes), but the serialized document's address and length, which the app hands to merman's host (the foreign
-    # boundary) while the store is unchanged.
+    # changes).
     def copied(name, params, types, ret, value):
         k.dep(
             x,
@@ -944,6 +946,4 @@ def module(e):
                 ),
             ),
         )
-    for name, part, ty in [("st_doc_addr", "data", "t_pu8"), ("st_doc_len", "len", "t_i32")]:
-        copied(name, ["st"], ["st_ref"], ty, e.fld(k.call("st_doc_in", v("st")), part))
     return library(e, x, TYPE_EXPORTS, EXPORTS)

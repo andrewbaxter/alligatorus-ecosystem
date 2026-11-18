@@ -99,18 +99,11 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
-        # its parser parks the buffers' vecs in its header (until the header is a record of owned fields)
-        ("json", "json_target"),
-        # its writers keep their buffers' raw pointers (until a writer holds a loan on its buffer)
-        ("json", "json_two"),
         # a read zone keeps views into a byte vec whose ownership it gives up (now_native.py `kept`)
         ("jiff", "now_linux"),
         ("jiff", "now_wasi"),
         # its boxes are owned types over its own heap blocks (destructor.owned_of)
         ("model", "themodel_llvm"),
-        # its reader block is adopted (destructor.type) and its parser and writer keep raw pointers to the block and
-        # the buffer (until the json reader is an owned type and a writer holds a loan on its buffer)
-        ("editor", "editor_json"),
     }
 )
 
@@ -448,6 +441,9 @@ PROJECTS = {
         ("json-echo-libc-ir.atz", "json_echo", (IR,)),
         ("json-two-libc.atz", "json_two", ()),
         ("json-two-libc-ir.atz", "json_two", (IR,)),
+        ("json-two-libc-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
+        ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
+        ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
         ("json-dynamic.atz", "json_dynamic", ()),
         ("json-js.atz", "json_js", ()),
         ("json-js-test.atz", "json_js_test", ()),

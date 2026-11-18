@@ -27,7 +27,7 @@ from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from .component import imports, record, trap, use, vec
-from .editor_json import expect, read_object
+from .editor_json import expect, read_object, written
 from ..llvm.kit import Kit
 from ..wasm.kit import library
 
@@ -90,7 +90,7 @@ ROWL_FIELDS = [
     ("l_range", "listener_t"),
     ("id", "t_i32"),
 ]
-# The state: the elements, the rows, the selection and the write buffer.
+# The state: the elements, the rows and the selection.
 STATE_FIELDS = [
     ("st", "st_t"),
     ("sec", "sec_t"),
@@ -98,7 +98,6 @@ STATE_FIELDS = [
     ("props", "el_t"),
     ("rows", "rows_t"),
     ("selected", "opt_i32_t"),
-    ("buf", "bytes_t"),
 ]
 # The component: the rows' listeners (dropped first), the state's owner and the editor's callable (shared apart from
 # the state: a row's closure calls it with the state released, since the editor then reads the list again).
@@ -230,7 +229,6 @@ def module(e):
                         ("props", k.m(v("props"), "move", e.tup())),
                         ("rows", k.call("rows_new", e.tup())),
                         ("selected", k.call("opt_i32_none")),
-                        ("buf", k.call("bytes_new", e.tup())),
                     ],
                 ),
             ),
@@ -297,16 +295,14 @@ def module(e):
         with_row(
             v("id"),
             "ref",
-            e.let("buf", k.mut(ll("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_v")),
-            k.m(v("w"), "bool", rf("visible")),
-            k.m(v("w"), "key", ts("k_o")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_v")),
+            J("jw_bool", v("w"), rf("visible")),
+            J("jw_key", v("w"), ts("k_o")),
             J("jw_num", v("w"), rf("opacity")),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", ll("st"), ll("sec"), v("id"), v("buf")),
+            J("jw_object_end", v("w")),
+            S("st_put", ll("st"), ll("sec"), v("id"), written(e, v("w"))),
         ),
     )
     # The rows' handlers: layer `id`'s row changed its visibility or opacity (written to the document), or was
@@ -623,7 +619,7 @@ def module(e):
                                 p(
                                     "some",
                                     e.seq(
-                                        e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                                        e.let("p", J("jp_new", v("text"))),
                                         *read_object(
                                             k,
                                             e,

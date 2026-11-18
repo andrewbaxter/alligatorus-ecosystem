@@ -30,7 +30,7 @@ status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 from ..collections import closure as closure_lib
 from ..eco_mb import p
 from .component import constant, imports, record, trap, use, vec, with_entry
-from .editor_json import expect, read_array, read_object
+from .editor_json import expect, read_array, read_object, written
 from . import (
     component,
     editor_canvas,
@@ -583,40 +583,38 @@ def module(e):
                 k.m(v("path"), "extend", k.bytes_str(v("got"))),
             ),
             # the settings' entry
-            e.let("buf", k.mut(rs("buf"), "bytes")),
-            k.m(v("buf"), "clear", e.tup()),
-            e.let("w", J("jw_new", v("buf"))),
-            k.m(v("w"), "object_begin", e.tup()),
-            k.m(v("w"), "key", ts("k_dpi")),
+            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+            J("jw_object_begin", v("w")),
+            J("jw_key", v("w"), ts("k_dpi")),
             J("jw_num", v("w"), rs("dpi")),
-            k.m(v("w"), "key", ts("k_model")),
-            k.m(v("w"), "string", model_name(rs("model"))),
-            k.m(v("w"), "key", ts("k_c")),
-            k.m(v("w"), "array_begin", e.tup()),
+            J("jw_key", v("w"), ts("k_model")),
+            J("jw_string", v("w"), model_name(rs("model"))),
+            J("jw_key", v("w"), ts("k_c")),
+            J("jw_array_begin", v("w")),
             *[
                 e.seq(
-                    k.m(v("w"), "array_begin", e.tup()),
+                    J("jw_array_begin", v("w")),
                     *[J("jw_num", v("w"), e.mb.field(stop(e.n(i)), e.n(c))) for c in range(3)],
-                    k.m(v("w"), "array_end", e.tup()),
+                    J("jw_array_end", v("w")),
                 )
                 for i in range(3)
             ],
-            k.m(v("w"), "array_end", e.tup()),
-            k.m(v("w"), "key", ts("k_b")),
-            k.m(v("w"), "object_begin", e.tup()),
+            J("jw_array_end", v("w")),
+            J("jw_key", v("w"), ts("k_b")),
+            J("jw_object_begin", v("w")),
             *[
                 stmt
                 for field in BRUSH_FIELDS
                 for stmt in [
-                    k.m(v("w"), "key", ts("k_b_" + field)),
+                    J("jw_key", v("w"), ts("k_b_" + field)),
                     J("jw_num", v("w"), brush_num(field)),
                 ]
             ],
-            k.m(v("w"), "object_end", e.tup()),
-            k.m(v("w"), "key", ts("k_out")),
-            k.m(v("w"), "string", k.bytes_str(v("path"))),
-            k.m(v("w"), "object_end", e.tup()),
-            S("st_put", rs("st"), rs("sec"), k.i32(0), v("buf")),
+            J("jw_object_end", v("w")),
+            J("jw_key", v("w"), ts("k_out")),
+            J("jw_string", v("w"), k.bytes_str(v("path"))),
+            J("jw_object_end", v("w")),
+            S("st_put", rs("st"), rs("sec"), k.i32(0), written(e, v("w"))),
         ),
     )
     # The controls' closure (editor-ui's `ev_cb`): owns a share of the layer's state and of the editor's callable,
@@ -892,7 +890,7 @@ def module(e):
                 p(
                     "some",
                     e.seq(
-                        e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                        e.let("p", J("jp_new", v("text"))),
                         e.let("path", k.mut(rs("path"), "bytes")),
                         *read_object(
                             k,
@@ -1164,7 +1162,7 @@ def module(e):
             k.m(v("buf"), "clear", e.tup()),
             *[k.m(v("buf"), "push", e.mb.as_(e.n(255), k.lo("t_u8"))) for _ in range(4)],
             e.let("tex", C("cv_tex_new", v("cv"))),
-            C("cv_tex_set", v("cv"), v("tex"), e.n(1), e.n(1), e.fld(v("buf"), "data")),
+            C("cv_tex_set", v("cv"), v("tex"), e.n(1), e.n(1), v("buf")),
             e.ret(k.m(v("tex"), "move", e.tup())),
         ),
     )
@@ -1251,7 +1249,7 @@ def module(e):
                                 k.m(v("texs"), "at", v("i")),
                                 v("tw"),
                                 v("th"),
-                                e.fld(v("tilebuf"), "data"),
+                                v("tilebuf"),
                             ),
                             C(
                                 "cv_tex_sub",
@@ -1261,7 +1259,7 @@ def module(e):
                                 e.fld(v("r"), "y0"),
                                 v("rw"),
                                 v("rh"),
-                                e.fld(v("tilebuf"), "data"),
+                                v("tilebuf"),
                             ),
                         ),
                     ),

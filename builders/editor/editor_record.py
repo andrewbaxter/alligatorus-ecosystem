@@ -23,7 +23,7 @@ draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' exte
 
 from ..eco_mb import p
 from .component import white, constant, enum, imports, record, use, vec, with_entry
-from .editor_json import expect, next_event, read_array, read_object
+from .editor_json import expect, next_event, read_array, read_object, written
 from . import (
     component,
     editor_canvas,
@@ -118,7 +118,6 @@ def module(e):
             ("live", "stroke_t"),
             ("drawing", "t_bool"),
             ("stamp", "t_i32"),
-            ("buf", "bytes_t"),
         ],
     )
     for name, text in TEXTS.items():
@@ -203,7 +202,6 @@ def module(e):
                         p("live", new_stroke(k.i32(0))),
                         p("drawing", k.b(False)),
                         p("stamp", k.i32(0)),
-                        p("buf", k.call("bytes_new", e.tup())),
                     ),
                 )
             ),
@@ -271,33 +269,31 @@ def module(e):
             # the stroke is read while its entry is written, then cleared (the borrow ends with the block)
             e.seq(
                 e.let("live", k.ref(r("live"), "stroke")),
-                e.let("buf", k.mut(r("buf"), "bytes")),
-                k.m(v("buf"), "clear", e.tup()),
-                e.let("w", J("jw_new", v("buf"))),
-                k.m(v("w"), "object_begin", e.tup()),
-                k.m(v("w"), "key", ts("k_s")),
-                k.m(v("w"), "array_begin", e.tup()),
+                e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
+                J("jw_object_begin", v("w")),
+                J("jw_key", v("w"), ts("k_s")),
+                J("jw_array_begin", v("w")),
                 k.for_(
                     "j",
                     0,
                     count(v("live")),
                     "samples",
-                    k.m(v("w"), "array_begin", e.tup()),
+                    J("jw_array_begin", v("w")),
                     *[
                         e.match_of(
                             at(v("live"), c, v("j")),
                             "val",
                             None,
                             p("some", J("jw_num", v("w"), v("val"))),
-                            p("none", k.m(v("w"), "null", e.tup())),
+                            p("none", J("jw_null", v("w"))),
                         )
                         for c in CHANNELS
                     ],
-                    k.m(v("w"), "array_end", e.tup()),
+                    J("jw_array_end", v("w")),
                 ),
-                k.m(v("w"), "array_end", e.tup()),
-                k.m(v("w"), "object_end", e.tup()),
-                S("st_put", r("st"), r("sec"), v("id"), v("buf")),
+                J("jw_array_end", v("w")),
+                J("jw_object_end", v("w")),
+                S("st_put", r("st"), r("sec"), v("id"), written(e, v("w"))),
             ),
             clear_stroke(r("live")),
             e.ret(k.call("opt_i32_some", v("id"))),
@@ -342,7 +338,7 @@ def module(e):
                         "some",
                         e.seq(
                             e.let("sr", new_stroke(v("id"))),
-                            e.let("p", J("jp_new", k.bytes_str(v("text")))),
+                            e.let("p", J("jp_new", v("text"))),
                             *[e.let("f_" + c, k.call("opt_f64_none", e.tup())) for c in CHANNELS],
                             *read_object(
                                 k,

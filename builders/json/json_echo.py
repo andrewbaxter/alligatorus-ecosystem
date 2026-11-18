@@ -12,6 +12,18 @@ from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import lib_func_dep
 
 ERROR_TEXT = "json error "
+PIECES = [
+    "null",
+    "bool",
+    "int",
+    "number",
+    "string",
+    "key",
+    "object_begin",
+    "object_end",
+    "array_begin",
+    "array_end",
+]
 
 
 def _lo(e, name):
@@ -19,40 +31,39 @@ def _lo(e, name):
 
 
 def _json_lets(e, top, lib_file, read, write):
-    """The parser over `read` and the writer over `write`, as top-level values the body lowers."""
+    """The parser over `read` and the writer over `write` (both with a plain pointer argument), as top-level values
+    the body lowers: `jp_<new|next>` and `jw_<new|piece>`."""
     top.append(e.let("json", e.import_local("json", lib_file)))
+    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
     top.append(
         e.let(
             "jp",
             e.call(
                 e.fld(e.v("json"), "parser"),
-                e.rec(e.p("name", e.s(read)), e.p("read", e.v(read))),
+                e.rec(e.p("name", e.s(read)), e.p("read", e.v(read)), e.p("ctx", e.v("t_pv"))),
             ),
         )
     )
-    for f in ["type", "new"]:
+    for f in ["new", "next"]:
         top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
     top.append(
         e.let(
             "jw",
             e.call(
                 e.fld(e.v("json"), "writer"),
-                e.rec(e.p("name", e.s(write)), e.p("write", e.v(write))),
+                e.rec(e.p("name", e.s(write)), e.p("write", e.v(write)), e.p("ctx", e.v("t_pv"))),
             ),
         )
     )
-    for f in ["type", "new"]:
+    for f in ["new"] + PIECES:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
 
 
 def _echo(e, null, on_error, write_byte):
     """The parse loop: every event of the document into the writer; `on_error(code)` reports and exits."""
 
-    def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
-
     def piece(name, *args):
-        return e.p(name, method("w", name, *args) if args else method("w", name, e.tup()))
+        return e.p(name, e.call(_lo(e, "jw_" + name), e.tup(e.v("w"), *args) if args else e.v("w")))
 
     return e.seq(
         e.let("p", e.call(_lo(e, "jp_new"), null)),
@@ -61,7 +72,7 @@ def _echo(e, null, on_error, write_byte):
             "doc",
             e.mb.loop(
                 e.match_of(
-                    method("p", "next", e.tup()),
+                    e.call(_lo(e, "jp_next"), e.v("p")),
                     "ev",
                     None,
                     e.p("end", e.mb.return_label("doc")),
@@ -88,7 +99,7 @@ def _error_report(e, null, write_byte, code):
         *[write_byte(e.n(ord(ch))) for ch in ERROR_TEXT],
         e.seq(
             e.let("w2", e.call(_lo(e, "jw_new"), null)),
-            e.call(e.fld(e.v("w2"), "int"), code),
+            e.call(_lo(e, "jw_int"), e.tup(e.v("w2"), code)),
         ),
         write_byte(e.n(ord("\n"))),
     )
