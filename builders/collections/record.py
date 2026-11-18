@@ -6,9 +6,9 @@ allocation that fails traps.
 values.atz's `size` aspect): `type` is the owned record (destructor.atz) over the record handle (the struct's pointer
 type `ptr(st)` by representation), `ref`/`mut` its borrow types. `new({name: value, ...})` (a constant callable: its
 lowering wrapper, the function value where lowered) allocates the record (libc), stores every field and yields the
-owned record: the only way one is made. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field whose type
-drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new` puts the
-value (moving it: the record owns it from then on), `r.name` is its in-place use (an owned type's is a mutable
+owned record: the only way one is made. On a record value `r`, `r.name` is the field's place: it reads and assigns. A
+field whose type drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new`
+puts the value (moving it: the record owns it from then on), `r.name` is its in-place use (an owned type's is a mutable
 borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
 and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the
 record. A level reference field (`L<i>`) is plain data.
@@ -18,7 +18,7 @@ its C offset in canonical key order, the size the struct's; a record without fie
 which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(st)`.
 
 `record.over(S)`, for a struct type `S` (an `llvm.record` whose fields are the declared types, owned ones included),
-yields `{raw, store, destroy, drop, size}` (see `_over`), and `record.owning({struct: S, drop})` the same
+yields `{raw, ptr, store, destroy, drop, size}` (see `_over`), and `record.owning({struct: S, drop})` the same
 `{type, ref, mut, new}` as `record.type` over it, where `drop` is a dependency over `raw` the destroy runs first,
 with the fields still intact, before dropping the owned ones and freeing: a record that must undo something as it
 goes (a listener removing itself) declares that dependency over `over(S).raw` and makes its owned type from both.
@@ -784,7 +784,9 @@ def _type(e, x):
 
 def _over(e, x):
     """`record.over(S)`, `S` a struct type (an `llvm.record` of the declared field types): the handle type `raw`
-    (for a drop dependency declared over it, `record.owning`), the `store` constructor (storing the fields from a
+    (for a drop dependency declared over it, `record.owning`), `ptr` (its representation, the struct's pointer type:
+    a handle over the record takes that for its own representation, the one the record's layout stores, and views it
+    as `raw` for the fields), the `store` constructor (storing the fields from a
     host tuple into a record pointer), `destroy` (the staged body dropping the owned fields and freeing the record,
     `self` the handle), `drop` (a dependency over `raw` dropping the owned fields without the free: the destroy of
     a block another owner frees, shared-llvm.atz's) and `size` (the block's bytes), for a library building its own
@@ -832,6 +834,7 @@ def _over(e, x):
         tm.const_result(
             e,
             ("raw", e.v("rtt")),
+            ("ptr", e.v("pst")),
             ("store", e.v("storet")),
             ("destroy", e.v("destroy")),
             ("drop", e.v("drop")),
@@ -848,6 +851,7 @@ def _over(e, x):
             "rec",
             [
                 ("raw", "type"),
+                ("ptr", "type"),
                 ("store", "wrapper"),
                 ("destroy", "expr"),
                 ("drop", "wrapper"),

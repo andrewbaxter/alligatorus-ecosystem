@@ -1,5 +1,6 @@
 """idmap-test-llvm.atz: a native llvm app exercising idmap-llvm.atz (`fail N` printed per failed check) with i32
-values and with owned values (vec(i32)); its exit status is the number of failed checks (idmap-test-wasm32.atz runs it
+values and with owned values (vec(i32)), through owners, borrows and a record field (an idmap stored in a record's
+layout); its exit status is the number of failed checks (idmap-test-wasm32.atz runs it
 as a WASI command)."""
 
 from .. import target_mb as tm
@@ -30,6 +31,20 @@ def module(e):
     top.append(e.let("im_new", e.fld(e.v("im"), "new")))
     top.append(e.let("vm", e.call(e.fld(e.v("idmap"), "type"), e.v("ints_t"))))
     top.append(e.let("vm_new", e.fld(e.v("vm"), "new")))
+    top.append(e.let("vm_ref", e.fld(e.v("vm"), "ref")))
+    top.append(e.let("vm_mut", e.fld(e.v("vm"), "mut")))
+    # a record holding an idmap of owned values
+    top.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    top.append(
+        e.let(
+            "hr",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(e.p("fields", e.rec(e.p("m", e.fld(e.v("vm"), "type"))))),
+            ),
+        )
+    )
+    top.append(e.let("hr_new", e.fld(e.v("hr"), "new")))
 
     def lo(name):
         return e.lower(e.v(name))
@@ -77,45 +92,59 @@ def module(e):
         return e.mb.as_(e.b(b), lo("t_i1"))
 
     checks = [
-            e.seq(
-                e.let("a", e.call(lo("im_new"), e.tup())),
-                check(e.eq(e.fld(e.v("a"), "len"), e.n(0))),
-                check(absent("a", 5)),
-                method("a", "put", e.n(30), e.n(300)),
-                method("a", "put", e.n(10), e.n(100)),
-                method("a", "put", e.n(20), e.n(200)),
-                check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
-                check(e.eq(method("a", "id_at", e.n(0)), e.n(10))),
-                check(e.eq(method("a", "id_at", e.n(1)), e.n(20))),
-                check(e.eq(method("a", "id_at", e.n(2)), e.n(30))),
-                check(at("a", 20, 1)),
-                check(absent("a", 25)),
-                check(absent("a", 5)),
-                check(e.eq(got("a", 20), e.n(200))),
-                check(e.eq(got("a", 25), e.n(-1))),
-                # an overwrite keeps one id
-                method("a", "put", e.n(20), e.n(201)),
-                check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
-                check(e.eq(got("a", 20), e.n(201))),
-                check(method("a", "remove", e.n(20))),
-                check(e.not_(method("a", "remove", e.n(20)))),
-                check(e.eq(e.fld(e.v("a"), "len"), e.n(2))),
-                check(e.eq(method("a", "id_at", e.n(1)), e.n(30))),
-                check(e.eq(got("a", 20), e.n(-1))),
-                # owned values: taken by put, borrowed by get, dropped with the map
-                e.let("b", e.call(lo("vm_new"), e.tup())),
-                e.let("x", e.call(lo("ints_new"), e.tup())),
-                method("x", "push", e.n(1)),
-                method("x", "push", e.n(2)),
-                method("b", "put", e.n(7), e.call(e.fld(e.v("x"), "move"), e.tup())),
-                method("b", "put", e.n(3), e.call(lo("ints_new"), e.tup())),
-                check(e.eq(e.fld(e.v("b"), "len"), e.n(2))),
-                check(e.eq(method("b", "id_at", e.n(0)), e.n(3))),
-                check(e.eq(got_len("b", 7), e.n(2))),
-                check(e.eq(got_len("b", 3), e.n(0))),
-                check(method("b", "remove", e.n(3))),
-                check(e.eq(e.fld(e.v("b"), "len"), e.n(1))),
-            )
+        e.seq(
+            e.let("a", e.call(lo("im_new"), e.tup())),
+            check(e.eq(e.fld(e.v("a"), "len"), e.n(0))),
+            check(absent("a", 5)),
+            method("a", "put", e.n(30), e.n(300)),
+            method("a", "put", e.n(10), e.n(100)),
+            method("a", "put", e.n(20), e.n(200)),
+            check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
+            check(e.eq(method("a", "id_at", e.n(0)), e.n(10))),
+            check(e.eq(method("a", "id_at", e.n(1)), e.n(20))),
+            check(e.eq(method("a", "id_at", e.n(2)), e.n(30))),
+            check(at("a", 20, 1)),
+            check(absent("a", 25)),
+            check(absent("a", 5)),
+            check(e.eq(got("a", 20), e.n(200))),
+            check(e.eq(got("a", 25), e.n(-1))),
+            # an overwrite keeps one id
+            method("a", "put", e.n(20), e.n(201)),
+            check(e.eq(e.fld(e.v("a"), "len"), e.n(3))),
+            check(e.eq(got("a", 20), e.n(201))),
+            check(method("a", "remove", e.n(20))),
+            check(e.not_(method("a", "remove", e.n(20)))),
+            check(e.eq(e.fld(e.v("a"), "len"), e.n(2))),
+            check(e.eq(method("a", "id_at", e.n(1)), e.n(30))),
+            check(e.eq(got("a", 20), e.n(-1))),
+            # owned values: taken by put, borrowed by get, dropped with the map
+            e.let("b", e.call(lo("vm_new"), e.tup())),
+            e.let("x", e.call(lo("ints_new"), e.tup())),
+            method("x", "push", e.n(1)),
+            method("x", "push", e.n(2)),
+            method("b", "put", e.n(7), e.call(e.fld(e.v("x"), "move"), e.tup())),
+            method("b", "put", e.n(3), e.call(lo("ints_new"), e.tup())),
+            check(e.eq(e.fld(e.v("b"), "len"), e.n(2))),
+            check(e.eq(method("b", "id_at", e.n(0)), e.n(3))),
+            check(e.eq(got_len("b", 7), e.n(2))),
+            check(e.eq(got_len("b", 3), e.n(0))),
+            check(method("b", "remove", e.n(3))),
+            check(e.eq(e.fld(e.v("b"), "len"), e.n(1))),
+            # through borrows: mutable ones put and remove, a shared one reads
+            e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "put"), e.tup(e.n(5), e.call(lo("ints_new"), e.tup()))),
+            check(e.eq(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "len"), e.n(2))),
+            check(e.eq(e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "id_at"), e.n(0)), e.n(5))),
+            check(e.call(e.fld(e.mb.as_(e.v("b"), lo("vm_mut")), "remove"), e.n(5))),
+            e.let("br", e.mb.as_(e.v("b"), lo("vm_ref"))),
+            check(e.eq(e.fld(e.v("br"), "len"), e.n(1))),
+            check(at("br", 7, 0)),
+            check(e.eq(got_len("br", 7), e.n(2))),
+            # an idmap in a record field: its in-place use
+            e.let("h", e.call(lo("hr_new"), e.rec(e.p("m", e.call(lo("vm_new"), e.tup()))))),
+            e.call(e.fld(e.fld(e.v("h"), "m"), "put"), e.tup(e.n(4), e.call(lo("ints_new"), e.tup()))),
+            check(e.eq(e.fld(e.fld(e.v("h"), "m"), "len"), e.n(1))),
+            check(e.eq(e.call(e.fld(e.fld(e.v("h"), "m"), "id_at"), e.n(0)), e.n(4))),
+        )
     ]
     llvm_finish(e, top, checks)
     return top

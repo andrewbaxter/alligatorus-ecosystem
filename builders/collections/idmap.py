@@ -6,9 +6,10 @@ yields an owned empty map (destructor.atz). An idmap is a record (record-llvm.at
 `{map, order}`) holding the owned map and the owned vec of its ids in ascending order: `new` allocates it and moves a
 new map and a new order into its fields, the methods reach them as the fields' in-place uses (mutable borrows), and
 dropping an owned idmap is the record's destroy (the map, destroying the values, and the order dropped, then the
-record freed). On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz: `some` of the
-value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it has a
-destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
+record freed). The idmap handle's representation is the record's struct pointer (`over(S).ptr`), viewed as the
+record handle for its fields. On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz:
+`some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it
+has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
 both; `index_of(id)` is the id's position in the order as an `option(i32)` (none when absent); `id_at(i)` is the id at
 position `i` (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`, `_put`,
 `_remove`, `_new`, `_free`), got by a module when its code first uses them.
@@ -65,6 +66,7 @@ BODY_SETUP = 1
 FIELDS = [
     "floor",
     "rtt",
+    "pst",
     "value",
     "i32",
     "ro_i32",
@@ -221,7 +223,7 @@ def _new_body(e, tg):
                 ),
             ),
         ),
-        e.ret(conv(e, up(e, e.v("ptr_cast"), BODY_SETUP), e.v("__p"), up(e, e.v("rtt"), BODY_SETUP))),
+        e.ret(conv(e, up(e, e.v("ptr_cast"), BODY_SETUP), e.v("__p"), up(e, e.v("pst"), BODY_SETUP))),
     )
 
 
@@ -256,10 +258,11 @@ def _setup(e, out, tg):
             e.rec(p("map", e.lower(e.v("map_type"))), p("order", e.lower(e.v("ints_type")))),
         ),
         "lay",
-        ["raw"],
+        ["raw", "ptr"],
         ["store", "destroy", "size"],
     )
     out.append(e.let("rtt", e.v("lay_raw")))
+    out.append(e.let("pst", e.v("lay_ptr")))
     lib = e.lower(e.v("lib"))
     for name, params, fn_params, ret, fbody in [
         ("m_index", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("ix_t"), _index_body),
@@ -272,7 +275,7 @@ def _setup(e, out, tg):
             _put_body,
         ),
         ("m_remove", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("i1"), _remove_body),
-        ("new", (), [], e.v("rtt"), _new_body),
+        ("new", (), [], e.v("pst"), _new_body),
     ]:
         out.append(
             e.let(
@@ -318,7 +321,15 @@ def _setup(e, out, tg):
                 e.lower(e.fld(e.v("destructor"), "h_owning")),
                 e.rec(
                     p("under", e.v("raw")),
-                    p("destroy", e.stage(e.call(e.lower(e.v("free")), e.v("self")))),
+                    p(
+                        "destroy",
+                        e.stage(
+                            e.call(
+                                e.lower(e.v("free")),
+                                e.mb.as_(e.mb.as_(e.v("self"), e.lower(e.v("pst"))), e.lower(e.v("rtt"))),
+                            )
+                        ),
+                    ),
                     p("new", e.v("new")),
                 ),
             ),
@@ -328,8 +339,9 @@ def _setup(e, out, tg):
 
 
 def _it(e, x):
-    """The unowned idmap handle type: the header pointer carrying the value type, the map and order types and the
-    method dependencies."""
+    """The unowned idmap handle type: over the record's struct pointer (`pst`, the one representation a container's
+    layout stores, so an idmap is an element or field like any pointer handle), viewed as the record handle (`rtt`)
+    for the fields; it carries the value type, the map and order types and the method dependencies."""
     # The method dependencies (`m_*`) are lowering wrappers.
     fields = [
         p(
@@ -344,7 +356,9 @@ def _it(e, x):
     ]
 
     places = {
-        "len": lambda self_as: e.mb.as_(e.fld(self_as("rtt"), "order", "len"), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(
+            e.fld(e.mb.as_(self_as("pst"), e.lower(in_(e, "rtt"))), "order", "len"), e.lower(in_(e, "ro_i32"))
+        ),
     }
     handle_type(
         e,
@@ -355,7 +369,7 @@ def _it(e, x):
         fields,
         places,
         METHODS,
-        under="rtt",
+        under="pst",
         desc_expr=e.cat(e.s("idmap("), ty_desc(e, in_(e, "value")), e.s(")")),
         identity="value",
         kinds=KINDS,
@@ -366,24 +380,28 @@ def _it(e, x):
     def dep(kind):
         return e.lower(e.v("m_" + kind))
 
+    def rec_v():
+        """The receiver as the record handle (from its representation, the struct's pointer)."""
+        return e.mb.as_(self_v(e, "pst"), e.lower(e.v("rtt")))
+
     def self_part(field):
         """The record field `field` of the receiver: the owned map's or order's in-place use."""
-        return e.fld(self_v(e, "rtt"), field)
+        return e.fld(rec_v(), field)
 
     def method_body(kind):
         if kind == "index_of":
-            return e.call(dep("find"), e.tup(self_v(e, "rtt"), graft(e, a(e, "argument"))))
+            return e.call(dep("find"), e.tup(rec_v(), graft(e, a(e, "argument"))))
         if kind == "put":
             return e.call(
                 dep("put"),
                 e.tup(
-                    self_v(e, "rtt"),
+                    rec_v(),
                     graft(e, e.call_m(e.v("__put"), "get", e.int_of(0))),
                     graft(e, e.call_m(e.v("__put"), "get", e.int_of(1))),
                 ),
             )
         if kind == "remove":
-            return e.call(dep("remove"), e.tup(self_v(e, "rtt"), graft(e, a(e, "argument"))))
+            return e.call(dep("remove"), e.tup(rec_v(), graft(e, a(e, "argument"))))
         if kind == "get":
             return e.call(e.fld(self_part("map"), "get"), graft(e, a(e, "argument")))
         if kind == "id_at":
