@@ -3,9 +3,9 @@
 
 import json
 
-from . import kit_dynamic, kit_glsl, kit_js, kit_llvm, kit_wat, spec
+from . import kit_dynamic, kit_glsl, kit_js, kit_llvm, spec
 
-KITS = [kit_dynamic, kit_wat, kit_llvm, kit_js, kit_glsl]
+KITS = [kit_dynamic, kit_llvm, kit_js, kit_glsl]
 
 for _kit in KITS:
     assert not set(_kit.EXCLUSIONS) & set(_kit.GAPS), _kit.TARGET
