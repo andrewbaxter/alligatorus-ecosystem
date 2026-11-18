@@ -20,8 +20,8 @@ number of the first step whose count was wrong (100 + the number for a count che
   temporary matched, a union over the block itself matched (with and without arm values); a union holding a record
   borrowed whole and matched through the borrow (the payload a derived reference: a field read, a field borrowed);
   a union holding that union borrowed whole, matched and the payload matched again (as it is, cast to the inner
-  union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow, directly and through a whole borrow
-  of the vec (the mutable element place borrowed shared);
+  union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow,
+  directly and through a whole borrow of the vec (the mutable element place borrowed shared);
 - a declared record (`record_declare`/`record_impl`), a vec, an option and a union holding a record;
 - an owned vec of records (values.atz's element aspect): the element read in place (a field, a borrow of the owned
   field), assigned (the old element drops at once), the owned field bound out of it (moved), popped (the option owns
@@ -44,9 +44,9 @@ the owner is used again (`lfnest2`), one of two inputs reassigned while the resu
 input as a mutable result (`lfrefmut`), a call over a call's result held while the owner is used again (`lfchain`:
 the inner result's loans carry over).
 
-A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type computes its `ref` for
-it), so a whole borrow of a plain record with an owned field arises only through parameters and element views
-(`own_pref`, the vec steps), not through `as`.
+A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type
+computes its `ref` for it), so a whole borrow of a plain record with an owned field arises only through parameters and
+element views (`own_pref`, the vec steps), not through `as`.
 """
 
 from .. import target_mb as tm

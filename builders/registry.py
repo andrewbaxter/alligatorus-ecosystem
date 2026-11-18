@@ -327,6 +327,12 @@ PROJECTS = {
         ("loans-test-err-escape-borrow.atz", "loans_test", ("err_escape_borrow",)),
         ("loans-test-err-wrap-set.atz", "loans_test", ("err_wrap_set",)),
         ("loans-test-err-wrap-take.atz", "loans_test", ("err_wrap_take",)),
+        ("loans-test-err-wrap-bound.atz", "loans_test", ("err_wrap_bound",)),
+        ("public-test.atz", "public_test", (APP,)),
+        ("public-test-err-adopt.atz", "public_test", ("err_adopt",)),
+        ("public-test-err-type.atz", "public_test", ("err_type",)),
+        ("public-test-err-raw.atz", "public_test", ("err_raw",)),
+        ("public-test-err-forget.atz", "public_test", ("err_forget",)),
         ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
@@ -515,6 +521,8 @@ PROJECTS = {
         ("record-test.atz", "record_test", ()),
         ("closure-llvm.atz", "closure", ()),
         ("closure-test.atz", "closure_test", ()),
+        ("closure-test-err-cb-binding.atz", "closure_test", ("err_cb_binding",)),
+        ("closure-test-err-cb-ref.atz", "closure_test", ("err_cb_ref",)),
     ],
 }
 

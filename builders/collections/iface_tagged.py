@@ -405,8 +405,6 @@ def _declare_parts(e):
     check_fail = tm.fail_collect(e, "id_ec", e.seq())
     # the duplicate check: one error for the implementation, leaving the scan of the earlier ones
     dup_fail = tm.fail_collect(e, "id_ec", e.mb.return_label("id_dl"))
-    # in a dispatch body: the implementation's function `fw` on its component `ci` of the tuple `s`, returned
-    ret_call = e.ret(e.call(e.lower(e.v("fw")), e.mb.field(e.v("s"), e.lower(e.v("ci")))))
     return [
         e.let("mets", e.fld(e.v("__a"), "methods")),
         e.let("ims", e.fld(e.v("__a"), "impls")),

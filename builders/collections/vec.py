@@ -8,15 +8,15 @@
 - on a vec value: `len`, `cap`, `data` (ptr(elem): the raw storage, whose places are plain places of the element
   type, so reading an element that drops through it is the unsafe path) are read-only places (readonly.atz:
   assigning one is a compile error, so the header cannot be desynchronized from the heap); `at(i)` is the element's
-  in-place use (bounds-checked through slice.atz's `slice_idx`: an index out of range traps); `push(x)`, `clear()` are methods; `pop()` is `some` of the
-  last element taken off the vec, or `none` when the vec is empty (option.atz); `slice()` is the slice (slice.atz)
-  of the current elements; `insert(i, x)` puts `x` at `i` (0 to the length; the elements from `i` shift up) and
-  `remove(i)` takes element `i` out (the elements after it shift down) and yields it; `extend(s)` pushes the
-  elements of the slice `s` in order (elements without a destructor only: a slice's elements are not taken).
-- the elements are stored as themselves and handled through their type's element aspect (values.atz's `elem_i`:
-  a type without it is a plain place): `at(i)` and the slice's elements are the element's in-place use (an owned
-  type's is a mutable borrow: usable as the under type, assignable with an owned value, which destroys the old one,
-  never bindable), `push`/`insert` put the value (moving it: an owned temporary or binding), `pop`/`remove` take
+  in-place use (bounds-checked through slice.atz's `slice_idx`: an index out of range traps); `push(x)`, `clear()` are
+  methods; `pop()` is `some` of the last element taken off the vec, or `none` when the vec is empty (option.atz);
+  `slice()` is the slice (slice.atz) of the current elements; `insert(i, x)` puts `x` at `i` (0 to the length; the
+  elements from `i` shift up) and `remove(i)` takes element `i` out (the elements after it shift down) and yields it;
+  `extend(s)` pushes the elements of the slice `s` in order (elements without a destructor only: a slice's elements are
+not taken). - the elements are stored as themselves and handled through their type's element aspect (values.atz's
+  `elem_i`: a type without it is a plain place): `at(i)` and the slice's elements are the element's in-place use (an
+  owned type's is a mutable borrow: usable as the under type, assignable with an owned value, which destroys the old
+  one, never bindable), `push`/`insert` put the value (moving it: an owned temporary or binding), `pop`/`remove` take
   the element out (`pop` as an option owning it), shifting moves elements by take and put, and `clear()` and the
   owned vec's drop drop every element that drops (each taken out, then dropped).
 `zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).

@@ -1,8 +1,9 @@
-"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of failed
-checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through the slice, sub-slice length and element, write
-through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on
-the other, in both orders: an `if` takes its first valued arm's type, so an element first is cast to the element
-type, `if c { v.at(i) as i32 } else { -1 }`).
+"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of
+failed checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through
+the slice, sub-slice length and element, write through a sub-slice element, pop, length, capacity, write through `at`,
+clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on the
+other, in both orders: an `if` takes its first valued arm's type, so an element first is cast to the element type,
+`if c { v.at(i) as i32 } else { -1 }`).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so

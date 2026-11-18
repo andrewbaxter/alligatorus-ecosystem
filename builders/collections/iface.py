@@ -2,11 +2,12 @@
 at runtime (docs/wat-closures.md §2).
 
 `iface.declare({methods: {name: {arg, ret}, ...}})` yields `{type, ref, mut}`: `type` the owned interface value type
-(destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair `(object: ptr(void),
-vtable)` (a target tuple): the vtable holds a reference to each method's function in declaration order, then to the
-implementation's destroy; an entry is the function's pointer (the vtable a `ptr(ptr(void))`). `v.name(arg)` calls
-through the vtable with the object pointer first; dropping an owned interface value destroys the object through the
-vtable's last entry. A method's `arg` is one target type (`void` for none) and `ret` one target type (`void` for none).
+(destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair
+`(object: ptr(void), vtable)` (a target tuple): the vtable holds a reference to each method's function in declaration
+order, then to the implementation's destroy; an entry is the function's pointer (the vtable a `ptr(ptr(void))`).
+`v.name(arg)` calls through the vtable with the object pointer first; dropping an owned interface value destroys the
+object through the vtable's last entry. A method's `arg` is one target type (`void` for none) and `ret` one target type
+(`void` for none).
 
 `iface.impl({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
@@ -15,9 +16,9 @@ function dependency, given as its type, or any function value the table takes) o
 value `u`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) is taken by move (`upcast(v)`
 moves an owned binding `v`; a temporary is taken as it is): its object passes to the interface value, which drops it
 when dropped (the vtable's destroy takes the object as a `self` value, which its parameter drops). A `self` that does
-not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive
-them (a stateless implementation's self is the null pointer). The vtable is one constant table per implementation and
-module (`fnptr_dep_keys`).
+not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface values that own
+nothing: their drop does nothing, and the object must outlive them (a stateless implementation's self is the null
+pointer). The vtable is one constant table per implementation and module (`fnptr_dep_keys`).
 
 Method arguments and results are scalars (an i32 handle, a pointer, a number); tuples are not taken.
 

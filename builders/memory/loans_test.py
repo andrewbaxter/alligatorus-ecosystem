@@ -37,6 +37,7 @@ ERR_STEPS = [
     "escape_borrow",
     "wrap_set",
     "wrap_take",
+    "wrap_bound",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -48,6 +49,8 @@ RUN_STEPS = [
     ("tmp", 1),
     ("after", 1),
     ("pass_borrow", 1),
+    ("wrap_mut", 1),
+    ("wrap_read", 1),
 ]
 
 
@@ -84,7 +87,15 @@ def module(e, mode=APP):
     def fn_dep(name, params, param_types, ret, body_):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)
 
-    top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
+    top.append(
+        fn_dep(
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            e.seq(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))), e.call(e.fld(_lo(e, "c"), "free"), e.v("p"))),
+        )
+    )
     top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
@@ -239,6 +250,26 @@ def module(e, mode=APP):
     # the owned field passed where an owned block is taken through the mutable result (a borrow of the record's
     # field: nothing moves out of the record through a reference)
     steps["wrap_take"] = e.seq(e.let("x", hrec()), call("bsink", e.fld(call("idm", e.v("x")), "b")))
+    # the controls: a borrow a lifetime function returns, accessed as a temporary, holds its loans as long as what
+    # is reached through it lives (to the end of the statement here): the record is used again after the
+    # assignment through it, after a read through it in a condition, and dropped at the end
+    steps["wrap_mut"] = e.seq(
+        e.let("x", hrec()),
+        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(5)),
+        e.seq(e.let("w", e.mb.as_(e.v("x"), _lo(e, "hrec_ref")))),
+        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(6)),
+    )
+    steps["wrap_read"] = e.seq(
+        e.let("x", hrec()),
+        e.if_only(e.eq(e.fld(call("idr", e.v("x")), "n"), i32(1)), e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(2))),
+        e.let("w", e.mb.as_(e.v("x"), _lo(e, "hrec_mut"))),
+    )
+    # a reference reached through the result and bound holds the loans: the record cannot move while it lives
+    steps["wrap_bound"] = e.seq(
+        e.let("x", hrec()),
+        e.let("r", e.mb.as_(e.fld(call("idm", e.v("x")), "b"), _lo(e, "blk_mut"))),
+        e.let("y", move("x")),
+    )
     stmts = [e.let("fails", i32(0))]
     if err is not None:
         stmts.append(steps[err])

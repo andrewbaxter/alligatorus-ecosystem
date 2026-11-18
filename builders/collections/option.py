@@ -529,7 +529,8 @@ def _objs(e, x):
 
 def _type_parts(e, fail, ret_inner):
     """Host statements over `elem` (a constant element type) binding the option's types and constructors: `rt`
-    (`type`), `oref`, `omut` (the borrow types), `view_t` (the view) and `<kind>_i`; `fail` (a `Fail`) leaves with the errors.
+    (`type`), `oref`, `omut` (the borrow types), `view_t` (the view) and `<kind>_i`; `fail` (a `Fail`) leaves with the
+    errors.
     """
     # the element type's drop and zero checks: the errors of both together
     each = fail_collect(e, "__tc", e.seq())

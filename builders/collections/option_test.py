@@ -272,7 +272,12 @@ def _destroy_lets(e, top, lib, count_arg):
                     e.p("ty", e.v("destroy_fn_t")),
                     e.p(
                         "body",
-                        e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                        e.stage(
+                            e.seq(
+                                e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                                e.call(e.fld(e.lower(e.v("c")), "free"), e.v("p")),
+                            )
+                        ),
                     ),
                 ),
             ),

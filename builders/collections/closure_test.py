@@ -1,7 +1,12 @@
 """closure-test.atz: an llvm app exercising closure-llvm.atz: one
 `callable(i32) -> i32` signature; an accumulator closure whose captures are read and written across calls, a
-closure over an owned capture (destroyed with the closure, counted into a cell), and `closure.of` a plain function;
-each exits with its number of failed checks."""
+closure over an owned capture (destroyed with the closure, counted into a cell), `closure.of` a plain function, and
+`closure.callback_of` of a closure moved in (its owned callback destroys the closure when it drops); each exits with its
+number of failed checks.
+
+ERR_<name> builds a callback that would outlive the closure it is made from, which `callback_of` refuses (the build
+fails): of a closure's binding not moved out (`cb_binding`: `callback_of(f)`) and of a borrow of it (`cb_ref`:
+`callback_of(f as callable_ref)`)."""
 
 from .. import target_mb as tm
 
@@ -10,11 +15,14 @@ from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import closure
 from ..apps import LLVM, AppTest
+from ..root_mode import APP
 
 CELLS = ["counter_cell", "b_cell"]
+ERR_STEPS = ["cb_binding", "cb_ref"]
 
 
-def module(e):
+def module(e, mode=APP):
+    err = mode[4:] if mode.startswith("err_") else None
     app = AppTest(e, LLVM)
     lib = app.lib_v()
     app.prim("void")
@@ -77,6 +85,7 @@ def module(e):
         )
     )
     top.append(e.let("callable_t", e.fld(e.v("callable_r"), "type")))
+    top.append(e.let("callable_ref", e.fld(e.v("callable_r"), "ref")))
 
     # The closures over the constants above.
     def self_cap(name):
@@ -162,6 +171,18 @@ def module(e):
     def made(name, arg):
         return e.call(lo(name), arg)
 
+    def callback_of(arg):
+        return e.call(e.lower(e.fld(e.v("closure"), "callback_of")), arg)
+
+    if err is not None:
+        f = e.v("f")
+        return app.finish(
+            [
+                e.let("f", made("acc_make", e.rec(p("total", e.n(10)), p("step", e.n(2))))),
+                e.let("cb", callback_of(f if err == "cb_binding" else e.mb.as_(f, lo("callable_ref")))),
+            ]
+        )
+
     return app.finish(
         [
             e.mb.set(bcell("counter_cell"), e.n(0)),
@@ -191,6 +212,8 @@ def module(e):
                 e.let("pick", method("f", "move")),
                 e.mb.set(e.v("pick"), method("h", "move")),
                 check(e.eq(call("pick", e.n(7)), e.n(107))),
+                # the callback owns the closure moved in: its drop (at the block's end) destroys it
+                e.let("cb", callback_of(method("pick", "move"))),
                 # nothing destroyed while the closures live
                 check(e.eq(bcell("counter_cell"), e.n(0))),
             ),

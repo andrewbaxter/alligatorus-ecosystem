@@ -13,9 +13,9 @@ values.atz's `size` and `align` aspects and may not be a borrow type):
 Neither the adopting type nor the unowned handle type is exported: no pointer becomes a box (or a shared owner) but
 through `new` (or `clone`), so the block is always one this module allocated and initialized.
 `shared.type(elem)` yields `{type, ref, mut, new, clone}`: the block holds a count (i32, single-threaded) before the
-element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow of a shared value, counts one more and yields another owner; `get()` is
-the element's shared in-place use whatever the receiver (owners share it); dropping an owner counts one less and, at
-zero, drops the element and frees the block.
+element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow of a shared
+value, counts one more and yields another owner; `get()` is the element's shared in-place use whatever the receiver
+(owners share it); dropping an owner counts one less and, at zero, drops the element and frees the block.
 The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
 """

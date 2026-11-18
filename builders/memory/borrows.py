@@ -843,7 +843,9 @@ def use_m(e, origin, path, kind, held, ret_inner, what=""):
     )
 
 
-def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
+def wrap_m(e, r, cap, origin, path, key, held, loans, ret_inner):
+    """Statement value: `h_wrap` of the access result `r`, given the accessed reference's provenance and the loans it
+    holds (`loans`: a `lifetimes.call_of` result's, which the reference reached from it holds from here on)."""
     return unwrap_m(
         e,
         as_er(
@@ -859,6 +861,7 @@ def wrap_m(e, r, cap, origin, path, key, held, ret_inner):
                 p("path", path),
                 p("key", key),
                 p("held", held),
+                p("loans", loans),
             ),
             cve_t(e),
         ),
@@ -1138,7 +1141,7 @@ def delegate_field(e, x, obj, under, missing, wrap=None, prelude=(), read=None):
     )
 
 
-def lunion_dispatch(e, under, cap, origin, path, held, owned=None, through=False):
+def lunion_dispatch(e, under, cap, origin, path, held, loans, owned=None, through=False):
     """A dispatch branch of a reference type: `match` on it, when its under type has a union aspect (else, with
     `owned`, an option of the owner type, when the owner has one: a borrowed owned union reads as its tuple), goes to
     a `lunion` over that aspect (resolved here, where the context is at hand) carrying the reference's provenance.
@@ -1177,6 +1180,7 @@ def lunion_dispatch(e, under, cap, origin, path, held, owned=None, through=False
                 p("origin", origin),
                 p("path", path),
                 p("held", held),
+                p("loans", loans),
             ),
         ),
     )
@@ -1264,6 +1268,7 @@ def _lunion_impl(e, x):
                                 in_(e, "path"),
                                 e.dstr("*"),
                                 in_(e, "held"),
+                                in_(e, "loans"),
                                 cve_t(e),
                             ),
                         )
@@ -1363,14 +1368,17 @@ def _host_fns(e, x):
             ),
         ),
     )
-    # h_wrap({xx, loc, r, cap, has_origin, root, gen, path, key, held}): the result `r` of a field access, element
+    # h_wrap({xx, loc, r, cap, origin, path, key, held, loans}): the result `r` of a field access, element
     # access or match on a reference, given the reference's provenance: a bound method becomes a tracked method
     # (`lmeth`), a borrow place a reference at the path extended by `key` (its kind narrowed to `cap`), any other
     # runtime place a plain reference at that path when there is a root or the access is shared (one that binds
     # tracked when it is a pointer to a borrow place, as a container's `get` yields: values.atz's `deref_i`), a
     # runtime temporary that drops an error (a borrow needs a place), else itself (a constant stays what it is, a
-    # temporary that does not drop is a plain value). A reference that would bind tracked holds a reservation from here on: the reference's own (`held`, passed
-    # down a chain of accesses) or a new one.
+    # temporary that does not drop is a plain value). A reference that would bind tracked holds a reservation from
+    # here on: the reference's own (`held`, passed down a chain of accesses) or a new one. The loans the accessed
+    # reference holds (`loans`: a `lifetimes.call_of` result's, consumed by the access) are the result's when it is a
+    # reference (or a tracked method), ending where it ends (consumed, assigned through, bound, dropped), and end here
+    # when it is a plain value.
     fn_def(
         e,
         x,
@@ -1384,6 +1392,7 @@ def _host_fns(e, x):
             p("path", path_t(e)),
             p("key", e.mb.types_constkey()),
             p("held", opt_int_t(e)),
+            p("loans", e.list_type(loan_t(e, module=True))),
         ),
         cve_t(e),
     )
@@ -1462,6 +1471,7 @@ def _host_fns(e, x):
                                 p("origin", a(e, "origin")),
                                 p("path", a(e, "path")),
                                 p("held", a(e, "held")),
+                                p("loans", a(e, "loans")),
                             ),
                         ),
                     ),
@@ -1497,6 +1507,7 @@ def _host_fns(e, x):
                                 a(e, "origin"),
                                 e.v("npath"),
                                 e.v("h1"),
+                                loans=a(e, "loans"),
                             ),
                         ),
                     ),
@@ -1527,6 +1538,7 @@ def _host_fns(e, x):
                                 a(e, "origin"),
                                 e.v("npath"),
                                 e.v("h3"),
+                                loans=a(e, "loans"),
                             ),
                         ),
                     ),
@@ -1558,6 +1570,7 @@ def _host_fns(e, x):
                                 a(e, "origin"),
                                 e.v("npath"),
                                 e.v("h4"),
+                                loans=a(e, "loans"),
                             ),
                         ),
                     ),
@@ -1598,6 +1611,7 @@ def _host_fns(e, x):
                                 a(e, "origin"),
                                 e.v("npath"),
                                 e.v("h5"),
+                                loans=a(e, "loans"),
                             ),
                         ),
                     ),
@@ -1627,14 +1641,16 @@ def _host_fns(e, x):
                                 a(e, "origin"),
                                 e.v("npath"),
                                 e.v("h2"),
+                                loans=a(e, "loans"),
                             ),
                         ),
                     ),
                 ),
             ),
             # A temporary reached through a reference (a value computed or loaded from a place; with a root or
-            # without one) whose type drops would be a copy of what the referent owns: a borrow of it needs a place. A level reference (lifetimes.atz's `lat_m`)
-            # is plain data, the pointer: its copy is a plain value (only its binding counts as live).
+            # without one) whose type drops would be a copy of what the referent owns: a borrow of it needs a place. A
+            # level reference (lifetimes.atz's `lat_m`) is plain data, the pointer: its copy is a plain value (only its
+            # binding counts as live).
             e.if_only(
                 and_b(
                     e,
@@ -1655,7 +1671,9 @@ def _host_fns(e, x):
                     ),
                 ),
             ),
+            # a plain value: nothing reached from the reference outlives the access
             _unreserve(e, a(e, "origin"), a(e, "held")),
+            loans_end(e, a(e, "loans")),
             e.ret(a(e, "r")),
         ),
     )
@@ -1923,6 +1941,7 @@ def _lborrow(e, x):
                     in_(e, "origin"),
                     in_(e, "path"),
                     in_(e, "held"),
+                    in_(e, "loans"),
                     owned=in_(e, "owned"),
                     through=True,
                 ),
@@ -1948,10 +1967,11 @@ def _lborrow(e, x):
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
         # value of its under type: a plain one (a plain local's place, a raw handle kept in a record, a host import's
-        # result; not one that drops: nothing would destroy it), a dropping composite (a record with owned parts: the payload of a union
-        # read in place) as its view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved, so
-        # no later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where
-        # it is derived), or an element view of it (the element's place, elem-view.atz): an unchecked root.
+        # result; not one that drops: nothing would destroy it), a dropping composite (a record with owned parts: the
+        # payload of a union read in place) as its view (values.atz's `view_i`: the parts read as owner-typed values,
+        # nothing moved, so no later materialization moves a part out of its owner; `h_wrap` gives the reference its
+        # provenance where it is derived), or an element view of it (the element's place, elem-view.atz): an unchecked
+        # root.
         body(
             e,
             # an output (a `lifetimes.func` result) is made only from a reference (its cast checks the level)
@@ -2246,7 +2266,8 @@ def _lborrow(e, x):
         )
     )
 
-    # what the borrow reads as where nothing fixes a type for it (values.atz's `under_i`): its cast to it reads the place
+    # what the borrow reads as where nothing fixes a type for it (values.atz's `under_i`): its cast to it reads the
+    # place
     x.append(e.impl_interface(e.v("lborrow"), e.fld(e.v("values"), "under_i"), p("under", under())))
 
     for vi, method, args in [("hash_i", "hash", ["cv"]), ("eq_i", "eq", ["a", "b"])]:
@@ -2287,6 +2308,7 @@ def _lborrow(e, x):
             in_(e, "path"),
             a(e, "key"),
             in_(e, "held"),
+            in_(e, "loans"),
             cve_t(e),
         )
 
@@ -2309,17 +2331,21 @@ def _lborrow(e, x):
                     has_owned(e, in_(e, "owned")),
                     is_raw_key(e, a(e, "key")),
                 ),
-                ret_m(
-                    e,
-                    ok_cve(
+                # the raw pointer is unchecked: the loans end with the reference it is read from
+                e.seq(
+                    loans_end(e, in_(e, "loans")),
+                    ret_m(
                         e,
-                        raw_method(
+                        ok_cve(
                             e,
-                            under(),
-                            lb_deref_m(e, under(), a(e, "value"), cve_t(e)),
-                            in_(e, "origin"),
-                            in_(e, "path"),
-                            in_(e, "held"),
+                            raw_method(
+                                e,
+                                under(),
+                                lb_deref_m(e, under(), a(e, "value"), cve_t(e)),
+                                in_(e, "origin"),
+                                in_(e, "path"),
+                                in_(e, "held"),
+                            ),
                         ),
                     ),
                 ),
@@ -2982,7 +3008,7 @@ def _lmeth(e, x):
                     e.let("is_borrow", mr_is_borrow(e, e.fld(e.v("kinds"), "result"))),
                     e.if_only(
                         e.not_(e.v("is_borrow")),
-                        _unreserve(e, in_(e, "origin"), in_(e, "held")),
+                        e.seq(_unreserve(e, in_(e, "origin"), in_(e, "held")), loans_end(e, in_(e, "loans"))),
                     ),
                     *call_result(
                         e,
@@ -2996,6 +3022,7 @@ def _lmeth(e, x):
                                 in_(e, "path"),
                                 e.dstr("*"),
                                 in_(e, "held"),
+                                in_(e, "loans"),
                                 cve_t(e),
                             ),
                             e.v("r"),
@@ -3176,6 +3203,7 @@ def defs(e, x):
         p("origin", opt_origin_t(e)),
         p("path", path_t(e)),
         p("held", opt_int_t(e)),
+        p("loans", e.list_type(loan_t(e, module=True))),
     ]
     def_obj(
         e,

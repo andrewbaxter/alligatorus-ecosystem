@@ -35,7 +35,15 @@ def module(e):
         return e.mb.as_(e.n(n), lo("t_i32"))
 
     # the owned block: its destroy counts into the cell
-    top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
+    top.append(
+        fn_dep(
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            e.seq(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))), e.call(e.fld(lo("c"), "free"), e.v("p"))),
+        )
+    )
     top.append(
         e.let(
             "blk",

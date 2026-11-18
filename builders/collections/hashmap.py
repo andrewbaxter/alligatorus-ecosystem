@@ -18,10 +18,11 @@ the same way: `add` and `put` move it in (`put` over a present key drops the key
 hash and equality read the stored keys through borrows (values.atz's `plain_i`), and `remove`, `clear`, a rehash's
 moves and the owned table's drop take the key out and drop it;
 maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
-`at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`)
-over the `<name>_find`, `_insert`, `_remove`, `_rehash`, `_free` and `_new` functions; all are dependencies
-(`func_dep`): a module gets each when its code first uses it. Memory comes from libc; an allocation that fails traps, as
-does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
+`at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function
+(`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`) over the `<name>_find`, `_insert`, `_remove`, `_rehash`,
+`_free` and `_new` functions; all are dependencies (`func_dep`): a module gets each when its code first uses it. Memory
+comes from libc; an allocation that fails traps, as does a capacity whose array byte size no longer fits the 32-bit size
+arithmetic.
 """
 
 from .. import target_mb as tm

@@ -60,7 +60,13 @@ def module(e, err=None):
 
     top.append(
         typed_func_dep(
-            e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
+            e,
+            lib,
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            e.seq(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))), e.call(e.fld(_lo(e, "heap"), "free"), e.v("p"))),
         )
     )
     top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))

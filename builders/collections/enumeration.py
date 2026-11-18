@@ -1,17 +1,17 @@
 """enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without payloads.
 
 `enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant keys (a tuple of constant keys:
-strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time, names made at runtime take its host-runtime twin, as every
-library factory): the type, `of_index(i)` (the variant at the runtime i32 index `i` as an option, option.atz's over
-the enumeration: none out of range; a variant's index is the value `as i32`) and `make`, a map from each name to
-its constructor, `make.get("red")(())` the constant of that variant (a function value, as option.atz's `none`: a
-target constant exists only in target code, so the record holds callables). An enumeration is the target's
-i32 (the variant's index) viewed as its own type: it binds, is assigned, compares with `==`, passes to and returns
-from functions and is stored (values.atz `size`, `zero`: the first variant) exactly like an i32, but nothing
-converts into it except a constant integer in range (how the constructors make the constants). It is read with
-`match`: the type implements `eval.aspect_union` (one variant per name, each with the target's unit as its payload),
-whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked for
-exhaustiveness.
+strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time,
+names made at runtime take its host-runtime twin, as every library factory): the type, `of_index(i)` (the variant at the
+runtime i32 index `i` as an option, option.atz's over the enumeration: none out of range; a variant's index is the value
+`as i32`) and `make`, a map from each name to its constructor, `make.get("red")(())` the constant of that variant (a
+function value, as option.atz's `none`: a target constant exists only in target code, so the record holds callables). An
+enumeration is the target's i32 (the variant's index) viewed as its own type: it binds, is assigned, compares with `==`,
+passes to and returns from functions and is stored (values.atz `size`, `zero`: the first variant) exactly like an i32,
+but nothing converts into it except a constant integer in range (how the constructors make the constants). It is read
+with `match`: the type implements `eval.aspect_union` (one variant per name, each with the target's unit as its
+payload), whose `test` compares the index and whose `extract` yields the unit, so a match over an enumeration is checked
+for exhaustiveness.
 """
 
 from .. import target_mb as tm

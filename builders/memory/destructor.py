@@ -1891,6 +1891,7 @@ def _oref(e, x):
                     origin_of(e, in_(e, "id"), in_(e, "gen")),
                     empty_path(e),
                     e.opt_none(int_t(e)),
+                    e.list_new(lv(e, "loan_t")),
                 ),
             ],
             e.if_else(
@@ -2134,6 +2135,7 @@ def _oref(e, x):
             empty_path(e),
             a(e, "key"),
             e.opt_none(int_t(e)),
+            e.list_new(lv(e, "loan_t")),
             cve_t(e),
         ),
         prelude=[
