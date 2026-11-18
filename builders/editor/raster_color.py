@@ -8,7 +8,7 @@ absorption (K, scattering taken as 1) of red, green and blue summed by concentra
 absorb what each absorbs (blue and yellow make green). Paper pixels are four f32 values of the same, in an `f32s`
 (editor-types.atz) at a pixel's index (its first value's).
 
-A model is a `color` interface value (iface-llvm.atz: `color_t` owned, `color_raw` borrowed): `rc_model(model)`
+A model is a `color` interface value (iface-llvm.atz: `color_t` owned, `color_ref` borrowed): `rc_model(model)`
 makes one (owned) for the model `model` (a `cmodel`: `rgb` or `km`, Kubelka-Munk; both implementations are
 stateless). Its
 methods: `ink((lr, lg, lb))` is one unit of ink of a linear RGB color; `deposit((data, i, ink, amount))` puts
@@ -46,7 +46,6 @@ TYPE_EXPORTS = (
         "ink_t",
         "rgb_t",
         "color_t",
-        "color_raw",
         "color_ref",
         "cmodel_t",
         "cmodel_rgb",
@@ -67,9 +66,7 @@ def module(e):
         # the color model: RGB (paint over) or Kubelka-Munk (pigment)
         component.enum(e, x, "cmodel", ["rgb", "km"])
         for n in [
-            "f64s_raw",
             "f64s_ref",
-            "f32s_raw",
             "f32s_ref",
             "f32s_mut",
             "bytes_t",
@@ -92,9 +89,7 @@ def module(e):
         x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"])))
         x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_i32"])))
         return [
-            "f64s_raw",
             "f64s_ref",
-            "f32s_raw",
             "t_pv",
             "ink_t",
             "rgb_t",
@@ -132,9 +127,9 @@ def module(e):
                 ),
             )
         )
-        for f in ["t", "own", "raw", "ref", "mut"]:
+        for f in ["t", "ref", "mut"]:
             x.append(e.let("color_" + f, e.fld(e.v("color_r"), "type" if f == "t" else f)))
-        return ["color_t", "color_own", "color_raw", "color_ref"]
+        return ["color_t", "color_ref"]
 
     def _methods(x):
         x.append(e.let("math", e.import_local("math", math_llvm.FILE)))

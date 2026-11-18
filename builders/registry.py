@@ -107,6 +107,9 @@ SYS_IMPORTERS = (
         ("model", "themodel_llvm"),
         # a server error's fields leave through the exception as the vec's under (client.py `server_error`)
         ("postgres", "client"),
+        # its reader block is adopted (destructor.type) and its parser and writer keep raw pointers to the block and
+        # the buffer (until the json reader is an owned type and a writer holds a loan on its buffer)
+        ("editor", "editor_json"),
     }
 )
 

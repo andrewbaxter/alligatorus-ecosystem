@@ -5,11 +5,11 @@ A stroke is an entry of the document's section the recorder registers (id: the s
 `{"s": [[t, x, y, pressure, tilt_x, tilt_y, twist, tangential, altitude, azimuth, width, height], ...]}`, a sample
 per pointer event (the coalesced ones included): `t` ms (the event's time), `x`, `y` world mm, then the pointer's
 fields (pressure 0..1, tilts and twist in degrees, angles in radians, contact size in CSS pixels). In memory a
-stroke is a record (`stroke_t`, `stroke_raw`) of its `id`, its `stamp` and its `points`, a vec of `point` records
+stroke is a record (`stroke_t`) of its `id`, its `stamp` and its `points`, a vec of `point` records
 with one optional f64 field per sample field (`CHANNELS`, the names; `pchan` is the enumeration of them, `t` as
 `time`): none, and `null` in the document, where the device gave nothing (an absent angle, a mouse's pressure).
 
-The recorder is an owned record (`rc_t`, `rc_raw`): `rec_new(st, key)` makes one on the store `st`
+The recorder is an owned record (`rc_t`): `rec_new(st, key)` makes one on the store `st`
 (borrowed: the store outlives it) with the section `key`, yielding the owned record (with its
 strokes). `rec_pointer(rc, ptr)` takes a pointer event (`ptr`, editor-types' `pointer_t`; its `kind` a `pkind`):
 the primary button starts a stroke, moves add samples, and the release puts it in the document and is its id (an
@@ -20,7 +20,6 @@ id)`; a stroke itself is borrowed through the recorder's `strokes` map (`rc.stro
 draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' extent (editor-canvas.atz's `rect_opt_t`).
 `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
 """
-
 
 from ..eco_mb import p
 from .component import white, constant, enum, imports, record, use, vec, with_entry

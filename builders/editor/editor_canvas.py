@@ -11,7 +11,8 @@ A canvas is two owned records. Its state (`cv_t`: component.shared_record, a rec
 count; `cv_sref` a borrow of an owner, which the exported `cv_*` take, each holding the state's guard for the call)
 holds its elements, contexts, WebGL program and uniform locations and its view. Its child is shared apart (`chd`):
 a pointer closure computes the pointer record under the state's writer and calls the child with the state released,
-since the child reaches the canvas again. The component (`cvc_t`, what `cv_new(parent, fit, child)` makes in `parent`, a node, and
+since the child reaches the canvas again. The component (`cvc_t`, what `cv_new(parent, fit, child)` makes in `parent`, a
+node, and
 yields) holds its listeners, toolbar buttons and the `ResizeObserver` on its area, and one owner of the state
 (`state`): every closure the canvas registers owns another, so the state lives while any of them does and none holds
 a bare pointer; dropping the component removes the listeners, disconnects the observer, drops the state's last
@@ -277,7 +278,6 @@ UI_TYPES = [
     "event_raw",
     "event_ref",
     "button_t",
-    "button_own",
     "str_t",
     "str_of",
     "ev_cb_t",
@@ -295,7 +295,6 @@ TYPE_EXPORTS = [
     "tex_own",
     "tex_raw",
     "cv_child_t",
-    "cv_child_own",
     "cv_opts_t",
 ] + [
     "rect_t",
@@ -372,7 +371,7 @@ def module(e):
     x.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     for name, elem in VEC_TYPES:
         x.append(e.let(name + "_r", e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["t", "own", "raw", "new", "ref", "mut"]:
+        for f in ["t", "new", "ref", "mut"]:
             x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     # the child interface
     x.append(e.let("iface", e.import_local("iface", iface_lib.FILE)))
@@ -402,7 +401,7 @@ def module(e):
             ),
         )
     )
-    for f in ["t", "own", "raw", "ref", "mut"]:
+    for f in ["t", "ref", "mut"]:
         x.append(e.let("cv_child_" + f, e.fld(e.v("cv_child_r"), f if f != "t" else "type")))
     for pre, iface in HANDLES:
         x.append(
@@ -442,7 +441,7 @@ def module(e):
             ),
         )
     )
-    for f in ["t", "own", "raw", "ref", "mut"]:
+    for f in ["t", "ref", "mut"]:
         x.append(e.let("ro_cb_" + f, e.fld(e.v("ro_cb_r"), f if f != "t" else "type")))
 
     # The resize observer's record (the observer, its callback's function and closure) and the dependency
@@ -1090,7 +1089,9 @@ def module(e):
                 e.n(0),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                k.call("opt_bytes_some", e.tup(
+                k.call(
+                    "opt_bytes_some",
+                    e.tup(
                         v("ptr"),
                         k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
                     ),
@@ -1120,7 +1121,9 @@ def module(e):
                 v("h"),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                k.call("opt_bytes_some", e.tup(
+                k.call(
+                    "opt_bytes_some",
+                    e.tup(
                         v("ptr"),
                         k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
                     ),
@@ -1452,10 +1455,16 @@ def module(e):
     def coalesced():
         """The child's `move` once per coalesced event of the move `arg` (the event itself when it carries none),
         unless the canvas took the move for its pan."""
+
         def one(ev):
             _, value = pointer_of(ev, "move")
             return e.seq(
-                e.let("__pr", e.mb.labeled("__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value)))),
+                e.let(
+                    "__pr",
+                    e.mb.labeled(
+                        "__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value))
+                    ),
+                ),
                 to_child("move", v("__pr")),
             )
 
@@ -1466,7 +1475,9 @@ def module(e):
                     "__pp",
                     e.seq(
                         *component.guarded(e, k, "cv", cap, "cv"),
-                        e.mb.return_to("__pp", k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))),
+                        e.mb.return_to(
+                            "__pp", k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))
+                        ),
                     ),
                 ),
             ),
@@ -1681,7 +1692,10 @@ def module(e):
             e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
             e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
-            e.seq(*component.guarded(e, k, "cv", v("cv_o"), "cv"), k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none"))),
+            e.seq(
+                *component.guarded(e, k, "cv", v("cv_o"), "cv"),
+                k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none")),
+            ),
             e.let(
                 "rrec",
                 k.call(

@@ -20,6 +20,7 @@ to its end); `jp_value(p, out)` writes the value after a key into the `bytes` `o
 read: the editor's documents are its own.
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from .component import imports, record, trap, use
 from ..memory import destructor
@@ -123,7 +124,8 @@ def module(e):
         x,
         ("json", "json-llvm.atz"),
         ("types", editor_types.FILE),
-        ("destructor", destructor.FILE),
+        # sys: the reader block is adopted and the parser and writer keep raw pointers (registry.py SYS_IMPORTERS)
+        ("destructor", destructor.FILE_SYS),
         ("text", text_llvm.FILE),
         ("record", component.RECORD_FILE),
     )
@@ -131,7 +133,7 @@ def module(e):
         e,
         x,
         "types",
-        ["str_t", "str_of", "bytes_t", "bytes_raw", "bytes_mut", "bytes_new"],
+        ["str_t", "str_of", "bytes_t", "bytes_mut", "bytes_new"],
     )
     # the reader over a text and the sink into a byte vec, the parser and the writer over them
     for f in ["read", "new", "free"]:
@@ -146,7 +148,7 @@ def module(e):
             ),
         )
     )
-    for f in ["type", "raw", "new"]:
+    for f in ["type", "new"]:
         x.append(e.let("jpar_" + f, e.fld(e.v("jpar"), f)))
     x.append(
         e.let(
@@ -158,7 +160,6 @@ def module(e):
         )
     )
     x.append(e.let("jw_t", e.fld(e.v("jwr"), "type")))
-    x.append(e.let("jw_raw", e.fld(e.v("jwr"), "raw")))
     x.append(e.let("jw_mut", e.fld(e.v("jwr"), "mut")))
     x.append(e.let("jw_make", e.fld(e.v("jwr"), "new")))
     # the reader's block, owned: freed with the parser over it
@@ -192,7 +193,7 @@ def module(e):
         ["bytes_mut"],
         "jw_t",
         # the writer keeps the buffer's raw pointer: the caller keeps the buffer while the writer lives
-        e.ret(e.mb.as_(e.call(k.lo("jw_make"), k.m(v("buf"), "raw", e.tup())), k.lo("jw_t"))),
+        e.ret(e.mb.as_(e.call(k.lo("jw_make"), tm.sys_raw(e, v("buf"), k.lof("destructor", "raw_key"))), k.lo("jw_t"))),
     )
     # The number's shortest text (text-llvm.atz, in a buffer of the call's own), then the writer's `number`.
     k.dep(
@@ -293,7 +294,7 @@ def module(e):
             e.let(
                 "pr",
                 e.mb.as_(
-                    e.call(k.lo("jpar_new"), k.m(v("rd"), "raw", e.tup())),
+                    e.call(k.lo("jpar_new"), tm.sys_raw(e, v("rd"), k.lof("destructor", "raw_key"))),
                     k.lo("jpar_type"),
                 ),
             ),

@@ -7,8 +7,8 @@ from ..collections import record as record_lib
 from ..eco_mb import p
 from ..llvm.kit import Kit
 
-RECORD_PARTS = ["t", "own", "raw", "ref", "mut", "make"]
-VEC_PARTS = ["t", "own", "raw", "new", "ref", "mut"]
+RECORD_PARTS = ["t", "ref", "mut", "make"]
+VEC_PARTS = ["t", "new", "ref", "mut"]
 
 
 def imports(e, x, *pairs):
@@ -25,7 +25,7 @@ def use(e, x, module, names):
 
 def record(e, x, name, fields):
     """A record type `name` over `fields` ((field, type binding) pairs; record-llvm.atz under `record`): binds
-    `<name>_t` (owned), `_own`, `_raw`, `_ref`, `_mut` and `_make` (the constructor)."""
+    `<name>_t` (owned), `_ref`, `_mut` and `_make` (the constructor, its result owned)."""
     x.append(
         e.let(
             name + "_r",
@@ -50,7 +50,8 @@ def shared_record(e, x, name, fields):
     `Rc<RefCell<T>>`. Binds `<name>_t` (an owner of the shared state), `<name>_sref` (a borrow of an owner),
     `<name>_ref`/`<name>_mut` (the record's borrow types: what the operations over the state take), `<name>_snew`
     (over an owned record), `<name>_rec_make` (the record from its fields), `<name>_clone` (another owner from a
-    `<name>_sref`) and `<name>_rguard`/`<name>_wguard` (the cell's reader and writer over a borrow of the cell). The component owns
+    `<name>_sref`) and `<name>_rguard`/`<name>_wguard` (the cell's reader and writer over a borrow of the cell). The
+    component owns
     one owner and every closure it registers another (`share`), so the state lives while any of them does; code
     reaches the record only through a guard (`guarded`), so no two mutable views of it ever exist: taking a writer
     while any guard lives traps."""
@@ -192,8 +193,8 @@ class StateKit(Kit):
 
 
 def _lib_type(e, x, name, lib, arg):
-    """A collection type `name` from the library `lib`'s `type` over `arg`: binds `<name>_t`, `_own`, `_raw`,
-    `_new`, `_ref`, `_mut`."""
+    """A collection type `name` from the library `lib`'s `type` over `arg`: binds `<name>_t`, `_new`,
+    `_ref`, `_mut`."""
     x.append(e.let(name + "_r", e.call(e.fld(e.v(lib), "type"), arg)))
     for f in VEC_PARTS:
         x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))

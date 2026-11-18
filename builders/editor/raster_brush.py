@@ -1,14 +1,14 @@
 """raster-brush.atz: a brush of bristles painting wet ink along sampled strokes, a job done in slices (llvm target;
 dependencies, typed with the ecosystem's libraries).
 
-The brush is an owned record (`brush_t`, `brush_own`, `brush_raw`; `brush_make({...})` makes one, owned, from every
+The brush is an owned record (`brush_t`; `brush_make({...})` makes one, owned, from every
 field): the f64 fields `radius` (mm, at full pressure), `bristle` (a bristle's tip radius, a fraction of the brush's),
 `deposit` (the share of a bristle's ink a fully covered pixel takes per dab), `pickup` (the share of a pixel's wet
 ink a bristle takes per dab), `reload` (how far a bristle's ink moves toward fresh ink per dab), `dry_from`, `dry_to`
 (speeds, mm/s, over which the brush dries out, depositing less), `tilt` (how far tilt pushes the bristles, in radii),
 and the i32 fields `bristles` (count, up to 1024) and `seed` (the bristles' layout).
 
-A job is an owned record (`job_t`, `job_own`; `job_mut` its mutable borrow type, which the `br_*` take):
+A job is an owned record (`job_t`; `job_mut` its mutable borrow type, which the `br_*` take):
 `br_new(color, brush, stops)` makes one (owned) in the color model `color` (raster-color.atz, owned: the job takes
 it) with the brush `brush` and the ink colors of the gradient `stops` (an `rgbs_t`, raster-color.atz's
 `rc_gradient`), both borrowed and copied: the job holds its own brush and stops, so it refers to nothing of the
@@ -63,14 +63,10 @@ DRY_MAX = 0.85
 
 TYPE_EXPORTS = [
     "brush_t",
-    "brush_own",
-    "brush_raw",
     "job_t",
-    "job_own",
-    "job_raw",
     "job_mut",
     "dab_t",
-] + ["dabs_" + f for f in ["t", "own", "raw", "ref", "mut"]]
+] + ["dabs_" + f for f in ["t", "ref", "mut"]]
 EXPORTS = [
     "brush_make",
     "dabs_new",

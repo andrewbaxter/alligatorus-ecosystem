@@ -85,7 +85,6 @@ def module(e):
     app.implement(
         "tool",
         "canvas.cv_child_t",
-        "canvas.cv_child_own",
         [("down", "ptr", "pointer_t", logged)] + [(m, "ptr", "pointer_t", e.seq()) for m in ["move", "up", "dblclick"]],
     )
     start = e.seq(

@@ -13,17 +13,20 @@ count; `sm_sref` a borrow of an owner, which the exported `sm_*` take, each hold
 another module reads a fit through `sm.fits` under the state's reader, `sm_rguard`, as `sm_ref`, `fit_ref`) holds
 its fits, its controls' input elements and the selection; the editor's callable is shared apart from it, called by a
 control's closure with the state released. The component (`smc_t`, what `sm_new(st,
-key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is called with the event
+key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is called with the
+event
 after a control changed the document) holds the controls' listeners and button and one owner of the state: every
 control's closure owns another, so the state lives while any does and none holds a bare pointer; dropping the
-component removes the listeners first, then drops the state's last owner. `map` is a vec (`ssels_t`, owned: the layer takes it) of
+component removes the listeners first, then drops the state's last owner. `map` is a vec (`ssels_t`, owned: the layer
+takes it) of
 selectors (`ssel_t`: `speed`, or a recorded stroke's field by its editor-record.atz `pchan` name) for the fit's
 channels, and the controls go into `parent`: the layer's amount, the selected stroke's amount and a button giving
 the selected stroke the layer's amount again, each handled by a closure sharing the state, which writes the document
 and then calls `changed`. `sm_select(sm, id)` is the stroke those controls are for (0: none).
 
 `sm_sync(sm, rec)` refits the strokes whose amount changed and follows the recorder's strokes. Fits by stroke id, in
-id order: `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count), `sm_id(sm, i)`, `sm_fit(sm, i)` (the fit
+id order: `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count), `sm_id(sm, i)`, `sm_fit(sm, i)` (the
+fit
 record, raw: `sp` its spline and `segs` its prepared segments, valid until the next sync), `sm_stamp(sm, i)` (changes
 when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits. `sm_stale(sm, rec)` removes the own
 amounts of strokes that are gone."""
@@ -80,9 +83,7 @@ UI_TYPES = [
     "input_ref",
     "ev_cb_t",
     "listener_t",
-    "listener_own",
     "button_t",
-    "button_own",
 ]
 # The state: the store share and section, the channel map, the fits, the controls' input elements (the layer's
 # amount, the selected stroke's), the selection and the fitting scratch.
@@ -138,8 +139,8 @@ EXPORTS = [
 ]
 
 
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "own", "raw", "ref", "mut"]]
-FIT_TYPES = ["track_" + f for f in ["t", "own", "raw", "ref", "mut"]] + ["tsample_make"]
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "ref", "mut"]]
+FIT_TYPES = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
 
 
 def module(e):
@@ -200,7 +201,9 @@ def module(e):
     component.shared_cell(e, x, "chg", "ev_cb_t")
     record(e, x, "smc", COMPONENT_FIELDS)
     # the controls as `sm_new` makes them under the state's writer
-    x.append(e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]]))))
+    x.append(
+        e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]])))
+    )
     for name, text in TEXTS.items():
         k.text(x, name, text)
     v = e.v

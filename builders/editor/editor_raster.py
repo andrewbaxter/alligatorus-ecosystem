@@ -2,7 +2,8 @@
 dependencies over raster-brush.atz, typed with the ecosystem's libraries).
 
 The settings are entry 0 of the document's section the layer registers: `{"dpi": d, "model": "rgb"|"km", "c": [[r, g,
-b], [r, g, b], [r, g, b]], "b": [radius, bristles, bristle, deposit, pickup, reload, dry_from, dry_to, tilt, seed], "out":
+b], [r, g, b], [r, g, b]], "b": [radius, bristles, bristle, deposit, pickup, reload, dry_from, dry_to, tilt, seed],
+"out":
 "path"}`: the resolution, the color model (raster-color.atz: RGB or Kubelka-Munk), three inks the brush runs
 through over the strokes, the brush (raster-brush.atz's fields) and the PNG's path (from the ide's directory).
 
@@ -16,17 +17,19 @@ count; `rs_sref` a borrow of an owner, which the exported `rs_*` take, each hold
 `rs_png`/`rs_path` are copies) owns its image, job, textures, buffers, settings and the controls'
 elements (owned dups the handlers read and set). The component (`rsc_t`, what `rs_new(st, key, cp, cv, ctx,
 cty, parent, changed)` makes with its controls in `parent` and yields; `cp`, `cv`, `ctx`, `cty`: the splines'
-pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each control's closure owns
+pressure, speed and tilt channel slots, options) owns the controls and one owner of the state (`state`); each control's
+closure owns
 another share of the state, so none holds a bare pointer, and the component's drop removes the controls before the
 state's last owner goes. A change writes the settings and then calls the editor's callable `changed` (editor-ui.atz
-`ev_cb`, owned; shared apart from the state, called with it released) with the event. `rs_sync(rs)` follows the document. Each
+`ev_cb`, owned; shared apart from the state, called with it released) with the event. `rs_sync(rs)` follows the
+document. Each
 frame `rs_frame(rs, ed, cv)` paints (editor-spline.atz's splines; the tiles shown on the canvas `cv`) and is true when
 a PNG is ready: `rs_png(rs)` and `rs_path(rs)` (`str` views; the editor writes it, then calls `rs_written(rs,
 status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import p
-from .component import constant, enum, imports, record, trap, use, vec, with_entry
+from .component import constant, imports, record, trap, use, vec, with_entry
 from .editor_json import expect, read_array, read_object
 from . import (
     component,
@@ -149,9 +152,7 @@ UI_TYPES = [
     "el_t",
     "el_own",
     "inputw_t",
-    "inputw_own",
     "selectw_t",
-    "selectw_own",
     "ev_cb_t",
     "rgb_t",
 ]
@@ -175,25 +176,17 @@ LIB_TYPES = [
         "spline",
         [
             "samples_t",
-            "samples_own",
-            "samples_raw",
             "samples_ref",
-            "segs_raw",
             "segs_ref",
-            "spline_raw",
             "spline_ref",
         ],
     ),
-    ("tiles", ["img_t", "img_own", "img_raw", "img_ref", "img_mut", "rect_t"]),
+    ("tiles", ["img_t", "img_ref", "img_mut", "rect_t"]),
     (
         "brush",
         [
             "brush_t",
-            "brush_own",
-            "brush_raw",
             "job_t",
-            "job_own",
-            "job_raw",
             "dab_t",
             "dabs_t",
             "dabs_mut",

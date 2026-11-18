@@ -3,16 +3,18 @@ pixels of wet ink (four f32 each, raster-color.atz's models; `color` a model val
 held as tiles of TILE x TILE pixels (edge tiles smaller) that are allocated when first painted on and redrawn when
 painted on; an absent tile is paper.
 
-An image is an owned record (`img_t`, `img_own`; `img_ref`/`img_mut` its borrow types, which the `rt_*` take):
+An image is an owned record (`img_t`; `img_ref`/`img_mut` its borrow types, which the `rt_*` take):
 `rt_new(w, h, x0, y0, mmpp)` makes one whose top-left pixel corner is at world (x0, y0) mm, `mmpp` mm per pixel
 (owned: dropping it frees the tiles); its fields `w`, `h`, `x0`, `y0`, `mmpp` read it back. A pixel's tile is
 `rt_tile_at(img, x, y)` (a tile index, row by row) and `rt_local(img, x, y)` its index in that tile's pixels;
 `rt_data(img, i)` is tile `i`'s pixels (an `f32s` of `rt_tile_w * rt_tile_h * 4`), allocated zeroed when absent;
 `rt_has(img, i)` whether it is allocated and `rt_used(img)` how many are. `rt_mark(img, x0, y0, x1, y1)` makes the
 allocated tiles over a pixel rectangle (inclusive) dirty: each tile keeps the rectangle (tile pixels, inclusive:
-`drect_t`, a record x0, y0, x1, y1 of i32) painted on since its last redraw. Tiles: `rt_tiles(img)` is their count, `rt_dirty(img, i)` /
+`drect_t`, a record x0, y0, x1, y1 of i32) painted on since its last redraw. Tiles: `rt_tiles(img)` is their count,
+`rt_dirty(img, i)` /
 `rt_clean(img, i)` (an absent tile is never dirty), `rt_tile_w(img, i)` and `rt_tile_h(img, i)`,
-`rt_tile_rect(img, i)` (its world rectangle: `rect_t`, a record x0, y0, x1, y1 of f64), `rt_tile_rgba(img, i, color, out)`
+`rt_tile_rect(img, i)` (its world rectangle: `rect_t`, a record x0, y0, x1, y1 of f64), `rt_tile_rgba(img, i, color,
+out)`
 (the dirty rectangle's pixels, the whole tile when absent or never redrawn, as opaque RGBA8 rows over white into
 the emptied `bytes` `out`; yields that rectangle). `rt_rgb8_row(img, color, y, out)` writes row `y` as RGB8 the
 same way (paper where no tile is)."""
@@ -28,8 +30,6 @@ TILE = 256
 
 TYPE_EXPORTS = [
     "img_t",
-    "img_own",
-    "img_raw",
     "img_ref",
     "img_mut",
     "rect_t",
@@ -105,7 +105,7 @@ def module(e):
             ("paper", "f32s_t"),
         ],
     )
-    use(e, x, "color", ["color_raw", "color_ref"])
+    use(e, x, "color", ["color_ref"])
     v = e.v
 
     def C(fn, *args):

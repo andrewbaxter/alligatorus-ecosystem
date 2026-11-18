@@ -8,7 +8,7 @@ fields) and the smoothing
 amount the edit was based on: when the stroke's amount changes the fit changes, and `ed_stale` removes such edits
 (and edits of strokes that are gone) in the same change.
 
-The editor gives the channels to edit as a vec (`chds_t`, `chds_raw`, `chds_new`) of channel
+The editor gives the channels to edit as a vec (`chds_t`, `chds_new`) of channel
 descriptors (`chd_t`; `ed_chd(kind, slot, scale, name)` makes one, owned): `kind` (`chk_t`: `radius`, a circle
 around the node; `angle`, in degrees: a line from it; `point`, a 2D value: a handle, in the slots `slot` and
 `slot` + 1), the channel `slot`, `scale` (mm per unit), and the name (a constant `str`).
@@ -28,7 +28,8 @@ editor's callable `changed` (editor-ui.atz `ev_cb`, owned) with the event (when 
 released without a call).
 
 Pointer (`ed_pointer(ed, sm, cv, ptr)`, `ptr` a `pointer_t`, its `kind` a `pkind`; true when an edit is finished:
-the editor commits): pressing a node selects it and drags it; pressing the selected node's active channel handle drags the
+the editor commits): pressing a node selects it and drags it; pressing the selected node's active channel handle drags
+the
 channel; pressing a handle of a Bézier segment of the selected node drags the handle; clicking the selected node
 again makes the next channel active (the others fade). `ed_insert(ed, sm, cv, ptr)` (a double click) adds a node
 where the curve is; `ed_key(ed, sm, ev)` removes the selected node on Delete or Backspace. Along the selected stroke,
@@ -125,9 +126,8 @@ UI_TYPES = [
     "select_own",
     "ev_cb_t",
     "button_t",
-    "button_own",
 ]
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "own", "raw", "ref", "mut"]] + [
+SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs", "samples"] for f in ["t", "ref", "mut"]] + [
     "pt_t",
     "near_t",
 ]
@@ -138,7 +138,7 @@ NODE_FIXED = [("col", c) for c in NODE_COLUMNS] + [("geom", None)]
 TYPE_EXPORTS = (
     ["ed_t", "ed_sref", "ed_ref", "ed_rguard", "edc_t", "eff_ref", "chk_t"]
     + ["chk_" + kind for kind in KINDS]
-    + ["chds_" + f for f in ["t", "raw", "new", "ref", "mut"]]
+    + ["chds_" + f for f in ["t", "new", "ref", "mut"]]
 )
 EXPORTS = [
     "ed_chd",
@@ -818,19 +818,19 @@ def module(e):
                         e.seq(
                             *component.guarded(e, k, "sm", v("sm"), "smr", "ref"),
                             e.match_of(
-                            k.m(e.fld(v("smr"), "fits"), "get", v("id")),
-                            "fpl",
-                            None,
-                            p(
-                                "some",
-                                SP(
-                                    "sp_copy",
-                                    e.fld(v("ea"), "sp"),
-                                    e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                k.m(e.fld(v("smr"), "fits"), "get", v("id")),
+                                "fpl",
+                                None,
+                                p(
+                                    "some",
+                                    SP(
+                                        "sp_copy",
+                                        e.fld(v("ea"), "sp"),
+                                        e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                    ),
                                 ),
+                                p("none", trap(e)),
                             ),
-                            p("none", trap(e)),
-                        ),
                         ),
                     ),
                     SP("sp_prepare", e.fld(v("ea"), "sp"), e.fld(v("ea"), "segs")),
@@ -986,9 +986,7 @@ def module(e):
     ]:
         cap = e.fld(e.v("self"), "ed")
         handled = k.call(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.call(handler, v("ed"))
-        call = e.mb.labeled(
-            "__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled))
-        )
+        call = e.mb.labeled("__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled)))
         captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else []) + [p("chg", e.v("chg_t"))]
         x.append(
             e.let(

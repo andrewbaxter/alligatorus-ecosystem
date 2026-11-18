@@ -15,8 +15,8 @@ of u32 limbs in zeroed globals (`LIMBS` limbs after a count). `f64_parse(s)` rea
 (correctly rounded; it links without imports in a browser module) over a NUL-terminated copy; `none` for any other
 text, and for a magnitude past the f64 range (a JSON number cannot be an infinity).
 
-The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_mut`,
-`bytes_new`, `opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's
+The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_mut`, `bytes_new`,
+`opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's
 own `slice(u8)`, `vec(u8)` and options are equal to them (they compare by element type). Every function is a
 dependency a module gets on first use.
 """
