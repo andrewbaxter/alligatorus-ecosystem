@@ -695,10 +695,6 @@ def module(e):
         """The solve's scratch column `name` at `j`."""
         return k.m(v(name), "at", j)
 
-    def prev_or_zero(bind, name):
-        """Statements binding `bind` to the scratch column `name` at `j - 1`, or 0 at the first row (`j` 1)."""
-        return [e.let(bind, f(0)), k.if_(k.gt(v("j"), e.n(1)), k.set(v(bind), scratch(name, k.sub(v("j"), e.n(1)))))]
-
     # The natural spline through the nodes from..to (a run of natural segments): second derivatives by the Thomas
     # algorithm over chord-length knots, then each segment's Bézier.
     k.dep(
@@ -742,7 +738,10 @@ def module(e):
                 e.let("ic", k.add(v("from"), v("j"))),
                 e.let("inx", k.add(k.add(v("from"), v("j")), e.n(1))),
                 e.let("diag", k.mul(e.n(2), k.add(v("hp"), v("hn")))),
-                *prev_or_zero("cprev", "cp"),
+                e.let(
+                    "cprev",
+                    k.if_else(k.gt(v("j"), e.n(1)), scratch("cp", k.sub(v("j"), e.n(1))), f(0)),
+                ),
                 e.let("den", k.sub(v("diag"), k.mul(v("hp"), v("cprev")))),
                 k.set(scratch("cp", v("j")), k.div(v("hn"), v("den"))),
                 *[
@@ -769,7 +768,14 @@ def module(e):
                                 ),
                             ),
                         ),
-                        *prev_or_zero("dprev" + q, "dp" + q),
+                        e.let(
+                            "dprev" + q,
+                            k.if_else(
+                                k.gt(v("j"), e.n(1)),
+                                scratch("dp" + q, k.sub(v("j"), e.n(1))),
+                                f(0),
+                            ),
+                        ),
                         k.set(
                             scratch("dp" + q, v("j")),
                             k.div(
@@ -1011,8 +1017,22 @@ def module(e):
                         1,
                         v("n"),
                         "fwd",
-                        *prev_or_zero("cprev", "cp"),
-                        *prev_or_zero("rprev", "th"),
+                        e.let(
+                            "cprev",
+                            k.if_else(
+                                k.gt(v("j"), e.n(1)),
+                                hv("cp", k.sub(v("j"), e.n(1))),
+                                f(0),
+                            ),
+                        ),
+                        e.let(
+                            "rprev",
+                            k.if_else(
+                                k.gt(v("j"), e.n(1)),
+                                hv("th", k.sub(v("j"), e.n(1))),
+                                f(0),
+                            ),
+                        ),
                         e.let(
                             "den",
                             k.sub(hv("b", v("j")), k.mul(hv("a", v("j")), v("cprev"))),

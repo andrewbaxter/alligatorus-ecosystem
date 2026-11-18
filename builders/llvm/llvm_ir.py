@@ -3505,7 +3505,7 @@ def _zero_impl(e, x, obj):
 def _addr_impl(e, x, obj):
     """The type `obj`'s address of a place (values.atz's `addr_i`): a place (a binding, field or element) is in
     memory (a composite binding's parts within its one slot), its address the pointer `ptr(obj)` to it (no code); a
-    register or a literal (a temporary) has none. A value represented by the pointer (a borrow) is the pointer to
+    register or a literal (a temporary) has none, until it is spilled to a fresh slot of its own. A value represented by the pointer (a borrow) is the pointer to
     llvm: its llvm type, size, alignment and zero."""
     pty = e.mb.as_(mk(e, "lt_ptr", e.p("pointee", outer(e))), ty(e))
     rep_ids = ["ltype_id", "size_id", "align_id", "zero_id"]
@@ -3533,6 +3533,27 @@ def _addr_impl(e, x, obj):
                         ),
                     ),
                     e.p("some", ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), _lval_new(e, pty, e.v("__ap"))))),
+                ),
+            ),
+            # a temporary's own place: a fresh slot of the function, the value stored there
+            e.p(
+                "spill",
+                body(
+                    e,
+                    e.let("mod", _xmod(e)),
+                    e.let(
+                        "sv",
+                        unwrap_m(
+                            e,
+                            as_er(e, target_mb.ssa(e, xx(e), loc(e), e.v("mod"), a(e, "cv")), cve_t(e)),
+                            cve_t(e),
+                        ),
+                    ),
+                    e.let("out", _insts_new(e)),
+                    append_code(e, e.v("out"), cve_code(e, e.v("sv"))),
+                    e.let("ss", e.call_m(e.v("mod"), "slot", outer(e))),
+                    push(e, e.v("out"), _store_inst(e, loc(e), _lval_of(e, e.v("sv")), e.v("ss"))),
+                    e.ret(ok_cve(e, cv_of(e, _code_of(e, e.v("out")), _lval_mem(e, outer(e), e.v("ss"))))),
                 ),
             ),
             e.p("is_place", e.fld(_lv_place(e, _lval_of(e, a(e, "cv"))), "is_some")),

@@ -48,8 +48,9 @@ Aspects on types (looked up through the type's aspect dispatch):
 - `addr_i`: answered by every target type whose values have places (a binding, a field, an element), through the
   dispatch of a type reading as one (a wrapper delegating to its representation): `addr({xx, loc, cv}) ->
   eresult(cve)`, the address of the place `cv`, a value of `ptr_type` (an error for a value that is not a place: a
-  register or a literal, a temporary), `is_place({xx, cv}) -> bool` (whether the runtime value `cv` is a
-  place), `ptr_type({xx}) -> type`, the target's pointer type over the type, whose
+  register or a literal, a temporary), `spill({xx, loc, cv}) -> eresult(cve)`, the temporary `cv` stored at a
+  fresh place of its own (a slot of the function being built), that place, `is_place({xx, cv}) -> bool` (whether
+  the runtime value `cv` is a place), `ptr_type({xx}) -> type`, the target's pointer type over the type, whose
   `at(0)` is the place again, and `rep({xx, key}) -> option(aspect)`, the pointer type's aspect for `key` when `key`
   is one of the target's representation aspects (what a value is to the target: its storage type, size, alignment,
   zero), none otherwise. What lifetimes.atz's borrows are: a borrow is the address of the place it borrows, a value
@@ -475,6 +476,7 @@ def module(e):
         top,
         "addr_i",
         ("addr", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
+        ("spill", e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))), _eres_cve_t(e)),
         ("ptr_type", e.rec(p("xx", xx_t(e))), e.mb.eval_type()),
         ("is_place", e.rec(p("xx", xx_t(e)), p("cv", cve_t(e))), e.mb.types_bool()),
         (

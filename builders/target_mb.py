@@ -6257,6 +6257,10 @@ def elem_view(e, x):
                 bim(e, addr_t, "addr", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))),
             ),
             p(
+                "spill",
+                bim(e, addr_t, "spill", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))),
+            ),
+            p(
                 "is_place",
                 bim(e, addr_t, "is_place", under_addr(), e.rec(p("xx", xx(e)), p("cv", place(a(e, "cv"))))),
             ),

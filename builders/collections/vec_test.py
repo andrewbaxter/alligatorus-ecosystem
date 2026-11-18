@@ -1,6 +1,7 @@
 """vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of failed
 checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through the slice, sub-slice length and element, write
-through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec).
+through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element in place on one arm and a temporary on
+the other, in both orders: the temporary is spilled to a place of its own when the element's borrow types the `if`).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
@@ -145,6 +146,30 @@ def module(e, mode):
         method("v", "extend", method("v2", "slice", e.tup())),
         check(e.eq(e.fld(e.v("v"), "len"), e.n(5))),
         check(e.eq(method("v", "at", e.n(4)), e.n(6))),
+        # an `if` whose one branch is an element in place and the other a temporary
+        *[
+            check(
+                e.eq(
+                    e.if_else(
+                        e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(at)),
+                        method("v", "at", e.n(at)),
+                        e.mb.as_(e.n(-1), _lo(e, "t_i32")),
+                    ),
+                    e.n(want),
+                )
+            )
+            for at, want in [(4, 6), (5, -1)]
+        ],
+        check(
+            e.eq(
+                e.if_else(
+                    e.mb.operator_gt(e.n(4), e.fld(e.v("v"), "len")),
+                    e.mb.as_(e.n(-1), _lo(e, "t_i32")),
+                    method("v", "at", e.n(4)),
+                ),
+                e.n(6),
+            )
+        ),
     )
     if mode == APP:
         body = llvm_fails_body(e, [checks], lambda name: _lo(e, name))

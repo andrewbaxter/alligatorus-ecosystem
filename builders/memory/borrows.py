@@ -1907,7 +1907,36 @@ def _lborrow(e, x):
                 )
             ),
         ),
-        body(e, e.ret(ok_cve(e, lb_addr_m(e, under(), a(e, "cv"), outer(e), cve_t(e))))),
+        # A plain temporary of the under type (a register or a literal: an `if` arm converted to the borrow type an
+        # earlier arm yields) is spilled to a fresh place of its own first (values.atz's `addr_i` `spill`): the
+        # borrow is of that place.
+        body(
+            e,
+            e.let("__sc", e.rec(p("v", a(e, "cv")))),
+            e.if_only(
+                has_addr(e, under()),
+                e.if_only(
+                    _is_runtime(e, a(e, "cv")),
+                    e.if_only(
+                        e.not_(is_place(e, under(), retag(e, a(e, "cv"), under()))),
+                        e.mb.set(
+                            e.fld(e.v("__sc"), "v"),
+                            unwrap_cve_m(
+                                e,
+                                bim(
+                                    e,
+                                    addr_t(e),
+                                    "spill",
+                                    lookup_v(e, xx(e), under(), addr_t(e)),
+                                    rec_xl(e, p("cv", retag(e, a(e, "cv"), under()))),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(ok_cve(e, lb_addr_m(e, under(), e.fld(e.v("__sc"), "v"), outer(e), cve_t(e)))),
+        ),
         # A reference casts to a borrow type whose kind it allows over the same under (a reborrow) or over a type the
         # under converts to (an upcast, the provenance kept) and, unless it is a borrow of an owned thing with a root
         # (the plain value could outlive the borrow), to the under type itself (a shared use) and to whatever the
