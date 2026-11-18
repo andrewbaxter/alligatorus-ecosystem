@@ -351,11 +351,6 @@ class AppTest:
             )
         return self.entry(e.seq(e.ret(status)))
 
-    def err_entry(self, body):
-        """The WASI entry running `body`, a build error, then exiting 0; the module's statements."""
-        e = self.e
-        return self.entry(e.seq(body, e.call(self.lo("proc_exit"), e.mb.as_(e.n(0), self.lo("t_u32")))))
-
     def loop(self):
         """The target's infinite loop value, lowered."""
         e = self.e

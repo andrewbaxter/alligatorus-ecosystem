@@ -1,4 +1,4 @@
-"""math-llvm.atz: math-wasm.atz's elementary math for the llvm target, with its exports: libm's (libc-2.42.atz; on
+"""math-llvm.atz: elementary math for the llvm target, with its exports: libm's (libc-2.42.atz; on
 wasm32 wasi-libc's, which links into a browser module without imports) `m_sin`, `m_cos`, `m_exp`, `m_log` (f64 ->
 f64), `m_atan2(y, x)`, `m_pow(x, y)` and `m_hypot(x, y)` (libm's `sin`, ..., `hypot`: correctly scaled, so it
 neither overflows nor underflows in between), and the dependencies `m_clamp(x, lo, hi)` (libm's `fmax` then `fmin`)
@@ -6,9 +6,20 @@ and `m_lerp(a, b, t)`, which a module gets on first use."""
 
 from ..eco_mb import p
 from ..llvm.kit import Kit
-from .math_wasm import EXPORTS
 
 FILE = "math-llvm.atz"
+
+EXPORTS = [
+    "m_sin",
+    "m_cos",
+    "m_exp",
+    "m_log",
+    "m_atan2",
+    "m_pow",
+    "m_clamp",
+    "m_lerp",
+    "m_hypot",
+]
 
 # The exports that are libm's functions, by their libm names.
 LIBM = {

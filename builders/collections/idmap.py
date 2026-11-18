@@ -1,17 +1,16 @@
-"""idmap-wasm.atz / idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order, one module per
-target from this builder (over the target's map, vec and option: map-wasm.atz, vec-wasm.atz, option-wasm.atz or
-their llvm modules).
+"""idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map-llvm.atz, vec-llvm.atz
+and option-llvm.atz).
 
-`idmap.type(value)` yields `{type, own, raw, new}` for a constant value type `value` (one map-wasm.atz takes):
-`new()` yields an owned empty map (destructor.atz; `raw` the unowned handle type, `own` its adopting type). An idmap
-is a pointer to a header holding the map and the vec of its ids in ascending order, two pointer cells (wasm-alloc.atz
-on wasm; libc on llvm, 16 bytes: room for 64-bit pointers whatever the configuration). On an
-idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz: `some` of the value's place, a
-borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it has a destructor), adding
-the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of both; `index_of(id)`
-is the id's position in the order as an `option(i32)` (none when absent); `id_at(i)` is the id at
-position `i` (traps outside the order). Dropping an owned idmap destroys the values. The methods are dependencies
-(`idmap_<value>_index`, `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
+`idmap.type(value)` yields `{type, own, raw, new}` for a constant value type `value` (one map-llvm.atz takes): `new()`
+yields an owned empty map (destructor.atz; `raw` the unowned handle type, `own` its adopting type). An idmap is a
+pointer to a header holding the map and the vec of its ids in ascending order, two pointer cells (libc, 16 bytes: room
+for 64-bit pointers whatever the configuration). On an idmap value: `len` is a read-only place; `get(id)` is the map's
+`get` (option.atz: `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under
+`id` (taken when it has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present)
+takes the id out of both; `index_of(id)` is the id's position in the order as an `option(i32)` (none when absent);
+`id_at(i)` is the id at position `i` (traps outside the order). Dropping an owned idmap destroys the values. The methods
+are dependencies (`idmap_<value>_index`, `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses
+them.
 """
 
 from .. import target_mb as tm
@@ -27,9 +26,7 @@ from ..memory.destructor import (
 )
 from ..memory import destructor, readonly
 from ..target_mb import (
-    LLVM,
-    WASM,
-    TargetKind,
+    TargetLlvm,
     bind_value_aspects,
     drop_i,
     header_cell,
@@ -61,9 +58,9 @@ from ..target_mb import (
 )
 from .vec import const_type_arg
 
-FILES = {WASM: "idmap-wasm.atz", LLVM: "idmap-llvm.atz"}
+FILE = "idmap-llvm.atz"
 # The header's bytes: two pointer cells.
-HEADER = {WASM: 8, LLVM: 16}
+HEADER = 16
 
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
 BODY_MOD = 2
@@ -222,7 +219,7 @@ def _new_body(e, tg):
     """new() -> pv: the header over a new map and a new order (the caller's owning constructor adopts it)."""
     pv = up(e, e.v("pv"), BODY_SETUP)
     return e.seq(
-        e.let("m", tg.malloc(e, e.n(HEADER[tg.kind]), BODY_MOD)),
+        e.let("m", tg.malloc(e, e.n(HEADER), BODY_MOD)),
         e.let("__map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
         e.let("__order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
         e.mb.set(
@@ -417,8 +414,8 @@ def _it(e, x):
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x, heap=True, libs=("map", "vec", "option"))
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))

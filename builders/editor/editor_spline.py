@@ -38,8 +38,7 @@ the active channel is drawn every 4 mm, faded.
 `ed_id(ed, i)`, `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any does).
 `ed_draw(ed, cv, alpha)`."""
 
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from .component import (
     white,
@@ -65,7 +64,6 @@ from . import (
     vector_spline,
 )
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
 from ..wasm.kit import library
 from .vector_spline import (
     draw_segs,
@@ -180,7 +178,7 @@ def module(e):
         ("webidl", "webidl-llvm.atz"),
         ("json", editor_json.FILE),
         ("math", math_llvm.FILE),
-        ("closure", closure_wasm.FILES[LLVM]),
+        ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),

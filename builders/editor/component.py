@@ -3,10 +3,9 @@ names, record and vec types over the ecosystem's libraries, enumerations and the
 intrinsic. A component is one module level: every name it binds is reached from its staged bodies by one lowering.
 """
 
-from ..collections import record_wasm
+from ..collections import record as record_lib
 from ..eco_mb import p
 from ..llvm.kit import Kit
-from ..target_mb import LLVM
 
 RECORD_PARTS = ["t", "own", "raw", "ref", "mut", "make"]
 VEC_PARTS = ["t", "own", "raw", "new", "ref", "mut"]
@@ -268,4 +267,4 @@ def check_utf8(k, e, s, text):
     return out
 
 
-RECORD_FILE = record_wasm.FILES[LLVM]
+RECORD_FILE = record_lib.FILE

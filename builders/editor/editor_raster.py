@@ -24,8 +24,7 @@ frame `rs_frame(rs, ed, cv)` paints (editor-spline.atz's splines; the tiles show
 a PNG is ready: `rs_png(rs)` and `rs_path(rs)` (`str` views; the editor writes it, then calls `rs_written(rs,
 status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from .component import constant, enum, imports, record, trap, use, vec, with_entry
 from .editor_json import expect, read_array, read_object
@@ -45,7 +44,6 @@ from . import (
     vector_spline,
 )
 from ..wasm import text_llvm
-from ..llvm.kit import Kit
 from ..wasm.kit import library
 from .raster_brush import BRUSH_FIELDS, BRUSH_INTS
 from .raster_tiles import TILE
@@ -242,7 +240,7 @@ def module(e):
         ("json", editor_json.FILE),
         ("png", image_png.FILE),
         ("text", text_llvm.FILE),
-        ("closure", closure_wasm.FILES[LLVM]),
+        ("closure", closure_lib.FILE),
         ("shared", "shared-llvm.atz"),
         ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),

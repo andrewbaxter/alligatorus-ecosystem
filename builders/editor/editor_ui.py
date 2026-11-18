@@ -43,8 +43,7 @@ redraws; a component doing work over frames invalidates from the frame); the han
 request is spent: the handler's own invalidation requests the next); `frame_clear()` cancels a pending frame and
 forgets the handler."""
 
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_types
 from .component import record
@@ -258,7 +257,7 @@ def shared_types(e, k, x):
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     x.append(e.let("textlib", e.import_local("textlib", text_llvm.FILE)))
     x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
-    x.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
+    x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
     for n in editor_types.EXPORTS:
         x.append(e.let(n, e.fld(e.v("types"), n)))

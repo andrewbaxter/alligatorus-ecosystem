@@ -74,8 +74,7 @@ from ..llvm.kit import Kit
 from ..memory import box
 from ..model import inarybay_llvm, themodel, themodel_llvm
 from ..target_mb import (
-    LLVM,
-    TargetKind,
+    TargetLlvm,
     cf_lib_module,
     const_arg,
     lib_coro_dep,
@@ -89,7 +88,7 @@ from . import proto
 
 FILE = "http.atz"
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
 # the module-level imports the constant function's body lowers in
 IMPORTS = ["lib", "box", "union", "lt", "tm", "tml", "ibl", "uv", "ex", "c", "values"]
 
@@ -132,10 +131,6 @@ TEXTS = [
 ]
 LAST_CHUNK_LEN = 5
 MAX_DECIMAL_DIGITS = 18
-
-
-def _lo(e, name):
-    return e.lower(e.v(name))
 
 
 def lib_body(e):
@@ -1026,7 +1021,7 @@ def module(e):
     top = []
     _TG.imports(e, top, libs=("union",))
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    top.append(e.let("box", e.import_local("box", box.FILES[(box.BOX, LLVM)])))
+    top.append(e.let("box", e.import_local("box", box.FILES[box.BOX])))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))

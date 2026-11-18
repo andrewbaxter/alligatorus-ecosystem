@@ -157,10 +157,6 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def err_mode(step):
-    return "err_" + step
-
-
 def module(e, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
     top = []

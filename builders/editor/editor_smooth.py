@@ -28,8 +28,7 @@ record, raw: `sp` its spline and `segs` its prepared segments, valid until the n
 when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits. `sm_stale(sm, rec)` removes the own
 amounts of strokes that are gone."""
 
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 from .component import (
     white,
     constant,
@@ -57,7 +56,6 @@ from . import (
     editor_fit,
 )
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
 from ..wasm.kit import library
 
 # The selectors of a fit's channels: the speed, or a recorded field.
@@ -165,7 +163,7 @@ def module(e):
         ("fit", editor_fit.FILE),
         ("json", editor_json.FILE),
         ("math", math_llvm.FILE),
-        ("closure", closure_wasm.FILES[LLVM]),
+        ("closure", closure_lib.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "ui", UI_TYPES)

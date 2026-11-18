@@ -65,7 +65,7 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import (
     Fail,
-    TargetKind,
+    TargetLlvm,
     a,
     body,
     const_arg,
@@ -98,7 +98,7 @@ from . import gen, themodel
 FILE = "themodel-llvm.atz"
 LLVM_FILE = "llvm-ir-22.atz"
 LIBS = [("vec", "vec-llvm.atz"), ("option", "option-llvm.atz"), ("union", "union-llvm.atz"), ("map", "map-llvm.atz")]
-TG = TargetKind("llvm")
+TG = TargetLlvm()
 # a target body staged in a set function's host body: two stages below the module
 BODY_MOD = 2
 
@@ -1013,7 +1013,7 @@ def module(e):
     top.append(e.let("values", e.import_local("values", values.FILE)))
     for name, file_ in LIBS:
         top.append(e.let(name, e.import_local(name, file_)))
-    # the pointer pieces the boxes' blocks need (`TargetKind`'s names)
+    # the pointer pieces the boxes' blocks need (`TargetLlvm`'s names)
     for name in ["void", "i64", "ptr_cast", "ptr_to_int"]:
         top.append(e.let(name, e.fld(e.v("lib"), name)))
     top.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))

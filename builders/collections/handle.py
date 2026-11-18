@@ -1,5 +1,4 @@
-"""handle-wasm.atz / handle-llvm.atz: a newtype, a target value viewed as its own type, one module per target from
-this builder.
+"""handle-llvm.atz: a newtype, a target value viewed as its own type.
 
 `handle.type(under)` yields `{type, of, raw}` for a constant target integer type `under`: the handle type (`type`),
 `of(x)`, a function value making the handle of an `under` value, and `raw(h)`, the `under` value of a handle. A
@@ -13,7 +12,7 @@ results (each call mints an identity)."""
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     lower_wrap,
     retag_values,
     a,
@@ -69,10 +68,7 @@ from ..target_mb import (
 )
 from .vec import const_type_arg
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "handle-wasm.atz", LLVM: "handle-llvm.atz"}
+FILE = "handle-llvm.atz"
 
 # The conversions, by name: the types they convert from and to (`of`: the under value to the handle, `raw`: back).
 CONVERSIONS = {"of": ("under", "ht_t"), "raw": ("ht_t", "under")}
@@ -319,8 +315,8 @@ def _setup(e):
     return e.mb.seq(out)
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))

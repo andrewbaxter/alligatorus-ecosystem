@@ -40,7 +40,6 @@ from .query_common import (
     where_clause,
 )
 from . import sqlite_expr
-from .common import find
 
 JOIN_TYPES = ["cross", "full", "inner", "left", "right"]
 JOIN_SQL = {

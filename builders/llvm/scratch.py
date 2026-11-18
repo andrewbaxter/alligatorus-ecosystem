@@ -16,7 +16,7 @@ binding) with the staged statement `destroy()` over `self`.
 from ..core import values
 from ..eco_mb import p
 from ..memory import destructor
-from ..target_mb import LLVM, TargetKind, conv, int_as
+from ..target_mb import TargetLlvm, conv, int_as
 from .kit import Kit
 from .extern import bind_types, llvm_top
 
@@ -32,14 +32,14 @@ def _words(size):
 
 
 def prelude(e, out, raw_name, raw_file, sizes):
-    TargetKind(LLVM).imports(e, out, heap=True, libs=("slice", "vec"))
+    TargetLlvm().imports(e, out, heap=True, libs=("slice", "vec"))
     out.append(e.let("values", e.import_local("values", values.FILE)))
     out.append(e.let("raw", e.import_local(raw_name, raw_file)))
     out.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
     llvm = llvm_top(e)
     out.append(e.let("llvm", e.v("lib")))
     bind_types(e, out, llvm)
-    # TargetKind's helpers read these names
+    # TargetLlvm's helpers read these names
     out.append(e.let("i64", e.v("t_i64")))
     out.append(e.let("pv", e.v("t_pv")))
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr"]:

@@ -4,8 +4,7 @@ as a WASI command)."""
 
 from .. import target_mb as tm
 from ..apps import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value
-from ..target_mb import LLVM
-from .idmap import FILES
+from .idmap import FILE
 
 
 def module(e):
@@ -26,7 +25,7 @@ def module(e):
 
     top = []
     printf = llvm_top(e, top, setup)
-    top.append(e.let("idmap", e.import_local("idmap", FILES[LLVM])))
+    top.append(e.let("idmap", e.import_local("idmap", FILE)))
     top.append(e.let("im", e.call(e.fld(e.v("idmap"), "type"), e.v("t_i32"))))
     top.append(e.let("im_new", e.fld(e.v("im"), "new")))
     top.append(e.let("vm", e.call(e.fld(e.v("idmap"), "type"), e.v("ints_t"))))

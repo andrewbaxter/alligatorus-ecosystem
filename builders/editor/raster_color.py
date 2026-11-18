@@ -20,8 +20,7 @@ moved the fraction `frac` toward `src` (a reservoir refilled); `rc_srgb(c)` enco
 `stops` (`rgbs_t`: a vec of `rgb_t`, at least one), interpolated in linear light.
 """
 
-from ..collections import iface_wasm
-from ..target_mb import LLVM
+from ..collections import iface as iface_lib
 from ..eco_mb import p
 from . import component, editor_types
 from .component import trap
@@ -106,7 +105,7 @@ def module(e):
         ]
 
     def _model(x):
-        x.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[LLVM])))
+        x.append(e.let("iface", e.import_local("iface", iface_lib.FILE)))
         x.append(
             e.let(
                 "color_r",

@@ -5,8 +5,8 @@ callback handles live in a global of three i32 cells, `.forget()`-ed there by `_
 
 from .. import target_mb as tm
 
-from ..target_mb import LLVM, int_as
-from ..collections import closure_wasm
+from ..target_mb import int_as
+from ..collections import closure as closure_lib
 from ..llvm.kit import Kit
 from ..llvm.llvm_config import config_select
 
@@ -290,7 +290,7 @@ def module(e):
     k.bind(top)
     v = e.v
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
+    top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
     top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))

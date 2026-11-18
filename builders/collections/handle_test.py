@@ -1,11 +1,12 @@
-"""handle-test-wasm.atz / handle-test.atz: apps exercising handle.atz: a handle made with `of`, read back with
-`raw`, compared with `==` and `!=`, bound and assigned, passed to and returned from a function, and stored in a vec.
-Both apps exit with the number of failed checks.
+"""handle-test.atz: an llvm app exercising handle-llvm.atz: a handle made with `of`, read back with `raw`, compared
+with `==` and `!=`, bound and assigned, passed to and returned from a function, and stored in a vec. It prints
+`fail N` per failed check and exits with the number of failed checks.
 
 handle-test-err.atz (mode `err`) must fail to build: an integer literal cast to a handle type.
 """
 
-from ..apps import LLVM, WASM, AppTest
+from ..apps import LLVM, AppTest
+from ..root_mode import APP
 
 ERR = "err"
 
@@ -45,9 +46,9 @@ def _err_body(e, lo):
     return e.seq(e.let("h", e.mb.as_(e.n(5), lo("sec_t"))))
 
 
-def module(e, kind):
-    app = AppTest(e, LLVM if kind == LLVM else WASM)
-    app.setup.append(e.let("handle", e.import_local("handle", "handle-" + app.kind + ".atz")))
+def module(e, mode=APP):
+    app = AppTest(e, LLVM)
+    app.setup.append(e.let("handle", e.import_local("handle", "handle-llvm.atz")))
     app.setup.append(e.let("sec", e.call(e.fld(e.v("handle"), "type"), e.v("t_i32"))))
     app.let("sec_t", e.fld(e.v("sec"), "type"))
     for n in ["of", "raw"]:
@@ -60,6 +61,9 @@ def module(e, kind):
         app.top.append(e.let("secs_" + f, e.fld(e.v("secs"), f)))
     lo = app.lo
     app.func("bump", ["h"], "bump_fn_t", _bump_body(e, lo))
-    if kind == ERR:
-        return app.err_entry(_err_body(e, lo))
-    return app.finish(_checks(e, lo, check, lo("bump")))
+    if mode == ERR:
+        # an integer literal cast to the handle (a build error), then 0
+        return app.entry(e.seq(_err_body(e, lo), e.ret(e.n(0))))
+    if mode == APP:
+        return app.finish(_checks(e, lo, check, lo("bump")))
+    raise AssertionError(mode)

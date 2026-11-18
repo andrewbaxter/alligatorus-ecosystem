@@ -1,10 +1,10 @@
 """What the wat and llvm matrix kits share: both build an app module whose entry function runs the checks, with
 the types, function types and declared types made in a setup block one stage below the module (as their app
 builders do) and the functions declared, then implemented, at the module's top. A struct is the target's record
-(`lib.record`), a union a union.atz union, an option an option.atz option. An implementation is a named record
-(`lib.record_declare`) holding its `inner` value, with a constructor function (`A.new(v)`) and a function per
-method over the record; an interface an iface-tagged-<target>.atz interface over its implementations (`S.m((x))`
-its method reference), declared at the top once the implementations' functions exist (so the setup block's function
+(`lib.record`), a union a union-<target>.atz union, an option an option-<target>.atz option (the target's libraries,
+`Native.libraries`). An implementation is a named record (`lib.record_declare`) holding its `inner` value, with a
+constructor function (`A.new(v)`) and a function per method over the record; an interface an iface-tagged-<target>.atz
+interface over its implementations (`S.m((x))` its method reference), declared at the top once the implementations' functions exist (so the setup block's function
 types can't name an interface). `Native` holds what differs."""
 
 from collections import namedtuple
@@ -12,8 +12,8 @@ from collections import namedtuple
 from . import keys
 
 # `lib`: the target module's file; `mod`: its module value's binding; `entry`: the entry function's name, `entry_ret`
-# its return prim; `prims`: every prim the kit binds; `option_file`, `union_file`, `iface_file`: the option, union and
-# interface modules;
+# its return prim; `prims`: every prim the kit binds; `libraries`: the module file of each declaration kind a library
+# provides (`option`, `union`, `iface`: `LIBRARY_KINDS`; a kit without libraries excludes the cases declaring them);
 # `fail(e, body, index)`: the failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`:
 # module-level imports and host functions; `finish(e)`: the module's last expression.
 Native = namedtuple(
@@ -24,9 +24,7 @@ Native = namedtuple(
         "entry",
         "entry_ret",
         "prims",
-        "option_file",
-        "union_file",
-        "iface_file",
+        "libraries",
         "fail",
         "exit_ok",
         "imports",
@@ -38,6 +36,14 @@ Native = namedtuple(
 # The cases a native kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
 # record holding it) would be infinite.
 HEAP = "recursive data types need heap allocation; the native targets express by-value data"
+
+# The declaration kinds a library provides (`Native.libraries`).
+LIBRARY_KINDS = ("option", "union", "iface")
+
+
+def library_exclusions(cases, reason):
+    """The exclusions (case id -> `reason`) of a kit without libraries: the cases declaring a library kind."""
+    return {case.id: reason for case in cases if any(d.kind in LIBRARY_KINDS for d in case.decls)}
 
 
 def prim(name):
@@ -247,9 +253,9 @@ def program(native, e, matrix_file, decls, fns, stmts):
     lib = native.lib
     setup = [e.let("lib", e.import_local("lib", lib))]
     if any(d.kind == "option" for d in decls):
-        setup.append(e.let("option", e.import_local("option", native.option_file)))
+        setup.append(e.let("option", e.import_local("option", native.libraries["option"])))
     if any(d.kind == "union" for d in decls):
-        setup.append(e.let("union", e.import_local("union", native.union_file)))
+        setup.append(e.let("union", e.import_local("union", native.libraries["union"])))
     setup.append(e.let(native.mod, e.call(e.fld(e.v("lib"), "new"), e.tup())))
     for p_ in native.prims:
         setup.append(e.let("t_" + p_, e.fld(e.v("lib"), p_)))
@@ -269,7 +275,7 @@ def program(native, e, matrix_file, decls, fns, stmts):
     top = [e.let("matrix", e.import_local("matrix", matrix_file)), e.let("lib", e.import_local("lib", lib))]
     native.imports(e, top)
     if any(d.kind == "iface" for d in decls):
-        top.append(e.let("iface", e.import_local("iface", native.iface_file)))
+        top.append(e.let("iface", e.import_local("iface", native.libraries["iface"])))
     top.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         top.append(e.let(n, e.fld(e.v("k"), n)))

@@ -10,7 +10,7 @@ compile.
 """
 
 from .. import target_mb as tm
-from ..apps import LLVM, typed_func_dep
+from ..apps import typed_func_dep
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
 
@@ -278,7 +278,6 @@ def _owned_union_lets(e, top, lib):
 def module(e, mode=APP):
     return app_module(
         e,
-        LLVM,
         "union",
         _union_lets,
         _owned_union_lets,

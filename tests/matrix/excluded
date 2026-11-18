@@ -1,5 +1,12 @@
+wat-d10  the wat target has no option, union or interface library (they are the llvm target's)
+wat-d6  the wat target has no option, union or interface library (they are the llvm target's)
+wat-d7  the wat target has no option, union or interface library (they are the llvm target's)
 wat-d8  recursive data types need heap allocation; the native targets express by-value data
 wat-d9  recursive data types need heap allocation; the native targets express by-value data
+wat-k6  the wat target has no option, union or interface library (they are the llvm target's)
+wat-o1  the wat target has no option, union or interface library (they are the llvm target's)
+wat-x10  the wat target has no option, union or interface library (they are the llvm target's)
+wat-x11  the wat target has no option, union or interface library (they are the llvm target's)
 llvm-d8  recursive data types need heap allocation; the native targets express by-value data
 llvm-d9  recursive data types need heap allocation; the native targets express by-value data
 glsl-d10  GLSL has no option type

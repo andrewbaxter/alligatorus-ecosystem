@@ -30,7 +30,6 @@ from ..target_mb import (
     cve_has,
     cve_t,
     err_cve,
-    errs_t,
     fn_impl,
     fn_fails,
     graft,

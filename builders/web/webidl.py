@@ -88,7 +88,7 @@ TKINDS = [
     "buf",
     "handle",
 ]
-# The hook kinds (`mkind`, a closed union in webidl.atz): what a webidl import does (webidl-wasm.atz's hooks).
+# The hook kinds (`mkind`, a closed union in webidl.atz): what a webidl import does (webidl-llvm.atz's hooks).
 MKINDS = ["op", "get", "set", "ctor", "const", "callback", "global", "intrinsic"]
 # The variant constructors webidl.atz exports: `tk_<kind>` and `mk_<kind>`, each called with `()`.
 KIND_VARIANTS = ["tk_" + n for n in TKINDS] + ["mk_" + n for n in MKINDS]
@@ -144,8 +144,8 @@ INTRINSICS = {
     "pow": (["f64", "f64"], "f64"),
 }
 
-# A callback hook's boundary parameters: the callable's `(call, object)` pair (closure-wasm.atz's `callback_of`),
-# two i32s (webidl-wasm.atz types them as the call's function reference and the object pointer).
+# A callback hook's boundary parameters: the callable's `(call, object)` pair (closure-llvm.atz's `callback_of`),
+# two i32s (webidl-llvm.atz types them as the call's function pointer and the object pointer).
 CALLBACK_BOUNDARY = ["i32", "i32"]
 
 SPEC_REPO = "https://github.com/w3c/webref"
@@ -2469,7 +2469,7 @@ def module(e):
                 ),
             ),
             # A callback: `iface` names a callback function or a single-operation callback interface; the hook takes
-            # a callable (closure-wasm.atz: the reference to its `call` function and its object pointer, two i32s at
+            # a callable (closure-llvm.atz: the reference to its `call` function and its object pointer, two i32s at
             # the boundary) and returns the function's handle, typed as the callback; the function's parameters after
             # the object and its result are the callback's (`cb_args`, `cb_ret`).
             e.if_only(

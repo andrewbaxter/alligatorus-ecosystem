@@ -1,6 +1,5 @@
-"""iface-tagged-wasm.atz / iface-tagged-llvm.atz: an interface over a closed set of implementations, called through
-the interface (`S.m((x))`), its value holding the implementation's value itself; one module per target from this
-builder.
+"""iface-tagged-llvm.atz: an interface over a closed set of implementations, called through the interface
+(`S.m((x))`), its value holding the implementation's value itself.
 
 `iface.declare({methods: {m: ret, ...}, impls: {A: {self, methods: {m: f, ...}}, ...}})` declares the interface's
 methods (each without arguments, `ret` its result type) and every implementation at once: `self` the
@@ -10,7 +9,7 @@ or `fn([ref(self)], ret)` when `self` drops: the method borrows the value the in
 methods}`: `type` the interface type, and `methods` a map from each name to its method reference,
 `methods.get("m")((x))` calling `m` on `x` (the flat method-reference shape: the receiver alone in a tuple).
 
-An interface value is a union (union-<target>.atz) whose variants are the implementations in the declared order,
+An interface value is a union (union-llvm.atz) whose variants are the implementations in the declared order,
 each holding its value, viewed as the interface type: it binds, is assigned, passed, returned and dropped exactly
 like that union (one whose implementation drops is an owned union: dropping it drops the implementation's value),
 but exposes no components. A value of an implementation's type converts to the interface (`a as S`, or where an
@@ -29,7 +28,7 @@ from ..eco_mb import p
 from ..memory import lifetimes
 from ..memory.borrows import bind_exports, binding_t, consume_through_cell
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     a,
     acc,
     and_b,
@@ -95,10 +94,7 @@ from ..target_mb import (
     xx,
 )
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "iface-tagged-wasm.atz", LLVM: "iface-tagged-llvm.atz"}
+FILE = "iface-tagged-llvm.atz"
 
 # What an interface type carries: its identity, the implementations' names and types (in the declared order), the
 # union over them (`ut` its type, `raw` its view, `pt` what a dispatch takes: `raw`, or the shared borrow when an
@@ -686,8 +682,8 @@ def _declare_parts(e):
     ]
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x, libs=("union",))
     x.append(e.let("values", e.import_local("values", values.FILE)))

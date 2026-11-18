@@ -1,7 +1,7 @@
-"""json-wasm.atz / json-llvm.atz: json parsers and writers as ordinary target functions, one module per target from
-this builder. The parsing and serializing logic comes from json.atz; this module gives it a representation.
+"""json-llvm.atz: json parsers and writers as ordinary llvm target functions. The parsing and serializing logic comes
+from json.atz; this module gives it a representation.
 
-Memory comes from wasm-alloc.atz (wasm) or libc (llvm); an allocation that fails traps.
+Memory comes from libc; an allocation that fails traps.
 
 `parser({name, read})` yields `{type, raw, new, event}` for a constant reader `read`, a target function
 `(ptr(void)) -> i32` (a dependency made in a lowered setup block, a `func_fn` result or an import) returning the
@@ -20,8 +20,7 @@ next byte of input or a negative int at its end; the value passed to it is whate
   `array_begin`, `array_end`. `event` also holds the constructors, one per variant, as function values. There is
   no depth limit.
 The functions `json_parser_<name>_new`, `_free` and `_next` are dependencies (`func_dep`): a module gets them when
-its code first uses them, once per reader however many parsers it makes. Memory comes from wasm-alloc.atz (wasm) or
-libc (llvm).
+its code first uses them, once per reader however many parsers it makes. Memory comes from libc.
 
 `writer({name, write})` yields `{type, raw, new}` for a constant sink `write`, a target function
 `(ptr(void), i32) -> void` taking a byte of output, and a constant string `name` naming it:
@@ -51,7 +50,7 @@ from ..memory import destructor
 from ..target_mb import (
     header_cell,
     lib_func_dep,
-    TargetKind,
+    TargetLlvm,
     func_dep,
     owned_result,
     const_arg,
@@ -116,13 +115,10 @@ from ..target_mb import (
 )
 from . import json
 
-WASM = "wasm"
-LLVM = "llvm"
+FILE = "json-llvm.atz"
 
-FILES = {WASM: "json-wasm.atz", LLVM: "json-llvm.atz"}
-
-# The parser header: three pointer slots (the reader's argument, the data vec, the stack vec; 8 bytes each on
-# llvm, 4 on wasm) from byte 0, then the registers as i32 cells from byte 24.
+# The parser header: three pointer slots (the reader's argument, the data vec, the stack vec; 8 bytes each at
+# most) from byte 0, then the registers as i32 cells from byte 24.
 PTR_SLOT = {"ctx": 0, "data": 1, "stack": 2}
 REGISTER_CELL = {name: 6 + i for i, name in enumerate(json.REGISTERS)}
 HEADER = 64
@@ -161,32 +157,29 @@ BODY_MOD = 2
 BODY_HOST = 1
 
 
-class _Target(TargetKind):
-    """json's module kinds: the sibling libraries, llvm's null byte pointer bound in host code."""
+class _Target(TargetLlvm):
+    """json's target: the sibling libraries, the null byte pointer bound in host code."""
 
     def imports(self, e, out):
         super().imports(e, out, heap=True, libs=("slice", "vec"))
 
     def null_let(self, e, out, depth):
-        """In host code `depth` below the module: llvm's null byte pointer (a reference whose type must be a
-        constant there) and the pointer conversion that retags it."""
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "null_v",
-                    e.call(
-                        up(e, e.fld(e.v("lib"), "ref_fn"), depth),
-                        e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
-                    ),
-                )
+        """In host code `depth` below the module: the null byte pointer (a reference whose type must be a constant
+        there) and the pointer conversion that retags it."""
+        out.append(
+            e.let(
+                "null_v",
+                e.call(
+                    up(e, e.fld(e.v("lib"), "ref_fn"), depth),
+                    e.rec(p("ref", e.s("null")), p("ty", up(e, e.v("pu8"), depth))),
+                ),
             )
-            out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
+        )
+        out.append(e.let("null_cast", up(e, e.v("ptr_cast"), depth)))
 
     def null_ptr(self, e, pu8):
         """The null byte pointer in staged code one below host code that ran `null_let`; `pu8` is the lowered
         pointer type."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), pu8)
         return conv(e, up(e, e.v("null_cast"), BODY_HOST), up(e, e.v("null_v"), BODY_HOST), pu8)
 
 
@@ -1310,8 +1303,8 @@ def _readers(e, x, tg):
     x.append(e.let("vec_writer", e.rec(p("write", e.v("json_vec_writer_write")))))
 
 
-def module(e, kind):
-    tg = _Target(kind)
+def module(e):
+    tg = _Target()
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))

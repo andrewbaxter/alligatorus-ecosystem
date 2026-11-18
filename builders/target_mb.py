@@ -5662,44 +5662,31 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv, key_id,
     )
 
 
-# ---- Shared by the libraries with a wasm and an llvm module ----
+# ---- Shared by the llvm libraries ----
 
-WASM = "wasm"
 LLVM = "llvm"
 
 
-class TargetKind:
-    """What differs between a library's wasm and llvm modules: the imports (the target and its allocator, the
-    sibling libraries of the same kind), the allocator and its size argument, null, the trap, the loop, element
-    addresses, byte copies and fills. A library with more of its own subclasses it."""
-
-    def __init__(self, kind):
-        self.kind = kind
+class TargetLlvm:
+    """What an llvm library's module takes from its target: the imports (the target and its allocator, the sibling
+    libraries), the allocator and its size argument, null, the trap, the loop, element addresses, byte copies and
+    fills. A library with more of its own subclasses it."""
 
     def imports(self, e, out, heap=False, libs=()):
-        """The target module as `lib` (with its allocator as `heap` when `heap`) and each of `libs` (a binding
-        name) from `<name>-<kind>.atz`."""
-        if self.kind == WASM:
-            out.append(e.let("lib", e.import_local("wasm", "wat-2.0.atz")))
-            if heap:
-                out.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        else:
-            out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
-            if heap:
-                out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+        """The target module as `lib` (with libc, its allocator, as `heap` when `heap`) and each of `libs` (a binding
+        name) from `<name>-llvm.atz`."""
+        out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
+        if heap:
+            out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
         for name in libs:
-            out.append(e.let(name, e.import_local(name, name + "-" + self.kind + ".atz")))
+            out.append(e.let(name, e.import_local(name, name + "-llvm.atz")))
 
     def null(self, e, depth, var="null_v"):
-        """The null pointer in target code: wasm's zero as `pv`, llvm's reference bound as `var` (`depth` up)."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), up(e, e.v("pv"), depth))
+        """The null pointer in target code: the reference bound as `var` (`depth` up)."""
         return up(e, e.v(var), depth)
 
     def size(self, e, n, depth):
-        """`n` (i32) as the allocator's size argument (llvm's `usize`, the configuration's `size_t`)."""
-        if self.kind == WASM:
-            return n
+        """`n` (i32) as the allocator's size argument (`usize`, the configuration's `size_t`)."""
         return int_as(e, n, up(e, e.fld(e.v("lib"), "usize"), depth))
 
     def trap(self, e, depth):
@@ -5707,16 +5694,12 @@ class TargetKind:
         return e.call(up(e, e.fld(e.v("lib"), "trap"), depth), e.tup())
 
     def addr_int(self, e, depth):
-        """The address-sized integer type: wasm's `i32` (module let), llvm's `isize` (the configuration's)."""
-        if self.kind == WASM:
-            return up(e, e.v("i32"), depth)
+        """The address-sized integer type: `isize` (the configuration's)."""
         return up(e, e.fld(e.v("lib"), "isize"), depth)
 
     def loop(self, e, depth):
         """An infinite loop value: the intrinsic's declaration (a lowering wrapper, made at the module level) lowered
         into the body."""
-        if self.kind == WASM:
-            return up(e, e.call(e.fld(e.v("lib"), "loop_fn"), e.rec()), depth)
         return up(e, e.fld(e.v("lib"), "loop"), depth)
 
     def malloc(self, e, n, depth):
@@ -5740,20 +5723,14 @@ class TargetKind:
 
     def mem_fill(self, e, dst, n, depth):
         """Zeroes `n` bytes at `dst`; a statement."""
-        return self._mem_op(e, "memory_fill_fn", "memset", dst, e.n(0), n, depth)
+        return self._mem_op(e, "memset", dst, e.n(0), n, depth)
 
     def mem_copy(self, e, dst, src, n, depth):
         """Copies `n` bytes from `src` to `dst`; a statement."""
-        return self._mem_op(e, "memory_copy_fn", "memcpy", dst, src, n, depth)
+        return self._mem_op(e, "memcpy", dst, src, n, depth)
 
-    def _mem_op(self, e, intrinsic, heap_fn, dst, mid, n, depth):
-        """The memory operation `(dst, mid, n)`: wasm's `intrinsic` declaration instantiated in the body (its type
-        lowered), llvm's allocator function `heap_fn` with `n` as a size."""
-        if self.kind == WASM:
-            return e.call(
-                up(e, e.call(e.fld(e.v("lib"), intrinsic), e.rec()), depth),
-                e.tup(dst, mid, n),
-            )
+    def _mem_op(self, e, heap_fn, dst, mid, n, depth):
+        """The memory operation `(dst, mid, n)`: the allocator's function `heap_fn` with `n` as a size."""
         return e.call(
             up(e, e.fld(e.v("heap"), heap_fn), depth),
             e.tup(dst, mid, self.size(e, n, depth)),

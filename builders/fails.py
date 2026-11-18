@@ -15,7 +15,6 @@ A stage is code of another level: nothing inside one belongs to the enclosing fu
 resolution (outside any failing function or boundary) is a builder bug, reported when the module is built.
 """
 
-from .eco_mb import p
 
 FAIL = "__fail"
 FAILING_FN = "__failing_fn"

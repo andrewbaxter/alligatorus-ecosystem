@@ -21,8 +21,7 @@ selected): its row's listeners are closures sharing the state and capturing the 
 element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`, `ll_opacity(ll, id)`, `ll_selected(ll)` (an option).
 `ll_sync(ll)` follows the document."""
 
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from .component import imports, record, trap, use, vec
@@ -131,7 +130,7 @@ def module(e):
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("json", editor_json.FILE),
-        ("closure", closure_wasm.FILES[LLVM]),
+        ("closure", closure_lib.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "ui", UI_TYPES)

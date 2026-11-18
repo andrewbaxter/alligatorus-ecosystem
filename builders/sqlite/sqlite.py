@@ -52,7 +52,7 @@ make.
 
 from ..eco_mb import p
 from ..llvm import scratch
-from ..target_mb import LLVM, TargetKind, conv, lib_func_dep
+from ..target_mb import TargetLlvm, conv, lib_func_dep
 from . import sqlite_raw
 
 FILE = "sqlite-3.51.atz"
@@ -60,7 +60,7 @@ FILE = "sqlite-3.51.atz"
 # The raw layer's constants this module re-exports.
 CONSTS = [name for name, _ in sqlite_raw.CONSTS if name.split("_")[0] in ("result", "type", "open")]
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
 # the out-parameter block's bytes: two pointer slots
 BLK_BYTES = 16
 

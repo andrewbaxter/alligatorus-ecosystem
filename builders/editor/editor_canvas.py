@@ -40,14 +40,12 @@ ten millimetres, the smallest at least 24 CSS pixels.
 """
 
 from .. import target_mb as tm
-from ..target_mb import LLVM
 
-from ..collections import closure_wasm, iface_wasm
+from ..collections import closure as closure_lib, iface as iface_lib
 from ..eco_mb import p
 from .component import constant, record, trap, use
 from . import component, editor_mem, editor_types, editor_ui
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
 from ..wasm.kit import library
 
 FILE = "editor-canvas.atz"
@@ -377,7 +375,7 @@ def module(e):
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let(name + "_" + f, e.fld(e.v(name + "_r"), "type" if f == "t" else f)))
     # the child interface
-    x.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[LLVM])))
+    x.append(e.let("iface", e.import_local("iface", iface_lib.FILE)))
     x.append(
         e.let(
             "cv_child_r",
@@ -434,7 +432,7 @@ def module(e):
         )
 
     # The resize callback's callable (closure-llvm.atz) over the argument tuple.
-    x.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
+    x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     x.append(
         e.let(
             "ro_cb_r",

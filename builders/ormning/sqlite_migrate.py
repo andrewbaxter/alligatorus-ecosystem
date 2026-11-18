@@ -3,7 +3,7 @@ migration half of the crate's `generate` (good-ormning's `sqlite/mod.rs`)."""
 
 from ..eco_mb import p
 from . import migrate_common
-from .common import contains, find
+from .common import find
 from .schema_common import GID_FIELD, GID_TABLE, SEP, gid
 
 

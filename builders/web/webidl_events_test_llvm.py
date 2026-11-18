@@ -16,8 +16,7 @@ body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/we
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..llvm.llvm_config import config_select
-from ..collections import closure_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib
 
 KEY_CAP = 64
 NUM_CAP = 32
@@ -73,7 +72,7 @@ def module(e, mode):
     top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     if mode == CLOSURE:
-        top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
+        top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     # the options of the hooks' optional arguments: a text, any handle (a callback interface's is one)
     top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
     top.append(e.let("any_h", e.call(e.fld(v("webidl"), "handle_any"), e.tup())))

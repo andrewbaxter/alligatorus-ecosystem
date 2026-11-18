@@ -57,7 +57,6 @@ from .expr_common import (
     window_case,
     window_frame_build,
 )
-from .sqlite_schema import PRIM_DEBUG
 
 BINOPS = [
     ("and", "And"),

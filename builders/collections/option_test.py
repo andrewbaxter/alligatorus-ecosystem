@@ -1,4 +1,4 @@
-"""option-test-wasm.atz / option-test.atz: apps exercising option.atz over the targets' tuple values: options made
+"""option-test.atz: an llvm app exercising option-llvm.atz over the target's tuple values: options made
 by `some`, `none` and `of`, read with `match` (with and without a fallback), passed to and returned from a function,
 assigned through their binding and returned through a labeled block; an option over a tuple element (its `none`
 holds the tuple's zero); an option over an option (`none`, `some(none)` and `some(some(v))` are distinct); and an
@@ -6,7 +6,7 @@ option over an owned block (destructor.atz, a destroy counting into a cell): a c
 destroyed with the case binding, a bound option destroys its payload at its scope's end, `.move()` consumes, an
 unmatched option destroys its payload when dropped or assigned over, a match without `.move()` reads the payload in
 place, `.drop()` destroys it now, and branches that move the payload out (by a match, or taking the value whole) and
-drop the value destroy it once either way. Both apps exit with the number of failed checks."""
+drop the value destroy it once either way. The app exits with the number of failed checks."""
 
 from .. import target_mb as tm
 
@@ -18,14 +18,8 @@ from ..apps import (
     llvm_fail_text,
     llvm_fails_body,
     llvm_setup,
-    fails_check,
-    wasi_finish,
-    wasi_proc_exit,
-    wasi_setup,
 )
 
-WASM = "wasm"
-LLVM = "llvm"
 CHECKS = 36
 
 
@@ -231,19 +225,6 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
 OWNED_DESTROYS = 11
 
 
-OPTION_NAMES = [
-    "opt_t",
-    "some",
-    "none",
-    "of",
-    "opt2_t",
-    "some2",
-    "none2",
-    "opt3_t",
-    "some3",
-    "none3",
-]
-OWNED_NAMES = ["t_pv", "t_pi32", "ptr_cast", "count", "blk_type", "blk_own"]
 
 
 def _destroy_lets(e, top, lib, count_arg):
@@ -363,60 +344,11 @@ def _option_lets(e, top, lib):
         top.append(e.let(k + "3", e.fld(e.v("o3"), k)))
 
 
-def wasm_app(e, lib, lets, owned_lets, fn, checks, owned):
-    """The wasm app over the library `lib` ((binding, file)): `lets(e, top, "wasm")` binds the plain types,
-    `owned_lets(e, top, "wasm")` the owned ones (after the block type), `fn` is (name, param, type binding) the test
+def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
+    """The llvm app over the library `lib` ((binding, file)): `lets(e, top, "llvm")` binds the plain types,
+    `owned_lets(e, top, "llvm")` the owned ones (after the block type), `fn` is (name, param, type binding) the test
     function mapping the type to itself with the body `fn[3](e, lo)`, `checks(e, lo, check, f)` and `owned(e, lo,
     check, malloc)` the check statements."""
-    top = []
-    wasi_setup(e, top)
-    top.append(e.let(lib[0], e.import_local(lib[0], lib[1])))
-    lets(e, top, "wasm")
-    _destroy_lets(e, top, e.v("wasm"), e.p("size", e.n(4)))
-    name, param, ty_name, body_ = fn
-    top.append(
-        e.let(
-            name + "_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.tup(e.v(ty_name))), e.p("ret", e.v(ty_name))),
-            ),
-        )
-    )
-    top.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("wasm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
-            ),
-        )
-    )
-    _block_type_lets(e, top)
-    top.append(e.let("heap", e.import_local("heap", "wasm-alloc.atz")))
-    owned_lets(e, top, "wasm")
-    wasi_proc_exit(e, top)
-
-    def lo(n):
-        return e.lower(e.v(n))
-
-    check = fails_check(e)
-    top.append(func(e, "wasm", "m", name, [param], name + "_fn_t", body_(e, lo)))
-
-    def malloc():
-        return e.call(e.fld(lo("heap"), "malloc"), e.n(16))
-
-    wasi_finish(
-        e,
-        top,
-        lo,
-        [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check, malloc))],
-    )
-    return top
-
-
-def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
-    """The llvm app, as `wasm_app`."""
     top = []
     llvm_setup(e, top)
     top.append(e.let(lib[0], e.import_local(lib[0], lib[1])))
@@ -472,17 +404,15 @@ def _owned_lets(e, top, lib):
     _owned_option_lets(e, top, lib)
 
 
-def app_module(e, kind, lib, lets, owned_lets, fn, checks, owned):
-    """The app module of the target `kind` over the library `lib` (its binding name; its file is
-    `<lib>-<kind>.atz`): `wasm_app`/`llvm_app` over the rest."""
-    app = {WASM: wasm_app, LLVM: llvm_app}[kind]
-    return app(e, (lib, lib + "-" + kind + ".atz"), lets, owned_lets, fn, checks, owned)
+def app_module(e, lib, lets, owned_lets, fn, checks, owned):
+    """The app module over the library `lib` (its binding name; its file is `<lib>-llvm.atz`): `llvm_app` over the
+    rest."""
+    return llvm_app(e, (lib, lib + "-llvm.atz"), lets, owned_lets, fn, checks, owned)
 
 
-def module(e, kind):
+def module(e):
     return app_module(
         e,
-        kind,
         "option",
         _lets,
         _owned_lets,

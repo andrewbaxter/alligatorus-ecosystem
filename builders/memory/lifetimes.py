@@ -712,7 +712,7 @@ def _lset(e, x):
         x,
         "lset",
         "at",
-        e.rec(p("index", int_t(e)), p("under", ty(e))),
+        e.rec(p("index", int_t(e)), p("under", ty(e)), p("view", ty(e))),
         ty(e),
         e.seq(
             e.if_only(
@@ -745,6 +745,7 @@ def _lset(e, x):
                         p("set", outer(e)),
                         p("level", a(e, "index")),
                         p("under", a(e, "under")),
+                        p("view", a(e, "view")),
                     ),
                     ty(e),
                 )
@@ -1758,14 +1759,15 @@ def _lat(e, x):
             ),
         ),
     )
-    # fields are the referenced place's
+    # Fields and methods are reached through the reference's view: a shared borrow of the under over the same
+    # pointer (the borrow layer's, made by `lifetimes.at`), so a part reached is a shared reference and nothing is
+    # assigned or mutated through a level reference (a level holds a shared borrow of its owner).
     borrows.delegate_field(
         e,
         x,
         "lat",
-        under,
+        lambda: in_(e, "view"),
         "lifetime reference: the value has no fields",
-        read=lambda cv: borrows.lb_deref_m(e, under(), cv, cve_t(e)),
     )
     # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
     x.append(e.impl_interface(e.v("lat"), e.fld(e.v("values"), "under_i"), p("under", under())))
@@ -1976,6 +1978,113 @@ def _lat(e, x):
     )
 
 
+def _at_factory(e, x):
+    """`lifetimes.at({set, index, under})`, in the borrow layer: the level type of a set over `under`, its view (what
+    its fields and methods are reached through) the shared borrow type of `under` with no provenance (the level holds
+    the owner's shared borrow). `lset` names the set type here (the sets' level exports it)."""
+    fn_def(
+        e,
+        x,
+        TARGET,
+        "c_at",
+        e.rec(p("set", e.v("lset")), p("index", int_t(e)), p("under", ty(e))),
+        ty(e),
+    )
+    fn_impl(
+        e,
+        x,
+        "c_at",
+        body(
+            e,
+            e.ret(
+                e.call_m(
+                    a(e, "set"),
+                    "at",
+                    e.rec(
+                        p("index", a(e, "index")),
+                        p("under", a(e, "under")),
+                        p(
+                            "view",
+                            borrows.lb(
+                                e,
+                                borrows.bk(e, False),
+                                a(e, "under"),
+                                e.opt_none(ty(e)),
+                                e.b(False),
+                                borrows.no_origin(e),
+                                borrows.empty_path(e),
+                                e.opt_none(int_t(e)),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        ),
+    )
+    fail = tm.fail_ret(e)
+
+    def at_check(arg):
+        index = e.fld(arg, "index")
+        count = e.call_m(e.fld(arg, "set"), "count", e.tup())
+        return [
+            e.if_only(
+                e.mb.operator_lt(index, e.int_of(0)),
+                fail(
+                    e.cat(
+                        e.s("lifetimes.at: level "),
+                        to_str(e, index),
+                        e.s(" is negative"),
+                    )
+                ),
+            ),
+            e.if_only(
+                e.mb.operator_ge(index, count),
+                fail(
+                    e.cat(
+                        e.s("lifetimes.at: level "),
+                        to_str(e, index),
+                        e.s(" is beyond the set's "),
+                        to_str(e, count),
+                        e.s(" levels"),
+                    )
+                ),
+            ),
+        ]
+
+    tm.const_factory(
+        e,
+        x,
+        "at_b",
+        "lifetimes.at",
+        e.v("c_at"),
+        (
+            "rec",
+            [
+                ("set", ("obj", e.lower(e.v("lset")))),
+                ("index", "int"),
+                ("under", "type"),
+            ],
+        ),
+        check=at_check,
+    )
+    tm.const_factory(
+        e,
+        x,
+        "at_b",
+        "lifetimes.at",
+        e.v("c_at"),
+        (
+            "rec",
+            [
+                ("set", ("obj", e.lower(e.v("lset")))),
+                ("index", "int"),
+                ("under", "type"),
+            ],
+        ),
+        check=at_check,
+    )
+
+
 def module(e):
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
@@ -2075,7 +2184,7 @@ def module(e):
         x,
         "lat",
         "lifetime level type",
-        e.rec(p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e))),
+        e.rec(p("set", t(e, "lset")), p("level", int_t(e)), p("under", ty(e)), p("view", ty(e))),
     )
     def_obj(
         e,
@@ -2106,31 +2215,8 @@ def module(e):
     _lbinding_impl(e, x)
     _luref(e, x)
     _lat(e, x)
-    # `lifetimes.at({set, index, under})` and `lifetimes.own({set, under})`: the level and owning types of a set, as
-    # host functions.
-    fn_def(
-        e,
-        x,
-        TARGET,
-        "c_at",
-        e.rec(p("set", t(e, "lset")), p("index", int_t(e)), p("under", ty(e))),
-        ty(e),
-    )
-    fn_impl(
-        e,
-        x,
-        "c_at",
-        body(
-            e,
-            e.ret(
-                e.call_m(
-                    a(e, "set"),
-                    "at",
-                    e.rec(p("index", a(e, "index")), p("under", a(e, "under"))),
-                )
-            ),
-        ),
-    )
+    # `lifetimes.own({set, under})`: the owning type of a set, as a host function (`lifetimes.at` is the borrow
+    # layer's, below: a level type's view is a borrow type).
     fn_def(e, x, TARGET, "c_own", e.rec(p("set", t(e, "lset")), p("under", ty(e))), ty(e))
     fn_impl(e, x, "c_own", body(e, e.ret(e.call_m(a(e, "set"), "own", a(e, "under")))))
     # The set and type factories as const functions (constants in, constants out); the host functions (`h_set`...)
@@ -2151,50 +2237,6 @@ def module(e):
         ],
     )
 
-    def at_check(arg):
-        index = e.fld(arg, "index")
-        count = e.call_m(e.fld(arg, "set"), "count", e.tup())
-        return [
-            e.if_only(
-                e.mb.operator_lt(index, e.int_of(0)),
-                fail(
-                    e.cat(
-                        e.s("lifetimes.at: level "),
-                        to_str(e, index),
-                        e.s(" is negative"),
-                    )
-                ),
-            ),
-            e.if_only(
-                e.mb.operator_ge(index, count),
-                fail(
-                    e.cat(
-                        e.s("lifetimes.at: level "),
-                        to_str(e, index),
-                        e.s(" is beyond the set's "),
-                        to_str(e, count),
-                        e.s(" levels"),
-                    )
-                ),
-            ),
-        ]
-
-    tm.const_factory(
-        e,
-        x,
-        "at_b",
-        "lifetimes.at",
-        e.v("c_at"),
-        (
-            "rec",
-            [
-                ("set", ("obj", e.lower(t(e, "lset")))),
-                ("index", "int"),
-                ("under", "type"),
-            ],
-        ),
-        check=at_check,
-    )
     tm.const_factory(
         e,
         x,
@@ -2208,7 +2250,6 @@ def module(e):
         e.ret(
             e.rec(
                 p("set", e.fld(e.v("set_b"), "func")),
-                p("at", e.fld(e.v("at_b"), "func")),
                 p("own", e.fld(e.v("own_b"), "func")),
                 p("h_set", e.v("c_set")),
                 p("lat_m", t(e, "lat_m")),
@@ -2225,7 +2266,7 @@ def module(e):
     x2.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x2)
     x2.append(e.let("k1", e.lower(e.mb.seq(x))))
-    for n in ["set", "lat_m", "lat_m_id", "lset", "at", "own", "h_set"]:
+    for n in ["set", "lat_m", "lat_m_id", "lset", "own", "h_set"]:
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
     x2.append(
         e.let(
@@ -2238,6 +2279,8 @@ def module(e):
     borrows.defs(e, x2)
     borrows.build(e, x2)
     borrows.func_builder(e, x2)
+    _at_factory(e, x2)
+    x2.append(e.let("at", e.fld(e.v("at_b"), "func")))
     x2.append(e.finish(e.v("d")))
     # The level API: the level types' interface (its id for dispatch tables) and the set type a level names.
     level_exports = [

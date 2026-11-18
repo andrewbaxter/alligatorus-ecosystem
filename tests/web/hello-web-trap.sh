@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
-# Runs a hello-web build (the module ATZ, the first argument: wat or llvm) in headless chromium on a page whose body is
+# Runs the hello-web-llvm build (the module ATZ, the first argument) in headless chromium on a page whose body is
 # gone before `_start` runs, so `_start` traps at its `none` case: the trap's browser stack frame
 # (`main.wasm:wasm-function[N]:0xOFFSET`) must resolve through main.wasm.map and frames.json (tests/tools/wasm-frame.mjs)
 # to a frame chain whose root, an expression of the program, is the trap call (tests/tools/locate.py over ATZ).
-# Usage: the check of hello-web-trap.att and hello-web-trap-llvm.att (`at test`): $OUT holds the files the test reads.
+# Usage: the check of hello-web-trap-llvm.att (`at test`): $OUT holds the files the test reads.
 set -eu
 W="$OUT"
 ATZ="$1"

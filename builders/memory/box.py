@@ -1,5 +1,5 @@
-"""box-wasm.atz / box-llvm.atz / shared-llvm.atz: one value of any type on the heap, owned (`box`) or counted
-(`shared`), from this builder.
+"""box-llvm.atz / shared-llvm.atz / cell-llvm.atz: one value of any type on the heap, owned (`box`), counted
+(`shared`) or borrow-checked at run time (`cell`), from this builder.
 
 `box.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have
 values.atz's `size` and `align` aspects and may not be a borrow type):
@@ -12,14 +12,12 @@ values.atz's `size` and `align` aspects and may not be a borrow type):
 - dropping the owner drops the element (when its type drops) and frees the block.
 Neither the adopting type nor the unowned handle type is exported: no pointer becomes a box (or a shared owner) but
 through `new` (or `clone`), so the block is always one this module allocated and initialized.
-`shared.type(elem)` (llvm; shared-wasm.atz is the wasm module) yields `{type, ref, mut, new, clone}`: the
-block holds a count (i32, single-threaded) before the element, at the element's alignment; `new(x)` is as a box's
-with the count one; `clone(r)`, over a borrow of a shared value, counts one more and yields another owner; `get()` is
+`shared.type(elem)` yields `{type, ref, mut, new, clone}`: the block holds a count (i32, single-threaded) before the
+element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow of a shared value, counts one more and yields another owner; `get()` is
 the element's shared in-place use whatever the receiver (owners share it); dropping an owner counts one less and, at
 zero, drops the element and frees the block.
 The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`) are
-dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from wasm-alloc.atz
-(wasm) or libc (llvm).
+dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
 """
 
 from .. import target_mb as tm
@@ -30,9 +28,7 @@ from ..eco_mb import p
 from ..collections.vec import size_of
 from .destructor import floor_join, floor_none, levels_dispatch, levels_impl, refuse_borrow_part
 from ..target_mb import (
-    LLVM,
-    WASM,
-    TargetKind,
+    TargetLlvm,
     a,
     bind_value_aspects,
     body,
@@ -68,7 +64,7 @@ SHARED = "shared"
 CELL = "cell"
 VARIANTS = [BOX, SHARED, CELL]
 
-FILES = {(variant, kind): f"{variant}-{kind}.atz" for variant in VARIANTS for kind in [WASM, LLVM]}
+FILES = {variant: f"{variant}-llvm.atz" for variant in VARIANTS}
 
 # Stage depths, as in vec.py: the dependencies' bodies are staged in the const function's host body.
 BODY_MOD = 2
@@ -396,8 +392,8 @@ def _guards(e, label, fn_t):
     return out
 
 
-def module(e, kind, variant=BOX):
-    tg = TargetKind(kind)
+def module(e, variant=BOX):
+    tg = TargetLlvm()
     label = variant + ".type"
     x = []
     tg.imports(e, x, heap=True)

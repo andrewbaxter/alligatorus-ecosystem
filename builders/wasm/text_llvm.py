@@ -1,5 +1,4 @@
-"""text-llvm.atz: number text for the llvm target (every configuration: native, wasm32 WASI, wasm32 browser), the
-llvm counterpart of text-wasm.atz with the same exports and results.
+"""text-llvm.atz: number text for the llvm target (every configuration: native, wasm32 WASI, wasm32 browser).
 
 `int_text(out, n)` appends the decimal text of the i32 `n` to the byte buffer `out` (a `bytes_mut`: vec-llvm.atz's
 `vec(u8)` borrowed mutably) and yields it as a `str` (slice-llvm.atz's `slice(u8)` over the bytes appended; it points
@@ -10,7 +9,7 @@ i32 range.
 `f64_text(out, x)` appends the shortest text that reads back as the f64 `x`, laid out as ECMAScript's
 `Number.prototype.toString` lays numbers out, as a `str` the same way; a NaN or an infinity has no text (a trap), a
 zero is `0`. libc has no formatter a browser module can link (snprintf's stdio imports WASI's fd functions), so the
-digits are text-wasm.atz's: Steele & White's free-format generation as Burger & Dybvig state it, over big integers
+digits are text_digits.py's: Steele & White's free-format generation as Burger & Dybvig state it, over big integers
 of u32 limbs in zeroed globals (`LIMBS` limbs after a count). `f64_parse(s)` reads an f64 from a JSON number's text
 (`-?digits(.digits)?([eE][+-]?digits)?`) as an `option(f64)`: the grammar checked here, the value libc's `strtod`'s
 (correctly rounded; it links without imports in a browser module) over a NUL-terminated copy; `none` for any other
@@ -26,9 +25,23 @@ from ..eco_mb import p
 from ..llvm.kit import Kit
 from . import text_digits
 from .text_digits import LIMBS
-from .text_wasm import EXPORTS, TYPE_EXPORTS
 
 FILE = "text-llvm.atz"
+TYPE_EXPORTS = [
+    "str_t",
+    "str_of",
+    "bytes_t",
+    "bytes_own",
+    "bytes_mut",
+    "bytes_new",
+    "opt_i32_t",
+    "opt_i32_some",
+    "opt_i32_none",
+    "opt_f64_t",
+    "opt_f64_some",
+    "opt_f64_none",
+]
+EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 
 
 def _out_len(e, k):

@@ -1,8 +1,7 @@
-"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the parts its payloads are
-stored in, the pooled scalar slots they are flattened into or one storage holding the payload whole) whose payloads
-drop, shared by union.py and option.py: a module calls `bound(e, sh, x)`
-among its objects and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to read its type's
-variants.
+"""Builders of the binding of a tagged value (a union, an option: a tuple of a tag and the parts its payloads are stored
+in, one storage holding the payload whole) whose payloads drop, shared by union.py and option.py: a module calls
+`bound(e, sh, x)` among its objects and `bound_type(e, sh, x)` among its type's impls, `sh` the `Shape` telling how to
+read its type's variants.
 
 Storage and ownership are separate. The storage is the tuple, all plain values: a bound tagged value binds it through
 the tuple's own (plain) binding, so a parameter's binding is a view of its slots and emits no code. The ownership is the
@@ -10,12 +9,12 @@ tagged binding's own: it keeps the variants the value may be (`active`) and, per
 out (`moved`, meaningful only for a variant whose payload drops: one that doesn't is never pending a drop, so nothing
 marks it); a payload that drops and was not moved is pending its drop, and borrows register against the binding itself
 (a root in the borrow tracker). A use is a reference to the binding: matched, a case's extraction narrows it to the
-case's variant and reads the payload from its parts (the shape's `join`); a payload that drops is handed to the
-case as an owned value, the variant marked moved. Taken whole it reads the tuple and marks every variant whose payload
-drops moved; borrowed (cast to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under the
-borrow; dropped (at its scope's end, or now by the reference's `.drop()`), the payload of each active variant that drops
-and was not moved is read from its parts and dropped under the test of the tag. Matching, taking, assigning and
-dropping it are uses checked against the borrows of it."""
+case's variant and reads the payload from its storage; a payload that drops is handed to the case as an owned value, the
+variant marked moved. Taken whole it reads the tuple and marks every variant whose payload drops moved; borrowed (cast
+to a borrow type over its tuple, lifetimes.atz) it reads the tuple in place under the borrow; dropped (at its scope's
+end, or now by the reference's `.drop()`), the payload of each active variant that drops and was not moved is read from
+its parts and dropped under the test of the tag. Matching, taking, assigning and dropping it are uses checked against
+the borrows of it."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -92,17 +91,14 @@ class Shape:
     part indices, an option: none for a variant without storage), `drops` (each variant's payload drops), `elems`
     (each variant's payload type), `i32`, `unit`, `pt` (the tuple); `tag_test(e, tag_cv, ty, index, ret_t)` stages
     the test of the tag code value against a variant index (a host int) as a code value (errors leaving as `ret_t`);
-    `pair_in(e)` is the tuple type inside the type's own methods; `join(e, ty, parts)` is the payload of type `ty`
-    over its variant's parts (code values of the tuple's components named by `pooled`, in order: the leaves' slots of
-    a shared-slot layout, `flat_join`; the one storage of a contiguous one); `obj` names the module's type object."""
+    `pair_in(e)` is the tuple type inside the type's own methods; `obj` names the module's type object."""
 
-    def __init__(self, obj, f, f_bare, tag_test, pair_in, join):
+    def __init__(self, obj, f, f_bare, tag_test, pair_in):
         self.obj = obj
         self.f = f
         self.f_bare = f_bare
         self.tag_test = tag_test
         self.pair_in = pair_in
-        self.join = join
 
 
 def component(e, pair_cv, index_expr, ret_t):
@@ -112,18 +108,8 @@ def component(e, pair_cv, index_expr, ret_t):
     return unwrap_m(e, e.call_m(tm.composite_parts(e, pair_cv, "record"), "get", tm.index_key(e, index_expr)), ret_t)
 
 
-def flat_join(e, ty_, leaves):
-    """The value of `ty_` over `leaves` (code values of its leaves' slot types, in order): the target's
-    `flat_join`."""
-    return e.call(
-        e.lower(e.fld(e.v("lib"), "flat_join")),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("leaves", leaves)),
-    )
-
-
-def storage_view(e, ty_, parts):
-    """The value of `ty_` held whole in the storage, the one part of `parts` (llvm's contiguous layout: the target's
-    `union_view`)."""
+def _storage_view(e, ty_, parts):
+    """The value of `ty_` held whole in the storage, the one part of `parts` (the target's `union_view`)."""
     return e.call(
         e.lower(e.fld(e.v("lib"), "union_view")),
         e.rec(p("xx", xx(e)), p("loc", loc(e)), p("ty", ty_), p("cv", e.call_m(parts, "get", e.int_of(0)))),
@@ -145,9 +131,10 @@ def storage_type(e, elems):
 
 
 def payload_of(e, sh, ut, pair_cv, vix, ret_t):
-    """The payload of the variant `vix` (a host int) of the tagged type `ut` in its tuple `pair_cv`: the unit (no
-    code) for a variant without storage, else the payload read from its parts (the shape's `join`), a value of the
-    payload type; errors leave the method as an eresult of `ret_t`."""
+    """The payload of the variant `vix` (a host int) of the tagged type `ut` in its tuple `pair_cv`: the unit (no code)
+    for a variant without storage, else the payload read from its parts (code values of the tuple's components named by
+    `pooled`: the storage, `_storage_view`), a value of the payload type; errors leave the method as an eresult of
+    `ret_t`."""
     return e.match_of(
         e.call_m(sh.f(e, ut, "pooled"), "get", vix),
         "__pl",
@@ -176,7 +163,7 @@ def payload_of(e, sh, ut, pair_cv, vix, ret_t):
                             ),
                         ),
                     ),
-                    e.mb.return_to("__po", sh.join(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
+                    e.mb.return_to("__po", _storage_view(e, e.call_m(sh.f(e, ut, "elems"), "get", vix), e.v("__pls"))),
                 ),
             ),
         ),

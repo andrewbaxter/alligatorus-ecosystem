@@ -1,5 +1,4 @@
-"""slice-wasm.atz / slice-llvm.atz: bounds-checked views over a run of elements, one module per target from this
-builder.
+"""slice-llvm.atz: bounds-checked views over a run of elements.
 
 `slice.type(elem)` yields `{type, idx, of}` for a constant element type `elem` (which must have values.atz's `size`
 aspect). A slice is the target's tuple `(ptr(elem), i32)` (the data pointer and the length) viewed as its own type,
@@ -9,7 +8,7 @@ On a slice value:
 `len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
 values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
-(wasm `unreachable`, llvm `llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
+(`llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
 `slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `idx` is the
 `slice_idx` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
 elements.
@@ -20,7 +19,7 @@ from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     tuple_elements,
     a,
     acc,
@@ -59,10 +58,7 @@ from ..target_mb import (
 )
 from .vec import size_of
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "slice-wasm.atz", LLVM: "slice-llvm.atz"}
+FILE = "slice-llvm.atz"
 
 METHODS = ["at", "sub"]
 # What a slice type carries: the element, pointer, i32 and tuple types, the two checking dependencies (callable
@@ -308,8 +304,8 @@ def _objs(e, x, tg):
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))

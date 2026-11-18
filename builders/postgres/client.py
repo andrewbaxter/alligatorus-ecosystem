@@ -61,8 +61,7 @@ from ..memory import destructor
 from ..model import inarybay_llvm, themodel, themodel_llvm
 from ..net import socket
 from ..target_mb import (
-    LLVM,
-    TargetKind,
+    TargetLlvm,
     cf_lib_module,
     const_arg,
     lib_func_dep,
@@ -71,7 +70,7 @@ from . import proto
 
 FILE = "postgres.atz"
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
 # the module-level imports the constant function's body lowers in
 IMPORTS = ["lib", "heap", "slice", "vec", "option", "union", "destructor", "sk", "tm", "tml", "ibl"]
 

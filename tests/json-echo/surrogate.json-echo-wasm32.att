@@ -1,0 +1,7 @@
+{
+  "module": "../../code/wasm32/json-echo-wasm32.atz",
+  "mode": "run",
+  "stdin": "\"\\ud800\\u0041\"",
+  "stdout": "json error 5\n",
+  "status": 1
+}

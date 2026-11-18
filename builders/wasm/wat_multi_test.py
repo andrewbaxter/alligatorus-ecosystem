@@ -20,11 +20,8 @@ def module(e):
     )
     setup.append(e.let("t_i64", e.fld(e.v("wasm"), "i64")))
     setup.append(e.let("mixed_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i64")))))
-    # a slice of bytes: the target's (ptr(u8), i32) tuple viewed as its own type, its parts the places `data`, `len`
-    setup.append(e.let("slice", e.import_local("slice", "slice-wasm.atz")))
-    setup.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
-    setup.append(e.let("str_t", e.fld(e.v("str_r"), "type")))
-    setup.append(e.let("str_of", e.fld(e.v("str_r"), "of")))
+    # a run of bytes: a (ptr(u8), i32) tuple
+    setup.append(e.let("bytes_t", e.call(e.fld(e.v("wasm"), "tuple"), e.tup(e.v("t_pu8"), e.v("t_i32")))))
     for name, params, ret in [
         ("start_fn_t", [], "t_void"),
         ("pair_fn_t", ["t_i32"], "pair_t"),
@@ -32,7 +29,7 @@ def module(e):
         ("diff_fn_t", ["pair_t"], "t_i32"),
         ("diff2_fn_t", ["t_i32", "pair_t"], "t_i32"),
         ("quad_fn_t", ["t_i32", "t_i32", "t_i32", "t_i32"], "t_i32"),
-        ("sl_fn_t", ["t_i32"], "str_t"),
+        ("sl_fn_t", ["t_i32"], "bytes_t"),
         ("quadu_fn_t", ["t_i32", "t_u32", "t_i32", "t_u32"], "t_i32"),
     ]:
         setup.append(
@@ -143,7 +140,7 @@ def module(e):
     def conv(name, value, to):
         return tm.conv(e, e.lower(e.fld(e.v("wasm"), name)), value, lo(to))
 
-    # sl(n) = (n as a pointer, n + 2) as a slice; quadu(a, b, c, d) = a * 1000 + b * 100 + c * 10 + d over the
+    # sl(n) = (n as a pointer, n + 2); quadu(a, b, c, d) = a * 1000 + b * 100 + c * 10 + d over the
     # mixed types a hook's text arguments have (a pointer's integer, a wrapped u32 length)
     top.append(
         func(
@@ -159,7 +156,7 @@ def module(e):
                         conv("int_to_ptr", e.v("n"), "t_pu8"),
                         e.mb.operator_add(e.v("n"), e.n(2)),
                     ),
-                    lo("str_of"),
+                    lo("bytes_t"),
                 )
             ),
         )
@@ -192,8 +189,8 @@ def module(e):
         return e.call(lo("sl"), i32(n))
 
     def sargs(s_):
-        """The slice `s_` as a hook's text argument: (ptr(u8), u32)."""
-        return [e.fld(s_, "data"), e.call(e.fld(e.fld(s_, "len"), "wrap"), lo("t_u32"))]
+        """The run `s_` as a hook's text argument: (ptr(u8), u32)."""
+        return [e.mb.field(s_, e.n(0)), e.call(e.fld(e.mb.field(s_, e.n(1)), "wrap"), lo("t_u32"))]
 
     def pair(n):
         return e.call(lo("pair"), i32(n))
@@ -271,8 +268,8 @@ def module(e):
                     e.n(2357),
                 )
             ),
-            # the `data` and `len` places of two unbound slice results spliced into one argument tuple (the pointer
-            # read back as its integer)
+            # the projections of two unbound (pointer, length) results spliced into one argument tuple, converted (the
+            # pointer read back as its integer, the length wrapped)
             check(
                 e.eq(
                     e.call(

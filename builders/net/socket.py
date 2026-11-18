@@ -26,12 +26,12 @@ fails traps.
 
 from ..eco_mb import p
 from ..llvm import scratch
-from ..target_mb import LLVM, TargetKind, conv, lib_func_dep
+from ..target_mb import TargetLlvm, conv, lib_func_dep
 from . import socket_raw
 
 FILE = "socket.atz"
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
 # the out-parameter blocks' bytes: getaddrinfo's hints and result, a Unix socket address
 BLOCK_BYTES = [48, 8, 110]
 _D = 1

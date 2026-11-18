@@ -8,8 +8,9 @@ number of the first check that failed:
 5-7. an owned block (destructor.atz, counting its destroys) replaced in a function taking a mutable borrow of it
    (`swap`, marking the new block 42): the old block destroyed there, once (count 1); the caller's binding holds the
    new block (its mark read back), which drops once at the end of its scope (count 2: no block destroyed twice);
-8. a record owned through a lifetime set (`lifetimes.own`) has a field assigned through a level reference `L0` to it:
-   the owner sees the write (a level reference is the address of the owner's place).
+8. a record owned through a lifetime set (`lifetimes.own`), a field assigned, read through a level reference `L0` to it
+   (a level reference is the address of the owner's place; it is a shared borrow: nothing is assigned through it,
+   memory/leveled-test-err-set-llvm).
 """
 
 from .. import target_mb as tm
@@ -139,9 +140,9 @@ def module(e):
         check(e.eq(cell(), e.n(2))),
         e.seq(
             e.let("o", e.mb.as_(e.rec(e.p("n", i32(1)), e.p("k", i32(9))), _lo(e, "rec_own"))),
+            e.mb.set(e.fld(e.v("o"), "n"), i32(6)),
             e.let("ol", e.mb.as_(e.v("o"), _lo(e, "rec_L0"))),
-            e.mb.set(e.fld(e.v("ol"), "n"), i32(6)),
-            check(e.eq(e.fld(e.v("o"), "n"), e.n(6))),
+            check(e.eq(e.fld(e.v("ol"), "n"), e.n(6))),
         ),
     ]
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))

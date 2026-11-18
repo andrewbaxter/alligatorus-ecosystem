@@ -1,4 +1,4 @@
-"""vec-wasm.atz / vec-llvm.atz: growable arrays on a heap, one module per target from this builder.
+"""vec-llvm.atz: growable arrays on a heap.
 
 `vec.type(elem)` yields `{type, own, raw, new}` for a constant element type `elem` (which must have values.atz's
 `size` aspect):
@@ -22,7 +22,7 @@
 `zeroed(n)` grows the vec to `n` elements, the new ones all bits zero (elements without a destructor).
 The methods and the helpers (`vec_<elem>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
-dependency. Memory comes from wasm-alloc.atz (wasm) or libc (llvm); an allocation that fails traps, as does growing
+dependency. Memory comes from libc; an allocation that fails traps, as does growing
 past the capacity whose byte size fits the 32-bit size arithmetic. A byte vec plus the target's string conversion
 stands in for a growable string.
 """
@@ -42,7 +42,7 @@ from ..memory.destructor import (
 from ..target_mb import (
     bind_value_aspects,
     drop_i,
-    TargetKind,
+    TargetLlvm,
     layout_of,
     owned_result,
     a,
@@ -76,10 +76,7 @@ from ..target_mb import (
     xx,
 )
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "vec-wasm.atz", LLVM: "vec-llvm.atz"}
+FILE = "vec-llvm.atz"
 
 HEADER = 16
 LEN_CELL = 2
@@ -109,7 +106,6 @@ KINDS = {
     "extend": ("mut", "value"),
     "zeroed": ("mut", "value"),
 }
-PLACES = ["len", "cap", "data"]
 # The largest byte size the 32-bit size arithmetic handles.
 MAX_BYTES = 2147483647
 
@@ -126,35 +122,27 @@ def size_of(e, label, type_expr, bind, fail=None):
     return layout_of(e, label, type_expr, bind, "size_i", "size", "size", fail)
 
 
-def align_of(e, label, type_expr, bind):
-    """Binds `bind` to the alignment of `type_expr` from values.atz's align aspect, else errors out."""
-    return layout_of(e, label, type_expr, bind, "align_i", "align", "alignment")
-
-
-class _Target(TargetKind):
-    """vec's module kinds: the sibling libraries, llvm's null reference as a host local, element addresses computed
-    at a staging depth."""
+class _Target(TargetLlvm):
+    """vec's target: the sibling libraries, the null reference as a host local, element addresses computed at a
+    staging depth."""
 
     def imports(self, e, out):
         super().imports(e, out, heap=True, libs=("slice", "option"))
 
     def host_lets(self, e, out):
-        """In the const function's host body: llvm's null pointer reference (its type must be a constant there)."""
-        if self.kind == LLVM:
-            out.append(
-                e.let(
-                    "null_v",
-                    e.call(
-                        e.lower(e.fld(e.v("lib"), "ref_fn")),
-                        e.rec(p("ref", e.s("null")), p("ty", e.lower(e.v("pv")))),
-                    ),
-                )
+        """In the const function's host body: the null pointer reference (its type must be a constant there)."""
+        out.append(
+            e.let(
+                "null_v",
+                e.call(
+                    e.lower(e.fld(e.v("lib"), "ref_fn")),
+                    e.rec(p("ref", e.s("null")), p("ty", e.lower(e.v("pv")))),
+                ),
             )
+        )
 
     def null(self, e, depth):
-        """The null pointer (in target code): llvm's reference is the host local, one up from a body."""
-        if self.kind == WASM:
-            return e.mb.as_(e.n(0), up(e, e.v("pv"), depth))
+        """The null pointer (in target code): the reference is the host local, one up from a body."""
         return up(e, e.v("null_v"), BODY_HOST)
 
     def elem_ptr_at(self, e, base, idx):
@@ -842,8 +830,8 @@ def _vt(e, x):
     )
 
 
-def module(e, kind):
-    tg = _Target(kind)
+def module(e):
+    tg = _Target()
     x = []
     tg.imports(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))

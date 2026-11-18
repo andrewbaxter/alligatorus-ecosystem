@@ -39,12 +39,12 @@ from ..apps import func as func_fn
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
 from ..memory import destructor
-from ..target_mb import LLVM, TargetKind, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, up
+from ..target_mb import TargetLlvm, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, up
 from . import sqlite, sqlite_raw
 
 FILE = "sqlite-rarray-3.51.atz"
 
-_TG = TargetKind(LLVM)
+_TG = TargetLlvm()
 
 # The module's name and the pointer type of a bound array.
 NAME = "rarray"
@@ -694,7 +694,7 @@ def module(e):
     llvm = llvm_top(e)
     x.append(e.let("llvm", e.v("lib")))
     bind_types(e, x, llvm)
-    # TargetKind's helpers read these names
+    # TargetLlvm's helpers read these names
     x.append(e.let("i64", e.v("t_i64")))
     x.append(e.let("pv", e.v("t_pv")))
     for name in ["ptr_cast", "ptr_to_int", "int_to_ptr", "fn_to_ptr"]:

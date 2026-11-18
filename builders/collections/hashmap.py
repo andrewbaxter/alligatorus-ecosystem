@@ -1,4 +1,4 @@
-"""map-wasm.atz / map-llvm.atz / set-wasm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
+"""map-llvm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
 
 `map.type((key, value))` and `set.type(key)` yield `{type, own, raw, new}` for constant key (and value) types
 (`new() as own` is an owned table, destructor.atz). The key type
@@ -20,8 +20,8 @@ moves and the owned table's drop take the key out and drop it;
 maps also have `get(k)` → option of the value's pointer (option.atz; `some` when present: a pointer handle whose
 `at(0)` is the value's in-place use) and `put(k, v)`; sets have `add(k)`. Each method is a call of its own function (`<name>_has`, `_get`, `_put`, `_add`, `_remove_key`, `_clear`)
 over the `<name>_find`, `_insert`, `_remove`, `_rehash`, `_free` and `_new` functions; all are dependencies
-(`func_dep`): a module gets each when its code first uses it. Memory comes from wasm-alloc.atz (wasm) or libc (llvm);
-an allocation that fails traps, as does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
+(`func_dep`): a module gets each when its code first uses it. Memory comes from libc; an allocation that fails traps, as
+does a capacity whose array byte size no longer fits the 32-bit size arithmetic.
 """
 
 from .. import target_mb as tm
@@ -43,7 +43,7 @@ from ..target_mb import (
     staged_in,
     unwrap_cve_m,
     drop_i,
-    TargetKind,
+    TargetLlvm,
     tuple_elements,
     owned_result,
     fn_type_of,
@@ -73,15 +73,7 @@ from ..target_mb import (
 )
 from .vec import const_type_arg, size_of
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {
-    (WASM, True): "map-wasm.atz",
-    (LLVM, True): "map-llvm.atz",
-    (WASM, False): "set-wasm.atz",
-    (LLVM, False): "set-llvm.atz",
-}
+FILES = {True: "map-llvm.atz", False: "set-llvm.atz"}
 
 HEADER = 40
 MIN_CAP = 8
@@ -118,14 +110,8 @@ def _methods(with_values):
     return (["get", "put"] if with_values else ["add"]) + ["has", "remove", "clear"]
 
 
-class _Target(TargetKind):
-    """hashmap's module kinds: the header's pointer cells, llvm's null reference as a module let, byte offsets, a
-    free through `pv`."""
-
-    def __init__(self, kind):
-        super().__init__(kind)
-        # i32 cells per pointer cell: the header's pointer cells precede its i32 cells.
-        self.ptr_cells = 1 if kind == WASM else 2
+class _Target(TargetLlvm):
+    """hashmap's target: the null reference as a module let, byte offsets, a free through `pv`."""
 
     def imports(self, e, out):
         super().imports(e, out, heap=True, libs=("option",))
@@ -155,10 +141,10 @@ class _Target(TargetKind):
 
 
 class _Layout:
-    """Header cell indices for a target."""
+    """Header cell indices: the header's pointer cells (two i32 cells each) precede its i32 cells."""
 
-    def __init__(self, tg):
-        pc = tg.ptr_cells
+    def __init__(self):
+        pc = 2
         self.keys = 0
         self.vals = 1
         self.states = 2
@@ -1020,9 +1006,9 @@ def _vp(e, x):
     )
 
 
-def module(e, kind, with_values):
-    tg = _Target(kind)
-    lay = _Layout(tg)
+def module(e, with_values):
+    tg = _Target()
+    lay = _Layout()
     label = "map" if with_values else "set"
     x = []
     tg.imports(e, x)
@@ -1037,17 +1023,16 @@ def module(e, kind, with_values):
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    if kind != WASM:
-        # The null pointer declaration (lowered into dependency bodies).
-        x.append(
-            e.let(
-                "null_pv",
-                e.call(
-                    e.fld(e.v("lib"), "ref_fn"),
-                    e.rec(p("ref", e.s("null")), p("ty", e.v("pv"))),
-                ),
-            )
+    # The null pointer declaration (lowered into dependency bodies).
+    x.append(
+        e.let(
+            "null_pv",
+            e.call(
+                e.fld(e.v("lib"), "ref_fn"),
+                e.rec(p("ref", e.s("null")), p("ty", e.v("pv"))),
+            ),
         )
+    )
     x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     x.append(e.let("pu8", e.call(e.fld(e.v("lib"), "ptr"), e.fld(e.v("lib"), "u8"))))

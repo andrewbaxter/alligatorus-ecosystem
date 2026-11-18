@@ -1,6 +1,5 @@
-"""The shortest-digits formatting of text-wasm.atz and text-llvm.atz, one source for both targets: the big integers
-(`bigint`) and `f64_text` (`f64_text`), over a target's text kit `t` (text_wasm.TextWat, text_llvm.TextLlvm): its
-code kit `t.k` and expression builder `t.e`, numbers (`i32`, `i64`, `u32`, `f64`, `wrap`), the big integers' storage
+"""The shortest-digits formatting of text-llvm.atz: the big integers (`bigint`) and `f64_text` (`f64_text`), over
+the text kit `t` (text_llvm.TextLlvm): its code kit `t.k` and expression builder `t.e`, numbers (`i32`, `i64`, `u32`, `f64`, `wrap`), the big integers' storage
 and places (`storage`, `blk`, `n_of`, `limb`, `bg_t`), the digit buffer and the double's bits (`digit_at`, `fk`,
 `fbits_f64`, `fbits_i64`), the out buffer (`push`, `out_len`, `appended`), `dep`, `ifelse`, `trap`, `ceil` and the
 boolean type `bool_t`.
@@ -9,7 +8,7 @@ The digits are Steele & White's free-format generation as Burger & Dybvig state 
 so the digits are the shortest and the result deterministic), laid out as ECMAScript's `Number.prototype.toString`
 lays numbers out."""
 
-# The big integers' limbs: enough for `4 * 10^(DIGITS_MAX + 309) * 2^1076` (text_wasm.DIGITS_MAX: its parse's).
+# The big integers' limbs: enough for `4 * 10^(800 + 309) * 2^1076`.
 LIMBS = 176
 LOG10_2 = 0.30102999566398114
 

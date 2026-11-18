@@ -1,5 +1,4 @@
-"""enum-wasm.atz / enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without
-payloads, one module per target from this builder.
+"""enum-llvm.atz: an enumeration, a value that is one of a fixed set of named variants without payloads.
 
 `enum.type(("red", "green", ...))` yields `{type, of_index, make}` for variant keys (a tuple of constant keys:
 strings, integers, booleans, uniques, or records of those; constant keys take the function at the caller's compile time, names made at runtime take its host-runtime twin, as every
@@ -19,7 +18,7 @@ from .. import target_mb as tm
 from ..core import values
 from ..eco_mb import p
 from ..target_mb import (
-    TargetKind,
+    TargetLlvm,
     a,
     acc,
     and_b,
@@ -67,7 +66,6 @@ from ..target_mb import (
     retag_values,
     self_type,
     t,
-    as_er,
     ty,
     ty_desc,
     type_aspect,
@@ -79,10 +77,7 @@ from ..target_mb import (
 )
 from . import option as option_lib
 
-WASM = "wasm"
-LLVM = "llvm"
-
-FILES = {WASM: "enum-wasm.atz", LLVM: "enum-llvm.atz"}
+FILE = "enum-llvm.atz"
 
 # What an enumeration type carries: its identity, the variant names, i32 (its representation) and the target's unit
 # (every variant's payload type).
@@ -466,12 +461,12 @@ def _objs(e, x):
     )
 
 
-def module(e, kind):
-    tg = TargetKind(kind)
+def module(e):
+    tg = TargetLlvm()
     x = []
     tg.imports(e, x)
     x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("option", e.import_local("option", option_lib.FILES[kind])))
+    x.append(e.let("option", e.import_local("option", option_lib.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))

@@ -5,7 +5,10 @@ set, and here they are the same number: their forks at the branch must still be 
 one generation). Its exit status is 0. ERR_STRUCT_FLOOR and ERR_ARR_FLOOR own a named llvm struct value `{b: L0, x}`
 and an llvm array value of `L0` (loaded from heap memory: such values are not made from runtime parts) as plain owned
 bindings, which must fail to compile (the type holds a level 0 reference: its binding must be leveled above it; the
-struct's and the array's parts answer for it, values.atz's `parts_i`)."""
+struct's and the array's parts answer for it, values.atz's `parts_i`). The app also reads a field of an owned record
+`{x}` through a level 0 reference to it; ERR_SET (leveled-test-err-set-llvm.atz) assigns that field through the
+reference, which must fail to compile (a level reference is a shared borrow of its owner: nothing is assigned
+through it)."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -15,6 +18,7 @@ from ..root_mode import APP, root_mode_finish
 INLINE = "inline"
 ERR_STRUCT_FLOOR = "err_struct_floor"
 ERR_ARR_FLOOR = "err_arr_floor"
+ERR_SET = "err_set"
 FLOORS = (ERR_STRUCT_FLOOR, ERR_ARR_FLOOR)
 
 
@@ -68,6 +72,24 @@ def module(e, mode=INLINE):
             ),
         )
     )
+    # an owned record `{x}` and a level 0 reference type to it
+    top.append(e.let("cell_t", e.call(k.llvm("record"), e.rec(p("x", v("t_i32"))))))
+    top.append(
+        e.let(
+            "cell_r",
+            e.call(
+                e.fld(v("destructor"), "type"),
+                e.rec(p("under", v("cell_t")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+            ),
+        )
+    )
+    top.append(e.let("own_cell", e.fld(v("cell_r"), "own")))
+    top.append(
+        e.let(
+            "L0c",
+            e.call(e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("cell_t")))),
+        )
+    )
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     held = e.mb.as_(
         e.mb.as_(e.rec(p("b", e.mb.as_(v("a"), k.lo("L0"))), p("x", v("i"))), k.lo("rec_own")), k.lo("rec_l1")
@@ -99,6 +121,8 @@ def module(e, mode=INLINE):
             e.let("fv", e.mb.as_(k.at(v("pf")), k.lo("own_fl"))),
             e.ret(k.num(0, "t_i32")),
         )
+    elif mode == ERR_SET:
+        body = e.seq(*_cell_ref(e, k), k.set(e.fld(v("rc"), "x"), k.num(2, "t_i32")), e.ret(k.num(0, "t_i32")))
     else:
         body = _loop_body(e, k, held, fresh)
     top.append(
@@ -125,6 +149,8 @@ def _loop_body(e, k, held, fresh):
     bound, the round's bindings dropping at its end."""
     v = e.v
     return e.seq(
+        *_cell_ref(e, k),
+        e.if_only(k.ne(e.fld(v("rc"), "x"), e.n(1)), e.ret(k.num(1, "t_i32"))),
         e.let("a", fresh()),
         e.let("ra", e.mb.as_(v("a"), k.lo("L0"))),
         e.let("i", k.num(0, "t_i32")),
@@ -136,3 +162,12 @@ def _loop_body(e, k, held, fresh):
         ),
         e.ret(k.num(0, "t_i32")),
     )
+
+
+def _cell_ref(e, k):
+    """Statements binding an owned record `w` (`{x: 1}`) and `rc`, a level 0 reference to it."""
+    v = e.v
+    return [
+        e.let("w", e.mb.as_(e.mb.as_(e.rec(p("x", k.num(1, "t_i32"))), k.lo("cell_t")), k.lo("own_cell"))),
+        e.let("rc", e.mb.as_(v("w"), k.lo("L0c"))),
+    ]

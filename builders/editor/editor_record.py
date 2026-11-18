@@ -21,7 +21,6 @@ draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' exte
 `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
 """
 
-from .. import target_mb as tm
 
 from ..eco_mb import p
 from .component import white, constant, enum, imports, record, use, vec, with_entry

@@ -1301,10 +1301,10 @@ def _host_fns(e, x):
     # h_wrap({xx, loc, r, cap, has_origin, root, gen, path, key, held}): the result `r` of a field access, element
     # access or match on a reference, given the reference's provenance: a bound method becomes a tracked method
     # (`lmeth`), a borrow place a reference at the path extended by `key` (its kind narrowed to `cap`), any other
-    # runtime place a plain reference at that path when there is a root (one that binds tracked when it is a pointer
-    # to a borrow place, as a container's `get` yields: values.atz's `deref_i`), a runtime temporary that drops an error
-    # (a borrow needs a place), else itself (a constant stays what it is, a temporary that does not drop is a plain
-    # value). A reference that would bind tracked holds a reservation from here on: the reference's own (`held`, passed
+    # runtime place a plain reference at that path when there is a root or the access is shared (one that binds
+    # tracked when it is a pointer to a borrow place, as a container's `get` yields: values.atz's `deref_i`), a
+    # runtime temporary that drops an error (a borrow needs a place), else itself (a constant stays what it is, a
+    # temporary that does not drop is a plain value). A reference that would bind tracked holds a reservation from here on: the reference's own (`held`, passed
     # down a chain of accesses) or a new one.
     fn_def(
         e,
@@ -1372,6 +1372,17 @@ def _host_fns(e, x):
             e.if_only(e.not_(cve_has(e, a(e, "r"))), ret_m(e, a(e, "r"))),
             e.let("rt", cve_type(e, a(e, "r"))),
             e.let("npath", _path_add(e, a(e, "path"), a(e, "key"))),
+            # A runtime result reached from a root, or through a shared reference without one (an untracked shared
+            # borrow: a level reference's view, lifetimes.atz), is a part of the referenced place: what is a place
+            # becomes a reference to it at the access's kind, so nothing is assigned through a shared reference.
+            e.let(
+                "reached",
+                and_b(
+                    e,
+                    or_b(e, has_origin(e, a(e, "origin")), e.not_(is_mut(e, a(e, "cap")))),
+                    _is_runtime(e, a(e, "r")),
+                ),
+            ),
             e.if_only(
                 has_b(e, xx(e), e.v("rt"), _mkind_t(e)),
                 ret_m(
@@ -1439,7 +1450,7 @@ def _host_fns(e, x):
                 and_b(
                     e,
                     has(e, xx(e), e.v("rt"), "owner_m"),
-                    and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+                    e.v("reached"),
                 ),
                 e.seq(
                     e.let("h3", hold(e.b(True), e.v("npath"))),
@@ -1469,7 +1480,7 @@ def _host_fns(e, x):
                 and_b(
                     e,
                     has(e, xx(e), e.v("rt"), "owner_ref_m"),
-                    and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+                    e.v("reached"),
                 ),
                 e.seq(
                     e.let("own_t", acc(e, xx(e), e.v("rt"), "owner_ref_m", "owner")),
@@ -1510,7 +1521,7 @@ def _host_fns(e, x):
                 ),
             ),
             e.if_only(
-                and_b(e, e.v("to_borrow"), and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r")))),
+                and_b(e, e.v("to_borrow"), e.v("reached")),
                 e.seq(
                     e.let("pte", bim0(e, deref_t_v(e), "pointee", lookup_v(e, xx(e), e.v("rt"), deref_t_v(e)))),
                     e.let("h5", hold(e.b(True), e.v("npath"))),
@@ -1538,7 +1549,7 @@ def _host_fns(e, x):
             e.if_only(
                 and_b(
                     e,
-                    and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+                    e.v("reached"),
                     and_b(e, has_addr(e, e.v("rt")), is_place(e, e.v("rt"), a(e, "r"))),
                 ),
                 e.seq(

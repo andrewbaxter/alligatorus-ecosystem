@@ -36,8 +36,7 @@ the closures, the method dependencies and the interface implementations (an impl
 taking its child), then the exports.
 """
 
-from ..collections import closure_wasm, iface_wasm, record_wasm
-from ..target_mb import LLVM
+from ..collections import closure as closure_lib, iface as iface_lib, record as record_lib
 from ..eco_mb import p
 from ..memory import destructor
 from ..merman.merman_editor import FILE as EDITOR_FILE
@@ -106,7 +105,7 @@ class App:
             x.append(e.let(name, k.fn_t(params, ret)))
         for name in HOST:
             x.append(e.let(name + "_t", e.fld(e.fld(e.v("editor"), "fn_types"), name)))
-        x.append(e.let("record", e.import_local("record", record_wasm.FILES[LLVM])))
+        x.append(e.let("record", e.import_local("record", record_lib.FILE)))
         x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
         for name, file in self.libs:
             x.append(e.let(name, e.import_local(name, file)))
@@ -115,7 +114,7 @@ class App:
         for n in TYPES_NAMES:
             x.append(e.let(n, e.fld(e.v("types"), n)))
         x.append(e.let("enum", e.import_local("enum", "enum-llvm.atz")))
-        x.append(e.let("iface", e.import_local("iface", iface_wasm.FILES[LLVM])))
+        x.append(e.let("iface", e.import_local("iface", iface_lib.FILE)))
         # the file protocol's status (`on_fs`)
         component.enum(e, x, "fs_status", ["ok", "failed"])
         # `_start` takes the pane's element owned.
@@ -156,7 +155,7 @@ class App:
         )
         for f in ["t", "own", "raw", "new", "ref", "mut"]:
             x.append(e.let("app_" + f, e.fld(e.v("app_r"), "type" if f == "t" else f)))
-        x.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
+        x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
         for name in HOST:
             x.append(
                 e.let(

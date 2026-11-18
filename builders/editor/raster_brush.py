@@ -25,8 +25,7 @@ from .component import imports, record, use, vec
 from ..eco_mb import p
 from .raster_tiles import TILE
 from . import component, editor_types, raster_color, raster_tiles
-from ..target_mb import LLVM
-from ..wasm import math_llvm, random_wasm
+from ..wasm import math_llvm, random
 from ..llvm.kit import Kit
 from ..wasm.kit import library
 
@@ -92,7 +91,7 @@ def module(e):
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("random", random_wasm.FILES[LLVM]),
+        ("random", random.FILE),
         ("libc", "libc-2.42.atz"),
         ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
