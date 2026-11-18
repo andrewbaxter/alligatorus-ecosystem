@@ -12,9 +12,9 @@ compiler's landings (the cleanups of `eval.exc_dest`, a call's exception convers
   `cast_exception` lands, converts the callee's exception (loaded from the landing's slot: a value, not a binding,
   so an exception type that drops moves through unchanged) to the caller's and transfers it; `guarded` resolves the
   `excheck` of a call into a store to the destination's slot and a branch on the flag; `try_catch_finally` lands
-  the catch's handler, moves the exception into the catch binding's slot (the slot the target's `initial_bind` made
-  the binding over, kept on the module's catch stack between the two: whatever the binding's kind, a tracked owned
-  one included, it starts out holding the exception, like a parameter's) and runs the arms into one join, the
+  the catch's handler, moves the exception into the catch binding's slot (the clause's `slot`, the one the target's
+  `initial_bind` made the binding over and handed back with it: whatever the binding's kind, a tracked owned one
+  included, it starts out holding the exception, like a parameter's) and runs the arms into one join, the
   normal-path finally after it;
 
 An exception in flight is a value moving between slots: only the catch binding owns it (it drops at the catch's end
@@ -126,21 +126,14 @@ def _exc_t(e, xx_):
 
 
 def _initial_bind(e, xx_, loc_, type_, slot):
-    """Host expression: the eresult of the binding of `type_` over the parameter slot `slot` (its own
+    """Host expression: the eresult of the binding of `type_` over the parameter slot `slot` (an `lparam`; its own
     `initial_bind`)."""
     return bim(
         e,
         e.mb.eval_aspect_initial_bind(),
         "initial_bind",
         lookup_v(e, xx_, type_, e.mb.eval_aspect_initial_bind()),
-        e.rec(
-            p("xx", xx_),
-            p("loc", loc_),
-            p(
-                "slot",
-                mk(e, "lparam", p("ty", type_), p("ptr", slot), p("parts", e.list_new(target_mb.lt(e, "lparam")))),
-            ),
-        ),
+        e.rec(p("xx", xx_), p("loc", loc_), p("slot", slot)),
     )
 
 
@@ -433,9 +426,32 @@ def target_hooks(e):
             "initial_bind",
             body(
                 e,
-                e.let("s", e.call_m(mod, "slot", a(e, "type"))),
-                e.call_m(mod, "catch_push", e.v("s")),
-                e.ret(_initial_bind(e, xx(e), loc(e), a(e, "type"), e.v("s"))),
+                # a fresh slot, handed back with the binding the type's `initial_bind` made over it (the catch's
+                # `try_catch_finally` stores the exception into it)
+                e.let(
+                    "ps",
+                    mk(
+                        e,
+                        "lparam",
+                        p("ty", a(e, "type")),
+                        p("ptr", e.call_m(mod, "slot", a(e, "type"))),
+                        p("parts", e.list_new(target_mb.lt(e, "lparam"))),
+                    ),
+                ),
+                e.let(
+                    "b",
+                    unwrap_m(
+                        e,
+                        _initial_bind(e, xx(e), loc(e), a(e, "type"), e.v("ps")),
+                        e.mb.types_initial_bind_result(),
+                    ),
+                ),
+                e.ret(
+                    e.eresult_ok(
+                        e.mb.types_initial_bind_result(),
+                        e.call(e.mb.eval_initial_bind_result(), e.rec(p("binding", e.v("b")), p("slot", e.v("ps")))),
+                    )
+                ),
             ),
         ),
         p(
@@ -550,9 +566,17 @@ def target_hooks(e):
                                         e, loc(e), e.v("r"), e.v("t"), exc_slot(e, e.v("mod"), e.v("k"), e.v("t"))
                                     ),
                                 ),
-                                # the catch binding's slot (made by `initial_bind`, the innermost not yet
-                                # given its exception)
-                                e.let("bptr", e.call_m(e.v("mod"), "catch_pop", e.tup())),
+                                # the catch binding's slot (made by `initial_bind`)
+                                e.let(
+                                    "bptr",
+                                    e.call_m(
+                                        e.call(
+                                            e.mb.must_reinterpret(), e.tup(e.fld(e.v("c"), "slot"), lt(e, "lparam"))
+                                        ),
+                                        "ptr",
+                                        e.tup(),
+                                    ),
+                                ),
                                 push(
                                     e,
                                     e.v("out"),
