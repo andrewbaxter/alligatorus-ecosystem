@@ -1378,8 +1378,9 @@ def _host_fns(e, x):
     # here on: the reference's own (`held`, passed down a chain of accesses) or a new one. The loans the accessed
     # reference holds (`loans`: a `lifetimes.call_of` result's, consumed by the access) are the result's when it is a
     # reference (or a tracked method), ending where it ends (consumed, assigned through, bound, dropped), and end here
-    # when it is a plain value or no value (a match arm binding nothing ends them in that arm: a unit variant's payload
-    # is a plain value, a variant without one none).
+    # when it is a plain value (a match arm binding nothing ends them in that arm: a payload-less variant's payload is
+    # a unit value). Every result is a value (field and element accessors, borrow-returning methods and union
+    # `extract` all yield one): one without is a static error.
     fn_def(
         e,
         x,
@@ -1444,10 +1445,10 @@ def _host_fns(e, x):
         "h_wrap",
         body(
             e,
-            # no value (a match arm whose variant has no payload value): nothing reached outlives the access
+            # every access result is a value (a payload-less variant's payload is a unit value)
             e.if_only(
                 e.not_(cve_has(e, a(e, "r"))),
-                e.seq(_unreserve(e, a(e, "origin"), a(e, "held")), loans_end(e, a(e, "loans")), ret_m(e, a(e, "r"))),
+                e.mb.panic(e.s("lifetimes.h_wrap: an access result without a value")),
             ),
             e.let("rt", cve_type(e, a(e, "r"))),
             e.let("npath", _path_add(e, a(e, "path"), a(e, "key"))),
