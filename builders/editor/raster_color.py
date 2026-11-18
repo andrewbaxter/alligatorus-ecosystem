@@ -25,8 +25,7 @@ from ..eco_mb import p
 from . import component, editor_types
 from .component import trap
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "raster-color.atz"
 # The paper's reflectance (a little below white, so its absorption is finite).

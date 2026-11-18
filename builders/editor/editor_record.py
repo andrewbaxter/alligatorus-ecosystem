@@ -21,7 +21,6 @@ draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' exte
 `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
 """
 
-
 from ..eco_mb import p
 from .component import white, constant, enum, imports, record, use, vec, with_entry
 from .editor_json import expect, next_event, read_array, read_object
@@ -33,8 +32,7 @@ from . import (
     editor_types,
     editor_ui,
 )
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-record.atz"
 

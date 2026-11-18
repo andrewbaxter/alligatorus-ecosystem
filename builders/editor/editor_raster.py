@@ -26,7 +26,7 @@ status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import p
-from .component import constant, enum, imports, record, trap, use, vec, with_entry
+from .component import constant, imports, record, trap, use, vec, with_entry
 from .editor_json import expect, read_array, read_object
 from . import (
     component,
@@ -44,7 +44,7 @@ from . import (
     vector_spline,
 )
 from ..wasm import text_llvm
-from ..wasm.kit import library
+from ..llvm.kit import library
 from .raster_brush import BRUSH_FIELDS, BRUSH_INTS
 from .raster_tiles import TILE
 from .vector_spline import CTRL_COLUMNS, sample_channel_at

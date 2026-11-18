@@ -13,8 +13,7 @@ from .component import imports, record, use
 from . import component, editor_types, vector_spline
 from .vector_spline import channel_at, interp_at, node_at, sample_channel_at
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-fit.atz"
 

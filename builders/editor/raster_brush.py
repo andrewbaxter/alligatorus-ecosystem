@@ -26,8 +26,7 @@ from ..eco_mb import p
 from .raster_tiles import TILE
 from . import component, editor_types, raster_color, raster_tiles
 from ..wasm import math_llvm, random
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "raster-brush.atz"
 

@@ -48,8 +48,7 @@ from ..eco_mb import p
 from . import component, editor_types
 from .component import record
 from ..wasm import text_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-ui.atz"
 

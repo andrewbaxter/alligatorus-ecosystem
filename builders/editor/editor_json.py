@@ -25,8 +25,7 @@ from .component import imports, record, trap, use
 from ..memory import destructor
 from . import component, editor_types
 from ..wasm import text_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-json.atz"
 # The widest text `f64_text` writes (the shortest round-trip form: at most 17 significant digits, a sign, a point

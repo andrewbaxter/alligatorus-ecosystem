@@ -46,7 +46,7 @@ from ..eco_mb import p
 from .component import constant, record, trap, use
 from . import component, editor_mem, editor_types, editor_ui
 from ..wasm import math_llvm
-from ..wasm.kit import library
+from ..llvm.kit import library
 
 FILE = "editor-canvas.atz"
 SHADERS_FILE = "editor-canvas-shaders.atz"
@@ -1090,7 +1090,9 @@ def module(e):
                 e.n(0),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                k.call("opt_bytes_some", e.tup(
+                k.call(
+                    "opt_bytes_some",
+                    e.tup(
                         v("ptr"),
                         k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
                     ),
@@ -1120,7 +1122,9 @@ def module(e):
                 v("h"),
                 K("RGBA"),
                 K("UNSIGNED_BYTE"),
-                k.call("opt_bytes_some", e.tup(
+                k.call(
+                    "opt_bytes_some",
+                    e.tup(
                         v("ptr"),
                         k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
                     ),
@@ -1452,10 +1456,16 @@ def module(e):
     def coalesced():
         """The child's `move` once per coalesced event of the move `arg` (the event itself when it carries none),
         unless the canvas took the move for its pan."""
+
         def one(ev):
             _, value = pointer_of(ev, "move")
             return e.seq(
-                e.let("__pr", e.mb.labeled("__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value)))),
+                e.let(
+                    "__pr",
+                    e.mb.labeled(
+                        "__ph", e.seq(*component.guarded(e, k, "cv", cap, "cv"), e.mb.return_to("__ph", value))
+                    ),
+                ),
                 to_child("move", v("__pr")),
             )
 
@@ -1466,7 +1476,9 @@ def module(e):
                     "__pp",
                     e.seq(
                         *component.guarded(e, k, "cv", cap, "cv"),
-                        e.mb.return_to("__pp", k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))),
+                        e.mb.return_to(
+                            "__pp", k.call("cv_pointer", v("cv"), e.v("arg"), constant(e, k, "pkind", "move"))
+                        ),
                     ),
                 ),
             ),
@@ -1681,7 +1693,10 @@ def module(e):
             e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
             e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
-            e.seq(*component.guarded(e, k, "cv", v("cv_o"), "cv"), k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none"))),
+            e.seq(
+                *component.guarded(e, k, "cv", v("cv_o"), "cv"),
+                k.call("h_ro_observe", v("ro"), c("el"), k.call("any_none")),
+            ),
             e.let(
                 "rrec",
                 k.call(

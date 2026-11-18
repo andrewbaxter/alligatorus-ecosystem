@@ -56,7 +56,7 @@ from . import (
     editor_fit,
 )
 from ..wasm import math_llvm
-from ..wasm.kit import library
+from ..llvm.kit import library
 
 # The selectors of a fit's channels: the speed, or a recorded field.
 SELECTORS = ["speed"] + [editor_record.PCHAN[c] for c in editor_record.CHANNELS]
@@ -200,7 +200,9 @@ def module(e):
     component.shared_cell(e, x, "chg", "ev_cb_t")
     record(e, x, "smc", COMPONENT_FIELDS)
     # the controls as `sm_new` makes them under the state's writer
-    x.append(e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]]))))
+    x.append(
+        e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]])))
+    )
     for name, text in TEXTS.items():
         k.text(x, name, text)
     v = e.v

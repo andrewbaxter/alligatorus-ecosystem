@@ -64,7 +64,7 @@ from . import (
     vector_spline,
 )
 from ..wasm import math_llvm
-from ..wasm.kit import library
+from ..llvm.kit import library
 from .vector_spline import (
     draw_segs,
     NODE_COLUMNS,
@@ -818,19 +818,19 @@ def module(e):
                         e.seq(
                             *component.guarded(e, k, "sm", v("sm"), "smr", "ref"),
                             e.match_of(
-                            k.m(e.fld(v("smr"), "fits"), "get", v("id")),
-                            "fpl",
-                            None,
-                            p(
-                                "some",
-                                SP(
-                                    "sp_copy",
-                                    e.fld(v("ea"), "sp"),
-                                    e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                k.m(e.fld(v("smr"), "fits"), "get", v("id")),
+                                "fpl",
+                                None,
+                                p(
+                                    "some",
+                                    SP(
+                                        "sp_copy",
+                                        e.fld(v("ea"), "sp"),
+                                        e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
+                                    ),
                                 ),
+                                p("none", trap(e)),
                             ),
-                            p("none", trap(e)),
-                        ),
                         ),
                     ),
                     SP("sp_prepare", e.fld(v("ea"), "sp"), e.fld(v("ea"), "segs")),
@@ -986,9 +986,7 @@ def module(e):
     ]:
         cap = e.fld(e.v("self"), "ed")
         handled = k.call(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.call(handler, v("ed"))
-        call = e.mb.labeled(
-            "__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled))
-        )
+        call = e.mb.labeled("__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled)))
         captures = [p("ed", e.v("ed_t"))] + ([p("sm", e.v("sm_t"))] if with_sm else []) + [p("chg", e.v("chg_t"))]
         x.append(
             e.let(

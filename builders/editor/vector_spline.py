@@ -53,8 +53,7 @@ from ..eco_mb import p
 from .component import enum, imports, record, trap, use, vec
 from . import component, editor_types
 from ..wasm import math_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "vector-spline.atz"
 
