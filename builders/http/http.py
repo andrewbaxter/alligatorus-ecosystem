@@ -11,8 +11,9 @@ are host values lowered into the code using them, never exported (postgres.atz d
 Types:
 - `conn` is a connection: a record `{s, b, h}` of an owned executor stream, an owned read buffer (`ex.buf`, the
   capacity `conn_new` was given: a head longer than it is refused) and the framing state (a box-llvm.atz box of a
-  record, owned: freed with the connection); dropping a connection closes its stream. `conn_new(stream, cap)` makes one over a connected or accepted
-  stream; `conn_ref`/`conn_mut` are lifetimes.atz's borrows of it, what the coroutines take.
+  record, owned: freed with the connection); dropping a connection closes its stream. `conn_new(stream, cap)` makes
+  one over a connected or accepted stream; `conn_ref`/`conn_mut` are lifetimes.atz's borrows of it, what the
+  coroutines take.
 - `deadline` arguments (`dl`, u64) are absolute executor times (`ex.now()` in milliseconds): every wait on the peer
   inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response has one
   deadline across its head and body.
@@ -46,11 +47,11 @@ Coroutines (each takes `c: conn_mut` and a deadline):
   is `io {code: uv.e_eof}`; a body running until close ends at the close. Reading a head while a body is
   unfinished is a bug: it traps.
 - `write_request(c, req, dl)` and `write_response(c, resp, head_only, dl)`: the head written (taken: its
-  fields move into the codec's writer); the body framing for `body_write` is what the head's headers declare: `Transfer-Encoding:
-  chunked` (each `body_write` one chunk, `body_end` the last), else `Content-Length: n` (the writes must add up to
-  `n` before `body_end`: a longer write or a shorter total traps), else nothing (a `body_write` traps; `head_only`
-  says so for a response to HEAD whatever its headers). A body running until close is not framed here: write it
-  with `ex.write` on the stream and shut it down.
+  fields move into the codec's writer); the body framing for `body_write` is what the head's headers declare:
+  `Transfer-Encoding: chunked` (each `body_write` one chunk, `body_end` the last), else `Content-Length: n` (the
+  writes must add up to `n` before `body_end`: a longer write or a shorter total traps), else nothing (a
+  `body_write` traps; `head_only` says so for a response to HEAD whatever its headers). A body running until close
+  is not framed here: write it with `ex.write` on the stream and shut it down.
 - `body_write(c, data, len, dl)`: `len` bytes at `data` of the body, copied out before the call returns (an empty
   chunked write sends nothing: the empty chunk ends a body). `body_end(c, dl)`: the body complete.
 - `connect(host, port, cap, dl)` -> `conn`: `host` (a NUL-terminated name or address) resolved (`ex.resolve`), each
@@ -90,7 +91,7 @@ FILE = "http.atz"
 
 _TG = TargetLlvm()
 # the module-level imports the constant function's body lowers in
-IMPORTS = ["lib", "box", "union", "lt", "tm", "tml", "ibl", "uv", "ex", "c", "values"]
+IMPORTS = ["lib", "box", "union", "lt", "tm", "tml", "ibl", "uv", "ex", "ex_slice", "c", "values"]
 
 ERROR_KINDS = {
     "io": [("code", "t_i64")],
@@ -156,6 +157,8 @@ def lib_body(e):
         x.append(let("t_" + name, e.fld(v("lib"), name)))
     x.append(let("t_pv", k.ptr_t("t_void")))
     x.append(let("t_pu8", k.ptr_t("t_u8")))
+    # what `io.text_buf` reads
+    x.append(let("ex_str_of", e.fld(e.call(e.fld(v("ex_slice"), "type"), v("t_u8")), "of")))
     x.append(let("err_t", e.fld(v("ibl"), "error", "type")))
     x.append(let("graph", e.fld(st, "graph")))
     x.append(let("codec", e.fld(st, "codec")))
@@ -285,8 +288,16 @@ def lib_body(e):
         """The place of the field `name` of the connection `c`'s framing state (in its box)."""
         return e.fld(e.call(e.fld(e.fld(v("c"), "h"), "get"), e.tup()), name)
 
+    def bdata(b):
+        """The bytes of the buffer `b` (an `ex.buf`: its vec's data)."""
+        return k.cast(e.fld(b, "data"), "t_pu8")
+
+    def blen(b):
+        """The byte count of the buffer `b`, as u64."""
+        return k.numc(e.mb.as_(e.fld(b, "len"), k.lo("t_i32")), "t_u64")
+
     def base():
-        return io.base(cb())
+        return bdata(cb())
 
     def unread():
         return k.sub(hs("end"), hs("start"))
@@ -338,10 +349,11 @@ def lib_body(e):
             None,
         )
 
-    def write_out(data, len_):
-        """Statements: `len_` bytes at `data` written to the connection's stream (copied), a failure thrown."""
+    def write_out(buf, len_):
+        """Statements: the first `len_` bytes of `buf` (an `ex.buf` binding) written to the connection's stream
+        (copied), a failure thrown."""
         return [
-            let("__ws", io.await_op(timed(io.ex("write", cs(), data, len_)))),
+            let("__ws", io.await_op(timed(io.ex("write", cs(), buf, u64(0), len_)))),
             k.if_(k.lt(v("__ws"), e.n(0)), throw("io", code=v("__ws"))),
         ]
 
@@ -653,7 +665,7 @@ def lib_body(e):
         coroutine's frame it would move)."""
         return valued(
             "__fill",
-            let("__cap", io.ex("buf_len", cb())),
+            let("__cap", blen(cb())),
             k.if_(k.eq(hs("start"), hs("end")), k.set(hs("start"), u64(0)), k.set(hs("end"), u64(0))),
             k.if_(
                 k.eq(hs("end"), v("__cap")),
@@ -823,9 +835,9 @@ def lib_body(e):
         ["c", "buf", "at", "dl"],
         ["conn_mut", "buf_ref", "t_u64", "t_u64"],
         "t_i64",
-        k.if_(k.gt(v("at"), io.ex("buf_len", v("buf"))), trap()),
-        let("len", k.sub(io.ex("buf_len", v("buf")), v("at"))),
-        let("dst", k.add(io.base(v("buf")), v("at"))),
+        k.if_(k.gt(v("at"), blen(v("buf"))), trap()),
+        let("len", k.sub(blen(v("buf")), v("at"))),
+        let("dst", k.add(bdata(v("buf")), v("at"))),
         k.loop(
             "body",
             k.if_(in_state(R_NONE), k.ret(i64(0))),
@@ -914,7 +926,7 @@ def lib_body(e):
                 ),
             ),
             let("out", codec_write(prefix, v("pm"))),
-            *write_out(k.cast(vdata(v("out")), "t_pu8"), vlen(v("out"))),
+            *write_out(v("out"), vlen(v("out"))),
             k.set(hs("wmode"), e.fld(v("fr"), "mode")),
             k.set(hs("wleft"), e.fld(v("fr"), "left")),
         )
@@ -930,7 +942,9 @@ def lib_body(e):
             k.eq(hs("wmode"), e.n(W_LENGTH)),
             k.if_(k.gt(v("len"), hs("wleft")), trap()),
             k.set(hs("wleft"), k.sub(hs("wleft"), v("len"))),
-            *write_out(v("data"), v("len")),
+            let("db", io.ex("buf_new", v("len"))),
+            c("memcpy", vdata(v("db")), k.cast(v("data"), "t_pv"), v("len")),
+            *write_out(v("db"), v("len")),
             k.ret(),
         ),
         k.if_(k.ne(hs("wmode"), e.n(W_CHUNKED)), trap()),
@@ -941,7 +955,7 @@ def lib_body(e):
         let("hn", vlen(v("head"))),
         let("total", k.add(k.add(v("hn"), v("len")), e.n(2))),
         let("out", io.ex("buf_new", v("total"))),
-        let("op", io.base(v("out"))),
+        let("op", bdata(v("out"))),
         c("memcpy", k.cast(v("op"), "t_pv"), vdata(v("head")), v("hn")),
         c("memcpy", k.cast(k.add(v("op"), v("hn")), "t_pv"), k.cast(v("data"), "t_pv"), v("len")),
         k.set(k.at(v("op"), k.sub(v("total"), e.n(2))), k.num(ord("\r"), "t_u8")),
@@ -955,7 +969,11 @@ def lib_body(e):
         ["conn_mut", "t_u64"],
         "t_void",
         k.if_(k.eq(hs("wmode"), e.n(W_LENGTH)), k.if_(k.ne(hs("wleft"), e.n(0)), trap())),
-        k.if_(k.eq(hs("wmode"), e.n(W_CHUNKED)), *write_out(k.cstr("s_last_chunk"), u64(LAST_CHUNK_LEN))),
+        k.if_(
+            k.eq(hs("wmode"), e.n(W_CHUNKED)),
+            let("lc", io.text_buf("s_last_chunk")),
+            *write_out(v("lc"), u64(LAST_CHUNK_LEN)),
+        ),
         k.set(hs("wmode"), i32(W_NONE)),
     )
     coro(
@@ -1029,6 +1047,7 @@ def module(e):
     top.append(e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)))
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
+    top.append(e.let("ex_slice", e.import_local("slice", "slice-llvm.atz")))
     top.append(e.let("proto", e.import_local("proto", proto.FILE)))
     cf_lib_module(e, top, "http.lib", "lib", lib_body, "proto")
     return top

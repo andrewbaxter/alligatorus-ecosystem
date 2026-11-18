@@ -193,7 +193,7 @@ def module(e, mode=APP):
             e.not_(cond),
             k.set(fails(), k.add(fails(), e.n(1))),
             *fmt("fn", v("linep"), LINE_MAX, "s_fail", i32(n)),
-            io.stdout_buf(v("line"), u64(0), k.numc(v("fn"), "t_u64")),
+            io.stdout(v("line"), u64(0), k.numc(v("fn"), "t_u64")),
         )
 
     def fmt(name, buf, size, fmt_, *args):
@@ -204,7 +204,8 @@ def module(e, mode=APP):
         ]
 
     def owned_bytes(name, n):
-        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", io.base(v(name)))]
+        """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes (the vec's data)."""
+        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
 
     def text(name):
         return lib("text", k.cstr(name))
@@ -245,7 +246,7 @@ def module(e, mode=APP):
         return [
             k.loop(
                 "rb",
-                k.if_(k.ge(v(total), io.ex("buf_len", v(buf))), k.brk("rb")),
+                k.if_(k.ge(v(total), k.numc(e.mb.as_(e.fld(v(buf), "len"), k.lo("t_i32")), "t_u64")), k.brk("rb")),
                 let("__n", await_lib("body_read", v(cn), v(buf), v(total), v("dl"))),
                 k.if_(k.eq(v("__n"), e.n(0)), k.brk("rb")),
                 k.set(v(total), k.add(v(total), k.numc(v("__n"), "t_u64"))),
@@ -533,14 +534,14 @@ def module(e, mode=APP):
                     k.lo("error"),
                     e.seq(
                         *fmt("en", v("linep"), LINE_MAX, "s_client_error", kinds),
-                        io.stdout_buf(v("line"), u64(0), k.numc(v("en"), "t_u64")),
+                        io.stdout(v("line"), u64(0), k.numc(v("en"), "t_u64")),
                         check(i1(False), error_check),
                     ),
                 ),
                 None,
             ),
             *fmt("dn", v("linep"), LINE_MAX, done_text, fails()),
-            io.stdout_buf(v("line"), u64(0), k.numc(v("dn"), "t_u64")),
+            io.stdout(v("line"), u64(0), k.numc(v("dn"), "t_u64")),
             k.set(fails(), i32(0)),
         )
 

@@ -80,14 +80,13 @@ def module(e, mode=APP):
 
     ticker = e.seq(
         let("i", i32(0)),
-        let("line", io.ex("buf_new", u64(7))),
-        k.lib("c", "memcpy", k.cast(io.base(v("line")), "t_pv"), k.cast(k.cstr("s_tick"), "t_pv"), u64(7)),
+        let("line", io.text_buf("s_tick")),
         k.loop(
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
-            k.set(k.at(io.base(v("line")), 5), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
-            io.stdout_buf(v("line"), u64(0), u64(7)),
+            k.set(k.m(v("line"), "at", i32(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
+            io.stdout(v("line"), u64(0), u64(7)),
             k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
             k.set(v("i"), k.add(v("i"), e.n(1))),
         ),
@@ -109,11 +108,11 @@ def module(e, mode=APP):
         io.await_op(io.ex("sleep", u64(150))),
         io.print_("s_mid"),
         e.seq(
-            must_open("wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))),
-            let(
-                "wrote",
-                io.fwrite(v("wf"), k.cstr("s_content"), u64(content_len), k.num(0, "t_i64")),
+            must_open(
+                "wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))
             ),
+            let("content", io.text_buf("s_content")),
+            let("wrote", io.fwrite(v("wf"), v("content"), u64(0), u64(content_len), k.num(0, "t_i64"))),
             check(k.eq(v("wrote"), e.n(content_len))),
         ),
         must_open("rf", "s_path", k.lof("uv", "o_rdonly")),
@@ -134,7 +133,7 @@ def module(e, mode=APP):
         let("buf", io.ex("buf_new", u64(64))),
         let("got", io.fread(v("rf"), v("buf"), u64(0), u64(64), k.num(0, "t_i64"))),
         check(k.eq(v("got"), e.n(content_len))),
-        io.stdout_buf(v("buf"), u64(0), k.numc(v("got"), "t_u64")),
+        io.stdout(v("buf"), u64(0), k.numc(v("got"), "t_u64")),
         check(k.eq(io.fread(v("rf"), v("buf"), u64(0), u64(64), v("got")), e.n(0))),
         # A directory is not a regular file; a missing file does not open.
         must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
