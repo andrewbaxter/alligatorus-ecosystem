@@ -9,7 +9,9 @@ its `valueAsNumber` is set: a number's text without libc's stdio, whose FILE mac
 which a browser does not provide), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
-body's `data-key` attribute (tests/web/webidl-events-test-closure-llvm.att)."""
+body's `data-key` attribute. A third listener (`click`, setting `data-click`) is registered and its handle released
+before `_start` returns: the body still holds the JS function, whose call must throw a JS Error and never reach the
+destroyed closure (tests/web/webidl-events-test-closure-llvm.att)."""
 
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -52,10 +54,12 @@ HANDLES = [
     ("num_h", "HTMLInputElement"),
     ("lis_h", "EventListener"),
 ]
-STRINGS = ["canvas", "pointerdown", "keydown", "data-key", "data-p", "data-q", "input", "number"]
+STRINGS = ["canvas", "pointerdown", "keydown", "click", "data-key", "data-p", "data-q", "data-click", "input", "number"]
 
 
-def module(e):
+def module(e, err=None):
+    """`err` "err_pair": a variant that must fail to build, a plain `(call, object)` pair offered as a callback (a
+    callback is only an owned closure moved in by `closure.callback_of`)."""
     top = []
     k = Kit(e)
     k.bind(top)
@@ -183,6 +187,12 @@ def module(e):
         e.let("seq", k.call("h_coalesced", v("pe"))),
         k.call("h_tab_index", caps("body"), e.call(e.fld(k.call("h_seq_len", v("seq")), "wrap"), k.lo("t_i32"))),
     )
+    # registered, then its handle released while the body still holds the JS function: a click must never reach it
+    listener(
+        "on_click",
+        ["body"],
+        k.call("h_set_attr", caps("body"), *text("data-click"), *text("data-click")),
+    )
     listener(
         "on_key",
         ["body"],
@@ -206,6 +216,18 @@ def module(e):
                 e.fld(e.mb.as_(k.gptr("keep"), k.lo("keep_raw")), field),
                 e.call(k.lof("lis_opt", "some"), e.call(e.fld(v("js_" + dep), "move"), e.tup())),
             ),
+        )
+
+    def listen_released(target, event, dep):
+        """Registers the listener closure bound as `dep` for `event`; its JS function handle is not kept: it drops
+        when `_start`'s scope ends (released, its closure destroyed; the JS function the target holds throws when
+        called)."""
+        return e.seq(
+            e.let(
+                "js_" + dep,
+                k.call("h_listener", e.call(k.lof("closure", "callback_of"), e.call(e.fld(v(dep), "move"), e.tup()))),
+            ),
+            k.call("h_listen", target, *text(event), k.some("any_h", v("js_" + dep)), k.none("any_h")),
         )
 
     def number_input():
@@ -238,8 +260,11 @@ def module(e):
                 ),
             ),
             e.let("on_key", e.call(k.lo("on_key_make"), e.rec(e.p("body", body_dup())))),
+            e.let("on_click", e.call(k.lo("on_click_make"), e.rec(e.p("body", body_dup())))),
             listen(v("body"), "pointerdown", "on_down", "down"),
             listen(v("body"), "keydown", "on_key", "key"),
+            listen_released(v("body"), "click", "on_click"),
+            *([e.let("js_pair", k.call("h_listener", e.tup(k.null(), k.null())))] if err == "err_pair" else []),
         ]
 
     start = e.seq(
