@@ -39,7 +39,7 @@ from ..apps import func as func_fn
 from ..eco_mb import p
 from ..llvm.extern import bind_types, llvm_top
 from ..memory import destructor
-from ..target_mb import TargetLlvm, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, up
+from ..target_mb import TargetLlvm, alloc_or_trap, conv, errs_t, lib_func_dep, ptr_at, sys_raw, up
 from . import sqlite, sqlite_raw
 
 FILE = "sqlite-rarray-3.51.atz"
@@ -177,7 +177,7 @@ def _text(e, d, name):
 
 def _raw_arr(e, a):
     """The header of the array `a` (an owned array's borrow), as a pointer."""
-    return _cast(e, 1, e.call(e.fld(a, "raw"), e.tup()), "t_parray")
+    return _cast(e, 1, sys_raw(e, a, up(e, e.fld(e.v("destructor"), "raw_key"), 1)), "t_parray")
 
 
 def _release(e, d):
@@ -647,7 +647,7 @@ def _module_fn(e, x, llvm):
             "t_void",
             True,
             e.seq(
-                e.let("raw_a", e.call(e.fld(e.v("a"), "raw"), e.tup())),
+                e.let("raw_a", sys_raw(e, e.v("a"), up(e, e.fld(e.v("destructor"), "raw_key"), d))),
                 e.let("arr", _cast(e, d, e.v("raw_a"), "t_parray")),
                 # the statement's reference, which SQLite drops through the destructor (also when binding fails)
                 e.mb.set(_at(e, e.v("arr"), "refs"), e.mb.operator_add(_at(e, e.v("arr"), "refs"), e.n(1))),

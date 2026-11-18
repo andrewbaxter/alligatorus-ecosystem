@@ -115,7 +115,7 @@ def module(e, mode=APP):
     # (the element place borrowed shared and matched through the borrow, inside a throwing function taking the record).
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("bv", e.call(e.fld(e.v("vec"), "type"), e.v("t_i8"))))
-    for f in ["type", "new", "own"]:
+    for f in ["type", "new"]:
         top.append(e.let("bv_" + f, e.fld(e.v("bv"), f)))
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
     top.append(e.let("ud", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("Part"), e.s("End")))))
@@ -340,7 +340,7 @@ def module(e, mode=APP):
         return e.mb.labeled(
             "tv",
             e.seq(
-                e.let("sb", e.mb.as_(e.call(lo("bv_new"), e.tup()), lo("bv_own"))),
+                e.let("sb", e.call(lo("bv_new"), e.tup())),
                 e.call(e.fld(e.v("sb"), "push"), e.mb.as_(e.n(7), lo("t_i8"))),
                 e.let("va", e.mb.as_(e.call(lo("uv_new"), e.tup()), lo("uv_own"))),
                 e.call(e.fld(e.v("va"), "push"), e.call(lo("u_part"), e.v("sb"))),
@@ -363,7 +363,7 @@ def module(e, mode=APP):
         return e.mb.labeled(
             "tv2",
             e.seq(
-                e.let("sb", e.mb.as_(e.call(lo("bv_new"), e.tup()), lo("bv_own"))),
+                e.let("sb", e.call(lo("bv_new"), e.tup())),
                 e.call(e.fld(e.v("sb"), "push"), e.mb.as_(e.n(7), lo("t_i8"))),
                 e.let("va", e.mb.as_(e.call(lo("uv_new"), e.tup()), lo("uv_own"))),
                 e.call(e.fld(e.v("va"), "push"), e.call(lo("u_part"), e.v("sb"))),

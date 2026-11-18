@@ -7,6 +7,8 @@ the vecs, one document per line. The module holds one `next` for the reader and 
 sink, shared by both parsers and both writers.
 """
 
+from .. import target_mb as tm
+from ..memory import destructor
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import fn_const_type, int_as
 
@@ -25,9 +27,11 @@ def _byte(e, b):
 def _json_lets(e, top, lib_file, vec_file, t_u8):
     """The parser over the slice reader, the writer over the vec sink, and the byte vec type."""
     top.append(e.let("json", e.import_local("json", lib_file)))
+    # the writers keep their buffers' raw pointers (sys: until a writer holds a loan on its buffer)
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec_file)))
     top.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v(t_u8))))
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
     top.append(e.let("sr", e.fld(e.v("json"), "slice_reader")))
     for f in ["read", "new", "free"]:
@@ -42,7 +46,7 @@ def _json_lets(e, top, lib_file, vec_file, t_u8):
             ),
         )
     )
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
     top.append(
         e.let(
@@ -53,7 +57,7 @@ def _json_lets(e, top, lib_file, vec_file, t_u8):
             ),
         )
     )
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
 
 
@@ -122,7 +126,10 @@ def _body(e, docs, write_byte, t_i32):
         parts.append(
             e.let(
                 f"w{i}",
-                e.call(_lo(e, "jw_new"), e.call(e.fld(e.v(f"v{i}p"), "raw"), e.tup())),
+                e.call(
+                    _lo(e, "jw_new"),
+                    tm.sys_raw(e, e.v(f"v{i}p"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
+                ),
             )
         )
         parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))

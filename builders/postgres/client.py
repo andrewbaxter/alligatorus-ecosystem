@@ -14,12 +14,12 @@ Types:
   Terminate message), `own_conn` its adopting type, `conn_ref` the borrow the functions take (an owned connection
   passes as one). The backend key data (process id, cancellation key) is read and dropped.
 - `bytes` is socket.atz's byte slice: what text is passed as. `buf` is the owned byte vec (themodel-llvm's `bytes`
-  vecinfo) text and column values come back as (`buf_own`, `buf_new`, `buf_ref` its parts).
+  vecinfo) text and column values come back as (`buf_new`, `buf_ref` its parts).
 - `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
   RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
   vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
   `SELECT 1`; empty for an empty query, which has no CommandComplete). `fields` and `rows` are the vecinfos of those
-  vecs (`fields_own`, `fields_ref`, `fields_raw`, `fields_new` and the `rows_*` their parts).
+  vecs (`fields_ref`, `fields_new` and the `rows_*` their parts).
 - The model's types are `t_<Type>` and the union variants `v_<Union>_<variant>` (postgres-proto.atz), `graph` its
   themodel-llvm graph (for `make`), `codec` its inarybay-llvm codec.
 
@@ -45,8 +45,8 @@ Functions (each throws `error`):
 - `server {fields}`: an ErrorResponse: `fields` is the raw handle (`error_fields_raw`: the owned vec's handle,
   released from ownership so it can leave through the exception) of the `ErrorField` vec, each `field {code,
   value}` (severity 'S', SQLSTATE 'C', message 'M', ...) and the `end`: the catcher adopts it (`fields as
-  error_fields_own`) to read and free it, or leaks it. `error_fields` is that vec's vecinfo (`error_fields_own`,
-  `error_fields_ref`, `error_fields_raw`, `error_fields_new` its parts).
+  error_fields_own`) to read and free it, or leaks it. `error_fields` is that vec's vecinfo (`error_fields_ref`,
+  `error_fields_new` its parts; `error_fields_own` and `error_fields_raw` its adopting and under types).
 
 Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
 with a length under the header's own 4 bytes is a `protocol` error.
@@ -56,6 +56,7 @@ domain sockets only), the extended query protocol (Parse/Bind/Execute: no parame
 requests (the backend key data is dropped).
 """
 
+from .. import target_mb as tm
 from ..eco_mb import p
 from ..memory import destructor
 from ..model import inarybay_llvm, themodel, themodel_llvm
@@ -188,15 +189,15 @@ def _slice(e, v):
 
 
 def _new_buf(e, name):
-    return e.let(name, e.mb.as_(e.call(_lo(e, "buf_new"), e.tup()), _lo(e, "buf_own")))
+    return e.let(name, e.call(_lo(e, "buf_new"), e.tup()))
 
 
 def _new_fields(e):
-    return e.mb.as_(e.call(_lo(e, "fields_new"), e.tup()), _lo(e, "fields_own"))
+    return e.call(_lo(e, "fields_new"), e.tup())
 
 
 def _new_rows(e):
-    return e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own"))
+    return e.call(_lo(e, "rows_new"), e.tup())
 
 
 def _next_statement(e):
@@ -344,7 +345,7 @@ def _fns(e):
         "error_fields_raw",
         e.let("r", _read(e, "fields", e.v("body"), e.v("type"))),
         e.let("f", e.fld(e.v("r"), "fields")),
-        e.ret(e.call_m0(e.v("f"), "forget")),
+        e.ret(tm.sys_forget(e, e.v("f"), e.lower(e.fld(e.v("destructor"), "forget_key")))),
     )
     # open(path): the connected socket, a failure as `io`
     fn(
@@ -495,7 +496,7 @@ def _fns(e):
 def module(e):
     top = []
     _TG.imports(e, top, heap=True, libs=("slice", "vec", "option", "union"))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
@@ -537,9 +538,13 @@ def client_body(e):
         ("error_fields", e.call_m(e.fld(k, "lists"), "get", e.s("error_fields"))),
     ]:
         x.append(e.let(name + "_r", info))
-        for part in ["type", "own", "ref", "raw", "new"]:
+        for part in ["type", "ref", "new"]:
             x.append(e.let(f"{name}_{part}", e.call_m0(e.v(name + "_r"), part)))
         x.append(e.let(name, e.v(name + "_type")))
+    # the error fields leave through the exception as their vec's under (until the payload is owned)
+    x.append(e.let("error_fields_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("error_fields_type"))))
+    for part in ["own", "raw"]:
+        x.append(e.let("error_fields_" + part, e.fld(e.v("error_fields_parts"), part)))
     for name in ["bytes", "bytes_of", "socket", "socket_ref"]:
         x.append(e.let(name, e.fld(e.v("sk"), name)))
     # the error
@@ -597,8 +602,8 @@ def client_body(e):
         lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
     members = ["conn", "own_conn", "conn_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
     members += [
-        f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["own", "ref", "raw", "new"]
-    ]
+        f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["ref", "new"]
+    ] + ["error_fields_own", "error_fields_raw"]
     members += ["buf", "fields", "rows", "error_fields"]
     members += ["t_" + n for n in MODEL_TYPES] + [f"v_{u}_{v}" for u, v in VARIANTS]
     members += [name for name, *_ in fns if name in ("connect", "query", "close")]

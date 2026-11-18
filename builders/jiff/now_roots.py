@@ -41,7 +41,7 @@ def _native(e, now_file):
     for n in ["lib", "m", "entry_t", "t_pv"]:
         x.append(e.let(n, e.fld(v("k"), n)))
     report = [
-        e.let("out", e.mb.as_(e.call(jl("bytes_new"), e.tup()), jl("bytes_own"))),
+        e.let("out", e.call(jl("bytes_new"), e.tup())),
         e.call(e.lower(e.fld(v("now"), "system_report")), e.mb.as_(v("out"), jl("bytes_mut"))),
     ]
     data = e.fld(v("out"), "data")

@@ -58,10 +58,10 @@ def module(e):
     for h in ["node", "a_", "b_"]:
         top.append(e.let("boxed_" + h, e.call_m(e.v("g"), "boxed", e.v(h))))
     for info, parts in [
-        ("points", ["own", "new"]),
-        ("sizes", ["own", "new"]),
-        ("tags", ["own", "new"]),
-        ("bytes", ["own", "new"]),
+        ("points", ["new"]),
+        ("sizes", ["new"]),
+        ("tags", ["new"]),
+        ("bytes", ["new"]),
         ("name_opt", ["some", "none", "ref"]),
         ("node_opt", ["some", "none", "ref"]),
         ("a_opt", ["some", "none", "ref"]),
@@ -86,7 +86,7 @@ def module(e):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def new(info):
-        return mb.as_(e.call(lo(info + "_new"), e.tup()), lo(info + "_own"))
+        return e.call(lo(info + "_new"), e.tup())
 
     def box(handle, value):
         return e.call(e.lower(e.fld(e.v("tml"), "box")), e.tup(lo("g"), lo(handle), value))

@@ -13,7 +13,9 @@ libc is reached through libc-2.42.atz (`size_t` and `ssize_t` its `usize` and `i
 
 from collections import namedtuple
 
+from .. import target_mb as tm
 from ..eco_mb import p
+from ..memory import destructor
 from ..target_mb import conv, ptr_at
 from . import core, kit_native, spec
 
@@ -177,7 +179,7 @@ class Code:
         """The `str` over the first `n` (an i32) bytes of the owned byte vec binding `name`, whose ownership is
         given up (`forget`): its bytes outlive the function (a zone keeps views into what it was read from)."""
         e = self.e
-        return self.str_of(e.fld(e.call(e.fld(e.v(name), "forget"), e.tup()), "data"), n)
+        return self.str_of(e.fld(tm.sys_forget(e, e.v(name), self.lof("destructor", "forget_key")), "data"), n)
 
     def data(self, name):
         return self.e.fld(self.e.v(name), "data")
@@ -236,7 +238,7 @@ def c_path(k, name):
     e = k.e
     path = lambda: e.v("path")  # noqa: E731
     return [
-        e.let(name, e.mb.as_(e.call(k.lo("bytes_new"), e.tup()), k.lo("bytes_own"))),
+        e.let(name, e.call(k.lo("bytes_new"), e.tup())),
         e.let("ci", k.n(0, "i32")),
         k.loop(
             "cpath",
@@ -320,6 +322,8 @@ def module(e, platform):
         e.let("jiff_" + kit_native.NOW, e.import_local("jiff_" + kit_native.NOW, core.file_of(kit_native.NOW))),
         e.let("lib", e.import_local("lib", kit_native.LIB)),
         e.let("jl", e.import_local("jl", kit_native.FILE)),
+        # `kept` gives up a byte vec's ownership (sys: a zone keeps views into what it was read from)
+        e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)),
     ]
     # jiff-llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
     fn_types = {"fn_t_" + f.name for f in spec.fns_for(kit_native.KIT) if f.name not in now_names}

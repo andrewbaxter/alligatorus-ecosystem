@@ -113,8 +113,8 @@ def throw(e, kind, fields=(), offset=None):
 
 
 def bytes_new(e):
-    """In a snippet: an empty owned byte vec of the codec's graph (`bnew`, `bown` host locals)."""
-    return e.mb.as_(e.call(lo(e, "bnew"), e.tup()), lo(e, "bown"))
+    """In a snippet: an empty owned byte vec of the codec's graph (`bnew`, a host local)."""
+    return e.call(lo(e, "bnew"), e.tup())
 
 
 def copy_bytes(e, bind, ptr_expr, n_expr):
@@ -1194,11 +1194,10 @@ def and_(e, x, y):
 
 
 def bytes_lets(e):
-    """Host lets in a constant function (`codec` bound): the byte vec's constructor `bnew` and adopting type `bown`
-    (`bytes_new`)."""
+    """Host lets in a constant function (`codec` bound): the byte vec's constructor `bnew` (`bytes_new`) and type
+    `btype`."""
     return [
         e.let("bnew", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "new")),
-        e.let("bown", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "own")),
         e.let("btype", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "type")),
     ]
 

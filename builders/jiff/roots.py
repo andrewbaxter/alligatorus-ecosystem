@@ -271,7 +271,7 @@ def native(e, area):
     if any(spec.is_printer(spec.fn_named(c.fn)) for c, _ in part_cases(*area)):
         # the buffer the printers append to, owned by each chunk function
         def out():
-            return e.let("out", e.mb.as_(e.call(body._jl("bytes_new"), e.tup()), body._jl("bytes_own")))
+            return e.let("out", e.call(body._jl("bytes_new"), e.tup()))
 
         chunks = [[out(), *c] for c in chunks]
     bodies = [e.seq(main_block(c)) for c in chunks]

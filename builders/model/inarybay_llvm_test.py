@@ -77,7 +77,7 @@ class Values:
     def vec(self, info, elems):
         e, lo = self.e, self.lo
         v = self.fresh()
-        self.stmts.append(e.let(v, e.mb.as_(e.call(lo(info + "_new"), e.tup()), lo(info + "_own"))))
+        self.stmts.append(e.let(v, e.call(lo(info + "_new"), e.tup())))
         for x in elems:
             self.stmts.append(e.call(e.fld(e.v(v), "push"), x))
         return e.v(v)
@@ -185,10 +185,8 @@ def module(e, part="test"):
         for et in list_types(m):
             info = list_info(name, et)
             top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-            for lp in ["own", "new"]:
-                top.append(e.let(info + "_" + lp, e.call_m0(e.v(info), lp)))
-        for bp in ["own", "new"]:
-            top.append(e.let(f"bytes_{name}_{bp}", e.call_m0(e.v("bytes_" + name), bp)))
+            top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
+        top.append(e.let(f"bytes_{name}_new", e.call_m0(e.v("bytes_" + name), "new")))
 
     ibl = lambda n: e.lower(e.fld(e.v("ibl"), n))
 
@@ -259,7 +257,7 @@ def module(e, part="test"):
         checks.append(
             caught(
                 e.seq(
-                    e.let(rb, mb.as_(e.call(lo(f"bytes_{case}_new"), e.tup()), lo(f"bytes_{case}_own"))),
+                    e.let(rb, e.call(lo(f"bytes_{case}_new"), e.tup())),
                     *[e.call(e.fld(e.v(rb), "push"), mb.as_(e.n(b), lo("t_u8"))) for b in data],
                     e.let(rr, read(case, e.v(rb))),
                     check(mb.as_(e.b(False), lo("t_i1"))),

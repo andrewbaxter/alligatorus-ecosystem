@@ -250,14 +250,13 @@ class Suite:
                     top.append(e.let(f"{name}_{part}_{u}", e.fld(k, f"{name}_{part}_{u}")))
             self.boxed[name] = boxed_types(m)
             top.append(e.let("bytes_" + name, e.call_m0(e.v("g_" + name), "bytes")))
-            for part in ["own", "new", "ref"]:
+            for part in ["new", "ref"]:
                 top.append(e.let(f"bytes_{name}_{part}", e.call_m0(e.v("bytes_" + name), part)))
             lists, options = collect_types(m)
             for et in lists:
                 info = list_info(name, et)
                 top.append(e.let(info, e.call_m(e.v("g_" + name), "list", m.ref(("list", et)))))
-                for part in ["own", "new"]:
-                    top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
+                top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
             for et in options:
                 info = option_info(name, et)
                 top.append(e.let(info, e.call_m(e.v("g_" + name), "option", m.ref(("option", et)))))
@@ -411,7 +410,7 @@ class Case:
 
     def bytes_new(self):
         e = self.e
-        return e.mb.as_(e.call(self.lo(f"bytes_{self.m.name}_new"), e.tup()), self.lo(f"bytes_{self.m.name}_own"))
+        return e.call(self.lo(f"bytes_{self.m.name}_new"), e.tup())
 
     def move(self, name):
         return self.e.call(self.e.fld(self.e.v(name), "move"), self.e.tup())
@@ -511,7 +510,7 @@ class Case:
         if t_[0] == "list":
             info = list_info(m.name, t_[1])
             name = self.fresh("list")
-            stmts = [e.let(name, e.mb.as_(e.call(self.lo(info + "_new"), e.tup()), self.lo(info + "_own")))]
+            stmts = [e.let(name, e.call(self.lo(info + "_new"), e.tup()))]
             for x in v:
                 xs, xv = self.value(t_[1], x, True)
                 stmts += xs

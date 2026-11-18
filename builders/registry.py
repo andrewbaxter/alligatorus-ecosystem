@@ -98,6 +98,15 @@ SYS_IMPORTERS = (
         ("net", "socket"),
         # its parser parks the buffers' vecs in its header (until the header is a record of owned fields)
         ("json", "json_target"),
+        # its writers keep their buffers' raw pointers (until a writer holds a loan on its buffer)
+        ("json", "json_two"),
+        # a read zone keeps views into a byte vec whose ownership it gives up (now_native.py `kept`)
+        ("jiff", "now_linux"),
+        ("jiff", "now_wasi"),
+        # its boxes are owned types over its own heap blocks (destructor.owned_of)
+        ("model", "themodel_llvm"),
+        # a server error's fields leave through the exception as the vec's under (client.py `server_error`)
+        ("postgres", "client"),
     }
 )
 

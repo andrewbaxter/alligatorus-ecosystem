@@ -16,7 +16,7 @@ Exports, by the spec's names (spec.py):
 - `fn_t_<name>`, every function's type;
 - `text_to_string` (and its type `fn_t_text_to_string`): a text as a string (a `str` too) in the result union
   `r_text`, after checking its bytes are UTF-8 (the core's `tzif_utf8_valid`), else the error `text_invalid_utf8`;
-- `str_t`, `str_of` (slice-llvm.atz's `slice(u8)`: the text), `bytes_t`, `bytes_own`, `bytes_mut`, `bytes_new`
+- `str_t`, `str_of` (slice-llvm.atz's `slice(u8)`: the text), `bytes_t`, `bytes_mut`, `bytes_new`
   (vec-llvm.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
 
 The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`.
@@ -43,7 +43,7 @@ VEC = "vec-llvm.atz"
 
 # The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
 # types and constructor, the byte.
-TEXT_BINDINGS = ["t_text", "str_of", "bytes_t", "bytes_own", "t_sink", "bytes_new", "t_u8"]
+TEXT_BINDINGS = ["t_text", "str_of", "bytes_t", "t_sink", "bytes_new", "t_u8"]
 # The bundled time zone database's bindings (tzdb.py, made in the setup block, exported): its record type (spec
 # KIT_TYPES `tzdb`), the index's constructing type.
 TZDB_BINDINGS = ["t_tzdb", "tzdb_index_of"]
@@ -220,7 +220,7 @@ def _text_setup(e, out):
     # binary data (spec.KIT_TYPES `bytes`) is a `str` too
     out.append(e.let("t_bytes", e.fld(e.v("str_r"), "type")))
     out.append(e.let("bytes_r", e.call(e.fld(e.v("vec"), "type"), e.v("t_u8"))))
-    for name, field in [("bytes_t", "type"), ("bytes_own", "own"), ("t_sink", "mut"), ("bytes_new", "new")]:
+    for name, field in [("bytes_t", "type"), ("t_sink", "mut"), ("bytes_new", "new")]:
         out.append(e.let(name, e.fld(e.v("bytes_r"), field)))
 
 

@@ -113,10 +113,8 @@ FUNCTIONS = ["type_of", "list_of", "option_of", "option_of_type", "map_of", "box
 INFOS = {
     "vecinfo": [
         ("type", "eval_type"),
-        ("own", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
-        ("raw", "eval_type"),
         ("new", "types_lower_empty"),
     ],
     "optinfo": [
@@ -129,10 +127,8 @@ INFOS = {
     ],
     "mapinfo": [
         ("type", "eval_type"),
-        ("own", "eval_type"),
         ("ref", "eval_type"),
         ("mut", "eval_type"),
-        ("raw", "eval_type"),
         ("new", "types_lower_empty"),
     ],
     "boxinfo": [
@@ -1009,7 +1005,7 @@ def module(e):
     top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
     top.append(e.let("lib", e.import_local("llvm", LLVM_FILE)))
     top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     for name, file_ in LIBS:
         top.append(e.let(name, e.import_local(name, file_)))

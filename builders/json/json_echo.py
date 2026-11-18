@@ -30,7 +30,7 @@ def _json_lets(e, top, lib_file, read, write):
             ),
         )
     )
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("jp_" + f, e.fld(e.v("jp"), f)))
     top.append(
         e.let(
@@ -41,7 +41,7 @@ def _json_lets(e, top, lib_file, read, write):
             ),
         )
     )
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("jw_" + f, e.fld(e.v("jw"), f)))
 
 
