@@ -108,8 +108,6 @@ SYS_IMPORTERS = (
         ("jiff", "now_wasi"),
         # its boxes are owned types over its own heap blocks (destructor.owned_of)
         ("model", "themodel_llvm"),
-        # a server error's fields leave through the exception as the vec's under (client.py `server_error`)
-        ("postgres", "client"),
         # its reader block is adopted (destructor.type) and its parser and writer keep raw pointers to the block and
         # the buffer (until the json reader is an owned type and a writer holds a loan on its buffer)
         ("editor", "editor_json"),
@@ -166,6 +164,7 @@ PROJECTS = {
         ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", ("app",)),
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
+        ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
         ("llvm-data-test.atz", "llvm_data_test", ()),
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
