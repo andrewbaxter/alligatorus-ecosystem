@@ -32,10 +32,12 @@ replaces the deadline. Operations that refer to nothing the caller holds are own
 - `fs_open(path, flags, mode)` (awaited with `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the
   owned file or `err` the status; a result not taken closes with the operation), `fs_fstat(file)` (the size of a
   regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, data, len, offset)` (copied);
-- `resolve(host, port)` (`uv_getaddrinfo` on the thread pool over the NUL-terminated `host`, a name or a numeric
-  address, and the decimal `port` as the service, stream sockets of any family; awaited with
-  `resolve_ready`/`resolve_take`: a `resolved` union, `addrs` holding the owned address list or `err` the status, a
-  `uv.e_ai_*` code when the name does not resolve; a list not taken is freed with the operation).
+- `resolve(host, port, ms)` (`uv_getaddrinfo` on the thread pool over the NUL-terminated `host`, a name or a numeric
+  address, and the decimal `port` as the service, stream sockets of any family, within `ms` milliseconds; awaited
+  with `resolve_ready`/`resolve_take`: a `resolved` union, `addrs` holding the owned address list or `err` the
+  status, a `uv.e_ai_*` code when the name does not resolve, `uv.e_timedout` past the deadline (released then, the
+  request is cancelled if the thread pool has not started it; a lookup already running finishes and its list is
+  freed); a list not taken is freed with the operation).
 Operations that use memory or a handle the caller owns are pending values. Each constructor is a lifetime function
 (`lifetimes.call_of`): the resources it is given are borrowed inputs, and the owned pending value it returns holds a
 loan on each (a buffer the operation fills mutably, a stream or event shared) until it is dropped, so the checker
@@ -246,6 +248,7 @@ EXPORTS = [
     ("file_ref", "file_ref"),
     ("buf", "buf_t"),
     ("buf_ref", "buf_ref"),
+    ("buf_mut", "buf_mut"),
     ("event", "event_t"),
     ("event_ref", "event_ref"),
 ]
@@ -1791,8 +1794,8 @@ def module(e):
     k.dep(
         top,
         "ex_resolve",
-        ["host", "port"],
-        ["t_pu8", "t_i32"],
+        ["host", "port", "ms"],
+        ["t_pu8", "t_i32", "t_u64"],
         "resolve_t",
         let("o", call("ex_op_new", uv("uv_req_size", kon("req_getaddrinfo")))),
         uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
@@ -1817,7 +1820,8 @@ def module(e):
             ),
             k.set(op(v("o"), "cancel"), k.null()),
         ),
-        k.ret(e.mb.as_(v("o"), k.lo("own_resolve"))),
+        # past the deadline the resolve is ready with `uv.e_timedout`; releasing it cancels it while still queued
+        k.ret(e.mb.as_(call("ex_op_arm", v("o"), v("ms")), k.lo("own_resolve"))),
     )
     # A connect request completes with a status, as a write does (`ex_on_write`); it is never cancelled: released,
     # it runs on, and closing the stream completes it.
