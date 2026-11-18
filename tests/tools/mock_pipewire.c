@@ -39,12 +39,21 @@ static struct pw_buffer *pending_audio, *pending_midi;
 void *pw_stream_dequeue_buffer(void *s) { return s == audio_stream ? pending_audio : pending_midi; }
 int pw_stream_queue_buffer(void *s, struct pw_buffer *b) { return 0; }
 
-// --- buffers
+// --- buffers: every block the mock allocates is recorded and freed when the checks end (the synth is linked with
+// the heap balance check: the count must be back to zero when main returns)
+static void *allocs[64];
+static int n_allocs;
+static void *mock_alloc(size_t n) {
+    void *p = calloc(1, n);
+    if (n_allocs < 64) allocs[n_allocs++] = p; else { printf("FAIL: mock allocation table full\n"); failures++; }
+    return p;
+}
+static void mock_free_all(void) { while (n_allocs > 0) free(allocs[--n_allocs]); }
 static struct pw_buffer *make_buffer(void *data, uint32_t maxsize, uint64_t requested) {
-    struct pw_buffer *pb = calloc(1, sizeof *pb);
-    struct spa_buffer *sb = calloc(1, sizeof *sb);
-    struct spa_data *sd = calloc(1, sizeof *sd);
-    struct chunk *ch = calloc(1, sizeof *ch);
+    struct pw_buffer *pb = mock_alloc(sizeof *pb);
+    struct spa_buffer *sb = mock_alloc(sizeof *sb);
+    struct spa_data *sd = mock_alloc(sizeof *sd);
+    struct chunk *ch = mock_alloc(sizeof *ch);
     sd->data = data; sd->maxsize = maxsize; sd->chunk = ch;
     sb->n_datas = 1; sb->datas = sd;
     pb->buffer = sb; pb->requested = requested;
@@ -52,7 +61,7 @@ static struct pw_buffer *make_buffer(void *data, uint32_t maxsize, uint64_t requ
 }
 // spa_pod sequence with one control: header {size,type=16}{unit,pad}; control {offset,type}{pod size,pod type}{payload}
 static struct pw_buffer *midi_buffer_raw(uint8_t status, uint8_t note, uint8_t vel) {
-    uint8_t *m = calloc(1, 64);
+    uint8_t *m = mock_alloc(64);
     uint32_t *w = (uint32_t *)m;
     w[1] = 16;                 // sequence type
     w[0] = 8 + 16 + 8;         // body size: unit/pad(8) + control(8+8+pad(3->8))
@@ -62,7 +71,7 @@ static struct pw_buffer *midi_buffer_raw(uint8_t status, uint8_t note, uint8_t v
     return make_buffer(m, 64, 0);
 }
 static struct pw_buffer *midi_buffer_ump(uint32_t word) {
-    uint8_t *m = calloc(1, 64);
+    uint8_t *m = mock_alloc(64);
     uint32_t *w = (uint32_t *)m;
     w[1] = 16; w[0] = 8 + 16 + 8;
     w[4] = 0; w[5] = 4;        // type = ump (4)
@@ -115,6 +124,7 @@ static int run_checks(void) {
     audio_process(NULL);
     silent = 1; for (int i = 0; i < 480; i++) if (out[i] != 0.0f) silent = 0;
     CHECK(silent, "velocity-0 note-on is note-off");
+    mock_free_all();
     return failures;
 }
 int pw_main_loop_run(void *l) { return run_checks(); }

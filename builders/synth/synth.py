@@ -165,6 +165,50 @@ def _events(e, cx, bind, name, process):
     )
 
 
+def _with_streams(e, body):
+    """A callback's body: `body` with `ss` the streams record borrowed from the global (none before `main` sets it
+    and after the loop ends: the callback does nothing)."""
+    return e.match_of(_streams_cell(e), "ss", None, e.p("some", body), e.p("none", e.seq()))
+
+
+def _streams_cell(e):
+    """The global's place: the option of the streams record."""
+    return e.fld(e.mb.as_(e.call(_lo(e, "g_streams"), e.tup()), _lo(e, "cell_raw")), "st")
+
+
+def _stream_new(e, stream, props, media, category, role, name, events):
+    """Statements: the owned properties `props` (media type, category and role) and the owned stream `stream` named
+    `name` over them (moved in) with the events `events`, on the loop `l`."""
+    return [
+        e.let(
+            props,
+            _call_fn_tup(
+                e,
+                "properties_new",
+                _lo(e, "s_media_type"),
+                _lo(e, media),
+                _lo(e, "s_media_category"),
+                _lo(e, category),
+                _lo(e, "s_media_role"),
+                _lo(e, role),
+                _lo(e, "nullp"),
+            ),
+        ),
+        e.let(
+            stream,
+            _call_fn_tup(
+                e,
+                "stream_new",
+                e.v("l"),
+                _lo(e, name),
+                e.call(e.fld(e.v(props), "move"), e.tup()),
+                _lo(e, events),
+                _lo(e, "nullp"),
+            ),
+        ),
+    ]
+
+
 def _pw_t(e, refs, name):
     return e.call_m(refs("pw"), name, e.tup())
 
@@ -180,6 +224,33 @@ def module(e, mode):
     setup.append(e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll"))))
     setup.append(e.let("t_pv", e.call_m(e.v("llvm"), "ptr", e.fld(e.v("llvm"), "void"))))
     setup.append(e.let("t_events", _pw_t(e, _refs_top(e), "pw_stream_events")))
+    setup.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    setup.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    setup.append(
+        e.let(
+            "streams_r",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(
+                    e.p(
+                        "fields",
+                        e.rec(
+                            e.p("audio", _pw_t(e, _refs_top(e), "stream")),
+                            e.p("midi", _pw_t(e, _refs_top(e), "stream")),
+                        ),
+                    )
+                ),
+            ),
+        )
+    )
+    setup.append(e.let("streams_new", e.fld(e.v("streams_r"), "new")))
+    setup.append(e.let("streams_opt", e.call(e.fld(e.v("option"), "type"), e.fld(e.v("streams_r"), "type"))))
+    setup.append(e.let("streams_some", e.fld(e.v("streams_opt"), "some")))
+    setup.append(e.let("streams_none", e.fld(e.v("streams_opt"), "none")))
+    setup.append(
+        e.let("cell_s", e.call(e.fld(e.v("llvm"), "record"), e.rec(e.p("st", e.fld(e.v("streams_opt"), "type")))))
+    )
+    setup.append(e.let("cell_raw", e.fld(e.call(e.fld(e.v("record"), "over"), e.v("cell_s")), "raw")))
     # The control pointer type: a sequence's end (its `next`) is compared against the control cursor as one.
     setup.append(
         e.let(
@@ -259,18 +330,12 @@ def module(e, mode):
     for fn in [
         "pw_init",
         "pw_deinit",
-        "pw_main_loop_new",
         "pw_main_loop_get_loop",
         "pw_main_loop_run",
-        "pw_stream_new_simple",
         "pw_stream_connect",
-        "pw_properties_new",
-        "main_loop",
-        "stream",
-        "properties",
-        "own_main_loop",
-        "own_stream",
-        "own_properties",
+        "main_loop_new",
+        "properties_new",
+        "stream_new",
         "direction_input",
         "direction_output",
         "id_any",
@@ -286,8 +351,16 @@ def module(e, mode):
     for g in ["g_phase", "g_inc", "g_gate"]:
         _global(e, cx, g, g, "t_f64", _init(e, "float", e.n(0)))
     _global(e, cx, "g_note", "g_note", "t_u32", _init(e, "int", e.n(0)))
-    _global(e, cx, "g_audio_stream", "g_audio_stream", "t_pv", None)
-    _global(e, cx, "g_midi_stream", "g_midi_stream", "t_pv", None)
+    # The one global holding the streams: a static block of an option of the owned record of both (set once they
+    # are connected, before the loop runs; none again after it ends, which destroys them)
+    _def_value(
+        e,
+        cx,
+        "g_streams",
+        e.call(
+            e.fld(_refs_top(e)("llvm"), "alloc_dep"), e.rec(e.p("name", e.s("g_streams")), e.p("ty", e.v("cell_s")))
+        ),
+    )
 
     _cstr(e, cx, "s_media_type", "media.type")
     _cstr(e, cx, "s_audio", "Audio")
@@ -308,92 +381,95 @@ def module(e, mode):
         ["data"],
         ["t_pv"],
         "t_void",
-        e.seq(
-            e.let("buf", _call_fn(e, "dequeue_audio", _lo(e, "g_audio_stream"))),
-            e.if_only(
-                e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_audio")),
-                e.seq(
-                    e.let("datas", _pf(e, e.v("buf"), "buffer", "datas")),
-                    e.let("out", _pf(e, e.v("datas"), "data")),
-                    e.if_only(
-                        e.mb.operator_ne(e.v("out"), _lo(e, "null_ppayload_audio")),
-                        e.seq(
-                            e.let(
-                                "maxframes",
-                                e.mb.operator_div(_pf(e, e.v("datas"), "maxsize"), e.n(4)),
-                            ),
-                            e.let("req", _pf(e, e.v("buf"), "requested")),
-                            e.let(
-                                "n0",
-                                e.if_else(
-                                    e.eq(e.v("req"), e.n(0)),
-                                    e.v("maxframes"),
-                                    int_as(
-                                        e,
-                                        e.v("req"),
-                                        e.lower(_ty(e, _refs_top(e), "t_u32")),
+        _with_streams(
+            e,
+            e.seq(
+                e.let("buf", _call_fn(e, "dequeue_audio", e.fld(e.v("ss"), "audio"))),
+                e.if_only(
+                    e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_audio")),
+                    e.seq(
+                        e.let("datas", _pf(e, e.v("buf"), "buffer", "datas")),
+                        e.let("out", _pf(e, e.v("datas"), "data")),
+                        e.if_only(
+                            e.mb.operator_ne(e.v("out"), _lo(e, "null_ppayload_audio")),
+                            e.seq(
+                                e.let(
+                                    "maxframes",
+                                    e.mb.operator_div(_pf(e, e.v("datas"), "maxsize"), e.n(4)),
+                                ),
+                                e.let("req", _pf(e, e.v("buf"), "requested")),
+                                e.let(
+                                    "n0",
+                                    e.if_else(
+                                        e.eq(e.v("req"), e.n(0)),
+                                        e.v("maxframes"),
+                                        int_as(
+                                            e,
+                                            e.v("req"),
+                                            e.lower(_ty(e, _refs_top(e), "t_u32")),
+                                        ),
                                     ),
                                 ),
-                            ),
-                            e.let(
-                                "n",
-                                e.if_else(
-                                    e.mb.operator_gt(e.v("n0"), e.v("maxframes")),
-                                    e.v("maxframes"),
-                                    e.v("n0"),
+                                e.let(
+                                    "n",
+                                    e.if_else(
+                                        e.mb.operator_gt(e.v("n0"), e.v("maxframes")),
+                                        e.v("maxframes"),
+                                        e.v("n0"),
+                                    ),
                                 ),
-                            ),
-                            e.foreach(
-                                e.call(
-                                    _lo(e, "range_u32"),
+                                e.foreach(
                                     e.call(
-                                        e.fld(e.v("n"), "wrap"),
-                                        e.lower(_ty(e, _refs_top(e), "t_u32")),
-                                    ),
-                                ),
-                                "i",
-                                e.seq(
-                                    e.let(
-                                        "sv",
-                                        e.mb.operator_mul(
-                                            _call_fn(e, "sin", _lo(e, "g_phase")),
-                                            _lo(e, "g_gate"),
-                                        ),
-                                    ),
-                                    _set(
-                                        e,
-                                        tm.ptr_at(e, e.v("out"), e.v("i")),
+                                        _lo(e, "range_u32"),
                                         e.call(
-                                            e.fld(e.v("sv"), "to_float"),
-                                            e.lower(_ty(e, _refs_top(e), "t_f32")),
+                                            e.fld(e.v("n"), "wrap"),
+                                            e.lower(_ty(e, _refs_top(e), "t_u32")),
                                         ),
                                     ),
-                                    _set(
-                                        e,
-                                        _lo(e, "g_phase"),
-                                        e.mb.operator_add(_lo(e, "g_phase"), _lo(e, "g_inc")),
-                                    ),
-                                    e.if_only(
-                                        e.mb.operator_gt(_lo(e, "g_phase"), e.n(TWO_PI)),
+                                    "i",
+                                    e.seq(
+                                        e.let(
+                                            "sv",
+                                            e.mb.operator_mul(
+                                                _call_fn(e, "sin", _lo(e, "g_phase")),
+                                                _lo(e, "g_gate"),
+                                            ),
+                                        ),
+                                        _set(
+                                            e,
+                                            tm.ptr_at(e, e.v("out"), e.v("i")),
+                                            e.call(
+                                                e.fld(e.v("sv"), "to_float"),
+                                                e.lower(_ty(e, _refs_top(e), "t_f32")),
+                                            ),
+                                        ),
                                         _set(
                                             e,
                                             _lo(e, "g_phase"),
-                                            e.mb.operator_sub(_lo(e, "g_phase"), e.n(TWO_PI)),
+                                            e.mb.operator_add(_lo(e, "g_phase"), _lo(e, "g_inc")),
+                                        ),
+                                        e.if_only(
+                                            e.mb.operator_gt(_lo(e, "g_phase"), e.n(TWO_PI)),
+                                            _set(
+                                                e,
+                                                _lo(e, "g_phase"),
+                                                e.mb.operator_sub(_lo(e, "g_phase"), e.n(TWO_PI)),
+                                            ),
                                         ),
                                     ),
                                 ),
+                                e.let("chunk", _pf(e, e.v("datas"), "chunk")),
+                                _set(e, _pf(e, e.v("chunk"), "offset"), e.n(0)),
+                                _set(
+                                    e,
+                                    _pf(e, e.v("chunk"), "size"),
+                                    e.mb.operator_mul(e.v("n"), e.n(4)),
+                                ),
+                                _set(e, _pf(e, e.v("chunk"), "stride"), e.n(4)),
                             ),
-                            e.let("chunk", _pf(e, e.v("datas"), "chunk")),
-                            _set(e, _pf(e, e.v("chunk"), "offset"), e.n(0)),
-                            _set(
-                                e,
-                                _pf(e, e.v("chunk"), "size"),
-                                e.mb.operator_mul(e.v("n"), e.n(4)),
-                            ),
-                            _set(e, _pf(e, e.v("chunk"), "stride"), e.n(4)),
                         ),
+                        _call_fn_tup(e, "queue_audio", e.fld(e.v("ss"), "audio"), e.v("buf")),
                     ),
-                    _call_fn_tup(e, "queue_audio", _lo(e, "g_audio_stream"), e.v("buf")),
                 ),
             ),
         ),
@@ -478,58 +554,61 @@ def module(e, mode):
         ["data"],
         ["t_pv"],
         "t_void",
-        e.seq(
-            e.let("buf", _call_fn(e, "dequeue_midi", _lo(e, "g_midi_stream"))),
-            e.if_only(
-                e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_midi")),
-                e.seq(
-                    e.let("seqp", _pf(e, e.v("buf"), "buffer", "datas", "data")),
-                    e.if_only(
-                        e.mb.operator_ne(e.v("seqp"), _lo(e, "null_ppayload_midi")),
+        _with_streams(
+            e,
+            e.seq(
+                e.let("buf", _call_fn(e, "dequeue_midi", e.fld(e.v("ss"), "midi"))),
+                e.if_only(
+                    e.mb.operator_ne(e.v("buf"), _lo(e, "null_pbuf_midi")),
+                    e.seq(
+                        e.let("seqp", _pf(e, e.v("buf"), "buffer", "datas", "data")),
                         e.if_only(
-                            e.eq(
-                                e.fld(_pf(e, e.v("seqp"), "pod"), "type"),
-                                _lo(e, "pod_type_sequence"),
-                            ),
-                            e.seq(
-                                e.let(
-                                    "end",
-                                    tm.conv(
-                                        e,
-                                        _lo(e, "ptr_cast"),
-                                        _pf(e, e.v("seqp"), "next"),
-                                        _lo(e, "t_pctrl"),
-                                    ),
+                            e.mb.operator_ne(e.v("seqp"), _lo(e, "null_ppayload_midi")),
+                            e.if_only(
+                                e.eq(
+                                    e.fld(_pf(e, e.v("seqp"), "pod"), "type"),
+                                    _lo(e, "pod_type_sequence"),
                                 ),
-                                e.let("c", _pf(e, e.v("seqp"), "controls")),
-                                e.mb.labeled(
-                                    "scan",
-                                    e.foreach(
-                                        _lo(e, "loop"),
-                                        "_",
-                                        e.seq(
-                                            e.if_only(
-                                                e.mb.operator_gt(
-                                                    e.mb.operator_add(e.v("c"), e.n(1)),
-                                                    e.v("end"),
+                                e.seq(
+                                    e.let(
+                                        "end",
+                                        tm.conv(
+                                            e,
+                                            _lo(e, "ptr_cast"),
+                                            _pf(e, e.v("seqp"), "next"),
+                                            _lo(e, "t_pctrl"),
+                                        ),
+                                    ),
+                                    e.let("c", _pf(e, e.v("seqp"), "controls")),
+                                    e.mb.labeled(
+                                        "scan",
+                                        e.foreach(
+                                            _lo(e, "loop"),
+                                            "_",
+                                            e.seq(
+                                                e.if_only(
+                                                    e.mb.operator_gt(
+                                                        e.mb.operator_add(e.v("c"), e.n(1)),
+                                                        e.v("end"),
+                                                    ),
+                                                    e.mb.return_label("scan"),
                                                 ),
-                                                e.mb.return_label("scan"),
+                                                e.let("st", _conv(e, "t_u32", e.n(0))),
+                                                e.let("note", _conv(e, "t_u32", e.n(0))),
+                                                e.let("vel", _conv(e, "t_u32", e.n(0))),
+                                                e.let("have", _conv(e, "t_u32", e.n(0))),
+                                                e.let("ctype", _pf(e, e.v("c"), "type")),
+                                                midi_event,
+                                                note_event,
+                                                _set(e, e.v("c"), _pf(e, e.v("c"), "next")),
                                             ),
-                                            e.let("st", _conv(e, "t_u32", e.n(0))),
-                                            e.let("note", _conv(e, "t_u32", e.n(0))),
-                                            e.let("vel", _conv(e, "t_u32", e.n(0))),
-                                            e.let("have", _conv(e, "t_u32", e.n(0))),
-                                            e.let("ctype", _pf(e, e.v("c"), "type")),
-                                            midi_event,
-                                            note_event,
-                                            _set(e, e.v("c"), _pf(e, e.v("c"), "next")),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
+                        _call_fn_tup(e, "queue_midi", e.fld(e.v("ss"), "midi"), e.v("buf")),
                     ),
-                    _call_fn_tup(e, "queue_midi", _lo(e, "g_midi_stream"), e.v("buf")),
                 ),
             ),
         ),
@@ -547,92 +626,14 @@ def module(e, mode):
         "t_i32",
         e.seq(
             _call_fn_tup(e, "pw_init", _lo(e, "nullp"), _lo(e, "nullp")),
-            # The PipeWire objects live in this block: at its end the streams are destroyed, then the loop, before
-            # pw_deinit. The streams take ownership of their properties.
+            # The PipeWire objects live in this block: the streams in the global from before the loop runs until it
+            # ends (none again then: destroyed), then the loop at the block's end, before pw_deinit. The streams take
+            # their properties by move.
             e.seq(
-                e.let(
-                    "mloop",
-                    e.mb.as_(
-                        _call_fn(e, "pw_main_loop_new", _lo(e, "nullp")),
-                        _lo(e, "own_main_loop"),
-                    ),
-                ),
+                e.let("mloop", _call_fn(e, "main_loop_new", _lo(e, "nullp"))),
                 e.let("l", _call_fn(e, "pw_main_loop_get_loop", e.v("mloop"))),
-                e.let(
-                    "aprops",
-                    e.mb.as_(
-                        _call_fn_tup(
-                            e,
-                            "pw_properties_new",
-                            _lo(e, "s_media_type"),
-                            _lo(e, "s_audio"),
-                            _lo(e, "s_media_category"),
-                            _lo(e, "s_playback"),
-                            _lo(e, "s_media_role"),
-                            _lo(e, "s_music"),
-                            _lo(e, "nullp"),
-                        ),
-                        _lo(e, "own_properties"),
-                    ),
-                ),
-                e.let(
-                    "astream",
-                    e.mb.as_(
-                        _call_fn_tup(
-                            e,
-                            "pw_stream_new_simple",
-                            e.v("l"),
-                            _lo(e, "s_aname"),
-                            e.call(e.fld(e.v("aprops"), "forget"), e.tup()),
-                            _lo(e, "g_audio_events"),
-                            _lo(e, "nullp"),
-                        ),
-                        _lo(e, "own_stream"),
-                    ),
-                ),
-                # the callbacks reach the stream through the global: its raw pointer, alive while `astream` is
-                _set(
-                    e,
-                    _lo(e, "g_audio_stream"),
-                    e.call(e.fld(e.v("astream"), "raw"), e.tup()),
-                ),
-                e.let(
-                    "mprops",
-                    e.mb.as_(
-                        _call_fn_tup(
-                            e,
-                            "pw_properties_new",
-                            _lo(e, "s_media_type"),
-                            _lo(e, "s_midi"),
-                            _lo(e, "s_media_category"),
-                            _lo(e, "s_capture"),
-                            _lo(e, "s_media_role"),
-                            _lo(e, "s_dsp"),
-                            _lo(e, "nullp"),
-                        ),
-                        _lo(e, "own_properties"),
-                    ),
-                ),
-                e.let(
-                    "mstream",
-                    e.mb.as_(
-                        _call_fn_tup(
-                            e,
-                            "pw_stream_new_simple",
-                            e.v("l"),
-                            _lo(e, "s_mname"),
-                            e.call(e.fld(e.v("mprops"), "forget"), e.tup()),
-                            _lo(e, "g_midi_events"),
-                            _lo(e, "nullp"),
-                        ),
-                        _lo(e, "own_stream"),
-                    ),
-                ),
-                _set(
-                    e,
-                    _lo(e, "g_midi_stream"),
-                    e.call(e.fld(e.v("mstream"), "raw"), e.tup()),
-                ),
+                *_stream_new(e, "astream", "aprops", "s_audio", "s_playback", "s_music", "s_aname", "g_audio_events"),
+                *_stream_new(e, "mstream", "mprops", "s_midi", "s_capture", "s_dsp", "s_mname", "g_midi_events"),
                 _call_fn_tup(
                     e,
                     "pw_stream_connect",
@@ -653,7 +654,23 @@ def module(e, mode):
                     _lo(e, "params_midi"),
                     e.n(1),
                 ),
+                # the callbacks reach the streams through the global
+                _set(
+                    e,
+                    _streams_cell(e),
+                    e.call(
+                        _lo(e, "streams_some"),
+                        e.call(
+                            _lo(e, "streams_new"),
+                            e.rec(
+                                e.p("audio", e.call(e.fld(e.v("astream"), "move"), e.tup())),
+                                e.p("midi", e.call(e.fld(e.v("mstream"), "move"), e.tup())),
+                            ),
+                        ),
+                    ),
+                ),
                 _call_fn(e, "pw_main_loop_run", e.v("mloop")),
+                _set(e, _streams_cell(e), e.call(_lo(e, "streams_none"), e.tup())),
             ),
             _call_fn(e, "pw_deinit", e.tup()),
             e.ret(e.n(0)),
