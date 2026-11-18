@@ -37,10 +37,10 @@ from .text import SINK, TEXT, byte, done, push
 from .time import _jiff_time, dt
 from .time import time as civil_time
 from .timestamp import TS, ts
-from .tz import TIME_ZONE, UNKNOWN, UTC, fixed, off, posix, tzif
+from .tz import KINDS_CALLS, TIME_ZONE, TZ_REF, UNKNOWN, UTC, fixed, off, posix, tzif
 from .tzdb import BUNDLED, DATABASE
 from .tzdb import NONE as DB_NONE
-from .zoned import NY, ZONED, zoned
+from .zoned import NY, ZONED_REF, zoned
 
 PRINTER = struct("datetime_printer", ("lowercase", "bool"), ("separator", "i8"), ("precision", O_PRECISION))
 SPAN_PRINTER = struct("span_printer", ("lowercase", "bool"))
@@ -292,7 +292,7 @@ def datetime_printer_timestamp_with_offset_to_string(c):
 
 @fn(
     "datetime_printer_zoned_to_string",
-    [("printer", PRINTER), ("zoned", ZONED), ("w", SINK)],
+    [("printer", PRINTER), ("zoned", ZONED_REF), ("w", SINK)],
     "i64",
     calls=[
         "datetime_printer_datetime_to_string",
@@ -325,10 +325,10 @@ def datetime_printer_zoned_to_string(c):
 
 @fn(
     "datetime_printer_time_zone_to_string",
-    [("printer", PRINTER), ("tz", TIME_ZONE), ("w", SINK)],
+    [("printer", PRINTER), ("tz", TZ_REF), ("w", SINK)],
     "i64",
     fallible=True,
-    calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_len"],
+    calls=["text_print", "offset_print_full_precision", "posix_tz_to_string", "sink_len", *KINDS_CALLS],
 )
 def datetime_printer_time_zone_to_string(c):
     """jiff's `print_time_zone`: the IANA name (`UTC`, a TZif zone's), `Etc/Unknown`, a fixed offset in full
@@ -340,11 +340,11 @@ def datetime_printer_time_zone_to_string(c):
                 ("utc", _text(c, "UTC")),
                 ("unknown", _text(c, "Etc/Unknown")),
                 ("fixed", _print(c, "offset_print_full_precision", c.v("k"))),
-                ("posix", _print(c, "posix_tz_to_string", c.v("k"))),
+                ("posix", _print(c, "posix_tz_to_string", c.call("posix_zone_view", c.v("k")))),
                 (
                     "tzif",
                     c.match(
-                        c.get(c.v("k"), "name"),
+                        c.get(c.call("tzif_zone_view", c.v("k")), "name"),
                         [
                             ("some", _print(c, "text_print", c.v("name"))),
                             ("none", c.fail("datetime_printer_time_zone_unnamed")),
@@ -445,7 +445,7 @@ _display(
     "datetime_printer_timestamp_with_offset_to_string",
     [("offset", OFFSET)],
 )
-_display("zoned_to_string", "zoned", ZONED, "datetime_printer_zoned_to_string")
+_display("zoned_to_string", "zoned", ZONED_REF, "datetime_printer_zoned_to_string")
 _display("pieces_to_string", "pieces", PIECES, "datetime_printer_pieces_to_string")
 
 
@@ -660,7 +660,7 @@ def pieces_from_timestamp_offset(c):
     return _pieces_at(c, c.p("offset"), _numeric(c, lambda: c.p("offset")))
 
 
-@fn("pieces_from_zoned", [("zoned", ZONED)], PIECES, calls=["time_zone_iana_name"])
+@fn("pieces_from_zoned", [("zoned", ZONED_REF)], PIECES, calls=["time_zone_iana_name"])
 def pieces_from_zoned(c):
     """`Pieces::from(&Zoned)`: the datetime, the offset, and the zone's IANA name, else its offset, annotated."""
     z = lambda *f: c.get(c.p("zoned"), *f)  # noqa: E731

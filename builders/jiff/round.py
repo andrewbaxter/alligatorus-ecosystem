@@ -89,8 +89,9 @@ def rank(c, unit):
 
 
 def unit_max(c, a, b):
-    """The larger of the units `a()` and `b()` (thunks; `unit_rank` in the calls)."""
-    return c.if_(c.ge(rank(c, a()), rank(c, b())), a(), b())
+    """The larger of the units `a()` and `b()` (thunks; `unit_rank` in the calls): the first arm cast to the unit
+    (`a()` may be read through a borrow)."""
+    return c.if_(c.ge(rank(c, a()), rank(c, b())), c.e.mb.as_(a(), c.ty(UNIT)), b())
 
 
 def k128(c, n):

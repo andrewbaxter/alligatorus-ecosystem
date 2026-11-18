@@ -1,7 +1,7 @@
 """jiff-now-linux.atz: the now area on Linux (now_native.py), through glibc: the clocks are `clock_gettime`
 (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`) into a heap `timespec` (an owned 16-byte vec: the target's structs have no zero
 to bind one on the stack); the platform's zone is the file `/etc/localtime`; a link is `readlink` into a buffer
-doubling from 256 bytes until the target fits (Rust's `fs::read_link`)."""
+doubling from 256 bytes until the target fits (Rust's `fs::read_link`), its first bytes copied out."""
 
 from ..eco_mb import p
 from ..target_mb import ptr_at
@@ -37,9 +37,7 @@ def _bodies(k):
             return ptr_at(e, k.cast(k.data("ts"), "t_i64_p"), e.n(i))
 
         def timespec():
-            reading = k.union(
-                "n_system_clock_reading", "timespec", _system_time(k, field(0), k.wrap(field(1), "i32"))
-            )
+            reading = k.union("n_system_clock_reading", "timespec", _system_time(k, field(0), k.wrap(field(1), "i32")))
             return k.block(
                 *k.fresh_bytes("ts", k.n(16, "i32")),
                 k.libc("clock_gettime", k.n(clock_id, "i32"), k.cast(k.data("ts"), "t_pv")),
@@ -62,11 +60,12 @@ def _bodies(k):
                 "link",
                 e.call_m(e.v("buf"), "zeroed", e.v("cap")),
                 e.mb.set(e.v("got"), k.libc("readlink", k.data("cp"), k.data("buf"), k.wrap(e.v("cap"), "usize"))),
-                k.if_(k.lt(e.v("got"), k.n(0, "isize")), k.leave(k.none("bytes"))),
+                k.if_(k.lt(e.v("got"), k.n(0, "isize")), k.leave(k.none("bytes_buf"))),
                 k.if_(k.lt(got(), e.v("cap")), k.brk("link")),
                 e.mb.set(e.v("cap"), k.add(e.v("cap"), e.v("cap"))),
             ),
-            k.leave(k.some("bytes", k.kept("buf", got()))),
+            *k.head("buf", got()),
+            k.leave(k.some("bytes_buf", e.v("out"))),
         )
 
     return {

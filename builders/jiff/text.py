@@ -7,12 +7,16 @@ The kit functions (`spec.kit_fn`: every kit writes its own body, over its own `t
     text_sub(t, start, end) -> text the bytes `start` to `end` of `t` (`0 <= start <= end <= text_len(t)`)
     sink_push(w, b) -> i64          appends the byte `b` (0 to 255) to `w`; the sink's length after it
     sink_len(w) -> i64              the sink's length (the bytes appended to it, on wat and llvm the buffer's)
+    text_buf_of(t) -> text_buf      an owned copy of `t`'s bytes (spec.BUF_TYPES)
+    text_buf_text(b) -> text        the text of a borrowed buffer (a view while the buffer lives)
+    bytes_buf_of(b) -> bytes_buf    an owned copy of binary data
+    bytes_buf_bytes(b) -> bytes     the bytes of a borrowed buffer (a view while the buffer lives)
 
 The core's own text functions build on them: `text_eq`, and the printers `text_print` (a text's bytes) and
 `text_print_int` (an integer's decimal digits, zero-padded). A printer returns the sink's length when it is done
 (`sink_len`); its public form returns the text it printed (spec.KIT_TYPES)."""
 
-from .spec import I64_MAX, I64_MIN, Case, fn, kit_fn
+from .spec import I64_MAX, I64_MIN, Case, fn, kit_fn, ref_
 
 TEXT = "text"
 SINK = "sink"
@@ -22,6 +26,10 @@ kit_fn("text_byte", [("t", TEXT), ("i", "i64")], "i32")
 kit_fn("text_sub", [("t", TEXT), ("start", "i64"), ("end", "i64")], TEXT)
 kit_fn("sink_push", [("w", SINK), ("b", "i32")], "i64")
 kit_fn("sink_len", [("w", SINK)], "i64")
+kit_fn("text_buf_of", [("t", TEXT)], "text_buf")
+kit_fn("text_buf_text", [("b", ref_("text_buf"))], TEXT)
+kit_fn("bytes_buf_of", [("b", "bytes")], "bytes_buf")
+kit_fn("bytes_buf_bytes", [("b", ref_("bytes_buf"))], "bytes")
 
 
 def byte(c, ch):

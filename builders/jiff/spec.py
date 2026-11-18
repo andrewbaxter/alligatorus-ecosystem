@@ -37,7 +37,13 @@ PRIMS = ["i8", "i16", "i32", "i64", "i128", "f64", "bool"]
 # A kit's public API takes and returns its target's string type where a function's own parameter or result is a
 # `text` (a `text` inside a struct is the kit's own representation), and a function with a `sink` parameter (a
 # printer) returns the text it printed.
-KIT_TYPES = ["text", "sink", "bytes", "tzdb"]
+KIT_TYPES = ["text", "sink", "bytes", "tzdb", "text_buf", "bytes_buf"]
+
+# The owned kit types (docs/jiff.md, Ownership): `text_buf` and `bytes_buf` own a copy of a text's or binary data's
+# bytes (jiff's `String`/`Vec<u8>`: llvm `vec(u8)`, dropped with its owner), made by `text_buf_of`/`bytes_buf_of` and
+# read through the views `text_buf_text`/`bytes_buf_bytes` of a borrow of one (valid while the buffer lives). Where
+# memory is managed (dynamic, js) a buffer is the text or bytes itself and both functions are the identity.
+BUF_TYPES = ["text_buf", "bytes_buf"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
@@ -216,6 +222,107 @@ def is_option(ty):
 def option_inner(ty):
     assert is_option(ty), ty
     return ty[len(OPTION_PREFIX) :]
+
+
+# Borrows (`ref_(ty)`: the type reference `ref_<ty>`), a function parameter's type only: jiff's `&T`, a shared
+# borrow of a value of an owning type (`owns`), which the function reads (fields, `match`, passing it on to another
+# borrow parameter) but never takes; a value it returns or stores is a `clone` of what it reached. An owned binding
+# passes to a borrow parameter as itself (a temporary is bound first). Where memory is managed (dynamic, js) a borrow
+# is the value's type.
+REF_PREFIX = "ref_"
+
+
+def ref_(ty):
+    assert owns(ty), (ty, "a borrow of a type that owns nothing")
+    return REF_PREFIX + ty
+
+
+def is_ref(ty):
+    return ty.startswith(REF_PREFIX) and owns(ty[len(REF_PREFIX) :])
+
+
+def ref_inner(ty):
+    assert is_ref(ty), ty
+    return ty[len(REF_PREFIX) :]
+
+
+# Counted values (`shared_(struct)`: the type reference `shared_<struct>`): jiff's `Arc<T>` of an owned struct, made
+# by the handle's `<handle>_new` (moving the struct in), counted once more by `<handle>_clone` (of a borrow) and read
+# through `<handle>_view` (of a borrow), the kit functions `handle` registers. Where memory is managed (dynamic, js) a
+# counted value is the struct itself.
+SHARED_PREFIX = "shared_"
+# {handle name: Handle}
+HANDLES = {}
+# `view`: the struct `<handle>_view` yields: the owned struct's fields, each buffer as its view (`view_of`), or
+# (`field`) the owned struct's field `field` (owning nothing) alone. `owned_json(v)`: the owned struct's JSON value
+# (a test argument's: checks.py) of the view's JSON value `v` (the expected values compare views).
+Handle = namedtuple("Handle", ["name", "owned", "view", "field", "owned_json"])
+
+
+def shared_(struct_name):
+    assert struct_name in STRUCT_OF, struct_name
+    return SHARED_PREFIX + struct_name
+
+
+def is_shared(ty):
+    return ty.startswith(SHARED_PREFIX) and ty[len(SHARED_PREFIX) :] in STRUCT_OF
+
+
+def shared_inner(ty):
+    assert is_shared(ty), ty
+    return ty[len(SHARED_PREFIX) :]
+
+
+def view_of(ty):
+    """The view type of a counted struct's field type `ty`: a buffer's text or bytes, an option of one an option of
+    that, any other type itself (owning nothing)."""
+    if ty == "text_buf":
+        return "text"
+    if ty == "bytes_buf":
+        return "bytes"
+    if is_option(ty) and option_inner(ty) in BUF_TYPES:
+        return option(view_of(option_inner(ty)))
+    assert not owns(ty), (ty, "a counted struct's field owning more than a buffer")
+    return ty
+
+
+def handle(name, owned, view, field=None, owned_json=lambda v: v):
+    """Registers the handle `name` over the owned struct `owned` (fields of buffers and types owning nothing) read as
+    the struct `view` (Handle), and its kit functions; the counted type reference."""
+    o = struct_named(owned)
+    if field is None:
+        v = struct_named(view)
+        assert [n for n, _ in o.fields] == [n for n, _ in v.fields], (owned, view)
+        assert all(view_of(t) == vt for (_, t), (_, vt) in zip(o.fields, v.fields)), (owned, view)
+    else:
+        assert dict(o.fields)[field] == view and not owns(view), (owned, field, view)
+    assert name not in HANDLES, name
+    HANDLES[name] = Handle(name, owned, view, field, owned_json)
+    ty = shared_(owned)
+    kit_fn(name + "_new", [("value", owned)], ty)
+    kit_fn(name + "_clone", [("h", ref_(ty))], ty)
+    kit_fn(name + "_view", [("h", ref_(ty))], view)
+    return ty
+
+
+def handle_of(ty):
+    """The handle whose counted type is `ty`."""
+    (h,) = [h for h in HANDLES.values() if shared_(h.owned) == ty]
+    return h
+
+
+def owns(ty):
+    """Whether values of the type reference `ty` own something (a buffer or a counted value, held directly or through
+    structs, enum payloads and options): such a value is moved, borrowed (`ref_`) or cloned, never copied."""
+    if ty in BUF_TYPES or is_shared(ty):
+        return True
+    if is_option(ty):
+        return owns(option_inner(ty))
+    if is_enum(ty):
+        return any(t is not None and owns(t) for t in enum_named(ty).payloads.values())
+    if ty in STRUCT_OF:
+        return any(owns(t) for _, t in STRUCT_OF[ty].fields)
+    return False
 
 
 # The value types of the list types (`list_(ty)`: the type reference `list_<ty>`), dynamic-only (see the module docs).
@@ -551,8 +658,13 @@ def types_used():
     refs += [ty for f in FNS for _, ty in f.params] + [f.ret for f in FNS]
     for ty in refs:
         inner = ty
-        while is_option(inner) or is_list(inner):
-            inner = option_inner(inner) if is_option(inner) else list_inner(inner)
+        while is_option(inner) or is_list(inner) or is_ref(inner) or is_shared(inner):
+            if is_ref(inner):
+                inner = ref_inner(inner)
+            elif is_shared(inner):
+                inner = shared_inner(inner)
+            else:
+                inner = option_inner(inner) if is_option(inner) else list_inner(inner)
         assert is_prim(inner) or is_kit_type(inner) or is_enum(inner) or inner in STRUCT_OF, ty
     return refs
 
@@ -561,6 +673,10 @@ def _kit_has(kit, ty):
     """Whether the type reference `ty` exists on the kit `kit`."""
     if is_prim(ty) or is_kit_type(ty):
         return True
+    if is_ref(ty):
+        return _kit_has(kit, ref_inner(ty))
+    if is_shared(ty):
+        return _kit_has(kit, shared_inner(ty))
     if is_option(ty):
         return option_inner(ty) in options_for(kit) and _kit_has(kit, option_inner(ty))
     if is_list(ty):
@@ -667,8 +783,10 @@ assert len(_names) == len(set(_names)), sorted({n for n in _names if _names.coun
 for _f in FNS:
     for _callee in _f.calls:
         fn_named(_callee)
-    # a sink is only ever a parameter
-    assert all(ty != "sink" for ty in [_f.ret] + [t for s in STRUCTS for _, t in s.fields]), _f.name
+    # a sink and a borrow are only ever parameters
+    held = [_f.ret] + [t for s in STRUCTS for _, t in s.fields]
+    held += [t for n in ENUMS for t in n.payloads.values() if t is not None] + OPTIONS + LISTS
+    assert all(ty != "sink" and not is_ref(ty) for ty in held), _f.name
     # a printer returns the sink's length (an i64): its public form returns the printed text (a fallible one's in
     # the result union PRINTER_RESULT)
     assert not is_printer(_f) or _f.ret == "i64", _f.name

@@ -41,12 +41,12 @@ from .offset import OFFSET
 from .round import call_result
 from .spec import I64_MAX, UNIX_EPOCH_SECONDS_MAX, UNIX_EPOCH_SECONDS_MIN, Case, enum, error, fn, option, option_inner
 from .spec import case_ts, case_utc
-from .spec import struct
+from .spec import ref_, struct
 from .text import SINK, TEXT, byte, done, push
 from .timestamp import TS
 from .tz import TIME_ZONE, UTC, fixed
 from .tz import _json as _tz_json
-from .zoned import EST, LORD_HOWE, NY, ZONED, _rust_reg_tz, zoned
+from .zoned import EST, LORD_HOWE, NY, ZONED_REF, _rust_reg_tz, zoned
 
 O_I8, O_I16, O_I32 = option("i8"), option("i16"), option("i32")
 O_OFFSET, O_WEEKDAY, O_TS, O_TZ, O_TEXT, O_DATE = (
@@ -84,6 +84,9 @@ FIELDS = [
     ("iana", O_TEXT, "iana_time_zone", None),
 ]
 BDT = struct("broken_down_time", *[(n, ty) for n, ty, _, _ in FIELDS])
+# a borrowed broken down time (jiff's `&BrokenDownTime`, `&self`): what reads one takes; a setter takes and returns
+# one (jiff's `&mut self`)
+BDT_REF = ref_(BDT)
 FIELD_TYPE = {n: ty for n, ty, _, _ in FIELDS}
 
 # the format string's extension of a directive (jiff's `Extension`), the directive and the position after it (after
@@ -289,21 +292,27 @@ def broken_down_time_from_timestamp(c):
     )
 
 
-@fn("broken_down_time_from_zoned", [("zoned", ZONED)], BDT, calls=["meridiem_from_time", "time_zone_iana_name"])
+@fn(
+    "broken_down_time_from_zoned",
+    [("zoned", ZONED_REF)],
+    BDT,
+    calls=["meridiem_from_time", "time_zone_iana_name", "time_zone_clone"],
+)
 def broken_down_time_from_zoned(c):
-    """`From<&Zoned>`: the civil datetime, the offset, the timestamp, the time zone and its IANA name (if any)."""
+    """`From<&Zoned>`: the civil datetime, the offset, the timestamp, the time zone (cloned) and its IANA name (if
+    any)."""
     z = lambda f: c.get(c.p("zoned"), f)  # noqa: E731
     fields = _datetime_fields(c, lambda: z("datetime"))
     fields = {n: c.some(FIELD_TYPE[n], v) for n, v in fields.items()}
     for name in ["offset", "timestamp"]:
         fields[name] = c.some(FIELD_TYPE[name], z(name))
-    fields["tz"] = c.some(O_TZ, z("time_zone"))
+    fields["tz"] = c.some(O_TZ, c.call("time_zone_clone", z("time_zone")))
     fields["iana"] = c.call("time_zone_iana_name", z("time_zone"))
     return c.ret(c.new(BDT, **{n: fields[n] if n in fields else c.none(ty) for n, ty, _, _ in FIELDS}))
 
 
 def _accessor(field, ty, name):
-    @fn("broken_down_time_" + name, [("tm", BDT)], ty)
+    @fn("broken_down_time_" + name, [("tm", BDT_REF)], ty)
     def gen(c):
         return c.ret(_tm(c, field))
 
@@ -361,7 +370,7 @@ def _weekday_n(c, weekday):
 
 @fn(
     "broken_down_time_to_date_from_iso",
-    [("tm", BDT)],
+    [("tm", BDT_REF)],
     O_DATE,
     fallible=True,
     calls=["iso_week_date_new", "iso_week_date_date"],
@@ -381,7 +390,7 @@ def broken_down_time_to_date_from_iso(c):
 
 @fn(
     "broken_down_time_to_date_from_day_of_year",
-    [("tm", BDT), ("year", "i16")],
+    [("tm", BDT_REF), ("year", "i16")],
     O_DATE,
     fallible=True,
     calls=["date_new", "date_with", "date_with_day_of_year", "date_with_build"],
@@ -399,7 +408,7 @@ def _to_date_from_week(name, field, start, offset_fn, invalid):
 
     @fn(
         name,
-        [("tm", BDT), ("year", "i16")],
+        [("tm", BDT_REF), ("year", "i16")],
         O_DATE,
         fallible=True,
         calls=["date_new", "date_nth_weekday_of_month", "date_day_of_year", offset_fn]
@@ -447,7 +456,7 @@ _to_date_from_week(
 
 @fn(
     "broken_down_time_to_date",
-    [("tm", BDT)],
+    [("tm", BDT_REF)],
     DATE,
     fallible=True,
     calls=[
@@ -509,7 +518,7 @@ def broken_down_time_to_date(c):
     return c.match(_tm(c, "year"), [("some", with_year), ("none", without_year)], bind="y")
 
 
-@fn("broken_down_time_to_time", [("tm", BDT)], TIME, fallible=True, calls=["time_new"])
+@fn("broken_down_time_to_time", [("tm", BDT_REF)], TIME, fallible=True, calls=["time_new"])
 def broken_down_time_to_time(c):
     """`BrokenDownTime::to_time`: midnight's units for those absent, but a unit can't be set while a bigger one is
     absent."""
@@ -556,7 +565,7 @@ def broken_down_time_to_time(c):
 
 @fn(
     "broken_down_time_to_datetime",
-    [("tm", BDT)],
+    [("tm", BDT_REF)],
     DATETIME,
     fallible=True,
     calls=["broken_down_time_to_date", "broken_down_time_to_time", "datetime_from_parts"],
@@ -572,7 +581,7 @@ def broken_down_time_to_datetime(c):
 
 @fn(
     "broken_down_time_to_timestamp",
-    [("tm", BDT)],
+    [("tm", BDT_REF)],
     TS,
     fallible=True,
     calls=["broken_down_time_to_datetime", "offset_to_timestamp"],
@@ -596,7 +605,7 @@ def broken_down_time_to_timestamp(c):
 def _ok_of(name, conversion, ty):
     """`<conversion>().ok()`: the printer's fallback (any error is none)."""
 
-    @fn(name, [("tm", BDT)], ty, calls=[conversion])
+    @fn(name, [("tm", BDT_REF)], ty, calls=[conversion])
     def gen(c):
         result = call_result(c, conversion, c.p("tm"))
         return c.ret(c.match(result, [("ok", c.some(ty, c.v("r"))), ("err", c.none(ty))], bind="r"))
@@ -1105,7 +1114,7 @@ def _dispatch(c, directives, arm):
 
 @fn(
     "strtime_int_item",
-    [("tm", BDT), ("ext", EXT), ("custom", "i32")],
+    [("tm", BDT_REF), ("ext", EXT), ("custom", "i32")],
     INT_ITEM,
     fallible=True,
     calls=DATE_CALLS
@@ -1182,7 +1191,7 @@ def _strs(c):
 
 @fn(
     "strtime_str_item",
-    [("tm", BDT), ("ext", EXT), ("custom", "i32")],
+    [("tm", BDT_REF), ("ext", EXT), ("custom", "i32")],
     STR_ITEM,
     fallible=True,
     calls=["broken_down_time_date_ok", "date_weekday"],
@@ -1222,7 +1231,7 @@ DIRECTIVE_CALLS = (
 
 @fn(
     "strtime_directive",
-    [("tm", BDT), ("ext", EXT), ("custom", "i32"), ("w", SINK)],
+    [("tm", BDT_REF), ("ext", EXT), ("custom", "i32"), ("w", SINK)],
     "i64",
     fallible=True,
     calls=DIRECTIVE_CALLS,
@@ -1482,7 +1491,7 @@ def _format_loop(c, top):
 
 @fn(
     "strtime_format_custom",
-    [("tm", BDT), ("config", CONFIG), ("fmt", TEXT), ("custom", "i32"), ("w", SINK)],
+    [("tm", BDT_REF), ("config", CONFIG), ("fmt", TEXT), ("custom", "i32"), ("w", SINK)],
     "i64",
     fallible=True,
     calls=LOOP_CALLS,
@@ -1495,7 +1504,7 @@ def strtime_format_custom(c):
 
 @fn(
     "broken_down_time_format_with_config",
-    [("tm", BDT), ("config", CONFIG), ("fmt", TEXT), ("w", SINK)],
+    [("tm", BDT_REF), ("config", CONFIG), ("fmt", TEXT), ("w", SINK)],
     "i64",
     fallible=True,
     calls=LOOP_CALLS + ["strtime_format_custom"],
@@ -1505,8 +1514,9 @@ def broken_down_time_format_with_config(c):
     return _format_loop(c, True)
 
 
-def _formatter(name, params, tm, lenient, calls=()):
-    """A format of the broken down time `tm(c)` with the default config (lenient: the types' `strftime`)."""
+def _formatter(name, params, made, lenient, calls=()):
+    """A format of the borrowed parameter `tm`, or (`made`) of the broken down time `made(c)` (bound first: the format
+    borrows it), with the default config (lenient: the types' `strftime`)."""
 
     @fn(
         name,
@@ -1521,14 +1531,16 @@ def _formatter(name, params, tm, lenient, calls=()):
         config = c.call("strtime_config_new")
         if lenient:
             config = c.call("strtime_config_lenient", config, _yes(c))
-        return c.ret(c.call("broken_down_time_format_with_config", tm(c), config, c.p("fmt"), c.p("w")))
+        tm = c.p("tm") if made is None else c.v("tm_made")
+        formatted = c.ret(c.call("broken_down_time_format_with_config", tm, config, c.p("fmt"), c.p("w")))
+        return formatted if made is None else c.seq(c.let("tm_made", made(c)), formatted)
 
 
 # `BrokenDownTime::format` (and `to_string`), the module's `format`
-_formatter("broken_down_time_format", [("tm", BDT), ("fmt", TEXT)], lambda c: c.p("tm"), False)
-_formatter("strtime_format", [("fmt", TEXT), ("tm", BDT)], lambda c: c.p("tm"), False)
+_formatter("broken_down_time_format", [("tm", BDT_REF), ("fmt", TEXT)], None, False)
+_formatter("strtime_format", [("fmt", TEXT), ("tm", BDT_REF)], None, False)
 # the types' `strftime` (jiff's `Display` formats leniently)
-for _type, _ty in [("date", DATE), ("time", TIME), ("datetime", DATETIME), ("timestamp", TS), ("zoned", ZONED)]:
+for _type, _ty in [("date", DATE), ("time", TIME), ("datetime", DATETIME), ("timestamp", TS), ("zoned", ZONED_REF)]:
     _formatter(
         _type + "_strftime",
         [(_type, _ty), ("fmt", TEXT)],

@@ -64,6 +64,14 @@ class Body:
     def struct(self, name):
         return self._lo("s_" + name)
 
+    def ref_type(self, ty):
+        """A borrow is the value (spec.ref_: memory is managed)."""
+        return kit.ty_of(self, ty)
+
+    def shared_type(self, name):
+        """A counted struct is the struct (spec.shared_: memory is managed)."""
+        return self.struct(name)
+
     def union(self, name):
         return self._lo("u_" + name)
 
@@ -103,6 +111,12 @@ class TopBody:
 
     def struct(self, name):
         return self.e.v("s_" + name)
+
+    def ref_type(self, ty):
+        return kit.ty_of(self, ty)
+
+    def shared_type(self, name):
+        return self.struct(name)
 
     def enum_type(self, name):
         return self.e.v("ut_n_" + name)
@@ -151,6 +165,9 @@ def _text_decls(e, x):
     x.append(e.let("u8_new", e.fld(_js(e, "uint8array"), "new")))
     # binary data (spec.KIT_TYPES `bytes`) is a `Uint8Array` too
     x.append(e.let("t_bytes", e.fld(_js(e, "uint8array"), "type")))
+    # the owned buffers (spec.BUF_TYPES) are the texts and bytes themselves: memory is managed
+    x.append(e.let("t_text_buf", e.v("t_text")))
+    x.append(e.let("t_bytes_buf", e.v("t_bytes")))
     _object(e, x, "enc_t", "TextEncoder", [], [p("encode", _fn_t(e, [_js(e, "string")], e.v("t_text")))])
     _object(e, x, "dec_t", "TextDecoder", [], [p("decode", _fn_t(e, [e.v("t_text")], _js(e, "string")))])
     for bind, name, ty in [("enc_new", "TextEncoder", "enc_t"), ("dec_new", "TextDecoder", "dec_t")]:
@@ -313,6 +330,7 @@ def _kit_body(e, f):
         ],
         "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
         "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),
+        **kit.managed_bodies(e, lambda x: [e.ret(x)], lambda name: e.lower(e.v("s_" + name)), v),
         # the record of the kit's data (`_tzdb_data`), each dependency taken as its typed array (a record literal
         # converts values of its field types only)
         "tzdb_bundled": lambda: [

@@ -99,9 +99,6 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
-        # a read zone keeps views into a byte vec whose ownership it gives up (now_native.py `kept`)
-        ("jiff", "now_linux"),
-        ("jiff", "now_wasi"),
         # its boxes are owned types over its own heap blocks (destructor.owned_of)
         ("model", "themodel_llvm"),
     }

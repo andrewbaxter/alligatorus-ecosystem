@@ -43,7 +43,7 @@ def _bodies(k):
         "system_clock": clock(CLOCK_REALTIME, lambda r: r),
         "system_monotonic": clock(CLOCK_MONOTONIC, lambda r: k.some("system_clock_reading", r)),
         "system_zone_default": lambda: k.block(k.leave(k.union("n_system_zone_default_kind", "none"))),
-        "system_read_link": lambda: k.block(k.leave(k.none("bytes"))),
+        "system_read_link": lambda: k.block(k.leave(k.none("bytes_buf"))),
     }
 
 

@@ -2,9 +2,13 @@
 `Offset::to_time_zone` and `Display`), over the offset, posix and tzif areas.
 
 A time zone is the enum `time_zone`: `utc`, `unknown`, `fixed(offset)` (never zero: `TimeZone::fixed` of a zero
-offset is `utc`), `posix(posix_tz)` and `tzif(time_zone_tzif_data)`, the TZif data itself (`bytes`, never
-copied: a view on wat and llvm, which the caller keeps alive as it does a POSIX time zone's text), its parse
-(tzif.py's `tzif`) and its name. The lookups dispatch to the kind's own: tzif.py's and posix.py's.
+offset is `utc`), `posix` and `tzif`, each a counted value (spec.shared_: jiff's `Arc`) owning what it was made
+from, so a zone is never copied but cloned (`time_zone_clone`, counting once more; jiff's `Clone`) or borrowed
+(spec.ref_). A POSIX zone owns its text (`time_zone_posix_owned`) and is read as its parse (posix.py's `posix_tz`,
+whose abbreviations view the text: `posix_zone_view`); a TZif zone owns the TZif data and its name
+(`time_zone_tzif_owned`) and is read as `time_zone_tzif_data` (`tzif_zone_view`): views of them and their parse
+(tzif.py's `tzif`, whose POSIX footer views the data). A constructor copies the text or data it is given (jiff parses
+into owned data). The lookups dispatch to the kind's own: tzif.py's and posix.py's.
 
 jiff's `TimeZoneOffsetInfo` is `time_zone_info`, whose abbreviation is the enum `time_zone_abbreviation`: the text of
 a POSIX or TZif zone's (or `"UTC"`), or the offset of a fixed zone, whose abbreviation jiff prints from the offset
@@ -26,6 +30,8 @@ from .offset import OFFSET
 from .posix import AMBIGUOUS, AMBIGUOUS_PAIR, DST_KIND, O_TRANSITION, TZ, tz_of, tz_text
 from .spec import (
     FIXTURES,
+    handle,
+    ref_,
     OFFSET_TOTAL_SECONDS_MAX,
     UNIX_EPOCH_SECONDS_MAX,
     UNIX_EPOCH_SECONDS_MIN,
@@ -46,7 +52,15 @@ from .tzif import _transitions as tzif_transitions
 O_TEXT = option(TEXT)
 # `name`: none for an unnamed zone (jiff's `tzif_system`: TZif data read from the system without a name)
 TZIF_ZONE = struct("time_zone_tzif_data", ("name", O_TEXT), ("data", BYTES), ("tzif", TZIF))
-TIME_ZONE = enum("time_zone", "utc", "unknown", ("fixed", OFFSET), ("posix", TZ), ("tzif", TZIF_ZONE))
+TZIF_OWNED = struct("time_zone_tzif_owned", ("name", option("text_buf")), ("data", "bytes_buf"), ("tzif", TZIF))
+POSIX_OWNED = struct("time_zone_posix_owned", ("text", "text_buf"), ("tz", TZ))
+TZIF_SHARED = handle("tzif_zone", TZIF_OWNED, TZIF_ZONE)
+POSIX_SHARED = handle("posix_zone", POSIX_OWNED, TZ, field="tz", owned_json=lambda v: {"text": tz_text(v), "tz": v})
+TIME_ZONE = enum("time_zone", "utc", "unknown", ("fixed", OFFSET), ("posix", POSIX_SHARED), ("tzif", TZIF_SHARED))
+# a borrowed time zone (jiff's `&TimeZone`): what reads one takes
+TZ_REF = ref_(TIME_ZONE)
+# the calls `_kinds` makes reading a zone
+KINDS_CALLS = ["posix_zone_view", "tzif_zone_view"]
 ABBREVIATION = enum("time_zone_abbreviation", ("text", TEXT), ("offset", OFFSET))
 INFO = struct("time_zone_info", ("offset", OFFSET), ("abbreviation", ABBREVIATION), ("dst", DST_KIND))
 AMBIGUOUS_TS = struct("ambiguous_timestamp", ("datetime", DATETIME), ("offset", AMBIGUOUS))
@@ -70,19 +84,40 @@ def _zero(c):
 
 
 def _kinds(c, utc, fixed, posix, tzif, unknown=None):
-    """`match tz` (the parameter): `utc()` for UTC and (unless `unknown` is given) the unknown zone, `fixed(z)`,
-    `posix(z)`, `tzif(data, parsed)` with the payload's parts (thunks making fresh expressions)."""
+    """`match tz` (the borrowed parameter): `utc()` for UTC and (unless `unknown` is given) the unknown zone,
+    `fixed(z)`, `posix(z)` (the parse), `tzif(data, parsed)` with the TZif zone's parts (thunks making fresh
+    expressions: the views `KINDS_CALLS`)."""
     z = lambda: c.v("z")  # noqa: E731
+    view = lambda: c.call("tzif_zone_view", z())  # noqa: E731
     return c.match(
         c.p("tz"),
         [
             ("utc", utc()),
             ("unknown", (unknown or utc)()),
             ("fixed", fixed(z)),
-            ("posix", posix(z)),
-            ("tzif", tzif(lambda: c.get(z(), "data"), lambda: c.get(z(), "tzif"))),
+            ("posix", posix(lambda: c.call("posix_zone_view", z()))),
+            ("tzif", tzif(lambda: c.get(view(), "data"), lambda: c.get(view(), "tzif"))),
         ],
         bind="z",
+    )
+
+
+@fn("time_zone_clone", [("tz", TZ_REF)], TIME_ZONE, calls=["posix_zone_clone", "tzif_zone_clone"])
+def time_zone_clone(c):
+    """jiff's `Clone`: the same zone, a counted one counted once more."""
+    z = lambda: c.v("z")  # noqa: E731
+    return c.ret(
+        c.match(
+            c.p("tz"),
+            [
+                ("utc", c.enum(TIME_ZONE, "utc")),
+                ("unknown", c.enum(TIME_ZONE, "unknown")),
+                ("fixed", c.enum(TIME_ZONE, "fixed", z())),
+                ("posix", c.enum(TIME_ZONE, "posix", c.call("posix_zone_clone", z()))),
+                ("tzif", c.enum(TIME_ZONE, "tzif", c.call("tzif_zone_clone", z()))),
+            ],
+            bind="z",
+        )
     )
 
 
@@ -113,32 +148,54 @@ def offset_to_time_zone(c):
     return c.ret(c.call("time_zone_fixed", c.p("offset")))
 
 
-@fn("time_zone_posix", [("text", TEXT)], TIME_ZONE, fallible=True, calls=["posix_tz_parse"])
+@fn(
+    "time_zone_posix",
+    [("text", TEXT)],
+    TIME_ZONE,
+    fallible=True,
+    calls=["text_buf_of", "text_buf_text", "posix_tz_parse", "posix_zone_new"],
+)
 def time_zone_posix(c):
+    """The zone owns a copy of the text, which its parse views."""
+    owned = c.new(POSIX_OWNED, text=c.v("owned"), tz=c.v("parsed"))
+    return _parsed_zone(c, "posix", ("text", "text_buf_of", "text_buf_text", "posix_tz_parse"), owned)
+
+
+def _parsed_zone(c, kind, read, owned):
+    """The body of a zone of the kind `kind` owning what it parses: `read` = (the parameter, the function copying it
+    into an owned buffer, bound `owned`, the function viewing that buffer, the parse of the view, bound `parsed`); the
+    zone made (`<kind>_zone_new`) of `owned`, its owned record over both."""
+    param, copy, view, parse = read
     return c.seq(
-        c.let("parsed", c.call("posix_tz_parse", c.p("text"))), c.ret(c.enum(TIME_ZONE, "posix", c.v("parsed")))
+        c.let("owned", c.call(copy, c.p(param))),
+        c.let("parsed", c.call(parse, c.call(view, c.v("owned")))),
+        c.ret(c.enum(TIME_ZONE, kind, c.call(kind + "_zone_new", owned))),
     )
 
 
-@fn("time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=["tzif_parse"])
+TZIF_CALLS = ["bytes_buf_of", "bytes_buf_bytes", "tzif_parse", "tzif_zone_new"]
+
+
+@fn("time_zone_tzif", [("name", TEXT), ("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS + ["text_buf_of"])
 def time_zone_tzif(c):
-    return _tzif_zone(c, lambda: c.some(O_TEXT, c.p("name")))
+    return _tzif_zone(c, lambda: c.some(option("text_buf"), c.call("text_buf_of", c.p("name"))))
 
 
 def _tzif_zone(c, name):
-    """The body parsing the parameter `data` into a TZif zone named `name()` (an option of the name)."""
-    zone = lambda: c.new(TZIF_ZONE, name=name(), data=c.p("data"), tzif=c.v("parsed"))  # noqa: E731
-    return c.seq(c.let("parsed", c.call("tzif_parse", c.p("data"))), c.ret(c.enum(TIME_ZONE, "tzif", zone())))
+    """The body parsing the parameter `data` into a TZif zone named `name()` (an option of an owned name): the zone
+    owns a copy of the data, which its parse views."""
+    owned = c.new(TZIF_OWNED, name=name(), data=c.v("owned"), tzif=c.v("parsed"))
+    return _parsed_zone(c, "tzif", ("data", "bytes_buf_of", "bytes_buf_bytes", "tzif_parse"), owned)
 
 
-@fn("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=["tzif_parse"])
+@fn("time_zone_tzif_system", [("data", BYTES)], TIME_ZONE, fallible=True, calls=TZIF_CALLS)
 def time_zone_tzif_system(c):
     """jiff's `TimeZone::tzif_system` (crate-private: the system time zone read from a TZif file without a name,
     now.py): the zone without a name."""
-    return _tzif_zone(c, lambda: c.none(O_TEXT))
+    return _tzif_zone(c, lambda: c.none(option("text_buf")))
 
 
-@fn("time_zone_iana_name", [("tz", TIME_ZONE)], O_TEXT)
+@fn("time_zone_iana_name", [("tz", TZ_REF)], O_TEXT, calls=["tzif_zone_view"])
 def time_zone_iana_name(c):
     """A TZif zone's name (none for an unnamed one), `"UTC"` for UTC, else none (the unknown zone's `Etc/Unknown` is
     no IANA name)."""
@@ -149,19 +206,19 @@ def time_zone_iana_name(c):
             lambda: c.some(O_TEXT, c.text_k("UTC")),
             none,
             none,
-            lambda data, parsed: c.get(c.v("z"), "name"),
+            lambda data, parsed: c.get(c.call("tzif_zone_view", c.v("z")), "name"),
             unknown=none,
         )
     )
 
 
-@fn("time_zone_is_unknown", [("tz", TIME_ZONE)], "bool")
+@fn("time_zone_is_unknown", [("tz", TZ_REF)], "bool")
 def time_zone_is_unknown(c):
     no = lambda *_: c.k(False, "bool")  # noqa: E731
     return c.ret(_kinds(c, no, no, no, no, unknown=lambda: c.k(True, "bool")))
 
 
-@fn("time_zone_to_fixed_offset", [("tz", TIME_ZONE)], OFFSET, fallible=True)
+@fn("time_zone_to_fixed_offset", [("tz", TZ_REF)], OFFSET, fallible=True)
 def time_zone_to_fixed_offset(c):
     return _kinds(
         c,
@@ -177,9 +234,9 @@ def time_zone_to_fixed_offset(c):
 
 @fn(
     "time_zone_to_offset",
-    [("tz", TIME_ZONE), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TS)],
     OFFSET,
-    calls=["posix_tz_to_offset", "tzif_to_offset"],
+    calls=["posix_tz_to_offset", "tzif_to_offset", *KINDS_CALLS],
 )
 def time_zone_to_offset(c):
     ts = lambda: c.p("timestamp")  # noqa: E731
@@ -196,9 +253,9 @@ def time_zone_to_offset(c):
 
 @fn(
     "time_zone_to_offset_info",
-    [("tz", TIME_ZONE), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TS)],
     INFO,
-    calls=["posix_tz_to_offset_info", "tzif_to_offset_info"],
+    calls=["posix_tz_to_offset_info", "tzif_to_offset_info", *KINDS_CALLS],
 )
 def time_zone_to_offset_info(c):
     """UTC's abbreviation is `"UTC"` (the unknown zone's too), a fixed zone's its offset."""
@@ -223,7 +280,7 @@ def time_zone_to_offset_info(c):
 
 @fn(
     "time_zone_to_datetime",
-    [("tz", TIME_ZONE), ("timestamp", TS)],
+    [("tz", TZ_REF), ("timestamp", TS)],
     DATETIME,
     calls=["time_zone_to_offset", "offset_to_datetime"],
 )
@@ -234,9 +291,9 @@ def time_zone_to_datetime(c):
 
 @fn(
     "time_zone_to_ambiguous_timestamp",
-    [("tz", TIME_ZONE), ("datetime", DATETIME)],
+    [("tz", TZ_REF), ("datetime", DATETIME)],
     AMBIGUOUS_TS,
-    calls=["posix_tz_to_ambiguous_offset", "tzif_to_ambiguous_offset"],
+    calls=["posix_tz_to_ambiguous_offset", "tzif_to_ambiguous_offset", *KINDS_CALLS],
 )
 def time_zone_to_ambiguous_timestamp(c):
     dt = lambda: c.p("datetime")  # noqa: E731
@@ -252,7 +309,7 @@ def time_zone_to_ambiguous_timestamp(c):
 
 @fn(
     "time_zone_to_timestamp",
-    [("tz", TIME_ZONE), ("datetime", DATETIME)],
+    [("tz", TZ_REF), ("datetime", DATETIME)],
     TS,
     fallible=True,
     calls=["time_zone_to_ambiguous_timestamp", "ambiguous_timestamp_compatible"],
@@ -263,7 +320,7 @@ def time_zone_to_timestamp(c):
 
 
 def _transitions_fn(name, posix_fn, tzif_fn):
-    @fn(name, [("tz", TIME_ZONE), ("timestamp", TS)], O_TRANSITION, calls=[posix_fn, tzif_fn])
+    @fn(name, [("tz", TZ_REF), ("timestamp", TS)], O_TRANSITION, calls=[posix_fn, tzif_fn, *KINDS_CALLS])
     def gen(c):
         ts = lambda: c.p("timestamp")  # noqa: E731
         none = lambda *_: c.none(O_TRANSITION)  # noqa: E731
@@ -354,7 +411,7 @@ def ambiguous_timestamp_disambiguate(c):
 
 @fn(
     "offset_conflict_resolve",
-    [("conflict", CONFLICT), ("datetime", DATETIME), ("offset", OFFSET), ("tz", TIME_ZONE)],
+    [("conflict", CONFLICT), ("datetime", DATETIME), ("offset", OFFSET), ("tz", TZ_REF)],
     AMBIGUOUS_TS,
     fallible=True,
     calls=["time_zone_to_ambiguous_timestamp"],

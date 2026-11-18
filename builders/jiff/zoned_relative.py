@@ -44,11 +44,26 @@ from .relative import (
     span_relative_fns,
     unit_start_and_end_fn,
 )
-from .spec import Case, enum, error, fn, struct
+from .spec import Case, enum, error, fn, ref_, struct
 from .spec import case_ts, case_utc
 from .timestamp import as_duration
 from .tz import UTC, off, posix
-from .zoned import APIA, EST, F_MAX, F_MIN, LORD_HOWE, NY, NY_SLIM, SAO_PAULO, TS_MAX, TS_MIN, ZONED, _rust_zoned, zoned
+from .zoned import (
+    APIA,
+    EST,
+    F_MAX,
+    F_MIN,
+    LORD_HOWE,
+    NY,
+    NY_SLIM,
+    SAO_PAULO,
+    TS_MAX,
+    TS_MIN,
+    ZONED,
+    ZONED_REF,
+    _rust_zoned,
+    zoned,
+)
 from .zoned import _datetime_at
 from .zoned_arith import TIMESTAMP_DIFFERENCE
 
@@ -81,15 +96,19 @@ def _or_fail(c, call, variant):
 
 # --- `ZonedDifference` ---
 
-difference_fns("zoned", ZONED, ZONED_DIFFERENCE, "trunc", "nanosecond")
+# jiff's `ZonedDifference` borrows the zoned datetime (a `Cow`): the builder holds a clone
+ZONED_KEEP = (lambda c, x: c.call("zoned_clone", x), ["zoned_clone"])
+ZONED_DIFFERENCE_REF = ref_(ZONED_DIFFERENCE)
+difference_fns("zoned", ZONED_REF, ZONED_DIFFERENCE, "trunc", "nanosecond", ZONED_KEEP)
 
 
 @fn(
     "zoned_until_outcome",
-    [("difference", ZONED_DIFFERENCE), ("zoned", ZONED)],
+    [("difference", ZONED_DIFFERENCE_REF), ("zoned", ZONED_REF)],
     ZONED_UNTIL,
     fallible=True,
     calls=[
+        "time_zone_clone",
         "zoned_cmp",
         "span_new",
         "unit_rank",
@@ -131,7 +150,7 @@ def zoned_until_outcome(c):
         return c.call("date_to_datetime", _or_fail(c, moved, "zoned_add_days"), z1("datetime", "time"))
 
     def zmid():
-        made = r.call_result(c, "datetime_to_zoned", c.v("mid"), z1("time_zone"))
+        made = r.call_result(c, "datetime_to_zoned", c.v("mid"), c.call("time_zone_clone", z1("time_zone")))
         return _or_fail(c, made, "zoned_convert_intermediate_datetime")
 
     overshoots = lambda: c.eq(c.call("zoned_cmp", z2("zoned"), c.v("zmid")), c.neg(sign()))  # noqa: E731
@@ -186,7 +205,7 @@ def _outcome(c, value):
 
 @fn(
     "zoned_difference_until_with_largest_unit",
-    [("difference", ZONED_DIFFERENCE), ("zoned", ZONED)],
+    [("difference", ZONED_DIFFERENCE_REF), ("zoned", ZONED_REF)],
     SPAN,
     fallible=True,
     calls=["zoned_until_outcome"],
@@ -201,7 +220,7 @@ def _zoned_difference_result(since):
 
     @fn(
         "zoned_since" if since else "zoned_until",
-        [("zoned", ZONED), ("other", ZONED_DIFFERENCE)],
+        [("zoned", ZONED_REF), ("other", ZONED_DIFFERENCE)],
         SPAN,
         fallible=True,
         calls=[helper, "unit_rank", "span_round_zoned"] + (["span_negate"] if since else []),
@@ -218,13 +237,13 @@ _zoned_difference_result(False)
 _zoned_difference_result(True)
 
 
-@fn("zoned_duration_until", [("zoned", ZONED), ("other", ZONED)], d.SD, calls=["timestamp_duration_until"])
+@fn("zoned_duration_until", [("zoned", ZONED_REF), ("other", ZONED_REF)], d.SD, calls=["timestamp_duration_until"])
 def zoned_duration_until(c):
     """`SignedDuration::zoned_until`: the timestamps' duration."""
     return c.ret(c.call("timestamp_duration_until", _pf(c, "zoned")("timestamp"), _pf(c, "other")("timestamp")))
 
 
-@fn("zoned_duration_since", [("zoned", ZONED), ("other", ZONED)], d.SD, calls=["zoned_duration_until"])
+@fn("zoned_duration_since", [("zoned", ZONED_REF), ("other", ZONED_REF)], d.SD, calls=["zoned_duration_until"])
 def zoned_duration_since(c):
     return c.ret(c.call("zoned_duration_until", c.p("other"), c.p("zoned")))
 
@@ -234,17 +253,22 @@ def zoned_duration_since(c):
 
 @fn(
     "relative_zoned_until",
-    [("relative", ZONED), ("largest", UNIT), ("other", ZONED)],
+    [("relative", ZONED_REF), ("largest", UNIT), ("other", ZONED_REF)],
     SPAN,
     fallible=True,
-    calls=["zoned_until_outcome"],
+    calls=["zoned_until_outcome", "zoned_clone"],
 )
 def relative_zoned_until(c):
     """`RelativeZoned::until`: `zoned.until((largest, other))` (truncating to nanoseconds: no rounding); its errors
     in jiff's context, its panics not."""
-    diff = c.new(ZONED_DIFFERENCE, zoned=c.p("other"), round=_round_default(c, "trunc", "nanosecond", c.p("largest")))
-    call = r.call_result(c, "zoned_until_outcome", diff, c.p("relative"))
-    return c.seq(_ctx(c, "o", call, "span_between_zoned_failed", lambda: c.p("largest")), _outcome(c, c.v("o")))
+    round_ = _round_default(c, "trunc", "nanosecond", c.p("largest"))
+    diff = c.new(ZONED_DIFFERENCE, zoned=c.call("zoned_clone", c.p("other")), round=round_)
+    call = r.call_result(c, "zoned_until_outcome", c.v("diff"), c.p("relative"))
+    return c.seq(
+        c.let("diff", diff),
+        _ctx(c, "o", call, "span_between_zoned_failed", lambda: c.p("largest")),
+        _outcome(c, c.v("o")),
+    )
 
 
 def _by_relative(c, unit, invariant, body):
@@ -286,7 +310,14 @@ for _name in _SPAN_METHODS + ["round", "to_duration"]:
     _NAMES["span_" + _name + "_relative"] = "span_" + _name + "_zoned"
 
 ZONED_KIND = RelativeKind(
-    _NAMES, ZONED, RELATIVE_SPAN_ZONED, ZONED, _by_relative, _nudge, ["span_nudge_relative_zoned_time"]
+    _NAMES,
+    ZONED_REF,
+    RELATIVE_SPAN_ZONED,
+    ZONED_REF,
+    _by_relative,
+    _nudge,
+    ["span_nudge_relative_zoned_time"],
+    *ZONED_KEEP,
 )
 
 into_relative_span_fn(ZONED_KIND)
@@ -296,7 +327,7 @@ nudge_relative_calendar_fn(ZONED_KIND)
 
 @fn(
     "span_nudge_relative_zoned_time",
-    [("balanced", SPAN), ("relative_start", ZONED), ("increment", r.INCREMENT), ("mode", r.ROUND_MODE)],
+    [("balanced", SPAN), ("relative_start", ZONED_REF), ("increment", r.INCREMENT), ("mode", r.ROUND_MODE)],
     NUDGE,
     fallible=True,
     calls=[

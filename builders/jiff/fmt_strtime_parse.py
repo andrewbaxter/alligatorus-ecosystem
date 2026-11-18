@@ -690,7 +690,7 @@ zfn(
 )
 
 zfn(
-    "broken_down_time_to_zoned_with(tm: broken_down_time, db: time_zone_database) -> zoned !",
+    "broken_down_time_to_zoned_with(tm: ref_broken_down_time, db: time_zone_database) -> zoned !",
     """
     // jiff's `BrokenDownTime::to_zoned_with`
     match tm.iana as name {
@@ -746,7 +746,7 @@ zfn(
 )
 
 zfn(
-    "broken_down_time_to_zoned(tm: broken_down_time) -> zoned !",
+    "broken_down_time_to_zoned(tm: ref_broken_down_time) -> zoned !",
     """
     // jiff's `BrokenDownTime::to_zoned`: in the default database
     return broken_down_time_to_zoned_with(tm, tz_db());
@@ -756,11 +756,11 @@ zfn(
 for _ty, _conv in [("date", "date"), ("time", "time"), ("datetime", "datetime"), ("timestamp", "timestamp")]:
     zfn(
         f"{_ty}_strptime(fmt: text, input: text) -> {_ty} !",
-        f"return broken_down_time_to_{_conv}(broken_down_time_parse(fmt, input));",
+        f"let tm = broken_down_time_parse(fmt, input);\nreturn broken_down_time_to_{_conv}(tm);",
     )
 zfn(
     "zoned_strptime(fmt: text, input: text) -> zoned !",
-    "return broken_down_time_to_zoned(broken_down_time_parse(fmt, input));",
+    "let tm = broken_down_time_parse(fmt, input);\nreturn broken_down_time_to_zoned(tm);",
 )
 
 # --- tests: cases (the oracle evaluates each, oracle.py) ---

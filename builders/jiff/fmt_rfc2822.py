@@ -37,7 +37,7 @@ from .spec import option, struct
 from .text import SINK, TEXT, byte, done, push
 from .timestamp import TS
 from .tz import UTC, fixed
-from .zoned import EST, LORD_HOWE, NY, ZONED, zoned
+from .zoned import EST, LORD_HOWE, NY, ZONED, ZONED_REF, zoned
 
 PARSER = struct("rfc2822_parser", ("relaxed_weekday", "bool"))
 O_WEEKDAY = option(WEEKDAY)
@@ -800,7 +800,7 @@ def rfc2822_print_civil_always_utc(c):
 
 @fn(
     "rfc2822_printer_print_zoned",
-    [("zoned", ZONED), ("w", SINK)],
+    [("zoned", ZONED_REF), ("w", SINK)],
     "i64",
     fallible=True,
     calls=["rfc2822_print_civil_with_offset"],
@@ -838,7 +838,13 @@ def rfc2822_printer_print_timestamp_rfc9110(c):
     return c.ret(c.call("rfc2822_print_civil_always_utc", dt, c.p("w")))
 
 
-@fn("rfc2822_to_string", [("zoned", ZONED), ("w", SINK)], "i64", fallible=True, calls=["rfc2822_printer_print_zoned"])
+@fn(
+    "rfc2822_to_string",
+    [("zoned", ZONED_REF), ("w", SINK)],
+    "i64",
+    fallible=True,
+    calls=["rfc2822_printer_print_zoned"],
+)
 def rfc2822_to_string(c):
     """The module's `to_string`: the default printer's `print_zoned`."""
     return c.ret(c.call("rfc2822_printer_print_zoned", c.p("zoned"), c.p("w")))

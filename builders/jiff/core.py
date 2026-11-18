@@ -20,10 +20,12 @@ in the caller's context. The ops (`ops(f)`):
     k_<hex>         each text constant the body uses (`Ctx.text_k`: its UTF-8 bytes in hex), the kit's `text` of it
     <param>         the function's parameters
 
-The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a
-return of the function's value: a fallible function's is its result union
-(`ok` with the value; `err` with an error, which a call of a fallible function also returns as soon as the callee
-yields one). Only the matrix's standard forms are used, so the staged code works on every target."""
+The staged code is an expression whose value is the function's: a block (labeled `fn`) ending every path with a return
+of the function's value: a fallible function's is its result union (`ok` with the value; `err` with an error, which a
+call of a fallible function also returns as soon as the callee yields one). An owned parameter (one owning something,
+spec.owns, not borrowed) is moved into a local of the block first (`Ctx.own_lets`), so each path leaving the block moves
+or drops it there: the parameter itself lives past the block, where paths moving it in some branches and not others
+would join. Only the matrix's standard forms are used, so the staged code works on every target."""
 
 from ..json.json import ops_module
 from ..target_mb import graft
@@ -62,6 +64,7 @@ def _all_ops(f):
         + ["s_" + s.name for s in spec.STRUCTS]
         + ["n_" + n.name for n in spec.ENUMS]
         + ["o_" + ty for ty in spec.OPTIONS]
+        + ["ot_" + ty for ty in spec.OPTIONS]
         + ["l_" + ty for ty in spec.LISTS]
         + ["e"]
         + [spec.result_name(ty) for ty in spec.results()]
@@ -88,6 +91,15 @@ def text_of_op(name):
     """The text constant of the op `name` (`text_op`)."""
     assert is_text_op(name), name
     return bytes.fromhex(name[len(TEXT_OP_PREFIX) :]).decode()
+
+
+# The expression variants reading a value (`Ctx.owned_value`)
+_READS = {"scope_use", "graft", "field"}
+
+
+def _own_local(param):
+    """The local a body moves the owned parameter `param` into (Ctx.own_lets)."""
+    return "__own_" + param
 
 
 def _text_local(op):
@@ -117,6 +129,7 @@ def ops(f, repr):
     if key not in _OPS:
         c = Ctx(EcoMb("jiff", TRIPLE_X86_64, PLATFORM_LINUX), f)
         spec.gens_of(f)[repr](c)
+        c.own_lets()
         _OPS[key] = [name for name in _all_ops(f) if name in c.used] + sorted(n for n in c.used if is_text_op(n))
         unused = {"f_" + callee for callee in f.calls} - c.used
         assert not unused, (f.name, "declares calls it doesn't make", sorted(unused))
@@ -148,6 +161,9 @@ class Ctx:
         self._n = 0
         # the ops the body has read
         self.used = set()
+        # the owned parameters, read through their locals (`own_lets`), and those the body has read
+        self.owned = [n for n, t in f.params if spec.owns(t) and not spec.is_ref(t)]
+        self.owned_read = set()
 
     def fresh(self, prefix):
         self._n += 1
@@ -160,9 +176,9 @@ class Ctx:
     # --- types and values ---
 
     def ty(self, ty):
-        """The target type of the type reference `ty` (not an option: an option is made by its constructors and
-        never cast to)."""
-        assert not spec.is_option(ty), ty
+        """The target type of the type reference `ty`."""
+        if spec.is_option(ty):
+            return self.op("ot_" + spec.option_inner(ty))
         if spec.is_enum(ty):
             return self.e.fld(self.op("n_" + ty), "type")
         return self.op(("t_" if spec.is_prim(ty) or spec.is_kit_type(ty) else "s_") + ty)
@@ -247,9 +263,22 @@ class Ctx:
             self.e.let(_text_local(n), graft(self.e, self.e.v("op_" + n))) for n in sorted(self.used) if is_text_op(n)
         ]
 
+    def own_lets(self):
+        """The bindings of the read owned parameters' locals, each moving its parameter, cast to its type (before
+        the body)."""
+        types = dict(self.f.params)
+        return [
+            self.e.let(_own_local(n), self.mb.as_(self.op(n), self.ty(types[n])))
+            for n in self.owned
+            if n in self.owned_read
+        ]
+
     def p(self, name):
-        """The parameter `name`."""
+        """The parameter `name` (an owned one's local)."""
         assert name in [n for n, _ in self.f.params], (self.f.name, name)
+        if name in self.owned:
+            self.owned_read.add(name)
+            return self.e.v(_own_local(name))
         return self.op(name)
 
     def v(self, name):
@@ -381,7 +410,7 @@ class Ctx:
             call,
             v,
             None,
-            self.e.p("ok", self.e.v(v)),
+            self.e.p("ok", self.owned_value(self.e.v(v), callee.ret)),
             self.e.p("err", self._leave(self._result("err", self.e.v(v)))),
         )
 
@@ -394,10 +423,19 @@ class Ctx:
         return self.mb.return_to(FN_LABEL, value)
 
     def ret(self, value):
-        """Returns the function's value (`ok` of it for a fallible function)."""
+        """Returns the function's value (`ok` of it for a fallible function), cast when it owns something (the
+        block's type is its first return's: `owned_value`)."""
         if self.f.fallible:
             return self._leave(self._result("ok", value))
-        return self._leave(value)
+        return self._leave(self.owned_value(value, self.f.ret))
+
+    def owned_value(self, value, ty):
+        """`value` (of the type reference `ty`) cast to its type when it owns something and is a read (of a binding,
+        a payload's, a parameter or a field): such a read is a reference to it, and a block's, match's or if's type is
+        its first arm's. A made value (a call's, a constructor's) is its type already."""
+        if spec.owns(ty) and next(iter(value["variant"])) in _READS:
+            return self.mb.as_(value, self.ty(ty))
+        return value
 
     def error(self, variant, payload=None):
         """An error value of the variant `variant`."""
@@ -430,7 +468,7 @@ def module(e, area):
         def made():
             c = Ctx(e, f)
             body = gen(c)
-            lets = c.text_lets()
+            lets = c.own_lets() + c.text_lets()
             return e.mb.labeled(FN_LABEL, e.seq(*lets, body) if lets else body)
 
         return made
