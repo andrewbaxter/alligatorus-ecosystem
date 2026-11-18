@@ -3296,17 +3296,19 @@ def self_v(e, type_field="pv"):
 
 
 def handle_binding(e, x, obj, desc):
-    """A binding of a handle value: the representation's binding (`inner`), whose uses are retagged as the handle
-    type (`ty`); assignments through it rebind the representation and wrap again."""
+    """A binding of a handle value: the representation's binding (`inner`), whose uses are converted to the
+    representation type (`rep`: what a use of the representation's binding holds as a value, a loaded borrow's
+    reservation, ends there, as the handle's cast from it ends it) and retagged as the handle type (`ty`);
+    assignments through it rebind the representation and wrap again."""
     bt = e.mb.eval_binding()
     st = e.mb.builtin("eval", "binding_setter")
     setter_obj = obj + "_s"
-    def_obj(e, x, obj, desc, e.rec(p("inner", bt), p("ty", ty(e))))
+    def_obj(e, x, obj, desc, e.rec(p("inner", bt), p("ty", ty(e)), p("rep", ty(e))))
     accessor(e, x, obj, "inner", bt)
-    def_obj(e, x, setter_obj, desc + " setter", e.rec(p("setter", st), p("ty", ty(e))))
+    def_obj(e, x, setter_obj, desc + " setter", e.rec(p("setter", st), p("ty", ty(e)), p("rep", ty(e))))
 
     def wrap(inner):
-        return mk(e, obj, p("inner", inner), p("ty", in_(e, "ty")))
+        return mk(e, obj, p("inner", inner), p("ty", in_(e, "ty")), p("rep", in_(e, "rep")))
 
     x.append(
         e.impl_interface(
@@ -3331,12 +3333,18 @@ def handle_binding(e, x, obj, desc):
                                     setter_obj,
                                     p("setter", a(e, "setter")),
                                     p("ty", in_(e, "ty")),
+                                    p("rep", in_(e, "rep")),
                                 ),
                             ),
                             p("code", a(e, "code")),
                         ),
                     ),
-                    lambda u: ok_cve(e, retag_values(e, u, in_(e, "ty"))),
+                    lambda u: e.match_er(
+                        cast_value(e, xx(e), loc(e), in_(e, "rep"), u),
+                        "__hc",
+                        ok_cve(e, retag_values(e, e.v("__hc"), in_(e, "ty"))),
+                        e.eresult_errs(cve_t(e), e.v("__hc")),
+                    ),
                     cve_t(e),
                 ),
             ),
@@ -3418,6 +3426,7 @@ def handle_binding(e, x, obj, desc):
                                 obj,
                                 p("inner", a(e, "new_binding")),
                                 p("ty", in_(e, "ty")),
+                                p("rep", in_(e, "rep")),
                             ),
                         ),
                         p("drop_modified", a(e, "drop_modified")),
@@ -3434,7 +3443,7 @@ def handle_binds(e, x, obj, under, binding_obj, desc):
     bt = e.mb.eval_binding()
 
     def wrap(inner):
-        return mk(e, binding_obj, p("inner", inner), p("ty", outer(e)))
+        return mk(e, binding_obj, p("inner", inner), p("ty", outer(e)), p("rep", in_(e, under)))
 
     x.append(
         e.impl_interface(
@@ -3624,7 +3633,10 @@ def handle_type(
                 is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
                 ret_m(e, ok_cve(e, a(e, "cv"))),
             ),
-            # the representation value viewed as the handle (values.atz's one retag; a constant is refused)
+            # the representation value viewed as the handle (values.atz's one retag; a constant is refused), after its
+            # own conversion to the representation type: a value of a type equal to it but not it (a loaded borrow
+            # holding a reservation, lifetimes.atz) is consumed by its type, which ends what the value holds
+            e.let("hv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, under), a(e, "cv")))),
             e.ret(
                 ok_cve(
                     e,
@@ -3637,7 +3649,7 @@ def handle_type(
                                 e.rec(
                                     p("xx", xx(e)),
                                     p("loc", loc(e)),
-                                    p("cv", a(e, "cv")),
+                                    p("cv", e.v("hv")),
                                     p("type", outer(e)),
                                 ),
                             ),

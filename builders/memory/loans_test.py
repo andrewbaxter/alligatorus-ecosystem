@@ -51,6 +51,7 @@ RUN_STEPS = [
     ("pass_borrow", 1),
     ("wrap_mut", 1),
     ("wrap_read", 1),
+    ("view", 1),
 ]
 
 
@@ -157,6 +158,9 @@ def module(e, mode=APP):
     )
     for f in ["new", "ref", "mut"]:
         top.append(e.let("hrec_" + f, e.fld(e.v("hrec"), f)))
+    # a library's handle type over the record's mutable borrow (view-test-lib-llvm.atz)
+    top.append(e.let("view", e.import_local("view", "view-test-lib-llvm.atz")))
+    top.append(e.let("hrec_view", e.call(e.fld(e.v("view"), "of"), e.v("hrec_mut"))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idr", ["h"], ["hrec_ref"], "hrec_ref", e.seq(e.ret(e.v("h")))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idm", ["h"], ["hrec_mut"], "hrec_mut", e.seq(e.ret(e.v("h")))))
 
@@ -263,6 +267,17 @@ def module(e, mode=APP):
         e.let("x", hrec()),
         e.if_only(e.eq(e.fld(call("idr", e.v("x")), "n"), i32(1)), e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(2))),
         e.let("w", e.mb.as_(e.v("x"), _lo(e, "hrec_mut"))),
+    )
+    # a borrow binding loaded and converted to a handle over its type (a library's view of the record): the load's
+    # reservation ends at the conversion, so the binding drops at its block's end and the record is used after
+    steps["view"] = e.seq(
+        e.let("x", hrec()),
+        e.seq(
+            e.let("m", e.mb.as_(e.v("x"), _lo(e, "hrec_mut"))),
+            e.let("v", e.mb.as_(e.v("m"), _lo(e, "hrec_view"))),
+            e.mb.set(e.fld(e.v("v"), "n"), i32(3)),
+        ),
+        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(4)),
     )
     # a reference reached through the result and bound holds the loans: the record cannot move while it lives
     steps["wrap_bound"] = e.seq(
