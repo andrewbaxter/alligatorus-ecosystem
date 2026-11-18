@@ -69,7 +69,7 @@ def module(e):
             J("jw_text", v("w"), v("tt")),
             W("object_end"),
             W("object_end"),
-            e.let("buf", J("jw_bytes", v("w"))),
+            e.let("buf", J("jw_into", v("w"))),
             *same(v("buf"), WRITTEN),
             # read back: the events in order
             e.let("p", J("jp_new", v("buf"))),

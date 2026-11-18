@@ -3,8 +3,8 @@ runs it as a WASI command).
 
 Two parsers read two embedded documents (each copied into a byte vec) through json-llvm.atz's `bytes_parser`,
 their `next` calls interleaved, and two writers (`vec_writer`) collect compact json into the byte vecs they own; the
-app then moves the vecs out of the writers and prints them, one document per line. The module holds one `next` for
-the parser and one of each writer piece, shared by both parsers and both writers.
+app then takes the vecs out of the writers (`into`, consuming them) and prints them, one document per line. The
+module holds one `next` for the parser and one of each writer piece, shared by both parsers and both writers.
 """
 
 from ..root_mode import APP, platform_let, root_mode_finish
@@ -24,8 +24,9 @@ PIECES = [
 ]
 # ERR_<step> builds one step that must fail to compile: a parser carried out of the block holding its text
 # (`parser_escape`: the text drops while the parser's loan on it lives), the text changed while a parser over it lives
-# (`text_mut`), and a byte vec used after it moved into a writer (`writer_moved`).
-ERR_STEPS = ["parser_escape", "text_mut", "writer_moved"]
+# (`text_mut`), a byte vec used after it moved into a writer (`writer_moved`), and a writer used after `into` consumed
+# it (`writer_into`).
+ERR_STEPS = ["parser_escape", "text_mut", "writer_moved", "writer_into"]
 DOCS = ['{"a": [1, 2, 3], "b": "x"}', '[true, null, {"k": "v"}, -5.5e1]']
 
 
@@ -48,7 +49,7 @@ def _json_lets(e, top, lib_file, vec_file, slice_file, t_u8):
     top.append(e.let("bytes_of", e.fld(e.call(e.fld(e.v("slice"), "type"), e.v(t_u8)), "of")))
     for f in ["new", "next"]:
         top.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
-    for f in ["new"] + PIECES:
+    for f in ["new", "into"] + PIECES:
         top.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
 
 
@@ -76,6 +77,12 @@ def _err_step(e, err, doc):
             e.let("b", call("bytes_new", e.tup())),
             e.let("wb", call("jw_new", e.v("b"))),
             e.call(e.fld(e.v("b"), "clear"), e.tup()),
+        )
+    if err == "writer_into":
+        return e.seq(
+            e.let("wb", call("jw_new", call("bytes_new", e.tup()))),
+            e.let("b", call("jw_into", e.v("wb"))),
+            call("jw_null", e.v("wb")),
         )
     raise AssertionError(err)
 
@@ -146,7 +153,7 @@ def _body(e, docs, write_byte, t_i32, err=None):
         parts.append(e.let(f"r{i}", call("bytes_new", e.tup())))
         parts.append(method(f"r{i}", "extend", e.mb.as_(e.tup(doc_ptr, doc_len), _lo(e, "bytes_of"))))
         parts.append(e.let(f"p{i}", call("jp_new", e.v(f"r{i}"))))
-        # the writer owns the byte vec it writes into until it is moved out at the end
+        # the writer owns the byte vec it writes into until `into` takes it back at the end
         parts.append(e.let(f"w{i}", call("jw_new", call("bytes_new", e.tup()))))
         parts.append(e.let(f"done{i}", e.mb.as_(e.n(0), _lo(e, t_i32))))
     parts.append(
@@ -165,7 +172,7 @@ def _body(e, docs, write_byte, t_i32, err=None):
         )
     )
     for i in range(len(docs)):
-        parts.append(e.let(f"v{i}p", e.fld(e.v(f"w{i}"), "ctx")))
+        parts.append(e.let(f"v{i}p", call("jw_into", e.v(f"w{i}"))))
     parts.append(print_vec(0))
     parts.append(print_vec(1))
     return e.seq(*parts)

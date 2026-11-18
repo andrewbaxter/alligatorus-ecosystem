@@ -22,17 +22,18 @@ dependencies below:
 The functions `json_parser_<name>_new` and `_next` are dependencies (`func_dep`): a module gets them when its code
 first uses them, once per reader however many parsers it makes.
 
-`writer({name, write, ctx})` yields `{type, ref, mut, new, clear, <piece>...}` for a constant sink `write`, a target
-function `(ctx, i32) -> void` taking a byte of output, `ctx` the type of its first argument, and a constant string
-`name` naming it:
+`writer({name, write, ctx})` yields `{type, ref, mut, new, into, clear, <piece>...}` for a constant sink `write`, a
+target function `(ctx, i32) -> void` taking a byte of output, `ctx` the type of its first argument, and a constant
+string `name` naming it:
 - a writer is an owned record: the sink's argument (`ctx`) and the comma state;
 - `new(c)` yields a writer writing through `write(w.ctx, b)`, the value `c` moved into it;
+- `into(w)` consumes the writer `w` (moved: a use of its binding after is a compile error) and yields its `ctx`;
 - the pieces, each taking the writer's mutable borrow first: `null(w)`, `bool((w, v))`, `int((w, v))`,
   `number((w, s))` (the raw bytes of a number, a byte slice), `string((w, s))` and `key((w, s))` (utf-8 bytes, escaped
   as json needs; a key ends with its colon), `object_begin(w)`, `object_end(w)`, `array_begin(w)`, `array_end(w)` each
   write one piece of compact json, with the comma a value needs before it; `clear(w)` forgets the comma state so a
   new document may start.
-The functions `json_writer_<name>_<piece>` and `_new` are dependencies.
+The functions `json_writer_<name>_<piece>`, `_new` and `_into` are dependencies.
 
 `read_t` and `write_t` are the function types of a reader and a sink over a plain pointer argument (`ptr(void)`, say
 null for stdin and stdout), so an app defines them against the library's contract.
@@ -42,7 +43,7 @@ null for stdin and stdout), so an app defines them against the library's contrac
 shared loan on the vec while it lives, so the vec can neither drop, move nor change before the parser drops. Its
 reader keeps the vec's data pointer and length (the reader's state is a record of its own, the parser's `ctx`).
 `vec_writer` is the writer into a byte vec it owns: `new(b)` takes the vec by move, and the json written is appended
-to it; the vec comes back out of the writer by moving its `ctx` field out (`let b = w.ctx`). The dependencies are
+to it; the vec comes back out of the writer by consuming it (`let b = into(w)`). The dependencies are
 `json_slice_reader_read`, `json_bytes_parser_of`, `json_vec_writer_write` and the parser's and writer's own
 (`json_parser_bytes_*`, `json_writer_vec_*`).
 """
@@ -747,8 +748,8 @@ def _callback_fields(e, label, callback):
 
 
 def _record_of(e, label, bind, fields):
-    """Host statements binding `bind_<type|ref|mut|new>` to record-llvm.atz's owned record over `fields` (pairs of a
-    field name and a host expression of its type), made in the caller's context."""
+    """Host statements binding `bind_<type|ref|mut|new|take>` to record-llvm.atz's owned record over `fields` (pairs
+    of a field name and a host expression of its type), made in the caller's context."""
     return tm.macro_types(
         e,
         label,
@@ -756,7 +757,7 @@ def _record_of(e, label, bind, fields):
         e.rec(p("fields", e.rec(*[p(f, e.lower(t_)) for f, t_ in fields]))),
         bind,
         ["type", "ref", "mut"],
-        ["new"],
+        ["new", "take"],
     )
 
 
@@ -993,6 +994,16 @@ def _writer_const_fn(e, x, tg):
         "s": [e.v("slice_t")],
     }
     _dep(e, parts, "name", "new", _fn_t(e, [e.v("ctx_t")], e.v("wrec_type"), 1), ["ctx"], _writer_new_body(e))
+    # the sink's argument back out of the writer, consuming it (record-llvm.atz's `take`)
+    _dep(
+        e,
+        parts,
+        "name",
+        "into",
+        _fn_t(e, [e.v("wrec_type")], e.v("ctx_t"), 1),
+        ["w"],
+        e.seq(e.ret(e.call(up(e, e.v("wrec_take"), BODY_HOST), e.tup(e.v("w"), e.s("ctx"))))),
+    )
     for piece in WRITER_METHODS:
         params = WRITER_PIECES.get(piece, [])
         kind = "b" if piece == "bool" else (params[0] if params else 0)
@@ -1010,6 +1021,7 @@ def _writer_const_fn(e, x, tg):
             e,
             *[(f, e.v("wrec_" + f)) for f in ["type", "ref", "mut"]],
             ("new", e.v("new")),
+            ("into", e.v("into")),
             *[(m, e.v(m)) for m in WRITER_METHODS],
         )
     )
@@ -1019,7 +1031,7 @@ def _writer_const_fn(e, x, tg):
         "writer_b",
         label,
         body(e, *parts),
-        result=owner_result(("new", "wrapper"), *[(m, "wrapper") for m in WRITER_METHODS]),
+        result=owner_result(("new", "wrapper"), ("into", "wrapper"), *[(m, "wrapper") for m in WRITER_METHODS]),
         arg=("rec", [("name", "str"), ("write", "wrapper"), ("ctx", "type")]),
     )
 

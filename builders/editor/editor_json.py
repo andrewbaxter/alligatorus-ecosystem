@@ -4,7 +4,8 @@ helpers the components share.
 
 Writing: `jw_new(b)` is a writer (owned, json-llvm's `vec_writer`; `jw_mut` its borrow, which the `jw_*` take)
 appending compact JSON to the `bytes` `b`, moved into it; the writer keeps them until it drops: `written(e, w)` in the
-builders is the buffer in place (a borrow, while the writer lives) and `jw_bytes(w)` an owned copy. The pieces are
+builders is the buffer in place (a borrow, while the writer lives), and `jw_into(w)` consumes the writer and yields
+the `bytes` (moved out: no copy). The pieces are
 json-llvm's, each with the comma it needs: `jw_object_begin(w)`, `jw_key(w, s)`, `jw_string(w, s)` (`s` a `str`),
 `jw_int(w, n)`, `jw_bool(w, b)`, `jw_null(w)`, `jw_array_begin(w)`, `jw_array_end(w)`, `jw_object_end(w)`; `jw_num(w,
 x)` writes an f64 (the shortest text reading back as `x`); `jw_key_int(w, n)` writes an integer as a key; `jw_text(w,
@@ -38,7 +39,7 @@ EXPORTS = [
     "jw_num",
     "jw_key_int",
     "jw_text",
-    "jw_bytes",
+    "jw_into",
     "jp_new",
     "jp_next",
     "jr_num",
@@ -137,7 +138,7 @@ def module(e):
     # the parser holding a shared loan on the bytes it reads, the writer owning the bytes it appends to
     for f in ["type", "mut", "new", "next"]:
         x.append(e.let("jp_" + f, e.fld(e.fld(e.v("json"), "bytes_parser"), f)))
-    for f in ["type", "ref", "mut", "new", *PIECES, "number"]:
+    for f in ["type", "ref", "mut", "new", "into", *PIECES, "number"]:
         x.append(e.let("jw_" + f, e.fld(e.fld(e.v("json"), "vec_writer"), f)))
     v = e.v
 
@@ -159,19 +160,6 @@ def module(e):
         ),
     )
 
-    # A copy of what the writer wrote (json-llvm's writer keeps its buffer until it drops).
-    k.dep(
-        x,
-        "jw_bytes",
-        ["w"],
-        ["jw_ref"],
-        "bytes_t",
-        e.seq(
-            e.let("c", k.call("bytes_new", e.tup())),
-            k.m(v("c"), "extend", k.bytes_str(written(e, v("w")))),
-            e.ret(k.m(v("c"), "move", e.tup())),
-        ),
-    )
     # An integer as a key: text-llvm.atz's digits.
     k.dep(
         x,
@@ -338,7 +326,7 @@ def module(e):
         e.seq(
             e.let("w", k.call("jw_new", k.call("bytes_new", e.tup()))),
             *replay("value"),
-            e.ret(k.call("jw_bytes", v("w"))),
+            e.ret(k.call("jw_into", v("w"))),
         ),
     )
     # The value's first event decides: `null` is absent (nothing written); anything else is written after its first
@@ -375,7 +363,7 @@ def module(e):
                 p("array_end", trap(e)),
             ),
             k.if_(k.gt(v("depth"), e.n(0)), *replay_rest("rest")),
-            e.ret(k.call("jw_bytes", v("w"))),
+            e.ret(k.call("jw_into", v("w"))),
         ),
     )
     return library(e, x, TYPE_EXPORTS, EXPORTS)

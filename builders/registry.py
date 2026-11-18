@@ -444,6 +444,7 @@ PROJECTS = {
         ("json-two-libc-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
         ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
         ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
+        ("json-two-libc-err-writer-into.atz", "json_two", ("err_writer_into",)),
         ("json-dynamic.atz", "json_dynamic", ()),
         ("json-js.atz", "json_js", ()),
         ("json-js-test.atz", "json_js_test", ()),
