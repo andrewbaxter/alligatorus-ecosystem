@@ -11,10 +11,10 @@ exported (as inarybay-llvm.atz's are).
 
 Types:
 - `conn` is the connection: socket.atz's owned `socket` (dropping a connection closes its socket without a
-  Terminate message), `own_conn` its adopting type, `conn_ref` the borrow the functions take (an owned connection
-  passes as one). The backend key data (process id, cancellation key) is read and dropped.
-- `bytes` is socket.atz's byte slice: what text is passed as. `buf` is the owned byte vec (themodel-llvm's `bytes`
-  vecinfo) text and column values come back as (`buf_new`, `buf_ref` its parts).
+  Terminate message; only `connect` makes one: the socket layer adopts the descriptor), `conn_ref` the borrow the
+  functions take (an owned connection passes as one). The backend key data (process id, cancellation key) is read and
+dropped. - `bytes` is socket.atz's byte slice: what text is passed as. `buf` is the owned byte vec (themodel-llvm's
+  `bytes` vecinfo) text and column values come back as (`buf_new`, `buf_ref` its parts).
 - `result` is `{fields, rows, tag}`, the last statement's row description, rows and tag: the `Field`s of its
   RowDescription (an owned vec; empty for a statement without rows), its `DataRow`s (an owned vec, each `columns` a
   vec of `Column`: `null` or `value` holding the column's text bytes), the tag of its CommandComplete (`INSERT 0 2`,
@@ -567,7 +567,6 @@ def client_body(e):
         x.append(e.let("ek_" + kind, e.call(e.fld(e.fld(e.v("ek_i"), "make"), "get"), e.s(kind))))
     # the connection: the owned socket; a received message; a result
     x.append(e.let("conn", e.v("socket")))
-    x.append(e.let("own_conn", e.fld(e.v("sk"), "own_socket")))
     x.append(e.let("conn_ref", e.v("socket_ref")))
     x.append(
         e.let(
@@ -600,7 +599,7 @@ def client_body(e):
             )
         )
         lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
-    members = ["conn", "own_conn", "conn_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
+    members = ["conn", "conn_ref", "bytes", "bytes_of", "result", "error", "graph", "codec"]
     members += [
         f"{n}_{part}" for n in ["buf", "fields", "rows", "error_fields"] for part in ["ref", "new"]
     ] + ["error_fields_own", "error_fields_raw"]
