@@ -144,9 +144,10 @@ INTRINSICS = {
     "pow": (["f64", "f64"], "f64"),
 }
 
-# A callback hook's boundary parameters: the callable's `(call, object)` pair (closure-llvm.atz's `callback_of`),
-# two i32s (webidl-llvm.atz types them as the call's function pointer and the object pointer).
-CALLBACK_BOUNDARY = ["i32", "i32"]
+# A callback hook's boundary parameters: the owned callback's `(call, object, destroy)` triple (closure-llvm.atz's
+# `callback_of`), three i32s (webidl-llvm.atz types them as the call's function pointer, the object pointer and the
+# destroy's function pointer; webidl-js.atz calls the destroy when the callback's handle is released).
+CALLBACK_BOUNDARY = ["i32", "i32", "i32"]
 
 SPEC_REPO = "https://github.com/w3c/webref"
 
@@ -2469,9 +2470,10 @@ def module(e):
                 ),
             ),
             # A callback: `iface` names a callback function or a single-operation callback interface; the hook takes
-            # a callable (closure-llvm.atz: the reference to its `call` function and its object pointer, two i32s at
-            # the boundary) and returns the function's handle, typed as the callback; the function's parameters after
-            # the object and its result are the callback's (`cb_args`, `cb_ret`).
+            # an owned callback (closure-llvm.atz: the reference to its `call` function, its object pointer and the
+            # reference to its destroy, three i32s at the boundary) and returns the function's handle, typed as the
+            # callback; the function's parameters after the object and its result are the callback's (`cb_args`,
+            # `cb_ret`).
             e.if_only(
                 variant_is(e, a(e, "kind"), "callback"),
                 e.seq(

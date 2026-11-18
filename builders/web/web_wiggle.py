@@ -1,12 +1,14 @@
 """web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
 a std140 uniform block (webgl-uniforms.atz: `llvm_fn` lays the block out in memory, `glsl_fn` declares it in the
-fragment shader). The frame callback is a closure (closure-llvm.atz) without captures: the window, context and
-callback handles live in a global of three i32 cells, `.forget()`-ed there by `_start`."""
+fragment shader). The frame callback is a closure (closure-llvm.atz) without captures, owned by its callback handle
+(`callback_of` moves it in); the window, context and callback handles live in the one global, a static block holding
+an option of the owned state record (none until `_start` sets it; the page keeps it for its lifetime)."""
 
 from .. import target_mb as tm
 
 from ..target_mb import int_as
 from ..collections import closure as closure_lib
+from ..collections import record as record_lib
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 
@@ -235,6 +237,9 @@ HANDLES = [
     ("cb_h", "FrameRequestCallback"),
 ]
 
+# The state's fields: the window, the context and the frame callback's handle, by their handle types.
+STATE = [("win", "win_h"), ("gl", "gl_h"), ("cb", "cb_h")]
+
 HOOKS = [
     ("h_document", "get", "Window", "document"),
     ("h_body", "get", "Document", "body"),
@@ -270,11 +275,6 @@ HOOKS = [
     ("c_triangles", "const", "WebGL2RenderingContext", "TRIANGLES"),
 ]
 
-# the global's cells: the window, the context and the frame callback handles
-CELL_WIN = 0
-CELL_GL = 1
-CELL_CB = 2
-
 
 def _byte_count(e, text):
     return e.seq(
@@ -291,6 +291,7 @@ def module(e):
     v = e.v
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
     top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
+    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(platform_let(e))
     top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
@@ -333,9 +334,21 @@ def module(e):
         top.append(e.let(name + "len", _byte_count(e, v(name + "text"))))
     for bind, text in TEXTS:
         k.text(top, bind, text)
-    top.append(e.let("t_cells", e.call(k.llvm("array"), e.rec(e.p("elem", v("t_i32")), e.p("count", e.n(3))))))
-    k.global_(top, "cells", "t_cells")
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    # The state: the window, the context and the frame callback's handle, owned; the global holds an option of it.
+    top.append(
+        e.let(
+            "st_r",
+            e.call(
+                e.fld(v("record"), "type"),
+                e.rec(e.p("fields", e.rec(*[e.p(f, e.fld(v(h), "type")) for f, h in STATE]))),
+            ),
+        )
+    )
+    top.append(e.let("st_new", e.fld(v("st_r"), "new")))
+    top.append(e.let("st_opt", e.call(e.fld(v("option"), "type"), e.fld(v("st_r"), "type"))))
+    top.append(e.let("cell_s", e.call(k.llvm("record"), e.rec(e.p("st", e.fld(v("st_opt"), "type"))))))
+    top.append(e.let("cell_raw", e.fld(e.call(e.fld(v("record"), "over"), v("cell_s")), "raw")))
+    top.append(e.let("cell", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("cell")), e.p("ty", v("cell_s"))))))
     for bind, kind, iface, member in HOOKS:
         top.append(
             e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
@@ -345,12 +358,9 @@ def module(e):
         """The text dependency `name` as a hook's text argument: (ptr(u8), its byte count)."""
         return [k.cstr(name), e.n(len(dict(TEXTS)[name].encode()))]
 
-    def cell(index):
-        return tm.ptr_at(e, k.cast(k.gptr("cells"), "t_pi32"), e.n(index))
-
-    def held(index, handle):
-        """The handle kept in the cell `index`, as the raw handle of `handle`."""
-        return e.mb.as_(cell(index), k.lof(handle, "raw"))
+    def cell():
+        """The global's place: the option of the state."""
+        return e.fld(e.mb.as_(k.gptr("cell"), k.lo("cell_raw")), "st")
 
     def must(opt, name, *rest):
         """`rest` with `name` bound to the payload of the option `opt` (a nullable result that is never null here;
@@ -383,7 +393,7 @@ def module(e):
             must(
                 k.call("h_get_context", v("canvas"), *text("s_webgl2"), k.none("any_h")),
                 "gl0",
-                e.let("gl", e.mb.as_(e.mb.as_(e.call(e.fld(v("gl0"), "forget"), e.tup()), k.lo("t_i32")), k.lof("gl_h", "own"))),
+                e.let("gl", e.mb.as_(e.call(e.fld(v("gl0"), "move"), e.tup()), k.lof("gl_h", "own"))),
                 must(
                     k.call("h_create_shader", v("gl"), k.lo("c_vertex")),
                     "vsh",
@@ -418,37 +428,58 @@ def module(e):
                                 e.call(e.fld(px, "to_float"), k.lo("t_f32")),
                             ),
                         ),
-                        # The frame closure and the callback's handle outlive `_start`: both leave ownership (the
-                        # handle into its cell; the window and the context below, each where it is bound).
+                        # The frame closure moves into the callback's handle; the handle, the window and the context
+                        # outlive `_start`: they move into the state the global holds.
                         e.let("frame", e.call(k.lo("frame_make"), e.rec())),
-                        e.let("cb", k.call("h_frame_cb", e.call(k.lof("closure", "callback_of"), v("frame")))),
+                        e.let(
+                            "cb",
+                            k.call(
+                                "h_frame_cb",
+                                e.call(k.lof("closure", "callback_of"), e.call(e.fld(v("frame"), "move"), e.tup())),
+                            ),
+                        ),
                         k.call("h_raf", v("win"), v("cb")),
-                        e.mb.set(cell(CELL_CB), e.call(e.fld(v("cb"), "forget"), e.tup())),
-                        e.call(e.fld(v("frame"), "forget"), e.tup()),
+                        e.let(
+                            "st",
+                            e.call(
+                                k.lo("st_new"),
+                                e.rec(*[e.p(f, e.call(e.fld(v(f), "move"), e.tup())) for f, _ in STATE]),
+                            ),
+                        ),
+                        k.set(cell(), e.call(k.lof("st_opt", "some"), e.call(e.fld(v("st"), "move"), e.tup()))),
                     ),
                 ),
-                e.mb.set(cell(CELL_GL), e.call(e.fld(v("gl"), "forget"), e.tup())),
             ),
         ),
-        e.mb.set(cell(CELL_WIN), e.call(e.fld(v("win"), "forget"), e.tup())),
     )
     frame = e.seq(
         e.mb.set(
             e.fld(ub, "time"),
             e.call(e.fld(k.mul(v("arg"), e.n(0.001)), "to_float"), k.lo("t_f32")),
         ),
-        e.let("gl", held(CELL_GL, "gl_h")),
-        k.call(
-            "h_buffer_data",
-            v("gl"),
-            k.lo("c_uniform_buffer"),
-            k.some("opt_bytes", e.tup(k.cast(e.fld(ub, "ptr"), "t_pu8"), e.fld(ub, "size"))),
-            k.lo("c_dynamic_draw"),
+        # the state, borrowed from the global (set before the first frame runs)
+        e.match_of(
+            cell(),
+            "st",
+            None,
+            e.p(
+                "some",
+                e.seq(
+                    k.call(
+                        "h_buffer_data",
+                        e.fld(v("st"), "gl"),
+                        k.lo("c_uniform_buffer"),
+                        k.some("opt_bytes", e.tup(k.cast(e.fld(ub, "ptr"), "t_pu8"), e.fld(ub, "size"))),
+                        k.lo("c_dynamic_draw"),
+                    ),
+                    k.call("h_draw_arrays", e.fld(v("st"), "gl"), k.lo("c_triangles"), e.n(0), e.n(3)),
+                    k.call("h_raf", e.fld(v("st"), "win"), e.fld(v("st"), "cb")),
+                ),
+            ),
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
         ),
-        k.call("h_draw_arrays", v("gl"), k.lo("c_triangles"), e.n(0), e.n(3)),
-        k.call("h_raf", held(CELL_WIN, "win_h"), held(CELL_CB, "cb_h")),
     )
-    # the frame: a closure without captures (the window and callback handles are in the cells)
+    # the frame: a closure without captures (the window and callback handles are in the global's state)
     top.append(
         e.let(
             "frame_make",

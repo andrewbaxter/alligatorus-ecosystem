@@ -21,11 +21,14 @@ without captures has no record (a null object pointer).
 (`fn([ptr(void)], ret)` for a `void` arg): `make(())` is an owned callable value over a null object pointer with a
 no-op destroy; its receiver parameter is the null pointer.
 
-`closure.callback_of(c)`, for a callable value `c` (raw, owned, a reference or a borrow), is the target tuple `(call,
-object)` a WebIDL callback hook takes as its one argument (`h(closure.callback_of(c))`, webidl-llvm.atz): the reference
-to its `call` function (the vtable's first entry: the pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a
-table index on wasm32) and its object pointer (`ptr(void)`). The hook checks the reference's function type against the
-callback's signature.
+`closure.callback_of(c)`, for an owned callable value `c` taken by move (a temporary: a binding is moved out,
+`callback_of(b.move())`; a reference or a borrow is refused: a callback outlives the scope that lends), is the owned callback a WebIDL
+callback hook takes by move as its one argument (`h(closure.callback_of(c))`, webidl-llvm.atz): an owned value over
+the target tuple `(call, object, destroy)` of the reference to its `call` function (the vtable's first entry: the
+pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a table index on wasm32), its object pointer
+(`ptr(void)`) and the reference to its destroy (the vtable's last entry, `ptr(fn([ptr(void)], void))`). Dropping it
+unhooked destroys the closure; the hook moves it into the callback's handle, whose release destroys it. The hook
+checks the reference's function type against the callback's signature.
 """
 
 from .. import target_mb as tm
@@ -542,8 +545,10 @@ def _of(e, x):
 
 
 def _callback_of(e, x):
-    """`closure.callback_of`: the reference to the callable's `call` function (its vtable's first entry, a retag of
-    the function pointer to the pointer to the call's function type) and its object pointer, read from its pair."""
+    """`closure.callback_of`: the owned callable temporary taken by move (its pair), as the owned
+    callback over the triple of the reference to its `call` function (its vtable's first entry, a retag of the
+    function pointer to the pointer to the call's function type), its object pointer and the reference to its destroy
+    (the vtable's last entry); dropping it destroys the object."""
     parts = []
     parts.append(e.let("argv", a(e, "argument")))
     parts.append(
@@ -554,66 +559,27 @@ def _callback_of(e, x):
     )
     parts.append(e.let("ct0", cve_type(e, e.v("argv"))))
     parts.append(e.let("it_m", e.lower(e.fld(e.v("iface"), "it_m"))))
-    # the callable's interface type: what an owned value, a reference to one or a borrow reads as
-    parts.append(
-        e.let(
-            "raw",
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "under_of")),
-                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("ct0"))),
-            ),
-        )
-    )
-    parts.append(e.let("is_owned", e.not_(is_equal(e, xx(e), e.v("raw"), e.v("ct0")))))
-    parts.append(
-        e.if_only(
-            e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))),
-            ret_m(
+    parts.append(e.let("owned_m", e.lower(e.fld(e.v("destructor"), "owned_m"))))
+
+    def not_callable():
+        return ret_m(
+            e,
+            err_cve(
                 e,
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("closure.callback_of: not a callable: "),
-                        ty_desc(e, e.v("ct0")),
-                    ),
-                ),
+                loc(e),
+                e.cat(e.s("closure.callback_of: not an owned callable: "), ty_desc(e, e.v("ct0"))),
             ),
         )
-    )
+
+    parts.append(e.if_only(e.not_(has_b(e, xx(e), e.v("ct0"), e.v("owned_m"))), not_callable()))
+    # the callable's interface type: what the owned value is over
     parts.append(
-        e.let(
-            "rawcv",
-            e.if_else(e.v("is_owned"), retag_values(e, e.v("argv"), e.v("raw")), e.v("argv")),
-        )
+        e.let("raw", bim0(e, e.v("owned_m"), "under", lookup_v(e, xx(e), e.v("ct0"), e.v("owned_m")))),
     )
-    parts.append(
-        e.let(
-            "pt",
-            bim0(e, e.v("it_m"), "pt", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
-        )
-    )
-    parts.append(
-        e.let(
-            "pv",
-            bim0(e, e.v("it_m"), "pv", lookup_v(e, xx(e), e.v("raw"), e.v("it_m"))),
-        )
-    )
-    parts.append(
-        e.let(
-            "m",
-            e.call_m(
-                bim0(
-                    e,
-                    e.v("it_m"),
-                    "methods",
-                    lookup_v(e, xx(e), e.v("raw"), e.v("it_m")),
-                ),
-                "get",
-                e.int_of(0),
-            ),
-        )
-    )
+    parts.append(e.if_only(e.not_(has_b(e, xx(e), e.v("raw"), e.v("it_m"))), not_callable()))
+    for name in ["pt", "pv", "methods"]:
+        parts.append(e.let(name, bim0(e, e.v("it_m"), name, lookup_v(e, xx(e), e.v("raw"), e.v("it_m")))))
+    parts.append(e.let("m", e.call_m(e.v("methods"), "get", e.int_of(0))))
     parts.append(e.let("margt", e.call_m(e.v("m"), "arg", e.tup())))
     parts.append(e.let("mret", e.call_m(e.v("m"), "ret", e.tup())))
     parts.append(
@@ -627,15 +593,51 @@ def _callback_of(e, x):
         )
     )
     parts.append(e.let("fr_t", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("call_t"))))
+    parts.append(e.let("dfn_t", fn_type_of(e, e.lower(e.v("lib")), [e.v("pv")], e.lower(e.v("void")))))
+    parts.append(e.let("dr_t", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("dfn_t"))))
     parts.append(
         e.let(
-            "pair_t",
+            "trip_t",
             e.call(
                 e.lower(e.fld(e.v("lib"), "h_tuple")),
-                e.list_new(e.mb.eval_type(), e.v("fr_t"), e.v("pv")),
+                e.list_new(e.mb.eval_type(), e.v("fr_t"), e.v("pv"), e.v("dr_t")),
             ),
         )
     )
+
+    def cast(name, value, to):
+        return conv(e, up(e, e.fld(e.v("lib"), name), BODY_MOD), value, to)
+
+    # the owned callback: its destroy calls the closure's destroy on the object
+    parts.append(
+        e.let(
+            "cbo",
+            e.call(
+                e.lower(e.fld(e.v("destructor"), "owned_of")),
+                e.rec(
+                    p("xx", xx(e)),
+                    p("loc", loc(e)),
+                    p("under", e.v("trip_t")),
+                    p(
+                        "destroy",
+                        e.stage(
+                            e.call(
+                                cast(
+                                    "ptr_to_fn",
+                                    cast("ptr_cast", e.mb.field(e.v("self"), e.n(2)), e.lower(e.v("pv"))),
+                                    e.lower(e.v("dfn_t")),
+                                ),
+                                e.mb.field(e.v("self"), e.n(1)),
+                            )
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    # the destroy's vtable entry: after the methods'
+    parts.append(tm.count_let(e, "nm"))
+    parts.append(tm.count_loop(e, "nm", e.v("methods")))
     parts.append(
         e.ret(
             ok_cve(
@@ -645,27 +647,40 @@ def _callback_of(e, x):
                     e.mb.labeled(
                         "c",
                         e.seq(
+                            e.let("__o", graft(e, e.v("argv"))),
                             e.let(
                                 "__s",
-                                e.mb.as_(graft(e, e.v("rawcv")), e.lower(e.v("pt"))),
+                                e.mb.as_(
+                                    tm.sys_forget(
+                                        e,
+                                        e.v("__o"),
+                                        up(e, e.fld(e.v("destructor"), "forget_key"), BODY_MOD),
+                                    ),
+                                    e.lower(e.v("pt")),
+                                ),
                             ),
                             e.mb.return_to(
                                 "c",
                                 e.mb.as_(
-                                    e.tup(
-                                        conv(
-                                            e,
-                                            up(e, e.fld(e.v("lib"), "ptr_cast"), BODY_MOD),
-                                            tm.ptr_at(
-                                                e,
-                                                e.mb.field(e.v("__s"), e.n(1)),
-                                                e.n(0),
+                                    e.mb.as_(
+                                        e.tup(
+                                            cast(
+                                                "ptr_cast",
+                                                tm.ptr_at(e, e.mb.field(e.v("__s"), e.n(1)), e.n(0)),
+                                                e.lower(e.v("fr_t")),
                                             ),
-                                            e.lower(e.v("fr_t")),
+                                            e.mb.field(e.v("__s"), e.n(0)),
+                                            cast(
+                                                "ptr_cast",
+                                                tm.ptr_at(
+                                                    e, e.mb.field(e.v("__s"), e.n(1)), e.lower(e.fld(e.v("nm"), "v"))
+                                                ),
+                                                e.lower(e.v("dr_t")),
+                                            ),
                                         ),
-                                        e.mb.field(e.v("__s"), e.n(0)),
+                                        e.lower(e.v("trip_t")),
                                     ),
-                                    e.lower(e.v("pair_t")),
+                                    e.lower(e.fld(e.v("cbo"), "own")),
                                 ),
                             ),
                         ),

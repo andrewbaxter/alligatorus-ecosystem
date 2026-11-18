@@ -188,7 +188,6 @@ FILE_SYS = "destructor-sys.atz"
 PUBLIC_EXPORTS = [
     "ref",
     "mut",
-    "under_of",
     "owned_m",
     "owner_m",
     "owner_m_id",
@@ -2832,38 +2831,6 @@ def _derive_fns(e, x):
     the same type when their owned types are), for a container that stores elements as `under` and hands them out as
     borrows or back as owned values. A caller finds `under` through the exported `owned_m` interface.
     """
-    # `destructor.under_of({xx, loc, type})`: the type a value of `type` reads as: an owned type's under, a
-    # reference's under (a bound owned value's, a borrow's), any other type itself; for a library taking a value
-    # "raw or owned or borrowed" (closure.callback_of).
-    fn_def(
-        e,
-        x,
-        TARGET,
-        "c_under_of",
-        e.rec(p("xx", e.types_expr_context()), p("loc", e.types_loc()), p("type", ty(e))),
-        ty(e),
-    )
-    fn_impl(
-        e,
-        x,
-        "c_under_of",
-        body(
-            e,
-            e.if_only(
-                has(e, xx(e), a(e, "type"), "owned_m"),
-                ret_m(e, _under_of(e, a(e, "type"))),
-            ),
-            e.if_only(
-                has(e, xx(e), a(e, "type"), "oref_m"),
-                ret_m(e, _under_of(e, acc(e, xx(e), a(e, "type"), "oref_m", "owned"))),
-            ),
-            e.if_only(
-                has(e, xx(e), a(e, "type"), "lb_m"),
-                ret_m(e, lb_acc(e, a(e, "type"), "under")),
-            ),
-            e.ret(a(e, "type")),
-        ),
-    )
     fn_def(e, x, TARGET, "c_adopt", ty(e), ty(e))
     fn_impl(e, x, "c_adopt", body(e, e.ret(mk(e, "oadopt", p("owned", e.v("arg"))))))
     # `destructor.owning_of({own, new})`: a host function yielding the owning constructor (its lowering wrapper)
@@ -3237,7 +3204,6 @@ def module(e, variant="public"):
                 p("ref", e.v("c_ref")),
                 p("mut", e.v("c_mut")),
                 p("adopt", e.v("c_adopt")),
-                p("under_of", e.v("c_under_of")),
                 p("owned_of", e.v("c_owned_of")),
                 p("h_type", e.v("c_type")),
                 p("h_owning", e.v("c_owning")),

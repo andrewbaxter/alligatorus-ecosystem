@@ -1,22 +1,21 @@
-"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: web apps on the llvm target (wasm32, browser)
-exercising typed WebIDL callbacks and the intrinsics, one module per way of making the callbacks. In
-webidl-events-test-llvm.atz a callback is a function dependency of the callback's signature behind an object pointer
-(the `(call, object)` pair a callback hook takes, the call a pointer to the function type) the program makes itself:
-`_start` creates a canvas and listens for `pointerdown` and `keydown` on the body, both listeners over one heap struct
-holding the canvas, body and a number input's handles. In webidl-events-test-closure-llvm.atz each listener is a
-closure (closure-llvm.atz, `callback_of`) owning its captures: the pointer listener the canvas, a duplicate of the
-body and the number input, the key listener a duplicate of the body. The pointer listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
+"""webidl-events-test-closure-llvm.atz: a web app on the llvm target (wasm32, browser) exercising typed WebIDL
+callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owning its captures: the pointer listener
+the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
+moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
+`pointerdown` and `keydown` on the body; the two handles are kept for the page's lifetime in the one global, a static
+block holding an option of each. The pointer listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
 `pressure + 1` into `data-q` (each the number input's `value` once its `valueAsNumber` is set: a number's text without
 libc's stdio, whose FILE machinery would import WASI's fd functions, which a browser does not provide), reads `data-p`
 back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
-body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/webidl-events-test-closure-llvm.att)."""
+body's `data-key` attribute (tests/web/webidl-events-test-closure-llvm.att)."""
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..collections import closure as closure_lib
+from ..collections import record as record_lib
 
 KEY_CAP = 64
 NUM_CAP = 32
@@ -52,16 +51,12 @@ HANDLES = [
     ("pe_h", "PointerEvent"),
     ("ke_h", "KeyboardEvent"),
     ("num_h", "HTMLInputElement"),
+    ("lis_h", "EventListener"),
 ]
 STRINGS = ["canvas", "pointerdown", "keydown", "data-key", "data-p", "data-q", "input", "number"]
 
 
-# How the listeners are made: function dependencies over a struct the program allocates, or closures.
-PAIR = "pair"
-CLOSURE = "closure"
-
-
-def module(e, mode):
+def module(e):
     top = []
     k = Kit(e)
     k.bind(top)
@@ -71,8 +66,8 @@ def module(e, mode):
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(platform_let(e))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    if mode == CLOSURE:
-        top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
+    top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
+    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
     # the options of the hooks' optional arguments: a text, any handle (a callback interface's is one)
     top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
     top.append(e.let("any_h", e.call(e.fld(v("webidl"), "handle_any"), e.tup())))
@@ -85,18 +80,24 @@ def module(e, mode):
     top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
     # the callback signature behind the object pointer: the owned event in, nothing out
     top.append(e.let("t_ev", e.fld(v("ev_h"), "type")))
-    if mode == PAIR:
-        top.append(e.let("ev_cb_t", k.fn_t(["t_pv", "t_ev"], "t_void")))
-        # the call's reference a callback hook takes: a pointer to the function type
-        top.append(e.let("t_pev_cb", k.ptr_t("ev_cb_t")))
-    else:
-        top.append(
-            e.let("ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void")))))
+    top.append(
+        e.let("ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void")))))
+    )
+    top.append(e.let("ev_cb_t", e.fld(v("ev_cb"), "type")))
+    # The one global: a static block holding an option of each listener's JS function handle (none until `_start`;
+    # the page keeps the listeners, so the handles, which own the closures, are never released).
+    top.append(e.let("lis_opt", e.call(e.fld(v("option"), "type"), e.fld(v("lis_h"), "type"))))
+    top.append(
+        e.let(
+            "keep_s",
+            e.call(
+                k.llvm("record"),
+                e.rec(e.p("down", e.fld(v("lis_opt"), "type")), e.p("key", e.fld(v("lis_opt"), "type"))),
+            ),
         )
-        top.append(e.let("ev_cb_t", e.fld(v("ev_cb"), "type")))
-    # what the listeners share: the canvas and the body handles, kept for the page's lifetime
-    top.append(e.let("t_caps", k.struct_t("caps", [("canvas", "t_i32"), ("body", "t_i32"), ("num", "t_i32")])))
-    top.append(e.let("t_pcaps", k.ptr_t("t_caps")))
+    )
+    top.append(e.let("keep_raw", e.fld(e.call(e.fld(v("record"), "over"), v("keep_s")), "raw")))
+    top.append(e.let("keep", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("keep")), e.p("ty", v("keep_s"))))))
     for text in STRINGS:
         k.text(top, "s_" + text, text)
     for name, cap in [("key_buf", KEY_CAP), ("p_buf", NUM_CAP), ("q_buf", NUM_CAP)]:
@@ -111,21 +112,15 @@ def module(e, mode):
         return [k.cstr("s_" + name), k.num(len(name.encode()), "t_u32")]
 
     def caps(field):
-        """The handle the listener holds in `field` (the shared struct's, or the closure's capture), as the raw handle
-        of its interface."""
-        if mode == PAIR:
-            return e.mb.as_(k.fld(k.cast(v("obj"), "t_pcaps"), field), k.lof(field + "_h", "raw"))
+        """The handle the closure captures as `field`, as the raw handle of its interface."""
         return e.mb.as_(e.fld(v("self"), field), k.lof(field + "_h", "raw"))
 
-    # the listener's event: the dependency's parameter, the closure's argument
-    ev = v("ev" if mode == PAIR else "arg")
+    # the listener's event: the closure's argument
+    ev = v("arg")
 
     def listener(name, captures, *stmts):
-        """The listener `name` over the event: a dependency (`obj` the shared struct), or the closure constructor
-        `<name>_make` over the `captures` (handle names)."""
-        if mode == PAIR:
-            k.dep(top, name, ["obj", "ev"], ["t_pv", "t_ev"], "t_void", *stmts)
-            return
+        """The closure constructor `<name>_make` of the listener `name` over the event and the `captures` (handle
+        names)."""
         top.append(
             e.let(
                 name + "_make",
@@ -199,28 +194,26 @@ def module(e, mode):
         k.call("h_set_attr", caps("body"), *text("data-key"), buf("key_buf"), v("n")),
     )
 
-    def listen(target, event, dep):
-        """Registers the listener `dep` for `event` (over the shared struct, or the closure bound as `dep`); the JS
-        function handle and the closure outlive `_start`."""
-        if mode == PAIR:
-            cb = e.tup(k.cast(k.fn_ptr(dep), "t_pev_cb"), v("shared"))
-        else:
-            cb = e.call(k.lof("closure", "callback_of"), v(dep))
+    def listen(target, event, dep, field):
+        """Registers the listener closure bound as `dep` for `event`: moved into its JS function handle, kept in the
+        global's `field`."""
         return e.seq(
-            e.let("js_" + dep, k.call("h_listener", cb)),
+            e.let(
+                "js_" + dep,
+                k.call("h_listener", e.call(k.lof("closure", "callback_of"), e.call(e.fld(v(dep), "move"), e.tup()))),
+            ),
             k.call("h_listen", target, *text(event), k.some("any_h", v("js_" + dep)), k.none("any_h")),
-            e.call(e.fld(v("js_" + dep), "forget"), e.tup()),
-            *([] if mode == PAIR else [e.call(e.fld(v(dep), "forget"), e.tup())]),
+            k.set(
+                e.fld(e.mb.as_(k.gptr("keep"), k.lo("keep_raw")), field),
+                e.call(k.lof("lis_opt", "some"), e.call(e.fld(v("js_" + dep), "move"), e.tup())),
+            ),
         )
 
     def number_input():
         """Statements: the number input (never attached) as `num`, its handle adopted as an HTMLInputElement's."""
         return [
             e.let("num0", k.call("h_create", v("doc"), *text("input"), k.none("opt_bytes"))),
-            e.let(
-                "num",
-                e.mb.as_(e.mb.as_(e.call(e.fld(v("num0"), "forget"), e.tup()), k.lo("t_i32")), k.lof("num_h", "own")),
-            ),
+            e.let("num", e.mb.as_(e.call(e.fld(v("num0"), "move"), e.tup()), k.lof("num_h", "own"))),
             k.call("h_input_type", v("num"), *text("number")),
         ]
 
@@ -229,48 +222,25 @@ def module(e, mode):
         return e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own"))
 
     def listeners():
-        """Statements: the listeners made and registered. The shared struct (or the pointer closure) holds the
-        canvas, a duplicate of the body handle and the number input, never released (the page keeps the
-        listeners); the listeners borrow the body, released when `_start` returns."""
-        if mode == CLOSURE:
-            return [
-                *number_input(),
-                e.let(
-                    "on_down",
-                    e.call(
-                        k.lo("on_down_make"),
-                        e.rec(
-                            e.p("canvas", e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own"))),
-                            e.p("body", body_dup()),
-                            e.p("num", e.call(e.fld(v("num"), "move"), e.tup())),
-                        ),
+        """Statements: the listeners made and registered. The pointer closure holds the canvas, a duplicate of the
+        body handle and the number input, the key closure a duplicate of the body; the listeners borrow the body,
+        released when `_start` returns."""
+        return [
+            *number_input(),
+            e.let(
+                "on_down",
+                e.call(
+                    k.lo("on_down_make"),
+                    e.rec(
+                        e.p("canvas", e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own"))),
+                        e.p("body", body_dup()),
+                        e.p("num", e.call(e.fld(v("num"), "move"), e.tup())),
                     ),
                 ),
-                e.let("on_key", e.call(k.lo("on_key_make"), e.rec(e.p("body", body_dup())))),
-                listen(v("body"), "pointerdown", "on_down"),
-                listen(v("body"), "keydown", "on_key"),
-            ]
-        return [
-            e.let(
-                "shared",
-                tm.alloc_or_trap(
-                    e,
-                    k.lib("libc", "malloc", k.sizeof(k.lo("t_pcaps"))),
-                    k.lof("llvm", "ptr_to_int"),
-                    k.lo("t_isize"),
-                    e.call(k.lof("llvm", "trap"), e.tup()),
-                ),
             ),
-            k.set(
-                k.fld(k.cast(v("shared"), "t_pcaps"), "canvas"),
-                e.call(e.fld(v("canvas"), "forget"), e.tup()),
-            ),
-            e.let("body2", body_dup()),
-            *number_input(),
-            k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "num"), e.call(e.fld(v("num"), "forget"), e.tup())),
-            k.set(k.fld(k.cast(v("shared"), "t_pcaps"), "body"), e.call(e.fld(v("body2"), "forget"), e.tup())),
-            listen(v("body"), "pointerdown", "on_down"),
-            listen(v("body"), "keydown", "on_key"),
+            e.let("on_key", e.call(k.lo("on_key_make"), e.rec(e.p("body", body_dup())))),
+            listen(v("body"), "pointerdown", "on_down", "down"),
+            listen(v("body"), "keydown", "on_key", "key"),
         ]
 
     start = e.seq(

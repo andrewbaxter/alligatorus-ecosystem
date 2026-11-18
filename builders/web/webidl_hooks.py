@@ -8,18 +8,20 @@ i32 by representation that converts only to its ancestors in the spec's inherita
 is destructor.atz's owned type over it, whose destroy function is the `webidl.release` import (webidl-js.atz frees
 the table slot), and `own` its adopting type. A hook's parameters take the raw handle of their interface (a
 borrowed use: an owned handle's binding converts through its reference); a hook returning a handle yields an owned
-one of the returned interface, released when the binding holding it is dropped; a handle stored for the app's
-lifetime is `.forget()`-ed into its cell. A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t`
+one of the returned interface, released when the binding holding it is dropped (a handle kept for the app's lifetime
+is held where the app keeps its state: a global static block holding an option of it). A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t`
 is that pair as one tuple type. An optional or nullable argument is an option (option-llvm.atz) of the argument's
 type (`bytes_t` for a string or buffer; an option of an option when both), the import taking the option's pair:
 `handle(name)` yields `opt` (the option of the raw handle), `some` (a const function making one from an owned
 handle or a borrow of one: the handle as the plain value it is at the boundary, as a hook argument of the handle
 type is) and `none` for them; a scalar's or bytes' option is option-llvm.atz's own. A hook whose result is nullable
 yields an option of the result (an owned option over an owned handle or string handle, an option of the scalar
-otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes the callable's
-`(call, object)` pair (closure-llvm.atz's `callback_of`: a function pointer and an object pointer), whose call
-function type must be the callback's signature behind the object pointer (its optional or nullable arguments
-options likewise), and yields the owned handle of the callback's name.
+otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes the owned
+callback by move (closure-llvm.atz's `callback_of`: an owned callable as the triple of its call function's pointer,
+its object pointer and its destroy's pointer), whose call function type must be the callback's signature behind the
+object pointer (its optional or nullable arguments options likewise), and yields the owned handle of the callback's
+name, which owns the closure: the JS side holds the destroy with the handle's slot and calls it when the handle is
+released (webidl-js.atz).
 """
 
 from .. import target_mb as tm
@@ -105,12 +107,21 @@ from ..target_mb import (
 from .webidl import CALLBACK_BOUNDARY, MKINDS, TKINDS, kind_eq, kind_name
 
 
-def _callback_pair(e, callt):
-    """The types of a callback hook's boundary parameters (`CALLBACK_BOUNDARY`, both i32 at the boundary): the
-    pointer to the call function of type `callt` (`ptr(callt)`: a function pointer, a table index on wasm32), then
-    the object pointer."""
-    call = e.call(e.lower(e.fld(e.v("target"), "h_ptr")), callt)
-    typed = [call, e.lower_v("t_pv")]
+def _callback_triple(e, callt):
+    """The types of a callback hook's boundary parameters (`CALLBACK_BOUNDARY`, all i32 at the boundary): the
+    pointer to the call function of type `callt` (`ptr(callt)`: a function pointer, a table index on wasm32), the
+    object pointer, then the pointer to the object's destroy (`ptr(fn([ptr(void)], void))`)."""
+    typed = [
+        e.call(e.lower(e.fld(e.v("target"), "h_ptr")), callt),
+        e.lower_v("t_pv"),
+        e.call(
+            e.lower(e.fld(e.v("target"), "h_ptr")),
+            e.call(
+                e.lower(e.fld(e.v("target"), "h_fn")),
+                e.rec(p("params", e.list_new(ty(e), e.lower_v("t_pv"))), p("ret", e.lower_v("t_void"))),
+            ),
+        ),
+    ]
     assert len(typed) == len(CALLBACK_BOUNDARY)
     return typed
 
@@ -683,14 +694,15 @@ def module(e):
     def_iface(e, x, "wop_m", p("kind", mkind_t), d="d_ops")
     def_obj(e, x, "wop_t", "webidl binding hook", e.rec(p("kind", mkind_t)), d="d_ops")
     # A hook returning a handle: calls the import (rebuilt from its type and name), then wraps the i32 as an owned
-    # handle of the returned interface (`webidl.handle`).
+    # handle of the returned interface (`webidl.handle`). A callback hook (`take`) takes its argument, the owned
+    # callback (closure.callback_of), by move: the import gets its plain triple and the handle owns the closure.
     def_iface(e, x, "wret_m")
     def_obj(
         e,
         x,
         "wret",
         "webidl owning hook",
-        e.rec(p("ity", ty(e)), p("name", str_(e)), p("wrap", ty(e))),
+        e.rec(p("ity", ty(e)), p("name", str_(e)), p("wrap", ty(e)), p("take", bool_t(e))),
     )
     _raw_type(e, x)
     _some_type(e, x)
@@ -736,14 +748,42 @@ def module(e):
                                 e,
                                 xx(e),
                                 loc(e),
-                                e.stage(
+                                e.if_else(
+                                    in_(e, "take"),
                                     e.mb.as_(
-                                        e.call(
-                                            graft(e, e.v("fnv")),
-                                            graft(e, a(e, "argument")),
+                                        e.stage(
+                                            e.mb.labeled(
+                                                "c",
+                                                e.seq(
+                                                    e.let("__o", graft(e, a(e, "argument"))),
+                                                    e.mb.return_to(
+                                                        "c",
+                                                        e.mb.as_(
+                                                            e.call(
+                                                                graft(e, e.v("fnv")),
+                                                                tm.sys_forget(
+                                                                    e,
+                                                                    e.v("__o"),
+                                                                    up(e, e.fld(e.v("destructor"), "forget_key"), 2),
+                                                                ),
+                                                            ),
+                                                            e.lower(in_(e, "wrap")),
+                                                        ),
+                                                    ),
+                                                ),
+                                            )
                                         ),
-                                        e.lower(in_(e, "wrap")),
-                                    )
+                                        e.mb.types_expr(),
+                                    ),
+                                    e.mb.as_(
+                                        e.stage(
+                                            e.mb.as_(
+                                                e.call(graft(e, e.v("fnv")), graft(e, a(e, "argument"))),
+                                                e.lower(in_(e, "wrap")),
+                                            )
+                                        ),
+                                        e.mb.types_expr(),
+                                    ),
                                 ),
                             ),
                         ),
@@ -1053,7 +1093,8 @@ def module(e):
                             ),
                         ),
                     ),
-                    # A callback hook's one parameter: the callable's `(call, object)` pair (closure.callback_of),
+                    # A callback hook's one parameter: the owned callback's `(call, object, destroy)` triple
+                    # (closure.callback_of, taken by move),
                     # the call's function type derived from the callback's signature: the object pointer, then its
                     # arguments (a handle or a string as a new owned handle of its interface, an optional or nullable
                     # one as an option of it) as one parameter (a tuple of them when several), and its scalar result.
@@ -1161,14 +1202,14 @@ def module(e):
                                     ),
                                 ),
                             ),
-                            # the boundary's two i32s (webidl.atz's `CALLBACK_BOUNDARY`) typed: the call's function
-                            # reference and the object pointer
+                            # the boundary's three i32s (webidl.atz's `CALLBACK_BOUNDARY`) typed: the call's function
+                            # reference, the object pointer and the destroy's function reference
                             push(
                                 e,
                                 e.v("params"),
                                 e.call(
                                     e.lower(e.fld(e.v("target"), "h_tuple")),
-                                    e.list_new(ty(e), *_callback_pair(e, e.v("callt"))),
+                                    e.list_new(ty(e), *_callback_triple(e, e.v("callt"))),
                                 ),
                             ),
                         ),
@@ -1390,6 +1431,7 @@ def module(e):
                                                     "wret",
                                                     p("ity", e.v("ity")),
                                                     p("name", e.v("name")),
+                                                    p("take", _kind_is(e, "callback")),
                                                     p(
                                                         "wrap",
                                                         e.fld(
@@ -1520,6 +1562,7 @@ def module(e):
                     e.rec(
                         p("ity", ity),
                         p("name", e.s(special)),
+                        p("take", e.b(False)),
                         p(
                             "wrap",
                             e.fld(

@@ -654,8 +654,7 @@ _APPS_BROWSER = {
     ],
     "web": [
         ("hello-web-llvm.atz", "hello_web", ()),
-        ("webidl-events-test-llvm.atz", "webidl_events_test_llvm", ("pair",)),
-        ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ("closure",)),
+        ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ()),
         ("web-wiggle.atz", "web_wiggle", ()),
     ],
 }

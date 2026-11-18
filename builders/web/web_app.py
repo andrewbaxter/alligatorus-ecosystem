@@ -127,9 +127,7 @@ def _declare(e, body, start_params):
 def _exec_files(e, body):
     """Runs the driver and `LINK` over `arg` into `r`, the run whose dir holds linked.wasm."""
     body.append(e.let("args", e.str_list(e.s("-c"), e.s(LINK), e.s("sh"), e.s(CC), *[e.s(arg) for arg in CC_ARGS])))
-    body.append(
-        e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l"))))
-    )
+    body.append(e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l")))))
     command = e.s("sh")
     args = e.v("args")
     source = e.p("app.ll", e.call(e.mb.eval_str_utf8(), e.fld(e.v("arg"), "ir")))
