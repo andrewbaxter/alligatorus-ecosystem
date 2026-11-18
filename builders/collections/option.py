@@ -1,11 +1,11 @@
 """option-llvm.atz: a value that is either `some(v)` or `none`.
 
-`option.type(elem)` yields `{type, own, raw, some, none, of}` for a constant element type `elem` with a zero
+`option.type(elem)` yields `{type, ref, mut, some, none, of}` for a constant element type `elem` with a zero
 (values.atz's `zero_i`); `option.types({xx, loc, elem})` is the host-function face of the same (for a library making
-options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, own, raw,
+options in its own host body, as webidl-llvm.atz does for nullable results), yielding the types `{type, ref, mut,
 some_t, none_t, of_t}` (`types_t`). An option is laid out as union.atz lays out a union of `some` and `none`: the
 target's tuple `(i32, s1, ..., sn)` (the tag, zero for none, then the element's parts; a unit element has none) viewed
-as its own type (`raw`): it binds, is assigned, passed and returned exactly like that tuple, but exposes no components.
+as its own type (`type`): it binds, is assigned, passed and returned exactly like that tuple, but exposes no components.
 The one part is the storage holding the element whole (the target's `union_storage`; zero when none), so an element (a
 record, a tuple, a union) is a place of its own layout inside an option that is one. `some(v)`, `none(())` and `of((tag,
 v))` are function values, the empty values of constructor types (returned too, as `some_t`, `none_t` and `of_t`, for
@@ -13,11 +13,11 @@ types that carry them); modules hold them in lowered setup blocks and bodies low
 the type implements `eval.aspect_union` (variants `some` with the payload and `none` with the target's unit), whose
 `test` compares the tag and whose `extract` reads the payload from its part (the storage's view) for the case to bind.
 
-An element type with a destructor (destructor.atz) makes the option drop; `type` and `own` are the view itself either
+An element type with a destructor (destructor.atz) makes the option drop; `type` is the view itself either
 way (the option is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
 plain tuple; the ownership is tracked by the bound option's binding (`tagged.py`): it keeps whether the payload was
 moved out, and is a root in the borrow tracker. The constructors take ownership of the payload (`some(v.move())`,
-`some(new() as own)`) and yield owned temporaries, dropping an unmatched option destroys its payload (read from its
+`some(new())`) and yield owned temporaries, dropping an unmatched option destroys its payload (read from its
 parts) when it holds one, and `match` moves the payload out of an option it consumes (a temporary, or a bound option:
 the case gets the payload as an owned value and the binding marks it moved; a binding's `.move()`); matched in
 place (an option borrowed, or one held in a record or a container), it hands the payload out as its under value (the
@@ -46,7 +46,7 @@ from ..target_mb import (
     callable_type,
     view_result,
     TargetLlvm,
-    owned_result,
+    owner_result,
     lower_wrap,
     retag_values,
     a,
@@ -206,15 +206,13 @@ def _variant(e, key, type_):
 
 
 def _setup(e):
-    """Staged in the caller's context: the option type (`type`: the owned type for an owned element, else the view),
-    its adopting type (`own`), the view (`raw`) and the constructor types for `elem` (made in the host body,
-    constants here), and the constructors' function values."""
+    """Staged in the caller's context: the option type (`type`: the view, an owner for an owned element), its borrow
+    types and the constructor types for `elem` (made in the host body, constants here), and the constructors'
+    function values."""
     out = []
     out.append(e.let("type", e.lower(e.v("rt"))))
-    out.append(e.let("own", e.lower(e.v("oown"))))
     out.append(e.let("ref", e.lower(e.v("oref"))))
     out.append(e.let("mut", e.lower(e.v("omut"))))
-    out.append(e.let("raw", e.lower(e.v("view_t"))))
     for kind in KINDS:
         out.append(e.let(kind + "_t", e.lower(e.mb.as_(e.v(kind + "_i"), e.mb.eval_type()))))
         out.append(e.let(kind, e.lower(e.v(kind + "_w"))))
@@ -222,10 +220,8 @@ def _setup(e):
         e.ret(
             e.rec(
                 p("type", e.v("type")),
-                p("own", e.v("own")),
                 p("ref", e.v("ref")),
                 p("mut", e.v("mut")),
-                p("raw", e.v("raw")),
                 *[p(k, e.v(k)) for k in KINDS],
                 *[p(k + "_t", e.v(k + "_t")) for k in KINDS],
             )
@@ -533,7 +529,7 @@ def _objs(e, x):
 
 def _type_parts(e, fail, ret_inner):
     """Host statements over `elem` (a constant element type) binding the option's types and constructors: `rt`
-    (`type`), `oown` (`own`), `view_t` (`raw`) and `<kind>_i`; `fail` (a `Fail`) leaves with the errors.
+    (`type`), `oref`, `omut` (the borrow types), `view_t` (the view) and `<kind>_i`; `fail` (a `Fail`) leaves with the errors.
     """
     # the element type's drop and zero checks: the errors of both together
     each = fail_collect(e, "__tc", e.seq())
@@ -577,7 +573,6 @@ def _type_parts(e, fail, ret_inner):
             "oo",
             e.rec(
                 p("type", e.v("view_t")),
-                p("own", e.v("view_t")),
                 *[
                     p(
                         kname,
@@ -591,7 +586,6 @@ def _type_parts(e, fail, ret_inner):
             ),
         ),
         e.let("rt", e.fld(e.v("oo"), "type")),
-        e.let("oown", e.fld(e.v("oo"), "own")),
         e.let("oref", e.fld(e.v("oo"), "ref")),
         e.let("omut", e.fld(e.v("oo"), "mut")),
         *[
@@ -620,10 +614,8 @@ def _types_t(e):
     """The record of types `option.types` yields."""
     return e.rec(
         p("type", ty(e)),
-        p("own", ty(e)),
         p("ref", ty(e)),
         p("mut", ty(e)),
-        p("raw", ty(e)),
         *[p(kind + "_t", ty(e)) for kind in KINDS],
         *[p(kind, e.mb.eval_value()) for kind in KINDS],
     )
@@ -674,15 +666,14 @@ def module(e):
         "option_b",
         "option.type",
         body(e, *parts),
-        result=owned_result(
-            ("raw", "type"),
+        result=owner_result(
             *[(k, "wrapper") for k in KINDS],
             *[(k + "_t", "type") for k in KINDS],
         ),
         arg="type",
     )
     # `option.types({xx, loc, elem})`: a host function (callable from another module's host code, like
-    # destructor.owned_of) yielding the same types as plain types: `{type, own, ref, mut, raw, some_t, none_t, of_t}`.
+    # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_t, none_t, of_t}`.
     fn_def(
         e,
         x,
@@ -703,10 +694,8 @@ def module(e):
             e.ret(
                 e.rec(
                     p("type", e.v("rt")),
-                    p("own", e.v("oown")),
                     p("ref", e.v("oref")),
                     p("mut", e.v("omut")),
-                    p("raw", e.v("view_t")),
                     *[p(kind + "_t", e.mb.as_(e.v(kind + "_i"), e.mb.eval_type())) for kind in KINDS],
                     # the constructors' lowering wrappers
                     *[p(kind, lower_wrap(e, e.v(kind + "_i"))) for kind in KINDS],

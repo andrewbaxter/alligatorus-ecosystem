@@ -3043,7 +3043,7 @@ def _octor(e, x):
         "destructor.type",
         e.v("c_type"),
         ("rec", [("under", "type"), ("destroy", "expr")]),
-        result=tm.owned_result(),
+        result=tm.owner_result(("own", "type")),
     )
     tm.const_factory(
         e,
@@ -3052,7 +3052,7 @@ def _octor(e, x):
         "destructor.owning",
         e.v("c_owning"),
         ("rec", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
-        result=tm.owned_result(("new", "wrapper")),
+        result=tm.owner_result(("own", "type"), ("new", "wrapper")),
     )
 
 

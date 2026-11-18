@@ -50,7 +50,7 @@ from ..target_mb import (
     composite_parts,
     argument_fields,
     field,
-    owned_result,
+    owner_result,
     const_arg,
     lower_wrap,
     a,
@@ -780,7 +780,7 @@ def _type(e, x):
         "type_b",
         "record.type",
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("raw", "type"), ("new", "wrapper")),
         arg=("rec", [("fields", ("keyed", "type"))]),
     )
 
@@ -903,7 +903,7 @@ def _owning(e, x):
         "owning_b",
         label,
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("raw", "type"), ("new", "wrapper")),
         arg=("rec", [("struct", "type"), ("drop", "wrapper")]),
     )
 

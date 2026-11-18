@@ -2,7 +2,7 @@
 explicit captures (record-llvm.atz's machinery) behind a one-method interface (iface-llvm.atz).
 
 `closure.callable({arg, ret})` declares the interface of callables taking `arg` and returning `ret` (one method,
-`call`): `iface.declare`'s `{type, own, raw}`. A module declares it once per signature, so every closure of that
+`call`): `iface.declare`'s `{type, ref, mut}`. A module declares it once per signature, so every closure of that
 signature is a value of the same type.
 
 `closure.new({callable, capture: {name: type, ...}, body: stage(...)})` yields `{make}`: `make` is a constant
@@ -340,7 +340,7 @@ def _callable(e, x):
         "callable_b",
         "closure.callable",
         body(e, *parts),
-        result=tm.owned_result(("raw", "type")),
+        result=tm.owner_result(),
         arg=("rec", [("arg", "type"), ("ret", "type")]),
     )
 

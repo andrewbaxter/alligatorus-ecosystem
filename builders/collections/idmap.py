@@ -31,7 +31,7 @@ from ..target_mb import (
     drop_i,
     header_cell,
     func_dep,
-    owned_result,
+    owner_result,
     a,
     body,
     const_fn,
@@ -454,7 +454,7 @@ def module(e):
         "idmap_b",
         "idmap.type",
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("raw", "type"), ("new", "wrapper")),
         arg="type",
     )
     x.append(e.finish(e.v("d")))

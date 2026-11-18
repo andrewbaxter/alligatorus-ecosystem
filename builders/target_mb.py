@@ -1211,13 +1211,14 @@ def const_arg(e, label, cv, spec, bind, shown=None, fail=None):
     raise ValueError("const_arg: unknown spec " + repr(spec))
 
 
-OWNED_SPEC = [("type", "type"), ("own", "type"), ("ref", "type"), ("mut", "type")]
+OWNER_SPEC = [("type", "type"), ("ref", "type"), ("mut", "type")]
 
 
-def owned_result(*extra):
-    """The result spec (`const_fn`) of a factory yielding an owned type's `{type, own, ref, mut}` and `extra`
-    (name, spec pairs)."""
-    return ("rec", OWNED_SPEC + list(extra))
+def owner_result(*extra):
+    """The result spec (`const_fn`) of a factory yielding an owned type's `{type, ref, mut}` and `extra` (name, spec
+    pairs). A library's owned type is made by its constructors only: the adopting type (`own`) and the plain handle
+    type stay inside the library (and the sys layers that mint owned values, `destructor.type`'s `own`)."""
+    return ("rec", OWNER_SPEC + list(extra))
 
 
 def const_factory(e, out, bind, name, host_fn, spec, result=None, check=None):

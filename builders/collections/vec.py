@@ -1,10 +1,10 @@
 """vec-llvm.atz: growable arrays on a heap.
 
-`vec.type(elem)` yields `{type, own, raw, new}` for a constant element type `elem` (which must have values.atz's
+`vec.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have values.atz's
 `size` aspect):
 - a vec is a pointer to a 16-byte header: data pointer at 0, length (i32) at 8, capacity (i32) at 12;
-- `new()` yields an empty vec; `new() as own` makes it an owned value (destructor.atz, `own` its adopting type)
-  whose drop frees the data and the header; `raw` is the unowned handle type (what `type` wraps);
+- `new()` yields an empty owned vec (destructor.atz) whose drop frees the data and the header: the only way a vec
+  is made (the adopting type and the unowned handle type are not exported, so no pointer becomes a vec);
 - on a vec value: `len`, `cap`, `data` (ptr(elem): the raw storage, whose places are plain places of the element
   type, so reading an element that drops through it is the unsafe path) are read-only places (readonly.atz:
   assigning one is a compile error, so the header cannot be desynchronized from the heap); `at(i)` is the element's
@@ -44,7 +44,7 @@ from ..target_mb import (
     drop_i,
     TargetLlvm,
     layout_of,
-    owned_result,
+    owner_result,
     a,
     body,
     bool_t,
@@ -694,8 +694,7 @@ def _setup(e, tg, out):
     out.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
@@ -898,7 +897,7 @@ def module(e):
         "vec_b",
         "vec.type",
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg="type",
     )
     x.append(e.finish(e.v("d")))

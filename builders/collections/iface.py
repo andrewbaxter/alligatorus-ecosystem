@@ -1,8 +1,8 @@
 """iface-llvm.atz: interface values: a value whose concrete type is unknown where it is used, dispatching its methods
 at runtime (docs/wat-closures.md §2).
 
-`iface.declare({methods: {name: {arg, ret}, ...}})` yields `{type, own, raw}`: `raw` the interface value type, `type`
-its owned form (destructor.atz) and `own` the adopting type. An interface value is the pair `(object: ptr(void),
+`iface.declare({methods: {name: {arg, ret}, ...}})` yields `{type, ref, mut}`: `type` the owned interface value type
+(destructor.atz) and its borrow types; interface values are made by `upcast` only. An interface value is the pair `(object: ptr(void),
 vtable)` (a target tuple): the vtable holds a reference to each method's function in declaration order, then to the
 implementation's destroy; an entry is the function's pointer (the vtable a `ptr(ptr(void))`). `v.name(arg)` calls
 through the vtable with the object pointer first; dropping an owned interface value destroys the object through the
@@ -11,11 +11,11 @@ vtable's last entry. A method's `arg` is one target type (`void` for none) and `
 `iface.impl({iface, self, methods: {name: fn, ...}})` for the type `self` and one function per declared method (a
 function dependency, given as its type, or any function value the table takes) of type `fn([under, arg], ret)`
 (`fn([under], ret)` for a `void` arg), `under` what `self` reads as (an owner type's under, lifetimes' `owner_m`; else
-`self` itself) yields `{upcast}`: `upcast(u)` (a function dependency) is the owned interface value over the under value
-`u`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) hands its object to the interface
-value, which drops it when dropped: the vtable's destroy takes the object as a `self` value, which its parameter drops
-(`upcast(v.forget())` for an owned `v`). A `self` that does not drop (a pointer, `ptr_cast` to the object pointer, or a
-value that casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive
+`self` itself) yields `{upcast}`: `upcast(u)` (a function dependency) is the owned interface value over the `self`
+value `u`. A `self` that drops (values.atz's `drop_i`; an owned handle, destructor.atz) is taken by move (`upcast(v)`
+moves an owned binding `v`; a temporary is taken as it is): its object passes to the interface value, which drops it
+when dropped (the vtable's destroy takes the object as a `self` value, which its parameter drops). A `self` that does
+not drop (a pointer, `ptr_cast` to the object pointer, or a value that casts to one) makes interface values that own nothing: their drop does nothing, and the object must outlive
 them (a stateless implementation's self is the null pointer). The vtable is one constant table per implementation and
 module (`fnptr_dep_keys`).
 
@@ -467,8 +467,7 @@ def _declare(e, x):
     parts.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("__owned"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("__raw")),
+            *[(f, e.fld(e.v("__owned"), f)) for f in ["type", "ref", "mut"]],
         )
     )
     const_fn(
@@ -477,7 +476,7 @@ def _declare(e, x):
         "declare_b",
         "iface.declare",
         body(e, *parts),
-        result=tm.owned_result(("raw", "type")),
+        result=tm.owner_result(),
         arg=(
             "rec",
             [
@@ -677,10 +676,38 @@ def _impl(e, x):
     parts.append(
         e.let(
             "upcast_t",
-            fn_type_of(e, e.lower(e.v("lib")), [e.v("under")], e.v("ifacet")),
+            fn_type_of(e, e.lower(e.v("lib")), [e.v("selft")], e.v("ifacet")),
         )
     )
-    # upcast(u): the pair of the object pointer and the vtable's address, as the interface, owned
+
+    def upcast_body(obj):
+        """The staged upcast body over `obj` (the object as `under`): the pair of the object pointer and the
+        vtable's address, as the interface, owned."""
+        return e.stage(
+            e.seq(
+                e.ret(
+                    e.mb.as_(
+                        e.mb.as_(
+                            e.mb.as_(
+                                e.tup(
+                                    object_ptr(e, obj, up(e, e.v("pv"), BODY_HOST)),
+                                    e.mb.as_(
+                                        e.call(up(e, e.v("vt"), BODY_HOST), e.tup()),
+                                        up(e, e.v("pvt"), BODY_MOD),
+                                    ),
+                                ),
+                                up(e, e.v("pt"), BODY_HOST),
+                            ),
+                            up(e, e.v("raw"), BODY_HOST),
+                        ),
+                        up(e, e.v("own"), BODY_HOST),
+                    )
+                )
+            )
+        )
+
+    # upcast(u): `u` a `self` value, taken by move when it drops (its ownership passes to the interface value: the
+    # parameter's binding gives up its under, the object the vtable's destroy drops), else read as it is
     parts.append(
         e.let(
             "upcast",
@@ -692,30 +719,12 @@ def _impl(e, x):
                     p("ty", e.v("upcast_t")),
                     p(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.ret(
-                                    e.mb.as_(
-                                        e.mb.as_(
-                                            e.mb.as_(
-                                                e.tup(
-                                                    object_ptr(e, e.v("u"), up(e, e.v("pv"), BODY_HOST)),
-                                                    e.mb.as_(
-                                                        e.call(
-                                                            up(e, e.v("vt"), BODY_HOST),
-                                                            e.tup(),
-                                                        ),
-                                                        up(e, e.v("pvt"), BODY_MOD),
-                                                    ),
-                                                ),
-                                                up(e, e.v("pt"), BODY_HOST),
-                                            ),
-                                            up(e, e.v("raw"), BODY_HOST),
-                                        ),
-                                        up(e, e.v("own"), BODY_HOST),
-                                    )
-                                )
-                            )
+                        e.if_else(
+                            e.v("plain"),
+                            upcast_body(e.v("u")),
+                            upcast_body(
+                                tm.sys_forget(e, e.v("u"), up(e, e.fld(e.v("destructor"), "forget_key"), BODY_MOD))
+                            ),
                         ),
                     ),
                 ),

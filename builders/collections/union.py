@@ -3,8 +3,8 @@
 `union.declare(("idle", "painting", ...))` yields `{raw}`, the union's view type over variant keys (a tuple of constant
 keys: strings, integers, booleans, uniques, or records of those), usable at once as a field or payload type behind a
 pointer or an owned handle; `union.impl({union: raw, payloads: {idle: unit, painting: paint_t, ...}})` gives it its
-payloads (a map from each name to its type; the target's unit for a variant without one) and yields `{type, own, ref,
-mut, raw, make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of
+payloads (a map from each name to its type; the target's unit for a variant without one) and yields `{type, ref, mut,
+make}`: the types and `make`, a map from each name to its constructor, `make.get("painting")(v)` the value of
 that variant over `v` (a function value, as option.atz's `some`). Both take the function at the caller's compile time
 for constant arguments and its host-runtime twin for types made at runtime, as every library factory.
 
@@ -22,7 +22,7 @@ type implements `eval.aspect_union` (one variant per name with its payload, the 
 one, through records and tuples) would make it infinite: `impl` refuses it; such a payload sits behind a pointer or an
 owned handle.
 
-A payload type with a destructor (destructor.atz) makes the union drop; `type` and `own` are the view itself either
+A payload type with a destructor (destructor.atz) makes the union drop; `type` is the view itself either
 way (the union is an owner over its tuple, `ref` and `mut` destructor's borrow types of it). The storage stays the
 plain tuple; the ownership is tracked by the bound union's binding (`tagged.py`): it keeps, per variant, whether the
 payload was moved out, and is a root in the borrow tracker. The constructors take ownership of the payload
@@ -91,7 +91,7 @@ from ..target_mb import (
     ok_cve,
     or_b,
     outer,
-    owned_result,
+    owner_result,
     ret_m,
     retag_values,
     self_type,
@@ -555,7 +555,7 @@ def _reaches_unimplemented(e, x):
 
 def _impl_parts(e, fail):
     """Host statements of `union.impl` over `__a` (`{union, payloads}`): the payloads in the declared order, the
-    tuple type, the destroy dependency, the owned type and the constructors; binds `rt`, `uown`, `uref`, `umut`,
+    tuple type, the destroy dependency, the owned type and the constructors; binds `rt`, `uref`, `umut`,
     `view_t` and `make`. Past the union's own check, every error (implemented twice, the payload count, each
     variant's payload) is gathered in `ui_ec` and they leave by `fail` together."""
     # an independent check: its error is gathered and the checks go on
@@ -683,7 +683,6 @@ def _impl_parts(e, fail):
             "oo",
             e.rec(
                 p("type", e.v("view_t")),
-                p("own", e.v("view_t")),
                 *[
                     p(
                         kname,
@@ -697,7 +696,6 @@ def _impl_parts(e, fail):
             ),
         ),
         e.let("rt", e.fld(e.v("oo"), "type")),
-        e.let("uown", e.fld(e.v("oo"), "own")),
         e.let("uref", e.fld(e.v("oo"), "ref")),
         e.let("umut", e.fld(e.v("oo"), "mut")),
         # the constructors by name
@@ -869,14 +867,12 @@ def module(e):
             const_result(
                 e,
                 ("type", e.v("rt")),
-                ("own", e.v("uown")),
                 ("ref", e.v("uref")),
                 ("mut", e.v("umut")),
-                ("raw", e.v("view_t")),
                 ("make", e.v("make")),
             ),
         ),
-        result=owned_result(("raw", "type"), ("make", ("keyed", "wrapper"))),
+        result=owner_result(("make", ("keyed", "wrapper"))),
         arg=impl_spec,
     )
     x.append(e.finish(e.v("d")))

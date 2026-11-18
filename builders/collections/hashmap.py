@@ -1,7 +1,7 @@
 """map-llvm.atz / set-llvm.atz: open-addressing hash tables, from one builder.
 
-`map.type((key, value))` and `set.type(key)` yield `{type, own, raw, new}` for constant key (and value) types
-(`new() as own` is an owned table, destructor.atz). The key type
+`map.type((key, value))` and `set.type(key)` yield `{type, ref, mut, new}` for constant key (and value) types
+(`new()` is an owned empty table, destructor.atz: the only way a table is made). The key type
 must have values.atz's `size`, `hash` and `eq` aspects; the value type its `size`.
 
 A table is a pointer to a header: keys pointer, values pointer (maps), states pointer (one byte per slot: 0 empty,
@@ -45,7 +45,7 @@ from ..target_mb import (
     drop_i,
     TargetLlvm,
     tuple_elements,
-    owned_result,
+    owner_result,
     fn_type_of,
     func_dep,
     a,
@@ -879,8 +879,7 @@ def _setup(e, tg, lay, with_values, out):
     out.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
@@ -1216,7 +1215,7 @@ def module(e, with_values):
         "ht_b",
         full,
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg=("tuple", "type", ty(e)) if with_values else "type",
     )
     x.append(e.finish(e.v("d")))

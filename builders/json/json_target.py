@@ -52,7 +52,7 @@ from ..target_mb import (
     lib_func_dep,
     TargetLlvm,
     func_dep,
-    owned_result,
+    owner_result,
     const_arg,
     lower_wrap,
     fn_type_of,
@@ -962,7 +962,7 @@ def _parser_const_fn(e, x, tg):
         "parser_b",
         "json.parser",
         body(e, *parts),
-        result=owned_result(
+        result=owner_result(
             ("raw", "type"),
             ("new", "wrapper"),
             (
@@ -1207,7 +1207,7 @@ def _writer_const_fn(e, x, tg):
         "writer_b",
         "json.writer",
         body(e, *parts),
-        result=owned_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("raw", "type"), ("new", "wrapper")),
         arg=("rec", [("name", "str"), ("write", "wrapper")]),
     )
 
