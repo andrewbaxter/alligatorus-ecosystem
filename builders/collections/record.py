@@ -2,12 +2,11 @@
 built on the target's composite (`llvm.record`: the struct, its C layout the one layout). Memory comes from libc; an
 allocation that fails traps.
 
-`record.type({fields: {name: type, ...}})` yields `{type, own, raw, new}` for constant field types (each with
-values.atz's `size` aspect): `raw` is the record handle type (the struct's pointer type `ptr(st)` by
-representation), `type` its owned
-form (destructor.atz) and `own` the adopting type. `new({name: value, ...})` (a constant callable: its lowering
-wrapper, the function value where lowered) allocates the record (libc) and stores every field; `new(...)
-as own` owns it. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field whose type
+`record.type({fields: {name: type, ...}})` yields `{type, ref, mut, new}` for constant field types (each with
+values.atz's `size` aspect): `type` is the owned record (destructor.atz) over the record handle (the struct's pointer
+type `ptr(st)` by representation), `ref`/`mut` its borrow types. `new({name: value, ...})` (a constant callable: its
+lowering wrapper, the function value where lowered) allocates the record (libc), stores every field and yields the
+owned record: the only way one is made. On a record value `r`, `r.name` is the field's place: it reads and assigns. A field whose type
 drops is stored as itself and handled through its type's element aspect (values.atz's `elem_i`): `new` puts the
 value (moving it: the record owns it from then on), `r.name` is its in-place use (an owned type's is a mutable
 borrow: assigning an owned value through it destroys the old one; a record with owned fields' an element view),
@@ -20,7 +19,7 @@ which `free` ignores). A field's place is the struct's field through the handle 
 
 `record.over(S)`, for a struct type `S` (an `llvm.record` whose fields are the declared types, owned ones included),
 yields `{raw, store, destroy, drop, size}` (see `_over`), and `record.owning({struct: S, drop})` the same
-`{type, own, raw, new}` as `record.type` over it, where `drop` is a dependency over `raw` the destroy runs first,
+`{type, ref, mut, new}` as `record.type` over it, where `drop` is a dependency over `raw` the destroy runs first,
 with the fields still intact, before dropping the owned ones and freeing: a record that must undo something as it
 goes (a listener removing itself) declares that dependency over `over(S).raw` and makes its owned type from both.
 `types.record` (the dynamic target's value record) is a different thing: a value, not a heap block.
@@ -745,8 +744,7 @@ def host_lets(e):
 
 def _owned_result(e, destroy):
     """Host statements ending the const function: its constant result, the owned type over the host's `rtt` with
-    its destroy body `destroy` (a host stage expression), the adopting and borrow types, `rtt` itself and `new`
-    (`newt`)."""
+    its destroy body `destroy` (a host stage expression), its borrow types and `new` (`newt`)."""
     return [
         e.let(
             "__owned",
@@ -757,8 +755,7 @@ def _owned_result(e, destroy):
         ),
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("__owned"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("rtt")),
+            *[(f, e.fld(e.v("__owned"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("__owned"), "new")),
         ),
     ]
@@ -780,7 +777,7 @@ def _type(e, x):
         "type_b",
         "record.type",
         body(e, *parts),
-        result=owner_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg=("rec", [("fields", ("keyed", "type"))]),
     )
 
@@ -903,7 +900,7 @@ def _owning(e, x):
         "owning_b",
         label,
         body(e, *parts),
-        result=owner_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg=("rec", [("struct", "type"), ("drop", "wrapper")]),
     )
 

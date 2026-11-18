@@ -57,8 +57,7 @@ def module(e, mode=APP):
     app.sibling("vec")
     check = app.lower()
     app.top.append(e.let("secs", e.call(e.fld(e.v("vec"), "type"), e.v("sec_t"))))
-    for f in ["own", "new"]:
-        app.top.append(e.let("secs_" + f, e.fld(e.v("secs"), f)))
+    app.top.append(e.let("secs_new", e.fld(e.v("secs"), "new")))
     lo = app.lo
     app.func("bump", ["h"], "bump_fn_t", _bump_body(e, lo))
     if mode == ERR:

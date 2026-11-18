@@ -77,7 +77,6 @@ def module(e):
         )
     )
     top.append(e.let("callable_t", e.fld(e.v("callable_r"), "type")))
-    top.append(e.let("callable_own", e.fld(e.v("callable_r"), "own")))
 
     # The closures over the constants above.
     def self_cap(name):

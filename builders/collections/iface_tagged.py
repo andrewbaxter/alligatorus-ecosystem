@@ -549,10 +549,10 @@ def _declare_parts(e):
             e.fld(e.v("union"), "impl"),
             e.rec(p("union", e.lower(e.v("ud_raw"))), p("payloads", graft(e, e.v("payloads_cv")))),
             "ui",
-            ["type", "ref", "raw"],
+            ["type", "ref"],
         ),
         *const_arg(e, label, field(e, e.v("ui_f"), "make"), ("keyed", "wrapper"), "ui_make"),
-        e.let("pt", e.if_else(e.fld(e.v("dr"), "v"), e.v("ui_ref"), e.v("ui_raw"))),
+        e.let("pt", e.if_else(e.fld(e.v("dr"), "v"), e.v("ui_ref"), e.v("ud_raw"))),
         e.let(
             "it",
             e.mb.as_(
@@ -563,7 +563,7 @@ def _declare_parts(e):
                     p("names", e.v("names")),
                     p("selves", e.v("selves")),
                     p("ut", e.v("ui_type")),
-                    p("raw", e.v("ui_raw")),
+                    p("raw", e.v("ud_raw")),
                     p("pt", e.v("pt")),
                     p("make", e.v("ui_make")),
                 ),

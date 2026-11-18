@@ -27,7 +27,7 @@ def module(e):
     top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
     top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
     for tname in ["imap", "iset"]:
-        for f in ["type", "own", "new"]:
+        for f in ["type", "new"]:
             top.append(e.let(tname + "_" + f, e.fld(e.v(tname), f)))
 
     def cell():

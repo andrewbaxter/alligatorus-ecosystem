@@ -85,8 +85,7 @@ def module(e, mode=APP):
     app.sibling("vec")
     check = app.lower()
     app.top.append(e.let("colors", e.call(e.fld(e.v("vec"), "type"), e.v("color_t"))))
-    for f in ["own", "new"]:
-        app.top.append(e.let("colors_" + f, e.fld(e.v("colors"), f)))
+    app.top.append(e.let("colors_new", e.fld(e.v("colors"), "new")))
     lo = app.lo
     app.func("next", ["c"], "next_fn_t", _next_body(e, lo))
     if mode == ERR:

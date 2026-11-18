@@ -48,7 +48,7 @@ def module(e, mode):
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     for vname, elem in [("ints", "t_i32"), ("bytes", "t_u8"), ("bits", "t_i1")]:
         top.append(e.let(vname, e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["type", "own", "new"]:
+        for f in ["type", "new"]:
             top.append(e.let(vname + "_" + f, e.fld(e.v(vname), f)))
     top.append(
         e.let(
@@ -181,7 +181,7 @@ def module(e, mode):
     elif mode == ERR_CAST:
         body = e.seq(
             e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-            e.let("bad", e.mb.as_(e.v("v"), _lo(e, "bytes_own"))),
+            e.let("bad", e.mb.as_(e.v("v"), _lo(e, "bytes_type"))),
             e.ret(e.n(0)),
         )
     elif mode == ERR_TEMP:

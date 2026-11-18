@@ -221,7 +221,6 @@ def module(e, mode=APP):
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("rows", e.call(e.fld(e.v("vec"), "type"), e.v("rec_t"))))
     top.append(e.let("rows_new", e.fld(e.v("rows"), "new")))
-    top.append(e.let("rows_own", e.fld(e.v("rows"), "own")))
     top.append(e.let("rows_ref", e.fld(e.v("rows"), "ref")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
@@ -247,7 +246,6 @@ def module(e, mode=APP):
     top.append(e.let("u_mut", e.fld(e.v("ui"), "mut")))
     top.append(e.let("urows", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
     top.append(e.let("urows_new", e.fld(e.v("urows"), "new")))
-    top.append(e.let("urows_own", e.fld(e.v("urows"), "own")))
     top.append(e.let("urows_ref", e.fld(e.v("urows"), "ref")))
     top.append(e.let("ud2", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("b"), e.s("n")))))
     top.append(
@@ -402,7 +400,7 @@ def module(e, mode=APP):
         lfunc("rmf", ["b"], ["blk_ref"], "blk_mut", e.seq(e.ret(e.v("b"))))
 
     def ovec():
-        return e.let("v", e.mb.as_(e.call(_lo(e, "rows_new"), e.tup()), _lo(e, "rows_own")))
+        return e.let("v", e.call(_lo(e, "rows_new"), e.tup()))
 
     def fmove():
         return e.call(e.fld(e.fld(e.v("r"), "o"), "move"), e.tup())
@@ -420,7 +418,7 @@ def module(e, mode=APP):
         return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
 
     def uvec():
-        return e.let("v", e.mb.as_(e.call(_lo(e, "urows_new"), e.tup()), _lo(e, "urows_own")))
+        return e.let("v", e.call(_lo(e, "urows_new"), e.tup()))
 
     def upush():
         return e.call(e.fld(e.v("v"), "push"), e.call(_lo(e, "u_row"), row()))

@@ -96,6 +96,8 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
+        # its parser parks the buffers' vecs in its header (until the header is a record of owned fields)
+        ("json", "json_target"),
     }
 )
 

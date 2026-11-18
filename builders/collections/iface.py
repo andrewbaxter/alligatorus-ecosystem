@@ -682,28 +682,31 @@ def _impl(e, x):
 
     def upcast_body(obj):
         """The staged upcast body over `obj` (the object as `under`): the pair of the object pointer and the
-        vtable's address, as the interface, owned."""
-        return e.stage(
-            e.seq(
-                e.ret(
-                    e.mb.as_(
+        vtable's address, as the interface, owned (a `types.expr`: both bodies are of the one type)."""
+        return e.mb.as_(
+            e.stage(
+                e.seq(
+                    e.ret(
                         e.mb.as_(
                             e.mb.as_(
-                                e.tup(
-                                    object_ptr(e, obj, up(e, e.v("pv"), BODY_HOST)),
-                                    e.mb.as_(
-                                        e.call(up(e, e.v("vt"), BODY_HOST), e.tup()),
-                                        up(e, e.v("pvt"), BODY_MOD),
+                                e.mb.as_(
+                                    e.tup(
+                                        object_ptr(e, obj, up(e, e.v("pv"), BODY_HOST)),
+                                        e.mb.as_(
+                                            e.call(up(e, e.v("vt"), BODY_HOST), e.tup()),
+                                            up(e, e.v("pvt"), BODY_MOD),
+                                        ),
                                     ),
+                                    up(e, e.v("pt"), BODY_HOST),
                                 ),
-                                up(e, e.v("pt"), BODY_HOST),
+                                up(e, e.v("raw"), BODY_HOST),
                             ),
-                            up(e, e.v("raw"), BODY_HOST),
-                        ),
-                        up(e, e.v("own"), BODY_HOST),
+                            up(e, e.v("own"), BODY_HOST),
+                        )
                     )
                 )
-            )
+            ),
+            e.mb.types_expr(),
         )
 
     # upcast(u): `u` a `self` value, taken by move when it drops (its ownership passes to the interface value: the

@@ -3,14 +3,14 @@ from json.atz; this module gives it a representation.
 
 Memory comes from libc; an allocation that fails traps.
 
-`parser({name, read})` yields `{type, raw, new, event}` for a constant reader `read`, a target function
+`parser({name, read})` yields `{type, ref, mut, new, event}` for a constant reader `read`, a target function
 `(ptr(void)) -> i32` (a dependency made in a lowered setup block, a `func_fn` result or an import) returning the
 next byte of input or a negative int at its end; the value passed to it is whatever the parser was made with;
 `name` is a constant string naming the reader in the dependencies below:
 - a parser is a pointer to a 64-byte header: the reader's argument, the byte vecs (vec.atz) of the current token
   and of the container stack, and the state machine's registers;
-- `new(ctx)` yields a parser reading through `read(ctx)`; `new(ctx) as type` makes it an owned value
-  (destructor.atz) whose drop frees the vecs and the header; `raw` is the unowned handle type;
+- `new(ctx)` yields an owned parser (destructor.atz) reading through `read(ctx)`, whose drop frees the vecs and the
+  header;
 - on a parser value, `next()` yields the next event: one value or structural token of the document, consumed
   through `read`, as a value of the event union `event.type`, read with `match`. The variants are `end` (the
   document is complete; every later call yields it too), `error` (an int code: 1 unexpected byte, 2 unexpected
@@ -22,11 +22,10 @@ next byte of input or a negative int at its end; the value passed to it is whate
 The functions `json_parser_<name>_new`, `_free` and `_next` are dependencies (`func_dep`): a module gets them when
 its code first uses them, once per reader however many parsers it makes. Memory comes from libc.
 
-`writer({name, write})` yields `{type, raw, new}` for a constant sink `write`, a target function
+`writer({name, write})` yields `{type, ref, mut, new}` for a constant sink `write`, a target function
 `(ptr(void), i32) -> void` taking a byte of output, and a constant string `name` naming it:
 - a writer is a pointer to a 16-byte header: the sink's argument and the comma state;
-- `new(ctx)` yields a writer writing through `write(ctx, b)`; `new(ctx) as type` makes it owned; `raw` is the
-  unowned handle type;
+- `new(ctx)` yields an owned writer writing through `write(ctx, b)`;
 - on a writer value: `null()`, `bool(v)`, `int(v)`, `number(s)` (the raw bytes of a number, a byte slice),
   `string(s)` and `key(s)` (utf-8 bytes, escaped as json needs; a key ends with its colon), `object_begin()`,
   `object_end()`, `array_begin()`, `array_end()` each write one piece of compact json, with the comma a value
@@ -674,11 +673,11 @@ def _parser_new_body(e, tg):
         e.let("__stack", e.call(up(e, e.v("bytes_new"), d), e.tup())),
         e.mb.set(
             _pcell(e, e.v("h"), PTR_SLOT["data"], d),
-            e.call(e.fld(e.v("__data"), "forget"), e.tup()),
+            tm.sys_forget(e, e.v("__data"), up(e, e.fld(e.v("destructor"), "forget_key"), d)),
         ),
         e.mb.set(
             _pcell(e, e.v("h"), PTR_SLOT["stack"], d),
-            e.call(e.fld(e.v("__stack"), "forget"), e.tup()),
+            tm.sys_forget(e, e.v("__stack"), up(e, e.fld(e.v("destructor"), "forget_key"), d)),
         ),
     ]
     for name, index in REGISTER_CELL.items():
@@ -750,8 +749,7 @@ def _parser_setup(e, out):
     out.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("owned_r"), "new")),
             (
                 "event",
@@ -963,7 +961,6 @@ def _parser_const_fn(e, x, tg):
         "json.parser",
         body(e, *parts),
         result=owner_result(
-            ("raw", "type"),
             ("new", "wrapper"),
             (
                 "event",
@@ -1045,8 +1042,7 @@ def _writer_setup(e, out):
     out.append(
         tm.const_result(
             e,
-            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "own", "ref", "mut"]],
-            ("raw", e.v("raw")),
+            *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("owned_r"), "new")),
         )
     )
@@ -1207,7 +1203,7 @@ def _writer_const_fn(e, x, tg):
         "writer_b",
         "json.writer",
         body(e, *parts),
-        result=owner_result(("raw", "type"), ("new", "wrapper")),
+        result=owner_result(("new", "wrapper")),
         arg=("rec", [("name", "str"), ("write", "wrapper")]),
     )
 
@@ -1307,7 +1303,7 @@ def module(e):
     tg = _Target()
     x = []
     tg.imports(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("json", e.import_local("json", json.FILE)))
     x.append(e.let("d", e.define()))
@@ -1335,8 +1331,12 @@ def module(e):
     x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
     x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
     x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
-    for f in ["type", "own", "raw", "new"]:
+    for f in ["type", "new"]:
         x.append(e.let("bytes_" + f, e.fld(e.v("bytes"), f)))
+    # the buffers' vecs are parked in the headers as their under values and adopted back by the frees
+    x.append(e.let("bytes_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("bytes_type"))))
+    for f in ["own", "raw"]:
+        x.append(e.let("bytes_" + f, e.fld(e.v("bytes_parts"), f)))
     x.append(e.let("slice_r", e.call(e.fld(e.v("slice"), "type"), e.v("u8"))))
     x.append(e.let("slice_t", e.fld(e.v("slice_r"), "type")))
     x.append(e.let("slice_of", e.fld(e.v("slice_r"), "of")))

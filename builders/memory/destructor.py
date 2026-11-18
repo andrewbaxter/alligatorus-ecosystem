@@ -182,7 +182,8 @@ FILE = "destructor.atz"
 # sys layers (registry.py `SYS_IMPORTERS`).
 FILE_SYS = "destructor-sys.atz"
 # The sys-only surface: making owned types over a raw under (`type`, `owning`, their host forms, `owned_of`,
-# `owning_of`, each with the adopting type `own`), adopting (`adopt`), and the keys of a reference's `raw` and
+# `owning_of`, each with the adopting type `own`), adopting (`adopt`), an owned type's adopting and under types
+# (`owner_parts`: what a library's owned type keeps to itself, for the sys layer holding its values), and the keys of a reference's `raw` and
 # `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb `sys_raw`/`sys_forget`).
 PUBLIC_EXPORTS = [
     "ref",
@@ -201,7 +202,18 @@ PUBLIC_EXPORTS = [
     "floor_rec_t",
     "floor_join",
 ]
-SYS_EXPORTS = ["type", "adopt", "owned_of", "h_type", "h_owning", "owning_of", "owning", "raw_key", "forget_key"]
+SYS_EXPORTS = [
+    "type",
+    "adopt",
+    "owned_of",
+    "h_type",
+    "h_owning",
+    "owning_of",
+    "owning",
+    "owner_parts",
+    "raw_key",
+    "forget_key",
+]
 
 TARGET = "destructor"
 
@@ -3056,6 +3068,34 @@ def _octor(e, x):
     )
 
 
+def _owner_parts(e, x):
+    """`destructor.owner_parts(T)`, for an owned type `T` (any library's: a vec, a record, an iface value): `{own,
+    raw}`, its adopting type and its under type. Sys layers only: a sys layer parking an owned value's under in
+    memory the tracker does not see (a C library's slot) and adopting it back."""
+    label = "destructor.owner_parts"
+    const_fn(
+        e,
+        x,
+        "owner_parts_b",
+        label,
+        body(
+            e,
+            *tm.const_type_arg(e, label, a(e, "argument"), "ot"),
+            e.if_only(
+                e.not_(has(e, xx(e), e.v("ot"), "owned_m")),
+                ret_m(e, err_cve(e, loc(e), e.cat(e.s(label + ": not an owned type: "), ty_desc(e, e.v("ot"))))),
+            ),
+            tm.const_result(
+                e,
+                ("own", e.mb.as_(mk(e, "oadopt", p("owned", e.v("ot"))), e.mb.eval_type())),
+                ("raw", _under_of(e, e.v("ot"))),
+            ),
+        ),
+        result=("rec", [("own", "type"), ("raw", "type")]),
+        arg="type",
+    )
+
+
 def module(e, variant="public"):
     if variant == "public":
         return [
@@ -3188,6 +3228,7 @@ def module(e, variant="public"):
     _leveled_fn(e, x)
     _ctor_fns(e, x)
     _octor(e, x)
+    _owner_parts(e, x)
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
@@ -3202,6 +3243,7 @@ def module(e, variant="public"):
                 p("h_owning", e.v("c_owning")),
                 p("owning_of", e.v("c_owning_of")),
                 p("owning", e.fld(e.v("owning_b"), "func")),
+                p("owner_parts", e.fld(e.v("owner_parts_b"), "func")),
                 p("owned_m", t(e, "owned_m")),
                 p("owner_m", t(e, "owner_m")),
                 p("owner_m_id", e.v("owner_m_id")),

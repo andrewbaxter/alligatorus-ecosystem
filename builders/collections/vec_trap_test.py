@@ -22,7 +22,7 @@ def module(e):
     llvm_top(e, top, setup)
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
-    for f in ["type", "own", "new"]:
+    for f in ["type", "new"]:
         top.append(e.let("ints_" + f, e.fld(e.v("ints"), f)))
     body = e.seq(
         e.let("v", e.call(e.lower(e.v("ints_new")), e.tup())),

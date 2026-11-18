@@ -127,7 +127,6 @@ def module(e):
         )
     )
     top.append(e.let("counter_t", e.fld(e.v("counter"), "type")))
-    top.append(e.let("counter_own", e.fld(e.v("counter"), "own")))
 
     # The implementations, one stage in: over the declaration's constants; `c` over the plain pointer type.
     for name, selft, inc in [

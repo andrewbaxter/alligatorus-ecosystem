@@ -58,8 +58,14 @@ def module(e):
             ),
         )
     )
-    for f in ["own", "new"]:
-        app.top.append(e.let("node_" + f, e.fld(e.v("nt"), f)))
+    app.top.append(e.let("node_new", e.fld(e.v("nt"), "new")))
+    # the drop adopts the next node back from its plain pointer (a sys layer's adoption)
+    app.top.append(
+        e.let(
+            "node_own",
+            e.fld(e.call(e.fld(e.v("destructor"), "owner_parts"), e.fld(e.v("nt"), "type")), "own"),
+        )
+    )
     lo = app.lo
     counter = tm.ptr_at(e, conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
     null = lo("null_pv")

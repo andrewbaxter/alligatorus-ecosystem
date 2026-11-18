@@ -128,16 +128,14 @@ def module(e, mode=APP):
     top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("map", e.import_local("map", "map-llvm.atz")))
     top.append(e.let("blks", e.call(e.fld(e.v("vec"), "type"), e.v("blk_type"))))
-    for f in ["own", "new"]:
-        top.append(e.let("blks_" + f, e.fld(e.v("blks"), f)))
+    top.append(e.let("blks_new", e.fld(e.v("blks"), "new")))
     top.append(
         e.let(
             "bmap",
             e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("blk_type"))),
         )
     )
-    for f in ["own", "new"]:
-        top.append(e.let("bmap_" + f, e.fld(e.v("bmap"), f)))
+    top.append(e.let("bmap_new", e.fld(e.v("bmap"), "new")))
 
     def malloc():
         return e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16))

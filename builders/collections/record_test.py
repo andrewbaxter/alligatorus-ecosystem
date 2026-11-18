@@ -108,10 +108,8 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("r_own", e.fld(e.v("r"), "own")))
     top.append(e.let("r_new", e.fld(e.v("r"), "new")))
     top.append(e.let("empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))))
-    top.append(e.let("empty_own", e.fld(e.v("empty"), "own")))
     top.append(e.let("empty_new", e.fld(e.v("empty"), "new")))
     # a record whose fields are keyed by an integer, a boolean, a record and a unique
     top.append(
@@ -123,7 +121,6 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("kr_own", e.fld(e.v("kr"), "own")))
     top.append(e.let("kr_new", e.fld(e.v("kr"), "new")))
 
     def bcell(name):
