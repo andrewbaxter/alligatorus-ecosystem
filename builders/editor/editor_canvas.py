@@ -30,7 +30,7 @@ world coordinates. Then layers draw: raster layers with `cv_image(cv, tex, x0,
 y0, x1, y1, alpha)` (a texture over a world rectangle, premultiplied RGBA, mipmapped), vector layers with
 `cv_style(cv, alpha, width)` (`width` in CSS pixels whatever the zoom) and `cv_line`, `cv_circle(cv, x, y, r,
 fill)` (`fill` a bool: filled, else stroked), `cv_move`/`cv_line_to`/`cv_stroke` (a path). Textures
-(`WebGLTexture` handles: `tex_t`, `tex_own`, `tex_raw`): `cv_tex_new(cv)` (owned),
+(`WebGLTexture` handles: `tex_t`, `tex_raw`): `cv_tex_new(cv)` (owned),
 `cv_tex_set(cv, tex, w, h, px)` (RGBA8 rows, top row first: `px` a borrowed `bytes` of exactly `w * h * 4` bytes,
 any other length traps) and `cv_tex_sub(cv, tex, x, y, w, h, px)` (a rectangle at (x, y) replaced, `px` the same).
 
@@ -114,6 +114,14 @@ COMPONENT_FIELDS = [
 ]
 HOOKS = [
     ("h_context", "op", "HTMLCanvasElement", "getContext"),
+    # the checked downcasts: a new handle of the interface (none when the object is not one)
+    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
+    ("h_as_ctx2d", "cast", "CanvasRenderingContext2D", ""),
+    ("h_as_gl", "cast", "WebGL2RenderingContext", ""),
+    ("h_as_event", "cast", "Event", ""),
+    ("h_as_mouse", "cast", "MouseEvent", ""),
+    ("h_as_pev", "cast", "PointerEvent", ""),
+    ("h_as_wheel", "cast", "WheelEvent", ""),
     ("h_set_w", "set", "HTMLCanvasElement", "width"),
     ("h_set_h", "set", "HTMLCanvasElement", "height"),
     ("h_client_w", "get", "Element", "clientWidth"),
@@ -270,12 +278,12 @@ HANDLES = [
 ]
 UI_TYPES = [
     "el_t",
-    "el_own",
     "el_raw",
     "el_ref",
     "node_raw",
     "node_ref",
     "target_raw",
+    "event_t",
     "event_raw",
     "event_ref",
     "button_t",
@@ -293,7 +301,6 @@ TYPE_EXPORTS = [
     "cv_sref",
     "cvc_t",
     "tex_t",
-    "tex_own",
     "tex_raw",
     "cv_child_t",
     "cv_opts_t",
@@ -551,8 +558,9 @@ def module(e):
         return k.lib("ui", f, *args)
 
     def down(pre, val):
-        """`val` (a handle, a reference to one) as a reference to `pre`'s handle type (a downcast)."""
-        return e.mb.as_(val, k.lo(pre + "_ref"))
+        """`val` (an event handle, a reference to one) as an owned handle of `pre`'s interface (`cv_as_<pre>`: the
+        checked downcast, a new handle)."""
+        return k.call("cv_as_" + pre, val)
 
     def share():
         """Another owner of the canvas's state, for a closure it registers (cv_new)."""
@@ -579,15 +587,29 @@ def module(e):
     def f64(i):
         return e.mb.as_(i, k.lo("t_f64"))
 
+    def cast_ret(opt):
+        """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
+        return e.match_of(
+            opt,
+            "c",
+            None,
+            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
+            p("none", trap(e)),
+        )
+
+    # an event handle as its interface's (the listeners' events, a coalesced event `seq_get` yields as any handle)
+    for pre, src in [("event", "any_ref"), ("mouse", "event_ref"), ("pev", "event_ref"), ("wheel", "event_ref")]:
+        k.dep(x, "cv_as_" + pre, ["ev"], [src], pre + "_t", cast_ret(k.call("h_as_" + pre, v("ev"))))
+    # a canvas element (`createElement` yields an `Element`: the canvas is its cast)
     k.dep(
         x,
         "cv_canvas",
         ["parent"],
         ["node_ref"],
-        "el_t",
+        "canvas_t",
         e.seq(
             e.let("el", U("el", v("parent"), ts("t_canvas"), k.sconst("t_empty"))),
-            e.ret(k.m(v("el"), "move", e.tup())),
+            cast_ret(k.call("h_as_canvas", v("el"))),
         ),
     )
 
@@ -636,9 +658,23 @@ def module(e):
         ),
     )
 
-    def context(canvas, kind, own_name):
-        """The canvas's context of `kind` as the owned context type `own_name`."""
-        return e.mb.as_(k.call("cv_context", canvas, *t(kind)), k.lo(own_name))
+    # The canvas's context of a kind as its interface's handle (`getContext` yields any handle: the context's cast).
+    for name, ret, hook in [("cv_ctx2d", "ctx2d_t", "h_as_ctx2d"), ("cv_gl", "gl_t", "h_as_gl")]:
+        k.dep(
+            x,
+            name,
+            ["canvas", "kind", "len"],
+            ["canvas_ref", "t_pu8", "t_u32"],
+            ret,
+            e.seq(
+                e.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
+                cast_ret(k.call(hook, v("any"))),
+            ),
+        )
+
+    def context(canvas, kind, dep):
+        """The canvas's context of `kind` by the dependency `dep` (`cv_ctx2d`, `cv_gl`)."""
+        return k.call(dep, canvas, *t(kind))
 
     def shader(glv, prog, kind, text):
         """Statements compiling a shader and attaching it to `prog` (the shader handle released after)."""
@@ -1276,11 +1312,8 @@ def module(e):
                 k.set(c("panning"), k.b(True)),
                 k.set(c("pan_x"), v("px")),
                 k.set(c("pan_y"), v("py")),
-                k.call(
-                    "h_capture",
-                    c("c_over"),
-                    k.call("h_pointer_id", down("pev", v("ev"))),
-                ),
+                e.let("pe", down("pev", v("ev"))),
+                k.call("h_capture", c("c_over"), k.call("h_pointer_id", v("pe"))),
                 U("prevent", v("ev")),
                 k.ret(k.b(True)),
             ),
@@ -1310,20 +1343,15 @@ def module(e):
         "t_void",
         e.seq(
             U("prevent", v("ev")),
-            e.let("dy", k.call("h_delta_y", down("wheel", v("ev")))),
+            e.let("we", down("wheel", v("ev"))),
+            e.let("me", down("mouse", v("ev"))),
+            e.let("dy", k.call("h_delta_y", v("we"))),
             # lines and pages as about 16 and 400 pixels
-            e.let(
-                "mode",
-                k.m(
-                    k.call("h_delta_mode", down("wheel", v("ev"))),
-                    "wrap",
-                    k.lo("t_i32"),
-                ),
-            ),
+            e.let("mode", k.m(k.call("h_delta_mode", v("we")), "wrap", k.lo("t_i32"))),
             k.if_(k.eq(v("mode"), e.n(1)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(16)))),
             k.if_(k.eq(v("mode"), e.n(2)), e.mb.set(v("dy"), k.mul(v("dy"), e.n(400)))),
-            e.let("ox", k.call("h_offset_x", down("mouse", v("ev")))),
-            e.let("oy", k.call("h_offset_y", down("mouse", v("ev")))),
+            e.let("ox", k.call("h_offset_x", v("me"))),
+            e.let("oy", k.call("h_offset_y", v("me"))),
             e.let("wx", wx_of(v("ox"))),
             e.let("wy", wy_of(v("oy"))),
             e.let("f", M("m_exp", k.mul(v("dy"), e.n(-0.0015)))),
@@ -1488,7 +1516,8 @@ def module(e):
             ),
             k.if_(
                 k.not_(v("__panned")),
-                e.let("seq", k.call("h_coalesced", down("pev", e.v("arg")))),
+                e.let("pe", down("pev", e.v("arg"))),
+                e.let("seq", k.call("h_coalesced", v("pe"))),
                 e.let("n", k.m(k.call("h_seq_len", v("seq")), "wrap", k.lo("t_i32"))),
                 k.if_else(
                     k.eq(v("n"), e.n(0)),
@@ -1499,7 +1528,8 @@ def module(e):
                         v("n"),
                         "coalesced",
                         e.let("one", k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32")))),
-                        one(e.mb.as_(v("one"), k.lo("event_ref"))),
+                        e.let("one_ev", down("event", v("one"))),
+                        one(v("one_ev")),
                     ),
                 ),
             ),
@@ -1516,7 +1546,10 @@ def module(e):
                 "down",
                 "down",
                 "down",
-                [k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", down("pev", e.v("arg"))))],
+                [
+                    e.let("pe", down("pev", e.v("arg"))),
+                    k.call("h_capture", e.fld(v("cv"), "c_over"), k.call("h_pointer_id", v("pe"))),
+                ],
             ),
             True,
         ),
@@ -1603,17 +1636,7 @@ def module(e):
                     k.m(e.fld(v("css"), "len"), "wrap", k.lo("t_u32")),
                 ),
             ),
-            *[
-                stmt
-                for cn in ["c_grid", "c_gl", "c_over"]
-                for stmt in [
-                    e.let("cv_el", k.call("cv_canvas", v("el"))),
-                    e.let(
-                        cn,
-                        e.mb.as_(k.m(v("cv_el"), "move", e.tup()), k.lo("canvas_own")),
-                    ),
-                ]
-            ],
+            *[e.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],
             # the grid and vector layers blend over the picture as the options say
             e.match_of(
                 e.fld(v("opts"), "blend"),
@@ -1628,9 +1651,9 @@ def module(e):
                 ),
             ),
             e.let("bar", U("el", v("el"), ts("t_div"), ts("c_toolbar"))),
-            e.let("x_grid", context(v("c_grid"), "t_2d", "ctx2d_own")),
-            e.let("x_over", context(v("c_over"), "t_2d", "ctx2d_own")),
-            e.let("gl", context(v("c_gl"), "t_webgl2", "gl_own")),
+            e.let("x_grid", context(v("c_grid"), "t_2d", "cv_ctx2d")),
+            e.let("x_over", context(v("c_over"), "t_2d", "cv_ctx2d")),
+            e.let("gl", context(v("c_gl"), "t_webgl2", "cv_gl")),
             k.call("x_cap", v("x_over"), *t("t_round")),
             k.call("x_join", v("x_over"), *t("t_round")),
             # The tile program.

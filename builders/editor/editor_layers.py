@@ -61,12 +61,10 @@ TEXTS = {
 # The editor-ui names the module binds.
 UI_TYPES = [
     "el_t",
-    "el_own",
     "el_raw",
     "node_raw",
     "node_ref",
     "input_t",
-    "input_own",
     "input_raw",
     "input_ref",
     "event_raw",

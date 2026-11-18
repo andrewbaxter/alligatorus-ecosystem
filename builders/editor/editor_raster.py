@@ -146,11 +146,8 @@ UI_TYPES = [
     "select_raw",
     "select_ref",
     "input_t",
-    "input_own",
     "select_t",
-    "select_own",
     "el_t",
-    "el_own",
     "inputw_t",
     "selectw_t",
     "ev_cb_t",
@@ -170,7 +167,7 @@ EXPORTS = [
 
 
 LIB_TYPES = [
-    ("canvas", ["cv_sref", "tex_t", "tex_own", "tex_raw"]),
+    ("canvas", ["cv_sref", "tex_t", "tex_raw"]),
     ("edit", ["ed_sref", "ed_ref", "ed_rguard", "eff_ref"]),
     (
         "spline",
@@ -240,12 +237,13 @@ def module(e):
         ("webidl", "webidl-llvm.atz"),
         ("union", "union-llvm.atz"),
     )
+    # the checked downcast to an input (a new handle; none when the object is not one)
     x.append(
         e.let(
-            "h_dup",
+            "h_as_input",
             e.call(
-                e.fld(e.v("webidl"), "intrinsic"),
-                e.rec(p("iface", e.s("")), p("member", e.s("handle_dup"))),
+                e.fld(e.v("webidl"), "cast"),
+                e.rec(p("iface", e.s("HTMLInputElement")), p("member", e.s(""))),
             ),
         )
     )
@@ -654,14 +652,17 @@ def module(e):
 
     def control(widgets, els, name, make):
         """Statements making the control `name` (`make`, an owned widget, one of a uniform set), pushed into the
-        component's `widgets` vec, and an owned dup of its element into the state's `els`.
+        component's `widgets` vec, and an owned dup of its element into the state's `els` (the element's cast to its
+        own interface).
         """
         return [
             e.let(name, make),
-            k.m(
-                els,
-                "push",
-                e.mb.as_(k.call("h_dup", e.fld(v(name), "el")), k.lo("input_own")),
+            e.match_of(
+                k.call("h_as_input", e.fld(v(name), "el")),
+                "dup",
+                None,
+                p("some", k.m(els, "push", k.m(v("dup"), "move", e.tup()))),
+                p("none", trap(e)),
             ),
             k.m(widgets, "push", k.m(v(name), "move", e.tup())),
         ]

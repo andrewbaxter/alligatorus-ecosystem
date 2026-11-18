@@ -79,7 +79,6 @@ UI_TYPES = [
     "node_ref",
     "event_raw",
     "input_t",
-    "input_own",
     "input_ref",
     "ev_cb_t",
     "listener_t",

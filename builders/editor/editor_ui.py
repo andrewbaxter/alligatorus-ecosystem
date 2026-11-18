@@ -79,7 +79,12 @@ input[type=text].ed_input, select.ed_input { flex: 1 1 0; min-width: 0; }
 """
 
 HOOKS = [
-    ("h_dup", "intrinsic", "", "handle_dup"),
+    # the checked downcasts: a new handle of the interface (none when the object is not one)
+    ("h_as_el", "cast", "Element", ""),
+    ("h_as_target", "cast", "EventTarget", ""),
+    ("h_as_input", "cast", "HTMLInputElement", ""),
+    ("h_as_select", "cast", "HTMLSelectElement", ""),
+    ("h_as_key", "cast", "KeyboardEvent", ""),
     ("h_owner", "get", "Node", "ownerDocument"),
     ("h_create", "op", "Document", "createElement"),
     ("h_append", "op", "Node", "appendChild"),
@@ -115,7 +120,7 @@ HOOKS = [
 # The handle types bound: (binding prefix, interface; None: `handle_any()`, the handle of anything JS hands over:
 # functions and strings), each under `<prefix>_<field>` (`t` the owned type; `opt`/`some`/`none` the raw handle's
 # option for a hook's optional or nullable argument).
-HANDLE_FIELDS = ["raw", "t", "own", "ref", "mut", "opt", "some", "none"]
+HANDLE_FIELDS = ["raw", "t", "ref", "mut", "opt", "some", "none"]
 HANDLES = [
     ("key", "KeyboardEvent"),
     ("node", "Node"),
@@ -173,7 +178,7 @@ SHARED_TYPES = (
         "bytes_new",
         "rgb_t",
     ]
-    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "own", "ref", "mut"]]
+    + [pre + "_" + f for pre, _ in HANDLES for f in ["raw", "t", "ref", "mut"]]
     + [
         "ev_cb_t",
         "ev_cb_ref",
@@ -425,6 +430,16 @@ def module(e):
     def dep(name, params, types, ret, body_):
         k.dep(x, name, params, types, ret, body_)
 
+    def cast_ret(opt):
+        """Returns the payload of the option `opt`, a downcast that holds here (none traps)."""
+        return e.match_of(
+            opt,
+            "c",
+            None,
+            p("some", k.ret(k.m(v("c"), "move", e.tup()))),
+            p("none", component.trap(e)),
+        )
+
     # The owned document of a node (an element in a document has one; a missing one traps).
     dep(
         "node_doc",
@@ -547,14 +562,9 @@ def module(e):
         k.call("h_class", v("el"), *s(v("cls"))),
     )
     dep("remove", ["el"], ["el_ref"], "t_void", k.call("h_remove", v("el")))
-    # Another owned handle of an element (a JS object is shared by its handles: each is released on its own).
-    dep(
-        "dup",
-        ["el"],
-        ["el_ref"],
-        "el_t",
-        e.ret(e.mb.as_(k.call("h_dup", v("el")), k.lo("el_own"))),
-    )
+    # Another owned handle of an element (a JS object is shared by its handles: each is released on its own): the
+    # element's cast to its own interface.
+    dep("dup", ["el"], ["el_ref"], "el_t", cast_ret(k.call("h_as_el", v("el"))))
     dep(
         "append",
         ["parent", "el"],
@@ -715,24 +725,29 @@ def module(e):
                 k.call("any_some", v("fn")),
                 k.call("any_none"),
             ),
-            # The listener keeps a handle of its own to the target: its removal does not depend on who else still
-            # holds the element.
-            e.let("tdup", k.call("h_dup", v("target"))),
             # the record keeps its own copy of the event name: the caller's text may not outlive the listener
             e.let("evb", k.call("bytes_new", e.tup())),
             k.m(v("evb"), "extend", v("ev")),
-            e.ret(
-                k.call(
-                    "lrec_new",
-                    e.rec(
-                        p(
-                            "target",
-                            e.mb.as_(k.m(v("tdup"), "move", e.tup()), k.lo("target_own")),
-                        ),
-                        p("ev", k.m(v("evb"), "move", e.tup())),
-                        p("fn", k.m(v("fn"), "move", e.tup())),
+            # The listener keeps a handle of its own to the target (the target's cast to its own interface): its
+            # removal does not depend on who else still holds the element.
+            e.match_of(
+                k.call("h_as_target", v("target")),
+                "tdup",
+                None,
+                p(
+                    "some",
+                    k.ret(
+                        k.call(
+                            "lrec_new",
+                            e.rec(
+                                p("target", k.m(v("tdup"), "move", e.tup())),
+                                p("ev", k.m(v("evb"), "move", e.tup())),
+                                p("fn", k.m(v("fn"), "move", e.tup())),
+                            ),
+                        )
                     ),
-                )
+                ),
+                p("none", component.trap(e)),
             ),
         ),
     )
@@ -757,7 +772,7 @@ def module(e):
         e.seq(
             e.let("in0", el(v("parent"), "t_input", "c_input")),
             k.call("attr", v("in0"), ts("t_type"), v("kind")),
-            e.ret(e.mb.as_(k.m(v("in0"), "move", e.tup()), k.lo("input_own"))),
+            cast_ret(k.call("h_as_input", v("in0"))),
         ),
     )
 
@@ -810,7 +825,7 @@ def module(e):
         e.seq(
             *row(v("parent"), v("label")),
             e.let("sel", el(v("row"), "t_select", "c_input")),
-            e.ret(e.mb.as_(k.m(v("sel"), "move", e.tup()), k.lo("select_own"))),
+            cast_ret(k.call("h_as_select", v("sel"))),
         ),
     )
 
@@ -1013,7 +1028,7 @@ def module(e):
         "t_void",
         k.call("h_set_value_str", v("el"), *s(v("s"))),
     )
-    # a keyboard event's key name (`Delete`, `a`, ...)
+    # a keyboard event's key name (`Delete`, `a`, ...; the event's cast to a `KeyboardEvent`, any other traps)
     dep(
         "key",
         ["ev"],
@@ -1021,9 +1036,20 @@ def module(e):
         "bytes_t",
         e.seq(
             e.let("buf", k.call("bytes_new", e.tup())),
-            e.let("h", k.call("h_key", e.mb.as_(v("ev"), k.lo("key_ref")))),
-            *read_string("h", "buf"),
-            e.ret(k.m(v("buf"), "move", e.tup())),
+            e.match_of(
+                k.call("h_as_key", v("ev")),
+                "ke",
+                None,
+                p(
+                    "some",
+                    e.seq(
+                        e.let("h", k.call("h_key", v("ke"))),
+                        *read_string("h", "buf"),
+                        k.ret(k.m(v("buf"), "move", e.tup())),
+                    ),
+                ),
+                p("none", component.trap(e)),
+            ),
         ),
     )
 

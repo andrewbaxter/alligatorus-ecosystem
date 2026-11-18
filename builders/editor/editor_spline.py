@@ -117,13 +117,11 @@ UI_TYPES = [
     "node_ref",
     "listener_t",
     "el_t",
-    "el_own",
     "event_raw",
     "event_ref",
     "select_raw",
     "select_ref",
     "select_t",
-    "select_own",
     "ev_cb_t",
     "button_t",
 ]
