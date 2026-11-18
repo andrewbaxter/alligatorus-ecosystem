@@ -83,7 +83,7 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     imports(
         e,
         x,

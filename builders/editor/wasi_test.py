@@ -5,8 +5,8 @@ its other exports) are bound for the checks, libc as `libc` and text-llvm.atz as
 
 from . import editor_types
 from ..llvm.kit import Kit
-from ..wasm import text_llvm
-from ..wasm.text_test_llvm import app_main, line
+from ..numeric import text_llvm
+from ..numeric.text_test_llvm import app_main, line
 
 
 def module(e, imports, checks):

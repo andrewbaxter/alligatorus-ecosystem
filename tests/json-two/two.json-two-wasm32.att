@@ -1,5 +1,5 @@
 {
-  "module": "../../code/json/json-two-wasm32.atz",
+  "module": "../../code/json/json-two-libc-wasm32-unknown-wasi.atz",
   "mode": "run",
   "stdout": "{\"a\":[1,2,3],\"b\":\"x\"}\n[true,null,{\"k\":\"v\"},-5.5e1]\n"
 }

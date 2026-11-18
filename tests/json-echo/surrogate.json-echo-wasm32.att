@@ -1,5 +1,5 @@
 {
-  "module": "../../code/json/json-echo-wasm32.atz",
+  "module": "../../code/json/json-echo-libc-wasm32-unknown-wasi.atz",
   "mode": "run",
   "stdin": "\"\\ud800\\u0041\"",
   "stdout": "json error 5\n",

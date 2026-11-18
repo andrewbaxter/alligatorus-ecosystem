@@ -24,7 +24,7 @@ from ..collections import iface as iface_lib
 from ..eco_mb import p
 from . import component, editor_types
 from .component import trap
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
 FILE = "raster-color.atz"
@@ -137,7 +137,7 @@ def module(e):
 
     def _methods(x):
         x.append(e.let("math", e.import_local("math", math_llvm.FILE)))
-        x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+        x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
         v = e.v
         f = k.f64
 

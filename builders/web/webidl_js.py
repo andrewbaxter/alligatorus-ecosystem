@@ -137,7 +137,7 @@ def _func(e, name, params, ty_, body_):
 
 def _rt_t(e):
     """What `runtime` yields: the runtime's declared values (lowering wrappers) and the nominal types other modules
-    extend (`exports_t`: web-llvm.atz declares `_start` on it) or use."""
+    extend (`exports_t`: platform-browser.atz declares `_start` on it) or use."""
     return e.rec(
         *[e.p(n, e.mb.eval_value()) for n in RT_VALUES],
         *[e.p(n, ty(e)) for n in RT_TYPES],

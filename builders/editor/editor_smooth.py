@@ -55,7 +55,7 @@ from . import (
     vector_spline,
     editor_fit,
 )
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from ..llvm.kit import library
 
 # The selectors of a fit's channels: the speed, or a recorded field.

@@ -1,5 +1,5 @@
 {
-  "module": "../../code/json/json-echo-libc.atz",
+  "module": "../../code/json/json-echo-libc-x86_64-unknown-linux-gnu.atz",
   "mode": "run",
   "stdin": "{\"a\": [1, 2.5e-3, -0, true, false, null], \"b\\n\\u00e9\\ud83d\\ude00\": \"x\\\"y\\\\z\\/\\t\", \"c\": {}, \"d\": [], \"e\": [[[{}]]]}\n",
   "stdout": "{\"a\":[1,2.5e-3,-0,true,false,null],\"b\\né😀\":\"x\\\"y\\\\z/\\t\",\"c\":{},\"d\":[],\"e\":[[[{}]]]}\n"

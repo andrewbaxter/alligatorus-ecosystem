@@ -43,7 +43,7 @@ from . import (
     raster_tiles,
     vector_spline,
 )
-from ..wasm import text_llvm
+from ..numeric import text_llvm
 from ..llvm.kit import library
 from .raster_brush import BRUSH_FIELDS, BRUSH_INTS
 from .raster_tiles import TILE
@@ -220,7 +220,7 @@ def module(e):
     k = component.StateKit(e, "rs", [n for n in EXPORTS if n != "rs_new"])
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     imports(
         e,
         x,

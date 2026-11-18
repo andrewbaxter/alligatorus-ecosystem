@@ -1,5 +1,5 @@
 {
-  "module": "../../code/memory/box-trap-ww-wasm32.atz",
+  "module": "../../code/memory/box-trap-ww-wasm32-unknown-wasi.atz",
   "mode": "run",
   "stdout": "",
   "status": 134

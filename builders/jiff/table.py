@@ -48,7 +48,10 @@ KITS = ["dynamic", "llvm", "js"]
 # The test roots' targets: each kit's, and wasm32, the llvm kit's roots built for wasm32 on WASI (a command run by
 # wasmtime: registry.py lists them there, `TARGETS_NATIVE` the others).
 TARGET_WASM32 = "wasm32"
-TARGETS_NATIVE = ["dynamic", "llvm", "js"]
+TARGET_LLVM = "llvm"
+TARGETS_NATIVE = ["dynamic", TARGET_LLVM, "js"]
+# The targets whose roots import no llvm target (registry.py).
+TARGETS_FREE = ["dynamic", "js"]
 TARGETS = [*TARGETS_NATIVE, TARGET_WASM32]
 KIT_OF_TARGET = {"dynamic": "dynamic", "llvm": "llvm", "wasm32": "llvm", "js": "js"}
 

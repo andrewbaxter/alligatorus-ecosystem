@@ -37,7 +37,7 @@ def _compress(text):
 
 def build_text(file):
     """The compact module JSON the builders produce for `file`, or None when its builder is absent."""
-    for project, known_file, module_name, builder_args, triple, platform in modules():
+    for project, known_file, module_name, builder_args, build in modules():
         if known_file == file:
             name = __package__ + "." + project + "." + module_name
             try:
@@ -46,7 +46,7 @@ def build_text(file):
                 if e.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            e = EcoMb(project, triple, platform)
+            e = EcoMb(project, build)
             exprs = builder.module(e, *builder_args)
             return module_json(fails.resolve(e, exprs))
     raise KeyError(file)
@@ -61,13 +61,13 @@ def main():
     if args.dups:
         dupcheck.main()
         return
-    known = {file for _, file, _, _, _, _ in modules()}
+    known = {file for _, file, _, _, _ in modules()}
     unknown = [f for f in args.files if f not in known]
     if unknown:
         parser.error("unknown module file(s): " + ", ".join(unknown))
     code = pathlib.Path(__file__).resolve().parent.parent / "code"
     mismatched = []
-    for project, file, _, _, _, _ in modules():
+    for project, file, _, _, _ in modules():
         if args.files and file not in args.files:
             continue
         text = build_text(file)

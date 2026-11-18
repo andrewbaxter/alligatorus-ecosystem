@@ -52,7 +52,7 @@ segment `i` (a Bézier segment keeps its curve).
 from ..eco_mb import p
 from .component import enum, imports, record, trap, use, vec
 from . import component, editor_types
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
 FILE = "vector-spline.atz"
@@ -176,7 +176,7 @@ def module(e):
         ("option", "option-llvm.atz"),
         ("types", editor_types.FILE),
         ("math", math_llvm.FILE),
-        ("libc", "libc-2.42.atz"),
+        ("libc", "libc-core.atz"),
     )
     use(e, x, "types", editor_types.EXPORTS)
     x.append(

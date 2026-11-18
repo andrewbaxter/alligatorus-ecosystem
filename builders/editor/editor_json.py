@@ -24,7 +24,7 @@ from ..eco_mb import p
 from .component import imports, record, trap, use
 from ..memory import destructor
 from . import component, editor_types
-from ..wasm import text_llvm
+from ..numeric import text_llvm
 from ..llvm.kit import Kit, library
 
 FILE = "editor-json.atz"

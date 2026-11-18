@@ -48,7 +48,7 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-2.42.atz"))
+    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-core.atz"))
     use(e, x, "types", editor_types.EXPORTS)
     record(e, x, "pw", WRITER_FIELDS)
     x.append(

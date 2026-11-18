@@ -6,7 +6,7 @@ IR = "ir"
 
 
 def platform_let(e):
-    """Binds `platform`: the platform layer of the app being built (registry.py `PLATFORM_FILES`)."""
+    """Binds `platform`: the platform layer of the app being built (registry.py `PLATFORMS`)."""
     return e.let("platform", e.import_platform("platform"))
 
 

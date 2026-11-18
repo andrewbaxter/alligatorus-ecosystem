@@ -63,7 +63,7 @@ from . import (
     editor_ui,
     vector_spline,
 )
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from ..llvm.kit import library
 from .vector_spline import (
     draw_segs,
@@ -160,7 +160,7 @@ def module(e):
     k = component.StateKit(e, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     imports(
         e,
         x,

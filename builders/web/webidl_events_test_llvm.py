@@ -7,7 +7,7 @@ holding the canvas, body and a number input's handles. In webidl-events-test-clo
 closure (closure-llvm.atz, `callback_of`) owning its captures: the pointer listener the canvas, a duplicate of the
 body and the number input, the key listener a duplicate of the body. The pointer listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
 `pressure + 1` into `data-q` (each the number input's `value` once its `valueAsNumber` is set: a number's text without
-libc's stdio, whose FILE machinery would import WASI's fd functions, which a browser does not provide), reads `data-p`
+a C formatter: a browser's C runtime has its core alone, libc-core.atz, no stdio), reads `data-p`
 back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
@@ -67,7 +67,7 @@ def module(e, mode):
     k.bind(top)
     v = e.v
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(platform_let(e))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
@@ -91,7 +91,9 @@ def module(e, mode):
         top.append(e.let("t_pev_cb", k.ptr_t("ev_cb_t")))
     else:
         top.append(
-            e.let("ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void")))))
+            e.let(
+                "ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void"))))
+            )
         )
         top.append(e.let("ev_cb_t", e.fld(v("ev_cb"), "type")))
     # what the listeners share: the canvas and the body handles, kept for the page's lifetime
@@ -240,7 +242,10 @@ def module(e, mode):
                     e.call(
                         k.lo("on_down_make"),
                         e.rec(
-                            e.p("canvas", e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own"))),
+                            e.p(
+                                "canvas",
+                                e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own")),
+                            ),
                             e.p("body", body_dup()),
                             e.p("num", e.call(e.fld(v("num"), "move"), e.tup())),
                         ),

@@ -1,5 +1,5 @@
 {
-  "module": "../../code/json/json-echo-libc.atz",
+  "module": "../../code/json/json-echo-libc-x86_64-unknown-linux-gnu.atz",
   "mode": "run",
   "stdin": "[0,-0,1.5,-1.5e3,2E-2,123456789,0.000001]",
   "stdout": "[0,-0,1.5,-1.5e3,2E-2,123456789,0.000001]\n"

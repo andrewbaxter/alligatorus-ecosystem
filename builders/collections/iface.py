@@ -90,6 +90,7 @@ FILE = "iface-llvm.atz"
 BODY_MOD = 2
 BODY_HOST = 1
 
+
 def vtable_ptr_t(e):
     """Module-level: the vtable's pointer type (its entries: function pointers)."""
     return e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))
@@ -97,7 +98,7 @@ def vtable_ptr_t(e):
 
 def ptr_bytes(e):
     """Module-level: a pointer's bytes (the triple's address size)."""
-    return e.mb.operator_div(e.fld(e.v("lib"), "triple", "usize", "bits"), e.int_of(8))
+    return e.mb.operator_div(e.fld(e.v("lib"), "arch", "usize", "bits"), e.int_of(8))
 
 
 def vtable(e, name, pv, keys):
@@ -224,6 +225,7 @@ def _it(e, x):
             ),
         )
     )
+
     def callee():
         return entry_fn(e, e.v("__v"), e.lower(e.v("kidx")), e.lower(e.v("fnt")))
 

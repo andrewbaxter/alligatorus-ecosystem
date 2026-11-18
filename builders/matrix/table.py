@@ -6,6 +6,12 @@ import json
 from . import kit_dynamic, kit_glsl, kit_js, kit_llvm, spec
 
 KITS = [kit_dynamic, kit_llvm, kit_js, kit_glsl]
+# The kits whose roots import the llvm target (Linux apps, registry.py) and those whose roots import no llvm target.
+KITS_LLVM = [kit_llvm]
+KITS_FREE = [kit for kit in KITS if kit not in KITS_LLVM]
+
+# The registry entry of the case library.
+LIBRARY = ("matrix.atz", "cases", ())
 
 for _kit in KITS:
     assert not set(_kit.EXCLUSIONS) & set(_kit.GAPS), _kit.TARGET
@@ -57,10 +63,12 @@ def bad_modules(kit, case):
     ]
 
 
-def entries():
-    """The registry entries: the case library, then per cell its root and its rejected modules."""
-    out = [("matrix.atz", "cases", ())]
+def entries(kits):
+    """The registry entries of the cells of `kits`: per cell its root and its rejected modules."""
+    out = []
     for kit, case in cells():
+        if kit not in kits:
+            continue
         out.append((root_file(kit.TARGET, case.id), "roots", (kit.TARGET, case.id)))
         for file, check_name, assignment_name in bad_modules(kit, case):
             out.append((file, "roots", (kit.TARGET, case.id, (check_name, assignment_name))))
