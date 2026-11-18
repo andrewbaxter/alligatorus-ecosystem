@@ -526,13 +526,6 @@ def _event_decls(e):
     st = lambda f: e.fld(e.v("est"), f)  # noqa: E731
     depth_is = lambda n: e.eq(st("depth"), e.int_of(n))  # noqa: E731
 
-    def ustr(ubytes):
-        return e.seq(
-            e.let("__sb", e.list_new(e.mb.types_byte())),
-            e.foreach(ubytes, "__ub", push(e, e.v("__sb"), e.call_m(e.v("__ub"), "wrap", e.mb.types_byte()))),
-            e.ret(_utf8(e, e.v("__sb"))),
-        )
-
     def dec(f):
         return e.mb.set(st(f), e.mb.operator_sub(st(f), e.int_of(1)))
 
@@ -607,7 +600,7 @@ def _event_decls(e):
                             e.p(
                                 "key",
                                 e.seq(
-                                    e.let("kk", ustr(e.v("ev"))),
+                                    e.let("kk", target_mb.ustr(e, e.v("ev"), "webidl")),
                                     e.if_only(depth_is(1), e.mb.set(st("section"), e.v("kk"))),
                                     e.if_only(depth_is(3), e.mb.set(st("key3"), e.v("kk"))),
                                 ),
@@ -617,7 +610,7 @@ def _event_decls(e):
                                 e.if_only(
                                     depth_is(3),
                                     e.seq(
-                                        e.let("sv", ustr(e.v("ev"))),
+                                        e.let("sv", target_mb.ustr(e, e.v("ev"), "webidl")),
                                         e.if_only(e.eq(st("key3"), e.s("type")), e.mb.set(st("ty"), e.v("sv"))),
                                         e.if_only(e.eq(st("key3"), e.s("interface")), e.mb.set(st("iface"), e.v("sv"))),
                                     ),

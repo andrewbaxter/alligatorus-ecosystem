@@ -106,6 +106,7 @@ from ..target_mb import (
     as_er,
     type_aspect,
     ubytes,
+    ustr,
     unwrap_cve_m,
     xx,
 )
@@ -416,15 +417,6 @@ def _utf8(e, bytes_):
     )
 
 
-def _ustr(e, ubytes):
-    """The string of json-dynamic.atz's unsigned bytes (keys and strings)."""
-    return e.seq(
-        e.let("__sb", e.list_new(e.mb.types_byte())),
-        e.foreach(ubytes, "__ub", push(e, e.v("__sb"), e.call_m(e.v("__ub"), "wrap", e.mb.types_byte()))),
-        e.ret(_utf8(e, e.v("__sb"))),
-    )
-
-
 # ---- function declarations: every function is declared before any body, so bodies call each other ----
 
 
@@ -661,7 +653,7 @@ def _spec(e, x):
                     p(
                         "key",
                         e.seq(
-                            e.let("kk", _ustr(e, e.v("ev"))),
+                            e.let("kk", ustr(e, e.v("ev"), "css")),
                             e.if_only(depth_is(1), e.mb.set(st("section"), e.v("kk"))),
                             e.if_only(depth_is(3), e.mb.set(st("key3"), e.v("kk"))),
                             e.if_only(depth_is(5), e.mb.set(st("key5"), e.v("kk"))),
@@ -670,7 +662,7 @@ def _spec(e, x):
                     p(
                         "string",
                         e.seq(
-                            e.let("sv", _ustr(e, e.v("ev"))),
+                            e.let("sv", ustr(e, e.v("ev"), "css")),
                             e.if_only(
                                 depth_is(3),
                                 e.seq(
