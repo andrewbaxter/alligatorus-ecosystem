@@ -14,4 +14,6 @@ def module(e):
         "wasm32-unknown-wasi-clang",
         ["--no-wasm-opt"],
         e.opt_some(e.mb.types_string(), e.s("wasmtime")),
+        [],
+        [],
     )

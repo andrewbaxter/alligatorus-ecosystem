@@ -5,4 +5,4 @@ from . import driver
 
 
 def module(e):
-    return driver.module(e, "main", "clang", [], e.opt_none(e.mb.types_string()))
+    return driver.module(e, "main", "clang", [], e.opt_none(e.mb.types_string()), [], [])

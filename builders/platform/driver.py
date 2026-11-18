@@ -5,20 +5,24 @@ target's (the triple's):
 - `main_fn({mod, params, ty, body})`: the C entry point, the target's `export_fn` under the symbol the platform's C
   runtime calls (`entry`).
 - `build(render)`: the rendered IR compiled and linked by the platform's compiler driver `cc` (its arguments
-  `cc_args`, then `-l` each library the render names) into the app `executor` runs (none: the app runs itself)."""
+  `cc_args`, then `-l` each library the render names) into the app `executor` runs (none: the app runs itself).
 
-from ..eco_mb import p
+A layer adds its own definitions: `defs` (module-level statements, after the `llvm` import) and `main_defs`
+(statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
+
 from .. import target_mb as tm
+from ..eco_mb import p
 from ..llvm.llvm_ir import render_t
 from ..target_mb import a, int_t, str_, ty
 
 
-def module(e, entry, cc, cc_args, executor):
+def module(e, entry, cc, cc_args, executor, defs, main_defs):
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
     x = [
         e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")),
         e.let("d", e.define()),
         e.option_type_let(),
+        *defs,
     ]
     fn_fields = [
         p("mod", e.fld(e.v("llvm"), "mod_t")),
@@ -34,6 +38,7 @@ def module(e, entry, cc, cc_args, executor):
         "main_fn",
         tm.body(
             e,
+            *main_defs,
             e.ret(
                 e.call(
                     e.lower(e.fld(e.v("llvm"), "export_fn")),

@@ -12,7 +12,6 @@ app's llvm IR instead of building it.
 """
 
 from .. import target_mb as tm
-
 from ..root_mode import APP, platform_let, root_mode_finish
 
 EXPECTED_DESTROYS = 14
@@ -77,7 +76,7 @@ def module(e, mode=APP):
             e.n(0),
         )
 
-    # The destroy function (a dependency) counts into the zeroed block.
+    # The destroy function (a dependency) counts into the zeroed block and frees the block.
     top.append(
         e.let(
             "destroy",
@@ -89,7 +88,12 @@ def module(e, mode=APP):
                     e.p("ty", e.v("destroy_fn_t")),
                     e.p(
                         "body",
-                        e.stage(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                        e.stage(
+                            e.seq(
+                                e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                                e.call(e.fld(_lo(e, "c"), "free"), e.v("p")),
+                            )
+                        ),
                     ),
                 ),
             ),

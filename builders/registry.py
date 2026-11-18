@@ -11,9 +11,9 @@ builder imports: built for another triple `<t>` its file is `<x86_64 stem>-<t>.a
 libraries: `editor-types-wasm32.atz`), and a module built for a triple imports the libraries of that triple
 (`resolve`). A module of one triple only (a triple extension, a platform layer, an app) is named freely.
 
-An app runs on a platform (`PLATFORM_OF`: linux on x86_64, a WASI command or a browser module on wasm32): its
-platform layer (`PLATFORM_FILES`, what `EcoMb.import_platform` imports) owns the C entry point and how the app is
-built and run; every other module is built for its triple alone."""
+An app runs on a platform (`PLATFORM_OF`: linux on x86_64, a test app there linux with a heap balance check, a WASI
+command or a browser module on wasm32): its platform layer (`PLATFORM_FILES`, what `EcoMb.import_platform` imports)
+owns the C entry point and how the app is built and run; every other module is built for its triple alone."""
 
 from .jiff import table as jiff_table
 from .matrix import table as matrix_table
@@ -27,10 +27,13 @@ TRIPLE_WASM32 = "wasm32"
 
 # The platforms an app runs on, and their platform layers (imported by their x86_64 name: `resolve`).
 PLATFORM_LINUX = "linux"
+# The test apps' linux platform: linux's with a heap balance check (platform/linux_heapcheck.py).
+PLATFORM_LINUX_HEAPCHECK = "linux-heapcheck"
 PLATFORM_WASI = "wasi"
 PLATFORM_BROWSER = "browser"
 PLATFORM_FILES = {
     PLATFORM_LINUX: "platform-linux.atz",
+    PLATFORM_LINUX_HEAPCHECK: "platform-linux-heapcheck.atz",
     PLATFORM_WASI: "platform-wasi.atz",
     PLATFORM_BROWSER: "web-llvm.atz",
 }
@@ -188,7 +191,12 @@ PROJECTS = {
         ("http-test.atz", "test_app", ()),
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
-    "platform": [("platform-linux.atz", "linux", ())],
+    "platform": [
+        ("platform-linux.atz", "linux", ()),
+        ("platform-linux-heapcheck.atz", "linux_heapcheck", ()),
+        ("heap-balance-test.atz", "heap_balance_test", ()),
+        ("heap-balance-test-leak.atz", "heap_balance_test", (True,)),
+    ],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
         ("sqlite-3.51.atz", "sqlite", ()),
@@ -678,10 +686,20 @@ _PLATFORM_OF = {
 }
 
 
+# The x86_64 apps that are not tests: they run on linux's production layer; every other x86_64 module (the test apps,
+# and the libraries, which import no platform) is the heap-checking test layer's.
+_APPS_LINUX = {"synth-midi-sine.atz", "http-static-uv.atz"}
+
+
 def modules():
-    """All (project, file, builder module, args, triple, platform) entries: a module of x86_64 is linux's, a wasm32
-    app its platform's, a wasm32 library none's."""
-    native = [(p, f, s, a, TRIPLE_X86_64, PLATFORM_LINUX) for p, items in PROJECTS.items() for f, s, a in items]
+    """All (project, file, builder module, args, triple, platform) entries: a module of x86_64 is linux's when it is a
+    production app (`_APPS_LINUX`), the heap-checking test layer's otherwise, a wasm32 app its platform's, a wasm32
+    library none's."""
+    native = [
+        (p, f, s, a, TRIPLE_X86_64, PLATFORM_LINUX if f in _APPS_LINUX else PLATFORM_LINUX_HEAPCHECK)
+        for p, items in PROJECTS.items()
+        for f, s, a in items
+    ]
     return native + [
         (p, f, s, a, t, _PLATFORM_OF.get(f))
         for t, projects in PROJECTS_OF_TRIPLE.items()

@@ -93,7 +93,8 @@ def module(e, mode=APP):
         )
     )
     top.append(e.let("own_tok", e.fld(e.v("tok_r"), "own")))
-    # An owned pointer block whose destroy counts into `drops` too (a union payload needs a zero: pointers have one).
+    # An owned pointer block whose destroy counts into `drops` too and frees it (a union payload needs a zero: pointers
+    # have one).
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
     top.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
     top.append(e.let("t_i8", e.fld(e.v("llvm"), "i8")))
@@ -104,7 +105,15 @@ def module(e, mode=APP):
                 e.fld(e.v("destructor"), "type"),
                 e.rec(
                     e.p("under", e.v("t_pv")),
-                    e.p("destroy", e.stage(e.mb.set(drops(), e.mb.operator_add(drops(), e.n(1))))),
+                    e.p(
+                        "destroy",
+                        e.stage(
+                            e.seq(
+                                e.mb.set(drops(), e.mb.operator_add(drops(), e.n(1))),
+                                e.call(lof("c", "free"), e.v("self")),
+                            )
+                        ),
+                    ),
                 ),
             ),
         )

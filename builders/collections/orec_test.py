@@ -192,7 +192,19 @@ def module(e, mode=APP):
     def fn_dep(name, params, param_types, ret, body_):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)
 
-    top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
+    # a block's destroy counts and frees it
+    top.append(
+        fn_dep(
+            "destroy",
+            ["p"],
+            ["t_pv"],
+            "t_void",
+            e.seq(
+                e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                e.call(e.fld(_lo(e, "c"), "free"), e.v("p")),
+            ),
+        )
+    )
     top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
