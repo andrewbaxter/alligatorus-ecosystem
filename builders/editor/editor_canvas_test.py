@@ -1,6 +1,7 @@
 """editor-canvas-test.atz: an editor showing editor-canvas.atz: a 2x2 texture over a world rectangle, a circle and a
 line on the vector layer, the grid; its pointer and wheel events reach the canvas, a press reaches the child as
-world coordinates, and the fit handler (an event body) takes the child itself and calls its `up`
+world coordinates, and the fit handler (an event body) takes the child itself and calls its `up`; the exports
+`tex_set_n`/`tex_sub_n` upload the texture from a byte count the host picks (a length mismatch traps)
 (tests/editor/editor-canvas-test.att). The app record owns the canvas, the texture and the four listeners on the canvas
 element."""
 
@@ -206,4 +207,19 @@ def module(e):
             ),
         ),
     )
+    # `tex_set_n(n)` / `tex_sub_n(n)`: the texture's upload (the whole 2x2 / the 1x1 rectangle at (0, 0)) from the
+    # first `n` pixel bytes; a length other than 16 / 4 traps (the check calls each with the right length, then with
+    # one byte less, on a page of its own)
+    app.let("fn_n_t", k.fn_t(["t_i32"], "t_void"))
+    for name, f, dims in [("tex_set_n", "cv_tex_set", [2, 2]), ("tex_sub_n", "cv_tex_sub", [0, 0, 1, 1])]:
+        app.export(
+            name,
+            ["n"],
+            "fn_n_t",
+            app.with_app(
+                e.let("px", k.call("bytes_new", e.tup())),
+                k.m(v("px"), "extend", k.str_of(k.gptr("pixels"), v("n"))),
+                C(f, app.g("tex"), *[e.n(d) for d in dims], v("px")),
+            ),
+        )
     return app.finish(start, fields, e.seq(), e.seq(), e.seq())

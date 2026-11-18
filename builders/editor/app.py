@@ -93,6 +93,7 @@ class App:
         self.has_frame = False
         self.pre = []
         self.impls = []
+        self.exports = []
         self.libs = LIBS + list(libs)
         self.reqs = []
         k = self.k
@@ -280,7 +281,12 @@ class App:
         self.impls.append(name)
 
     def export(self, name, params, fn_type, body_):
-        """An export `name` (parameter names, a FN_TYPES name); its body is labeled `fn` (kit.ret)."""
+        """An export `name` of the editor's own (parameter names, the binding name of its function type); its body is
+        labeled `fn` (kit.ret). Defined by `finish`, after the protocol's."""
+        self.exports.append((name, params, fn_type, body_))
+
+    def _export(self, name, params, fn_type, body_):
+        """An export `name` (parameter names, the binding name of its function type), defined now (`finish`)."""
         e = self.e
         self.fin.append(
             e.call(
@@ -402,7 +408,7 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.export(
+        self._export(
             "stop",
             [],
             "fn_void_t",
@@ -413,8 +419,8 @@ class App:
                 k.set(self.cell(), k.call("app_opt_none")),
             ),
         )
-        self.export("alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n"))))
-        self.export(
+        self._export("alloc", ["n"], "fn_alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n"))))
+        self._export(
             "doc_ptr",
             [],
             "fn_ret_ptr_t",
@@ -423,13 +429,13 @@ class App:
                 k.ret(e.fld(self.g("doc_out"), "data")),
             ),
         )
-        self.export(
+        self._export(
             "doc_len",
             [],
             "fn_ret_i32_t",
             self.with_app(k.ret(e.fld(self.g("doc_out"), "len"))),
         )
-        self.export(
+        self._export(
             "on_doc",
             ["ptr", "len"],
             "fn_doc_t",
@@ -445,7 +451,7 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.export(
+        self._export(
             "on_level",
             ["ptr", "len", "redo"],
             "fn_level_t",
@@ -462,7 +468,7 @@ class App:
                 self.ui("invalidate"),
             ),
         )
-        self.export(
+        self._export(
             "on_fs",
             ["req_tag", "status_i", "ptr", "len"],
             "fn_fs_t",
@@ -474,6 +480,8 @@ class App:
                 self.ui("invalidate"),
             ),
         )
+        for export in self.exports:
+            self._export(*export)
         self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
         return self.fin
 
