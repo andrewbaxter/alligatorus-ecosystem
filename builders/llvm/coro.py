@@ -823,7 +823,7 @@ def split_tail(e, rt):
                 p("allocas", allocas),
                 p("loc", loc_),
                 p("public", e.b(False)),
-                p("host", e.b(False)),
+                p("attrs", e.dstr("")),
             ),
         )
 

@@ -20,7 +20,7 @@ reader while a writer lives (`wr`), two writers (`ww`).
 from .. import target_mb as tm
 
 from ..apps import typed_func_dep
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 
 # modules that must fail to compile: a box of a borrow type (`borrow_elem`: a stored reference carries a
 # lifetime level), a shared value's element assigned through `get()` (`shared_set`: owners only share it), a box's
@@ -228,14 +228,14 @@ def module(e, err=None):
             e.mb.set(e.fld(get(e.v("r")), "n"), i32(2)),
         ]
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(lib, "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
@@ -243,5 +243,5 @@ def module(e, err=None):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, lib, e.v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

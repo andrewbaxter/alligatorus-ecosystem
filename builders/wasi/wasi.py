@@ -1,6 +1,6 @@
 """wasi-0.1.atz / wasi-0.1-llvm.atz: WASI preview1 function types, derived from the upstream witx spec, one module per
-target from this builder (the wat target's types, or the llvm target's: an llvm app for a wasm32 configuration
-imports WASI's functions with them, `llvm.import_fn`).
+target from this builder (the wat target's types, or the llvm target's: an llvm app for wasm32 imports WASI's
+functions with them, llvm-wasm32.atz's `import_fn`).
 
 Exports `module`, the import module name, and one field per function of the spec, `<name>_t`, its function type
 in the target's types (a constant: an app passes `wasi.fd_write_t` to `import_fn` directly). The spec is parsed

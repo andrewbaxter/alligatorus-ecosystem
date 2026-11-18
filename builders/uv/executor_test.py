@@ -10,7 +10,7 @@ fail to compile."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
 ERR_RET = "err_ret"
@@ -98,7 +98,7 @@ def module(e, mode=APP):
         check(k.eq(io.event_wait(v("ev")), e.n(0))),
         io.print_("s_woken"),
         let("sig", io.ex("signal", k.lof("uv", "sig_usr1"))),
-        k.lib("c", "raise", k.lof("uv", "sig_usr1")),
+        k.lib("c_linux", "raise", k.lof("uv", "sig_usr1")),
         check(k.eq(io.await_op(e.call(e.fld(v("sig"), "move"), e.tup())), k.lof("uv", "sig_usr1"))),
         io.print_("s_signal"),
     )
@@ -171,14 +171,14 @@ def module(e, mode=APP):
         let("left", io.ex("run", e.tup())),
         e.ret(k.add(v("left"), fails())),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -186,5 +186,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

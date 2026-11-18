@@ -33,10 +33,9 @@ def module(e):
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -44,5 +43,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

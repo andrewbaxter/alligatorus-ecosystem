@@ -72,10 +72,9 @@ def module(e, mode):
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -84,7 +83,7 @@ def module(e, mode):
         )
     )
     if mode == APP:
-        top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+        top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     else:
         top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
     return top

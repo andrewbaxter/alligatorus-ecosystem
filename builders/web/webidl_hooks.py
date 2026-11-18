@@ -115,10 +115,13 @@ def _callback_pair(e, callt):
     return typed
 
 
-def _target_import(e):
-    """The target module as `target`: the llvm target (its configuration the program's: a browser module selects
-    llvm-config-wasm32-browser.atz)."""
-    return e.let("target", e.import_local("llvm", "llvm-ir-22.atz"))
+def _target_imports(e):
+    """The target module as `target` (the llvm target built for wasm32) and its wasm32 extension as `wasm32` (the
+    imports)."""
+    return [
+        e.let("target", e.import_local("llvm", "llvm-ir-22.atz")),
+        e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")),
+    ]
 
 
 MODULE = "webidl"
@@ -614,7 +617,7 @@ def _hook_name(e, name, fail):
 
 def module(e):
     x = []
-    x.append(_target_import(e))
+    x.extend(_target_imports(e))
     x.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_types(e, x, "target")
@@ -628,7 +631,7 @@ def module(e):
         x.append(e.let("t_" + t_, e.fld(e.v("target"), t_)))
     # The release import's type, lifted (an import's type must be a constant), and the import.
     setup0 = []
-    setup0.append(_target_import(e))
+    setup0.append(_target_imports(e)[0])
     bind_types(e, setup0, "target")
     setup0.append(
         e.let(
@@ -646,7 +649,7 @@ def module(e):
         e.let(
             "release",
             e.call(
-                e.fld(e.v("target"), "import_fn"),
+                e.fld(e.v("wasm32"), "import_fn"),
                 e.rec(
                     p("module", e.s(MODULE)),
                     p("name", e.s("release")),
@@ -1268,7 +1271,7 @@ def module(e):
                     e.let(
                         "ity",
                         e.call(
-                            e.lower(e.fld(e.v("target"), "h_import_t")),
+                            e.lower(e.fld(e.v("wasm32"), "h_import_t")),
                             e.rec(
                                 p("module", e.s(MODULE)),
                                 p("name", e.v("name")),
@@ -1450,7 +1453,7 @@ def module(e):
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     top = []
-    top.append(_target_import(e))
+    top.extend(_target_imports(e))
     top.append(e.let("webidl", e.import_local("webidl", "webidl.atz")))
     top.append(e.let("k", e.lower(e.mb.seq(x))))
     exports = []
@@ -1502,7 +1505,7 @@ def module(e):
     top.append(e.let("gfn_global", e.define()))
     for special in ["global"]:
         ity = e.call(
-            e.fld(e.v("target"), "import_t"),
+            e.fld(e.v("wasm32"), "import_t"),
             e.rec(
                 p("module", e.s(MODULE)),
                 p("name", e.s(special)),

@@ -13,7 +13,7 @@ app's llvm IR instead of building it.
 
 from .. import target_mb as tm
 
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 
 EXPECTED_DESTROYS = 14
 ERR_ALIAS = "err_alias"
@@ -246,14 +246,14 @@ def module(e, mode=APP):
         )
         top.append(e.call(e.mb.log(), e.fld(tm.module_must(e, e.call_m0(e.v("ll"), "render")), "ir")))
         return top
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(body, e.ret(cell())))),
@@ -261,5 +261,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

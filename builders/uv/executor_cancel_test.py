@@ -18,7 +18,7 @@ fail to compile."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
 ERR_PENDING_STREAM = "err_pending_stream"
@@ -154,8 +154,8 @@ def module(e, mode=APP):
         # a stdout write never awaited still goes out
         e.seq(let("sw0", io.ex("stdout_write", k.cstr("s_unawaited"), k.lib("c", "strlen", k.cstr("s_unawaited"))))),
         let("sw", io.ex("signal_watch_new", usr1)),
-        k.lib("c", "raise", usr1),
-        k.lib("c", "raise", usr1),
+        k.lib("c_linux", "raise", usr1),
+        k.lib("c_linux", "raise", usr1),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
         let("ob", io.ex("buf_new", u64(4))),
@@ -193,9 +193,9 @@ def module(e, mode=APP):
     body = e.seq(
         k.set(fails(), i32(0)),
         let("fds", k.cast(k.lib("c", "malloc", u64(24)), "t_pi32")),
-        k.lib("c", "pipe", k.cast(v("fds"), "t_pv")),
-        k.lib("c", "pipe", k.cast(k.add(v("fds"), e.n(2)), "t_pv")),
-        k.lib("c", "pipe", k.cast(k.add(v("fds"), e.n(4)), "t_pv")),
+        k.lib("c_linux", "pipe", k.cast(v("fds"), "t_pv")),
+        k.lib("c_linux", "pipe", k.cast(k.add(v("fds"), e.n(2)), "t_pv")),
+        k.lib("c_linux", "pipe", k.cast(k.add(v("fds"), e.n(4)), "t_pv")),
         let("ev", io.ex("event_new", e.tup())),
         tasks.spawn(e, k, "holder", io.ex("event_clone", v("ev")), fd(1)),
         count(k.eq(io.ex("run", e.tup()), e.n(1))),
@@ -208,14 +208,14 @@ def module(e, mode=APP):
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
         e.ret(fails()),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -223,5 +223,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

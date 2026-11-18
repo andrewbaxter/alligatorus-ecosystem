@@ -12,7 +12,7 @@ read after a suspension; the exit status is the number of failed checks.
 
 from ..eco_mb import p
 from ..memory import destructor
-from ..apps import fails_check, frame_dep, func, llvm_setup
+from ..apps import fails_check, frame_dep, func, llvm_setup, main_func
 from ..target_mb import lib_coro_dep
 from ..root_mode import APP, root_mode_finish
 
@@ -289,8 +289,8 @@ def _app(e):
         check(e.eq(e.call(lof("pairsum", "result"), e.v("pf")), e.n(7))),
         e.ret(e.v("fails")),
     ]
-    top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", e.seq(*checks), "export_fn"))
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(main_func(e, "ll", "main_fn_t", e.seq(*checks)))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top
 
 

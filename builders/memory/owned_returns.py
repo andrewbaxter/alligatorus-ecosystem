@@ -3,7 +3,7 @@ caller binding the result and letting it drop; both returns convert to the one d
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import destructor
 
 
@@ -37,14 +37,14 @@ def module(e):
         e.let("b", k.call("two", k.num(1, "t_i32"))),
         e.ret(k.num(0, "t_i32")),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -52,5 +52,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

@@ -6,7 +6,7 @@ message as an i64 and exits with 0 when the hash equals the vector's low 32 bits
 
 from .. import target_mb as tm
 
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..wasm.wat import bind_types
 from ..apps import lowered, wasi_proc_exit
 
@@ -103,14 +103,14 @@ def module(e, kind, mode=APP):
     hash_fn = e.lower(e.fld(e.v("values"), "hash"))
     if kind == LLVM:
         body = e.seq(*_seed_and_hash(e, hash_fn), e.ret(e.v("status")))
+        top.append(platform_let(e))
         top.append(
             e.let(
                 "main",
                 e.call(
-                    e.fld(e.v("llvm"), "export_fn"),
+                    e.fld(e.v("platform"), "main_fn"),
                     e.rec(
                         e.p("mod", e.v("ll")),
-                        e.p("name", e.s("main")),
                         e.p("params", e.tup()),
                         e.p("ty", e.v("main_fn_t")),
                         e.p("body", e.stage(body)),
@@ -118,7 +118,7 @@ def module(e, kind, mode=APP):
                 ),
             )
         )
-        top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+        top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
         return top
     body = e.seq(
         *_seed_and_hash(e, hash_fn), e.call(_lo(e, "proc_exit"), e.call(e.fld(e.v("status"), "wrap"), _lo(e, "t_u32")))

@@ -1,10 +1,10 @@
 """hello-web-llvm.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
-the wasm32-browser configuration. Its handles (window, document, the h1, the body
+a browser app on wasm32. Its handles (window, document, the h1, the body
 matched out of its option) are owned and released when `_start` returns.
 """
 
-from .. import target_mb as tm
 from ..llvm.kit import Kit
+from ..root_mode import APP, platform_let, root_mode_finish
 
 TAG = "h1"
 MESSAGE = "Hello world"
@@ -47,7 +47,7 @@ def module(e):
         )
     )
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
+    top.append(platform_let(e))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     # the option of a hook's optional text argument
     top.append(
@@ -65,10 +65,9 @@ def module(e):
         e.let(
             "start",
             e.call(
-                e.fld(e.v("target"), "export_host_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("m")),
-                    e.p("name", e.s("_start")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("start_fn_t")),
                     e.p(
@@ -127,5 +126,5 @@ def module(e):
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(e.v("web"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return top

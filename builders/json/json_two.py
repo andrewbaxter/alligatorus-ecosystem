@@ -7,7 +7,7 @@ the vecs, one document per line. The module holds one `next` for the reader and 
 sink, shared by both parsers and both writers.
 """
 
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import fn_const_type, int_as
 
 DOCS = ['{"a": [1, 2, 3], "b": "x"}', '[true, null, {"k": "v"}, -5.5e1]']
@@ -166,14 +166,14 @@ def module(e, mode=APP):
 
     docs = [(_lo(e, f"doc{i}"), e.n(len(doc.encode()))) for i, doc in enumerate(DOCS)]
     body = e.seq(_body(e, docs, write_byte, "t_i32"), e.ret(e.n(0)))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -181,5 +181,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

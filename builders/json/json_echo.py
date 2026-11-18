@@ -8,7 +8,7 @@ document prints `json error <code>` and exits with status 1.
 
 from .. import target_mb as tm
 
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import lib_func_dep
 
 ERROR_TEXT = "json error "
@@ -137,14 +137,14 @@ def module(e, mode=APP):
         )
 
     body = e.seq(_echo(e, _lo(e, "null"), on_error, write_byte), e.ret(e.n(0)))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(body)),
@@ -152,5 +152,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

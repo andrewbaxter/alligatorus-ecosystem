@@ -9,7 +9,7 @@ compile did meanwhile."""
 from ..llvm.kit import Kit
 from ..eco_mb import p
 from . import destructor
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 
 LOOP = "loop"
 ERR_BORROW = "err_borrow"
@@ -78,14 +78,14 @@ def module(e, mode=LOOP):
         ),
         e.ret(k.num(0, "t_i32")),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -93,5 +93,5 @@ def module(e, mode=LOOP):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), v("ll")))
     return top

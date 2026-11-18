@@ -1,5 +1,5 @@
 """merman-editor-llvm.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
-editor on the llvm target (wasm32-browser).
+editor on the llvm target (a browser app on wasm32, web-llvm.atz).
 
 A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
 ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render

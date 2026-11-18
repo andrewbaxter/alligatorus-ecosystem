@@ -1,6 +1,6 @@
-"""The editor protocol around an editor's own code (merman-editor-llvm.atz): an `App` makes the llvm module (wasm32-browser), imports
-merman's host functions and the component libraries, and defines the exports merman calls, wired to a document
-store (editor-state.atz).
+"""The editor protocol around an editor's own code (merman-editor-llvm.atz): an `App` makes the llvm module (a browser
+app on wasm32, its entry `_start` the browser platform layer's `main_fn`), imports merman's host functions and the
+component libraries, and defines the exports merman calls, wired to a document store (editor-state.atz).
 
 The app's state is one owned record (record-llvm.atz): `st` (the store), `root` (the pane's element, owned), then
 the editor's own fields (`fields`: owned component records, widgets, plain values). The module's one global is a
@@ -44,6 +44,7 @@ from . import component, editor_json, editor_mem, editor_state, editor_types, ed
 from ..wasm import math_llvm
 from ..llvm.kit import Kit
 from .. import target_mb as tm
+from ..root_mode import platform_let
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
 
@@ -98,6 +99,8 @@ class App:
         # app record, then the exports.
         x = []
         k.bind(x)
+        x.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
+        x.append(platform_let(e))
         x.append(e.let("m", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
         x.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
         for name, (params, ret) in FN_TYPES.items():
@@ -160,7 +163,7 @@ class App:
                 e.let(
                     name,
                     e.call(
-                        e.fld(e.v("llvm"), "import_fn"),
+                        e.fld(e.v("wasm32"), "import_fn"),
                         e.rec(
                             p("module", e.fld(e.v("editor"), "module")),
                             p("name", e.s(name)),
@@ -280,16 +283,28 @@ class App:
         e = self.e
         self.fin.append(
             e.call(
-                e.fld(e.v("llvm"), "export_host_fn"),
-                e.rec(
-                    p("mod", e.v("m")),
-                    p("name", e.s(name)),
-                    p("params", e.tup(*[e.s(pn) for pn in params])),
-                    p("ty", e.v(fn_type)),
-                    p("body", e.stage(self.k.fn_body([body_]))),
-                ),
+                e.fld(e.v("wasm32"), "export_host_fn"),
+                e.rec(p("mod", e.v("m")), p("name", e.s(name)), *self._fn_fields(params, fn_type, body_)),
             )
         )
+
+    def entry(self, params, fn_type, body_):
+        """The entry point `_start` (the platform's `main_fn`), as `export`."""
+        e = self.e
+        self.fin.append(
+            e.call(
+                e.fld(e.v("platform"), "main_fn"),
+                e.rec(p("mod", e.v("m")), *self._fn_fields(params, fn_type, body_)),
+            )
+        )
+
+    def _fn_fields(self, params, fn_type, body_):
+        e = self.e
+        return [
+            p("params", e.tup(*[e.s(pn) for pn in params])),
+            p("ty", e.v(fn_type)),
+            p("body", e.stage(self.k.fn_body([body_]))),
+        ]
 
     def closure(self, name, callable_t, param, body_, owned):
         """A closure `name` without captures of the signature `callable_t`, its body seeing the argument as
@@ -358,8 +373,7 @@ class App:
             p("st", k.m(v("st"), "move", e.tup())),
             p("root", k.m(v("root"), "move", e.tup())),
         ]
-        self.export(
-            "_start",
+        self.entry(
             ["r"],
             "fn_start_t",
             e.seq(

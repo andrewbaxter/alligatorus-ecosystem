@@ -9,7 +9,7 @@ and the types, `top` the dependencies and the body."""
 import itertools
 
 from . import target_mb as tm
-from .root_mode import APP, root_mode_finish
+from .root_mode import APP, platform_let, root_mode_finish
 from .wasm.wat import bind_types
 
 WASM = "wasm"
@@ -28,6 +28,23 @@ def func(e, lib, mod, name, params, fn_t, body_, kind="func_fn"):
                 e.p("mod", e.v(mod)),
                 e.p("name", e.s(name)),
                 e.p("params", e.tup(*[e.s(pn) for pn in params])),
+                e.p("ty", e.v(fn_t)),
+                e.p("body", e.stage(body_)),
+            ),
+        ),
+    )
+
+
+def main_func(e, mod, fn_t, body_):
+    """The app's C entry point `main` of the module binding `mod` (its platform's `main_fn` over the level's
+    `platform` binding, root_mode.py `platform_let`): no parameters, its type binding `fn_t` and its staged body."""
+    return e.let(
+        "main",
+        e.call(
+            e.fld(e.v("platform"), "main_fn"),
+            e.rec(
+                e.p("mod", e.v(mod)),
+                e.p("params", e.tup()),
                 e.p("ty", e.v(fn_t)),
                 e.p("body", e.stage(body_)),
             ),
@@ -141,8 +158,10 @@ def wasi_entry(e, top, body):
 
 
 def llvm_setup(e, setup):
-    """The setup level's start: the llvm module `ll`, libc as `c` and `t_i32`."""
+    """The setup level's start: the llvm target and the app's platform layer (`platform`), the llvm module `ll`, libc
+    as `c` and `t_i32`."""
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(platform_let(e))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     setup.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
@@ -189,9 +208,9 @@ def llvm_fails_body(e, checks, lo):
 
 
 def llvm_entry(e, top, body):
-    """The `main` export running `body`, then the app."""
-    top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", body, "export_fn"))
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    """The app's entry point (its platform's `main_fn`) running `body`, then the app."""
+    top.append(main_func(e, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
 
 
 def typed_func_dep(e, lib, name, params, param_types, ret, body_):

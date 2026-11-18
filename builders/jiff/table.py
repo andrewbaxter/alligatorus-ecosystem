@@ -45,8 +45,8 @@ PART_CASES = 400
 
 # The kits (spec.KITS).
 KITS = ["dynamic", "llvm", "js"]
-# The test roots' targets: each kit's, and wasm32, the llvm kit's roots built for the wasm32 configuration (a WASI
-# command run by wasmtime, llvm_config.py: registry.py lists them there, `TARGETS_NATIVE` the others).
+# The test roots' targets: each kit's, and wasm32, the llvm kit's roots built for wasm32 on WASI (a command run by
+# wasmtime: registry.py lists them there, `TARGETS_NATIVE` the others).
 TARGET_WASM32 = "wasm32"
 TARGETS_NATIVE = ["dynamic", "llvm", "js"]
 TARGETS = [*TARGETS_NATIVE, TARGET_WASM32]

@@ -16,7 +16,7 @@ number of the first check that failed:
 from .. import target_mb as tm
 
 from ..apps import typed_func_dep
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 
 
 def _lo(e, name):
@@ -146,14 +146,14 @@ def module(e):
         ),
     ]
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(lib, "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
@@ -161,5 +161,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, lib, e.v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

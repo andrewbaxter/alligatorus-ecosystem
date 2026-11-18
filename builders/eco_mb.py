@@ -1,7 +1,7 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
 from .mb import Mb
-from .registry import resolve
+from .registry import PLATFORM_FILES, resolve
 
 
 def p(key, value):
@@ -11,13 +11,16 @@ def p(key, value):
 
 class EcoMb:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
-    `import_local` uses to place other modules, None for a builder outside the registry; `config` the llvm target
-    configuration it is built for (registry.py: `PROJECTS_OF_CONFIG`), whose libraries it imports.
+    `import_local` uses to place other modules, None for a builder outside the registry; `triple` the llvm target
+    triple it is built for (registry.py: `PROJECTS_OF_TRIPLE`), whose libraries it imports; `platform` the platform
+    an app built by it runs on (registry.py `PLATFORM_FILES`: its layer is what `import_platform` imports), None for
+    a library of a triple but x86_64.
     """
 
-    def __init__(self, project, config):
+    def __init__(self, project, triple, platform):
         self.project = project
-        self.config = config
+        self.triple = triple
+        self.platform = platform
         self.fn_sigs = {}
         # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
         self.fn_ret_types = {}
@@ -196,8 +199,8 @@ class EcoMb:
 
     def import_local(self, key, path):
         """Imports a local file: a registered module by its bare file name (its project's directory comes from the
-        registry, relative to this builder's project; a library built for several configurations by its native name,
-        its build for this module's configuration: registry.py `resolve`), or any other file by a path relative to
+        registry, relative to this builder's project; a library built for several triples by its x86_64 name, its build
+        for this module's triple: registry.py `resolve`), or any other file by a path relative to
         this module's.
         """
         return self.mb.field(
@@ -206,7 +209,7 @@ class EcoMb:
         )
 
     def source_local(self, path):
-        registered = resolve(path, self.config)
+        registered = resolve(path, self.triple)
         if registered is None:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
@@ -214,6 +217,10 @@ class EcoMb:
         target, file = registered
         rel = file if target == self.project else "../" + target + "/" + file
         return self.mb.source_local(self.mb.str(rel))
+
+    def import_platform(self, key):
+        """Imports the platform layer of the app being built (registry.py `PLATFORM_FILES`)."""
+        return self.import_local(key, PLATFORM_FILES[self.platform])
 
     def import_git(self, key, url, commit):
         entry = (

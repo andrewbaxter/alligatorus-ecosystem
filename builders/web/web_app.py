@@ -1,22 +1,29 @@
-"""web-llvm.atz: `build` packages an llvm module rendered for the wasm32-browser configuration (the render, `{ir,
-libs, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps (main.js.map over
-main.js.frames.json, main.wasm.map over frames.json, the module's frames). `module_build` packages it as an ES module
-instead (no index.html): main.js exports `start({root, host, wasm})`, which gives the imports of the wasm module's
-`host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls `host.attach(instance)` and then
-`_start(root)` with an owned handle of the element `root`.
+"""web-llvm.atz: the browser's platform layer, over the llvm target built for wasm32 and its wasm32 extension
+(llvm-wasm32.atz). `main_fn({mod, params, ty, body})` is the app's entry point, `_start`, exported to the host (the
+loader calls it once the module is instantiated). `build` packages an llvm module rendered for the browser (the
+render, `{ir, libs, meta, frames}`) as a browser app dir: index.html, main.js, main.wasm, and their debug maps
+(main.js.map over main.js.frames.json, main.wasm.map over frames.json, the module's frames). `module_build` packages
+it as an ES module instead (no index.html): main.js exports `start({root, host, wasm})`, which gives the imports of
+the wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls
+`host.attach(instance)` and then `_start(root)` with an owned handle of the element `root`.
 
-The llvm IR is compiled and linked by the configuration's driver (wasi-libc's reactor: the loader calls
-`_initialize` before anything else) with its DWARF line table, whose lines are frame indices plus one; srcmap-wasm.atz
-then turns that table into the map (a segment per row at the row's offset in the module: the code section's payload
-offset plus the row's address; a row of another file, of line 0 or ending a sequence ends a range), strips the DWARF
-and names the map in the module's `sourceMappingURL` section, in the build step itself.
+The llvm IR is compiled and linked by the wasi-sdk-style driver (`CC`) with wasi-libc's reactor (no `_start` of the
+C runtime: the loader calls `_initialize` before anything else, which links malloc and memcpy without any WASI
+import), the function table exported (`__indirect_function_table`: the host calls callbacks through it) and
+aggregate results returned as multiple values (the host ABI of the wat target: an import returning a pair returns two
+values, not through memory); `--no-wasm-opt`: the driver would otherwise run binaryen's `wasm-opt` over the linked
+module when it is on PATH, which rewrites the DWARF the line tables are. The module keeps its DWARF line table, whose
+lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row at the row's
+offset in the module: the code section's payload offset plus the row's address; a row of another file, of line 0 or
+ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL` section, in the
+build step itself.
 """
 
 from .. import target_mb as tm
 from ..core import srcmap_wasm
 from . import webidl_hooks
 from .webidl_js import h_members, jsc
-from ..target_mb import errs_t, module_must, p_, ty
+from ..target_mb import a, errs_t, module_must, p_, str_, ty
 
 HTML = """<!doctype html>
 <html>
@@ -28,6 +35,21 @@ HTML = """<!doctype html>
 
 # What the browser module exports beside the memory: the function table's name (wasm-ld's).
 TABLE = "__indirect_function_table"
+
+# The compiler driver and its arguments before the input (see the module's doc).
+CC = "wasm32-unknown-wasi-clang"
+CC_ARGS = [
+    "--no-wasm-opt",
+    "-mexec-model=reactor",
+    "-Wl,--export-table",
+    "-Xclang",
+    "-target-abi",
+    "-Xclang",
+    "experimental-mv",
+]
+
+# The entry point the loader calls.
+ENTRY = "_start"
 
 # The llvm module's link (`sh -c`, its arguments the driver, the driver's arguments and the libraries): app.ll
 # compiled and linked into linked.wasm.
@@ -104,9 +126,7 @@ def _declare(e, body, start_params):
 
 def _exec_files(e, body):
     """Runs the driver and `LINK` over `arg` into `r`, the run whose dir holds linked.wasm."""
-    config = e.lower(e.fld(e.v("target"), "config"))
-    body.append(e.let("args", e.str_list(e.s("-c"), e.s(LINK), e.s("sh"), e.fld(config, "cc"))))
-    body.append(e.foreach(e.fld(config, "cc_args"), "ca", tm.push(e, e.v("args"), e.v("ca"))))
+    body.append(e.let("args", e.str_list(e.s("-c"), e.s(LINK), e.s("sh"), e.s(CC), *[e.s(arg) for arg in CC_ARGS])))
     body.append(
         e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l"))))
     )
@@ -195,8 +215,8 @@ def _set_key(e, obj, key, value):
 
 
 def _glue(e, body):
-    """The module variable `imports` holding the glue of every `webidl` import the wasm module's meta names, each
-    a function `define` makes, stored under the import's name."""
+    """The module variable `imports` holding the glue of every `webidl` import the wasm module's meta names
+    (llvm-wasm32.atz `host_imports`), each a function `define` makes, stored under the import's name."""
     body.append(
         e.let(
             "imports_n",
@@ -250,23 +270,13 @@ def _glue(e, body):
             e.foreach(e.v("__r"), "__ce", e.push(e.v("__gic"), e.v("__ce"))),
         ),
     )
-    on_import = e.if_only(e.eq(p_(e, "module"), e.s(webidl_hooks.MODULE)), assign)
-    # (the module's other dependencies, its externs and libraries, are the driver's)
-    others = [e.p("extern", e.seq()), e.p("lib", e.seq())]
-    on_dep = e.match_of(e.call_m0(e.fld(e.v("mk"), "dep"), "k"), "p", None, e.p("import", on_import), *others)
     # every import's glue is stored before any failure leaves: the errors of all of them are thrown together
     body.append(tm.gather_let(e, "__gic"))
     body.append(
         e.foreach(
-            e.fld(e.v("arg"), "meta"),
-            "m0",
-            e.match_of(
-                e.call_m0(e.v("m0"), "k"),
-                "mk",
-                None,
-                e.p("dep", on_dep),
-                e.p("other", e.seq()),
-            ),
+            e.call(e.lower(e.fld(e.v("wasm32"), "host_imports")), e.fld(e.v("arg"), "meta")),
+            "p",
+            e.if_only(e.eq(p_(e, "module"), e.s(webidl_hooks.MODULE)), assign),
         )
     )
     body.append(e.if_only(e.not_(e.eq(e.fld(e.v("__gic"), "len"), e.int_of(0))), e.mb.throw_(e.v("__gic"))))
@@ -342,10 +352,37 @@ def module(e):
     top = []
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
     top.append(e.let("target", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-js.atz")))
     top.append(e.let("srcmap_wasm", e.import_local("srcmap_wasm", srcmap_wasm.FILE)))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
+    fn_fields = [
+        e.p("mod", e.fld(e.v("target"), "mod_t")),
+        e.p("params", e.list_type(str_(e))),
+        e.p("ty", ty(e)),
+        e.p("body", e.mb.types_expr()),
+    ]
+    tm.fn_def(e, top, "web", "main_fn", e.rec(*fn_fields), e.mb.eval_value())
+    tm.fn_module_throws(e, "main_fn")
+    tm.fn_impl(
+        e,
+        top,
+        "main_fn",
+        tm.body(
+            e,
+            e.ret(
+                e.call(
+                    e.lower(e.fld(e.v("wasm32"), "export_host_fn")),
+                    e.rec(
+                        e.p("mod", a(e, "mod")),
+                        e.p("name", e.s(ENTRY)),
+                        *[e.p(k, a(e, k)) for k, _ in fn_fields[1:]],
+                    ),
+                )
+            ),
+        ),
+    )
     top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
     body = []
     _module(e, body)
@@ -571,6 +608,7 @@ def module(e):
     top.append(
         e.ret(
             e.rec(
+                e.p("main_fn", e.v("main_fn")),
                 e.p("build", e.fld(e.v("build_b"), "func")),
                 e.p("module_build", e.fld(e.v("module_build_b"), "func")),
             )

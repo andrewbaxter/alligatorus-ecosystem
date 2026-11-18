@@ -15,16 +15,14 @@ rule. Binary operators (not shifts) over two numeric types widen losslessly to t
 (`target_mb.num_op`); signed with unsigned and an integer too wide for the float are errors; a number constant takes
 the other operand's type. A null of a given pointer type is `ref_fn({ref: "null", ty})`; a global's address is
 `ptr_cast({value: g, to: ptr(elem)})` in target code (its symbol is minted, so a reference is never spelled from the
-hint). Declarations (`extern_fn`, `import_fn`, `func_fn`, `export_fn`, `export_host_fn`, `ref_fn`, the module's
+hint). Declarations (`extern_fn`, `func_fn`, `export_fn`, `export_attrs_fn`, `ref_fn`, the module's
 `null` and `cstr`, the data factories' results) are host values: the lowering wrapper (`eval.lower_empty`) over the
 llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its name), an empty of that type once
 lowered into an llvm body.
-Internal symbols are minted per module from a hint; only externs and exported functions carry user names (an
-exported `main`, the C entry point, the configuration's symbol for it). `import_fn({module, name, ty})` is a function
-the host provides (a wasm import, symbol `<module>.<name>`), `import_t` the type its empty value is (for a library
-building imports in host code); a call of one adds an `import {module, name}` dependency to the module's meta, the
-host functions the module's host must provide. `export_host_fn` exports a function to the host as well (a wasm
-export under its name).
+Internal symbols are minted per module from a hint; only externs and exported functions carry user names (the C
+entry point is a platform layer's export, registry.py `PLATFORM_FILES`). An extern's type (`h_extern_t`) may carry
+further IR attributes of its declaration and metadata (`other`) a use of it adds to the render's meta once (a triple
+extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function attributes.
 Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of function
 pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
@@ -32,14 +30,13 @@ libraries naming a dependency alike define two items. The module's SipHash key b
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
 (a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
-ones of the target configuration (llvm_config.py, imported once: the data layout, the triple, the pointer width, the
-C entry symbol and how `build` compiles and runs a program; exported as `config`, for a module building the
-rendered IR itself), the integers of that width. Floats are `f32`, `f64`
-and `f80` (x87 `x86_fp80`, the x86_64 configuration's only, stored as x86-64's long double, 16 bytes aligned to 16;
-its constants the `0xK` spelling of the host double; an f32, f64, i64 or u64 casts to it implicitly). A strict function
-(`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and conversions are
-constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and f80
-arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
+ones of the triple (llvm_triple.py, imported once: the data layout, the triple and the pointer width; exported as
+`triple`), the integers of that width. Floats are `f32` and `f64`; a float type is made from its format, data
+(`float_fmt`: its bits, IR name, size, integer bound, strictness and hex literal layout; `h_float(fmt)`), so a triple
+extension adds its own (llvm-x86_64.atz's `f80`). A strict function (`func_strict_fn`, `export_strict_fn`,
+`func_dep_strict`) is `strictfp`: its float operations and conversions are constrained intrinsics (dynamic rounding,
+strict exceptions; `fneg` stays) and its calls `strictfp`, and a strict format's arithmetic and conversions compile
+only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
 the function type `ty`, `indirect` the parameter indices bound to `*m` constraints (their pointee as `elementtype`)."""
 
 from .. import target_mb as tm
@@ -48,7 +45,7 @@ from collections import namedtuple
 
 from ..core import elem_view, errs, meta, srcmap, values
 from .. import target_mb
-from . import coro, exc, llvm_config
+from . import coro, exc, llvm_triple
 from ..target_mb import (
     bind_value_aspects,
     drop_i,
@@ -205,15 +202,6 @@ def _unwrap_s(e, res):
     return unwrap_m(e, res, str_(e))
 
 
-def _host_t(e):
-    """The host function a wasm import names: `{module, name}`."""
-    return e.rec(e.p("module", str_(e)), e.p("name", str_(e)))
-
-
-def _host_opt_t(e):
-    return e.call(e.mb.types_option(), _host_t(e))
-
-
 def _lval_t(e):
     return t(e, "lval")
 
@@ -249,7 +237,7 @@ META_EXPORTS = ["meta_t", "meta_other", "meta_new"]
 FNKEY_EXPORTS = ["fn_key", "dep_key", "key_fn", "fnptr_dep_keys", "fnkey_t"]
 
 
-def _render_t(e, meta_t):
+def render_t(e, meta_t):
     return e.rec(
         e.p("ir", str_(e)),
         e.p("libs", e.list_type(str_(e))),
@@ -571,7 +559,7 @@ def _data_defs(e, x):
             body(
                 e,
                 need("lfloat", "float", tyv),
-                ret_m(e, _float_lit(e, acc(e, cxv, tyv, "lfloat", "bits"), s)),
+                ret_m(e, _float_lit(e, _fmt_of(e, cxv, tyv), s)),
             ),
         ),
         e.p(
@@ -615,7 +603,7 @@ def _data_defs(e, x):
                 lambda v: e.cat(
                     elem_ir(elem),
                     e.s(" "),
-                    _float_lit(e, acc(e, cxv, elem, "lfloat", "bits"), v),
+                    _float_lit(e, _fmt_of(e, cxv, elem), v),
                 ),
             ),
         ),
@@ -1484,37 +1472,67 @@ def _typed_of(e, lval_tp):
     return e.call_m(outer(e), "typed", lval_tp)
 
 
-def _f80(e):
-    """The float type being implemented is x86_fp80."""
-    return e.eq(in_(e, "bits"), num(e, 80))
+def _hex_layout_t(e):
+    """A binary float layout LLVM spells in hex (`0x<prefix><digits>`, the value's bits): `exponent` bits of biased
+    exponent, an `explicit` integer bit or none, `fraction` bits of fraction, after the sign bit."""
+    return e.rec(
+        e.p("prefix", str_(e)),
+        e.p("exponent", int_t(e)),
+        e.p("explicit", bool_t(e)),
+        e.p("fraction", int_t(e)),
+    )
 
 
-def _float_int_bound(e, sign):
-    """The magnitude bound (times `sign`) of the integers the float type being implemented holds exactly: 2^24 for
-    f32, 2^53 for f64; an f80's 64-bit mantissa holds every i64 and u64 (2^64 bounds them all)."""
-    return e.if_else(
-        _f80(e),
-        e.mb.as_(num(e, sign * 18446744073709551616.0), e.types_double()),
-        e.if_else(
-            e.eq(in_(e, "bits"), num(e, 64)),
-            e.mb.as_(num(e, sign * 9007199254740992.0), e.types_double()),
-            e.mb.as_(num(e, sign * 16777216.0), e.types_double()),
+def _fmt_t(e):
+    """A float format: its value bits, its IR type, its storage size (aligned to it), the bound of the integers it
+    holds exactly (an integer type whose range lies within casts to it), whether it computes only in a strict
+    function, and how a constant is spelled: `hex`, the layout of a format wider than double in exponent and
+    fraction (so it holds every host double exactly), or none: spelled as the double it is (`float`'s rounded to a
+    float first)."""
+    return e.rec(
+        e.p("bits", int_t(e)),
+        e.p("ir", str_(e)),
+        e.p("size", int_t(e)),
+        e.p("int_bound", e.types_double()),
+        e.p("strict", bool_t(e)),
+        e.p("hex", e.call(e.mb.types_option(), _hex_layout_t(e))),
+    )
+
+
+def float_fmt(e, bits, ir, size, int_bound, strict, hex_):
+    """A float format record (`_fmt_t`) of constants; `hex_` None or (prefix, exponent, explicit, fraction)."""
+    hex_t = _hex_layout_t(e)
+    return e.rec(
+        e.p("bits", e.int_of(bits)),
+        e.p("ir", e.s(ir)),
+        e.p("size", e.int_of(size)),
+        e.p("int_bound", e.mb.as_(e.n(int_bound), e.types_double())),
+        e.p("strict", e.b(strict)),
+        e.p(
+            "hex",
+            e.opt_none(hex_t)
+            if hex_ is None
+            else e.opt_some(
+                hex_t,
+                e.rec(
+                    e.p("prefix", e.s(hex_[0])),
+                    e.p("exponent", e.int_of(hex_[1])),
+                    e.p("explicit", e.b(hex_[2])),
+                    e.p("fraction", e.int_of(hex_[3])),
+                ),
+            ),
         ),
     )
 
 
-def _float_lit(e, bits, d):
-    """The IR literal of the constant host double `d` as a float of `bits`: f64 its decimal, f32 the float it rounds
-    to (as a double, which is exact), f80 its `0xK` spelling."""
-    return e.if_else(
-        e.eq(bits, num(e, 64)),
-        to_str(e, d),
-        e.if_else(
-            e.eq(bits, num(e, 80)),
-            hf(e, "h_f80_hex", d),
-            to_str(e, e.mb.as_(e.call_m(d, "to_float", e.types_float()), e.types_double())),
-        ),
-    )
+def _fmt_of(e, xx_, ty_):
+    """The float format of the float type `ty_`."""
+    return acc(e, xx_, ty_, "lfloat", "fmt")
+
+
+def _float_lit(e, fmt, d):
+    """The IR literal of the constant host double `d` in the float format `fmt` (`h_float_lit`)."""
+    return hf_rec(e, "h_float_lit", e.p("fmt", fmt), e.p("d", d))
 
 
 # The operands of a constrained float operation: the rounding mode is the one the program set (an x87 control
@@ -1537,8 +1555,9 @@ def _fp_sfx(e, ty_):
     )
 
 
-def _is_f80(e, ty_):
-    return and_b(e, has(e, xx(e), ty_, "lfloat"), e.eq(acc(e, xx(e), ty_, "lfloat", "bits"), num(e, 80)))
+def _is_strict_float(e, ty_):
+    """`ty_` is a float type whose format computes only in a strict function."""
+    return and_b(e, has(e, xx(e), ty_, "lfloat"), e.fld(_fmt_of(e, xx(e), ty_), "strict"))
 
 
 def _mod_strict(e):
@@ -1546,16 +1565,19 @@ def _mod_strict(e):
     return e.call_m(a(e, "mod"), "strict", e.tup())
 
 
-def _f80_strict_check(e, is_f80, op_):
-    """f80 arithmetic and conversions only run in a strict function: their results depend on the x87 control word the
-    program loads, which the compiler leaves alone (and need not keep) anywhere else."""
+def _float_strict_check(e, ty_, op_):
+    """A float format marked strict (its `strict`: results depend on a floating point environment the
+    program sets, which the compiler leaves alone and need not keep anywhere else) only computes in a strict
+    function."""
     return e.if_only(
-        and_b(e, is_f80, e.not_(_mod_strict(e))),
+        and_b(e, _is_strict_float(e, ty_), e.not_(_mod_strict(e))),
         fail_err(
             e,
             loc(e),
             e.cat(
-                e.s("llvm: f80 "),
+                e.s("llvm: "),
+                e.fld(_fmt_of(e, xx(e), ty_), "ir"),
+                e.s(" "),
                 op_,
                 e.s(" outside a strict function (define it with func_strict_fn, export_strict_fn or func_dep_strict)"),
             ),
@@ -3663,31 +3685,13 @@ def _def_extern_type(e, x):
                     e.p("name", in_(e, "name")),
                     e.p("ty", in_(e, "base")),
                     e.p("attrs", in_(e, "attrs")),
+                    e.p("meta", in_(e, "meta")),
                 ),
             ),
             e.foreach(
                 in_(e, "libs"),
                 "l",
                 push(e, e.v("out"), _dep_inst(e, "ld_lib", e.p("name", e.v("l")))),
-            ),
-            e.match_of(
-                in_(e, "host"),
-                "hi",
-                None,
-                e.p(
-                    "some",
-                    push(
-                        e,
-                        e.v("out"),
-                        _dep_inst(
-                            e,
-                            "ld_import",
-                            e.p("module", e.fld(e.v("hi"), "module")),
-                            e.p("name", e.fld(e.v("hi"), "name")),
-                        ),
-                    ),
-                ),
-                e.p("none", e.seq()),
             ),
             append_code(e, e.v("out"), cve_code(e, a(e, "function"))),
             e.let("fnv", _lval_new(e, in_(e, "base"), e.cat(e.s("@"), in_(e, "name")))),
@@ -3696,20 +3700,80 @@ def _def_extern_type(e, x):
     )
 
 
-def _f80_hex_fn(e, x):
-    """`h_f80_hex`: the x86_fp80 constant `0xK<sign+exponent:4><mantissa:16>` holding the host double `arg` exactly
-    (LLVM reads no decimal x86_fp80 constant, nor an fpext constant expression). The double is scaled into [1, 2) by
-    powers of two (exact, also for subnormals, which an f80 holds normalized) and its 53 significant bits read off as
-    hex digits after the explicit integer bit. The host gives no NaN payload: a NaN is the positive quiet NaN (what
-    fpext makes of the host's NaN)."""
+def _float_lit_fn(e, x):
+    """`h_float_lit{fmt, d}`: the IR literal of the host double `d` in the float format `fmt`. A format without a hex
+    layout spells it as the double it is (`float`'s rounded to a float first: LLVM reads a float constant as the
+    double of a float). A hex layout's spelling (`0x<prefix>`, the value's bits as hex digits: sign, biased exponent,
+    the explicit integer bit when the layout has one, fraction) is exact: the layout is wider than a double in
+    exponent and fraction, so the double is scaled into [1, 2) by powers of two (exact, also for subnormals, which
+    such a format holds normalized) and its fraction read off a bit at a time. The host gives no NaN payload: a NaN is
+    the positive quiet NaN (what fpext makes of the host's NaN)."""
     dbl = e.types_double()
     st = e.v("st")
+    lay = e.v("lay")
 
     def d(v):
         return e.mb.as_(e.n(v), dbl)
 
-    def hexd(v):
-        return e.call_m(e.v("hex"), "get", to_str(e, v))
+    def bit(b):
+        return push(e, e.v("bs"), e.int_of(b))
+
+    def times(n, label, *stmts):
+        """`stmts` run `n` times (the count cell `<label>_i`)."""
+        i = e.fld(e.v(label + "_i"), "v")
+        return e.seq(
+            e.let(label + "_i", e.rec(e.p("v", e.int_of(0)))),
+            e.mb.labeled(
+                label,
+                e.mb.loop(
+                    e.seq(
+                        e.if_only(e.mb.operator_ge(i, n), e.mb.return_label(label)),
+                        *stmts,
+                        e.incr(e.fld(e.v(label + "_i"), "v")),
+                    )
+                ),
+            ),
+        )
+
+    def exponent_bits(value):
+        """The layout's exponent field holding `value`, most significant bit first."""
+        return e.seq(
+            e.let("ev", e.rec(e.p("v", value), e.p("p", e.int_of(1)))),
+            times(
+                e.mb.operator_sub(e.fld(lay, "exponent"), e.int_of(1)),
+                "ep",
+                e.mb.set(e.fld(e.v("ev"), "p"), e.mb.operator_mul(e.fld(e.v("ev"), "p"), e.int_of(2))),
+            ),
+            times(
+                e.fld(lay, "exponent"),
+                "eb",
+                e.if_else(
+                    e.mb.operator_ge(e.fld(e.v("ev"), "v"), e.fld(e.v("ev"), "p")),
+                    e.seq(
+                        bit(1),
+                        e.mb.set(e.fld(e.v("ev"), "v"), e.mb.operator_sub(e.fld(e.v("ev"), "v"), e.fld(e.v("ev"), "p"))),
+                    ),
+                    bit(0),
+                ),
+                e.mb.set(e.fld(e.v("ev"), "p"), e.mb.operator_div(e.fld(e.v("ev"), "p"), e.int_of(2))),
+            ),
+        )
+
+    def special(fraction_first):
+        """All-ones exponent (infinity, NaN): the integer bit set, the fraction's first bit `fraction_first`."""
+        return e.seq(
+            times(e.fld(lay, "exponent"), "sx", bit(1)),
+            e.if_only(e.fld(lay, "explicit"), bit(1)),
+            bit(fraction_first),
+            times(e.mb.operator_sub(e.fld(lay, "fraction"), e.int_of(1)), "sf", bit(0)),
+        )
+
+    def zero():
+        return e.seq(
+            times(e.fld(lay, "exponent"), "zx", bit(0)),
+            e.if_only(e.fld(lay, "explicit"), bit(0)),
+            times(e.fld(lay, "fraction"), "zf", bit(0)),
+        )
 
     scale = []
     # Down into [1, 2) from above, then up from below: the greedy steps reach any finite double (2^-1074 .. 2^1024).
@@ -3733,65 +3797,128 @@ def _f80_hex_fn(e, x):
                 ),
             )
         )
-    digits = []
-    # The first digit is the integer bit and three fraction bits, each next one four more (all exact: the fraction
-    # has at most 52 bits and only shifts left).
-    for i in range(16):
-        t_, q_ = "t" + str(i), "q" + str(i)
-        digits.append(e.let(t_, e.mb.operator_mul(e.fld(st, "f"), d(8.0 if i == 0 else 16.0))))
-        digits.append(e.let(q_, e.call_m(e.v(t_), "trunc", e.mb.types_long())))
-        digits.append(e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.v(t_), e.call_m(e.v(q_), "to_float", dbl))))
-        digits.append(push(e, e.v("ds"), hexd(e.mb.operator_add(e.v(q_), e.int_of(8)) if i == 0 else e.v(q_))))
-    _fn_def(e, x, "h_f80_hex", dbl, str_(e))
+    finite = e.seq(
+        e.let(
+            "st",
+            e.rec(
+                e.p("a", e.if_else(e.v("neg"), e.mb.operator_neg(a(e, "d")), a(e, "d"))),
+                e.p("ex", e.int_of(0)),
+                e.p("f", d(0.0)),
+            ),
+        ),
+        *scale,
+        e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.fld(st, "a"), d(1.0))),
+        # the bias: 2^(exponent - 1) - 1
+        e.let("bias", e.rec(e.p("v", e.int_of(1)))),
+        times(
+            e.mb.operator_sub(e.fld(lay, "exponent"), e.int_of(1)),
+            "bp",
+            e.mb.set(e.fld(e.v("bias"), "v"), e.mb.operator_mul(e.fld(e.v("bias"), "v"), e.int_of(2))),
+        ),
+        exponent_bits(e.mb.operator_add(e.fld(st, "ex"), e.mb.operator_sub(e.fld(e.v("bias"), "v"), e.int_of(1)))),
+        e.if_only(e.fld(lay, "explicit"), bit(1)),
+        times(
+            e.fld(lay, "fraction"),
+            "fb",
+            e.mb.set(e.fld(st, "f"), e.mb.operator_mul(e.fld(st, "f"), d(2.0))),
+            e.if_else(
+                e.mb.operator_ge(e.fld(st, "f"), d(1.0)),
+                e.seq(bit(1), e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.fld(st, "f"), d(1.0)))),
+                bit(0),
+            ),
+        ),
+    )
+    hexed = e.seq(
+        e.let("hex", e.map_new(str_(e), str_(e), *[e.p(str(i), e.s("%X" % i)) for i in range(16)])),
+        e.let("ds", e.list_new(str_(e))),
+        e.let("nib", e.rec(e.p("v", e.int_of(0)), e.p("n", e.int_of(0)))),
+        e.foreach(
+            e.v("bs"),
+            "b0",
+            e.seq(
+                e.mb.set(
+                    e.fld(e.v("nib"), "v"),
+                    e.mb.operator_add(e.mb.operator_mul(e.fld(e.v("nib"), "v"), e.int_of(2)), e.v("b0")),
+                ),
+                e.incr(e.fld(e.v("nib"), "n")),
+                e.if_only(
+                    e.eq(e.fld(e.v("nib"), "n"), e.int_of(4)),
+                    e.seq(
+                        push(e, e.v("ds"), e.call_m(e.v("hex"), "get", to_str(e, e.fld(e.v("nib"), "v")))),
+                        e.mb.set(e.fld(e.v("nib"), "v"), e.int_of(0)),
+                        e.mb.set(e.fld(e.v("nib"), "n"), e.int_of(0)),
+                    ),
+                ),
+            ),
+        ),
+        ret_m(e, e.cat(e.s("0x"), e.fld(lay, "prefix"), e.join(e.v("ds"), ""))),
+    )
+    _fn_def(e, x, "h_float_lit", e.rec(e.p("fmt", _fmt_t(e)), e.p("d", dbl)), str_(e))
     fn_impl(
         e,
         x,
-        "h_f80_hex",
+        "h_float_lit",
         body(
             e,
-            e.let("hex", e.map_new(str_(e), str_(e), *[e.p(str(i), e.s("%X" % i)) for i in range(16)])),
-            e.if_only(e.not_(e.eq(e.v("arg"), e.v("arg"))), ret_m(e, e.dstr("0xK7FFFC000000000000000"))),
-            # The sign: -0 is told from 0 by the infinity it divides one into.
-            e.let(
-                "neg",
-                or_b(
+            e.match_of(
+            a(e, "fmt", "hex"),
+            "lay",
+            None,
+            e.p(
+                "none",
+                ret_m(
                     e,
-                    e.mb.operator_lt(e.v("arg"), d(0.0)),
-                    and_b(e, e.eq(e.v("arg"), d(0.0)), e.mb.operator_lt(e.mb.operator_div(d(1.0), e.v("arg")), d(0.0))),
+                    e.if_else(
+                        e.eq(a(e, "fmt", "bits"), num(e, 64)),
+                        to_str(e, a(e, "d")),
+                        to_str(e, e.mb.as_(e.call_m(a(e, "d"), "to_float", e.types_float()), dbl)),
+                    ),
                 ),
             ),
-            e.let("sx", e.if_else(e.v("neg"), e.dstr("8"), e.dstr("0"))),
-            e.let("sf", e.if_else(e.v("neg"), e.dstr("F"), e.dstr("7"))),
-            e.if_only(e.eq(e.v("arg"), d(0.0)), ret_m(e, e.cat(e.s("0xK"), e.v("sx"), e.s("0000000000000000000")))),
-            e.let(
-                "st",
-                e.rec(
-                    e.p("a", e.if_else(e.v("neg"), e.mb.operator_neg(e.v("arg")), e.v("arg"))),
-                    e.p("ex", e.int_of(0)),
-                    e.p("f", d(0.0)),
+            e.p(
+                "some",
+                e.seq(
+                    e.let("bs", e.list_new(int_t(e))),
+                    # The sign: -0 is told from 0 by the infinity it divides one into; a NaN is positive.
+                    e.let("nan", e.not_(e.eq(a(e, "d"), a(e, "d")))),
+                    e.let(
+                        "neg",
+                        and_b(
+                            e,
+                            e.not_(e.v("nan")),
+                            or_b(
+                                e,
+                                e.mb.operator_lt(a(e, "d"), d(0.0)),
+                                and_b(
+                                    e,
+                                    e.eq(a(e, "d"), d(0.0)),
+                                    e.mb.operator_lt(e.mb.operator_div(d(1.0), a(e, "d")), d(0.0)),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.if_else(e.v("neg"), bit(1), bit(0)),
+                    e.if_else(
+                        e.v("nan"),
+                        special(1),
+                        e.if_else(
+                            e.eq(a(e, "d"), d(0.0)),
+                            zero(),
+                            e.if_else(
+                                or_b(
+                                    e,
+                                    e.eq(a(e, "d"), e.mb.operator_div(d(1.0), d(0.0))),
+                                    e.eq(a(e, "d"), e.mb.operator_div(d(-1.0), d(0.0))),
+                                ),
+                                special(0),
+                                finite,
+                            ),
+                        ),
+                    ),
+                    hexed,
                 ),
             ),
-            e.if_only(
-                e.eq(e.fld(st, "a"), e.mb.operator_div(d(1.0), d(0.0))),
-                ret_m(e, e.cat(e.s("0xK"), e.v("sf"), e.s("FFF8000000000000000"))),
-            ),
-            *scale,
-            e.mb.set(e.fld(st, "f"), e.mb.operator_sub(e.fld(st, "a"), d(1.0))),
-            # Sign and the exponent biased by 16383, as four hex digits.
-            e.let(
-                "se",
-                e.mb.operator_add(
-                    e.mb.operator_add(e.fld(st, "ex"), e.int_of(16383)),
-                    e.if_else(e.v("neg"), e.int_of(32768), e.int_of(0)),
-                ),
-            ),
-            e.let("ds", e.list_new(str_(e))),
-            *[
-                push(e, e.v("ds"), hexd(e.mb.operator_mod(e.mb.operator_div(e.v("se"), e.int_of(16**k)), e.int_of(16))))
-                for k in [3, 2, 1, 0]
-            ],
-            *digits,
-            e.ret(e.cat(e.s("0xK"), e.join(e.v("ds"), ""))),
+        ),
         ),
     )
 
@@ -4025,7 +4152,6 @@ def _lmod_meta_method(e):
                                     ),
                                 ),
                                 e.p("lib", e.cat(e.s("lib "), p_(e, "name"))),
-                                e.p("import", e.cat(e.s("import "), p_(e, "module"), e.s(" "), p_(e, "name"))),
                             ),
                         ),
                         e.let("dup", e.rec(e.p("v", e.int_of(0)))),
@@ -4042,6 +4168,25 @@ def _lmod_meta_method(e):
                             e.seq(
                                 push(e, in_(e, "dep_keys"), e.v("key")),
                                 push(e, in_(e, "meta"), e.v("arg")),
+                                # an extern's own metadata comes with its first use
+                                e.match_of(
+                                    e.call_m(e.fld(e.v("m"), "dep"), "k", e.tup()),
+                                    "p",
+                                    None,
+                                    e.p(
+                                        "extern",
+                                        e.foreach(
+                                            p_(e, "meta"),
+                                            "o",
+                                            push(
+                                                e,
+                                                in_(e, "meta"),
+                                                mk(e, "lmeta", e.p("k", e.call(e.lower_v("lm_other"), e.v("o")))),
+                                            ),
+                                        ),
+                                    ),
+                                    e.p("lib", e.seq()),
+                                ),
                             ),
                         ),
                     ),
@@ -4056,7 +4201,7 @@ def _lmod_render(e, x):
     # `lneeds.gather`: the needs closure (target_mb.needs_gather); a dependency used but never implemented fails it.
     target_mb.needs_gather(e, x, "lneeds", "lfunc", "llvm")
     # `render`: the application assembled from this module's units and everything they need, rendered once: the
-    # configuration's data layout and triple, the structs (declared in dependency order as the types render), the
+    # triple's data layout and triple, the structs (declared in dependency order as the types render), the
     # externs and libs, the globals and constants (each symbol once), every unit as a function under its own debug
     # subprogram, then the debug nodes. Its errors are the gather's.
     method(
@@ -4065,10 +4210,10 @@ def _lmod_render(e, x):
         "lmod",
         "render",
         e.tup(),
-        e.call(e.mb.types_eresult(), _render_t(e, t(e, "lmeta"))),
+        e.call(e.mb.types_eresult(), render_t(e, t(e, "lmeta"))),
         body(
             e,
-            *target_mb.render_gather(e, "lneeds", "lfunc", _render_t(e, lt(e, "lmeta"))),
+            *target_mb.render_gather(e, "lneeds", "lfunc", render_t(e, lt(e, "lmeta"))),
             # the other builders' items, merged into this module's: structs through `use_struct` (declaring the
             # nested ones first), globals and constants by symbol, externs and libs by key
             e.let("gl", e.list_new(lt(e, "lglobal"))),
@@ -4223,7 +4368,6 @@ def _lmod_render(e, x):
                                 ),
                             ),
                             e.p("lib", push(e, e.v("libs"), p_(e, "name"))),
-                            e.p("import", e.seq()),
                         ),
                     ),
                     e.p("other", e.seq()),
@@ -4263,20 +4407,20 @@ def _lmod_render(e, x):
                     e.incr(e.fld(e.v("di"), "v")),
                 ),
             ),
-            # the configuration's target first
+            # the triple's target first
             e.let(
                 "all",
                 e.list_new(
                     str_(e),
-                    e.cat(e.s('target datalayout = "'), e.fld(lv(e, "config"), "data_layout"), e.s('"')),
-                    e.cat(e.s('target triple = "'), e.fld(lv(e, "config"), "triple"), e.s('"')),
+                    e.cat(e.s('target datalayout = "'), e.fld(lv(e, "triple"), "data_layout"), e.s('"')),
+                    e.cat(e.s('target triple = "'), e.fld(lv(e, "triple"), "triple"), e.s('"')),
                 ),
             ),
             e.foreach(in_(e, "struct_lines"), "l", push(e, e.v("all"), e.v("l"))),
             e.foreach(e.v("out"), "l", push(e, e.v("all"), e.v("l"))),
             e.ret(
                 e.eresult_ok(
-                    _render_t(e, lt(e, "lmeta")),
+                    render_t(e, lt(e, "lmeta")),
                     e.rec(
                         e.p("ir", e.cat(e.join(e.v("all"), "\n"), e.s("\n"))),
                         e.p("libs", e.v("libs")),
@@ -4558,55 +4702,26 @@ def _declaration_fns(e, y):
             e.ret(
                 e.call(
                     e.mb.eval_lower_empty(),
-                    e.mb.as_(
-                        e.call(
-                            e.fld(e.lower_v("k"), "lt_extern_new"),
-                            e.rec(
-                                e.p("name", a(e, "name")),
-                                e.p("base", a(e, "ty")),
-                                e.p("libs", a(e, "libs")),
-                                e.p("attrs", e.dstr("")),
-                                e.p("host", e.opt_none(_host_t(e))),
-                            ),
-                        ),
-                        ty(e),
-                    ),
-                )
-            ),
-        ),
-    )
-    # `import_fn{module, name, ty}`: a function the host provides (a wasm import: `name` of the host module
-    # `module`), an extern under the symbol `<module>.<name>` whose declaration carries the import's attributes.
-    target_mb.fn_def(
-        e,
-        y,
-        "llvm",
-        "import_fn",
-        e.rec(e.p("module", str_(e)), e.p("name", str_(e)), e.p("ty", ty(e))),
-        e.mb.eval_value(),
-    )
-    target_mb.fn_impl(
-        e,
-        y,
-        "import_fn",
-        body(
-            e,
-            e.ret(
-                e.call(
-                    e.mb.eval_lower_empty(),
                     e.call(
-                        e.fld(e.lower_v("k"), "h_import_t"),
-                        e.rec(e.p("module", a(e, "module")), e.p("name", a(e, "name")), e.p("ty", a(e, "ty"))),
+                        e.fld(e.lower_v("k"), "h_extern_t"),
+                        e.rec(
+                            e.p("name", a(e, "name")),
+                            e.p("ty", a(e, "ty")),
+                            e.p("libs", a(e, "libs")),
+                            e.p("attrs", e.dstr("")),
+                            e.p("meta", e.list_new(e.fld(e.lower_v("k"), "meta_other_t"))),
+                        ),
                     ),
                 )
             ),
         ),
     )
-    # `export_host_fn` is `export_fn` also exported to the host under its name (`wasm-export-name`: a wasm export).
-    for name, public, strict, host in [
+    # `export_attrs_fn` is `export_fn` with further IR function attributes `attrs` (a triple extension's: a wasm
+    # export name).
+    for name, public, strict, attrs in [
         ("func_fn", False, False, False),
         ("export_fn", True, False, False),
-        ("export_host_fn", True, False, True),
+        ("export_attrs_fn", True, False, True),
         ("func_strict_fn", False, True, False),
         ("export_strict_fn", True, True, False),
     ]:
@@ -4621,6 +4736,7 @@ def _declaration_fns(e, y):
                 e.p("params", e.list_type(str_(e))),
                 e.p("ty", ty(e)),
                 e.p("body", e.mb.types_expr()),
+                *([e.p("attrs", str_(e))] if attrs else []),
             ),
             e.mb.eval_value(),
         )
@@ -4645,7 +4761,7 @@ def _declaration_fns(e, y):
                                 e.p("body", a(e, "body")),
                                 e.p("public", e.b(public)),
                                 e.p("strict", e.b(strict)),
-                                e.p("host", e.b(host)),
+                                e.p("attrs", e.cat(e.s(" "), a(e, "attrs")) if attrs else e.dstr("")),
                             ),
                         ),
                     ),
@@ -4709,7 +4825,7 @@ _DEP = tm.DepCompile(
     "lfunc",
     ".",
     lambda e, f: _mod_new_stmts(e, f("id"), f("sip")),
-    lambda e, field: (e.p("public", e.b(False)), e.p("strict", field("strict")), e.p("host", e.b(False))),
+    lambda e, field: (e.p("public", e.b(False)), e.p("strict", field("strict")), e.p("attrs", e.dstr(""))),
 )
 
 
@@ -4773,7 +4889,7 @@ def _plain_tail(e):
                 e.p("allocas", e.v("allocas")),
                 e.p("loc", e.v("loc")),
                 e.p("public", a(e, "public")),
-                e.p("host", a(e, "host")),
+                e.p("attrs", a(e, "attrs")),
             ),
         ),
         e.ret(e.eresult_ok(str_(e), e.cat(e.s("@"), e.v("fname")))),
@@ -4797,7 +4913,7 @@ def _define_fn_method(e, x):
             e.p("allocas", e.list_type(t(e, "lalloca"))),
             e.p("loc", loc_t(e)),
             e.p("public", bool_t(e)),
-            e.p("host", bool_t(e)),
+            e.p("attrs", str_(e)),
         ),
         e.tup(),
         e.seq(
@@ -4841,11 +4957,7 @@ def _define_fn_method(e, x):
                             e.join(a(e, "sig"), ", "),
                             e.s(") nounwind"),
                             _strictfp(e),
-                            e.if_else(
-                                a(e, "host"),
-                                e.cat(e.dstr(' "wasm-export-name"="'), a(e, "name"), e.s('"')),
-                                e.dstr(""),
-                            ),
+                            a(e, "attrs"),
                         ),
                     ),
                     e.p("lines", e.v("out")),
@@ -4884,7 +4996,7 @@ def _fn_method(e, x, is_coro):
             e.p("params", e.list_type(str_(e))),
             e.p("ty", ty(e)),
             e.p("body", e.mb.types_expr()),
-            *([] if is_coro else [e.p("public", bool_t(e)), e.p("strict", bool_t(e)), e.p("host", bool_t(e))]),
+            *([] if is_coro else [e.p("public", bool_t(e)), e.p("strict", bool_t(e)), e.p("attrs", str_(e))]),
         ),
         e.call(e.mb.types_eresult(), rt),
         body(
@@ -5355,8 +5467,8 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    # The target configuration (llvm_config.py): the one this build of the target is for.
-    x.append(e.let("config", e.import_local("config", llvm_config.file_of(e.config))))
+    # The target's parameters (llvm_triple.py): the triple this build of the target is for.
+    x.append(e.let("triple", e.import_local("triple", llvm_triple.file_of(e.triple))))
     for vid in [
         "size_id",
         "align_id",
@@ -5383,7 +5495,7 @@ def module(e):
         e.p("min", e.types_double()),
         e.p("max", e.types_double()),
     )
-    def_iface(e, x, "lfloat", e.p("bits", int_t(e)))
+    def_iface(e, x, "lfloat", e.p("bits", int_t(e)), e.p("fmt", _fmt_t(e)))
     def_iface(
         e,
         x,
@@ -5684,7 +5796,15 @@ def module(e):
                 "variant",
                 e.rec(
                     e.p("tag", e.s("extern")),
-                    e.p("type_ref", e.rec(e.p("name", str_(e)), e.p("ty", ty(e)), e.p("attrs", str_(e)))),
+                    e.p(
+                        "type_ref",
+                        e.rec(
+                            e.p("name", str_(e)),
+                            e.p("ty", ty(e)),
+                            e.p("attrs", str_(e)),
+                            e.p("meta", e.list_type(e.fld(e.v("meta"), "other_t"))),
+                        ),
+                    ),
                 ),
             ),
         )
@@ -5696,21 +5816,6 @@ def module(e):
                 e.v("ldep_u"),
                 "variant",
                 e.rec(e.p("tag", e.s("lib")), e.p("type_ref", e.rec(e.p("name", str_(e))))),
-            ),
-        )
-    )
-    # a wasm import a call reaches (`import_fn`): the host function `name` of the host module `module` (its
-    # declaration is the extern's; the variant tells the module's host which functions it must provide)
-    x.append(
-        e.let(
-            "ld_import",
-            e.call_m(
-                e.v("ldep_u"),
-                "variant",
-                e.rec(
-                    e.p("tag", e.s("import")),
-                    e.p("type_ref", e.rec(e.p("module", str_(e)), e.p("name", str_(e)))),
-                ),
             ),
         )
     )
@@ -5937,7 +6042,8 @@ def module(e):
             e.p("max", e.types_double()),
         ),
     )
-    def_obj(e, x, "lt_float", "llvm float type", e.rec(e.p("bits", int_t(e))))
+    # a float type: its format (`_fmt_t`: the target's own f32 and f64, a triple extension's further ones)
+    def_obj(e, x, "lt_float", "llvm float type", e.rec(e.p("fmt", _fmt_t(e))))
     def_obj(e, x, "lt_ptr", "llvm pointer type", e.rec(e.p("pointee", ty(e))))
     def_obj(
         e,
@@ -6017,9 +6123,10 @@ def module(e):
             e.p("name", str_(e)),
             e.p("base", ty(e)),
             e.p("libs", e.list_type(str_(e))),
+            # further IR attributes of its declaration (a triple extension's), and the metadata (`other`) a use of
+            # it adds to the module (once)
             e.p("attrs", str_(e)),
-            # the wasm import it is (`import_fn`): `{module, name}` of the host function
-            e.p("host", _host_opt_t(e)),
+            e.p("meta", e.list_type(e.fld(e.v("meta"), "other_t"))),
         ),
     )
     def_iface(e, x, "lextern_m", e.p("name", str_(e)), e.p("base", ty(e)))
@@ -6855,7 +6962,7 @@ def module(e):
             append_code(e, e.v("out"), cve_code(e, e.v("b2"))),
             e.let("r", _fresh(e, a(e, "mod"))),
             e.let("fl", has(e, xx(e), a(e, "ty"), "lfloat")),
-            _f80_strict_check(e, _is_f80(e, a(e, "ty")), a(e, "op")),
+            _float_strict_check(e, a(e, "ty"), a(e, "op")),
             e.if_else(
                 and_b(e, e.v("fl"), _mod_strict(e)),
                 push(
@@ -7128,7 +7235,7 @@ def module(e):
     )
     _composite_impls(e, x)
     _union_impls(e, x)
-    _f80_hex_fn(e, x)
+    _float_lit_fn(e, x)
     _llvm_str_fn(e, x)
     fn_impl(
         e,
@@ -7150,7 +7257,8 @@ def module(e):
             append_code(e, e.v("out"), cve_code(e, e.v("a0"))),
             e.let("r", _fresh(e, a(e, "mod"))),
             e.let("from", cve_type(e, e.v("a0"))),
-            _f80_strict_check(e, or_b(e, _is_f80(e, e.v("from")), _is_f80(e, a(e, "to"))), a(e, "op")),
+            _float_strict_check(e, e.v("from"), a(e, "op")),
+            _float_strict_check(e, a(e, "to"), a(e, "op")),
             e.if_else(
                 and_b(
                     e,
@@ -7658,40 +7766,43 @@ def module(e):
             ),
         ),
     )
+    # `h_float(fmt)`: the float type of the format `fmt` (`_fmt_t`)
+    _fn_def(e, x, "c_float", _fmt_t(e), ty(e))
+    fn_impl(e, x, "c_float", body(e, e.ret(mk(e, "lt_float", e.p("fmt", e.v("arg"))))))
     _fn_def(e, x, "c_ptr", ty(e), ty(e))
     fn_impl(e, x, "c_ptr", body(e, e.ret(mk(e, "lt_ptr", e.p("pointee", e.v("arg"))))))
-    # `import_t{module, name, ty}`: the type of the host function `name` of the host module `module` (a wasm import):
-    # an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes; its empty value
-    # is the callable import (`import_fn` lowers it).
-    _fn_def(e, x, "c_import_t", e.rec(e.p("module", str_(e)), e.p("name", str_(e)), e.p("ty", ty(e))), ty(e))
+    # `h_extern_t{name, ty, libs, attrs, meta}`: the type of the extern function `name` of the function type `ty`,
+    # linked with `libs`, its declaration carrying the further IR attributes `attrs` (` "key"="value"` each), a use of
+    # it adding the metadata `meta` to the module (a triple extension's import); its empty value is the callable
+    # extern (`extern_fn` lowers it).
+    _fn_def(
+        e,
+        x,
+        "c_extern_t",
+        e.rec(
+            e.p("name", str_(e)),
+            e.p("ty", ty(e)),
+            e.p("libs", e.list_type(str_(e))),
+            e.p("attrs", str_(e)),
+            e.p("meta", e.list_type(e.fld(e.v("meta"), "other_t"))),
+        ),
+        ty(e),
+    )
     fn_impl(
         e,
         x,
-        "c_import_t",
+        "c_extern_t",
         body(
             e,
             e.ret(
                 mk(
                     e,
                     "lt_extern",
-                    # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
-                    e.p("name", e.cat(e.s('"'), a(e, "module"), e.s("."), a(e, "name"), e.s('"'))),
+                    e.p("name", a(e, "name")),
                     e.p("base", a(e, "ty")),
-                    e.p("libs", e.list_new(str_(e))),
-                    e.p(
-                        "attrs",
-                        e.cat(
-                            e.s(' "wasm-import-module"="'),
-                            a(e, "module"),
-                            e.s('" "wasm-import-name"="'),
-                            a(e, "name"),
-                            e.s('"'),
-                        ),
-                    ),
-                    e.p(
-                        "host",
-                        e.opt_some(_host_t(e), e.rec(e.p("module", a(e, "module")), e.p("name", a(e, "name")))),
-                    ),
+                    e.p("libs", a(e, "libs")),
+                    e.p("attrs", a(e, "attrs")),
+                    e.p("meta", a(e, "meta")),
                 )
             ),
         ),
@@ -9602,23 +9713,19 @@ def module(e):
             e.p("body", e.mb.types_expr()),
             e.p("public", bool_t(e)),
             e.p("strict", bool_t(e)),
-            e.p("host", bool_t(e)),
+            e.p("attrs", str_(e)),
         ),
         er_str_t(e),
         body(
             e,
-            # A public function keeps its name and is exported under it (the name is its interface), `main` (the C
-            # entry point) under the configuration's symbol for it; any other function's name is a hint, its symbol
-            # minted from the function's identity. The body compiles into a builder of its own; the unit joins this
+            # A public function keeps its name and is exported under it (the name is its interface: the C entry
+            # point is the platform layer's); any other function's name is a hint, its symbol minted from the
+            # function's identity. The body compiles into a builder of its own; the unit joins this
             # module's.
             e.let("fid", target_mb.fresh_unique(e)),
             e.let(
                 "fsym",
                 e.if_else(a(e, "public"), a(e, "name"), target_mb.sym_of(e, a(e, "name"), e.v("fid"))),
-            ),
-            e.if_only(
-                and_b(e, a(e, "public"), e.eq(a(e, "name"), e.s("main"))),
-                e.mb.set(e.v("fsym"), e.fld(lv(e, "config"), "main")),
             ),
             e.if_only(
                 a(e, "public"),
@@ -9650,7 +9757,7 @@ def module(e):
                     "func_at",
                     e.rec(
                         e.p("sym", e.v("fsym")),
-                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict", "host"]],
+                        *[e.p(f, a(e, f)) for f in ["name", "params", "ty", "body", "public", "strict", "attrs"]],
                     ),
                 ),
             ),
@@ -9703,18 +9810,18 @@ def module(e):
         e,
         x,
         "lt_float",
-        # An f80 is stored as x86-64's long double: 16 bytes aligned to 16 (its 10 value bytes first).
-        e.if_else(_f80(e), e.int_of(16), e.mb.operator_div(in_(e, "bits"), e.int_of(8))),
+        # the format's storage size (aligned to it) and its zero
+        in_(e, "fmt", "size"),
         None,
-        e.if_else(_f80(e), e.dstr("0xK00000000000000000000"), e.dstr("0.0")),
+        _float_lit(e, in_(e, "fmt"), e.mb.as_(e.n(0.0), e.types_double())),
         _lval_new,
     )
-    # a pointer is as wide as the configuration's address-sized integer
+    # a pointer is as wide as the triple's address-sized integer
     value_aspects(
         e,
         x,
         "lt_ptr",
-        e.mb.operator_div(e.fld(lv(e, "config"), "usize", "bits"), e.int_of(8)),
+        e.mb.operator_div(e.fld(lv(e, "triple"), "usize", "bits"), e.int_of(8)),
         _ptr_hash_body(e),
         e.s("null"),
         _lval_new,
@@ -10037,7 +10144,7 @@ def module(e):
         e,
         x,
         "lt_float",
-        e.cat(e.s("f"), to_str(e, in_(e, "bits"))),
+        e.cat(e.s("f"), to_str(e, in_(e, "fmt", "bits"))),
         e.aspect_dispatch(
             lv(e, "ltype_id"),
             asp_id(e, "initial_bind"),
@@ -10077,7 +10184,7 @@ def module(e):
                             and_b(
                                 e,
                                 has(e, xx(e), src_type(e), "lfloat"),
-                                e.mb.operator_lt(src_bits(e, "lfloat"), in_(e, "bits")),
+                                e.mb.operator_lt(src_bits(e, "lfloat"), in_(e, "fmt", "bits")),
                             ),
                             and_b(
                                 e,
@@ -10086,11 +10193,11 @@ def module(e):
                                     e,
                                     e.mb.operator_ge(
                                         acc(e, xx(e), src_type(e), "lint", "min"),
-                                        _float_int_bound(e, -1.0),
+                                        e.mb.operator_neg(in_(e, "fmt", "int_bound")),
                                     ),
                                     e.mb.operator_le(
                                         acc(e, xx(e), src_type(e), "lint", "max"),
-                                        _float_int_bound(e, 1.0),
+                                        in_(e, "fmt", "int_bound"),
                                     ),
                                 ),
                             ),
@@ -10113,7 +10220,7 @@ def module(e):
                             e.rec(e.p("xx", xx(e)), e.p("value", cve_value(e, a(e, "cv")))),
                         ),
                     ),
-                    e.let("s", _float_lit(e, in_(e, "bits"), e.v("d"))),
+                    e.let("s", _float_lit(e, in_(e, "fmt"), e.v("d"))),
                     ret_m(
                         e,
                         ok_cve(
@@ -10153,7 +10260,7 @@ def module(e):
                 and_b(
                     e,
                     has(e, xx(e), a(e, "other"), "lfloat"),
-                    e.eq(acc(e, xx(e), a(e, "other"), "lfloat", "bits"), in_(e, "bits")),
+                    e.eq(acc(e, xx(e), a(e, "other"), "lfloat", "bits"), in_(e, "fmt", "bits")),
                 )
             ),
         ),
@@ -10163,18 +10270,18 @@ def module(e):
         e.impl_interface(
             e.v("lt_float"),
             t(e, "ltype"),
-            e.p(
-                "ir",
-                e.if_else(
-                    e.eq(in_(e, "bits"), num(e, 32)),
-                    e.dstr("float"),
-                    e.if_else(_f80(e), e.dstr("x86_fp80"), e.dstr("double")),
-                ),
-            ),
+            e.p("ir", in_(e, "fmt", "ir")),
             e.p("ssa", outer(e)),
         )
     )
-    x.append(e.impl_interface(e.v("lt_float"), t(e, "lfloat"), e.p("bits", in_(e, "bits"))))
+    x.append(
+        e.impl_interface(
+            e.v("lt_float"),
+            t(e, "lfloat"),
+            e.p("bits", in_(e, "fmt", "bits")),
+            e.p("fmt", in_(e, "fmt")),
+        )
+    )
     num_op(
         e,
         x,
@@ -12014,7 +12121,7 @@ def module(e):
     _initial_bind_impl(e, x, "lt_void")
 
     # The unsafe conversions, named: a pointer to another pointer type and a function to a pointer (retags, every
-    # pointer being `ptr`), a pointer to an address-sized integer (`ptrtoint`, the configuration's `isize` width) and
+    # pointer being `ptr`), a pointer to an address-sized integer (`ptrtoint`, the triple's `isize` width) and
     # one to a pointer (`inttoptr`).
     def base_of(ty_):
         return e.if_else(has(e, xx(e), ty_, "lgtype_m"), acc(e, xx(e), ty_, "lgtype_m", "base"), ty_)
@@ -12036,7 +12143,7 @@ def module(e):
         return and_b(
             e,
             has(e, xx(e), base_of(ty_), "lint"),
-            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), e.fld(lv(e, "config"), "isize", "bits")),
+            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), e.fld(lv(e, "triple"), "isize", "bits")),
         )
 
     def fn_ref(cv, to):
@@ -12317,7 +12424,6 @@ def module(e):
             "fn_throws",
             ("rec", [("params", ("tuple", "type", tm.ty(e))), ("ret", "type"), ("throws", "type")]),
         ),
-        ("import_t", ("rec", [("module", "str"), ("name", "str"), ("ty", "type")])),
     ]:
         tm.const_factory(e, x, name + "_b", "llvm." + name, e.v("c_" + name), spec, result="type")
     # `range(elem)`: the range constructor's lowering wrapper (its function value in a body).
@@ -12335,7 +12441,6 @@ def module(e):
         "fn",
         "fn_varargs",
         "fn_throws",
-        "import_t",
         "tuple",
         "record",
         "record_declare",
@@ -12359,7 +12464,12 @@ def module(e):
     # the type and integer interface ids, for a type delegating a chosen set of an llvm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("ltype_id")))
     defs.append(e.p("int_id", e.v("lint_id")))
-    defs.append(e.p("config", e.v("config")))
+    # the float type of a format, for a triple extension's further formats
+    defs.append(e.p("h_float", e.v("c_float")))
+    # the extern type with attributes and metadata, for a triple extension's imports
+    defs.append(e.p("h_extern_t", e.v("c_extern_t")))
+    defs.append(e.p("meta_other_t", e.fld(e.v("meta"), "other_t")))
+    defs.append(e.p("triple", e.v("triple")))
     defs.append(e.p("meta_t", t(e, "lmeta")))
     defs.append(e.p("meta_other", e.v("lm_other")))
     defs.append(e.p("meta_new", e.fld(e.v("lmeta"), "new")))
@@ -12390,11 +12500,9 @@ def module(e):
         defs.append(e.p(name, e.v("h_" + name)))
     for obj in [
         "lt_int",
-        "lt_float",
         "lt_void",
         "lloop_t",
         "ltrap_t",
-        "lt_extern",
         "lt_asm",
         "lt_ptr",
         "lt_global",
@@ -12441,14 +12549,18 @@ def module(e):
                 ),
             )
         )
-    # the address-sized integers (`size_t`, `ssize_t`): the configuration's, the same types as the integers of
+    # the triple's parameters (llvm_triple.py: data layout, triple, pointer width), for libraries sizing pointers
+    exported.append("triple")
+    y.append(e.let("triple", e.fld(e.v("k"), "triple")))
+    # the address-sized integers (`size_t`, `ssize_t`): the triple's, the same types as the integers of
     # their width
     for name in ["usize", "isize"]:
         exported.append(name)
-        y.append(e.let(name, lty(e, "lt_int", e.fld(e.v("k"), "config", name))))
-    for bits in [32, 64, 80]:
+        y.append(e.let(name, lty(e, "lt_int", e.fld(e.v("k"), "triple", name))))
+    for bits, ir, int_bound in [(32, "float", 2.0**24), (64, "double", 2.0**53)]:
         exported.append("f" + str(bits))
-        y.append(e.let("f" + str(bits), lty(e, "lt_float", e.rec(e.p("bits", e.int_of(bits))))))
+        fmt = float_fmt(e, bits, ir, bits // 8, int_bound, False, None)
+        y.append(e.let("f" + str(bits), e.call(e.fld(e.v("k"), "h_float"), fmt)))
     exported.append("void")
     y.append(e.let("void", lty(e, "lt_void", e.tup())))
     exported.append("unit")
@@ -12462,10 +12574,9 @@ def module(e):
     exported.extend(
         [
             "extern_fn",
-            "import_fn",
             "func_fn",
             "export_fn",
-            "export_host_fn",
+            "export_attrs_fn",
             "ref_fn",
             "func_strict_fn",
             "export_strict_fn",
@@ -12482,7 +12593,7 @@ def module(e):
             e.tup(),
             # the assembly's eresult as the builder's: a method has no exception channel, so module-level code, which
             # may throw, unwraps it (`target_mb.module_must`)
-            e.option_type_some(e.call(e.mb.types_eresult(), _render_t(e, e.fld(e.v("k"), "meta_t")))),
+            e.option_type_some(e.call(e.mb.types_eresult(), render_t(e, e.fld(e.v("k"), "meta_t")))),
             e.stage(e.call_m(in_(e, "m"), "render", e.tup())),
         )
     )
@@ -12688,77 +12799,9 @@ def module(e):
             ),
         )
     )
-    # `build`: the rendered IR compiled and linked by the configuration's compiler driver (its arguments, then `-l`
-    # each library) into the app the configuration's executor runs.
-    y.append(e.let("build_b", e.def_func(e.v("d"), "build")))
-    y.append(
-        e.func_impl(
-            e.v("build_b"),
-            _render_t(e, e.fld(e.v("k"), "meta_t")),
-            e.option_type_some(e.mb.builtin("types", "app")),
-            e.mb.opt_none_type(),
-            e.stage(
-                e.seq(
-                    e.let("args", e.str_list(e.s("-O2"))),
-                    e.foreach(e.fld(e.lower_v("k"), "config", "cc_args"), "ca", push(e, e.v("args"), e.v("ca"))),
-                    *[push(e, e.v("args"), e.s(arg)) for arg in ["app.ll", "-o", "app"]],
-                    e.foreach(
-                        a(e, "libs"),
-                        "l",
-                        push(e, e.v("args"), e.cat(e.s("-l"), e.v("l"))),
-                    ),
-                    e.let(
-                        "r",
-                        e.call(
-                            e.mb.builtin("exec"),
-                            e.rec(
-                                e.p("command", e.fld(e.lower_v("k"), "config", "cc")),
-                                e.p("args", e.v("args")),
-                                e.p("env", e.map_new(str_(e), str_(e))),
-                                e.p(
-                                    "files",
-                                    e.map_new(
-                                        str_(e),
-                                        e.call(e.mb.types_array(), e.mb.types_byte()),
-                                        e.p(
-                                            "app.ll",
-                                            e.call(e.mb.eval_str_utf8(), a(e, "ir")),
-                                        ),
-                                    ),
-                                ),
-                                e.p("success_codes", e.opt_none(e.list_type(int_t(e)))),
-                            ),
-                        ),
-                    ),
-                    e.let("f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("app"))),
-                    e.ret(
-                        e.call(
-                            e.mb.builtin("app"),
-                            e.rec(
-                                e.p("executor", e.fld(e.lower_v("k"), "config", "executor")),
-                                e.p(
-                                    "bytes",
-                                    e.call_m(
-                                        e.v("f"),
-                                        "read",
-                                        e.rec(
-                                            e.p("offset", e.int_of(0)),
-                                            e.p("len", e.fld(e.v("f"), "len")),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                        )
-                    ),
-                )
-            ),
-        )
-    )
     y.append(e.finish(e.v("d")))
     ydefs = []
     ydefs.append(e.p("new", e.fld(e.v("llvm_b"), "func")))
-    ydefs.append(e.p("build", e.fld(e.v("build_b"), "func")))
-    ydefs.append(e.p("config", e.fld(e.v("k"), "config")))
     for factory in DATA_FACTORIES:
         ydefs.append(e.p(factory, e.fld(e.v(factory + "_b"), "func")))
     ydefs.append(e.p("mod_t", e.fld(e.v("mod_o"), "type")))
@@ -12773,7 +12816,7 @@ def module(e):
         + ["h_" + n for n in passthrough[1:]]
         + CONV_NAMES
         + coro.CONST_FNS
-        + ["type_id", "int_id"]
+        + ["type_id", "int_id", "h_float", "h_extern_t", "meta_other_t"]
         + UNION_EXPORTS
     ):
         base = name[2:] if name.startswith("h_") else name
@@ -12784,7 +12827,7 @@ def module(e):
     top = []
     top.append(e.let("k", e.lower(e.mb.seq(y))))
     exports = []
-    for name in ["new", "build", "config", "mod_t"]:
+    for name in ["new", "mod_t"]:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for name in META_EXPORTS:
         exports.append(e.p(name, e.fld(e.v("k"), name)))
@@ -12799,7 +12842,7 @@ def module(e):
         + ["h_" + n for n in passthrough[1:]]
         + CONV_NAMES
         + coro.CONST_FNS
-        + ["type_id", "int_id"]
+        + ["type_id", "int_id", "h_float", "h_extern_t", "meta_other_t"]
         + UNION_EXPORTS
     ):
         exports.append(e.p(name, e.fld(e.v("k"), name)))

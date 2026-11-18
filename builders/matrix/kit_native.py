@@ -11,11 +11,12 @@ from collections import namedtuple
 
 from . import keys
 
-# `lib`: the target module's file; `mod`: its module value's binding; `entry`: the entry function's name, `entry_ret`
-# its return prim; `prims`: every prim the kit binds; `libraries`: the module file of each declaration kind a library
-# provides (`option`, `union`, `iface`: `LIBRARY_KINDS`; a kit without libraries excludes the cases declaring them);
-# `fail(e, body, index)`: the failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`:
-# module-level imports and host functions; `finish(e)`: the module's last expression.
+# `lib`: the target module's file; `mod`: its module value's binding; `entry(e, fields)`: the entry function's
+# definition from its record fields (`mod`, `params`, `ty`, `body`), `entry_ret` its return prim; `prims`: every prim
+# the kit binds; `libraries`: the module file of each declaration kind a library provides (`option`, `union`,
+# `iface`: `LIBRARY_KINDS`; a kit without libraries excludes the cases declaring them); `fail(e, body, index)`: the
+# failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`: module-level imports and host
+# functions; `finish(e)`: the module's last expression.
 Native = namedtuple(
     "Native",
     [
@@ -308,15 +309,14 @@ def program(native, e, matrix_file, decls, fns, stmts):
             )
         )
     top.append(
-        e.call(
-            e.fld(e.v("lib"), "export_fn"),
-            e.rec(
+        native.entry(
+            e,
+            [
                 e.p("mod", e.v(native.mod)),
-                e.p("name", e.s(native.entry)),
                 e.p("params", e.tup()),
                 e.p("ty", e.v("entry_fn_t")),
                 e.p("body", e.stage(e.seq(*stmts(body), *native.exit_ok(e, body)))),
-            ),
+            ],
         )
     )
     top.append(native.finish(e))

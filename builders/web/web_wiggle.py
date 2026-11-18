@@ -1,4 +1,4 @@
-"""web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32-browser) drawing a wiggling square via glsl shaders and
+"""web-wiggle.atz: a WebGL2 demo on the llvm target (wasm32, browser) drawing a wiggling square via glsl shaders and
 a std140 uniform block (webgl-uniforms.atz: `llvm_fn` lays the block out in memory, `glsl_fn` declares it in the
 fragment shader). The frame callback is a closure (closure-llvm.atz) without captures: the window, context and
 callback handles live in a global of three i32 cells, `.forget()`-ed there by `_start`."""
@@ -8,6 +8,7 @@ from .. import target_mb as tm
 from ..target_mb import int_as
 from ..collections import closure as closure_lib
 from ..llvm.kit import Kit
+from ..root_mode import APP, platform_let, root_mode_finish
 
 BLOCK = "u"
 SIZE_CM = 3.0
@@ -291,7 +292,7 @@ def module(e):
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
     top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
+    top.append(platform_let(e))
     top.append(e.let("uniforms", e.import_local("uniforms", "webgl-uniforms.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
@@ -462,15 +463,14 @@ def module(e):
     )
     top.append(
         e.call(
-            k.llvm("export_host_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
                 e.p("mod", v("m")),
-                e.p("name", e.s("_start")),
                 e.p("params", e.tup()),
                 e.p("ty", v("start_fn_t")),
                 e.p("body", e.stage(start)),
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(v("web"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return top

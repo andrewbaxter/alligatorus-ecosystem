@@ -3,13 +3,17 @@ Every entry is (module file, builder module, extra builder args); `resolve` find
 importing another names only the file.
 
 A module importing the llvm target (llvm-ir-22.atz), directly or through a library, is built for one of the target's
-configurations (llvm/llvm_config.py): `PROJECTS` holds the modules of the native one (CONFIG_NATIVE) and the
-modules importing nothing configured, `PROJECTS_OF_CONFIG` those of each other configuration. A library is named by
-its native name, which is the file a builder imports: built for another configuration `<c>` its file is
-`<native stem>-<c>.atz` (`file_in`: `vec-llvm.atz`, `vec-llvm-wasm32.atz`, `vec-llvm-wasm32-browser.atz`; the
-target itself `llvm-ir-22-wasm32.atz`), also when it has no native build (the editor's libraries, web-llvm.atz,
-merman-editor-llvm.atz: `editor-types-wasm32-browser.atz`), and a module built for a configuration imports the
-libraries of that configuration (`resolve`). An app (a module nothing imports) is named freely."""
+triples (llvm/llvm_triple.py): `PROJECTS` holds the modules of x86_64 (TRIPLE_X86_64) and the modules importing no
+llvm target, `PROJECTS_OF_TRIPLE` those of each other triple. A library built for several triples (a portable one:
+built only on the target and the C contract both libcs have) is named by its x86_64 name, which is the file a
+builder imports: built for another triple `<t>` its file is `<x86_64 stem>-<t>.atz` (`file_in`: `vec-llvm.atz`,
+`vec-llvm-wasm32.atz`; the target itself `llvm-ir-22-wasm32.atz`), also when it has no x86_64 build (the editor's
+libraries: `editor-types-wasm32.atz`), and a module built for a triple imports the libraries of that triple
+(`resolve`). A module of one triple only (a triple extension, a platform layer, an app) is named freely.
+
+An app runs on a platform (`PLATFORM_OF`: linux on x86_64, a WASI command or a browser module on wasm32): its
+platform layer (`PLATFORM_FILES`, what `EcoMb.import_platform` imports) owns the C entry point and how the app is
+built and run; every other module is built for its triple alone."""
 
 from .jiff import table as jiff_table
 from .matrix import table as matrix_table
@@ -17,10 +21,19 @@ from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
-# The llvm target's configurations (llvm/llvm_config.py `CONFIGS`).
-CONFIG_NATIVE = "x86_64"
-CONFIG_WASM32 = "wasm32"
-CONFIG_WASM32_BROWSER = "wasm32-browser"
+# The llvm target's triples (llvm/llvm_triple.py `TRIPLES`).
+TRIPLE_X86_64 = "x86_64"
+TRIPLE_WASM32 = "wasm32"
+
+# The platforms an app runs on, and their platform layers (imported by their x86_64 name: `resolve`).
+PLATFORM_LINUX = "linux"
+PLATFORM_WASI = "wasi"
+PLATFORM_BROWSER = "browser"
+PLATFORM_FILES = {
+    PLATFORM_LINUX: "platform-linux.atz",
+    PLATFORM_WASI: "platform-wasi.atz",
+    PLATFORM_BROWSER: "web-llvm.atz",
+}
 
 PROJECTS = {
     "ormning": [
@@ -63,9 +76,8 @@ PROJECTS = {
     ],
     "llvm": [
         ("llvm-ir-22.atz", "llvm_ir", ()),
-        ("llvm-config-x86_64.atz", "llvm_config", (CONFIG_NATIVE,)),
-        ("llvm-config-wasm32.atz", "llvm_config", (CONFIG_WASM32,)),
-        ("llvm-config-wasm32-browser.atz", "llvm_config", (CONFIG_WASM32_BROWSER,)),
+        ("llvm-x86_64.atz", "llvm_x86_64", ()),
+        ("llvm-triple-x86_64.atz", "llvm_triple", (TRIPLE_X86_64,)),
         ("llvm-record-test.atz", "llvm_record_test", ()),
         ("llvm-coro-test.atz", "llvm_coro_test", ()),
         ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
@@ -77,6 +89,7 @@ PROJECTS = {
         ("f80-test.atz", "f80_test", ()),
         ("f80-test-ir.atz", "f80_test", (IR,)),
         ("f80-test-err-plain.atz", "f80_test", ("err_plain",)),
+        ("f80-test-err-core.atz", "f80_test", ("err_core",)),
         ("llvm-strict-ref-test.atz", "llvm_strict_ref_test", ()),
         ("llvm-strict-ref-test-ir.atz", "llvm_strict_ref_test", (IR,)),
         ("llvm-i128-test.atz", "llvm_i128_test", ()),
@@ -96,7 +109,8 @@ PROJECTS = {
         ("http.atz", "http", ()),
         ("http-test.atz", "test_app", ()),
     ],
-    "libc": [("libc-2.42.atz", "libc", ())],
+    "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
+    "platform": [("platform-linux.atz", "linux", ())],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),
         ("sqlite-3.51.atz", "sqlite", ()),
@@ -327,8 +341,9 @@ PROJECTS = {
         ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
         ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
         *jiff_table.entries(jiff_table.TARGETS_NATIVE),
-        ("jiff-llvm-test-now.atz", "now_roots", ("llvm",)),
-        ("jiff-js-test-now.atz", "now_roots", ("js",)),
+        ("jiff-now-linux.atz", "now_linux", ()),
+        ("jiff-llvm-test-now.atz", "now_roots", ("llvm", "jiff-now-linux.atz")),
+        ("jiff-js-test-now.atz", "now_roots", ("js", "jiff-js.atz")),
     ],
     "json": [
         ("json.atz", "json", ()),
@@ -414,20 +429,15 @@ PROJECTS = {
 }
 
 
-def file_in(file, config):
-    """The file of the library named `file` (its native name) built for `config`."""
-    if config == CONFIG_NATIVE:
+def file_in(file, triple):
+    """The file of the library named `file` (its x86_64 name) built for `triple`."""
+    if triple == TRIPLE_X86_64:
         return file
-    return file.removesuffix(".atz") + "-" + config + ".atz"
+    return file.removesuffix(".atz") + "-" + triple + ".atz"
 
 
-def _libs_in(config, libs):
-    """The entries of the libraries `libs` (native name, builder module, extra builder args) built for `config`."""
-    return [(file_in(f, config), s, a) for f, s, a in libs]
-
-
-# The libraries built for both wasm32 configurations, by project.
-_LIBS_WASM32_ALL = {
+# The libraries built for wasm32 (by their x86_64 name), by project.
+_LIBS_WASM32 = {
     "llvm": [("llvm-ir-22.atz", "llvm_ir", ())],
     "collections": [
         ("closure-llvm.atz", "closure", ()),
@@ -435,9 +445,11 @@ _LIBS_WASM32_ALL = {
         ("handle-llvm.atz", "handle", ()),
         ("idmap-llvm.atz", "idmap", ()),
         ("iface-llvm.atz", "iface", ()),
+        ("iface-tagged-llvm.atz", "iface_tagged", ()),
         ("map-llvm.atz", "hashmap", (True,)),
         ("option-llvm.atz", "option", ()),
         ("record-llvm.atz", "record", ()),
+        ("set-llvm.atz", "hashmap", (False,)),
         ("slice-llvm.atz", "slice", ()),
         ("union-llvm.atz", "union", ()),
         ("vec-llvm.atz", "vec", ()),
@@ -453,33 +465,6 @@ _LIBS_WASM32_ALL = {
         ("raster-tiles.atz", "raster_tiles", ()),
         ("raster-brush.atz", "raster_brush", ()),
         ("image-png.atz", "image_png", ()),
-    ],
-    "json": [("json-llvm.atz", "json_target", ())],
-    "libc": [("libc-2.42.atz", "libc", ())],
-    "memory": [("shared-llvm.atz", "box", ("shared",)), ("cell-llvm.atz", "box", ("cell",))],
-    "wasm": [
-        ("math-llvm.atz", "math_llvm", ()),
-        ("text-llvm.atz", "text_llvm", ()),
-        ("random-llvm.atz", "random", ()),
-    ],
-}
-
-_LIBS_WASM32 = {
-    **_LIBS_WASM32_ALL,
-    "collections": [
-        *_LIBS_WASM32_ALL["collections"],
-        ("iface-tagged-llvm.atz", "iface_tagged", ()),
-        ("set-llvm.atz", "hashmap", (False,)),
-    ],
-    "jiff": [("jiff-llvm.atz", "kit_native", ())],
-    "memory": [*_LIBS_WASM32_ALL["memory"], ("box-llvm.atz", "box", ("box",))],
-    "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
-}
-
-_LIBS_WASM32_BROWSER = {
-    **_LIBS_WASM32_ALL,
-    "editor": [
-        *_LIBS_WASM32_ALL["editor"],
         ("editor-ui.atz", "editor_ui", ()),
         ("editor-canvas.atz", "editor_canvas", ()),
         ("editor-layers.atz", "editor_layers", ()),
@@ -488,7 +473,21 @@ _LIBS_WASM32_BROWSER = {
         ("editor-spline.atz", "editor_spline", ()),
         ("editor-raster.atz", "editor_raster", ()),
     ],
+    "jiff": [("jiff-llvm.atz", "kit_native", ())],
+    "json": [("json-llvm.atz", "json_target", ())],
+    "libc": [("libc-2.42.atz", "libc", ())],
+    "memory": [
+        ("shared-llvm.atz", "box", ("shared",)),
+        ("cell-llvm.atz", "box", ("cell",)),
+        ("box-llvm.atz", "box", ("box",)),
+    ],
     "merman": [("merman-editor-llvm.atz", "merman_editor", ())],
+    "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
+    "wasm": [
+        ("math-llvm.atz", "math_llvm", ()),
+        ("text-llvm.atz", "text_llvm", ()),
+        ("random-llvm.atz", "random", ()),
+    ],
     "web": [
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("web-llvm.atz", "web_app", ()),
@@ -496,8 +495,19 @@ _LIBS_WASM32_BROWSER = {
     ],
 }
 
-# The apps built for each wasm32 configuration, by project.
-_APPS_WASM32 = {
+# The modules of wasm32 only: its target parameters, its extension, the WASI platform layer and WASI's parts of
+# libraries.
+_ONLY_WASM32 = {
+    "llvm": [
+        ("llvm-triple-wasm32.atz", "llvm_triple", (TRIPLE_WASM32,)),
+        ("llvm-wasm32.atz", "llvm_wasm32", ()),
+    ],
+    "platform": [("platform-wasi.atz", "wasi", ())],
+    "jiff": [("jiff-now-wasi.atz", "now_wasi", ())],
+}
+
+# The apps of each wasm32 platform, by project.
+_APPS_WASI = {
     "wasm32": [("hello-wasm32.atz", "hello", ())],
     "memory": [
         ("box-test-wasm32.atz", "box_test", ()),
@@ -539,11 +549,11 @@ _APPS_WASM32 = {
     ],
     "jiff": [
         *jiff_table.entries([jiff_table.TARGET_WASM32]),
-        ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32",)),
+        ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32", "jiff-now-wasi.atz")),
     ],
 }
 
-_APPS_WASM32_BROWSER = {
+_APPS_BROWSER = {
     "editor": [
         ("editor-ui-test.atz", "editor_ui_test", ()),
         ("editor-canvas-test.atz", "editor_canvas_test", ()),
@@ -563,40 +573,56 @@ _APPS_WASM32_BROWSER = {
 }
 
 
-def _projects_in(config, libs, apps):
-    return {
-        project: _libs_in(config, libs.get(project, [])) + apps.get(project, []) for project in {**libs, **apps}
-    }
+def _merged(*tables):
+    out = {}
+    for table in tables:
+        for project, items in table.items():
+            out.setdefault(project, []).extend(items)
+    return out
 
 
-# {configuration: {project: entries}}: the modules of each configuration but the native one.
-PROJECTS_OF_CONFIG = {
-    CONFIG_WASM32: _projects_in(CONFIG_WASM32, _LIBS_WASM32, _APPS_WASM32),
-    CONFIG_WASM32_BROWSER: _projects_in(CONFIG_WASM32_BROWSER, _LIBS_WASM32_BROWSER, _APPS_WASM32_BROWSER),
+# {triple: {project: entries}}: the modules of each triple but x86_64.
+PROJECTS_OF_TRIPLE = {
+    TRIPLE_WASM32: _merged(
+        {project: [(file_in(f, TRIPLE_WASM32), s, a) for f, s, a in libs] for project, libs in _LIBS_WASM32.items()},
+        _ONLY_WASM32,
+        _APPS_WASI,
+        _APPS_BROWSER,
+    ),
+}
+
+# The platform of each app (by file) that is not linux's.
+_PLATFORM_OF = {
+    **{f: PLATFORM_WASI for items in _APPS_WASI.values() for f, _, _ in items},
+    **{f: PLATFORM_BROWSER for items in _APPS_BROWSER.values() for f, _, _ in items},
 }
 
 
 def modules():
-    """All (project, file, builder module, args, configuration) entries."""
-    native = [(p, f, s, a, CONFIG_NATIVE) for p, items in PROJECTS.items() for f, s, a in items]
+    """All (project, file, builder module, args, triple, platform) entries: a module of x86_64 is linux's, a wasm32
+    app its platform's, a wasm32 library none's."""
+    native = [(p, f, s, a, TRIPLE_X86_64, PLATFORM_LINUX) for p, items in PROJECTS.items() for f, s, a in items]
     return native + [
-        (p, f, s, a, c) for c, projects in PROJECTS_OF_CONFIG.items() for p, items in projects.items() for f, s, a in items
+        (p, f, s, a, t, _PLATFORM_OF.get(f))
+        for t, projects in PROJECTS_OF_TRIPLE.items()
+        for p, items in projects.items()
+        for f, s, a in items
     ]
 
 
-_PROJECT_OF = {f: p for p, f, _, _, _ in modules()}
+_PROJECT_OF = {f: p for p, f, _, _, _, _ in modules()}
 assert len(_PROJECT_OF) == len(modules()), "a module file registered twice"
 
-# The native names of the libraries built for a configuration but the native one.
-_LIBS_CONFIGURED = {f for libs in (_LIBS_WASM32, _LIBS_WASM32_BROWSER) for items in libs.values() for f, _, _ in items}
+# The x86_64 names of the libraries built for a triple but x86_64.
+_LIBS_TRIPLED = {f for items in _LIBS_WASM32.values() for f, _, _ in items}
 
 
-def resolve(file, config):
-    """The (project, file) of the registered module a module built for `config` imports as `file`: a library built
-    for a configuration but the native one by its native name, its build for `config` (KeyError when it has none),
-    any other registered module by its file; None when `file` is not registered."""
-    if file in _LIBS_CONFIGURED:
-        resolved = file_in(file, config)
+def resolve(file, triple):
+    """The (project, file) of the registered module a module built for `triple` imports as `file`: a library built
+    for a triple but x86_64 by its x86_64 name, its build for `triple` (KeyError when it has none), any other
+    registered module by its file; None when `file` is not registered."""
+    if file in _LIBS_TRIPLED:
+        resolved = file_in(file, triple)
         return _PROJECT_OF[resolved], resolved
     if file not in _PROJECT_OF:
         return None

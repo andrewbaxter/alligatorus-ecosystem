@@ -5,7 +5,7 @@ outer block's deferred tick(1) last: 109."""
 
 from .. import target_mb as tm
 
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..target_mb import up
 from ..wasm.wat import bind_types
 from ..apps import lowered, wasi_proc_exit
@@ -142,14 +142,14 @@ def module(e, kind):
         ),
     )
     if kind == LLVM:
+        top.append(platform_let(e))
         top.append(
             e.let(
                 "main",
                 e.call(
-                    e.fld(lib, "export_fn"),
+                    e.fld(e.v("platform"), "main_fn"),
                     e.rec(
                         e.p("mod", mod),
-                        e.p("name", e.s("main")),
                         e.p("params", e.tup()),
                         e.p("ty", e.v("main_fn_t")),
                         e.p("body", e.stage(e.seq(body, e.ret(cell())))),
@@ -157,7 +157,7 @@ def module(e, kind):
                 ),
             )
         )
-        top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+        top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
         return top
     top.append(
         e.let(

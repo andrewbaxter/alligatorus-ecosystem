@@ -3,18 +3,20 @@
 built app under each `TZ` case and compares the lines with the oracle's (now.py `oracle_python`; the unset `TZ`
 case's computed by the check on the machine it runs on).
 
-- llvm: a native app whose `main` writes the report with libc's `write`;
-- wasm32: the llvm app built for the wasm32 configuration (registry.py: it imports the kit's build for it), a WASI
+The module giving `system_report` (`now_file`, registry.py) is the platform's now area:
+
+- llvm: a Linux app (jiff-now-linux.atz) whose `main` writes the report with libc's `write`;
+- wasm32: the same app for wasm32 (registry.py: it imports the kit's build for it) on WASI (jiff-now-wasi.atz), a
   command run by wasmtime;
-- js: a node app writing it with `process.stdout.write`."""
+- js: a node app (jiff-js.atz) writing it with `process.stdout.write`."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
-from . import kit_js, kit_native
+from ..root_mode import APP, platform_let, root_mode_finish
+from . import kit_native
 
 
-def _native(e):
+def _native(e, now_file):
     lib = kit_native.LIB
     v = e.v
 
@@ -35,11 +37,12 @@ def _native(e):
     # the target is the setup level's (one instance: the module `m` is made by it)
     x = [e.let("k", e.lower(e.mb.seq(setup)))]
     x.append(e.let("jiff", e.import_local("jiff", kit_native.FILE)))
+    x.append(e.let("now", e.import_local("now", now_file)))
     for n in ["lib", "m", "entry_t", "t_pv"]:
         x.append(e.let(n, e.fld(v("k"), n)))
     report = [
         e.let("out", e.mb.as_(e.call(jl("bytes_new"), e.tup()), jl("bytes_own"))),
-        e.call(jl("system_report"), e.mb.as_(v("out"), jl("bytes_mut"))),
+        e.call(e.lower(e.fld(v("now"), "system_report")), e.mb.as_(v("out"), jl("bytes_mut"))),
     ]
     data = e.fld(v("out"), "data")
     x.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
@@ -52,26 +55,26 @@ def _native(e):
         ),
     )
     stmts = [e.ret(e.mb.labeled("main", e.seq(*report, written, e.mb.return_to("main", e.mb.as_(e.n(0), t("i32"))))))]
+    x.append(platform_let(e))
     x.append(
         e.call(
-            e.fld(v("lib"), "export_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
                 p("mod", v("m")),
-                p("name", e.s("main")),
                 p("params", e.tup()),
                 p("ty", v("entry_t")),
                 p("body", e.stage(e.seq(*stmts))),
             ),
         )
     )
-    x.append(root_mode_finish(APP, e, v("lib"), v("m")))
+    x.append(root_mode_finish(APP, e, e.v("platform"), v("m")))
     return x
 
 
-def _js(e):
+def _js(e, now_file):
     v = e.v
     js = lambda name: e.fld(v("js"), name)  # noqa: E731
-    x = [e.let("js", e.import_local("js", "js-es2020.atz")), e.let("jiff", e.import_local("jiff", kit_js.FILE))]
+    x = [e.let("js", e.import_local("js", "js-es2020.atz")), e.let("jiff", e.import_local("jiff", now_file))]
     x.append(e.let("m", e.call(js("new"), e.tup())))
     write_t = e.call(js("fn"), e.rec(p("params", e.tup(js("string"))), p("ret", js("void"))))
     x.append(e.let("write", e.call(js("global_fn"), e.rec(p("name", e.s("process.stdout.write")), p("ty", write_t)))))
@@ -92,7 +95,7 @@ def _js(e):
     return x
 
 
-def module(e, target):
+def module(e, target, now_file):
     if target == "js":
-        return _js(e)
-    return _native(e)
+        return _js(e, now_file)
+    return _native(e, now_file)

@@ -25,7 +25,7 @@ bindings drop, whichever way it leaves.
 from ..llvm.kit import Kit
 from ..eco_mb import p
 from ..target_mb import conv
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
 FILE = "http-static-uv.atz"
@@ -508,7 +508,7 @@ def module(e, mode=APP):
         "main",
         e.seq(
             # SIGPIPE (13) ignored: SIG_IGN is the handler address 1.
-            c("signal", i32(13), conv(e, k.lof("llvm", "int_to_ptr"), k.num(1, "t_i64"), k.lo("t_pv"))),
+            k.lib("c_linux", "signal", i32(13), conv(e, k.lof("llvm", "int_to_ptr"), k.num(1, "t_i64"), k.lo("t_pv"))),
             let("port_s", c("getenv", k.cstr("s_port_env"))),
             let("port", i32(DEFAULT_PORT)),
             k.if_(e.not_(k.is_null(v("port_s"))), k.set(v("port"), c("atoi", v("port_s")))),
@@ -547,14 +547,14 @@ def module(e, mode=APP):
             e.mb.return_to("main", io.ex("run", e.tup())),
         ),
     )
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", v("main_fn_t")),
                     p("body", e.stage(body)),
@@ -562,5 +562,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, v("llvm"), v("ll")))
+    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
     return top

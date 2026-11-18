@@ -18,6 +18,7 @@ from ..apps import (
     llvm_fail_text,
     llvm_fails_body,
     llvm_setup,
+    main_func,
 )
 
 CHECKS = 36
@@ -387,8 +388,8 @@ def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
         return e.call(e.fld(lo("c"), "malloc"), e.n(16))
 
     body = llvm_fails_body(e, [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check, malloc))], lo)
-    top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", body, "export_fn"))
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(main_func(e, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top
 
 

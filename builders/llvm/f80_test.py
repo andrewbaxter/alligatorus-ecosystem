@@ -1,6 +1,6 @@
 """f80-test.atz: an llvm app exercising x87 80-bit floats (`f80`), strict functions and inline asm; it prints one
-line per check. f80 values print as their 10 value bytes, sign and exponent first (the `0xK` digits), f32 values
-as their 4 bytes, ints in decimal.
+line per check. `f80` is the x86_64 extension's (llvm-x86_64.atz). f80 values print as their 10 value bytes, sign
+and exponent first (the `0xK` digits), f32 values as their 4 bytes, ints in decimal.
 
 - constants: the `0xK` encoding of host doubles (zero, -0, a subnormal, the extremes, infinities, NaN), an f80
   global initializer, an f80 constant list (encoded by the host at run time of the list factory) and the type's zero,
@@ -12,14 +12,18 @@ as their 4 bytes, ints in decimal.
 - f32/f64 arithmetic in a strict function (constrained at every width).
 
 The expected output comes from a C reference using `long double` and the same inline asm (not from this app).
-`f80-test-err-plain.atz` adds two f80 in a plain function, which must fail to build."""
+`f80-test-err-plain.atz` adds two f80 in a plain function, which must fail to build; `f80-test-err-core.atz` takes
+`f80` from the target instead of the extension, which must fail to build too."""
 
 from ..core import values
 from ..root_mode import APP, root_mode_finish
-from ..apps import llvm_setup
+from ..apps import llvm_setup, main_func
 from .. import target_mb as tm
+from . import llvm_x86_64
 
 ERR_PLAIN = "err_plain"
+# the app taking `f80` from the target itself, which has none (it is the x86_64 extension's)
+ERR_CORE = "err_core"
 
 CW_NEAREST = 0x037F
 CW_DOWN = 0x077F
@@ -39,7 +43,7 @@ CONSTANTS = [
     ("sub", 1.5e-310),
 ]
 LIST = [0.1, -3.0, 5e-324]
-TYPES = ["i64", "u8", "u16", "u32", "f32", "f64", "f80", "void"]
+TYPES = ["i64", "u8", "u16", "u32", "f32", "f64", "void"]
 
 
 def _lo(e, name):
@@ -59,6 +63,8 @@ def module(e, mode=APP):
     llvm = e.v("llvm")
     for t in TYPES:
         top.append(e.let("t_" + t, e.fld(llvm, t)))
+    top.append(e.let("x86", e.import_local("x86", llvm_x86_64.FILE)))
+    top.append(e.let("t_f80", e.fld(llvm if mode == ERR_CORE else e.v("x86"), "f80")))
     for t in ["u8", "u16", "u32", "f80"]:
         top.append(e.let("t_p" + t, e.call(e.fld(llvm, "ptr"), e.v("t_" + t))))
     sigs = [
@@ -134,7 +140,7 @@ def module(e, mode=APP):
 
     if mode == ERR_PLAIN:
         func("plain", ["a", "b"], "plain_fn_t", e.mb.operator_add(e.v("a"), e.v("b")), "func_fn")
-        top.append(e.ret(e.call(e.fld(llvm, "build"), tm.module_must(e, e.call_m0(e.v("ll"), "render")))))
+        top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
         return top
 
     # Scratch globals: the f80 being printed, an f32 result, the control word fldcw loads and the one fnstcw stores.
@@ -313,6 +319,6 @@ def module(e, mode=APP):
     show("f64 div", call("d2f", call("dd", e.mb.as_(e.n(1), _lo(e, "t_f64")), e.mb.as_(e.n(3), _lo(e, "t_f64")))))
     show("i64+f80", call("imix", big, f80(e.n(0.5))))
     body.append(e.ret(e.n(0)))
-    func("main", [], "main_fn_t", e.seq(*body), "export_fn")
-    top.append(root_mode_finish(mode, e, llvm, e.v("ll")))
+    top.append(main_func(e, "ll", "main_fn_t", e.seq(*body)))
+    top.append(root_mode_finish(APP if mode == ERR_CORE else mode, e, e.v("platform"), e.v("ll")))
     return top

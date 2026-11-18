@@ -1,5 +1,6 @@
-"""libc-2.42.atz: libc/libm externs. `size_t` is the llvm target's `usize` and `ssize_t` its `isize` (the
-configuration's address-sized integers: u64/i64 natively, u32/i32 on wasm32, where wasi-libc implements them)."""
+"""libc-2.42.atz: libc/libm externs, the C contract glibc and wasi-libc both implement (built for every triple).
+`size_t` is the llvm target's `usize` and `ssize_t` its `isize` (the triple's address-sized integers: u64/i64 on
+x86_64, u32/i32 on wasm32). What one libc has beyond it is its own module's (libc-linux.atz: glibc's)."""
 
 from ..llvm.extern import Extern, bind_types, llvm_top
 
@@ -54,9 +55,6 @@ EXTERNS = [
     Extern("getenv", ["pu8"], "pu8", False),
     Extern("atoi", ["pu8"], "i32", False),
     Extern("strtod", ["pu8", "pv"], "f64", False),
-    Extern("signal", ["i32", "pv"], "pv", False),
-    Extern("raise", ["i32"], "i32", False),
-    Extern("pipe", ["pv"], "i32", False),
     Extern("realpath", ["pu8", "pu8"], "pu8", False),
     Extern("clock_gettime", ["i32", "pv"], "i32", False),
     Extern("readlink", ["pu8", "pu8", "usize"], "isize", False),
@@ -92,8 +90,6 @@ NOT_MATH = [
     "getenv",
     "atoi",
     "strtod",
-    "signal",
-    "raise",
     "clock_gettime",
     "readlink",
     "open",
@@ -104,16 +100,20 @@ NOT_MATH = [
 ]
 
 
-def module(e):
+def externs_module(e, externs):
+    """The module exporting `externs` (pairs of an `Extern` and the libraries it links)."""
     top = []
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     llvm = llvm_top(e)
     bind_types(e, top, llvm)
-    for ex in EXTERNS:
+    for ex, _ in externs:
         top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
     fields = []
-    for ex in EXTERNS:
-        libs = [] if ex.name in NOT_MATH else [MATH_LIB]
+    for ex, libs in externs:
         fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
     top.append(e.ret(e.rec(*fields)))
     return top
+
+
+def module(e):
+    return externs_module(e, [(ex, [] if ex.name in NOT_MATH else [MATH_LIB]) for ex in EXTERNS])

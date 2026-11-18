@@ -51,7 +51,7 @@ it), so a whole borrow of a plain record with an owned field arises only through
 
 from .. import target_mb as tm
 from ..apps import lifetime_func_deps, typed_func_dep
-from ..root_mode import APP, IR, root_mode_finish
+from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERR_STEPS = [
     "ouse",
@@ -751,14 +751,14 @@ def module(e, mode=APP):
             stmts.append(steps(total, number)[name])
             total += delta
             stmts.append(e.if_only(e.not_(e.eq(cell(), e.n(total))), fail(number)))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(e.v("llvm"), "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
@@ -766,5 +766,5 @@ def module(e, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(IR if err is not None else mode, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(IR if err is not None else mode, e, e.v("platform"), e.v("ll")))
     return top

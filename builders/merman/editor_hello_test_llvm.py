@@ -1,4 +1,4 @@
-"""editor-hello-test-llvm.atz: an editor on the llvm target (wasm32-browser), on the raw protocol of
+"""editor-hello-test-llvm.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
 merman-editor-llvm.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles. The host reads the
@@ -7,6 +7,7 @@ returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
+from ..root_mode import platform_let
 from .merman_editor import FILE as EDITOR_FILE
 
 EDITED = "edited"
@@ -30,6 +31,8 @@ def module(e):
     k.bind(top)
     v = e.v
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(platform_let(e))
     top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
@@ -66,7 +69,7 @@ def module(e):
             e.let(
                 name,
                 e.call(
-                    k.llvm("import_fn"),
+                    e.fld(v("wasm32"), "import_fn"),
                     e.rec(
                         e.p("module", e.fld(v("editor"), "module")),
                         e.p("name", e.s(name)),
@@ -152,7 +155,6 @@ def module(e):
         e.call(k.lof("llvm", "trap"), e.tup()),
     )
     exports = [
-        ("_start", ["r"], "start_t", start),
         ("stop", [], "void_t", stop),
         ("alloc", ["n"], "alloc_t", e.ret(k.cast(alloc, "t_pu8"))),
         ("doc_ptr", [], "ret_ptr_t", e.ret(cell("doc"))),
@@ -161,18 +163,20 @@ def module(e):
         ("on_level", ["ptr", "len", "redo"], "level_t", on_level),
         ("on_fs", ["req", "status", "ptr", "len"], "fs_t", k.call("log", k.cstr("s_fs"), length("fs done"))),
     ]
-    for name, params, ty_, body_ in exports:
-        top.append(
-            e.call(
-                k.llvm("export_host_fn"),
-                e.rec(
-                    e.p("mod", v("m")),
-                    e.p("name", e.s(name)),
-                    e.p("params", e.tup(*[e.s(pn) for pn in params])),
-                    e.p("ty", v(ty_)),
-                    e.p("body", e.stage(e.seq(body_))),
-                ),
-            )
+    # the entry point `_start` (the platform's `main_fn`), then the exports
+    top.append(
+        e.call(
+            e.fld(v("platform"), "main_fn"),
+            e.rec(
+                e.p("mod", v("m")),
+                e.p("params", e.tup(e.s("r"))),
+                e.p("ty", v("start_t")),
+                e.p("body", e.stage(e.seq(start))),
+            ),
         )
+    )
+    for name, params, ty_, body_ in exports:
+        fields = tm.fn_def_fields(e, v("m"), name, params, v(ty_), e.seq(body_))
+        top.append(e.call(e.fld(v("wasm32"), "export_host_fn"), e.rec(*fields)))
     top.append(e.ret(e.call(e.fld(v("editor"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
     return top

@@ -7,7 +7,7 @@ rows), and one array bound to two statements. The exit status is the number of f
 of an exception no check expected.
 """
 
-from ..apps import fails_check, func, llvm_setup
+from ..apps import fails_check, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from .sqlite import FILE
 from .sqlite_rarray import FILE as RARRAY_FILE
@@ -238,6 +238,6 @@ def module(e, mode=APP):
         ),
         e.ret(e.v("fails")),
     )
-    top.append(func(e, "llvm", "ll", "main", [], "main_fn_t", body, "export_fn"))
-    top.append(root_mode_finish(mode, e, e.v("llvm"), e.v("ll")))
+    top.append(main_func(e, "ll", "main_fn_t", body))
+    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
     return top

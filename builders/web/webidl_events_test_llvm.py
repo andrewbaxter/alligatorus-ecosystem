@@ -1,4 +1,4 @@
-"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: web apps on the llvm target (wasm32-browser)
+"""webidl-events-test-llvm.atz / webidl-events-test-closure-llvm.atz: web apps on the llvm target (wasm32, browser)
 exercising typed WebIDL callbacks and the intrinsics, one module per way of making the callbacks. In
 webidl-events-test-llvm.atz a callback is a function dependency of the callback's signature behind an object pointer
 (the `(call, object)` pair a callback hook takes, the call a pointer to the function type) the program makes itself:
@@ -15,6 +15,7 @@ body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/we
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
+from ..root_mode import APP, platform_let, root_mode_finish
 from ..collections import closure as closure_lib
 
 KEY_CAP = 64
@@ -68,7 +69,7 @@ def module(e, mode):
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
     top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
+    top.append(platform_let(e))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     if mode == CLOSURE:
         top.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
@@ -294,15 +295,14 @@ def module(e, mode):
     )
     top.append(
         e.call(
-            k.llvm("export_host_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
                 e.p("mod", v("m")),
-                e.p("name", e.s("_start")),
                 e.p("params", e.tup()),
                 e.p("ty", v("start_fn_t")),
                 e.p("body", e.stage(start)),
             ),
         )
     )
-    top.append(e.ret(e.call(e.fld(v("web"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return top

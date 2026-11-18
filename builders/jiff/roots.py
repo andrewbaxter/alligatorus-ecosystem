@@ -3,7 +3,7 @@ against the oracle (checks.py).
 
 - dynamic: the checks run as the module compiles; a failed case panics with its index (`at build` fails).
 - llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
-- wasm32: the llvm app built for the wasm32 configuration (registry.py: it imports the kit's build for it), a WASI
+- wasm32: the llvm app built for wasm32 (registry.py: it imports the kit's build for it) on WASI, a
   command run by wasmtime.
 - js: a node app (kit_js)."""
 
@@ -12,7 +12,7 @@ import json
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
 
@@ -281,19 +281,19 @@ def native(e, area):
         stmts.append(e.let("r_" + n, e.call(e.lower(e.v(n)), e.tup())))
         stmts.append(e.if_only(e.mb.operator_ne(e.v("r_" + n), i32(e.n(0))), e.mb.return_to("main", e.v("r_" + n))))
     stmts = [main_block(stmts)]
+    x.append(platform_let(e))
     x.append(
         e.call(
-            e.fld(e.v("lib"), "export_fn"),
+            e.fld(e.v("platform"), "main_fn"),
             e.rec(
                 p("mod", e.v("m")),
-                p("name", e.s("main")),
                 p("params", e.tup()),
                 p("ty", e.fld(e.v("k"), "entry_t")),
                 p("body", e.stage(e.seq(*stmts))),
             ),
         )
     )
-    x.append(root_mode_finish(APP, e, e.v("lib"), e.v("m")))
+    x.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
     return x
 
 

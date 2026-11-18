@@ -1,46 +1,38 @@
-"""The now area's kit functions (now.py) on the llvm kit (kit_native.py): each platform's own facilities, the
-configuration's (llvm_config.py `os`: a function whose body differs by os is a record of the staged bodies by os, its
-field the configuration's os). Every os's libc is reached through libc-2.42.atz (`size_t` and `ssize_t` its `usize`
-and `isize`).
+"""jiff-now-<platform>.atz (now_linux.py, now_wasi.py): the now area's functions (now.py) on the llvm kit, over
+jiff-llvm.atz built for the platform's triple (kit_native.py: its `setup` types, the functions the area calls,
+`fns`, and its text constants, `texts`), the platform's facilities its kit functions (`Platform`). Every platform's
+libc is reached through libc-2.42.atz (`size_t` and `ssize_t` its `usize` and `isize`).
 
-- linux (libc): the clocks are `clock_gettime` (`CLOCK_REALTIME`, `CLOCK_MONOTONIC`) into a heap `timespec`
-  (an owned 16-byte vec: the target's structs have no zero to bind one on the stack); the platform's zone is the
-  file `/etc/localtime`; a link is `readlink` into a buffer doubling from 256 bytes until the target fits (Rust's
-  `fs::read_link`).
-- wasi (wasi-libc, WASI preview 1): the clocks are WASI's `clock_time_get` (realtime, monotonic; precision 1, as
-  Rust's std asks; wasi-libc's `clockid_t` is no integer), its unsigned 64-bit nanoseconds into a heap cell; there
-  is no platform zone and no link (jiff's fallback `sys`).
-- both: `TZ` is `getenv`'s value, copied (a zone keeps views into what it was read from); a file is
-  `open(O_RDONLY | O_CLOEXEC)` (wasi-libc's resolves the path under the preopened directories, as Rust's `fs::read`
-  there) then `read` to the end (retrying `EINTR`, as Rust's `read_to_end`); a path holding a NUL is no C string
-  (Rust's `run_path_with_cstr` fails), so neither is read. The flags and the errno are the os's libc's.
+- every platform: `TZ` is `getenv`'s value, copied (a zone keeps views into what it was read from); a file is
+  `open(O_RDONLY | O_CLOEXEC)` then `read` to the end (retrying `EINTR`, as Rust's `read_to_end`); a path holding a
+  NUL is no C string (Rust's `run_path_with_cstr` fails), so neither is read. The flags and the errno are the
+  platform's libc's (`Libc`).
 - the cache cell (jiff's `CACHE`, one per process) is a zeroed static block of the entry beside a flag, read and
-  written in place; the programs are single-threaded (jiff's lock guards threads)."""
+  written in place; the programs are single-threaded (jiff's lock guards threads).
+- the clocks, the platform's zone and links are the platform's (`Platform.bodies`)."""
 
 from collections import namedtuple
 
 from ..eco_mb import p
 from ..target_mb import conv, ptr_at
+from . import core, kit_native, spec
 
-# An os's libc constants: `open`'s flags, `EINTR`, and the clocks' ids (`clock_gettime`'s on linux, WASI's
-# `clockid` on wasi).
-Os = namedtuple("Os", ["o_rdonly", "o_cloexec", "eintr", "clock_realtime", "clock_monotonic"])
-OSES = {
-    "linux": Os(0, 0o2000000, 4, 0, 1),
-    # wasi-libc: `O_RDONLY` is `O_READ` (0x04000000), `O_CLOEXEC` 0; `EINTR` is WASI's errno `intr`
-    "wasi": Os(0x04000000, 0, 27, 0, 1),
-}
-# Rust's `fs::read_link`'s first buffer
-LINK_CAPACITY = 256
+# A platform libc's constants: `open`'s flags and `EINTR`.
+Libc = namedtuple("Libc", ["o_rdonly", "o_cloexec", "eintr"])
+# A platform: its libc's constants (`Libc`); `imports(e, x)`: the module-level bindings its bodies use;
+# `bodies(k)`: {kit function name: thunk of its body statements} of `PLATFORM_FNS`, over the code shorthand `k`.
+Platform = namedtuple("Platform", ["libc", "imports", "bodies"])
+# the kit functions a platform gives
+PLATFORM_FNS = ["system_clock", "system_monotonic", "system_zone_default", "system_read_link"]
 # the bytes a read asks for at a time
 READ_CHUNK = 8192
 
-# setup-block bindings (types), exported to the module level
+# the setup block's bindings (types), the module level's too
 SETUP = ["t_i64_p", "t_u64_p", "t_pv", "t_i32_p", "t_i8_p", "t_system_cache_p"]
 
 
-def setup(e, out):
-    """The types of the bodies, made in the kit's setup block (after the structs)."""
+def setup_types(e, out):
+    """The types of the bodies, made in the module's setup block (after `s_system_cache`)."""
     lib = e.v("lib")
 
     def ptr(to):
@@ -55,34 +47,25 @@ def setup(e, out):
 
 
 def top(e, x):
-    """The module-level dependencies of the bodies: libc, WASI's clock (a call adds the import: wasi's bodies only),
-    the text constants and the static blocks."""
+    """The module-level dependencies of the bodies: libc, the text constants and the static blocks."""
     lib = e.v("lib")
 
     def dep(name, factory, field):
         x.append(e.let(name, e.call(e.fld(lib, factory), e.rec(p("name", e.s(name)), field))))
 
     x.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    x.append(e.let("wasi", e.import_local("wasi", "wasi-0.1-llvm.atz")))
-    imported = e.rec(
-        p("module", e.fld(e.v("wasi"), "module")),
-        p("name", e.s("clock_time_get")),
-        p("ty", e.fld(e.v("wasi"), "clock_time_get_t")),
-    )
-    x.append(e.let("wasi_clock_time_get", e.call(e.fld(lib, "import_fn"), imported)))
     dep("jiff_c_tz", "cstr_dep", p("text", e.s("TZ")))
-    dep("jiff_c_localtime", "cstr_dep", p("text", e.s("/etc/localtime")))
     dep("jiff_cache_flag", "alloc_dep", p("ty", e.fld(lib, "i8")))
     dep("jiff_cache", "alloc_dep", p("ty", e.v("s_system_cache")))
 
 
-class _Code:
+class Code:
     """Staged code in a kit function body (module bindings one stage up); every body is one block labeled `fn`."""
 
-    def __init__(self, e, body, os):
+    def __init__(self, e, body, libc):
         self.e = e
         self.body = body
-        self.os = OSES[os]
+        self.libc_consts = libc
 
     def lo(self, name):
         return self.e.lower(self.e.v(name))
@@ -217,10 +200,6 @@ class _Code:
         return [e.ret(e.mb.labeled("fn", e.seq(*stmts)))]
 
 
-def _system_time(k, seconds, nanoseconds):
-    return k.e.mb.as_(k.e.rec(p("seconds", seconds), p("nanoseconds", nanoseconds)), k.body.struct("system_time"))
-
-
 def _cache_cell(k):
     """The places of the cache block's entry and flag."""
     entry = ptr_at(k.e, k.cast(k.call("jiff_cache", k.e.tup()), "t_system_cache_p"), k.e.n(0))
@@ -251,7 +230,7 @@ def _cache_bodies(k):
     return {"system_cache_get": get, "system_cache_store": store}
 
 
-def _c_path(k, name):
+def c_path(k, name):
     """Statements binding `name` to an owned NUL-terminated copy of the parameter `path`, leaving with none when
     the path holds a NUL."""
     e = k.e
@@ -270,75 +249,8 @@ def _c_path(k, name):
     ]
 
 
-def _clock_bodies(k):
-    """The clocks: linux's `clock_gettime` into a `timespec`, wasi's `clock_time_get` nanoseconds."""
-    e = k.e
-    linux = k.os is OSES["linux"]
-
-    def clock(clock_id, wrap):
-        def timespec():
-            def field(i):
-                return ptr_at(e, k.cast(k.data("ts"), "t_i64_p"), e.n(i))
-
-            reading = k.union("n_system_clock_reading", "timespec", _system_time(k, field(0), k.wrap(field(1), "i32")))
-            return k.block(
-                *k.fresh_bytes("ts", k.n(16, "i32")),
-                k.libc("clock_gettime", k.n(clock_id, "i32"), k.cast(k.data("ts"), "t_pv")),
-                k.leave(wrap(reading)),
-            )
-
-        def nanos():
-            cell = ptr_at(e, k.cast(k.data("ns"), "t_u64_p"), e.n(0))
-            reading = k.union("n_system_clock_reading", "nanos", k.wrap(cell, "i64"))
-            return k.block(
-                *k.fresh_bytes("ns", k.n(8, "i32")),
-                k.call("wasi_clock_time_get", k.n(clock_id, "u32"), k.n(1, "u64"), k.cast(k.data("ns"), "t_u64_p")),
-                k.leave(wrap(reading)),
-            )
-
-        return timespec if linux else nanos
-
-    return {
-        "system_clock": clock(k.os.clock_realtime, lambda r: r),
-        "system_monotonic": clock(k.os.clock_monotonic, lambda r: k.some("system_clock_reading", r)),
-    }
-
-
-def _zone_bodies(k):
-    """Where the platform keeps its zone, and links: linux's `/etc/localtime` and `readlink`; none on wasi."""
-    e = k.e
-
-    def zone_default():
-        return k.block(k.leave(k.union("n_system_zone_default_kind", "path", k.text_dep("jiff_c_localtime"))))
-
-    def read_link():
-        got = lambda: k.wrap(e.v("got"), "i32")  # noqa: E731
-        return k.block(
-            *_c_path(k, "cp"),
-            e.let("cap", k.n(LINK_CAPACITY, "i32")),
-            e.let("buf", e.call(k.lo("bytes_new"), e.tup())),
-            e.let("got", k.n(0, "isize")),
-            k.loop(
-                "link",
-                e.call_m(e.v("buf"), "zeroed", e.v("cap")),
-                e.mb.set(e.v("got"), k.libc("readlink", k.data("cp"), k.data("buf"), k.wrap(e.v("cap"), "usize"))),
-                k.if_(k.lt(e.v("got"), k.n(0, "isize")), k.leave(k.none("bytes"))),
-                k.if_(k.lt(got(), e.v("cap")), k.brk("link")),
-                e.mb.set(e.v("cap"), k.add(e.v("cap"), e.v("cap"))),
-            ),
-            k.leave(k.some("bytes", k.kept("buf", got()))),
-        )
-
-    if k.os is OSES["linux"]:
-        return {"system_zone_default": zone_default, "system_read_link": read_link}
-    return {
-        "system_zone_default": lambda: k.block(k.leave(k.union("n_system_zone_default_kind", "none"))),
-        "system_read_link": lambda: k.block(k.leave(k.none("bytes"))),
-    }
-
-
 def _libc_bodies(k):
-    """`TZ` and a file's bytes, through the os's libc."""
+    """`TZ` and a file's bytes, through the platform's libc."""
     e = k.e
 
     def env_tz():
@@ -355,8 +267,8 @@ def _libc_bodies(k):
     def read_file():
         errno = ptr_at(e, k.cast(k.libc("__errno_location"), "t_i32_p"), e.n(0))
         return k.block(
-            *_c_path(k, "cp"),
-            e.let("fd", k.libc("open", k.data("cp"), k.n(k.os.o_rdonly | k.os.o_cloexec, "i32"))),
+            *c_path(k, "cp"),
+            e.let("fd", k.libc("open", k.data("cp"), k.n(k.libc_consts.o_rdonly | k.libc_consts.o_cloexec, "i32"))),
             k.if_(k.lt(e.v("fd"), k.n(0, "i32")), k.leave(k.none("bytes"))),
             e.let("buf", e.call(k.lo("bytes_new"), e.tup())),
             e.let("len", k.n(0, "i32")),
@@ -374,7 +286,7 @@ def _libc_bodies(k):
                 ),
                 k.if_(
                     k.lt(e.v("got"), k.n(0, "isize")),
-                    k.if_(k.eq(errno, k.n(k.os.eintr, "i32")), k.cont("read")),
+                    k.if_(k.eq(errno, k.n(k.libc_consts.eintr, "i32")), k.cont("read")),
                     k.libc("close", e.v("fd")),
                     k.leave(k.none("bytes")),
                 ),
@@ -388,23 +300,50 @@ def _libc_bodies(k):
     return {"system_env_tz": env_tz, "system_read_file": read_file}
 
 
-def _os_bodies(e, body, os):
-    """{kit function name: thunk of its body statements} on the os `os`."""
-    k = _Code(e, body, os)
-    out = _cache_bodies(k)
-    out.update(_clock_bodies(k))
-    out.update(_zone_bodies(k))
-    out.update(_libc_bodies(k))
-    return out
+def _kit_bodies(e, body, platform):
+    """{kit function name: its staged body}: the platform's (`Platform.bodies`) and the shared ones."""
+    k = Code(e, body, platform.libc)
+    thunks = _cache_bodies(k)
+    thunks.update(_libc_bodies(k))
+    own = platform.bodies(k)
+    assert sorted(own) == sorted(PLATFORM_FNS), sorted(own)
+    thunks.update(own)
+    assert sorted(thunks) == sorted(f.name for f in kit_native.now_fns() if spec.is_kit_fn(f)), sorted(thunks)
+    return {n: e.stage(e.seq(*b())) for n, b in thunks.items()}
 
 
-def bodies(e, body):
-    """{kit function name: its staged body}: the record of its staged bodies by os, its field the configuration's
-    os (`lib.config.os`)."""
-    by_os = {os: _os_bodies(e, body, os) for os in OSES}
-    names = sorted(by_os["linux"])
-    assert all(sorted(b) == names for b in by_os.values()), by_os
-    os_ = e.fld(e.v("lib"), "config", "os")
-    return {
-        n: e.mb.field(e.rec(*[p(os, e.stage(e.seq(*b[n]()))) for os, b in by_os.items()]), os_) for n in names
-    }
+def module(e, platform):
+    now = kit_native.now_fns()
+    now_names = {f.name for f in now}
+    jl = e.v("jl")
+    x = [
+        e.let("jiff_" + kit_native.NOW, e.import_local("jiff_" + kit_native.NOW, core.file_of(kit_native.NOW))),
+        e.let("lib", e.import_local("lib", kit_native.LIB)),
+        e.let("jl", e.import_local("jl", kit_native.FILE)),
+    ]
+    # jiff-llvm.atz's types (but the other functions' types), the functions the area calls, its text constants
+    fn_types = {"fn_t_" + f.name for f in spec.fns_for(kit_native.KIT) if f.name not in now_names}
+    fn_types |= {"fn_tp_" + f.name for f in spec.fns_for(kit_native.KIT) if f.name not in now_names}
+    for n in kit_native.setup_names():
+        if n not in fn_types:
+            x.append(e.let(n, e.fld(jl, "setup", n)))
+    for n in kit_native.now_calls():
+        x.append(e.let("fn_" + n, e.fld(jl, "fns", n)))
+    for n in kit_native.now_texts():
+        x.append(e.let(n, e.fld(jl, "texts", n)))
+    # the bodies' own types, made in a setup block of their own
+    setup = [e.let("lib", e.import_local("lib", kit_native.LIB)), e.let("jl", e.import_local("jl", kit_native.FILE))]
+    setup.append(e.let("s_system_cache", e.fld(jl, "setup", "s_system_cache")))
+    setup_types(e, setup)
+    setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in SETUP])))
+    x.append(e.let("kn", e.lower(e.mb.seq(setup))))
+    for n in SETUP:
+        x.append(e.let(n, e.fld(e.v("kn"), n)))
+    top(e, x)
+    platform.imports(e, x)
+    for f in now:
+        kit_native.declare(e, x, f)
+    body = kit_native.Body(e)
+    kit_native.impl_fns(e, x, body, now, _kit_bodies(e, body, platform))
+    x.append(e.ret(e.rec(*kit_native.fn_exports(e, now))))
+    return x

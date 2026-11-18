@@ -1,5 +1,7 @@
-"""jiff-llvm.atz: the jiff port on the llvm target (natively, and as jiff-llvm-wasm32.atz for wasm32, registry.py:
-the now area's platform functions are the configuration's os's, now_native.py). Data is by value: a struct is the
+"""jiff-llvm.atz: the jiff port on the llvm target (for x86_64, and as jiff-llvm-wasm32.atz for wasm32, registry.py),
+but for the now area, whose platform functions are the platform's: its functions are jiff-now-<platform>.atz's
+(now_native.py), built on this module's `setup` (its types), `fns` (the functions the now area calls) and `texts`
+(the text constants it uses). Data is by value: a struct is the
 target's named record (`lib.record_declare`, given its fields by `lib.record_impl`; a record literal cast to it
 constructs one), a union a union-llvm.atz union.
 
@@ -26,10 +28,12 @@ appended (it points into the buffer: read it before the buffer grows again; a pr
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
 from ..eco_mb import p
-from . import core, kit, now_native, spec, tzdb_module
+from . import core, kit, spec, table, tzdb_module
 
 # the kit's name (spec.KITS)
 KIT = "llvm"
+# the area whose functions are the platform's module's (now_native.py)
+NOW = "now"
 FILE = "jiff-llvm.atz"
 LIB = "llvm-ir-22.atz"
 UNION = "union-llvm.atz"
@@ -310,15 +314,35 @@ def _kit_body(e, body, f):
     return bodies[f.name]()
 
 
+def own_fns():
+    """The kit's functions this module builds: all but the now area's."""
+    return [f for f in spec.fns_for(KIT) if spec.area_of(f) != NOW]
+
+
+def now_fns():
+    """The now area's functions (jiff-now-<platform>.atz's)."""
+    return [f for f in spec.fns_for(KIT) if spec.area_of(f) == NOW]
+
+
+def _now_ops():
+    """The ops the now area's core functions use."""
+    return sorted({n for f in now_fns() if not spec.is_kit_fn(f) for n in core.ops(f, REPR)})
+
+
+def now_calls():
+    """The functions of this module the now area's functions call (exported as `fns`)."""
+    now = {f.name for f in now_fns()}
+    return sorted({n[len("f_") :] for n in _now_ops() if n.startswith("f_")} - now)
+
+
+def now_texts():
+    """The text constants (core.text_ops) the now area's functions use (exported as `texts`)."""
+    return [n for n in _now_ops() if core.is_text_op(n)]
+
+
 def _kit_fns(e, body):
-    """{kit function name: its staged body}: the platform's (now_native.py, the now area: the configuration's os's
-    body) or the kit's own (`_kit_body`)."""
-    platform = now_native.bodies(e, body)
-    own = [g for g in spec.fns_for(KIT) if spec.is_kit_fn(g) and g.name not in platform]
-    out = {g.name: e.stage(e.seq(*_kit_body(e, body, g))) for g in own}
-    out.update(platform)
-    assert sorted(out) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(out)
-    return out
+    """{kit function name: its staged body} of this module's kit functions (`_kit_body`)."""
+    return {g.name: e.stage(e.seq(*_kit_body(e, body, g))) for g in own_fns() if spec.is_kit_fn(g)}
 
 
 def _printer_body(e, body, f):
@@ -352,6 +376,73 @@ def _text_to_string(e, body):
     return e.seq(e.ret(e.if_else(valid, ok, e.mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type")))))
 
 
+def printers(fns):
+    """The printers among `fns` the kit exports (by their public form)."""
+    return [f for f in fns if spec.is_printer(f) and kit.exported(f)]
+
+
+def setup_names():
+    """The setup block's bindings, the module level's too (exported as `setup`): the types."""
+    out = ["t_" + prim for prim in BOUND_PRIMS] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
+    out += ["s_" + s.name for s in spec.structs_for(REPR, KIT)]
+    out += ["u_" + name for name, _ in kit.enums(KIT) + kit.unions(KIT)]
+    out += ["o_" + ty for ty in spec.options_for(KIT)]
+    out += ["fn_t_" + f.name for f in spec.fns_for(KIT)]
+    out += ["fn_tp_" + f.name for f in printers(spec.fns_for(KIT))]
+    return out
+
+
+def _core_imports(e):
+    """The bindings `jiff_<area>` of the core modules of this module's areas."""
+    return [
+        e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a)))
+        for a in table.AREAS
+        if KIT in table.kits_of(a) and a != NOW
+    ]
+
+
+def declare(e, x, f):
+    """Declares the function dependency `fn_<f>` (its body given by `impl`)."""
+    declared = e.rec(
+        p("name", e.s("jiff_" + f.name)),
+        p("params", e.tup(*[e.s(n) for n, _ in f.params])),
+        p("ty", e.v("fn_t_" + f.name)),
+    )
+    x.append(e.let("fn_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
+
+
+def impl(e, x, name, staged):
+    """Implements the function dependency `name` with the staged body `staged`."""
+    dep = e.rec(p("dep", e.v(name)), p("body", staged))
+    x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
+
+
+def impl_fns(e, x, body, fns, kit_fns):
+    """Implements `fns` (declared): a kit function by its body in `kit_fns`, another by its core function; then
+    declares and implements the exported form of each printer among them."""
+    for f in fns:
+        if spec.is_kit_fn(f):
+            impl(e, x, "fn_" + f.name, kit_fns[f.name])
+        else:
+            impl(e, x, "fn_" + f.name, e.stage(e.seq(e.ret(kit.core_call(e, body, f, REPR)))))
+    for f in printers(fns):
+        declared = e.rec(
+            p("name", e.s("jiff_" + f.name + "_str")),
+            p("params", e.tup(*[e.s(n) for n, _ in f.params])),
+            p("ty", e.v("fn_tp_" + f.name)),
+        )
+        x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
+        impl(e, x, "fnp_" + f.name, e.stage(_printer_body(e, body, f)))
+
+
+def fn_exports(e, fns):
+    """The exports of `fns`: each exported function (a printer by its public form) and its type."""
+    public = [f for f in fns if kit.exported(f)]
+    out = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
+    out += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
+    return out
+
+
 def module(e):
     sb = SetupBody(e)
     structs = spec.structs_for(REPR, KIT)
@@ -375,7 +466,6 @@ def module(e):
             )
     for name, variants in kit.unions(KIT):
         _union(e, setup, sb, name, variants)
-    now_native.setup(e, setup)
     for f in spec.fns_for(KIT):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, kit.fn_t(e, "lib", params, _ret_t(sb, f))))
@@ -386,17 +476,10 @@ def module(e):
     names = [f.name for f in spec.fns_for(KIT)]
     assert all(n in names for n in TEXT_TO_STRING_CALLS) and spec.fallible_printers(KIT), KIT
     setup.append(e.let("fn_t_text_to_string", kit.fn_t(e, "lib", [e.v("t_text")], e.v("ut_" + spec.PRINTER_RESULT))))
-    printers = [f for f in spec.fns_for(KIT) if spec.is_printer(f) and kit.exported(f)]
-    exported = ["t_" + prim for prim in BOUND_PRIMS] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
-    exported += ["s_" + s.name for s in structs]
-    exported += ["u_" + name for name, _ in kit.enums(KIT) + kit.unions(KIT)]
-    exported += ["o_" + ty for ty in spec.options_for(KIT)]
-    exported += ["fn_t_" + f.name for f in spec.fns_for(KIT)]
-    exported += ["fn_tp_" + f.name for f in printers]
-    exported += now_native.SETUP
+    exported = setup_names()
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
-    x = [*kit.core_imports(e, KIT), e.let("lib", e.import_local("lib", LIB))]
+    x = [*_core_imports(e), e.let("lib", e.import_local("lib", LIB))]
     x.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         x.append(e.let(n, e.fld(e.v("k"), n)))
@@ -404,49 +487,17 @@ def module(e):
         # a text constant of the bodies (core.Ctx.text_k): its bytes, a data dependency
         dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(core.text_of_op(name))))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
-    for f in spec.fns_for(KIT):
-        x.append(
-            e.let(
-                "fn_" + f.name,
-                e.call(
-                    e.fld(e.v("lib"), "func_declare"),
-                    e.rec(
-                        p("name", e.s("jiff_" + f.name)),
-                        p("params", e.tup(*[e.s(n) for n, _ in f.params])),
-                        p("ty", e.v("fn_t_" + f.name)),
-                    ),
-                ),
-            )
-        )
+    for f in own_fns():
+        declare(e, x, f)
     body = Body(e)
-
-    def impl(name, staged):
-        dep = e.rec(p("dep", e.v(name)), p("body", staged))
-        x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
-
     _tzdb_data(e, x)
-    now_native.top(e, x)
-    kit_fns = _kit_fns(e, body)
-    for f in spec.fns_for(KIT):
-        if spec.is_kit_fn(f):
-            impl("fn_" + f.name, kit_fns[f.name])
-        else:
-            impl("fn_" + f.name, e.stage(e.seq(e.ret(kit.core_call(e, body, f, REPR)))))
-    for f in printers:
-        declared = e.rec(
-            p("name", e.s("jiff_" + f.name + "_str")),
-            p("params", e.tup(*[e.s(n) for n, _ in f.params])),
-            p("ty", e.v("fn_tp_" + f.name)),
-        )
-        x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-        impl("fnp_" + f.name, e.stage(_printer_body(e, body, f)))
+    impl_fns(e, x, body, own_fns(), _kit_fns(e, body))
     declared = e.rec(
         p("name", e.s("jiff_text_to_string")), p("params", e.tup(e.s("t"))), p("ty", e.v("fn_t_text_to_string"))
     )
     x.append(e.let("fn_text_to_string", e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-    impl("fn_text_to_string", e.stage(_text_to_string(e, body)))
-    public = [f for f in spec.fns_for(KIT) if kit.exported(f)]
-    exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
+    impl(e, x, "fn_text_to_string", e.stage(_text_to_string(e, body)))
+    exports = fn_exports(e, own_fns())
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
     exports += [p("text_to_string", e.v("fn_text_to_string")), p("fn_t_text_to_string", e.v("fn_t_text_to_string"))]
     exports += [p("tzdb", e.v("t_tzdb"))]
@@ -454,6 +505,9 @@ def module(e):
     exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
     exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
     exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.options_for(KIT)]
-    exports += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
+    # what the now area's module builds on (now_native.py)
+    exports += [p("setup", e.v("k"))]
+    exports += [p("fns", e.rec(*[p(n, e.v("fn_" + n)) for n in now_calls()]))]
+    exports += [p("texts", e.rec(*[p(n, e.v(n)) for n in now_texts()]))]
     x.append(e.ret(e.rec(*exports)))
     return x

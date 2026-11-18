@@ -5,7 +5,7 @@ from .. import target_mb as tm
 import math
 
 from ..pipewire import pipewire
-from ..root_mode import root_mode_finish
+from ..root_mode import platform_let, root_mode_finish
 from ..target_mb import int_as
 
 TWO_PI = 2.0 * math.pi
@@ -114,21 +114,18 @@ def _func(e, cx, name, param_names, param_types, ret, body):
             e.rec(e.p("params", e.tup(*types)), e.p("ret", _ty(e, setup, ret))),
         ),
     )
-    _def_value(
-        e,
-        cx,
-        name,
-        e.call(
-            e.fld(_refs_top(e)("llvm"), "export_fn" if name == "main" else "func_fn"),
-            e.rec(
-                e.p("mod", top("ll")),
-                e.p("name", e.s(name)),
-                e.p("params", e.tup(*names)),
-                e.p("ty", top(name + "_fn_t")),
-                e.p("body", e.stage(body)),
-            ),
-        ),
+    fields = [
+        e.p("params", e.tup(*names)),
+        e.p("ty", top(name + "_fn_t")),
+        e.p("body", e.stage(body)),
+    ]
+    # `main` is the app's C entry point, its platform's; the others are the module's own functions
+    defined = (
+        e.call(e.fld(top("platform"), "main_fn"), e.rec(e.p("mod", top("ll")), *fields))
+        if name == "main"
+        else e.call(e.fld(top("llvm"), "func_fn"), e.rec(e.p("mod", top("ll")), e.p("name", e.s(name)), *fields))
     )
+    _def_value(e, cx, name, defined)
 
 
 def _events(e, cx, bind, name, process):
@@ -177,6 +174,7 @@ def module(e, mode):
     setup = cx.setup
     top = cx.top
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    setup.append(platform_let(e))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     setup.append(e.let("pw", e.call(e.import_local("pipewire", "pipewire-1.6.atz"), e.v("ll"))))
@@ -662,5 +660,5 @@ def module(e, mode):
         ),
     )
 
-    top.append(root_mode_finish(mode, e, _refs_top(e)("llvm"), _refs_top(e)("ll")))
+    top.append(root_mode_finish(mode, e, _refs_top(e)("platform"), _refs_top(e)("ll")))
     return setup + top

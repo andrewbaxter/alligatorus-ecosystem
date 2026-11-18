@@ -9,7 +9,7 @@ building."""
 
 from .. import target_mb as tm
 from ..apps import typed_func_dep
-from ..root_mode import APP, IR, root_mode_finish
+from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERR_DROP = "err_drop"
 ERR_LEVEL = "err_level"
@@ -123,14 +123,14 @@ def module(e, mode):
     if mode == ERR_DROP:
         uses.append(e.let("b", e.call(e.fld(e.v("a"), "move"), e.tup())))
     # the uses' bindings drop at their sequence's end, before the count is read
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                e.fld(lib, "export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     e.p("mod", e.v("ll")),
-                    e.p("name", e.s("main")),
                     e.p("params", e.tup()),
                     e.p("ty", e.v("main_fn_t")),
                     e.p("body", e.stage(e.seq(e.seq(*uses), e.ret(cell())))),
@@ -138,5 +138,5 @@ def module(e, mode):
             ),
         )
     )
-    top.append(root_mode_finish(APP if mode == APP else IR, e, lib, e.v("ll")))
+    top.append(root_mode_finish(APP if mode == APP else IR, e, e.v("platform"), e.v("ll")))
     return top

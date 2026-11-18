@@ -60,7 +60,9 @@ def _imports(e, top):
 NATIVE = kit_native.Native(
     lib="wat-2.0.atz",
     mod="m",
-    entry="_start",
+    entry=lambda e, fields: e.call(
+        e.fld(e.v("lib"), "export_fn"), e.rec(fields[0], e.p("name", e.s("_start")), *fields[1:])
+    ),
     entry_ret="void",
     prims=TYPES["int"] + TYPES["uint"] + TYPES["float"] + ["i1", "void"],
     libraries={},

@@ -28,7 +28,7 @@ yields one). Only the matrix's standard forms are used, so the staged code works
 from ..json.json import ops_module
 from ..target_mb import graft
 from ..eco_mb import EcoMb
-from ..registry import CONFIG_NATIVE
+from ..registry import TRIPLE_X86_64, PLATFORM_LINUX
 from . import spec
 
 
@@ -115,7 +115,7 @@ def ops(f, repr):
     only those."""
     key = export_name(f, repr)
     if key not in _OPS:
-        c = Ctx(EcoMb("jiff", CONFIG_NATIVE), f)
+        c = Ctx(EcoMb("jiff", TRIPLE_X86_64, PLATFORM_LINUX), f)
         spec.gens_of(f)[repr](c)
         _OPS[key] = [name for name in _all_ops(f) if name in c.used] + sorted(n for n in c.used if is_text_op(n))
         unused = {"f_" + callee for callee in f.calls} - c.used

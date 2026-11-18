@@ -8,7 +8,7 @@ Each case's connection has sqlite-rarray-3.51.atz's `rarray` module registered, 
 array of its elements bound with `bind_array`, as the crate binds its `Rc<Vec<Value>>` arrays.
 """
 
-from ..apps import func, llvm_setup
+from ..apps import func, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 from ..sqlite.sqlite import FILE as SQLITE_FILE
 from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE
@@ -359,6 +359,6 @@ def module(e, case_name):
         *[e.mb.set(e.v("fails"), e.mb.operator_add(e.v("fails"), e.call(lo(fn), e.tup()))) for fn in case_names],
         e.ret(e.v("fails")),
     )
-    top.append(func(e, "llvm", "ll", "main", [], "case_fn_t", main_body, "export_fn"))
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(main_func(e, "ll", "case_fn_t", main_body))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top

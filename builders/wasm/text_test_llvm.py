@@ -4,7 +4,7 @@ results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_pa
 
 from ..eco_mb import p
 from ..llvm.kit import Kit
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, platform_let, root_mode_finish
 from . import text_llvm
 
 INTS = [0, 7, -7, 2147483647, -2147483648]
@@ -34,14 +34,14 @@ def app_main(e, k, top, imports, body, extra=()):
             top.append(e.let(n, e.fld(e.v(bind), n)))
     top.extend(extra)
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    top.append(platform_let(e))
     top.append(
         e.let(
             "main",
             e.call(
-                k.llvm("export_fn"),
+                e.fld(e.v("platform"), "main_fn"),
                 e.rec(
                     p("mod", e.v("ll")),
-                    p("name", e.s("main")),
                     p("params", e.tup()),
                     p("ty", e.v("main_fn_t")),
                     p("body", e.stage(e.seq(*body, e.ret(k.num(0, "t_i32"))))),
@@ -49,7 +49,7 @@ def app_main(e, k, top, imports, body, extra=()):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("llvm"), e.v("ll")))
+    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
     return top
 
 

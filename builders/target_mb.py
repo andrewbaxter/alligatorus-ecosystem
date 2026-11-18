@@ -5686,7 +5686,7 @@ class TargetLlvm:
         return up(e, e.v(var), depth)
 
     def size(self, e, n, depth):
-        """`n` (i32) as the allocator's size argument (`usize`, the configuration's `size_t`)."""
+        """`n` (i32) as the allocator's size argument (`usize`, the triple's `size_t`)."""
         return int_as(e, n, up(e, e.fld(e.v("lib"), "usize"), depth))
 
     def trap(self, e, depth):
@@ -5694,7 +5694,7 @@ class TargetLlvm:
         return e.call(up(e, e.fld(e.v("lib"), "trap"), depth), e.tup())
 
     def addr_int(self, e, depth):
-        """The address-sized integer type: `isize` (the configuration's)."""
+        """The address-sized integer type: `isize` (the triple's)."""
         return up(e, e.fld(e.v("lib"), "isize"), depth)
 
     def loop(self, e, depth):
