@@ -1,4 +1,4 @@
-"""editor-raster.atz: painting the edited splines with a bristle brush into an image, and the PNG of it (wat target;
+"""editor-raster.atz: painting the edited splines with a bristle brush into an image, and the PNG of it (llvm target;
 dependencies over raster-brush.atz, typed with the ecosystem's libraries).
 
 The settings are entry 0 of the document's section the layer registers: `{"dpi": d, "model": "rgb"|"km", "c": [[r, g,
@@ -25,6 +25,7 @@ a PNG is ready: `rs_png(rs)` and `rs_path(rs)` (`str` views; the editor writes i
 status)`). `rs_draw(rs, cv, alpha)` shows the image."""
 
 from ..collections import closure_wasm
+from ..target_mb import LLVM
 from ..eco_mb import p
 from .component import constant, enum, imports, record, trap, use, vec, with_entry
 from .editor_json import expect, read_array, read_object
@@ -43,8 +44,9 @@ from . import (
     raster_tiles,
     vector_spline,
 )
-from ..wasm import text_wasm
-from ..wasm.kit import Kit, library
+from ..wasm import text_llvm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 from .raster_brush import BRUSH_FIELDS, BRUSH_INTS
 from .raster_tiles import TILE
 from .vector_spline import CTRL_COLUMNS, sample_channel_at
@@ -220,13 +222,14 @@ def module(e):
     k = component.StateKit(e, "rs", [n for n in EXPORTS if n != "rs_new"])
     x = []
     k.bind(x)
+    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     imports(
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("option", "option-wasm.atz"),
-        ("enum", "enum-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("option", "option-llvm.atz"),
+        ("enum", "enum-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
@@ -238,13 +241,13 @@ def module(e):
         ("color", raster_color.FILE),
         ("json", editor_json.FILE),
         ("png", image_png.FILE),
-        ("text", text_wasm.FILE),
-        ("closure", closure_wasm.FILE),
-        ("shared", "shared-wasm.atz"),
-        ("cell", "cell-wasm.atz"),
+        ("text", text_llvm.FILE),
+        ("closure", closure_wasm.FILES[LLVM]),
+        ("shared", "shared-llvm.atz"),
+        ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),
-        ("webidl", "webidl-wasm.atz"),
-        ("union", "union-wasm.atz"),
+        ("webidl", "webidl-llvm.atz"),
+        ("union", "union-llvm.atz"),
     )
     x.append(
         e.let(
@@ -288,8 +291,8 @@ def module(e):
                     p(
                         "payloads",
                         e.rec(
-                            p("idle", e.fld(e.v("wasm"), "unit")),
-                            p("waiting", e.fld(e.v("wasm"), "unit")),
+                            p("idle", e.fld(e.v("llvm"), "unit")),
+                            p("waiting", e.fld(e.v("llvm"), "unit")),
                             p("active", e.v("paint_t")),
                         ),
                     ),
@@ -361,7 +364,7 @@ def module(e):
         e.let(
             "rsctl_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(
                     *[p(n, e.v("listener_t")) for n in ["dpi_l", "out_l", "model_l"]],
                     *[p(n, e.v("inputws_t")) for n in ["inks", "brush_ranges"]],
@@ -485,7 +488,7 @@ def module(e):
             known = k.or_(known, k.lib("types", "str_eq", name, ts("v_" + m)))
         out = constant(e, k, "cmodel", MODELS[-1])
         for m in reversed(MODELS[:-1]):
-            out = k.ifelse(
+            out = k.if_else(
                 k.lib("types", "str_eq", name, ts("v_" + m)),
                 constant(e, k, "cmodel", m),
                 out,
@@ -642,7 +645,7 @@ def module(e):
                             "body",
                             e.stage(
                                 e.seq(
-                                    e.seq(*component.guarded(e, k, "rs", cap, "rs"), k.dcall("rs_on_change", v("rs"))),
+                                    e.seq(*component.guarded(e, k, "rs", cap, "rs"), k.call("rs_on_change", v("rs"))),
                                     component.notify(
                                         e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
                                     ),
@@ -806,8 +809,8 @@ def module(e):
                             ),
                         )
                     ],
-                    k.dcall("rs_defaults", v("rs")),
-                    k.dcall("rs_show", v("rs")),
+                    k.call("rs_defaults", v("rs")),
+                    k.call("rs_show", v("rs")),
                 ),
             ),
             e.ret(
@@ -890,7 +893,7 @@ def module(e):
         e.seq(
             k.if_(k.eq(S("st_changed_count", rs("st"), rs("sec")), e.n(0)), k.ret()),
             S("st_changed_clear", rs("st"), rs("sec")),
-            k.dcall("rs_defaults", v("rs")),
+            k.call("rs_defaults", v("rs")),
             e.match_of(
                 S("st_get", rs("st"), rs("sec"), k.i32(0)),
                 "text",
@@ -1014,7 +1017,7 @@ def module(e):
                 ),
                 p("none", e.seq()),
             ),
-            k.dcall("rs_show", v("rs")),
+            k.call("rs_show", v("rs")),
             waiting(),
         ),
     )
@@ -1138,7 +1141,7 @@ def module(e):
                     ),
                     k.set(rs("total"), k.add(rs("total"), e.fld(v("smp"), "len"))),
                     e.let("dabs", B("dabs_new", e.tup())),
-                    k.dcall("rs_dabs", v("rs"), v("smp"), v("dabs")),
+                    k.call("rs_dabs", v("rs"), v("smp"), v("dabs")),
                     B("br_stroke", v("job"), k.m(v("dabs"), "move", e.tup())),
                 ),
             ),
@@ -1249,7 +1252,7 @@ def module(e):
                             "rh",
                             k.add(k.sub(e.fld(v("r"), "y1"), e.fld(v("r"), "y0")), e.n(1)),
                         ),
-                        k.ifelse(
+                        k.if_else(
                             k.and_(k.eq(v("rw"), v("tw")), k.eq(v("rh"), v("th"))),
                             C(
                                 "cv_tex_set",
@@ -1304,7 +1307,7 @@ def module(e):
                     "waiting",
                     k.if_(
                         k.ge(k.sub(v("now"), rs("changed_at")), e.n(DEBOUNCE_MS)),
-                        k.dcall("rs_start", v("rs"), v("ed")),
+                        k.call("rs_start", v("rs"), v("ed")),
                     ),
                 ),
                 p("idle", e.seq()),
@@ -1343,13 +1346,13 @@ def module(e):
             ),
             # the uploads share the frame's budget; what is left stays dirty for the next frame
             k.if_(
-                k.not_(k.dcall("rs_upload", v("rs"), v("cv"), k.add(v("now"), e.n(SLICE_MS)))),
+                k.not_(k.call("rs_upload", v("rs"), v("cv"), k.add(v("now"), e.n(SLICE_MS)))),
                 U("invalidate"),
             ),
             e.let("png", k.mut(rs("png"), "bytes")),
             k.if_(
                 k.not_(v("finished")),
-                # the percentage's digits (text-wasm.atz; `status` builds its text in the state's `buf`)
+                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buf`)
                 e.let("pb", k.call("bytes_new", e.tup())),
                 e.let(
                     "pct",
@@ -1358,7 +1361,7 @@ def module(e):
                         k.mut(v("pb"), "bytes"),
                         k.div(
                             k.mul(rs("done"), e.n(100)),
-                            k.ifelse(k.gt(rs("total"), e.n(0)), rs("total"), k.i32(1)),
+                            k.if_else(k.gt(rs("total"), e.n(0)), rs("total"), k.i32(1)),
                         ),
                     ),
                 ),
@@ -1418,7 +1421,7 @@ def module(e):
         "t_void",
         e.seq(
             k.if_(is_done(), set_phase("idle")),
-            k.ifelse(
+            k.if_else(
                 v("ok"),
                 status("s_saved", ("str", k.bytes_str(rs("path")))),
                 status("s_failed", ("str", k.bytes_str(rs("path")))),
@@ -1466,7 +1469,7 @@ def module(e):
                                 ),
                                 k.cont("tiles"),
                             ),
-                            k.ifelse(
+                            k.if_else(
                                 T("rt_has", v("img"), v("i")),
                                 C(
                                     "cv_image",

@@ -206,6 +206,10 @@ PROJECTS = {
         ("raster-test.atz", "raster_test", ()),
         ("editor-layers.atz", "editor_layers", ()),
         ("editor-layers-test.atz", "editor_layers_test", ()),
+        ("editor-record.atz", "editor_record", ()),
+        ("editor-smooth.atz", "editor_smooth", ()),
+        ("editor-spline.atz", "editor_spline", ()),
+        ("editor-raster.atz", "editor_raster", ()),
         ("calligraphy.atz", "calligraphy", ()),
     ],
     "merman": [

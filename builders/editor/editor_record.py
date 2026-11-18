@@ -1,4 +1,4 @@
-"""editor-record.atz: recording stylus strokes on an editor-canvas.atz area (wat target; dependencies, typed with the
+"""editor-record.atz: recording stylus strokes on an editor-canvas.atz area (llvm target; dependencies, typed with the
 ecosystem's libraries).
 
 A stroke is an entry of the document's section the recorder registers (id: the stroke's, in recording order):
@@ -34,7 +34,8 @@ from . import (
     editor_types,
     editor_ui,
 )
-from ..wasm.kit import Kit, library
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 
 FILE = "editor-record.atz"
 
@@ -85,19 +86,20 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
+    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     imports(
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("idmap", "idmap-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("idmap", "idmap-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
-        ("webidl", "webidl-wasm.atz"),
+        ("webidl", "webidl-llvm.atz"),
         ("json", editor_json.FILE),
-        ("enum", "enum-wasm.atz"),
+        ("enum", "enum-llvm.atz"),
     )
     use(e, x, "types", editor_types.EXPORTS)
     use(e, x, "canvas", CANVAS_TYPES)
@@ -256,11 +258,11 @@ def module(e):
                 ),
                 k.set(r("drawing"), k.b(True)),
                 clear_stroke(r("live")),
-                k.dcall("rec_sample", v("rc"), v("ptr")),
+                k.call("rec_sample", v("rc"), v("ptr")),
                 k.ret(k.call("opt_i32_none")),
             ),
             k.if_(k.not_(r("drawing")), k.ret(k.call("opt_i32_none"))),
-            k.dcall("rec_sample", v("rc"), v("ptr")),
+            k.call("rec_sample", v("rc"), v("ptr")),
             k.if_(
                 k.ne(v("kind"), constant(e, k, "pkind", "up")),
                 k.ret(k.call("opt_i32_none")),
@@ -518,7 +520,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                k.ifelse(
+                k.if_else(
                     v("any"),
                     k.call(
                         "rect_opt_some",
@@ -569,11 +571,11 @@ def module(e):
             k.for_(
                 "i",
                 0,
-                k.dcall("rec_count", v("rc")),
+                k.call("rec_count", v("rc")),
                 "strokes",
-                with_stroke(v("i"), k.dcall("rec_draw_stroke", v("s"), v("cv"), v("alpha"))),
+                with_stroke(v("i"), k.call("rec_draw_stroke", v("s"), v("cv"), v("alpha"))),
             ),
-            k.dcall("rec_draw_stroke", k.ref(r("live"), "stroke"), v("cv"), v("alpha")),
+            k.call("rec_draw_stroke", k.ref(r("live"), "stroke"), v("cv"), v("alpha")),
         ),
     )
     return library(e, x, TYPE_EXPORTS, EXPORTS)

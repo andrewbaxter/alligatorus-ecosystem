@@ -1,4 +1,4 @@
-"""editor-spline.atz: editing the smoothed strokes' splines (wat target; dependencies over vector-spline.atz, typed
+"""editor-spline.atz: editing the smoothed strokes' splines (llvm target; dependencies over vector-spline.atz, typed
 with the ecosystem's libraries).
 
 The layer shows each stroke's spline: its edit when it has one, else the smoothing layer's fit (editor-smooth.atz).
@@ -39,6 +39,7 @@ the active channel is drawn every 4 mm, faded.
 `ed_draw(ed, cv, alpha)`."""
 
 from ..collections import closure_wasm
+from ..target_mb import LLVM
 from ..eco_mb import p
 from .component import (
     white,
@@ -63,8 +64,9 @@ from . import (
     editor_ui,
     vector_spline,
 )
-from ..wasm import math_wasm
-from ..wasm.kit import Kit, library
+from ..wasm import math_llvm
+from ..llvm.kit import Kit
+from ..wasm.kit import library
 from .vector_spline import (
     draw_segs,
     NODE_COLUMNS,
@@ -160,26 +162,27 @@ def module(e):
     k = component.StateKit(e, "ed", [n for n in EXPORTS if n not in ("ed_chd", "ed_new")])
     x = []
     k.bind(x)
+    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     imports(
         e,
         x,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-wasm.atz"),
-        ("idmap", "idmap-wasm.atz"),
-        ("enum", "enum-wasm.atz"),
-        ("option", "option-wasm.atz"),
+        ("vec", "vec-llvm.atz"),
+        ("idmap", "idmap-llvm.atz"),
+        ("enum", "enum-llvm.atz"),
+        ("option", "option-llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
         ("smooth", editor_smooth.FILE),
         ("spline", vector_spline.FILE),
-        ("webidl", "webidl-wasm.atz"),
+        ("webidl", "webidl-llvm.atz"),
         ("json", editor_json.FILE),
-        ("math", math_wasm.FILE),
-        ("closure", closure_wasm.FILE),
-        ("shared", "shared-wasm.atz"),
-        ("cell", "cell-wasm.atz"),
+        ("math", math_llvm.FILE),
+        ("closure", closure_wasm.FILES[LLVM]),
+        ("shared", "shared-llvm.atz"),
+        ("cell", "cell-llvm.atz"),
         ("mem", editor_mem.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
@@ -188,7 +191,7 @@ def module(e):
         e.let(
             "sel_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_i32"))),
             ),
         )
@@ -220,7 +223,7 @@ def module(e):
         e.let(
             "dragging_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(*[p(f, e.v(t)) for f, t in DRAGGING_FIELDS]),
             ),
         )
@@ -295,7 +298,7 @@ def module(e):
         e.let(
             "edctl_t",
             e.call(
-                e.fld(e.v("wasm"), "record"),
+                e.fld(e.v("llvm"), "record"),
                 e.rec(p("geom_l", e.v("listener_t")), p("interp_l", e.v("listener_t")), p("reset", e.v("button_t"))),
             ),
         )
@@ -465,10 +468,10 @@ def module(e):
             k.for_(
                 "i",
                 0,
-                k.dcall("ed_count", v("ed")),
+                k.call("ed_count", v("ed")),
                 "strokes",
                 with_sp(
-                    k.dcall("ed_id", v("ed"), v("i")),
+                    k.call("ed_id", v("ed"), v("i")),
                     "ref",
                     k.for_(
                         "n",
@@ -484,7 +487,7 @@ def module(e):
                 ),
             ),
             e.ret(
-                k.ifelse(
+                k.if_else(
                     v("any"),
                     k.call(
                         "rect_opt_some",
@@ -737,7 +740,7 @@ def module(e):
                 "changed",
                 e.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
                 k.if_(
-                    k.dcall("ed_has", v("ed"), v("cid")),
+                    k.call("ed_has", v("ed"), v("cid")),
                     with_eff(
                         v("cid"),
                         "mut",
@@ -769,7 +772,7 @@ def module(e):
                 "fits",
                 e.let("id", SM("sm_id", v("sm"), v("s"))),
                 k.if_(
-                    k.not_(k.dcall("ed_has", v("ed"), v("id"))),
+                    k.not_(k.call("ed_has", v("ed"), v("id"))),
                     k.m(
                         ed("effs"),
                         "put",
@@ -803,7 +806,7 @@ def module(e):
                     k.set(e.fld(v("ea"), "fit_stamp"), k.call("opt_i32_some", v("fs"))),
                     k.set(
                         e.fld(v("ea"), "own"),
-                        k.dcall(
+                        k.call(
                             "ed_read",
                             ed("st"),
                             ed("sec"),
@@ -825,7 +828,7 @@ def module(e):
                                 SP(
                                     "sp_copy",
                                     e.fld(v("ea"), "sp"),
-                                    e.fld(k.ref(k.elem(v("fpl"), 0), "fit"), "sp"),
+                                    e.fld(k.ref(k.at(v("fpl"), 0), "fit"), "sp"),
                                 ),
                             ),
                             p("none", trap(e)),
@@ -839,8 +842,8 @@ def module(e):
             # the selection follows
             with_sel(
                 e.seq(),
-                k.ifelse(
-                    k.not_(k.dcall("ed_has", v("ed"), v("stroke"))),
+                k.if_else(
+                    k.not_(k.call("ed_has", v("ed"), v("stroke"))),
                     sel_clear(),
                     e.seq(
                         e.let("sn", k.i32(0)),
@@ -851,7 +854,7 @@ def module(e):
                         ),
                         k.if_(
                             k.ge(v("node"), v("sn")),
-                            k.ifelse(
+                            k.if_else(
                                 k.eq(v("sn"), e.n(0)),
                                 sel_clear(),
                                 sel_set(v("stroke"), k.sub(v("sn"), e.n(1))),
@@ -860,7 +863,7 @@ def module(e):
                     ),
                 ),
             ),
-            k.dcall("ed_show", v("ed")),
+            k.call("ed_show", v("ed")),
         ),
     )
     k.dep(
@@ -924,7 +927,7 @@ def module(e):
                 *body,
                 SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
             ),
-            k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
+            k.call("ed_write", v("ed"), v("sm"), v("stroke")),
             k.ret(k.b(True)),
         )
 
@@ -984,7 +987,7 @@ def module(e):
         ("reset_make", "ed_on_reset", False),
     ]:
         cap = e.fld(e.v("self"), "ed")
-        handled = k.dcall(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.dcall(handler, v("ed"))
+        handled = k.call(handler, v("ed"), e.fld(e.v("self"), "sm")) if with_sm else k.call(handler, v("ed"))
         call = e.mb.labeled(
             "__hd", e.seq(*component.guarded(e, k, "ed", cap, "ed"), e.mb.return_to("__hd", handled))
         )
@@ -1001,7 +1004,7 @@ def module(e):
                             p(
                                 "body",
                                 e.stage(
-                                    k.ifelse(
+                                    k.if_else(
                                         call,
                                         component.notify(
                                             e, k, "chg", e.fld(e.v("self"), "chg"), k.m(e.v("arg"), "move", e.tup())
@@ -1218,9 +1221,9 @@ def module(e):
                 k.for_(
                     "i",
                     0,
-                    k.dcall("ed_count", v("ed")),
+                    k.call("ed_count", v("ed")),
                     "strokes",
-                    e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                    e.let("id", k.call("ed_id", v("ed"), v("i"))),
                     with_sp(
                         v("id"),
                         "ref",
@@ -1272,7 +1275,7 @@ def module(e):
                     sel_set(v("bs"), v("bn")),
                     drag_start("node", v("again")),
                     SM("sm_select", v("sm"), k.call("opt_i32_some", v("bs"))),
-                    k.dcall("ed_show", v("ed")),
+                    k.call("ed_show", v("ed")),
                     k.ret(k.b(False)),
                 ),
                 sel_clear(),
@@ -1479,7 +1482,7 @@ def module(e):
                             v("moved"),
                             with_sel(
                                 e.seq(),
-                                k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
+                                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
                             ),
                             k.ret(k.b(True)),
                         ),
@@ -1496,7 +1499,7 @@ def module(e):
                                     e.mb.as_(e.fld(ed("chans"), "len"), k.lo("t_i32")),
                                 ),
                             ),
-                            k.dcall("ed_show", v("ed")),
+                            k.call("ed_show", v("ed")),
                         ),
                         k.ret(k.b(False)),
                     ),
@@ -1523,9 +1526,9 @@ def module(e):
             k.for_(
                 "i",
                 0,
-                k.dcall("ed_count", v("ed")),
+                k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                e.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
@@ -1578,8 +1581,8 @@ def module(e):
                 sel_set(v("bid"), k.add(v("bsi"), e.n(1))),
             ),
             SM("sm_select", v("sm"), k.call("opt_i32_some", v("bid"))),
-            k.dcall("ed_write", v("ed"), v("sm"), v("bid")),
-            k.dcall("ed_show", v("ed")),
+            k.call("ed_write", v("ed"), v("sm"), v("bid")),
+            k.call("ed_show", v("ed")),
             k.ret(k.b(True)),
         ),
     )
@@ -1614,8 +1617,8 @@ def module(e):
                     ),
                     SP("sp_prepare", v("sp"), e.fld(v("ea"), "segs")),
                 ),
-                k.dcall("ed_write", v("ed"), v("sm"), v("stroke")),
-                k.dcall("ed_show", v("ed")),
+                k.call("ed_write", v("ed"), v("sm"), v("stroke")),
+                k.call("ed_show", v("ed")),
                 U("prevent", v("ev")),
                 k.ret(k.b(True)),
             ),
@@ -1680,7 +1683,7 @@ def module(e):
     )
 
     def glyph(ch, x_, y_, v0, v1):
-        return k.dcall("ed_glyph", v("cv"), ch, x_, y_, v0, v1)
+        return k.call("ed_glyph", v("cv"), ch, x_, y_, v0, v1)
 
     k.dep(
         x,
@@ -1693,9 +1696,9 @@ def module(e):
             k.for_(
                 "i",
                 0,
-                k.dcall("ed_count", v("ed")),
+                k.call("ed_count", v("ed")),
                 "strokes",
-                e.let("id", k.dcall("ed_id", v("ed"), v("i"))),
+                e.let("id", k.call("ed_id", v("ed"), v("i"))),
                 with_sp(
                     v("id"),
                     "ref",
@@ -1708,7 +1711,7 @@ def module(e):
                         "cv_style",
                         v("cv"),
                         white(e, k, v("alpha")),
-                        k.ifelse(v("selected"), f(2), f(1.25)),
+                        k.if_else(v("selected"), f(2), f(1.25)),
                         constant(e, k, "cblend", "normal"),
                     ),
                     draw_segs(e, k, SP, C, v("cv"), v("segs")),
@@ -1723,7 +1726,7 @@ def module(e):
                             v("cv"),
                             nat(v("sp"), "x", v("n")),
                             nat(v("sp"), "y", v("n")),
-                            k.mul(v("px"), k.ifelse(v("selected"), f(3.5), f(2))),
+                            k.mul(v("px"), k.if_else(v("selected"), f(3.5), f(2))),
                             k.b(True),
                         ),
                     ),
@@ -1768,9 +1771,9 @@ def module(e):
                                 white(
                                     e,
                                     k,
-                                    k.mul(v("alpha"), k.ifelse(v("strong"), f(1), f(0.2))),
+                                    k.mul(v("alpha"), k.if_else(v("strong"), f(1), f(0.2))),
                                 ),
-                                k.ifelse(v("strong"), f(2), f(1)),
+                                k.if_else(v("strong"), f(2), f(1)),
                                 constant(e, k, "cblend", "normal"),
                             ),
                             glyph(
