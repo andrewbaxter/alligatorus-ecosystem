@@ -7,20 +7,26 @@ vecinfo `lines` of `list(HeaderLine)`). Bodies are not
 here: a message body is bytes framed by what the head says (http.atz streams it); the chunk framing's size line is.
 
 Scopes (each reads and writes; strings are byte vecs, as themodel-llvm has them):
-- `request`: `Request{method, target, version, headers: list(HeaderLine)}`: the request line (three tokens separated
+- `request`: `Request{method, target, version, headers: list(HeaderLine)}`: the request line (three fields separated
   by one space, ended by CRLF) and the header lines up to and including the empty line that ends them;
-- `response`: `Response{version, status: u16, reason, headers}`: the status line (the status three digits), then the
-  header lines;
+- `response`: `Response{version, status_reason, headers}`: the status line (the version, one space, then the rest of
+  the line: the status's three digits, and the reason after one space, or nothing: a status line without the space
+  before an empty reason is read too), then the header lines;
 - `trailers`: `Trailers{headers}`: header lines alone (what follows a chunked body's last chunk);
-- `chunk`: `ChunkHead{size: u64}`: a chunk's size line, hexadecimal digits (an extension after `;` is dropped when
-  read, never written) ended by CRLF.
+- `chunk`: `ChunkHead{size: u64}`: a chunk's size line, hexadecimal digits (an extension after `;`, whitespace allowed
+  before the `;`, is dropped when read, never written) ended by CRLF.
 A header line is `HeaderLine`, a union on its first byte: `End` (CR, then the LF: the empty line, its payload the
 empty `EndOfHeaders`) or `Field` (`Header{name, value}`: the first byte put back onto the name, which runs to the
-`:`, then the value to the CRLF with its surrounding spaces and tabs dropped, written after one space); a list of them ends with the one `End`
-(inarybay_network.header_lines, the dynamic test's schema, unpresented). Reading and writing refuse a name holding
-whitespace, `:`, CR or LF (writing an empty one too) and a value holding CR or LF (header injection), a status outside 100..999 and a
-chunk size with no digits read; the node functions' failures are the codec's `custom` error. The functions making
-text make it with the codec's byte vec constructor (inarybay-llvm's argument record).
+`:`, then the value to the CRLF with its surrounding spaces and tabs dropped, written after one space); a list of them
+ends with the one `End` (inarybay_network.header_lines, the dynamic test's schema, unpresented).
+
+Reading and writing refuse what RFC 9112 does not allow (the node functions' failures are the codec's `custom`
+error): a method or a header name that is not a token (RFC 9110 5.6.2: no whitespace, `:`, CR, LF or other
+delimiters, not empty), a request target holding anything but visible ASCII (or empty), a version other than
+`HTTP/1.<digit>` (case-sensitive), a status not three digits (100..999 written), a reason or a header value holding a
+control byte other than a tab (CR, LF and NUL among them: header injection; obs-text, bytes from 0x80, is allowed as
+RFC 9112 allows it), a chunk size with no digits, more than 16, or anything but whitespace and an extension after
+them. The functions making text make it with the codec's byte vec constructor (inarybay-llvm's argument record).
 """
 
 from ..eco_mb import p
@@ -39,18 +45,23 @@ NAME = "http"
 CRLF = b"\r\n"
 SP = b" "
 COLON = b":"
-# the bytes a header name never holds
-NAME_FORBIDDEN = b":\r\n \t"
+# the token bytes besides letters and digits (RFC 9110 5.6.2 tchar)
+TCHAR_MARKS = b"!#$%&'*+-.^_`|~"
+VERSION_PREFIX = b"HTTP/1."
 MAX_HEX_DIGITS = 16
+STATUS_DIGITS = 3
 
 # model type name -> the fields http.atz reaches (for the docs: what `types` holds)
 MODEL_TYPES = ["Request", "Response", "Trailers", "ChunkHead", "Header", "HeaderLine", "EndOfHeaders"]
 VARIANTS = [("HeaderLine", "End"), ("HeaderLine", "Field")]
 
 
-def _delimited_string(m, scope, id_, delimiter):
+def _checked_string(m, scope, id_, delimiter, fn):
+    """The bytes up to `delimiter` as a string the node functions `<fn>_read`/`<fn>_write` check."""
     b = scope.serial().delimited_bytes(f"{id_}_bytes", delimiter)
-    return scope.string_utf8(id_, b.output()).output()
+    node = scope.custom(id_, "String", fn + "_read", fn + "_write")
+    m.connect(b.output(), node.input("raw"))
+    return node.output()
 
 
 def _struct(m, scope, id_, type_name, fields):
@@ -68,26 +79,21 @@ def schema(m):
         "request_obj",
         "Request",
         [
-            ("method", _delimited_string(m, s, "method", SP)),
-            ("target", _delimited_string(m, s, "target", SP)),
-            ("version", _delimited_string(m, s, "request_version", CRLF)),
+            ("method", _checked_string(m, s, "method", SP, "method")),
+            ("target", _checked_string(m, s, "target", SP, "target")),
+            ("version", _checked_string(m, s, "request_version", CRLF, "version")),
             ("headers", header_lines(m, s, "request_headers", False)),
         ],
     )
     s = m.scope("response", "response")
-    version = _delimited_string(m, s, "response_version", SP)
-    status_raw = s.serial().delimited_bytes("status_raw", SP)
-    status = s.custom("status", "u16", "status_read", "status_write")
-    m.connect(status_raw.output(), status.input("raw"))
     _struct(
         m,
         s,
         "response_obj",
         "Response",
         [
-            ("version", version),
-            ("status", status.output()),
-            ("reason", _delimited_string(m, s, "reason", CRLF)),
+            ("version", _checked_string(m, s, "response_version", SP, "version")),
+            ("status_reason", _checked_string(m, s, "status_reason", CRLF, "status_reason")),
             ("headers", header_lines(m, s, "response_headers", False)),
         ],
     )
@@ -151,6 +157,49 @@ class Fns(LlvmFns):
         e = self.e
         return self.and_(e.mb.operator_ge(x, self.u8(ord("0"))), e.mb.operator_le(x, self.u8(ord("9"))))
 
+    def between(self, x, lo_, hi_):
+        """Whether the byte `x` is from `lo_` to `hi_` (byte values)."""
+        e = self.e
+        return self.and_(e.mb.operator_ge(x, self.u8(lo_)), e.mb.operator_le(x, self.u8(hi_)))
+
+    def is_tchar(self, x):
+        """Whether the byte `x` is a token byte (RFC 9110 5.6.2)."""
+        return self.or_(
+            self.or_(self.between(x, ord("a"), ord("z")), self.between(x, ord("A"), ord("Z"))),
+            self.or_(self.is_digit(x), self.any_of(x, TCHAR_MARKS)),
+        )
+
+    def is_field_byte(self, x):
+        """Whether the byte `x` may be in a header value or a reason (RFC 9112: a tab, a space, visible ASCII or
+        obs-text): not a control byte (CR, LF and NUL among them) other than a tab."""
+        e = self.e
+        return self.or_(
+            e.eq(x, self.u8(ord("\t"))),
+            self.and_(e.mb.operator_ge(x, self.u8(0x20)), e.not_(e.eq(x, self.u8(0x7F)))),
+        )
+
+    def is_visible(self, x):
+        """Whether the byte `x` is visible ASCII (what a request target holds)."""
+        return self.between(x, 0x21, 0x7E)
+
+    def all_bytes(self, label, vec, start, test, detail):
+        """Statement: each byte of `vec` from `start` passes `test(byte)`, else the codec's failure `detail`."""
+        e = self.e
+        i = "__" + label
+        return self.for_range(
+            label, i, start, self.len_(vec), e.if_only(e.not_(test(self.at(vec, e.v(i)))), self.throw(detail))
+        )
+
+    def copied(self, label, src, start):
+        """Statements, then the expression: a new byte vec of the bytes of `src` from `start`."""
+        e = self.e
+        out = "__o" + label
+        return [
+            e.let(out, self.new_bytes()),
+            self.copy_range(out, src, label, start, self.len_(src)),
+            e.call_m0(e.v(out), "move"),
+        ]
+
     def hex_value(self, x, var):
         """Statements: `var` bound to the value of the hex digit `x`, or -1."""
         e = self.e
@@ -164,11 +213,79 @@ class Fns(LlvmFns):
         return [e.let(var, self.i32(-1)), between("0", "9", 0), between("a", "f", 10), between("A", "F", 10)]
 
 
+def _checked_fns(f, name, test, detail, empty_ok=False):
+    """The node functions `<name>_read`/`<name>_write` of a string: its bytes each passing `test`, not empty unless
+    `empty_ok`; the string itself the field."""
+    e = f.e
+    s, v = f.arg("inputs"), f.arg("value")
+    for suffix, kind, src in [("_read", READ, s), ("_write", WRITE, v)]:
+        stmts = [] if empty_ok else [e.if_only(e.eq(f.len_(src), f.i32(0)), f.throw(detail))]
+        f.func(
+            name + suffix,
+            kind,
+            f.valued(
+                "__m",
+                *stmts,
+                f.all_bytes("__c" + name, src, f.i32(0), test, detail),
+                *f.copied("__k" + name, src, f.i32(0)),
+            ),
+        )
+
+
 def functions(e):
     f = Fns(e, QUAL)
     s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
-    bad_name = "header names must be non-empty tokens (no whitespace, ':', CR or LF)"
-    # a header name: its first byte (the line's tag) put back before the rest
+    bad_name = "header names are tokens"
+    bad_value = "header values hold no control bytes but tabs"
+    _checked_fns(f, "method", f.is_tchar, "a method is a token")
+    _checked_fns(f, "target", f.is_visible, "a request target is visible ASCII")
+
+    # a version: HTTP/1.<digit>, case-sensitive
+    def version_ok(src):
+        test = e.eq(f.len_(src), f.i32(len(VERSION_PREFIX) + 1))
+        for i, c in enumerate(VERSION_PREFIX):
+            test = f.and_(test, e.eq(f.at(src, f.i32(i)), f.u8(c)))
+        return f.and_(test, f.is_digit(f.at(src, f.i32(len(VERSION_PREFIX)))))
+
+    for suffix, kind, src in [("_read", READ, s), ("_write", WRITE, v)]:
+        f.func(
+            "version" + suffix,
+            kind,
+            f.valued(
+                "__m",
+                e.if_only(e.not_(version_ok(src)), f.throw("a version is HTTP/1.<digit>")),
+                *f.copied("__kv", src, f.i32(0)),
+            ),
+        )
+    # a status line's rest: three digits, then nothing or one space and the reason
+    bad_status = "a status is three digits, then a space and the reason"
+    for suffix, kind, src in [("_read", READ, s), ("_write", WRITE, v)]:
+        f.func(
+            "status_reason" + suffix,
+            kind,
+            f.valued(
+                "__m",
+                e.if_only(e.mb.operator_lt(f.len_(src), f.i32(STATUS_DIGITS)), f.throw(bad_status)),
+                f.for_range(
+                    "__sd",
+                    "__i",
+                    f.i32(0),
+                    f.i32(STATUS_DIGITS),
+                    e.if_only(e.not_(f.is_digit(f.at(src, e.v("__i")))), f.throw(bad_status)),
+                ),
+                e.if_only(
+                    f.and_(
+                        e.mb.operator_gt(f.len_(src), f.i32(STATUS_DIGITS)),
+                        e.not_(e.eq(f.at(src, f.i32(STATUS_DIGITS)), f.u8(ord(" ")))),
+                    ),
+                    f.throw(bad_status),
+                ),
+                f.all_bytes("__sr", src, f.i32(STATUS_DIGITS + 1), f.is_field_byte, "a reason holds no control bytes"),
+                *f.copied("__ks", src, f.i32(0)),
+            ),
+        )
+    # a header name: its first byte (the line's tag) put back before the rest; a token (RFC 9112 5.1: whitespace
+    # before the colon is refused)
     f.func(
         "header_name_read",
         READ,
@@ -178,14 +295,7 @@ def functions(e):
             f.push(e.v("__out"), e.mb.field(s, e.n(0))),
             e.let("__rest", e.mb.field(s, e.n(1))),
             f.copy_range("__out", e.v("__rest"), "__nr", f.i32(0), f.len_(e.v("__rest"))),
-            # a name is a token: whitespace before the colon is refused (RFC 9112 5.1), as are CR and LF
-            f.for_range(
-                "__nv",
-                "__i",
-                f.i32(0),
-                f.len_(e.v("__out")),
-                e.if_only(f.any_of(f.at(e.v("__out"), e.v("__i")), NAME_FORBIDDEN), f.throw(bad_name)),
-            ),
+            f.all_bytes("__nv", e.v("__out"), f.i32(0), f.is_tchar, bad_name),
             e.call_m0(e.v("__out"), "move"),
         ),
     )
@@ -195,13 +305,7 @@ def functions(e):
         f.valued(
             "__m",
             e.if_only(e.eq(f.len_(v), f.i32(0)), f.throw(bad_name)),
-            f.for_range(
-                "__nc",
-                "__i",
-                f.i32(0),
-                f.len_(v),
-                e.if_only(f.any_of(f.at(v, e.v("__i")), NAME_FORBIDDEN), f.throw(bad_name)),
-            ),
+            f.all_bytes("__nc", v, f.i32(0), f.is_tchar, bad_name),
             e.let("__rest", f.new_bytes()),
             f.copy_range("__rest", v, "__nw", f.i32(1), f.len_(v)),
             e.tup(f.at(v, f.i32(0)), e.call_m0(e.v("__rest"), "move")),
@@ -213,6 +317,7 @@ def functions(e):
         READ,
         f.valued(
             "__m",
+            f.all_bytes("__vb", s, f.i32(0), f.is_field_byte, bad_value),
             e.let("__start", f.i32(0)),
             e.let("__end", f.len_(s)),
             f.while_(
@@ -238,13 +343,7 @@ def functions(e):
         WRITE,
         f.valued(
             "__m",
-            f.for_range(
-                "__vc",
-                "__i",
-                f.i32(0),
-                f.len_(v),
-                e.if_only(f.any_of(f.at(v, e.v("__i")), CRLF), f.throw("header values must not hold CR or LF")),
-            ),
+            f.all_bytes("__vc", v, f.i32(0), f.is_field_byte, bad_value),
             # one space after the colon, as messages are conventionally written (reading drops it)
             e.let("__out", f.new_bytes()),
             f.push(e.v("__out"), f.u8(ord(" "))),
@@ -254,63 +353,9 @@ def functions(e):
     )
     # the empty line ends the header lines
     f.func(f"{NAME}_line_is_end", DERIVE, e.match_of(cx, "__o", f.false(), p("End", f.true())))
-    # a status: three digits
-    f.func(
-        "status_read",
-        READ,
-        f.valued(
-            "__m",
-            e.if_only(e.not_(e.eq(f.len_(s), f.i32(3))), f.throw("a status is three digits")),
-            e.let("__n", f.n(0, "u16")),
-            f.for_range(
-                "__sd",
-                "__i",
-                f.i32(0),
-                f.i32(3),
-                e.let("__d", f.at(s, e.v("__i"))),
-                e.if_only(e.not_(f.is_digit(e.v("__d"))), f.throw("a status is three digits")),
-                e.mb.set(
-                    e.v("__n"),
-                    e.mb.operator_add(
-                        e.mb.operator_mul(e.v("__n"), f.n(10, "u16")),
-                        e.mb.operator_sub(f.wrap(e.v("__d"), "u16"), f.n(ord("0"), "u16")),
-                    ),
-                ),
-            ),
-            e.v("__n"),
-        ),
-    )
-    f.func(
-        "status_write",
-        WRITE,
-        f.valued(
-            "__m",
-            e.if_only(
-                f.or_(e.mb.operator_lt(v, f.n(100, "u16")), e.mb.operator_gt(v, f.n(999, "u16"))),
-                f.throw("a status is 100 to 999"),
-            ),
-            e.let("__out", f.new_bytes()),
-            f.push(
-                e.v("__out"),
-                f.wrap(e.mb.operator_add(e.mb.operator_div(v, f.n(100, "u16")), f.n(ord("0"), "u16")), "u8"),
-            ),
-            f.push(
-                e.v("__out"),
-                f.wrap(
-                    e.mb.operator_add(
-                        e.mb.operator_mod(e.mb.operator_div(v, f.n(10, "u16")), f.n(10, "u16")), f.n(ord("0"), "u16")
-                    ),
-                    "u8",
-                ),
-            ),
-            f.push(
-                e.v("__out"),
-                f.wrap(e.mb.operator_add(e.mb.operator_mod(v, f.n(10, "u16")), f.n(ord("0"), "u16")), "u8"),
-            ),
-            e.call_m0(e.v("__out"), "move"),
-        ),
-    )
-    # a chunk size line: hex digits up to an extension (`;`) or the end; too many digits do not fit a u64
+    # a chunk size line: hex digits, then optional whitespace before an extension (`;`, RFC 9112 7.1.1's BWS) or the
+    # end; too many digits do not fit a u64
+    bad_chunk = "a chunk size is hexadecimal digits, then nothing or an extension"
     f.func(
         "chunk_size_read",
         READ,
@@ -321,9 +366,9 @@ def functions(e):
             e.let("__i", f.i32(0)),
             f.while_(
                 "__cs",
-                f.and_(e.mb.operator_lt(e.v("__i"), f.len_(s)), e.not_(e.eq(f.at(s, e.v("__i")), f.u8(ord(";"))))),
+                e.mb.operator_lt(e.v("__i"), f.len_(s)),
                 *f.hex_value(f.at(s, e.v("__i")), "__d"),
-                e.if_only(e.mb.operator_lt(e.v("__d"), f.i32(0)), f.throw("a chunk size is hexadecimal digits")),
+                e.if_only(e.mb.operator_lt(e.v("__d"), f.i32(0)), e.mb.return_label("__cs")),
                 e.if_only(e.eq(e.v("__digits"), f.i32(MAX_HEX_DIGITS)), f.throw("a chunk size does not fit 64 bits")),
                 e.mb.set(
                     e.v("__n"),
@@ -332,7 +377,20 @@ def functions(e):
                 f.incr("__digits"),
                 f.incr("__i"),
             ),
-            e.if_only(e.eq(e.v("__digits"), f.i32(0)), f.throw("a chunk size is hexadecimal digits")),
+            e.if_only(e.eq(e.v("__digits"), f.i32(0)), f.throw(bad_chunk)),
+            e.let("__ws", f.i32(0)),
+            f.while_(
+                "__cb",
+                f.and_(e.mb.operator_lt(e.v("__i"), f.len_(s)), f.is_blank(f.at(s, e.v("__i")))),
+                f.incr("__i"),
+                f.incr("__ws"),
+            ),
+            # past the digits: the end (no whitespace before it) or an extension
+            e.if_else(
+                e.eq(e.v("__i"), f.len_(s)),
+                e.if_only(e.mb.operator_gt(e.v("__ws"), f.i32(0)), f.throw(bad_chunk)),
+                e.if_only(e.not_(e.eq(f.at(s, e.v("__i")), f.u8(ord(";")))), f.throw(bad_chunk)),
+            ),
             e.v("__n"),
         ),
     )

@@ -1,9 +1,14 @@
 """The check of http-test.att (`at test`; $OUT holds the built app): runs the app's server and client against real
-sockets. A Python HTTP server (HTTP/1.0 responses with a Content-Length) serves a 1000 byte file for the app's
-client to fetch (`peer done 0`); the app's own client reports `client done 0`. Raw requests to the app's server
-check keep-alive and pipelining, bodies by length and chunked (with trailers), HEAD, 204, HTTP/1.0 closing, a
-malformed head (400) and an oversized one (431, the connection closed), and an idle connection dropped at the
-deadline; the server exits 0 on SIGTERM."""
+sockets. A Python peer serves the app's client `/data.bin` (1000 bytes, HTTP/1.0 with a Content-Length), `/close`
+(a body running until it closes) and `/nosp` (a status line without the space before an empty reason): `peer done
+0`; the app's own client reports `client done 0` and `errors done 0` (its failures checked by error kind). Raw
+requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies by length (larger than the
+app's buffer too: the rest discarded) and chunked (with trailers, an extension after whitespace), HEAD, 204,
+HTTP/1.0 closing, heads split over packets, and refusals (400 and the connection closed): garbage, a header name
+with a space, a bad, duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another
+coding, an HTTP/1.1 request without `Host` or any with two, CR or LF in the request line, a bad version,
+malformed chunk sizes; an oversized head is 431; an idle connection, a body stalled past the deadline and one cut by
+EOF are dropped without the server failing; the server exits 0 on SIGTERM."""
 
 import os
 import shutil
@@ -13,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import socketserver
 import threading
 import time
 
@@ -105,31 +111,84 @@ def connect(port):
     return Conn(port)
 
 
+CLOSE_BODY = b"until the peer closes\n"
+DATA = bytes(i % 251 for i in range(1000))
+
+
+class Peer(socketserver.BaseRequestHandler):
+    """The peer the app's client fetches from: one request per connection, then the connection closed."""
+
+    def handle(self):
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.request.recv(65536)
+            if not chunk:
+                return
+            buf += chunk
+        target = buf.split(b" ")[1]
+        if target == b"/data.bin":
+            out = b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(DATA) + DATA
+        elif target == b"/close":
+            out = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + CLOSE_BODY
+        elif target == b"/nosp":
+            out = b"HTTP/1.1 200\r\nContent-Length: 2\r\n\r\nok"
+        else:
+            out = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+        self.request.sendall(out)
+
+
+class PeerServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def refused(port, data, what, pause=0.0):
+    """`data` (bytes, or a list of parts sent `pause` apart) is answered 400 and the connection closed."""
+    with connect(port) as s:
+        for part in data if isinstance(data, list) else [data]:
+            s.sendall(part)
+            time.sleep(pause)
+        try:
+            st, h, b = s.response()
+        except (EOFError, ConnectionResetError) as err:
+            check(False, "%s: no response (%r)" % (what, err))
+            return
+        check(st == 400 and s.closed(), "%s is 400 and closed: %r" % (what, st))
+
+
+def dropped(port, data, what, eof):
+    """`data` (a head and part of its body) gets no response; the connection is dropped (at the deadline, or at
+    once when `eof` shuts the write side)."""
+    with connect(port) as s:
+        s.sendall(data)
+        if eof:
+            s.s.shutdown(socket.SHUT_WR)
+        t0 = time.monotonic()
+        try:
+            got = s.s.recv(100)
+        except ConnectionResetError:
+            got = b""
+        waited = time.monotonic() - t0
+    check(got == b"", "%s: no response: %r" % (what, got))
+    limit = 0.8 * TIMEOUT_MS / 1000 if eof else TIMEOUT_MS / 1000 * 4
+    check(
+        waited < limit if eof else TIMEOUT_MS / 1000 * 0.8 < waited < limit, "%s: dropped after %.2fs" % (what, waited)
+    )
+
+
 root = tempfile.mkdtemp(prefix="http-test-")
 app = root + "-app"
 shutil.copy(os.path.join(OUT, "app"), app)
 os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR)
-with open(os.path.join(root, "data.bin"), "wb") as f:
-    f.write(bytes(i % 251 for i in range(1000)))
-
-peer_port = free_port()
-peer = subprocess.Popen(
-    [sys.executable, "-m", "http.server", str(peer_port), "--bind", "127.0.0.1", "--directory", root],
-    stdout=subprocess.DEVNULL,
-    stderr=subprocess.DEVNULL,
-)
-deadline = time.monotonic() + 10
-while time.monotonic() < deadline:
-    try:
-        socket.create_connection(("127.0.0.1", peer_port), timeout=1).close()
-        break
-    except OSError:
-        time.sleep(0.05)
+peer = PeerServer(("127.0.0.1", 0), Peer)
+peer_port = peer.server_address[1]
+threading.Thread(target=peer.serve_forever, daemon=True).start()
+dead_port = free_port()
 
 proc = subprocess.Popen(
     [app],
     cwd=root,
-    env={**os.environ, "PEER_PORT": str(peer_port), "HTTP_TIMEOUT_MS": str(TIMEOUT_MS)},
+    env={**os.environ, "PEER_PORT": str(peer_port), "DEAD_PORT": str(dead_port), "HTTP_TIMEOUT_MS": str(TIMEOUT_MS)},
     stdout=subprocess.PIPE,
 )
 lines = []
@@ -142,7 +201,7 @@ def pump():
         lines.append(line.decode())
         if line.startswith(b"listening on"):
             listening.set()
-        if line.startswith(b"peer done"):
+        if line.startswith(b"errors done"):
             done.set()
 
 
@@ -182,7 +241,12 @@ try:
         st, h, b = s.response()
         check(b == b"POST /echo\nHost: x\nTransfer-Encoding: chunked\nabcde", "echo of a chunked body: %r" % b)
         # a chunked body split over packets
-        for part in [b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n", b"wx", b"yz\r\n0\r\n", b"\r\n"]:
+        for part in [
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n",
+            b"wx",
+            b"yz\r\n0\r\n",
+            b"\r\n",
+        ]:
             s.sendall(part)
             time.sleep(0.05)
         st, h, b = s.response()
@@ -203,7 +267,7 @@ try:
         check(st == 200 and b == b"hello\n", "HTTP/1.0 request")
         check(s.closed(), "HTTP/1.0 connection closed")
     with connect(port) as s:
-        s.sendall(b"GET /hello HTTP/1.1\r\nConnection: close\r\n\r\n")
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         st, h, b = s.response()
         check(st == 200 and s.closed(), "Connection: close honoured")
 
@@ -213,17 +277,129 @@ try:
         st, h, b = s.response()
         check(st == 400 and s.closed(), "garbage is 400 and closed: %r" % st)
     with connect(port) as s:
-        s.sendall(b"GET /hello HTTP/1.1\r\nBad Name: x\r\n\r\n")
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nBad Name: x\r\n\r\n")
         st, h, b = s.response()
         check(st == 400, "a header name with a space is 400: %r" % st)
     with connect(port) as s:
-        s.sendall(b"GET /hello HTTP/1.1\r\nX: " + b"a" * 20000 + b"\r\n\r\n")
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nX: " + b"a" * 20000 + b"\r\n\r\n")
         st, h, b = s.response()
         check(st == 431 and s.closed(), "an oversized head is 431 and closed: %r" % st)
     with connect(port) as s:
-        s.sendall(b"POST /echo HTTP/1.1\r\nContent-Length: abc\r\n\r\n")
+        s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\n\r\n")
         st, h, b = s.response()
         check(st == 400, "a bad Content-Length is 400: %r" % st)
+
+    # a body larger than the app's buffer: the rest discarded, the connection serving the next request
+    with connect(port) as s:
+        big = 100000
+        s.sendall(b"POST /hello HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % big + b"z" * big)
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        st1, _, b1 = s.response()
+        st2, _, b2 = s.response()
+        check(
+            st1 == 200 and b1 == b"hello\n" and st2 == 200 and b2 == b"hello\n",
+            "body past the buffer: %r %r" % (st1, st2),
+        )
+    # a chunked body past the buffer, discarded too
+    with connect(port) as s:
+        chunk = b"y" * 30000
+        s.sendall(
+            b"POST /hello HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+            + (b"%x\r\n" % len(chunk) + chunk + b"\r\n") * 4
+            + b"0\r\n\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n"
+        )
+        st1, _, _ = s.response()
+        st2, _, b2 = s.response()
+        check(st1 == 200 and st2 == 200 and b2 == b"hello\n", "chunked body past the buffer: %r %r" % (st1, st2))
+
+    # Content-Length: the same number repeated (a list, or two headers) is one length
+    with connect(port) as s:
+        s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3, 3\r\nContent-Length: 3\r\n\r\nabc")
+        st, h, b = s.response()
+        check(st == 200 and b.endswith(b"\nabc"), "a repeated equal Content-Length: %r %r" % (st, b))
+    refused(
+        port,
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd",
+        "differing Content-Lengths",
+    )
+    refused(
+        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3, 4\r\n\r\nabcd", "a differing Content-Length list"
+    )
+    refused(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\nabc", "a signed Content-Length")
+    refused(
+        port,
+        b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "Content-Length with Transfer-Encoding",
+    )
+    refused(
+        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", "another coding"
+    )
+    refused(
+        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n", "chunked twice"
+    )
+    # Host (RFC 9112 3.2): exactly one in HTTP/1.1, at most one in HTTP/1.0
+    refused(port, b"GET /hello HTTP/1.1\r\n\r\n", "an HTTP/1.1 request without Host")
+    refused(port, b"GET /hello HTTP/1.1\r\nHost: x\r\nHost: y\r\n\r\n", "two Host headers")
+    refused(port, b"GET /hello HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n", "two Host headers in HTTP/1.0")
+    with connect(port) as s:
+        s.sendall(b"GET /hello HTTP/1.1\r\nhOsT: x\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and b == b"hello\n", "Host matched case-insensitively: %r" % st)
+    # CR or LF inside the request line, bad versions
+    refused(port, b"G\rET /hello HTTP/1.1\r\nHost: x\r\n\r\n", "CR in the method")
+    refused(port, b"GET /hel\nlo HTTP/1.1\r\nHost: x\r\n\r\n", "LF in the target")
+    refused(port, b"GET /hel\rlo HTTP/1.1\r\nHost: x\r\n\r\n", "CR in the target")
+    refused(port, b"GET /hello HTTP/1.1\rX\r\nHost: x\r\n\r\n", "CR in the version")
+    refused(port, b"GET /hello X-Bad: a\r\nb HTTP/1.1\r\nHost: x\r\n\r\n", "a header in the request line")
+    for version in [b"HTTP/2.0", b"http/1.1", b"HTTP/1.1x", b"HTTP/1.", b"HTTP/11"]:
+        refused(port, b"GET /hello " + version + b"\r\nHost: x\r\n\r\n", "version %r" % version)
+    refused(port, b"GET /hello HTTP/1.1\r\nHost: x\r\nX: a\rb\r\n\r\n", "a bare CR in a header value")
+    # chunk sizes: whitespace before an extension is allowed, nothing else after the digits
+    with connect(port) as s:
+        s.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3 ;a=b\r\nabc\r\n0\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and b.endswith(b"\nabc"), "a chunk size with whitespace before its extension: %r %r" % (st, b))
+    for size in [b"zz", b"3 4", b"", b"3 ", b"-3", b"1" * 17, b"0x3"]:
+        refused(
+            port,
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" + size + b"\r\nabc\r\n0\r\n\r\n",
+            "chunk size %r" % size,
+        )
+
+    # Connection: a comma list of tokens, case-insensitive
+    with connect(port) as s:
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: keep-alive, Close\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and s.closed(), "Connection: keep-alive, Close closes")
+    with connect(port) as s:
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: foo\r\nConnection: bar ,close\r\n\r\n")
+        st, h, b = s.response()
+        check(st == 200 and s.closed(), "close in a second Connection header closes")
+    with connect(port) as s:
+        s.sendall(b"GET /hello HTTP/1.0\r\nConnection: foo, Keep-Alive\r\n\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        st1, _, _ = s.response()
+        st2, _, b2 = s.response()
+        check(st1 == 200 and st2 == 200 and b2 == b"hello\n", "HTTP/1.0 with Keep-Alive in a list stays open")
+    with connect(port) as s:
+        s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\nConnection: closed\r\n\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
+        st1, _, _ = s.response()
+        st2, _, _ = s.response()
+        check(st1 == 200 and st2 == 200, "Connection: closed is not close")
+
+    # a head split over packets, inside its request line and a header
+    with connect(port) as s:
+        for part in [b"GE", b"T /hel", b"lo HTTP/1", b".1\r\nHo", b"st: x\r", b"\n", b"\r\n"]:
+            s.sendall(part)
+            time.sleep(0.05)
+        st, h, b = s.response()
+        check(st == 200 and b == b"hello\n", "a head over several packets: %r" % st)
+
+    # a body stalled past the deadline, and one cut by the peer's EOF: dropped, the server running on
+    dropped(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc", "a stalled body", False)
+    dropped(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc", "a body cut by EOF", True)
+    dropped(
+        port, b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab", "a chunk cut by EOF", True
+    )
 
     # an idle connection is dropped at the deadline
     with connect(port) as s:
@@ -233,9 +409,10 @@ try:
     check(idle == b"" and TIMEOUT_MS / 1000 * 0.8 < waited < TIMEOUT_MS / 1000 * 4, "idle dropped: %.2fs" % waited)
 
     check(done.wait(30), "the client finishes")
-    client_lines = [line for line in lines if line.startswith(("client", "peer", "check failed"))]
+    client_lines = [line for line in lines if line.startswith(("client", "peer", "errors", "check failed"))]
     check("client done 0\n" in lines, "the client's checks pass: %r" % client_lines)
     check("peer done 0\n" in lines, "the client's checks against the peer pass: %r" % client_lines)
+    check("errors done 0\n" in lines, "the client's failures have their kinds: %r" % client_lines)
     check(proc.poll() is None, "the server still runs")
     proc.send_signal(signal.SIGTERM)
     try:
@@ -246,8 +423,7 @@ try:
 finally:
     proc.kill()
     proc.wait()
-    peer.kill()
-    peer.wait()
+    peer.shutdown()
     shutil.rmtree(root)
     os.remove(app)
 
