@@ -141,13 +141,10 @@ def module(e):
             ),
         ),
         e.let("tex", C0("cv_tex_new")),
-        C0(
-            "cv_tex_set",
-            v("tex"),
-            e.n(2),
-            e.n(2),
-            k.gptr("pixels"),
-        ),
+        # the pixels copied into a byte vec the texture upload borrows
+        e.let("px", k.call("bytes_new", e.tup())),
+        k.m(v("px"), "extend", k.str_of(k.gptr("pixels"), e.n(len(PIXELS)))),
+        C0("cv_tex_set", v("tex"), e.n(2), e.n(2), v("px")),
     )
     fields = {name: k.m(v(name), "move", e.tup()) for name in ["cv", "tex"]}
     # the frame draws with every vector-layer call: the circle and line, a rectangle outline, a filled polygon (the

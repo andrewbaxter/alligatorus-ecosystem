@@ -31,7 +31,8 @@ y0, x1, y1, alpha)` (a texture over a world rectangle, premultiplied RGBA, mipma
 `cv_style(cv, alpha, width)` (`width` in CSS pixels whatever the zoom) and `cv_line`, `cv_circle(cv, x, y, r,
 fill)` (`fill` a bool: filled, else stroked), `cv_move`/`cv_line_to`/`cv_stroke` (a path). Textures
 (`WebGLTexture` handles: `tex_t`, `tex_own`, `tex_raw`): `cv_tex_new(cv)` (owned),
-`cv_tex_set(cv, tex, w, h, ptr)` (RGBA8 rows at `ptr`, a `ptr(u8)`, top row first).
+`cv_tex_set(cv, tex, w, h, px)` (RGBA8 rows, top row first: `px` a borrowed `bytes` of exactly `w * h * 4` bytes,
+any other length traps) and `cv_tex_sub(cv, tex, x, y, w, h, px)` (a rectangle at (x, y) replaced, `px` the same).
 
 The view: `cv_wx(cv, ev)` and `cv_wy(cv, ev)` are a pointer event's world position; `cv_scale(cv)`; `cv_fit(cv,
 rect)` fits an extent (`rect_opt_t`: an option of `rect_t`, `(x0, y0, x1, y1)`; a component's `*_extent` yields
@@ -350,7 +351,7 @@ def module(e):
             "cblend_difference",
             "f64s_ref",
         ]
-        + ["bytes_t", "bytes_mut", "bytes_new", "opt_f64_some", "opt_f64_none"],
+        + ["bytes_t", "bytes_ref", "bytes_mut", "bytes_new", "opt_f64_some", "opt_f64_none"],
     )
     # the canvas's options: its background, the world units per CSS pixel at scale 1 and the blend of the grid and
     # vector layers over the picture
@@ -1069,13 +1070,23 @@ def module(e):
             e.ret(k.m(v("tex"), "move", e.tup())),
         ),
     )
+
+    def px_checked():
+        """Statements binding `n` to the byte length of `w` by `h` RGBA8 pixels; `px` holding another traps (the GL
+        call reads exactly `n` bytes from it)."""
+        return [
+            e.let("n", k.mul(k.mul(v("w"), v("h")), e.n(4))),
+            k.if_(k.ne(e.fld(v("px"), "len"), v("n")), trap(e)),
+        ]
+
     k.dep(
         x,
         "cv_tex_set",
-        ["cv", "tex", "w", "h", "ptr"],
-        ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_pu8"],
+        ["cv", "tex", "w", "h", "px"],
+        ["cv_mut", "tex_ref", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
         e.seq(
+            *px_checked(),
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_tex_image",
@@ -1090,10 +1101,7 @@ def module(e):
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(
-                        v("ptr"),
-                        k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
-                    ),
+                    e.tup(e.fld(v("px"), "data"), k.m(v("n"), "wrap", k.lo("t_u32"))),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
@@ -1104,10 +1112,11 @@ def module(e):
     k.dep(
         x,
         "cv_tex_sub",
-        ["cv", "tex", "x", "y", "w", "h", "ptr"],
-        ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_i32", "t_i32", "t_pu8"],
+        ["cv", "tex", "x", "y", "w", "h", "px"],
+        ["cv_mut", "tex_ref", "t_i32", "t_i32", "t_i32", "t_i32", "bytes_ref"],
         "t_void",
         e.seq(
+            *px_checked(),
             k.call("g_bind_tex", gl(), K("TEXTURE_2D"), k.call("tex_some", v("tex"))),
             k.call(
                 "g_tex_sub",
@@ -1122,10 +1131,7 @@ def module(e):
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(
-                        v("ptr"),
-                        k.m(k.mul(k.mul(v("w"), v("h")), e.n(4)), "wrap", k.lo("t_u32")),
-                    ),
+                    e.tup(e.fld(v("px"), "data"), k.m(v("n"), "wrap", k.lo("t_u32"))),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),

@@ -1162,7 +1162,7 @@ def module(e):
             k.m(v("buf"), "clear", e.tup()),
             *[k.m(v("buf"), "push", e.mb.as_(e.n(255), k.lo("t_u8"))) for _ in range(4)],
             e.let("tex", C("cv_tex_new", v("cv"))),
-            C("cv_tex_set", v("cv"), v("tex"), e.n(1), e.n(1), e.fld(v("buf"), "data")),
+            C("cv_tex_set", v("cv"), v("tex"), e.n(1), e.n(1), v("buf")),
             e.ret(k.m(v("tex"), "move", e.tup())),
         ),
     )
@@ -1249,7 +1249,7 @@ def module(e):
                                 k.m(v("texs"), "at", v("i")),
                                 v("tw"),
                                 v("th"),
-                                e.fld(v("tilebuf"), "data"),
+                                v("tilebuf"),
                             ),
                             C(
                                 "cv_tex_sub",
@@ -1259,7 +1259,7 @@ def module(e):
                                 e.fld(v("r"), "y0"),
                                 v("rw"),
                                 v("rh"),
-                                e.fld(v("tilebuf"), "data"),
+                                v("tilebuf"),
                             ),
                         ),
                     ),
