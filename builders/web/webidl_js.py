@@ -1063,10 +1063,10 @@ def _finish(e, rk, ret_out, r):
 
 
 def _hook_gen(e, x):
-    """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global) from its
-    parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
-    converted into an `any` array, the member reached and called, set or constructed through `Reflect`, the result
-    converted."""
+    """`wjhook`: the body of a member hook (an operation, a getter, a setter, a constructor, the global, a cast) from
+    its parameters: the receiver (the handle's object, or the interface's constructor on `globalThis`), the arguments
+    converted into an `any` array, the member reached and called, set or constructed through `Reflect` (a cast tests
+    the interface's prototype against its argument's), the result converted."""
     sig = tm.in_(e, "sig")
 
     def S(field):
@@ -1211,6 +1211,46 @@ def _hook_gen(e, x):
                 e.mb.set(
                     e.fld(e.v("r_opt"), "v"),
                     e.opt_some(e.mb.types_cve(), e.v("recv_v")),
+                ),
+            ),
+            # a cast (the receiver is `globalThis`): the argument when the interface's prototype is on its prototype
+            # chain (`Object.prototype.isPrototypeOf`, what `instanceof` tests), else null
+            e.if_only(
+                variant_is(e, e.v("kind"), "cast"),
+                e.mb.set(
+                    e.fld(e.v("r_opt"), "v"),
+                    e.opt_some(
+                        e.mb.types_cve(),
+                        staged_in(
+                            e,
+                            e.if_else(
+                                _any_cast(
+                                    e,
+                                    reflect(
+                                        "reflect_apply",
+                                        reflect(
+                                            "reflect_get",
+                                            reflect(
+                                                "reflect_get",
+                                                reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, e.s("Object"))),
+                                                _lit(e, e.s("prototype")),
+                                            ),
+                                            _lit(e, e.s("isPrototypeOf")),
+                                        ),
+                                        reflect(
+                                            "reflect_get",
+                                            reflect("reflect_get", graft(e, e.v("recv_v")), _lit(e, S("iface"))),
+                                            _lit(e, e.s("prototype")),
+                                        ),
+                                        graft(e, e.v("args_v")),
+                                    ),
+                                    _T(e, "bool"),
+                                ),
+                                e.call(e.fld(graft(e, e.v("args_v")), "at"), e.mb.as_(e.n(0), _T(e, "number"))),
+                                _nullish(e, "null"),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             e.match_of(

@@ -1,27 +1,29 @@
 """webidl-llvm.atz: WebIDL binding hooks for the llvm target compiled for wasm32 (wasm imports from the `webidl`
 module).
 
-Handles are typed by interface: `handle(name)` yields `{raw, type, own}` for an interface name (`handle_any()` for any
-handle: unions, mixins, callbacks and strings JS hands over as handles). `raw` is the handle as a plain value, an
-i32 by representation that converts only to its ancestors in the spec's inheritance (`Element` passes where a
-`Node` is expected, never the reverse: a downcast is the explicit `h as i32 as handle("X").raw`) and to i32; `type`
-is destructor.atz's owned type over it, whose destroy function is the `webidl.release` import (webidl-js.atz frees
-the table slot), and `own` its adopting type. A hook's parameters take the raw handle of their interface (a
-borrowed use: an owned handle's binding converts through its reference); a hook returning a handle yields an owned
-one of the returned interface, released when the binding holding it is dropped (a handle kept for the app's lifetime
-is held where the app keeps its state: a global static block holding an option of it). A string or buffer argument is
-two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one tuple type. An optional or nullable argument is an
-option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option of an option when both),
-the import taking the option's pair: `handle(name)` yields `opt` (the option of the raw handle), `some` (a const
-function making one from an owned handle or a borrow of one: the handle as the plain value it is at the boundary, as a
-hook argument of the handle type is) and `none` for them; a scalar's or bytes' option is option-llvm.atz's own. A hook
-whose result is nullable yields an option of the result (an owned option over an owned handle or string handle, an
-option of the scalar otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes
-the owned callback by move (closure-llvm.atz's `callback_of`: an owned callable as the triple of its call function's
-pointer, its object pointer and its destroy's pointer), whose call function type must be the callback's signature behind
-the object pointer (its optional or nullable arguments options likewise), and yields the owned handle of the callback's
-name, which owns the closure: the JS side holds the destroy with the handle's slot and calls it when the handle is
-released (webidl-js.atz).
+Handles are typed by interface: `handle(name)` yields `{raw, type, ...}` for an interface name (`handle_any()` for any
+handle: unions, mixins, callbacks and strings JS hands over as handles). `raw` is the handle as a plain value, an i32 by
+representation that converts only to its ancestors in the spec's inheritance (`Element` passes where a `Node` is
+expected, never the reverse) and to i32, and is made from nothing: no value (an i32, an ancestor's handle) converts into
+it. `type` is destructor.atz's owned type over it, whose destroy function is the `webidl.release` import (webidl-js.atz
+frees the table slot); its adopting type stays in this module, so a handle exists only as a hook made it. A hook's
+parameters take the raw handle of their interface (a borrowed use: an owned handle's binding converts through its
+reference); a hook returning a handle yields an owned one of the returned interface, released when the binding holding
+it is dropped (a handle kept for the app's lifetime is held where the app keeps its state: a global static block holding
+an option of it). The downcast is a hook: `cast({iface})` takes any handle and yields an option of a new owned handle of
+`iface` (none when the handle's object does not implement the interface: JS tests its prototype chain), the argument
+staying the caller's. A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one
+tuple type. An optional or nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_t` for a
+string or buffer; an option of an option when both), the import taking the option's pair: `handle(name)` yields `opt`
+(the option of the raw handle), `some` (a const function making one from an owned handle or a borrow of one: the handle
+as the plain value it is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or
+bytes' option is option-llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
+over an owned handle or string handle, an option of the scalar otherwise), the import returning the option's pair; it is
+read with `match`. A callback hook takes the owned callback by move (closure-llvm.atz's `callback_of`: an owned callable
+as the triple of its call function's pointer, its object pointer and its destroy's pointer), whose call function type
+must be the callback's signature behind the object pointer (its optional or nullable arguments options likewise), and
+yields the owned handle of the callback's name, which owns the closure: the JS side holds the destroy with the handle's
+slot and calls it when the handle is released (webidl-js.atz).
 """
 
 from .. import target_mb as tm
@@ -41,6 +43,7 @@ from ..target_mb import (
     bool_t,
     boundary_arg,
     call_result,
+    callable_type,
     can_cast_from_self,
     cast_from_self,
     cast_to_panic,
@@ -95,7 +98,6 @@ from ..target_mb import (
     ty,
     ty_desc,
     type_aspect,
-    type_can_cast_from,
     unwrap_cve_m,
     must_ok,
     unwrap_m,
@@ -162,8 +164,8 @@ WPARAM_TYPES = [
 WRET_TYPES = [("void", "t_void"), ("str", "t_i32")] + WPARAM_TYPES
 
 
-def _kind_is(e, kind):
-    return variant_is(e, in_(e, "kind"), kind)
+def _kind_is(e, *kinds):
+    return variant_is(e, in_(e, "kind"), *kinds)
 
 
 def _kind_type(e, kind, pairs, what):
@@ -287,7 +289,6 @@ def _handle_result(e):
             e,
             ("raw", e.v("raw")),
             ("type", e.fld(e.v("hr"), "type")),
-            ("own", e.fld(e.v("hr"), "own")),
             ("ref", e.fld(e.v("hr"), "ref")),
             ("mut", e.fld(e.v("hr"), "mut")),
             ("opt", e.fld(e.v("optr"), "type")),
@@ -357,11 +358,56 @@ def _some_type(e, x):
     )
 
 
+def _name_arg(e, what):
+    """Host statements of a const function `what` taking an interface name: `name`, the constant string argument."""
+    return [
+        e.let("argv", a(e, "argument")),
+        e.if_only(
+            e.not_(cve_has(e, e.v("argv"))),
+            ret_m(e, err_cve(e, loc(e), what + ": argument has no value")),
+        ),
+        e.if_only(
+            e.not_(
+                has_b(
+                    e,
+                    xx(e),
+                    cve_type(e, e.v("argv")),
+                    e.mb.eval_aspect_string_const(),
+                )
+            ),
+            ret_m(
+                e,
+                err_cve(
+                    e,
+                    loc(e),
+                    what + ": the interface name must be a constant string",
+                ),
+            ),
+        ),
+        e.let(
+            "name",
+            bim(
+                e,
+                e.mb.eval_aspect_string_const(),
+                "get",
+                lookup_v(
+                    e,
+                    xx(e),
+                    cve_type(e, e.v("argv")),
+                    e.mb.eval_aspect_string_const(),
+                ),
+                cve_value(e, e.v("argv")),
+            ),
+        ),
+    ]
+
+
 def _handle_fn(e, x):
-    """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type, own,
-    ref, mut, opt, some, none}`: the raw handle type (one per name: any two are the same type), destructor.atz's
-    owned type over it (destroyed by the release import), its adopting and borrow types, and the raw handle's option
-    with its constructors."""
+    """`webidl.handle(name)`: a const function yielding the handle types of the interface `name`, `{raw, type, ref,
+    mut, opt, some, none}`: the raw handle type (one per name: any two are the same type), destructor.atz's owned type
+    over it (destroyed by the release import), its borrow types, and the raw handle's option with its constructors.
+    The adopting type stays here: a handle is made only by a hook (`wi_adopt`), which `adopt_of(name)` (this module's
+    own, not exported) yields for a hook made outside one (the global's)."""
     const_fn(
         e,
         x,
@@ -369,47 +415,22 @@ def _handle_fn(e, x):
         "webidl.handle",
         body(
             e,
-            e.let("argv", a(e, "argument")),
-            e.if_only(
-                e.not_(cve_has(e, e.v("argv"))),
-                ret_m(e, err_cve(e, loc(e), "webidl.handle: argument has no value")),
-            ),
-            e.if_only(
-                e.not_(
-                    has_b(
-                        e,
-                        xx(e),
-                        cve_type(e, e.v("argv")),
-                        e.mb.eval_aspect_string_const(),
-                    )
-                ),
-                ret_m(
-                    e,
-                    err_cve(
-                        e,
-                        loc(e),
-                        "webidl.handle: the interface name must be a constant string",
-                    ),
-                ),
-            ),
-            e.let(
-                "name",
-                bim(
-                    e,
-                    e.mb.eval_aspect_string_const(),
-                    "get",
-                    lookup_v(
-                        e,
-                        xx(e),
-                        cve_type(e, e.v("argv")),
-                        e.mb.eval_aspect_string_const(),
-                    ),
-                    cve_value(e, e.v("argv")),
-                ),
-            ),
+            *_name_arg(e, "webidl.handle"),
             e.let("raw", _raw_of(e, e.opt_some(str_(e), e.v("name")))),
             e.let("hr", _handle_types(e, e.opt_some(str_(e), e.v("name")))),
             *_handle_result(e),
+        ),
+        d="d_ops",
+    )
+    const_fn(
+        e,
+        x,
+        "adopt_of_b",
+        "webidl.adopt_of",
+        body(
+            e,
+            *_name_arg(e, "webidl.adopt_of"),
+            const_result(e, ("adopt", _handle_adopter(e, e.opt_some(str_(e), e.v("name"))))),
         ),
         d="d_ops",
     )
@@ -433,8 +454,8 @@ def _handle_fn(e, x):
 def _raw_type(e, x):
     """`wi_raw`: a handle of an interface as a plain value: an i32 by representation (`under`) that converts to i32
     and to the raw handle of any ancestor interface (the spec's `parent` chain; the any handle, name none, is above
-    all), and is made from an i32 (the explicit adoption of a handle read from a cell) or from an ancestor's handle
-    (a downcast). Two are the same type when their names are."""
+    all), and is made from nothing else: a handle value comes only from an import (`wi_adopt`). Two are the same type
+    when their names are."""
     desc = "webidl handle"
     def_iface(e, x, "wi_raw_m", p("name", _opt_str(e)))
     def_obj(
@@ -502,67 +523,10 @@ def _raw_type(e, x):
             ],
             type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
         ),
-        # From itself, its under type (i32) and whatever i32 takes (a constant literal: the null handle `0`), and from
-        # the handle of an ancestor interface (a downcast, explicit in the source).
-        body(
-            e,
-            e.if_only(
-                has(e, xx(e), a(e, "source_type"), "wi_raw_m"),
-                e.seq(
-                    e.let(
-                        "sn",
-                        e.match_of(
-                            acc(e, xx(e), a(e, "source_type"), "wi_raw_m", "name"),
-                            "n",
-                            None,
-                            p("some", e.v("n")),
-                            p("none", ret_m(e, e.mb.as_(e.b(True), bool_t(e)))),
-                        ),
-                    ),
-                    e.foreach(
-                        in_(e, "ancestors"),
-                        "an",
-                        e.if_only(
-                            e.eq(e.v("an"), e.v("sn")),
-                            ret_m(e, e.mb.as_(e.b(True), bool_t(e))),
-                        ),
-                    ),
-                ),
-            ),
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    or_b(
-                        e,
-                        is_equal(e, xx(e), in_(e, "under"), a(e, "source_type")),
-                        type_can_cast_from(e, xx(e), loc(e), in_(e, "under"), a(e, "source_type")),
-                    ),
-                )
-            ),
-        ),
-        # A runtime value retagged (values.atz): a handle is a wasm i32 value (a constant becomes one first).
-        body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
-            ),
-            e.let(
-                "uv",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "cv"))),
-            ),
-            e.if_only(
-                e.not_(
-                    e.call(
-                        e.lower(e.fld(e.v("values"), "is_runtime_value")),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("uv"))),
-                    )
-                ),
-                ret_m(e, err_cve(e, loc(e), desc + ": only runtime values can become one")),
-            ),
-            e.ret(ok_cve(e, retag_values(e, e.v("uv"), outer(e)))),
-        ),
+        # From itself only: an i32 never becomes a handle, nor an ancestor's handle a descendant's (the checked
+        # downcast is the `cast` hook kind, a new handle the JS side made after testing the object's interface).
+        can_cast_from_self(e),
+        cast_from_self(e),
         body(
             e,
             e.if_only(
@@ -604,6 +568,52 @@ def _raw_type(e, x):
     )
     handle_binding(e, x, "wi_raw_b", desc + " binding")
     handle_binds(e, x, "wi_raw", "under", "wi_raw_b", desc)
+
+
+def _adopt_type(e, x):
+    """`wi_adopt{under, via, own}`: what a hook makes of an import's result, a callable of this module only (an app
+    never turns a value into a handle): its argument converted to `under` (the boundary's type), a runtime value
+    viewed as `via` (values.atz's retag: the raw handle type of the result's interface, an i32 by representation),
+    then converted to `own` (the handle's adopting type: the result is the owned handle). A scalar result is all three
+    its own type."""
+    callable_type(
+        e,
+        x,
+        "wi_adopt",
+        e.cat(e.s("webidl adopt "), ty_desc(e, in_(e, "own"))),
+        [p("under", ty(e)), p("via", ty(e)), p("own", ty(e))],
+        None,
+        "wiebinding",
+        [
+            e.let("uv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, "under"), a(e, "argument")))),
+            e.if_only(
+                e.not_(
+                    e.call(
+                        e.lower(e.fld(e.v("values"), "is_runtime_value")),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("uv"))),
+                    )
+                ),
+                ret_m(e, err_cve(e, loc(e), "webidl adopt: only a runtime value becomes a handle")),
+            ),
+            e.ret(cast_value(e, xx(e), loc(e), in_(e, "own"), retag_values(e, e.v("uv"), in_(e, "via")))),
+        ],
+    )
+
+
+def _adopter(e, under, via, own):
+    """In a hook's host code: the `wi_adopt` type object over the host type expressions."""
+    return mk(e, "wi_adopt", p("under", under), p("via", via), p("own", own))
+
+
+def _handle_adopter(e, name):
+    """In a hook's host code: the `wi_adopt` making an owned handle of the interface `name` (an option: none is any
+    handle) of an import's i32."""
+    return _adopter(
+        e,
+        e.lower(e.v("t_i32")),
+        _raw_of(e, name),
+        e.fld(_handle_types(e, name), "own"),
+    )
 
 
 def _hook_name(e, name, fail):
@@ -693,8 +703,8 @@ def module(e):
     mkind_t = e.fld(e.v("webidl"), "mkind_t")
     def_iface(e, x, "wop_m", p("kind", mkind_t), d="d_ops")
     def_obj(e, x, "wop_t", "webidl binding hook", e.rec(p("kind", mkind_t)), d="d_ops")
-    # A hook returning a handle: calls the import (rebuilt from its type and name), then wraps the i32 as an owned
-    # handle of the returned interface (`webidl.handle`). A callback hook (`take`) takes its argument, the owned
+    # A hook returning a handle: calls the import (rebuilt from its type and name), then adopts the i32 as an owned
+    # handle of the returned interface (`adopt`, a `wi_adopt`). A callback hook (`take`) takes its argument, the owned
     # callback (closure.callback_of), by move: the import gets its plain triple and the handle owns the closure.
     def_iface(e, x, "wret_m")
     def_obj(
@@ -702,9 +712,10 @@ def module(e):
         x,
         "wret",
         "webidl owning hook",
-        e.rec(p("ity", ty(e)), p("name", str_(e)), p("wrap", ty(e)), p("take", bool_t(e))),
+        e.rec(p("ity", ty(e)), p("name", str_(e)), p("adopt", ty(e)), p("take", bool_t(e))),
     )
     _raw_type(e, x)
+    _adopt_type(e, x)
     _some_type(e, x)
     x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
@@ -758,7 +769,8 @@ def module(e):
                                                     e.let("__o", graft(e, a(e, "argument"))),
                                                     e.mb.return_to(
                                                         "c",
-                                                        e.mb.as_(
+                                                        e.call(
+                                                            e.lower(lower_wrap(e, in_(e, "adopt"))),
                                                             e.call(
                                                                 graft(e, e.v("fnv")),
                                                                 tm.sys_forget(
@@ -767,7 +779,6 @@ def module(e):
                                                                     up(e, e.fld(e.v("destructor"), "forget_key"), 2),
                                                                 ),
                                                             ),
-                                                            e.lower(in_(e, "wrap")),
                                                         ),
                                                     ),
                                                 ),
@@ -777,9 +788,9 @@ def module(e):
                                     ),
                                     e.mb.as_(
                                         e.stage(
-                                            e.mb.as_(
+                                            e.call(
+                                                e.lower(lower_wrap(e, in_(e, "adopt"))),
                                                 e.call(graft(e, e.v("fnv")), graft(e, a(e, "argument"))),
-                                                e.lower(in_(e, "wrap")),
                                             )
                                         ),
                                         e.mb.types_expr(),
@@ -793,8 +804,8 @@ def module(e):
             p("exception_type", e.option_type_lowered_none()),
         )
     )
-    # A hook with a nullable result: calls the import (yielding the option's pair), adopts the payload (an owned
-    # handle, or the scalar as itself) and makes the option through its `of` constructor.
+    # A hook with a nullable result: calls the import (yielding the option's pair), adopts the payload (`adopt`, a
+    # `wi_adopt`: an owned handle, or the scalar as itself) and makes the option through its `of` constructor.
     def_iface(e, x, "wopt_m")
     def_obj(
         e,
@@ -805,7 +816,7 @@ def module(e):
             p("ity", ty(e)),
             p("name", str_(e)),
             p("oft", e.mb.eval_value()),
-            p("pown", ty(e)),
+            p("adopt", ty(e)),
         ),
     )
     self_type(
@@ -863,9 +874,9 @@ def module(e):
                                                     e.lower(in_(e, "oft")),
                                                     e.tup(
                                                         e.mb.field(e.v("__r"), e.n(0)),
-                                                        e.mb.as_(
+                                                        e.call(
+                                                            e.lower(lower_wrap(e, in_(e, "adopt"))),
                                                             e.mb.field(e.v("__r"), e.n(1)),
-                                                            e.lower(in_(e, "pown")),
                                                         ),
                                                     ),
                                                 ),
@@ -1001,7 +1012,7 @@ def module(e):
                     tm.part_opt(e, "__wpc", "iface", str_(e), lambda fail: _hook_name(e, "iface", fail)),
                     e.let("mcell", e.rec(p("v", e.dstr("constructor")))),
                     e.if_only(
-                        e.not_(or_b(e, _kind_is(e, "ctor"), _kind_is(e, "callback"))),
+                        e.not_(_kind_is(e, "ctor", "callback", "cast")),
                         e.mb.labeled(
                             "__wpm",
                             e.seq(
@@ -1057,7 +1068,7 @@ def module(e):
                                 p(
                                     "member",
                                     e.if_else(
-                                        _kind_is(e, "callback"),
+                                        _kind_is(e, "callback", "cast"),
                                         e.opt_none(str_(e)),
                                         e.opt_some(str_(e), e.v("member")),
                                     ),
@@ -1363,6 +1374,19 @@ def module(e):
                                 ),
                             ),
                             e.let(
+                                "radopt",
+                                e.if_else(
+                                    e.v("rhandle"),
+                                    _handle_adopter(e, e.call_m(e.v("sig"), "ret_iface", e.tup())),
+                                    _adopter(
+                                        e,
+                                        e.fld(e.v("rhts"), "type"),
+                                        e.fld(e.v("rhts"), "type"),
+                                        e.fld(e.v("rhts"), "type"),
+                                    ),
+                                ),
+                            ),
+                            e.let(
                                 "optr",
                                 unwrap_m(
                                     e,
@@ -1398,10 +1422,7 @@ def module(e):
                                                             "oft",
                                                             e.fld(e.v("optr"), "of"),
                                                         ),
-                                                        p(
-                                                            "pown",
-                                                            e.fld(e.v("rhts"), "own"),
-                                                        ),
+                                                        p("adopt", e.v("radopt")),
                                                     ),
                                                 ),
                                                 p("data", e.v("name")),
@@ -1433,18 +1454,8 @@ def module(e):
                                                     p("name", e.v("name")),
                                                     p("take", _kind_is(e, "callback")),
                                                     p(
-                                                        "wrap",
-                                                        e.fld(
-                                                            _handle_types(
-                                                                e,
-                                                                e.call_m(
-                                                                    e.v("sig"),
-                                                                    "ret_iface",
-                                                                    e.tup(),
-                                                                ),
-                                                            ),
-                                                            "own",
-                                                        ),
+                                                        "adopt",
+                                                        _handle_adopter(e, e.call_m(e.v("sig"), "ret_iface", e.tup())),
                                                     ),
                                                 ),
                                             ),
@@ -1478,6 +1489,7 @@ def module(e):
     defs.append(p("wret_new", e.fld(e.v("wret"), "new")))
     defs.append(p("handle", e.fld(e.v("handle_b"), "func")))
     defs.append(p("handle_any", e.fld(e.v("handle_any_b"), "func")))
+    defs.append(p("adopt_of", e.fld(e.v("adopt_of_b"), "func")))
     defs.append(p("t_i32", e.v("t_i32")))
     defs.append(p("bytes_t", e.v("t_bytes")))
     defs.append(p("release_t", e.v("release_t")))
@@ -1546,6 +1558,7 @@ def module(e):
     # (whose definitions reach the spec table).
     top.append(e.let("gfn_global", e.define()))
     for special in ["global"]:
+        assert special == "global"
         ity = e.call(
             e.fld(e.v("wasm32"), "import_t"),
             e.rec(
@@ -1563,17 +1576,7 @@ def module(e):
                         p("ity", ity),
                         p("name", e.s(special)),
                         p("take", e.b(False)),
-                        p(
-                            "wrap",
-                            e.fld(
-                                (
-                                    e.call(e.fld(e.v("k"), "handle"), e.s("Window"))
-                                    if special == "global"
-                                    else e.call(e.fld(e.v("k"), "handle_any"), e.tup())
-                                ),
-                                "own",
-                            ),
-                        ),
+                        p("adopt", e.fld(e.call(e.fld(e.v("k"), "adopt_of"), e.s("Window")), "adopt")),
                     ),
                 ),
             )

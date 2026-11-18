@@ -3,7 +3,9 @@ callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owni
 the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
 moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
 `pointerdown` and `keydown` on the body; the two handles are kept for the page's lifetime in the one global, a static
-block holding an option of each. The pointer listener adopts the event as a `PointerEvent`, writes the text of
+block holding an option of each. The pointer listener casts the event to a `PointerEvent` (the `cast` hook: a new
+handle, checked by the JS side; the canvas, the number input and the body's duplicates are cast likewise, and the
+canvas cast to an `HTMLInputElement` must fail: the body's `data-cast` is "none"), writes the text of
 `pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
 its `valueAsNumber` is set: a number's text without libc's stdio, whose FILE machinery would import WASI's fd functions,
 which a browser does not provide), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
@@ -44,22 +46,43 @@ HOOKS = [
     ("h_input_type", "set", "HTMLInputElement", "type"),
     ("h_value_num", "set", "HTMLInputElement", "valueAsNumber"),
     ("h_value", "get", "HTMLInputElement", "value"),
+    # the checked downcasts (a new handle of the interface, none when the object is not one)
+    ("h_as_pe", "cast", "PointerEvent", ""),
+    ("h_as_ke", "cast", "KeyboardEvent", ""),
+    ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
+    ("h_as_input", "cast", "HTMLInputElement", ""),
+    ("h_as_body", "cast", "HTMLElement", ""),
 ]
 HANDLES = [
     ("ev_h", "Event"),
     ("body_h", "HTMLElement"),
     ("canvas_h", "HTMLCanvasElement"),
-    ("pe_h", "PointerEvent"),
-    ("ke_h", "KeyboardEvent"),
     ("num_h", "HTMLInputElement"),
     ("lis_h", "EventListener"),
 ]
-STRINGS = ["canvas", "pointerdown", "keydown", "click", "data-key", "data-p", "data-q", "data-click", "input", "number"]
+STRINGS = [
+    "canvas",
+    "pointerdown",
+    "keydown",
+    "click",
+    "data-key",
+    "data-p",
+    "data-q",
+    "data-click",
+    "input",
+    "number",
+    "data-cast",
+    "some",
+    "none",
+]
 
 
 def module(e, err=None):
-    """`err` "err_pair": a variant that must fail to build, a plain `(call, object)` pair offered as a callback (a
-    callback is only an owned closure moved in by `closure.callback_of`)."""
+    """`err`: a variant that must fail to build: "err_pair" a plain `(call, object)` pair offered as a callback (a
+    callback is only an owned closure moved in by `closure.callback_of`); "err_i32" an i32 converted into a handle;
+    "err_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a handle);
+    "err_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the downcast
+    is the checked `cast` hook)."""
     top = []
     k = Kit(e)
     k.bind(top)
@@ -121,6 +144,16 @@ def module(e, err=None):
     # the listener's event: the closure's argument
     ev = v("arg")
 
+    def must(opt, name, *rest):
+        """`rest` with `name` bound to the payload of the option `opt` (a downcast that holds here; none traps)."""
+        return e.match_of(
+            opt,
+            name,
+            None,
+            e.p("some", e.seq(*rest)),
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+        )
+
     def listener(name, captures, *stmts):
         """The closure constructor `<name>_make` of the listener `name` over the event and the `captures` (handle
         names)."""
@@ -154,38 +187,41 @@ def module(e, err=None):
     listener(
         "on_down",
         ["canvas", "body", "num"],
-        e.let("pe", e.mb.as_(e.call(e.fld(ev, "move"), e.tup()), k.lof("pe_h", "own"))),
-        e.let("p", e.mb.as_(k.call("h_pressure", v("pe")), k.lo("t_f64"))),
-        *number("p_buf", k.call("h_pow", v("p"), e.n(1))),
-        k.call("h_set_attr", caps("body"), *text("data-p"), buf("p_buf"), v("p_buf_n")),
-        *number("q_buf", k.add(v("p"), e.n(1))),
-        k.call("h_set_attr", caps("body"), *text("data-q"), buf("q_buf"), v("q_buf_n")),
-        # getAttribute yields an option of the string handle (null for a missing attribute); its text is copied
-        # into the key buffer, NUL-terminated for strtod
-        e.let("an", e.mb.as_(e.n(0), k.lo("t_u32"))),
-        e.match_of(
-            k.call("h_get_attr", caps("body"), *text("data-p")),
-            "ah",
-            None,
-            e.p(
-                "some",
-                e.seq(
-                    k.set(v("an"), k.call("h_string_len", v("ah"))),
-                    k.call("h_string_copy", v("ah"), buf("key_buf"), e.n(KEY_CAP)),
+        must(
+            k.call("h_as_pe", ev),
+            "pe",
+            e.let("p", e.mb.as_(k.call("h_pressure", v("pe")), k.lo("t_f64"))),
+            *number("p_buf", k.call("h_pow", v("p"), e.n(1))),
+            k.call("h_set_attr", caps("body"), *text("data-p"), buf("p_buf"), v("p_buf_n")),
+            *number("q_buf", k.add(v("p"), e.n(1))),
+            k.call("h_set_attr", caps("body"), *text("data-q"), buf("q_buf"), v("q_buf_n")),
+            # getAttribute yields an option of the string handle (null for a missing attribute); its text is copied
+            # into the key buffer, NUL-terminated for strtod
+            e.let("an", e.mb.as_(e.n(0), k.lo("t_u32"))),
+            e.match_of(
+                k.call("h_get_attr", caps("body"), *text("data-p")),
+                "ah",
+                None,
+                e.p(
+                    "some",
+                    e.seq(
+                        k.set(v("an"), k.call("h_string_len", v("ah"))),
+                        k.call("h_string_copy", v("ah"), buf("key_buf"), e.n(KEY_CAP)),
+                    ),
                 ),
+                e.p("none", e.seq()),
             ),
-            e.p("none", e.seq()),
+            k.set(k.at(buf("key_buf"), v("an")), k.num(0, "t_u8")),
+            e.let("pp", k.lib("libc", "strtod", buf("key_buf"), k.null())),
+            k.call("h_width", caps("canvas"), e.call(e.fld(k.mul(v("pp"), e.n(1000)), "trunc"), k.lo("t_u32"))),
+            k.call(
+                "h_height",
+                caps("canvas"),
+                e.call(e.fld(k.add(k.call("h_tilt_x", v("pe")), e.n(100)), "wrap"), k.lo("t_u32")),
+            ),
+            e.let("seq", k.call("h_coalesced", v("pe"))),
+            k.call("h_tab_index", caps("body"), e.call(e.fld(k.call("h_seq_len", v("seq")), "wrap"), k.lo("t_i32"))),
         ),
-        k.set(k.at(buf("key_buf"), v("an")), k.num(0, "t_u8")),
-        e.let("pp", k.lib("libc", "strtod", buf("key_buf"), k.null())),
-        k.call("h_width", caps("canvas"), e.call(e.fld(k.mul(v("pp"), e.n(1000)), "trunc"), k.lo("t_u32"))),
-        k.call(
-            "h_height",
-            caps("canvas"),
-            e.call(e.fld(k.add(k.call("h_tilt_x", v("pe")), e.n(100)), "wrap"), k.lo("t_u32")),
-        ),
-        e.let("seq", k.call("h_coalesced", v("pe"))),
-        k.call("h_tab_index", caps("body"), e.call(e.fld(k.call("h_seq_len", v("seq")), "wrap"), k.lo("t_i32"))),
     )
     # registered, then its handle released while the body still holds the JS function: a click must never reach it
     listener(
@@ -196,11 +232,14 @@ def module(e, err=None):
     listener(
         "on_key",
         ["body"],
-        e.let("ke", e.mb.as_(e.call(e.fld(ev, "move"), e.tup()), k.lof("ke_h", "own"))),
-        e.let("key", k.call("h_key", v("ke"))),
-        e.let("n", k.call("h_string_len", v("key"))),
-        k.call("h_string_copy", v("key"), buf("key_buf"), e.n(KEY_CAP)),
-        k.call("h_set_attr", caps("body"), *text("data-key"), buf("key_buf"), v("n")),
+        must(
+            k.call("h_as_ke", ev),
+            "ke",
+            e.let("key", k.call("h_key", v("ke"))),
+            e.let("n", k.call("h_string_len", v("key"))),
+            k.call("h_string_copy", v("key"), buf("key_buf"), e.n(KEY_CAP)),
+            k.call("h_set_attr", caps("body"), *text("data-key"), buf("key_buf"), v("n")),
+        ),
     )
 
     def listen(target, event, dep, field):
@@ -230,43 +269,75 @@ def module(e, err=None):
             k.call("h_listen", target, *text(event), k.some("any_h", v("js_" + dep)), k.none("any_h")),
         )
 
-    def number_input():
-        """Statements: the number input (never attached) as `num`, its handle adopted as an HTMLInputElement's."""
-        return [
-            e.let("num0", k.call("h_create", v("doc"), *text("input"), k.none("opt_bytes"))),
-            e.let("num", e.mb.as_(e.call(e.fld(v("num0"), "move"), e.tup()), k.lof("num_h", "own"))),
-            k.call("h_input_type", v("num"), *text("number")),
-        ]
-
-    def body_dup():
-        """A duplicate of the body handle, owned (`handle_dup` yields any handle; adopted as the body's type)."""
-        return e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own"))
-
     def listeners():
         """Statements: the listeners made and registered. The pointer closure holds the canvas, a duplicate of the
-        body handle and the number input, the key closure a duplicate of the body; the listeners borrow the body,
-        released when `_start` returns."""
+        body handle and the number input (never attached), the key closure a duplicate of the body; the listeners
+        borrow the body, released when `_start` returns. The canvas and the input (`createElement` yields an
+        `Element`) and the body's duplicates (`handle_dup` and the cast yield new handles) are the casts' handles."""
         return [
-            *number_input(),
+            e.let("num0", k.call("h_create", v("doc"), *text("input"), k.none("opt_bytes"))),
+            must(
+                k.call("h_as_input", v("num0")),
+                "num",
+                k.call("h_input_type", v("num"), *text("number")),
+                must(
+                    k.call("h_as_canvas", v("canvas0")),
+                    "canvas",
+                    *[
+                        stmt
+                        for dup in ["down", "key", "click"]
+                        for stmt in [e.let("dup_" + dup, k.call("h_dup", v("body")))]
+                    ],
+                    must(
+                        k.call("h_as_body", v("dup_down")),
+                        "body_down",
+                        must(
+                            k.call("h_as_body", v("dup_key")),
+                            "body_key",
+                            must(
+                                k.call("h_as_body", v("dup_click")),
+                                "body_click",
+                                *registered(),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ]
+
+    def registered():
+        """Statements: the listener closures made over the casts' handles and registered."""
+        return [
             e.let(
                 "on_down",
                 e.call(
                     k.lo("on_down_make"),
                     e.rec(
-                        e.p("canvas", e.mb.as_(e.call(e.fld(v("canvas"), "move"), e.tup()), k.lof("canvas_h", "own"))),
-                        e.p("body", body_dup()),
+                        e.p("canvas", e.call(e.fld(v("canvas"), "move"), e.tup())),
+                        e.p("body", e.call(e.fld(v("body_down"), "move"), e.tup())),
                         e.p("num", e.call(e.fld(v("num"), "move"), e.tup())),
                     ),
                 ),
             ),
-            e.let("on_key", e.call(k.lo("on_key_make"), e.rec(e.p("body", body_dup())))),
-            e.let("on_click", e.call(k.lo("on_click_make"), e.rec(e.p("body", body_dup())))),
+            e.let(
+                "on_key",
+                e.call(k.lo("on_key_make"), e.rec(e.p("body", e.call(e.fld(v("body_key"), "move"), e.tup())))),
+            ),
+            e.let(
+                "on_click",
+                e.call(k.lo("on_click_make"), e.rec(e.p("body", e.call(e.fld(v("body_click"), "move"), e.tup())))),
+            ),
             listen(v("body"), "pointerdown", "on_down", "down"),
             listen(v("body"), "keydown", "on_key", "key"),
             listen_released(v("body"), "click", "on_click"),
             *([e.let("js_pair", k.call("h_listener", e.tup(k.null(), k.null())))] if err == "err_pair" else []),
         ]
 
+    err_stmts = {
+        "err_i32": lambda: [e.let("forged", e.mb.as_(k.num(3, "t_i32"), k.lof("body_h", "raw")))],
+        "err_adopt": lambda: [e.let("forged", e.mb.as_(k.call("h_dup", v("body")), k.lof("body_h", "own")))],
+        "err_downcast": lambda: [k.call("h_width", v("canvas0"), k.num(1, "t_u32"))],
+    }
     start = e.seq(
         e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
         e.let("doc", k.call("h_document", v("win"))),
@@ -279,9 +350,18 @@ def module(e, err=None):
             e.p(
                 "some",
                 e.seq(
-                    e.let("body", e.mb.as_(e.call(e.fld(v("body0"), "move"), e.tup()), k.lof("body_h", "own"))),
-                    e.let("canvas", k.call("h_create", v("doc"), *text("canvas"), k.none("opt_bytes"))),
-                    k.call("h_append", v("body"), v("canvas")),
+                    e.let("body", e.call(e.fld(v("body0"), "move"), e.tup())),
+                    e.let("canvas0", k.call("h_create", v("doc"), *text("canvas"), k.none("opt_bytes"))),
+                    k.call("h_append", v("body"), v("canvas0")),
+                    *err_stmts.get(err, lambda: [])(),
+                    # the downcast checked on the wrong interface: a canvas is no input (none, its `data-cast`)
+                    e.match_of(
+                        k.call("h_as_input", v("canvas0")),
+                        "wrong",
+                        None,
+                        e.p("some", k.call("h_set_attr", v("body"), *text("data-cast"), *text("some"))),
+                        e.p("none", k.call("h_set_attr", v("body"), *text("data-cast"), *text("none"))),
+                    ),
                     *listeners(),
                 ),
             ),

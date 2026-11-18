@@ -3,7 +3,8 @@
 A signature names the interface of every handle it carries: `iparam.iface` for a handle-kinded parameter and
 `isig.ret_iface` for a handle-kinded return (the interface definition's name, none for any handle: unions, mixins,
 callbacks and strings handed over as handles); `ancestor({table, iface, of})` is the spec's inheritance (`parent`
-chain, "" above all), which the wasm side turns into handle upcasts."""
+chain, "" above all), which the wasm side turns into handle upcasts; the `cast` kind is the checked downcast (any handle
+to a new handle of the interface, none when its object does not implement it)."""
 
 from .. import target_mb
 from ..core import values
@@ -39,6 +40,10 @@ from ..target_mb import (
 # The member text a callback hook's import NAME carries (`<callback name>.<callback>`; the signature itself has no
 # member): no spec member can be named so, so the name parses back to the callback kind.
 CALLBACK_MEMBER = "<callback>"
+
+# Likewise the member text of a cast hook's import name (`<interface>.<cast>`): the checked downcast of any handle to
+# the interface.
+CAST_MEMBER = "<cast>"
 
 
 def _opt_str(e):
@@ -89,7 +94,7 @@ TKINDS = [
     "handle",
 ]
 # The hook kinds (`mkind`, a closed union in webidl.atz): what a webidl import does (webidl-llvm.atz's hooks).
-MKINDS = ["op", "get", "set", "ctor", "const", "callback", "global", "intrinsic"]
+MKINDS = ["op", "get", "set", "ctor", "const", "callback", "cast", "global", "intrinsic"]
 # The variant constructors webidl.atz exports: `tk_<kind>` and `mk_<kind>`, each called with `()`.
 KIND_VARIANTS = ["tk_" + n for n in TKINDS] + ["mk_" + n for n in MKINDS]
 
@@ -2469,6 +2474,44 @@ def module(e):
                     ret_m(e, _sig_of(e)),
                 ),
             ),
+            # A cast: `iface` names an interface (not a mixin: one with an interface object JS tests objects against);
+            # the hook takes any handle and returns a new handle of the interface when the handle's object implements
+            # it (the JS side's prototype chain test), none otherwise.
+            e.if_only(
+                variant_is(e, a(e, "kind"), "cast"),
+                e.seq(
+                    push(
+                        e,
+                        e.v("args"),
+                        mk(
+                            e,
+                            "iparam",
+                            e.p("optional", e.b(False)),
+                            e.p("nullable", e.b(False)),
+                            e.p("kind", ltkind(e, "handle")),
+                            e.p("iface", e.opt_none(str_(e))),
+                        ),
+                    ),
+                    e.mb.set(e.fld(e.v("st"), "ret_kind"), ltkind(e, "handle")),
+                    e.mb.set(e.fld(e.v("st"), "ret_iface"), e.opt_some(str_(e), a(e, "iface"))),
+                    e.mb.set(e.fld(e.v("st"), "ret_out"), e.b(True)),
+                    e.let("xdefs", e.call_m(a(e, "table"), "defs", e.tup())),
+                    e.if_only(
+                        e.not_(hf(e, "h_has", e.rec(e.p("defs", e.v("xdefs")), e.p("name", a(e, "iface"))))),
+                        _sig_err(e, e.cat(e.s("no interface "), a(e, "iface"))),
+                    ),
+                    e.if_only(
+                        e.not_(
+                            e.eq(
+                                e.call_m(e.call_m(e.v("xdefs"), "get", a(e, "iface")), "kind", e.tup()),
+                                e.s("interface"),
+                            )
+                        ),
+                        _sig_err(e, e.cat(a(e, "iface"), e.s(" is not an interface"))),
+                    ),
+                    ret_m(e, _sig_of(e)),
+                ),
+            ),
             # A callback: `iface` names a callback function or a single-operation callback interface; the hook takes
             # an owned callback (closure-llvm.atz: the reference to its `call` function, its object pointer and the
             # reference to its destroy, three i32s at the boundary) and returns the function's handle, typed as the
@@ -2865,6 +2908,10 @@ def module(e):
                 e.eq(e.v("mtext"), e.s(CALLBACK_MEMBER)),
                 ret_m(e, _sig_call(e, e.v("iface"), e.opt_none(str_(e)), "callback")),
             ),
+            e.if_only(
+                e.eq(e.v("mtext"), e.s(CAST_MEMBER)),
+                ret_m(e, _sig_call(e, e.v("iface"), e.opt_none(str_(e)), "cast")),
+            ),
             e.let("member", e.opt_some(str_(e), e.v("mtext"))),
             e.if_only(e.v("set"), ret_m(e, _sig_call(e, e.v("iface"), e.v("member"), "set"))),
             e.if_only(
@@ -2885,6 +2932,10 @@ def module(e):
             e.if_only(
                 variant_is(e, a(e, "kind"), "callback"),
                 ret_m(e, e.cat(a(e, "iface"), e.s("." + CALLBACK_MEMBER))),
+            ),
+            e.if_only(
+                variant_is(e, a(e, "kind"), "cast"),
+                ret_m(e, e.cat(a(e, "iface"), e.s("." + CAST_MEMBER))),
             ),
             e.let(
                 "mname",
