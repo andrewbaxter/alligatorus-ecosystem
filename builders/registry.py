@@ -213,9 +213,7 @@ PROJECTS = {
         ("calligraphy.atz", "calligraphy", ()),
     ],
     "merman": [
-        ("merman-editor.atz", "merman_editor", ("wasm",)),
-        ("merman-editor-llvm.atz", "merman_editor", ("llvm",)),
-        ("editor-hello-test.atz", "editor_hello_test", ()),
+        ("merman-editor-llvm.atz", "merman_editor", ()),
         ("editor-hello-test-llvm.atz", "editor_hello_test_llvm", ()),
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],

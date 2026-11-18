@@ -1,13 +1,12 @@
-"""merman-editor.atz / merman-editor-llvm.atz: the `editor` marker merman opens as a pane, and the typed imports of
-merman's host, for an editor on the wat target or on the llvm target (wasm32-browser).
+"""merman-editor-llvm.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
+editor on the llvm target (wasm32-browser).
 
 A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
-ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from a wat module's text or an
-llvm module's render (web-wasm.atz's or web-llvm.atz's `module_build`, so the wasm reaches the DOM through
-webidl-wasm.atz's or webidl-llvm.atz's hooks). The pane imports `main.js` and starts
-it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds the editor inside it;
-before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after which the editor must
-have released everything it holds outside `root` (listeners on other targets, animation frames, timers).
+ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
+(web-llvm.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
+`main.js` and starts it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds
+the editor inside it; before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after
+which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames, timers).
 
 The imports below come from the module `merman` (pointers are byte offsets into the module's exported memory):
 `fs_read(req, path)` and `fs_write(req, path, bytes)` take a path relative to the directory of the module that
@@ -27,15 +26,12 @@ the file from outside arrives as another `on_doc`.
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
-from ..target_mb import WASM
-from ..wasm.wat import bind_types
 
-FILE = "merman-editor.atz"
-FILE_LLVM = "merman-editor-llvm.atz"
+FILE = "merman-editor-llvm.atz"
 
 MODULE = "merman"
 
-# (name, parameter types, result type): wasm's, the llvm module's alike (`pu8` is a pointer, an i32 on wasm32)
+# (name, parameter types, result type) (`pu8` is a pointer, an i32 on wasm32)
 IMPORTS = [
     ("fs_read", ["i32", "pu8", "i32"], "void"),
     ("fs_write", ["i32", "pu8", "i32", "pu8", "i32"], "void"),
@@ -45,27 +41,21 @@ IMPORTS = [
 ]
 
 
-def _render_fields(kind):
-    """The fields of what `build` takes: the wat module's text, meta and frames, or the llvm module's render."""
-    return ["wat", "meta", "frames"] if kind == WASM else ["ir", "libs", "meta", "frames"]
+# The fields of what `build` takes: the llvm module's render.
+RENDER_FIELDS = ["ir", "libs", "meta", "frames"]
 
 
 def _render_field_t(e, field):
     if field == "meta":
-        return e.list_type(e.fld(e.v("wasm"), "meta_t"))
+        return e.list_type(e.fld(e.v("llvm"), "meta_t"))
     if field == "libs":
         return e.list_type(e.mb.types_string())
     return e.mb.types_string()
 
 
-def module(e, kind):
+def module(e):
     setup = []
-    if kind == WASM:
-        setup.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        bind_types(e, setup)
-    else:
-        Kit(e).bind(setup)
-        setup.append(e.let("wasm", e.v("llvm")))
+    Kit(e).bind(setup)
     entries = []
     for name, params, ret in IMPORTS:
         param_types = []
@@ -75,7 +65,7 @@ def module(e, kind):
             e.p(
                 name,
                 e.call(
-                    e.fld(e.v("wasm"), "fn"),
+                    e.fld(e.v("llvm"), "fn"),
                     e.rec(e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))),
                 ),
             )
@@ -84,7 +74,7 @@ def module(e, kind):
     setup.append(e.let("fn_types", e.rec(*entries)))
 
     top = setup
-    top.append(e.let("web", e.import_local("web", "web-" + kind + ".atz")))
+    top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))
@@ -97,7 +87,7 @@ def module(e, kind):
             e.call(
                 e.lower(e.fld(e.v("web"), "module_build")),
                 e.rec(
-                    *[e.p(f, e.fld(e.v("arg"), f)) for f in _render_fields(kind)],
+                    *[e.p(f, e.fld(e.v("arg"), f)) for f in RENDER_FIELDS],
                     e.p("host_module", e.s(MODULE)),
                 ),
             ),
@@ -114,7 +104,7 @@ def module(e, kind):
     top.append(
         e.func_impl(
             e.v("build_b"),
-            e.rec(*[e.p(f, _render_field_t(e, f)) for f in _render_fields(kind)]),
+            e.rec(*[e.p(f, _render_field_t(e, f)) for f in RENDER_FIELDS]),
             e.option_type_some(e.fld(e.v("editor_o"), "type")),
             # a definition function: the web module it builds throws its compile errors to the module's top level
             e.mb.opt_some_type(tm.errs_t(e)),

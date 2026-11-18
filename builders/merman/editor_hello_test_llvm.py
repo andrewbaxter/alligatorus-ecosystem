@@ -1,4 +1,4 @@
-"""editor-hello-test-llvm.atz: editor-hello-test.atz on the llvm target (wasm32-browser), on the raw protocol of
+"""editor-hello-test-llvm.atz: an editor on the llvm target (wasm32-browser), on the raw protocol of
 merman-editor-llvm.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles. The host reads the
@@ -8,7 +8,7 @@ returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
 from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..llvm.llvm_config import config_select
-from .merman_editor import FILE_LLVM as EDITOR_FILE
+from .merman_editor import FILE as EDITOR_FILE
 
 EDITED = "edited"
 HOST = ["doc_open", "doc_edit", "fs_write", "log"]
