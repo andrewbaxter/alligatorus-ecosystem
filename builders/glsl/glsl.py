@@ -3067,7 +3067,7 @@ def _def_target(e, x):
             e.p(
                 "initial_bind",
                 e.eresult_err(
-                    e.mb.eval_binding(),
+                    e.mb.types_initial_bind_result(),
                     loc(e),
                     e.s("glsl target: match and catch payloads are not supported"),
                 ),

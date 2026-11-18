@@ -12009,7 +12009,7 @@ def module(e):
             e.p(
                 "initial_bind",
                 e.eresult_err(
-                    e.mb.eval_binding(),
+                    e.mb.types_initial_bind_result(),
                     loc(e),
                     e.s("wasm target: exceptions are not supported"),
                 ),

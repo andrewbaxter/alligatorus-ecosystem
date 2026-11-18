@@ -4981,18 +4981,20 @@ def _exc_hooks(e):
                 e.ret(e.eresult_ok(code_t(e), _code_of(e, e.v("out")))),
             ),
         ),
+        # a fresh variable: the binding is its own slot (the catch's `try_catch_finally` assigns the exception to it)
         e.p(
             "initial_bind",
-            e.eresult_ok(
-                e.mb.eval_binding(),
-                e.mb.as_(
-                    mk(
-                        e,
-                        "jbinding",
-                        e.p("name", _fresh(e, in_(e, "mod"))),
-                        e.p("ty", a(e, "type")),
-                    ),
-                    e.mb.eval_binding(),
+            body(
+                e,
+                e.let("jb", mk(e, "jbinding", e.p("name", _fresh(e, in_(e, "mod"))), e.p("ty", a(e, "type")))),
+                e.ret(
+                    e.eresult_ok(
+                        e.mb.types_initial_bind_result(),
+                        e.call(
+                            e.mb.eval_initial_bind_result(),
+                            e.rec(e.p("binding", e.v("jb")), e.p("slot", e.v("jb"))),
+                        ),
+                    )
                 ),
             ),
         ),
@@ -5036,7 +5038,7 @@ def _try_hook(e):
                                 e,
                                 "var ",
                                 e.call_m(
-                                    reinterpret(e, e.fld(e.v("cc"), "binding"), "jbinding"),
+                                    reinterpret(e, e.fld(e.v("cc"), "slot"), "jbinding"),
                                     "name",
                                     e.tup(),
                                 ),
@@ -7093,6 +7095,7 @@ def module(e):
     )
     tm.use_cell_method(e, x, "jmod", "jcell", "jdepuse")
     accessor(e, x, "jbinding", "name", str_(e))
+    x.append(e.impl_interface(e.v("jbinding"), e.mb.eval_binding_slot()))
     for vo in ["jinst", "jlabel", "jmod"]:
         marker_type(e, x, vo, vo, vo + "_m", e.aspect_dispatch(lv(e, vo + "_m_id")))
         x.append(e.impl_interface(e.v(vo), t(e, vo + "_m")))

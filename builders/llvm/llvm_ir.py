@@ -4463,8 +4463,6 @@ def _mod_new_stmts(e, id_expr, sip):
                 e.p("uses", e.list_new(lt(e, "ldepuse"))),
                 e.p("sip_cell", sip),
                 e.p("exc_slots", e.map_new(str_(e), str_(e))),
-                e.p("catch_slots", e.list_new(str_(e))),
-                e.p("catch_n", e.int_of(0)),
                 e.p("exit_slots", e.map_new(str_(e), str_(e))),
                 e.p("suspends", e.map_new(str_(e), code_t(e))),
                 e.p("labels", e.list_new(lt(e, "llabel"))),
@@ -5955,11 +5953,6 @@ def module(e):
             # The slot carrying an exception into each landing, by the landing's label (exc.py), and the drop glue
             # of each coroutine suspension point, by its state number (coro.py).
             e.p("exc_slots", e.map_type(str_(e), str_(e))),
-            # The slots of the catch bindings made and not yet given their exception (exc.py: `catch_push` when the
-            # target's `initial_bind` makes one, `catch_pop` when its try's `try_catch_finally` stores into it; the
-            # pairs nest): the first `catch_n` of `catch_slots`, the innermost last.
-            e.p("catch_slots", e.list_type(str_(e))),
-            e.p("catch_n", int_t(e)),
             # The slot carrying a block's result into its landing, by the landing's label (`exit`/`land`).
             e.p("exit_slots", e.map_type(str_(e), str_(e))),
             e.p("suspends", e.map_type(str_(e), code_t(e))),
@@ -8933,35 +8926,6 @@ def module(e):
                 mk(e, "lalloca", e.p("name", e.v("name")), e.p("ty", e.v("arg"))),
             ),
             e.ret(e.v("name")),
-        ),
-    )
-    method(
-        e,
-        x,
-        "lmod",
-        "catch_push",
-        str_(e),
-        e.tup(),
-        e.seq(
-            e.if_else(
-                e.mb.operator_lt(in_(e, "catch_n"), e.fld(in_(e, "catch_slots"), "len")),
-                e.call_m(in_(e, "catch_slots"), "set", e.tup(in_(e, "catch_n"), e.v("arg"))),
-                push(e, in_(e, "catch_slots"), e.v("arg")),
-            ),
-            e.incr(in_(e, "catch_n")),
-            e.ret(e.tup()),
-        ),
-    )
-    method(
-        e,
-        x,
-        "lmod",
-        "catch_pop",
-        e.tup(),
-        str_(e),
-        e.seq(
-            e.mb.set(in_(e, "catch_n"), e.mb.operator_sub(in_(e, "catch_n"), e.int_of(1))),
-            e.ret(e.call_m(in_(e, "catch_slots"), "get", in_(e, "catch_n"))),
         ),
     )
     method(
