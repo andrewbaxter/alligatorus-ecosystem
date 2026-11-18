@@ -22,10 +22,10 @@ without captures has no record (a null object pointer).
 no-op destroy; its receiver parameter is the null pointer.
 
 `closure.callback_of(c)`, for an owned callable value `c` taken by move (a temporary: a binding is moved out,
-`callback_of(b.move())`; a reference or a borrow is refused: a callback outlives the scope that lends), is the owned callback a WebIDL
-callback hook takes by move as its one argument (`h(closure.callback_of(c))`, webidl-llvm.atz): an owned value over
-the target tuple `(call, object, destroy)` of the reference to its `call` function (the vtable's first entry: the
-pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a table index on wasm32), its object pointer
+`callback_of(b.move())`; a reference or a borrow is refused: a callback outlives the scope that lends), is the owned
+callback a WebIDL callback hook takes by move as its one argument (`h(closure.callback_of(c))`, webidl-llvm.atz): an
+owned value over the target tuple `(call, object, destroy)` of the reference to its `call` function (the vtable's first
+entry: the pointer to that function type, `ptr(fn([ptr(void), arg], ret))`, a table index on wasm32), its object pointer
 (`ptr(void)`) and the reference to its destroy (the vtable's last entry, `ptr(fn([ptr(void)], void))`). Dropping it
 unhooked destroys the closure; the hook moves it into the callback's handle, whose release destroys it. The hook
 checks the reference's function type against the callback's signature.
@@ -59,7 +59,6 @@ from ..target_mb import (
     lookup_v,
     ok_cve,
     ret_m,
-    retag_values,
     staged_in,
     ty,
     ty_desc,
@@ -212,8 +211,8 @@ def _callable_bind(e):
 
 def _ctor_out(e, ctor, call_dep, destroy_dep):
     """Host expression: the owning constructor type (destructor.owning_of over the callable's adopting type) of the
-    constructor `ctor` (`make` or `of`) over the vtable of the two dependency types (the call first, the destroy last) and the
-    host's record and callable types."""
+    constructor `ctor` (`make` or `of`) over the vtable of the two dependency types (the call first, the destroy last)
+    and the host's record and callable types."""
     keys = [e.call(e.lower(e.fld(e.v("lib"), "dep_key")), e.rec(p("dep", d))) for d in [call_dep, destroy_dep]]
     vt = iface.vtable(e, "closure_vtable", e.v("pv"), e.list_new(e.lower(e.fld(e.v("lib"), "fnkey_t")), *keys))
     # The constructor as host code holds it: its lowering wrapper.

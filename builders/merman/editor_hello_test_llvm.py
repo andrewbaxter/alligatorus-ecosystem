@@ -1,11 +1,13 @@
 """editor-hello-test-llvm.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
 merman-editor-llvm.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
-and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles. The host reads the
-document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and hands bytes in at what `alloc`
-returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
+and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
+paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
+after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
+hands bytes in at what `alloc` returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
 
 from .. import target_mb as tm
+from ..collections import record as record_lib
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
 from .merman_editor import FILE as EDITOR_FILE
@@ -37,9 +39,10 @@ def module(e):
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument
     top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
-    for name, iface in [("root_h", "HTMLElement"), ("p_h", "HTMLElement"), ("node_h", "Node")]:
+    for name, iface in [("root_h", "HTMLElement"), ("p_h", "Element")]:
         top.append(e.let(name, e.call(e.fld(v("webidl"), "handle"), e.s(iface))))
     for bind, kind, iface, member in [
         ("h_owner", "get", "Node", "ownerDocument"),
@@ -80,27 +83,45 @@ def module(e):
         )
     for name, text in TEXTS:
         k.text(top, name, text)
-    # the cells: the root's and the paragraph's handles, the document's text (pointer and length)
+    # the cells: the document's text (pointer and length)
+    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_i32")])))
+    k.global_(top, "cells", "t_cells")
+    # the state: the root's and the paragraph's handles, owned; the global holds an option of it
     top.append(
         e.let(
-            "t_cells",
-            k.struct_t("cells", [("root", "t_i32"), ("para", "t_i32"), ("doc", "t_pu8"), ("len", "t_i32")]),
+            "st_r",
+            e.call(
+                e.fld(v("record"), "type"),
+                e.rec(e.p("fields", e.rec(e.p("root", v("t_root")), e.p("para", e.fld(v("p_h"), "type"))))),
+            ),
         )
     )
-    k.global_(top, "cells", "t_cells")
+    top.append(e.let("st_new", e.fld(v("st_r"), "new")))
+    top.append(e.let("st_opt", e.call(e.fld(v("option"), "type"), e.fld(v("st_r"), "type"))))
+    top.append(e.let("keep_s", e.call(k.llvm("record"), e.rec(e.p("st", e.fld(v("st_opt"), "type"))))))
+    top.append(e.let("keep_raw", e.fld(e.call(e.fld(v("record"), "over"), v("keep_s")), "raw")))
+    top.append(e.let("keep", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("keep")), e.p("ty", v("keep_s"))))))
 
     def cell(name):
         return k.fld(k.gptr("cells"), name)
+
+    def kept():
+        """The global's place: the option of the state."""
+        return e.fld(e.mb.as_(k.gptr("keep"), k.lo("keep_raw")), "st")
 
     def length(text):
         return k.num(len(text.encode()), "t_i32")
 
     def show(ptr, len_):
-        """Sets the paragraph's text to the `len_` bytes at `ptr`."""
-        return k.call(
-            "h_text",
-            e.mb.as_(cell("para"), k.lof("node_h", "raw")),
-            k.some("opt_bytes", e.tup(ptr, k.numc(len_, "t_u32"))),
+        """Sets the paragraph's text to the `len_` bytes at `ptr` (the state is set by `_start`; none traps)."""
+        return e.match_of(
+            kept(),
+            "st",
+            None,
+            e.p(
+                "some", k.call("h_text", e.fld(v("st"), "para"), k.some("opt_bytes", e.tup(ptr, k.numc(len_, "t_u32"))))
+            ),
+            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
         )
 
     start = e.seq(
@@ -117,11 +138,20 @@ def module(e):
                     e.let("para", k.call("h_create", v("doc"), k.cstr("s_p"), e.n(1), k.none("opt_bytes"))),
                     k.call("h_text", v("para"), k.some("opt_bytes", e.tup(k.cstr("s_hello"), e.n(len("hello"))))),
                     k.call("h_append", v("root"), v("para")),
-                    k.set(cell("para"), e.call(e.fld(v("para"), "forget"), e.tup())),
+                    e.let(
+                        "st",
+                        e.call(
+                            k.lo("st_new"),
+                            e.rec(
+                                e.p("root", e.call(e.fld(v("root"), "move"), e.tup())),
+                                e.p("para", e.call(e.fld(v("para"), "move"), e.tup())),
+                            ),
+                        ),
+                    ),
+                    k.set(kept(), e.call(k.lof("st_opt", "some"), e.call(e.fld(v("st"), "move"), e.tup()))),
                 ),
             ),
         ),
-        k.set(cell("root"), e.call(e.fld(v("root"), "forget"), e.tup())),
         k.call("doc_open", k.cstr("s_doc"), length("hello.txt"), k.cstr("s_key"), length("1")),
     )
     on_doc = e.seq(
@@ -143,9 +173,8 @@ def module(e):
     )
     stop = e.seq(
         show(k.cstr("s_stopped"), length("stopped")),
-        # Adopted back, the handles are released when these bindings drop.
-        e.let("para", e.mb.as_(cell("para"), k.lof("p_h", "own"))),
-        e.let("root", e.mb.as_(cell("root"), k.lof("root_h", "own"))),
+        # assigning none drops the state: the handles are released
+        k.set(kept(), e.call(k.lof("st_opt", "none"), e.tup())),
     )
     alloc = tm.alloc_or_trap(
         e,

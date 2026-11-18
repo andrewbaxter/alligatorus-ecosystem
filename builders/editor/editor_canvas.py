@@ -444,8 +444,8 @@ def module(e):
     for f in ["t", "ref", "mut"]:
         x.append(e.let("ro_cb_" + f, e.fld(e.v("ro_cb_r"), f if f != "t" else "type")))
 
-    # The resize observer's record (the observer, its callback's function and closure) and the dependency
-    # disconnecting the observer, which the record's destroy runs before releasing them.
+    # The resize observer's record (the observer and its callback's function, which owns the closure) and the
+    # dependency disconnecting the observer, which the record's destroy runs before releasing them.
     x.append(e.let("record", e.import_local("record", component.RECORD_FILE)))
     x.append(
         e.let(
@@ -464,7 +464,6 @@ def module(e):
                 e.rec(
                     p("ro", e.v("ro_t")),
                     p("fn", e.v("ro_fn_t")),
-                    p("cb", e.v("ro_cb_t")),
                 ),
             ),
         )
@@ -1690,7 +1689,7 @@ def module(e):
             ),
             # the resize observer on the area, owned with its callback (disconnected when the canvas drops)
             e.let("rcb", e.call(k.lo("resize_make"), e.rec(p("cv", share())))),
-            e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", v("rcb")))),
+            e.let("rfn", k.call("h_ro_cb", k.lib("closure", "callback_of", k.m(v("rcb"), "move", e.tup())))),
             e.let("ro", k.call("h_ro_new", v("rfn"))),
             e.seq(
                 *component.guarded(e, k, "cv", v("cv_o"), "cv"),
@@ -1703,7 +1702,6 @@ def module(e):
                     e.rec(
                         p("ro", k.m(v("ro"), "move", e.tup())),
                         p("fn", k.m(v("rfn"), "move", e.tup())),
-                        p("cb", k.m(v("rcb"), "move", e.tup())),
                     ),
                 ),
             ),

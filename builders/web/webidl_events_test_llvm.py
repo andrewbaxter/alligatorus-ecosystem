@@ -3,15 +3,14 @@ callbacks and the intrinsics. Each listener is a closure (closure-llvm.atz) owni
 the canvas, a duplicate of the body and the number input, the key listener a duplicate of the body; `callback_of`
 moves it into the callback hook, whose JS function handle owns it. `_start` creates a canvas and listens for
 `pointerdown` and `keydown` on the body; the two handles are kept for the page's lifetime in the one global, a static
-block holding an option of each. The pointer listener adopts the event as a `PointerEvent`, writes the text of `pow(pressure, 1)` into the body's `data-p` and of
-`pressure + 1` into `data-q` (each the number input's `value` once its `valueAsNumber` is set: a number's text without
-libc's stdio, whose FILE machinery would import WASI's fd functions, which a browser does not provide), reads `data-p`
-back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
+block holding an option of each. The pointer listener adopts the event as a `PointerEvent`, writes the text of
+`pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
+its `valueAsNumber` is set: a number's text without libc's stdio, whose FILE machinery would import WASI's fd functions,
+which a browser does not provide), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
 body's `data-key` attribute (tests/web/webidl-events-test-closure-llvm.att)."""
 
-from .. import target_mb as tm
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..collections import closure as closure_lib

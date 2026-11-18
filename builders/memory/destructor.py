@@ -183,8 +183,9 @@ FILE = "destructor.atz"
 FILE_SYS = "destructor-sys.atz"
 # The sys-only surface: making owned types over a raw under (`type`, `owning`, their host forms, `owned_of`,
 # `owning_of`, each with the adopting type `own`), adopting (`adopt`), an owned type's adopting and under types
-# (`owner_parts`: what a library's owned type keeps to itself, for the sys layer holding its values), and the keys of a reference's `raw` and
-# `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb `sys_raw`/`sys_forget`).
+# (`owner_parts`: what a library's owned type keeps to itself, for the sys layer holding its values), and the keys of a
+# reference's `raw` and `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb
+# `sys_raw`/`sys_forget`).
 PUBLIC_EXPORTS = [
     "ref",
     "mut",
@@ -3082,8 +3083,8 @@ def module(e, variant="public"):
     for n in ["ref", "mut"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))
     # The lifetime levels (lifetimes.atz's sets): the level type interface `lat_m`, the set type, a binding's level
-    # (`lvl`: a record per set it has a level in: set, level, generation and id there) and an aggregate's floor (the highest level of a
-    # reference inside it: a holder of the aggregate must sit above it).
+    # (`lvl`: a record per set it has a level in: set, level, generation and id there) and an aggregate's floor (the
+    # highest level of a reference inside it: a holder of the aggregate must sit above it).
     x.append(e.let("lat_m", e.rec(p("type", e.fld(e.v("lifetimes"), "level_m")))))
     x.append(e.let("lat_m_id", e.fld(e.v("lifetimes"), "level_m_id")))
     x.append(e.let("lset_t", e.fld(e.v("lifetimes"), "set_t")))

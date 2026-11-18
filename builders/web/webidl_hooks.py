@@ -9,17 +9,17 @@ is destructor.atz's owned type over it, whose destroy function is the `webidl.re
 the table slot), and `own` its adopting type. A hook's parameters take the raw handle of their interface (a
 borrowed use: an owned handle's binding converts through its reference); a hook returning a handle yields an owned
 one of the returned interface, released when the binding holding it is dropped (a handle kept for the app's lifetime
-is held where the app keeps its state: a global static block holding an option of it). A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t`
-is that pair as one tuple type. An optional or nullable argument is an option (option-llvm.atz) of the argument's
-type (`bytes_t` for a string or buffer; an option of an option when both), the import taking the option's pair:
-`handle(name)` yields `opt` (the option of the raw handle), `some` (a const function making one from an owned
-handle or a borrow of one: the handle as the plain value it is at the boundary, as a hook argument of the handle
-type is) and `none` for them; a scalar's or bytes' option is option-llvm.atz's own. A hook whose result is nullable
-yields an option of the result (an owned option over an owned handle or string handle, an option of the scalar
-otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes the owned
-callback by move (closure-llvm.atz's `callback_of`: an owned callable as the triple of its call function's pointer,
-its object pointer and its destroy's pointer), whose call function type must be the callback's signature behind the
-object pointer (its optional or nullable arguments options likewise), and yields the owned handle of the callback's
+is held where the app keeps its state: a global static block holding an option of it). A string or buffer argument is
+two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one tuple type. An optional or nullable argument is an
+option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option of an option when both),
+the import taking the option's pair: `handle(name)` yields `opt` (the option of the raw handle), `some` (a const
+function making one from an owned handle or a borrow of one: the handle as the plain value it is at the boundary, as a
+hook argument of the handle type is) and `none` for them; a scalar's or bytes' option is option-llvm.atz's own. A hook
+whose result is nullable yields an option of the result (an owned option over an owned handle or string handle, an
+option of the scalar otherwise), the import returning the option's pair; it is read with `match`. A callback hook takes
+the owned callback by move (closure-llvm.atz's `callback_of`: an owned callable as the triple of its call function's
+pointer, its object pointer and its destroy's pointer), whose call function type must be the callback's signature behind
+the object pointer (its optional or nullable arguments options likewise), and yields the owned handle of the callback's
 name, which owns the closure: the JS side holds the destroy with the handle's slot and calls it when the handle is
 released (webidl-js.atz).
 """

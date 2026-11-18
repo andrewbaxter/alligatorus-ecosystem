@@ -1,8 +1,8 @@
 """webidl-js.atz: the JS side of WebIDL bindings, built on the js target (js-es2020.atz): the runtime (a handle table
 with a free list, string and byte views over the wasm memory, the variables `instance` and `table` the loader
-assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm module, the function
-implementing it. `runtime({mod})` declares the runtime in the js module and yields its values and types
-(`rt_t`); `define({mod, name, rt})` yields the function (a declared value, `js.gen_fn`'s) for the import `name`:
+assigns: the wasm instance and its function table, whose export name is the target's) and, per webidl import of a wasm
+module, the function implementing it. `runtime({mod})` declares the runtime in the js module and yields its values and
+types (`rt_t`); `define({mod, name, rt})` yields the function (a declared value, `js.gen_fn`'s) for the import `name`:
 `release` (frees a handle), an intrinsic (webidl.atz's `INTRINSICS`), or a spec member by its signature
 (`webidl.sig_name`).
 

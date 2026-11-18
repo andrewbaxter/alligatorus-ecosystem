@@ -1,7 +1,7 @@
 """platform-linux-heapcheck.atz: the test platform layer of a Linux command on x86_64 (registry.py
-`PLATFORM_LINUX_HEAPCHECK`, the platform of the x86_64 test apps): platform-linux.atz's entry point and build (driver.py,
-glibc's C runtime calls `main`, clang links a native executable that runs itself) with a heap balance check. Production
-apps run on platform-linux.atz, which has none.
+`PLATFORM_LINUX_HEAPCHECK`, the platform of the x86_64 test apps): platform-linux.atz's entry point and build
+(driver.py, glibc's C runtime calls `main`, clang links a native executable that runs itself) with a heap balance check.
+Production apps run on platform-linux.atz, which has none.
 
 The app is linked with `--wrap` over `malloc`, `calloc`, `realloc`, `free` and `main`, so every reference to them from
 the app's own object (and the C runtime's reference to `main`) goes to the layer's `__wrap_*` definitions, which forward

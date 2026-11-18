@@ -303,13 +303,13 @@ def module(e):
         )
     )
     v = e.v
-    # The frame state: a record holding the handler's JS function and the pending request's id (none when no frame
-    # is requested).
+    # The frame state: a record holding the handler's JS function (which owns the handler closure) and the pending
+    # request's id (none when no frame is requested).
     record(
         e,
         x,
         "fstate",
-        [("fn", "frame_fn_t"), ("cb", "frame_cb_t"), ("pending", "opt_i32_t")],
+        [("fn", "frame_fn_t"), ("pending", "opt_i32_t")],
     )
     # the module's one global: a static block holding an option of the owned frame state (none until `frame_set`,
     # none again after `frame_clear`: assigning it drops the state)
@@ -334,8 +334,8 @@ def module(e):
         )
     )
     # The listener record and its owned type: dropping a listener removes it (`unlisten`, over the record's handle),
-    # then the record's destroy drops its target and function handles and the wrapper (owning the handler it
-    # calls) and frees it.
+    # then the record's destroy drops its target and function handles (the function's owning the wrapper, which owns
+    # the handler it calls) and frees it.
     x.append(
         e.let(
             "lrec_s",
@@ -345,7 +345,6 @@ def module(e):
                     p("target", e.v("target_t")),
                     p("ev", e.v("bytes_t")),
                     p("fn", e.v("listener_fn_t")),
-                    p("wrap", e.v("ev_cb_t")),
                 ),
             ),
         )
@@ -588,15 +587,15 @@ def module(e):
         ["frame_cb_t"],
         "t_void",
         e.seq(
-            # the JS function calls the handler closure by its pointer: the frame state owns it until `frame_clear`
-            e.let("fn", k.call("h_frame_cb", k.lib("closure", "callback_of", v("cb")))),
+            # the JS function calls the handler closure by its pointer and owns it; the frame state owns the function
+            # until `frame_clear`
+            e.let("fn", k.call("h_frame_cb", k.lib("closure", "callback_of", k.m(v("cb"), "move", e.tup())))),
             e.let(
                 "fs",
                 k.call(
                     "fstate_make",
                     e.rec(
                         p("fn", k.m(v("fn"), "move", e.tup())),
-                        p("cb", k.m(v("cb"), "move", e.tup())),
                         p("pending", k.call("opt_i32_none")),
                     ),
                 ),
@@ -702,13 +701,13 @@ def module(e):
         ["target_ref", "str_t", "ev_cb_t"],
         "listener_t",
         e.seq(
-            # the JS function calls the wrapper (the handler, then a frame request) by its pointer: the listener owns
-            # the wrapper, which owns the handler, while listening
+            # the JS function calls the wrapper (the handler, then a frame request) by its pointer and owns it (the
+            # wrapper owns the handler); the listener owns the function while listening
             e.let(
                 "wrap",
                 e.call(k.lo("ev_wrap_make"), e.rec(p("cb", k.m(v("cb"), "move", e.tup())))),
             ),
-            e.let("fn", k.call("h_listener", k.lib("closure", "callback_of", v("wrap")))),
+            e.let("fn", k.call("h_listener", k.lib("closure", "callback_of", k.m(v("wrap"), "move", e.tup())))),
             k.call(
                 "h_listen",
                 v("target"),
@@ -732,7 +731,6 @@ def module(e):
                         ),
                         p("ev", k.m(v("evb"), "move", e.tup())),
                         p("fn", k.m(v("fn"), "move", e.tup())),
-                        p("wrap", k.m(v("wrap"), "move", e.tup())),
                     ),
                 )
             ),
