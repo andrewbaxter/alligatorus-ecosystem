@@ -1,15 +1,14 @@
-"""socket-test.atz: an llvm app checking socket.atz: a connected pair of Unix domain sockets (`socketpair` from the
-raw layer, adopted as owned sockets) carries bytes written by `write_all` to `read` (fewer than were sent) and
-`read_exact` (the rest); after `shutdown_write` the reader sees the end of the stream (`read` yields 0, `read_exact`
-throws 0); and the failures a caller catches as the thrown code: a Unix socket path that does not exist (ENOENT), a
-path too long for `sockaddr_un` (ENAMETOOLONG), a TCP port nothing listens on (ECONNREFUSED, port 1 on the loopback
-address) and a host holding a NUL byte (EAI_NONAME). The exit status is the number of failed checks, or 100 plus the
-code of an exception no check expected.
+"""socket-test.atz: an llvm app checking socket.atz: a connected pair of Unix domain sockets (`pair`) carries bytes
+written by `write_all` to `read` (fewer than were sent) and `read_exact` (the rest); after `shutdown_write` the reader
+sees the end of the stream (`read` yields 0, `read_exact` throws 0); and the failures a caller catches as the thrown
+code: a Unix socket path that does not exist (ENOENT), a path too long for `sockaddr_un` (ENAMETOOLONG), a TCP port
+nothing listens on (ECONNREFUSED, port 1 on the loopback address) and a host holding a NUL byte (EAI_NONAME). The exit
+status is the number of failed checks, or 100 plus the code of an exception no check expected.
 """
 
 from ..apps import fails_check, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
-from . import socket, socket_raw
+from . import socket
 
 TEXTS = [
     ("s_hello", "hello"),
@@ -24,11 +23,9 @@ def module(e, mode=APP):
     top = []
     llvm_setup(e, top)
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
-    top.append(e.let("raw", e.import_local("raw", socket_raw.FILE)))
     top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
     top.append(e.let("t_u64", e.fld(e.v("llvm"), "u64")))
-    top.append(e.let("t_pi32", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_i32"))))
     top.append(
         e.let(
             "main_fn_t",
@@ -54,9 +51,6 @@ def module(e, mode=APP):
 
     def sk(name):
         return e.lower(e.fld(e.v("sk"), name))
-
-    def rw(name):
-        return e.lower(e.fld(e.v("raw"), name))
 
     def i32(n):
         return e.mb.as_(e.n(n), lo("t_i32"))
@@ -84,32 +78,11 @@ def module(e, mode=APP):
         return e.call(e.fld(e.v("buf"), "at"), e.n(i))
 
     check = fails_check(e)
-    a = e.v("a")
-    b = e.v("b")
+    a = e.fld(e.v("pr"), "a")
+    b = e.fld(e.v("pr"), "b")
     buf = e.v("buf")
     checks = e.seq(
-        e.let(
-            "pair",
-            conv(
-                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(8), lo("t_u64"))),
-                lo("t_pi32"),
-            ),
-        ),
-        e.let(
-            "rc",
-            e.call(
-                rw("socketpair"),
-                e.tup(
-                    e.mb.as_(rw("af_unix"), lo("t_i32")),
-                    e.mb.as_(rw("sock_stream"), lo("t_i32")),
-                    i32(0),
-                    conv(e.v("pair"), lo("t_pv")),
-                ),
-            ),
-        ),
-        check(e.eq(e.v("rc"), e.n(0))),
-        e.let("a", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(0)), sk("own_socket"))),
-        e.let("b", e.mb.as_(e.call(e.fld(e.v("pair"), "at"), e.n(1)), sk("own_socket"))),
+        e.let("pr", call("pair", e.tup())),
         e.let(
             "buf",
             conv(
@@ -137,7 +110,6 @@ def module(e, mode=APP):
         caught("nul", e.let("n", call("tcp_connect", text("s_nul_host"), i32(5432)))),
         check(e.eq(e.v("nul"), e.n(-2))),
         e.call(e.lower(e.fld(e.v("c"), "free")), conv(e.v("buf"), lo("t_pv"))),
-        e.call(e.lower(e.fld(e.v("c"), "free")), conv(e.v("pair"), lo("t_pv"))),
     )
     body = e.seq(
         e.let("fails", i32(0)),

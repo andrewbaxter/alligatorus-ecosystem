@@ -1,14 +1,16 @@
 """socket.atz: blocking stream sockets for the llvm target (Linux), over socket-raw.atz.
 
 - `socket` is a destructor.atz type over the descriptor (`i32`) whose destroy closes it: a binding holding one
-  closes it when dropped; `own_socket` is its adopting type (`fd as own_socket`, for a descriptor made otherwise),
-  `socket_ref` the borrow the functions take (an owned socket passes as one).
+  closes it when dropped; `socket_ref` the borrow the functions take (an owned socket passes as one). Sockets are
+  made by the constructors below only (the adopting type stays here: no descriptor becomes a socket elsewhere).
+- `socket_pair` is the owned record (record-llvm.atz) `{a, b}` of two sockets, `socket_pair_ref` its borrow.
 - `bytes` is the byte slice type (slice.atz) data is written from; reads fill a caller's buffer (`ptr(u8)`, length).
 - Failures throw an `i32`: errno (positive) for a failed call, `getaddrinfo`'s code (negative) when a host name does
   not resolve, 0 when the peer ended the stream before a `read_exact` was satisfied. Calls interrupted by a signal
   (EINTR) are retried.
 
 Functions:
+- `pair(())`: a connected pair of Unix domain stream sockets (`socketpair`), as a `socket_pair`.
 - `tcp_connect((host, port))`: a connected TCP socket to `host` (bytes: a name or a numeric address) and `port`
   (`i32`): the resolved addresses are tried in order, the last one's errno thrown when none connects; a host
   holding a NUL byte throws `EAI_NONAME` (-2), as a name that does not resolve.
@@ -356,6 +358,34 @@ def _fns(e):
         "t_void",
         _checked(e, _x(e, "shutdown", e.v("s"), _k(e, "shut_wr"))),
     )
+    fn(
+        "pair",
+        [],
+        [],
+        "socket_pair",
+        *scratch.block(e, "fds", 8),
+        _checked(
+            e,
+            _x(
+                e,
+                "socketpair",
+                _k(e, "af_unix"),
+                e.mb.operator_or(_k(e, "sock_stream"), _k(e, "sock_cloexec")),
+                _i32(e, 0),
+                e.v("fds_p"),
+            ),
+        ),
+        e.let("sa", e.mb.as_(at("fds_p", 0, "t_pi32"), _lo(e, "own_socket"))),
+        e.let("sb", e.mb.as_(at("fds_p", 4, "t_pi32"), _lo(e, "own_socket"))),
+        e.ret(
+            e.call(
+                _lo(e, "socket_pair_make"),
+                e.rec(
+                    p("a", e.call(e.fld(e.v("sa"), "move"), e.tup())), p("b", e.call(e.fld(e.v("sb"), "move"), e.tup()))
+                ),
+            )
+        ),
+    )
     return fns
 
 
@@ -378,6 +408,18 @@ def module(e):
             )
         )
     scratch.owned(e, x, "socket", "t_i32", lambda: _x(e, "close", e.v("self")))
+    x.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    x.append(
+        e.let(
+            "socket_pair_r",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.rec(p("a", e.v("socket")), p("b", e.v("socket"))))),
+            ),
+        )
+    )
+    for name, part in [("socket_pair", "type"), ("socket_pair_ref", "ref"), ("socket_pair_make", "new")]:
+        x.append(e.let(name, e.fld(e.v("socket_pair_r"), part)))
     for name, params, types, ret, fbody in _fns(e):
         fn_t = e.call(
             llvm("fn_throws"),
@@ -389,8 +431,9 @@ def module(e):
         )
         x.append(e.let(name + "_fn_t", fn_t))
         lib_func_dep(e, x, "lib", name, params, e.v(name + "_fn_t"), fbody)
-    members = ["socket", "own_socket", "socket_ref", "bytes", "bytes_of"]
+    members = ["socket", "socket_ref", "socket_pair", "socket_pair_ref", "bytes", "bytes_of"]
     members += [
+        "pair",
         "tcp_connect",
         "unix_connect",
         "read",
