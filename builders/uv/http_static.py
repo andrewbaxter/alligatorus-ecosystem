@@ -153,17 +153,15 @@ def module(e, mode=APP):
         return e.if_else(k.ge(now(), v("deadline")), u64(0), k.sub(v("deadline"), now()))
 
     def owned_bytes(name, n):
-        """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes."""
-        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", io.base(v(name)))]
-
-    def write_bytes(stream, ptr, len_):
-        return io.await_op(timed(io.ex("write", stream, ptr, len_)))
+        """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes (the vec's data: a
+        plain pointer for libc, while the buffer is bound)."""
+        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
 
     def write_buf(stream, buf, len_):
-        return io.await_op(timed(io.ex("write_buf", stream, buf, u64(0), len_)))
+        return io.await_op(timed(io.ex("write", stream, buf, u64(0), len_)))
 
     def write_text(stream, name):
-        return write_bytes(stream, k.cstr(name), c("strlen", k.cstr(name)))
+        return e.seq(let("__wt", io.text_buf(name)), write_buf(stream, v("__wt"), k.numc(k.clen(name), "t_u64")))
 
     def snprintf(buf, size, fmt, *args):
         return c("snprintf", buf, u64(size), k.cstr(fmt), *args)
@@ -260,7 +258,7 @@ def module(e, mode=APP):
                 k.rem(k.div(v("day"), e.n(60)), e.n(60)),
                 k.rem(v("day"), e.n(60)),
             ),
-            io.stdout_buf(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+            io.stdout(v("line"), u64(0), k.numc(v("n"), "t_u64")),
         ),
     )
     tasks.coro(e, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
@@ -380,7 +378,9 @@ def module(e, mode=APP):
                 p(
                     "err",
                     e.seq(
-                        k.if_else(k.eq(v("f"), k.lof("uv", "e_mfile")), k.set(v("code"), i32(503)), k.set(v("code"), i32(404))),
+                        k.if_else(
+                            k.eq(v("f"), k.lof("uv", "e_mfile")), k.set(v("code"), i32(503)), k.set(v("code"), i32(404))
+                        ),
                         k.brk("serve"),
                     ),
                 ),
@@ -481,7 +481,7 @@ def module(e, mode=APP):
     acceptor = e.seq(
         *owned_bytes("line", HEAD_MAX),
         *fmt("n", v("linep"), HEAD_MAX, "s_listening", v("port")),
-        io.stdout_buf(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+        io.stdout(v("line"), u64(0), k.numc(v("n"), "t_u64")),
         k.loop(
             "conns",
             let("conn", io.ex("tcp_new", e.tup())),
@@ -491,7 +491,7 @@ def module(e, mode=APP):
                 *fmt(
                     "en", v("linep"), HEAD_MAX, "s_accept_failed", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))
                 ),
-                io.stdout_buf(v("line"), u64(0), k.numc(v("en"), "t_u64")),
+                io.stdout(v("line"), u64(0), k.numc(v("en"), "t_u64")),
                 io.await_op(io.ex("sleep", u64(ACCEPT_RETRY_MS))),
                 k.cont("conns"),
             ),

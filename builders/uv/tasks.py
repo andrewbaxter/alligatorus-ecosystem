@@ -1,16 +1,23 @@
 """What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns, the
-awaits and stdout writes."""
+awaits, buffers of constant text and stdout writes."""
 
 from ..eco_mb import p
 
 
 def bind_libs(e, k, top):
-    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex` (after
-    `Kit.bind` and the module `ll`)."""
+    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
+    slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
+    bind_text(e, top)
+
+
+def bind_text(e, top):
+    """The byte slice's constructing type as `ex_str_of`, which `Io.text_buf` reads (after `Kit.bind`)."""
+    top.append(e.let("ex_slice", e.import_local("slice", "slice-llvm.atz")))
+    top.append(e.let("ex_str_of", e.fld(e.call(e.fld(e.v("ex_slice"), "type"), e.v("t_u8")), "of")))
 
 
 def coro(e, k, top, name, params, fn_t, body, spawned=True):
@@ -67,9 +74,19 @@ class Io:
         k = self.k
         return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
 
-    def base(self, buf):
-        """The bytes of `buf` (an `ex.buf`), a plain pointer: for libc, while the buffer is bound."""
-        return self.ex("buf_base", buf)
+    def text_buf(self, text):
+        """A new buffer (an owned `ex.buf`) holding the bytes of the text dependency `text` (no NUL); the module binds
+        `ex_str_of` (`bind_text`)."""
+        e = self.e
+        k = self.k
+        return e.mb.labeled(
+            "__tb",
+            e.seq(
+                e.let("__tb_b", self.ex("buf_new", k.num(0, "t_u64"))),
+                k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(k.cstr(text), k.clen(text)), k.lo("ex_str_of"))),
+                e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
+            ),
+        )
 
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
@@ -78,7 +95,9 @@ class Io:
     def open(self, path, flags, mode):
         """Opens `path`: an `ex.opened` union, `file` the owned file or `err` the status."""
         k = self.k
-        return self._await(k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode))
+        return self._await(
+            k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
+        )
 
     def resolve(self, host, port):
         """Resolves `host` (a NUL-terminated name or address) and `port`: an `ex.resolved` union, `addrs` the owned
@@ -107,8 +126,9 @@ class Io:
     def fstat(self, file):
         return self.await_op(self.ex("fs_fstat", file))
 
-    def fwrite(self, file, data, len_, offset):
-        return self.await_op(self.ex("fs_write", file, data, len_, offset))
+    def fwrite(self, file, buf, at, len_, offset):
+        """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to `file` at `offset` (awaited)."""
+        return self.await_op(self.ex("fs_write", file, buf, at, len_, offset))
 
     def fread(self, file, buf, at, len_, offset):
         return self.await_pending("fs_read", self.ex("fs_read", file, buf, at, len_, offset))
@@ -117,15 +137,15 @@ class Io:
         """The canonical form of `path` into `buf` (which must hold it with its NUL): its length or an error."""
         return self.await_pending("fs_realpath", self.ex("fs_realpath", path, buf))
 
-    def stdout_buf(self, buf, at, len_):
+    def stdout(self, buf, at, len_):
         """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
-        return self.await_op(self.ex("stdout_buf", buf, at, len_))
-
-    def stdout(self, ptr, len_):
-        """Writes `len_` bytes at `ptr` to stdout (awaited)."""
-        return self.await_op(self.ex("stdout_write", ptr, len_))
+        return self.await_op(self.ex("stdout_write", buf, at, len_))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""
+        e = self.e
         k = self.k
-        return self.stdout(k.cstr(text), k.lib("c", "strlen", k.cstr(text)))
+        return e.seq(
+            e.let("__pr", self.text_buf(text)),
+            self.stdout(e.v("__pr"), k.num(0, "t_u64"), k.numc(k.clen(text), "t_u64")),
+        )

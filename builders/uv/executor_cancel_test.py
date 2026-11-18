@@ -74,7 +74,8 @@ def module(e, mode=APP):
         return [let(name, io.ex("pipe_new", e.tup())), io.ex("pipe_open", v(name), fd)]
 
     def write(stream, text):
-        return io.await_op(io.ex("write", stream, k.cstr(text), u64(1)))
+        """Writes the first byte of the text dependency `text` to `stream` (awaited)."""
+        return e.seq(let("__wb", io.text_buf(text)), io.await_op(io.ex("write", stream, v("__wb"), u64(0), u64(1))))
 
     def move(name):
         return e.call(e.fld(v(name), "move"), e.tup())
@@ -116,7 +117,7 @@ def module(e, mode=APP):
         check(k.eq(io.read_within(v("r2"), v("buf"), u64(0), u64(16), u64(50)), k.lof("uv", "e_timedout"))),
         write(v("w2"), "s_y"),
         check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
-        check(k.eq(k.at(io.base(v("buf")), 0), e.n(ord("y")))),
+        check(k.eq(k.m(v("buf"), "at", i32(0)), e.n(ord("y")))),
         check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(5000)), u64(50))), k.lof("uv", "e_timedout"))),
         check(k.eq(io.await_op(io.ex("timeout", io.ex("sleep", u64(10)), u64(1000))), e.n(0))),
         # a later deadline replaces the earlier one
@@ -127,7 +128,8 @@ def module(e, mode=APP):
             )
         ),
         # a write under a deadline that completes
-        check(k.eq(io.await_op(io.ex("timeout", io.ex("write", v("w2"), k.cstr("s_x"), u64(1)), u64(1000))), e.n(0))),
+        let("xb", io.text_buf("s_x")),
+        check(k.eq(io.await_op(io.ex("timeout", io.ex("write", v("w2"), v("xb"), u64(0), u64(1)), u64(1000))), e.n(0))),
         check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
         # file operations dropped while the thread pool may run them: cancelled, the file closing after them
         e.seq(
@@ -152,17 +154,20 @@ def module(e, mode=APP):
         # an open never taken closes with its operation
         e.seq(let("un", io.ex("fs_open", k.cstr("s_dot"), k.lof("uv", "o_rdonly"), i32(0)))),
         # a stdout write never awaited still goes out
-        e.seq(let("sw0", io.ex("stdout_write", k.cstr("s_unawaited"), k.lib("c", "strlen", k.cstr("s_unawaited"))))),
+        e.seq(
+            let("swb", io.text_buf("s_unawaited")),
+            let("sw0", io.ex("stdout_write", v("swb"), u64(0), k.numc(k.clen("s_unawaited"), "t_u64"))),
+        ),
         let("sw", io.ex("signal_watch_new", usr1)),
         k.lib("c_linux", "raise", usr1),
         k.lib("c_linux", "raise", usr1),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
         check(k.eq(io.await_op(io.ex("signal_next", v("sw"))), usr1)),
         let("ob", io.ex("buf_new", u64(4))),
-        k.set(k.at(io.base(v("ob")), 0), k.num(ord("z"), "t_u8")),
+        k.set(k.m(v("ob"), "at", i32(0)), k.num(ord("z"), "t_u8")),
         check(k.eq(io.await_op(io.ex("write_own", v("w2"), move("ob"), u64(1))), e.n(0))),
         check(k.eq(io.read(v("r2"), v("buf"), u64(0), u64(16)), e.n(1))),
-        check(k.eq(k.at(io.base(v("buf")), 0), e.n(ord("z")))),
+        check(k.eq(k.m(v("buf"), "at", i32(0)), e.n(ord("z")))),
         io.print_("s_reader"),
     )
     tasks.coro(e, k, top, "reader", ["ev", "rfd", "r2fd", "w2fd"], "reader_fn_t", reader)
