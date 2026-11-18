@@ -94,7 +94,6 @@ GEOMS = ["Line", "Catmull-Rom", "Bézier", "B-spline", "Natural", "Hobby"]
 INTERPS = ["Step", "Linear", "Smooth", "Catmull-Rom"]
 
 TEXTS = {
-    "t_change": "change",
     "t_delete": "Delete",
     "t_backspace": "Backspace",
     "t_div": "div",
@@ -117,8 +116,7 @@ UI_TYPES = [
     "node_ref",
     "listener_t",
     "el_t",
-    "event_raw",
-    "event_ref",
+    "key_ref",
     "select_raw",
     "select_ref",
     "select_t",
@@ -1034,7 +1032,7 @@ def module(e):
         """The select `name`'s change listener (its closure), bound as `<name>_l` (the component's)."""
         return e.let(
             name + "_l",
-            U("listen", ed(name + "_sel"), ts("t_change"), closure(name + "_make")),
+            U("listen_change", ed(name + "_sel"), closure(name + "_make")),
         )
 
     k.dep(
@@ -1580,7 +1578,7 @@ def module(e):
         x,
         "ed_key",
         ["ed", "sm", "ev"],
-        ["ed_mut", "sm_sref", "event_ref"],
+        ["ed_mut", "sm_sref", "key_ref"],
         "t_bool",
         e.seq(
             e.let("key", U("key", v("ev"))),

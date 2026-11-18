@@ -97,8 +97,6 @@ MODELS = ["rgb", "km"]
 PHASES = ["idle", "waiting", "active"]
 
 TEXTS = {
-    "t_input_ev": "input",
-    "t_change": "change",
     "t_dpi": "Resolution (dpi)",
     "t_model": "Ink mixing",
     "t_rgb": "RGB (paint over)",
@@ -762,9 +760,9 @@ def module(e):
                     "rs",
                     "rsctl_t",
                     ["dpi_l", "out_l", "model_l", "inks", "brush_ranges"],
-                    e.let("dpi_l", U("listen", rs("dpi_in"), ts("t_input_ev"), change_cb())),
-                    e.let("out_l", U("listen", rs("out_in"), ts("t_change"), change_cb())),
-                    e.let("model_l", U("listen", rs("model_sel"), ts("t_change"), change_cb())),
+                    e.let("dpi_l", U("listen_input", rs("dpi_in"), change_cb())),
+                    e.let("out_l", U("listen_change", rs("out_in"), change_cb())),
+                    e.let("model_l", U("listen_change", rs("model_sel"), change_cb())),
                     e.let("inks", k.call("inputws_new", e.tup())),
                     *[
                         stmt

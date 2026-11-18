@@ -71,7 +71,6 @@ TEXTS = {
     "t_amount": "Smoothing (mm)",
     "t_own": "This stroke (mm)",
     "t_shared": "Use the layer's smoothing",
-    "t_input_ev": "input",
     "k_a": "a",
 }
 UI_TYPES = [
@@ -535,7 +534,7 @@ def module(e):
                     "smctl_t",
                     [n for n, _ in COMPONENT_FIELDS[:3]],
                     *[
-                        e.let(ctl, U("listen", sm(name), ts("t_input_ev"), closure(make)))
+                        e.let(ctl, U("listen_input", sm(name), closure(make)))
                         for ctl, name, make in [
                             ("amount_l", "amount_in", "amount_make"),
                             ("own_l", "own_in", "own_make"),

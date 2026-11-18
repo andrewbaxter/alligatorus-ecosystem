@@ -338,11 +338,13 @@ class App:
             )
         )
 
-    def event(self, name, body_):
+    def event(self, name, body_, callable_t="ev_cb_t"):
         """A handler `name` a control or component calls with the owned event (released when the handler returns),
-        which `body_` sees as `ev` (its reference: an `Event` raw handle); `handler(name)` makes its closures.
+        which `body_` sees as `ev` (its reference: a raw handle of the event's interface, an `Event` for
+        editor-ui's `ev_cb_t`, a `KeyboardEvent` for `key_cb_t`, ...: `callable_t` the handler's callable);
+        `handler(name)` makes its closures.
         """
-        self.closure(name, "ev_cb_t", "ev", body_, True)
+        self.closure(name, callable_t, "ev", body_, True)
 
     def handler(self, name):
         """A fresh owned closure of the handler `name` (`event`), for a control or a component."""
