@@ -1,6 +1,7 @@
-"""jiff-wasm.atz and jiff-llvm.atz: the jiff port on the wat and llvm targets, one module per target from this
-builder. Data is by value: a struct is the target's named record (`lib.record_declare`, given its fields by
-`lib.record_impl`; a record literal cast to it constructs one), a union a union-<target>.atz union.
+"""jiff-llvm.atz: the jiff port on the llvm target (natively and, compiled under another configuration, for wasm32:
+the now area's platform functions are the configuration's os's, now_native.py). Data is by value: a struct is the
+target's named record (`lib.record_declare`, given its fields by `lib.record_impl`; a record literal cast to it
+constructs one), a union a union-llvm.atz union.
 
 Exports, by the spec's names (spec.py):
 - every function, a function dependency (declared, then implemented, so bodies call each
@@ -13,27 +14,28 @@ Exports, by the spec's names (spec.py):
 - `fn_t_<name>`, every function's type;
 - `text_to_string` (and its type `fn_t_text_to_string`): a text as a string (a `str` too) in the result union
   `r_text`, after checking its bytes are UTF-8 (the core's `tzif_utf8_valid`), else the error `text_invalid_utf8`;
-- `str_t`, `str_of` (slice-<target>.atz's `slice(u8)`: the text), `bytes_t`, `bytes_own`, `bytes_mut`, `bytes_new`
-  (vec-<target>.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
+- `str_t`, `str_of` (slice-llvm.atz's `slice(u8)`: the text), `bytes_t`, `bytes_own`, `bytes_mut`, `bytes_new`
+  (vec-llvm.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
 
-The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`, and on
-wasm (no 128-bit integer) the struct `i128_limbs` (two i64 limbs).
+The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`.
 
 Text (spec.KIT_TYPES): a `text` is a `str`, read directly (binary data, `bytes`, is a `str` too, taken as itself
 by the exported functions), and a `sink` is a `bytes_mut`, the caller's buffer
-(text-wasm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
+(text-llvm.atz's convention). A printer's exported form takes the buffer and returns the `str` view of what it
 appended (it points into the buffer: read it before the buffer grows again; a printer writes UTF-8 only); the kit's
 sink functions are not exported. A text is UTF-8 only once `text_to_string` says so."""
 
 from ..eco_mb import p
 from . import core, kit, now_native, spec, tzdb_module
 
-FILES = {"wasm": "jiff-wasm.atz", "llvm": "jiff-llvm.atz"}
-LIBS = {"wasm": "wat-2.0.atz", "llvm": "llvm-ir-22.atz"}
-UNIONS = {"wasm": "union-wasm.atz", "llvm": "union-llvm.atz"}
-OPTIONS = {"wasm": "option-wasm.atz", "llvm": "option-llvm.atz"}
-SLICES = {"wasm": "slice-wasm.atz", "llvm": "slice-llvm.atz"}
-VECS = {"wasm": "vec-wasm.atz", "llvm": "vec-llvm.atz"}
+# the kit's name (spec.KITS)
+KIT = "llvm"
+FILE = "jiff-llvm.atz"
+LIB = "llvm-ir-22.atz"
+UNION = "union-llvm.atz"
+OPTION = "option-llvm.atz"
+SLICE = "slice-llvm.atz"
+VEC = "vec-llvm.atz"
 
 # The text bindings (made in the setup block, exported): the `str` type and its constructing type, the byte buffer's
 # types and constructor, the byte.
@@ -46,29 +48,24 @@ TEXT_EXPORTS = {"t_text": "str_t", "t_sink": "bytes_mut"}
 
 PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "f64": "f64", "bool": "i1"}
 
-# The i128 representation (spec.REPRS): llvm's own `i128`; wasm has no 128-bit integer, so two i64 limbs.
-REPRS = {"wasm": "limbs", "llvm": "native"}
-I128_LIMBS = "i128_limbs"
-
-
-def _prims(kind):
-    """The target prims a kit binds (`t_<prim>`)."""
-    return sorted(set(PRIMS.values()) | ({"i128"} if REPRS[kind] == "native" else set()))
+# The i128 representation (spec.REPRS): llvm's own `i128`.
+REPR = "native"
+# The target prims the kit binds (`t_<prim>`).
+BOUND_PRIMS = sorted(set(PRIMS.values()) | {"i128"})
 
 
 class Body:
     """Op values in a function body: the module's bindings one stage up."""
 
-    def __init__(self, e, kind):
+    def __init__(self, e):
         self.e = e
-        self.kind = kind
 
     def _lo(self, name):
         return self.e.lower(self.e.v(name))
 
     def prim(self, prim):
         if prim == "i128":
-            return self._lo("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self._lo("t_i128")
+            return self._lo("t_i128")
         if spec.is_kit_type(prim):
             return self._lo("t_" + prim)
         return self._lo("t_" + PRIMS[prim])
@@ -105,13 +102,12 @@ class Body:
 class SetupBody:
     """The setup block's own bindings, where the types are made."""
 
-    def __init__(self, e, kind):
+    def __init__(self, e):
         self.e = e
-        self.kind = kind
 
     def prim(self, prim):
         if prim == "i128":
-            return self.e.v("s_" + I128_LIMBS) if REPRS[self.kind] == "limbs" else self.e.v("t_i128")
+            return self.e.v("t_i128")
         if spec.is_kit_type(prim):
             return self.e.v("t_" + prim)
         return self.e.v("t_" + PRIMS[prim])
@@ -126,7 +122,7 @@ class SetupBody:
         return self.e.fld(self.e.v("o_" + ty), "type")
 
 
-def _by_value_order(structs, kind):
+def _by_value_order(structs):
     """The structs' fields, the enums and the options in an order where each comes after every type it holds by
     value (data is by value here: a struct, a union's payload and an option's element must be complete where they
     are held): (`"struct"`, struct), (`"enum"`, name) or (`"option"`, element type reference)."""
@@ -141,8 +137,6 @@ def _by_value_order(structs, kind):
             return ("enum", ty)
         if ty in by_name:
             return ("struct", ty)
-        if ty == "i128" and I128_LIMBS in by_name:
-            return ("struct", I128_LIMBS)
         return None
 
     def visit(key):
@@ -162,9 +156,9 @@ def _by_value_order(structs, kind):
                 visit(dep)
         out.append((kind_, by_name[name] if kind_ == "struct" else name))
 
-    for n in spec.enums_for(kind):
+    for n in spec.enums_for(KIT):
         visit(("enum", n.name))
-    for ty in spec.options_for(kind):
+    for ty in spec.options_for(KIT):
         visit(("option", ty))
     for st in structs:
         visit(("struct", st.name))
@@ -210,11 +204,11 @@ def _union(e, out, sb, name, variants):
     out.append(e.let("u_" + name, e.rec(p("type", e.v("ut_" + name)), *ctors)))
 
 
-def _text_setup(e, kind, out):
+def _text_setup(e, out):
     """Binds the text bindings (TEXT_BINDINGS) into the setup block `out`."""
     lib = e.v("lib")
-    out.append(e.let("slice", e.import_local("slice", SLICES[kind])))
-    out.append(e.let("vec", e.import_local("vec", VECS[kind])))
+    out.append(e.let("slice", e.import_local("slice", SLICE)))
+    out.append(e.let("vec", e.import_local("vec", VEC)))
     out.append(e.let("t_u8", e.fld(lib, "u8")))
     out.append(e.let("str_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_u8"))))
     out.append(e.let("t_text", e.fld(e.v("str_r"), "type")))
@@ -258,7 +252,7 @@ def _tzdb_data(e, x):
         x.append(e.let(values + "_n", e.fld(e.v(values), "len")))
 
 
-def _kit_body(e, body, f, kind):
+def _kit_body(e, body, f):
     """The body (statements) of the kit function `f` (text.py): a text is a `str`, a sink a `bytes_mut`."""
     v = e.v
 
@@ -313,15 +307,18 @@ def _kit_body(e, body, f, kind):
         # the record of views on the kit's data (`_tzdb_data`)
         "tzdb_bundled": lambda: [e.ret(e.mb.as_(e.rec(*[tzdb_data(*d) for d in TZDB_DATA]), body.prim("tzdb")))],
     }
-    if _has_system(kind):
-        bodies.update(now_native.bodies(e, body, kind))
-    assert sorted(bodies) == sorted(g.name for g in spec.fns_for(kind) if spec.is_kit_fn(g)), sorted(bodies)
     return bodies[f.name]()
 
 
-def _has_system(kind):
-    """Whether the kit builds the now area (now.py: its kit functions are the platform's, now_native.py)."""
-    return any(f.name == "system_clock" for f in spec.fns_for(kind))
+def _kit_fns(e, body):
+    """{kit function name: its staged body}: the platform's (now_native.py, the now area: the configuration's os's
+    body) or the kit's own (`_kit_body`)."""
+    platform = now_native.bodies(e, body)
+    own = [g for g in spec.fns_for(KIT) if spec.is_kit_fn(g) and g.name not in platform]
+    out = {g.name: e.stage(e.seq(*_kit_body(e, body, g))) for g in own}
+    out.update(platform)
+    assert sorted(out) == sorted(g.name for g in spec.fns_for(KIT) if spec.is_kit_fn(g)), sorted(out)
+    return out
 
 
 def _printer_body(e, body, f):
@@ -355,21 +352,20 @@ def _text_to_string(e, body):
     return e.seq(e.ret(e.if_else(valid, ok, e.mb.as_(e.call(e.fld(r(), "err"), invalid), e.fld(r(), "type")))))
 
 
-def module(e, kind):
-    sb = SetupBody(e, kind)
-    structs = spec.structs_for(REPRS[kind], kind)
-    setup = [e.let("lib", e.import_local("lib", LIBS[kind])), e.let("union", e.import_local("union", UNIONS[kind]))]
-    setup.append(e.let("option", e.import_local("option", OPTIONS[kind])))
-    prims = _prims(kind)
-    for prim in prims:
+def module(e):
+    sb = SetupBody(e)
+    structs = spec.structs_for(REPR, KIT)
+    setup = [e.let("lib", e.import_local("lib", LIB)), e.let("union", e.import_local("union", UNION))]
+    setup.append(e.let("option", e.import_local("option", OPTION)))
+    for prim in BOUND_PRIMS:
         setup.append(e.let("t_" + prim, e.fld(e.v("lib"), prim)))
-    _text_setup(e, kind, setup)
+    _text_setup(e, setup)
     _tzdb_setup(e, setup)
     for s in structs:
         setup.append(e.let("s_" + s.name, e.call(e.fld(e.v("lib"), "record_declare"), e.s("jiff_" + s.name))))
-    for kind_, item in _by_value_order(structs, kind):
+    for kind_, item in _by_value_order(structs):
         if kind_ == "enum":
-            _union(e, setup, sb, "n_" + item, kit.enums_by_name(kind)[item])
+            _union(e, setup, sb, "n_" + item, kit.enums_by_name(KIT)[item])
         elif kind_ == "option":
             setup.append(e.let("o_" + item, e.call(e.fld(e.v("option"), "type"), kit.ty_of(sb, item))))
         else:
@@ -377,32 +373,30 @@ def module(e, kind):
             setup.append(
                 e.call(e.fld(e.v("lib"), "record_impl"), e.rec(p("rec", e.v("s_" + item.name)), p("fields", fields)))
             )
-    for name, variants in kit.unions(kind):
+    for name, variants in kit.unions(KIT):
         _union(e, setup, sb, name, variants)
-    if _has_system(kind):
-        now_native.setup(e, setup, kind)
-    for f in spec.fns_for(kind):
+    now_native.setup(e, setup)
+    for f in spec.fns_for(KIT):
         params = [kit.ty_of(sb, ty) for _, ty in f.params]
         setup.append(e.let("fn_t_" + f.name, kit.fn_t(e, "lib", params, _ret_t(sb, f))))
         if spec.is_printer(f) and kit.exported(f):
             printed = e.v("ut_" + spec.PRINTER_RESULT) if f.fallible else e.v("t_text")
             params = [kit.ty_of(sb, ty) for _, ty in f.params]
             setup.append(e.let("fn_tp_" + f.name, kit.fn_t(e, "lib", params, printed)))
-    names = [f.name for f in spec.fns_for(kind)]
-    assert all(n in names for n in TEXT_TO_STRING_CALLS) and spec.fallible_printers(kind), kind
+    names = [f.name for f in spec.fns_for(KIT)]
+    assert all(n in names for n in TEXT_TO_STRING_CALLS) and spec.fallible_printers(KIT), KIT
     setup.append(e.let("fn_t_text_to_string", kit.fn_t(e, "lib", [e.v("t_text")], e.v("ut_" + spec.PRINTER_RESULT))))
-    printers = [f for f in spec.fns_for(kind) if spec.is_printer(f) and kit.exported(f)]
-    exported = ["t_" + prim for prim in prims] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
+    printers = [f for f in spec.fns_for(KIT) if spec.is_printer(f) and kit.exported(f)]
+    exported = ["t_" + prim for prim in BOUND_PRIMS] + TEXT_BINDINGS + ["t_bytes"] + TZDB_BINDINGS + ["fn_t_text_to_string"]
     exported += ["s_" + s.name for s in structs]
-    exported += ["u_" + name for name, _ in kit.enums(kind) + kit.unions(kind)]
-    exported += ["o_" + ty for ty in spec.options_for(kind)]
-    exported += ["fn_t_" + f.name for f in spec.fns_for(kind)]
+    exported += ["u_" + name for name, _ in kit.enums(KIT) + kit.unions(KIT)]
+    exported += ["o_" + ty for ty in spec.options_for(KIT)]
+    exported += ["fn_t_" + f.name for f in spec.fns_for(KIT)]
     exported += ["fn_tp_" + f.name for f in printers]
-    if _has_system(kind):
-        exported += now_native.SETUP[kind]
+    exported += now_native.SETUP
     setup.append(e.ret(e.rec(*[p(n, e.v(n)) for n in exported])))
 
-    x = [*kit.core_imports(e, kind), e.let("lib", e.import_local("lib", LIBS[kind]))]
+    x = [*kit.core_imports(e, KIT), e.let("lib", e.import_local("lib", LIB))]
     x.append(e.let("k", e.lower(e.mb.seq(setup))))
     for n in exported:
         x.append(e.let(n, e.fld(e.v("k"), n)))
@@ -410,7 +404,7 @@ def module(e, kind):
         # a text constant of the bodies (core.Ctx.text_k): its bytes, a data dependency
         dep = e.rec(p("name", e.s("jiff_" + name)), p("text", e.s(core.text_of_op(name))))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "cstr_dep"), dep)))
-    for f in spec.fns_for(kind):
+    for f in spec.fns_for(KIT):
         x.append(
             e.let(
                 "fn_" + f.name,
@@ -424,20 +418,20 @@ def module(e, kind):
                 ),
             )
         )
-    body = Body(e, kind)
+    body = Body(e)
 
-    def impl(name, code):
-        dep = e.rec(p("dep", e.v(name)), p("body", e.stage(code)))
+    def impl(name, staged):
+        dep = e.rec(p("dep", e.v(name)), p("body", staged))
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "func_impl"), dep)))
 
     _tzdb_data(e, x)
-    if _has_system(kind):
-        now_native.top(e, x, kind)
-    for f in spec.fns_for(kind):
+    now_native.top(e, x)
+    kit_fns = _kit_fns(e, body)
+    for f in spec.fns_for(KIT):
         if spec.is_kit_fn(f):
-            impl("fn_" + f.name, e.seq(*_kit_body(e, body, f, kind)))
+            impl("fn_" + f.name, kit_fns[f.name])
         else:
-            impl("fn_" + f.name, e.seq(e.ret(kit.core_call(e, body, f, REPRS[kind]))))
+            impl("fn_" + f.name, e.stage(e.seq(e.ret(kit.core_call(e, body, f, REPR)))))
     for f in printers:
         declared = e.rec(
             p("name", e.s("jiff_" + f.name + "_str")),
@@ -445,21 +439,21 @@ def module(e, kind):
             p("ty", e.v("fn_tp_" + f.name)),
         )
         x.append(e.let("fnp_" + f.name, e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-        impl("fnp_" + f.name, _printer_body(e, body, f))
+        impl("fnp_" + f.name, e.stage(_printer_body(e, body, f)))
     declared = e.rec(
         p("name", e.s("jiff_text_to_string")), p("params", e.tup(e.s("t"))), p("ty", e.v("fn_t_text_to_string"))
     )
     x.append(e.let("fn_text_to_string", e.call(e.fld(e.v("lib"), "func_declare"), declared)))
-    impl("fn_text_to_string", _text_to_string(e, body))
-    public = [f for f in spec.fns_for(kind) if kit.exported(f)]
+    impl("fn_text_to_string", e.stage(_text_to_string(e, body)))
+    public = [f for f in spec.fns_for(KIT) if kit.exported(f)]
     exports = [e.p(f.name, e.v(("fnp_" if spec.is_printer(f) else "fn_") + f.name)) for f in public]
     exports += [p(TEXT_EXPORTS.get(n, n), e.v(n)) for n in TEXT_BINDINGS]
     exports += [p("text_to_string", e.v("fn_text_to_string")), p("fn_t_text_to_string", e.v("fn_t_text_to_string"))]
     exports += [p("tzdb", e.v("t_tzdb"))]
     exports += [p(s.name, e.v("s_" + s.name)) for s in structs]
-    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(kind)]
-    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(kind)]
-    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.options_for(kind)]
+    exports += [p(n.name, e.v("u_n_" + n.name)) for n in spec.enums_for(KIT)]
+    exports += [p(name, e.v("u_" + name)) for name, _ in kit.unions(KIT)]
+    exports += [p("o_" + ty, e.v("o_" + ty)) for ty in spec.options_for(KIT)]
     exports += [p("fn_t_" + f.name, e.v(("fn_tp_" if spec.is_printer(f) else "fn_t_") + f.name)) for f in public]
     x.append(e.ret(e.rec(*exports)))
     return x

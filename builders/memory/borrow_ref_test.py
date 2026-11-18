@@ -1,4 +1,4 @@
-"""borrow-ref-test.atz (llvm) / borrow-ref-test-wasm.atz (wasi): an app checking that a borrow refers to the place it
+"""borrow-ref-test.atz: an llvm app checking that a borrow refers to the place it
 borrows (writes through a mutable borrow reach that place, whoever holds the borrow). The exit status is 0, else the
 number of the first check that failed:
 1. an i32 binding assigned through a local mutable borrow of it;
@@ -14,37 +14,23 @@ number of the first check that failed:
 
 from .. import target_mb as tm
 
-from ..apps import typed_func_dep, wasi_proc_exit
+from ..apps import typed_func_dep
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import LLVM, WASM
-from ..wasm.wat import bind_types
-
-FILES = {LLVM: "borrow-ref-test.atz", WASM: "borrow-ref-test-wasm.atz"}
 
 
 def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def module(e, kind):
-    wasm = kind == WASM
+def module(e):
     top = []
-    if wasm:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        lib = e.v("wasm")
-        bind_types(e, top)
-        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-    else:
-        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            top.append(e.let("t_" + t, e.fld(lib, t)))
-        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    top.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+    lib = e.v("llvm")
+    for t in ["i32", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     top.append(
@@ -52,7 +38,7 @@ def module(e, kind):
             "count",
             e.call(
                 e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)) if wasm else e.p("ty", e.v("t_i32"))),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
             ),
         )
     )
@@ -158,29 +144,6 @@ def module(e, kind):
             check(e.eq(e.fld(e.v("o"), "n"), e.n(6))),
         ),
     ]
-    if wasm:
-        wasi_proc_exit(e, top)
-        top.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
-        )
-        status = e.call(e.fld(e.v("fails"), "wrap"), _lo(e, "t_u32"))
-        top.append(
-            e.let(
-                "start",
-                e.call(
-                    e.fld(lib, "export_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s("_start")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("start_fn_t")),
-                        e.p("body", e.stage(e.seq(*stmts, e.call(_lo(e, "proc_exit"), status)))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-        return top
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
     top.append(
         e.let(

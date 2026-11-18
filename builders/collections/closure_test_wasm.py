@@ -1,4 +1,4 @@
-"""closure-test-wasm.atz / closure-test.atz: apps exercising closure-<kind>.atz (a WASI app, an llvm app): one
+"""closure-test.atz: an llvm app exercising closure-llvm.atz: one
 `callable(i32) -> i32` signature; an accumulator closure whose captures are read and written across calls, a
 closure over an owned capture (destroyed with the closure, counted into a cell), and `closure.of` a plain function;
 each exits with its number of failed checks."""
@@ -9,20 +9,16 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..target_mb import lib_func_dep, conv
 from . import closure_wasm
-from ..apps import AppTest
+from ..apps import LLVM, AppTest
 
-WASM = "wasm"
-LLVM = "llvm"
-FILES = {WASM: "closure-test-wasm.atz", LLVM: "closure-test.atz"}
 CELLS = ["counter_cell", "b_cell"]
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
+def module(e):
+    app = AppTest(e, LLVM)
     lib = app.lib_v()
-    if kind == LLVM:
-        app.prim("void")
-        app.ptr("t_pv", "t_void")
+    app.prim("void")
+    app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(lib, "ptr_cast"))
     app.fn_type("unary_t", ["t_pv"], "t_void")
@@ -33,7 +29,7 @@ def module(e, kind):
     top = app.top
     lo = app.lo
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[kind])))
+    top.append(e.let("closure", e.import_local("closure", closure_wasm.FILES[LLVM])))
 
     def cell(ptr):
         return tm.ptr_at(e, conv(e, lo("ptr_cast"), ptr, lo("t_pi32")), e.n(0))
@@ -41,8 +37,6 @@ def module(e, kind):
     def block(name):
         """The static block `name` as a `ptr(void)`."""
         blk = e.call(lo(name), e.tup())
-        if kind == WASM:
-            return e.mb.as_(blk, lo("t_pv"))
         return conv(e, lo("ptr_cast"), blk, lo("t_pv"))
 
     def dep(name, params, ty_, body_):

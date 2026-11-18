@@ -43,18 +43,27 @@ AREAS = list(PARTS)
 
 PART_CASES = 400
 
-TARGETS = ["dynamic", "wasm", "llvm", "js"]
+# The kits (spec.KITS).
+KITS = ["dynamic", "llvm", "js"]
+# The test roots' targets: each kit's, and wasm32, the llvm kit's roots compiled for the wasm32 configuration (a WASI
+# command run by wasmtime, llvm_config.py).
+TARGETS = ["dynamic", "llvm", "wasm32", "js"]
+KIT_OF_TARGET = {"dynamic": "dynamic", "llvm": "llvm", "wasm32": "llvm", "js": "js"}
 
-# The targets of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
+# The kits of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
 # dynamic-only area's roots are the dynamic target's alone.
-TARGETS_OF = {"zic_compiler": ["dynamic"], "tzdb_compile": ["dynamic"], "now": ["wasm", "llvm", "js"]}
+KITS_OF = {"zic_compiler": ["dynamic"], "tzdb_compile": ["dynamic"], "now": ["llvm", "js"]}
 
 # The root compiling the whole IANA time zone database (zic_db.py): dynamic, as zic_compiler is.
 ZIC_DB_ROOT = "jiff-dynamic-test-zic_compiler-db.atz"
 
 
+def kits_of(area):
+    return KITS_OF.get(area, KITS)
+
+
 def targets_of(area):
-    return TARGETS_OF.get(area, TARGETS)
+    return [t for t in TARGETS if KIT_OF_TARGET[t] in kits_of(area)]
 
 
 def root_file(target, area, part):

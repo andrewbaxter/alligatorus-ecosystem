@@ -128,5 +128,5 @@ def core_imports(e, kit):
     return [
         e.let("jiff_" + a, e.import_local("jiff_" + a, core.file_of(a)))
         for a in table.AREAS
-        if kit in table.targets_of(a)
+        if kit in table.kits_of(a)
     ]

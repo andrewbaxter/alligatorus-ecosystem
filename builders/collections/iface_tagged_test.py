@@ -1,25 +1,20 @@
-"""iface-tagged-test.atz / iface-tagged-test-wasm.atz: apps exercising iface-tagged-<kind>.atz: a `shape` interface
+"""iface-tagged-test.atz: an llvm app exercising iface-tagged-llvm.atz: a `shape` interface
 (`area() -> i32`) over two plain records (`sq {side}`, `rt {w, h}`) and an owned block (destructor.atz, a destroy
 counting into a cell; its method takes a shared borrow), each value's area read through the interface: a plain
 record's by value; an owned block's through a borrow of the interface value, which a bound block moves into (and is
 destroyed with, after the call), and a bound interface value (a bound block converted: an owned temporary converts
-to nothing, destructor.atz) is read in place, destroyed with its scope. Both apps exit with the number of failed
+to nothing, destructor.atz) is read in place, destroyed with its scope. The app exits with the number of failed
 checks (9).
 """
 
 from .. import target_mb as tm
-from ..apps import AppTest, typed_func_dep
-
-WASM = "wasm"
-LLVM = "llvm"
-FILES = {LLVM: "iface-tagged-test.atz", WASM: "iface-tagged-test-wasm.atz"}
+from ..apps import LLVM, AppTest, typed_func_dep
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
-    if kind == LLVM:
-        app.prim("void")
-        app.ptr("t_pv", "t_void")
+def module(e):
+    app = AppTest(e, LLVM)
+    app.prim("void")
+    app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
     app.block("count", "t_i32", 4)
@@ -27,9 +22,7 @@ def module(e, kind):
     top = app.top
     lo = app.lo
     lib = e.v(app.lib)
-    if kind == WASM:
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-    top.append(e.let("iface", e.import_local("iface", "iface-tagged-%s.atz" % kind)))
+    top.append(e.let("iface", e.import_local("iface", "iface-tagged-llvm.atz")))
     top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
 
     def fn_dep(name, params, param_types, ret, body_):
@@ -106,8 +99,7 @@ def module(e, kind):
         return e.call(lo("area"), e.tup(recv))
 
     def block():
-        heap = e.fld(lo("heap"), "malloc") if kind == WASM else e.fld(lo("c"), "malloc")
-        return e.mb.as_(e.call(heap, e.n(16)), lo("blk_own"))
+        return e.mb.as_(e.call(e.fld(lo("c"), "malloc"), e.n(16)), lo("blk_own"))
 
     return app.finish(
         [

@@ -41,7 +41,7 @@ KIT_TYPES = ["text", "sink", "bytes", "tzdb"]
 
 # The representations of `i128` (target-specific: `kit.REPR` names a kit's): `native`, the target's own 128-bit
 # integer, whose operators work (llvm `i128`, js `bigint`); `limbs`, two i64 limbs (struct `i128_limbs`), where the
-# target has none (wat, dynamic). A function over i128 values (int128.py) has a body per representation.
+# target has none (dynamic). A function over i128 values (int128.py) has a body per representation.
 REPRS = ["native", "limbs"]
 
 # `repr`: the i128 representation the struct belongs to (only that representation's kits declare it), or None.
@@ -105,8 +105,8 @@ def fixture_of(data):
     return name
 
 
-# The kits (table.TARGETS), each building the functions of the areas whose `KITS` names it.
-KITS = ["dynamic", "wasm", "llvm", "js"]
+# The kits (table.KITS), each building the functions of the areas whose `KITS` names it.
+KITS = ["dynamic", "llvm", "js"]
 # The kits of a dynamic-only area.
 DYNAMIC_ONLY = ["dynamic"]
 
@@ -641,11 +641,11 @@ _registering = _DONE
 from . import table  # noqa: E402
 
 assert [a.__name__.rsplit(".", 1)[1] for a in AREAS] == table.AREAS
-assert KITS == table.TARGETS
+assert KITS == table.KITS
 # the registry's test roots (table.py can't import the areas) are made for the kits of each area
 for _a in AREAS:
     _name = _a.__name__.rsplit(".", 1)[1]
-    assert table.targets_of(_name) == kits_of_area(_name), (_name, "table.TARGETS_OF differs from the area's KITS")
+    assert table.kits_of(_name) == kits_of_area(_name), (_name, "table.KITS_OF differs from the area's KITS")
 # every part of an area's test roots within its size (the roots group cases by their function's area)
 for _name, _parts in table.PARTS.items():
     _n = sum(1 for _a in AREAS for c in _a.CASES if AREA_OF[c.fn] == _name)

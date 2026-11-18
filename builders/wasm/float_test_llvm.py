@@ -1,12 +1,57 @@
-"""float-test-llvm.atz: float-test-wasm.atz on the llvm target (native; float-test-wasm32.atz runs it as a WASI
-command): each of float-test-wasm's doubles printed by text-llvm.atz's `f64_text`, then parsed back by `f64_parse`
-and printed again; then each of its texts parsed and printed, or `none`."""
+"""float-test-llvm.atz: a native llvm app (float-test-wasm32.atz runs it as a WASI command) exercising text-llvm.atz's
+doubles: each of `FLOATS` printed by `f64_text` (the shortest round-trip text in ECMAScript's layout), then parsed
+back by `f64_parse` and printed again; then each text of `FPARSES` parsed and printed, or `none` (a refused text: not
+a JSON number, or past the f64 range). A module of its own beside text-test-llvm: one module-level body per group
+keeps each within what the JVM root method holds."""
 
 from ..eco_mb import p
 from ..llvm.kit import Kit
 from . import text_llvm
-from .float_test_wasm import FLOATS, FPARSES
 from .text_test_llvm import app_main, line, sconst
+
+# The doubles printed (shortest round-trip text, ECMAScript layout), each parsed back and printed again.
+FLOATS = [
+    0.1,
+    1e300,
+    1e-300,
+    9007199254740993.0,
+    123456.789,
+    1e21,
+    1e-7,
+    0.000001,
+    -2.5,
+    1.0,
+    100.0,
+    5e-324,
+    1.7976931348623157e308,
+    2.0 / 3,
+    1234567890123456789.0,
+    0.3,
+    1e22,
+    123456789012345680000.0,
+    4.35,
+    2.2250738585072011e-308,
+]
+# Texts parsed as doubles (`none` for a refused one): refusals, the hard cases, a halfway value and its neighbours.
+FPARSES = [
+    ("fnan", "NaN"),
+    ("finf", "Infinity"),
+    ("fbig", "1e999"),
+    ("fdot", ".5"),
+    ("ftrail", "1."),
+    ("fminus", "-"),
+    ("fempty", ""),
+    ("fphp", "2.2250738585072011e-308"),
+    ("f53", "9007199254740993"),
+    ("fe1", "0.1e1"),
+    ("ftiny", "1e-400"),
+    ("f123", "123e-2"),
+    ("fE", "1E+2"),
+    ("fm0", "-0"),
+    ("fhalf", "1.00000000000000011102230246251565404236316680908203125"),
+    ("fbelow", "1.00000000000000011102230246251565404236316680908203124"),
+    ("fabove", "1.00000000000000011102230246251565404236316680908203126"),
+]
 
 
 def module(e):

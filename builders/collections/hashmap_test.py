@@ -1,20 +1,19 @@
-"""hashmap-test.atz / hashmap-test-wasm.atz: apps exercising map and set (`map-<kind>.atz`, `set-<kind>.atz`)
+"""hashmap-test.atz: an llvm app exercising map and set (`map-llvm.atz`, `set-llvm.atz`)
 with i32 keys, then with owned block keys (destructor.atz, a destroy counting into a cell; a key is a block's
 identity, its address): `add`/`put` move the key in, a present key drops the one passed, lookups take a borrow of
-the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. Both apps exit with
+the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. The app exits with
 the number of failed checks (37)."""
 
 from .. import target_mb as tm
-from ..apps import AppTest, opt_ptr_value, typed_func_dep
+from ..apps import LLVM, AppTest, opt_ptr_value, typed_func_dep
 
 COUNT = 200
 
 
-def module(e, kind):
-    app = AppTest(e, kind)
-    if kind == "llvm":
-        app.prim("void")
-        app.ptr("t_pv", "t_void")
+def module(e):
+    app = AppTest(e, LLVM)
+    app.prim("void")
+    app.ptr("t_pv", "t_void")
     app.ptr("t_pi32", "t_i32")
     app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
     app.block("count", "t_i32", 4)
@@ -24,8 +23,6 @@ def module(e, kind):
     top = app.top
     lo = app.lo
     lib = e.v(app.lib)
-    if kind == "wasm":
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
     top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
     top.append(e.let("imap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("t_i32"), e.v("t_i32")))))
     top.append(e.let("iset", e.call(e.fld(e.v("set"), "type"), e.v("t_i32"))))
@@ -62,8 +59,7 @@ def module(e, kind):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
     def malloc():
-        heap = e.fld(lo("heap"), "malloc") if kind == "wasm" else e.fld(lo("c"), "malloc")
-        return e.call(heap, e.n(16))
+        return e.call(e.fld(lo("c"), "malloc"), e.n(16))
 
     def own(ptr):
         return e.mb.as_(e.v(ptr), lo("blk_own"))

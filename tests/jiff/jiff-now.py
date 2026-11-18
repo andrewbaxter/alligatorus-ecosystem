@@ -1,16 +1,16 @@
 """The check of jiff-<target>-test-now.att (`at test`; $OUT holds the built app, the target is the argument: llvm,
-wasm or js): runs the app (builders/jiff/now_roots.py: `system_report`) under each `TZ` value of
+wasm32 or js): runs the app (builders/jiff/now_roots.py: `system_report`) under each `TZ` value of
 jiff-now-expected.json (builders/jiff/now.py's NOW_TZ, its expectations from the real jiff: the second oracle) and
 with `TZ` unset, in a scratch directory holding the expected file's files and links, with nothing else in the
 environment, and checks its lines: `try_system` and `system` as expected, `monotonic` as the target has one (llvm,
-wasm) or not (js), `now` a timestamp between two clock reads around the run, `zoned` an instant between them with
+wasm32) or not (js), `now` a timestamp between two clock reads around the run, `zoned` an instant between them with
 the expected annotation (jiff's text at `zoned_at`: the zone's name, or the offset of an unnamed or POSIX zone).
 
 An unset `TZ` reads the zone of the machine the check runs on, so its expectation is computed here (`unset_expect`)
 by the port's rule (builders/jiff/now.py `system_get_force`, `system_read`): llvm reads `/etc/localtime` as jiff on
 Unix does (a link whose UTF-8 target has a `zoneinfo/` names the database zone after the last one; else the file's
 TZif data is an unnamed zone; else the system zone error), js looks node's `Intl` zone up in the database (else the
-error), wasm has no system zone (the error). A database zone's report is the oracle's (the expected file's
+error), wasm32 (the llvm app for WASI) has no system zone (the error). A database zone's report is the oracle's (the expected file's
 `zones`, looked up ASCII case-insensitively as the database does); an unnamed zone's offsets are its TZif data's
 (Python's `zoneinfo`) printed as jiff prints them."""
 
@@ -31,7 +31,7 @@ import zoneinfo
 TARGET = sys.argv[1]
 OUT = os.environ["OUT"]
 EXPECTED = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jiff-now-expected.json")))
-MONOTONIC = {"llvm": "some", "wasm": "some", "js": "none"}
+MONOTONIC = {"llvm": "some", "wasm32": "some", "js": "none"}
 # an instant as jiff prints it: date, time, optional fraction, offset (`Z` for UTC), then the annotation
 INSTANT = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d(?::\d\d)?)(.*)$")
 fails = []
@@ -132,7 +132,7 @@ def unnamed_expect(data):
 
 def unset_expect():
     """The expected report of the app with `TZ` unset on this machine."""
-    if TARGET == "wasm":
+    if TARGET == "wasm32":
         return UNKNOWN
     if TARGET == "js":
         intl = subprocess.run(

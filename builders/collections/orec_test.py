@@ -1,4 +1,4 @@
-"""orec-test.atz (llvm) / orec-test-wasm.atz (wasi): composites, containers and functions over values that drop
+"""orec-test.atz (an llvm app): composites, containers and functions over values that drop
 (destructor.atz blocks over `ptr(void)`, a record `{a: block, n: i32}` holding one, a record holding two, a union
 over the record, a declared record, a vec and an option of records, an owned type over the record), each step
 bound in a sequence of its own and checked against the destroy count it must leave: the exit status is 0, else the
@@ -31,7 +31,7 @@ number of the first step whose count was wrong (100 + the number for a count che
 - lifetime functions (lifetimes.atz's `input`/`output`/`call_of`): a result held while its owner lives, results as
   temporaries, a nested call's result returned, a result over two inputs.
 
-ERR_<step> (llvm) builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
+ERR_<step> builds one step that must fail to compile: an owned binding used after its move (`ouse`); a field
 moved out twice (`pm2`) or the record used whole after it (`pmw`); a field moved out in one branch only (`br1`); an
 owned option field moved out with `move()` twice (`fmv2`), in one branch only (`fmvbr1`) or the record used whole
 after it (`fmvw`); a union used whole after a case moved its payload out (`umuse`); a field taken as owned (moved
@@ -50,13 +50,9 @@ it), so a whole borrow of a plain record with an owned field arises only through
 """
 
 from .. import target_mb as tm
-from ..apps import lifetime_func_deps, typed_func_dep, wasi_proc_exit
+from ..apps import lifetime_func_deps, typed_func_dep
 from ..root_mode import APP, IR, root_mode_finish
-from ..wasm.wat import bind_types
 
-LLVM = "llvm"
-WASM = "wasm"
-FILES = {LLVM: "orec-test.atz", WASM: "orec-test-wasm.atz"}
 ERR_STEPS = [
     "ouse",
     "pm2",
@@ -165,26 +161,16 @@ def err_mode(step):
     return "err_" + step
 
 
-def module(e, kind, mode=APP):
-    wasm = kind == WASM
+def module(e, mode=APP):
     err = mode[4:] if mode.startswith("err_") else None
     top = []
-    if wasm:
-        top.append(e.let("wasm", e.import_local("wasm", "wat-2.0.atz")))
-        top.append(e.let("wasi", e.import_local("wasi", "wasi-0.1.atz")))
-        top.append(e.let("m", e.call(e.fld(e.v("wasm"), "new"), e.tup())))
-        top.append(e.let("heap", e.import_local("wasm_alloc", "wasm-alloc.atz")))
-        lib = e.v("wasm")
-        bind_types(e, top)
-        top.append(e.let("proc_exit_fn_t", e.fld(e.v("wasi"), "proc_exit_t")))
-    else:
-        top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-        top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-        top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-        lib = e.v("llvm")
-        for t in ["i32", "void"]:
-            top.append(e.let("t_" + t, e.fld(lib, t)))
-        top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
+    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
+    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
+    top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    lib = e.v("llvm")
+    for t in ["i32", "void"]:
+        top.append(e.let("t_" + t, e.fld(lib, t)))
+    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
     top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
     top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
@@ -199,7 +185,7 @@ def module(e, kind, mode=APP):
             "count",
             e.call(
                 e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("size", e.n(4)) if wasm else e.p("ty", e.v("t_i32"))),
+                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
             ),
         )
     )
@@ -236,15 +222,15 @@ def module(e, kind, mode=APP):
     )
     top.append(e.let("decl_t", e.call(e.fld(lib, "record_declare"), e.s("orec_row"))))
     top.append(e.call(e.fld(lib, "record_impl"), e.rec(e.p("rec", e.v("decl_t")), e.p("fields", fields))))
-    top.append(e.let("vec", e.import_local("vec", "vec-wasm.atz" if wasm else "vec-llvm.atz")))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
     top.append(e.let("rows", e.call(e.fld(e.v("vec"), "type"), e.v("rec_t"))))
     top.append(e.let("rows_new", e.fld(e.v("rows"), "new")))
     top.append(e.let("rows_own", e.fld(e.v("rows"), "own")))
     top.append(e.let("rows_ref", e.fld(e.v("rows"), "ref")))
-    top.append(e.let("option", e.import_local("option", "option-wasm.atz" if wasm else "option-llvm.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("orow", e.call(e.fld(e.v("option"), "type"), e.v("rec_t"))))
     top.append(e.let("orow_some", e.fld(e.v("orow"), "some")))
-    top.append(e.let("union", e.import_local("union", "union-wasm.atz" if wasm else "union-llvm.atz")))
+    top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
     top.append(e.let("ud", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("row"), e.s("none")))))
     top.append(
         e.let(
@@ -373,8 +359,7 @@ def module(e, kind, mode=APP):
         )
 
     def block():
-        heap = e.fld(_lo(e, "heap"), "malloc") if wasm else e.fld(_lo(e, "c"), "malloc")
-        return e.mb.as_(e.call(heap, e.n(16)), _lo(e, "blk_own"))
+        return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
 
     def row(ty="rec_t"):
         return e.mb.as_(e.rec(e.p("a", block()), e.p("n", e.mb.as_(e.n(1), _lo(e, "t_i32")))), _lo(e, ty))
@@ -770,29 +755,6 @@ def module(e, kind, mode=APP):
             stmts.append(steps(total, number)[name])
             total += delta
             stmts.append(e.if_only(e.not_(e.eq(cell(), e.n(total))), fail(number)))
-    if wasm:
-        wasi_proc_exit(e, top)
-        top.append(
-            e.let("start_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void")))))
-        )
-        status = e.call(e.fld(e.v("fails"), "wrap"), _lo(e, "t_u32"))
-        top.append(
-            e.let(
-                "start",
-                e.call(
-                    e.fld(lib, "export_fn"),
-                    e.rec(
-                        e.p("mod", e.v("m")),
-                        e.p("name", e.s("_start")),
-                        e.p("params", e.tup()),
-                        e.p("ty", e.v("start_fn_t")),
-                        e.p("body", e.stage(e.seq(*stmts, e.call(_lo(e, "proc_exit"), status)))),
-                    ),
-                ),
-            )
-        )
-        top.append(e.ret(e.call(e.fld(e.v("wasm"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
-        return top
     top.append(
         e.let(
             "main",

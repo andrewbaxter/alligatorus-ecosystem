@@ -1,12 +1,24 @@
-"""text-test-llvm.atz: text-test-wasm.atz on the llvm target (native; text-test-wasm32.atz runs it as a WASI command):
-text-llvm.atz's `int_text` of 0, 7, -7 and the i32 extremes, then `int_parse` of the same texts, one result per
-line (the value's text, or `none`)."""
+"""text-test-llvm.atz: a native llvm app (text-test-wasm32.atz runs it as a WASI command) printing text-llvm.atz's
+results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_parse` of "42", "-9", "", "-", "1x",
+"007", "2147483648", "-2147483648" and "-2147483649" (the value's text, or `none`: out of range is none)."""
 
 from ..eco_mb import p
 from ..llvm.kit import Kit
 from ..root_mode import APP, root_mode_finish
 from . import text_llvm
-from .text_test_wasm import INTS, PARSES
+
+INTS = [0, 7, -7, 2147483647, -2147483648]
+PARSES = [
+    ("p42", "42"),
+    ("pm9", "-9"),
+    ("pe", ""),
+    ("pm", "-"),
+    ("p1x", "1x"),
+    ("p007", "007"),
+    ("pmax1", "2147483648"),
+    ("pmin", "-2147483648"),
+    ("pmin1", "-2147483649"),
+]
 
 
 def app_main(e, k, top, imports, body, extra=()):
