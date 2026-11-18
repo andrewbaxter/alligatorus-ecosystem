@@ -296,6 +296,12 @@ class Mb:
     def eval_bind_result(self):
         return self.builtin("eval", "bind_result")
 
+    def eval_initial_bind_result(self):
+        return self.builtin("eval", "initial_bind_result")
+
+    def types_initial_bind_result(self):
+        return self.builtin("types", "initial_bind_result")
+
     def eval_codevalue(self):
         return self.builtin("eval", "codevalue")
 

@@ -8,7 +8,8 @@
 # A left press reaches the child as world coordinates, logged with the view's rectangle (both checked against the
 # canvas's size and the initial scale); the filled triangle the frame draws under the circle is read back.
 # A middle-button drag pans; a cancelled pointer (pointercancel after the press) ends the pan without moving the view
-# (the picture settles to what it was after the press), and a drag released normally moves it.
+# (the picture settles to what it was after the press), and a drag released normally moves it. A texture upload
+# from a byte vec of a length other than w * h * 4 traps (cv_tex_set and cv_tex_sub, through the test's exports).
 # Usage: the check of editor-canvas-test.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
@@ -45,5 +46,18 @@ want='eval: "true|0|3|3" eval: "true|true|true" eval: true eval: true eval: "dif
 if [ "$got" != "$want" ]; then
     echo "FAIL editor-canvas-test: '$got'"; exit 1
 fi
-echo "ok: editor-canvas-test draws the texture, grid and overlay, and zooms"
+# The texture uploads read exactly w * h * 4 bytes: each export uploads from the right length, then (a page of its own:
+# a trap leaves the app as it was mid-call) from one byte less, which traps.
+for case in "tex_set_n 16" "tex_sub_n 4"; do
+    set -- $case
+    cat > "$W/trap.json" <<JSON
+[{"eval": "host.instance.exports.$1($2); host.errors.length"},
+ {"eval": "(() => { try { host.instance.exports.$1($2 - 1); return 'returned'; } catch (e) { return String(e); } })()"}]
+JSON
+    got="$(node "../tools/browser.mjs" "$W" --page editor-host.html --until 'host.idle()' --events "$W/trap.json" | tr '\n' ' ')"
+    if [ "$got" != 'eval: 0 eval: "RuntimeError: unreachable" ' ]; then
+        echo "FAIL editor-canvas-test $1: '$got'"; exit 1
+    fi
+done
+echo "ok: editor-canvas-test draws the texture, grid and overlay, and zooms; a texture upload of another length traps"
 echo "ALL PASS"

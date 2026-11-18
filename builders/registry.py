@@ -102,8 +102,6 @@ SYS_IMPORTERS = (
         # a read zone keeps views into a byte vec whose ownership it gives up (now_native.py `kept`)
         ("jiff", "now_linux"),
         ("jiff", "now_wasi"),
-        # its boxes are owned types over its own heap blocks (destructor.owned_of)
-        ("model", "themodel_llvm"),
     }
 )
 
@@ -444,6 +442,7 @@ PROJECTS = {
         ("json-two-libc-err-parser-escape.atz", "json_two", ("err_parser_escape",)),
         ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
         ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
+        ("json-two-libc-err-writer-into.atz", "json_two", ("err_writer_into",)),
         ("json-dynamic.atz", "json_dynamic", ()),
         ("json-js.atz", "json_js", ()),
         ("json-js-test.atz", "json_js_test", ()),
@@ -515,6 +514,7 @@ PROJECTS = {
         ("iface-test.atz", "iface_test", ()),
         ("record-llvm.atz", "record", ()),
         ("record-test.atz", "record_test", ()),
+        ("record-test-err-take-use.atz", "record_test", ("take_use",)),
         ("closure-llvm.atz", "closure", ()),
         ("closure-test.atz", "closure_test", ()),
         ("closure-test-err-cb-binding.atz", "closure_test", ("err_cb_binding",)),

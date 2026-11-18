@@ -1,7 +1,12 @@
 """record-test.atz: an llvm app exercising record-llvm.atz: a record
 of an i32, an f64, an owned block (destroyed with the record, counted into a cell), an (i32, i32) pair and an
-(f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys; it
-exits with its number of failed checks.
+(f64, i32) tuple, read and assigned through its field places, an empty record, a record keyed by other keys, and the
+consuming field take (`take((r, key))`) of a record of two owned blocks and an i32: an owned field taken out of a bound
+record (the other block dropped at the take, once; the taken one where its binding drops), the i32 taken out of one
+(both blocks dropped) and out of a temporary; it exits with its number of failed checks (the platform checks the heap
+balance: every record freed).
+
+`err="take_use"` (record-test-err-take-use.atz) uses the record after a take moved it: it must fail to build.
 """
 
 from .. import target_mb as tm
@@ -24,7 +29,7 @@ def _keys(e, staged):
     ]
 
 
-def module(e):
+def module(e, err=None):
     app = AppTest(e, LLVM)
     lib = app.lib_v()
     for name in ["void", "f64"]:
@@ -109,6 +114,18 @@ def module(e):
         )
     )
     top.append(e.let("r_new", e.fld(e.v("r"), "new")))
+    # two owned blocks and an i32: the consuming take
+    top.append(
+        e.let(
+            "tr",
+            e.call(
+                e.fld(e.v("record"), "type"),
+                e.rec(p("fields", e.rec(p("k", e.v("blk_t")), p("s", e.v("blk_t")), p("n", e.v("t_i32"))))),
+            ),
+        )
+    )
+    top.append(e.let("tr_new", e.fld(e.v("tr"), "new")))
+    top.append(e.let("tr_take", e.fld(e.v("tr"), "take")))
     top.append(e.let("empty", e.call(e.fld(e.v("record"), "type"), e.rec(p("fields", e.rec())))))
     top.append(e.let("empty_new", e.fld(e.v("empty"), "new")))
     # a record whose fields are keyed by an integer, a boolean, a record and a unique
@@ -132,6 +149,58 @@ def module(e):
     def pair(a, b):
         return e.mb.as_(e.tup(e.n(a), e.n(b)), lo("pair_t"))
 
+    def counted(n):
+        return check(e.eq(bcell("counter_cell"), e.n(n)))
+
+    def tr_of(n):
+        return e.call(
+            lo("tr_new"),
+            e.rec(
+                p("k", e.mb.as_(block("b_cell"), lo("blk_own"))),
+                p("s", e.mb.as_(block("b_cell"), lo("blk_own"))),
+                p("n", e.n(n)),
+            ),
+        )
+
+    def take(r, key):
+        return e.call(lo("tr_take"), e.tup(r, e.s(key)))
+
+    if err == "take_use":
+        return app.finish(
+            [e.seq(e.let("t", tr_of(5)), e.let("kk", take(e.v("t"), "k")), check(e.eq(fld("t", "n"), e.n(5))))]
+        )
+    assert err is None, err
+    takes = [
+        e.mb.set(bcell("counter_cell"), e.n(0)),
+        # an owned field taken out of a bound record: the other block drops at the take, the taken one with `kk`
+        e.seq(
+            e.let("t", tr_of(5)),
+            e.let("kk", take(e.v("t"), "k")),
+            counted(1),
+            check(
+                e.eq(
+                    tm.ptr_at(
+                        e,
+                        conv(
+                            e,
+                            lo("ptr_cast"),
+                            tm.sys_raw(e, e.v("kk"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
+                            lo("t_pi32"),
+                        ),
+                        e.n(0),
+                    ),
+                    e.n(7),
+                )
+            ),
+        ),
+        counted(2),
+        # a plain field taken: both blocks drop at the take
+        e.seq(e.let("t", tr_of(6)), e.let("nn", take(e.v("t"), "n")), counted(4), check(e.eq(e.v("nn"), e.n(6)))),
+        counted(4),
+        # out of a temporary
+        check(e.eq(take(tr_of(8), "n"), e.n(8))),
+        counted(6),
+    ]
     return app.finish(
         [
             e.mb.set(bcell("counter_cell"), e.n(0)),
@@ -210,5 +279,6 @@ def module(e):
                 check(e.eq(bcell("counter_cell"), e.n(0))),
             ),
             check(e.eq(bcell("counter_cell"), e.n(1))),
+            *takes,
         ],
     )

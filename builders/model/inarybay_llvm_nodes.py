@@ -274,10 +274,11 @@ def _boxed(e, net_expr, x):
     )
 
 
-def _unboxed(e, x):
-    """Snippet: the value a holder stores as the box `x`, in place (the box's one element: a borrow of the box
-    reads as a borrow of the value)."""
-    return e.call(e.fld(x, "at"), i32(e, e.n(0)))
+def _unboxed(e, net_expr, x):
+    """Snippet: the value a holder stores as the box `x` (the net's), in place: the box's element as the one type the
+    net's value is lent as (its netinfo's `lent`: a borrow of it when it drops), which a payload binding holds."""
+    lent = e.call_m0(e.call_m(e.v("codec"), "info", net_expr), "lent")
+    return e.mb.as_(e.call(e.fld(x, "get"), e.tup()), e.lower(lent))
 
 
 def _elem_lets(e, elem_expr, var="elem"):
@@ -482,10 +483,10 @@ def _host_loop(e, label, cond, *stmts):
 
 
 def fn_eval(e, top):
-    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering
-    it): the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns;
-    anything else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope nested in
-    the generator's where each field of the record is bound under its key through its type's bind aspect (as
+    """The host function `node_fn{xx, loc, fn, fa}` (failing; declared and defined here, before the bodies lowering it):
+    the code value of a node function `fn` (the schema's `value`: a staged body, a `types.expr`, iby_llvm_fns; anything
+    else is a compile error) applied to the code value `fa` of its argument record. The body is evaluated in a scope
+    nested in the generator's where each field of the record is bound under its key through its type's bind aspect (as
     `eval.scope_with`: pushed on the generator's scope, so the body's branches fork and merge every live binding
     together and the tracker's generations stay one chain; a field that is the constant `()`, the `context` or
     `inputs` of a node without ports, binds as an empty composite); the result's code is the record's, the bindings',
@@ -1643,7 +1644,7 @@ def _write_arms(e):
                                 (
                                     e.mb.str("some"),
                                     e.seq(
-                                        e.mb.bind_key(lo(e, "elem_rk"), _unboxed(e, e.v("__ob0"))),
+                                        e.mb.bind_key(lo(e, "elem_rk"), _unboxed(e, e.v("elem_rnet"), e.v("__ob0"))),
                                         e.let("__ob", _run(e, "elem", True)),
                                         _seg_set(e, e.v("__ob")),
                                         e.let("__pr", _true(e)),
@@ -1939,7 +1940,9 @@ def _enum_write(e):
     def by_box(mk):
         """Host: the case with the payload read through its box when the variant's scope root net is held as one,
         else as it is (`mk(root)` the case over the root binding statement)."""
-        return e.if_else(_box_has(e, e.v("vs_rnet")), mk(root(lambda x: _unboxed(e, x))), mk(root(lambda x: x)))
+        return e.if_else(
+            _box_has(e, e.v("vs_rnet")), mk(root(lambda x: _unboxed(e, e.v("vs_rnet"), x))), mk(root(lambda x: x))
+        )
 
     def lit_tag(kind):
         return [e.let("__tv", _const_value(e, kind, "tt")), _A(e, "p_tag", e.v("__tv"), True)]
@@ -2176,10 +2179,10 @@ def fn_args(e, top):
     """`gen_args((codec, scope, node, mode))`: the argument record of the node's function (see ARG_MODES): a
     procedure's call `(__data, __end, __pos, <params>)` reading, `(value, <params>)` writing; a function's
     `{ctx, inputs, context, bytes_new}` and kin (`inputs`/`context` the value of a single port, a tuple
-    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a
-    function making bytes or text; a serial function's input `data` (at the position) and `len` (what remains of the
-    region), its output `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result
-    stored to the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
+    of several, `()` for none; `bytes_new` the codec's byte vec constructor (an owner out), for a function making bytes
+    or text; a serial function's input `data` (at the position) and `len` (what remains of the region), its output
+    `out`, the segment's buffer `__w2`). `gen_results((codec, scope, node, res))`: a writing function's result stored to
+    the node's inputs (one value, or each element of a tuple); `gen_spread((codec, scope, node, r))` the
     elements of the tuple `r` (a binding) stored."""
     ck = e.mb.types_constkey()
 

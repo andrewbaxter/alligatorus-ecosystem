@@ -7,7 +7,10 @@ else the number of the first step whose count was wrong. The steps: a result hel
 bound in each round of a loop a branch leaves, a result moved to another binding, a result reassigned with another
 over the same block, in one branch only, a result as a temporary, the block moved out once the result is dropped, a
 borrow result of `idf` (returning its mutable borrow) passed to a plain function and the block moved out after the
-call (the call borrows it for its duration only).
+call (the call borrows it for its duration only); matches on the borrow `ido` returns of an owned option of blocks
+(a reference without a root, its loans on the option): every arm ends them, the `none` arm (its unit payload reaches
+nothing) and the `some` arm (its payload binding drops), with and without a fallback, so the option moves out after
+the match (`match_*`), and the `none` arm borrows the option mutably again inside the match (`match_arm`).
 
 ERR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
 reassigned (`set`) or borrowed mutably (`mut`) while a result holds a shared loan on it, read while a result holds a
@@ -52,6 +55,11 @@ RUN_STEPS = [
     ("wrap_mut", 1),
     ("wrap_read", 1),
     ("view", 1),
+    ("match_unit", 1),
+    ("match_some", 1),
+    ("match_else", 1),
+    ("match_else_some", 1),
+    ("match_arm", 1),
 ]
 
 
@@ -163,6 +171,14 @@ def module(e, mode=APP):
     top.append(e.let("hrec_view", e.call(e.fld(e.v("view"), "of"), e.v("hrec_mut"))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idr", ["h"], ["hrec_ref"], "hrec_ref", e.seq(e.ret(e.v("h")))))
     top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idm", ["h"], ["hrec_mut"], "hrec_mut", e.seq(e.ret(e.v("h")))))
+
+    # an option of blocks and a lifetime function returning its mutable borrow (a reference without a root: a match on
+    # the result reaches the payload through it)
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(e.let("ob", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
+    for f in ["some", "none", "mut"]:
+        top.append(e.let("ob_" + f, e.fld(e.v("ob"), f)))
+    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "ido", ["o"], ["ob_mut"], "ob_mut", e.seq(e.ret(e.v("o")))))
 
     def block():
         return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
@@ -278,6 +294,50 @@ def module(e, mode=APP):
             e.mb.set(e.fld(e.v("v"), "n"), i32(3)),
         ),
         e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(4)),
+    )
+    # a match on the result: every arm ends the result's loans, the arm binding no payload (a unit variant's) and
+    # the arm whose payload binding drops alike, so the option moves out after the match
+    for name, ctor, arg in [("match_unit", "ob_none", e.tup()), ("match_some", "ob_some", block())]:
+        steps[name] = e.seq(
+            e.let("x", call(ctor, arg)),
+            e.match_of(call("ido", e.v("x")), "v", None, e.p("some", e.seq()), e.p("none", e.seq())),
+            e.let("y", move("x")),
+            e.match_of(
+                move("y"),
+                "v",
+                None,
+                e.p("some", e.seq()),
+                e.p("none", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+            ),
+        )
+    for name, ctor, arg in [("match_else", "ob_none", e.tup()), ("match_else_some", "ob_some", block())]:
+        steps[name] = e.seq(
+            e.let("x", call(ctor, arg)),
+            e.match_of(call("ido", e.v("x")), "v", e.seq(), e.p("some", e.seq())),
+            e.let("y", move("x")),
+            e.match_of(
+                move("y"),
+                "v",
+                None,
+                e.p("some", e.seq()),
+                e.p("none", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+            ),
+        )
+    steps["match_arm"] = e.seq(
+        e.let("x", call("ob_none", e.tup())),
+        e.match_of(
+            call("ido", e.v("x")),
+            "v",
+            None,
+            e.p("some", e.seq()),
+            e.p(
+                "none",
+                e.seq(
+                    e.let("w", e.mb.as_(e.v("x"), _lo(e, "ob_mut"))),
+                    e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                ),
+            ),
+        ),
     )
     # a reference reached through the result and bound holds the loans: the record cannot move while it lives
     steps["wrap_bound"] = e.seq(

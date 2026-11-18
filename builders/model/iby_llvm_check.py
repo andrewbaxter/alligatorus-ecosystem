@@ -483,7 +483,7 @@ class Case:
 
     def deref(self, expr, t_):
         """The place of the value `expr` of the mirror type `t_` holds: the pointee of a box, else `expr` itself."""
-        return self.at(expr, self.e.n(0)) if self.boxed(t_) else expr
+        return self.e.call(self.e.fld(expr, "get"), self.e.tup()) if self.boxed(t_) else expr
 
     def union_ref(self, expr, t_, mut):
         """The union value `expr` (of the mirror type `t_`) as the one borrow type a match reads it through (the

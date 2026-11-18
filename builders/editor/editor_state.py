@@ -587,7 +587,7 @@ def module(e):
                 J("jw_text", v("w"), e.fld(v("ex"), "value")),
             ),
             W("object_end"),
-            k.set(st("doc"), J("jw_bytes", v("w"))),
+            k.set(st("doc"), J("jw_into", v("w"))),
         ),
     )
     k.dep(
@@ -630,7 +630,7 @@ def module(e):
                             W("array_end"),
                         ),
                         W("array_end"),
-                        e.mb.return_to("lv", J("jw_bytes", v("w"))),
+                        e.mb.return_to("lv", J("jw_into", v("w"))),
                     ),
                 ),
             ),

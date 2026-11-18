@@ -13,6 +13,12 @@ borrow: assigning an owned value through it destroys the old one; a record with 
 and the record's destroy takes it out and drops it. Dropping an owned record drops those fields, then frees the
 record. A level reference field (`L<i>`) is plain data.
 
+`record.type`'s result also has `take`, the consuming field take (Rust's `let R {f, ..} = r`): `take((r, key))`, `r`
+the owned record and `key` a constant field key, consumes `r` (a binding's reference moves it: a use of the binding
+after is a compile error), takes the field out (a field that drops: through its element aspect, the value owned by the
+result; a plain field: its value), drops every other field that drops, frees the record and yields the field.
+`record.owning`'s records have no `take`: their destroy runs a dependency first, which a take would skip.
+
 The fields are laid out by the struct of their types (`llvm.record({name: type})`, `rt.st`): each at
 its C offset in canonical key order, the size the struct's; a record without fields has no storage (a null pointer,
 which `free` ignores). A field's place is the struct's field through the handle as its representation, `ptr(st)`.
@@ -41,6 +47,7 @@ from ..memory.destructor import (
 from ..core import values
 from ..memory import destructor, lifetimes
 from ..target_mb import (
+    unwrap_cve_m,
     TargetLlvm,
     bind_value_aspects,
     code_none,
@@ -368,54 +375,193 @@ def store_parts(e, label):
     ]
 
 
-def drop_parts(e):
-    """The `drop` constructor's call: `(self)`, each field that drops taken out of its place (its type's element
-    aspect) and dropped; every field is staged before any failure leaves."""
-
-    def fields_loop(part):
-        return e.foreach(
-            acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
-            "c",
-            part.block(
-                e.if_only(
-                    _field_access(e, e.v("c"), "drops"),
-                    e.seq(
-                        *place_lets(
+def _drop_fields_loop(e, part, hcv, skip):
+    """The loop taking every field that drops (but the field `skip`, a constkey, when given) of the record at `hcv`
+    out of its place and dropping it, its codes pushed to `codes`."""
+    drops = _field_access(e, e.v("c"), "drops")
+    if skip is not None:
+        drops = and_b(e, drops, e.not_(e.eq(_field_access(e, e.v("c"), "key"), skip)))
+    return e.foreach(
+        acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
+        "c",
+        part.block(
+            e.if_only(
+                drops,
+                e.seq(
+                    *place_lets(
+                        e,
+                        "pl",
+                        hcv,
+                        e.v("c"),
+                        acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
+                        "ty",
+                        part.fail,
+                    ),
+                    e.let("tcv", unwrap_or(e, _elem_fn(e, "elem_take_fn", p("cv", e.v("pl"))), part.fail)),
+                    e.push(e.v("codes"), cve_code(e, e.v("tcv"))),
+                    e.push(
+                        e.v("codes"),
+                        unwrap_or(
                             e,
-                            "pl",
-                            a(e, "argument"),
-                            e.v("c"),
-                            acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"),
-                            "ty",
-                            part.fail,
-                        ),
-                        e.let("tcv", unwrap_or(e, _elem_fn(e, "elem_take_fn", p("cv", e.v("pl"))), part.fail)),
-                        e.push(e.v("codes"), cve_code(e, e.v("tcv"))),
-                        e.push(
-                            e.v("codes"),
-                            unwrap_or(
-                                e,
-                                e.call(
-                                    e.mb.eval_drop_value(),
-                                    e.rec(
-                                        p("xx", xx(e)),
-                                        p("loc", loc(e)),
-                                        p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("tcv")))),
-                                    ),
+                            e.call(
+                                e.mb.eval_drop_value(),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("tcv")))),
                                 ),
-                                part.fail,
                             ),
+                            part.fail,
                         ),
                     ),
                 ),
             ),
-        )
+        ),
+    )
 
+
+def drop_parts(e):
+    """The `drop` constructor's call: `(self)`, each field that drops taken out of its place (its type's element
+    aspect) and dropped; every field is staged before any failure leaves."""
     return [
         e.let("codes", e.list_new(code_t(e))),
         e.push(e.v("codes"), cve_code(e, a(e, "argument"))),
-        *tm.parts_each(e, fail_ret(e), "df", fields_loop),
+        *tm.parts_each(e, fail_ret(e), "df", lambda part: _drop_fields_loop(e, part, a(e, "argument"), None)),
         ret_m(e, ok_cve(e, cv_no(e, codes_seq(e, e.v("codes"))))),
+    ]
+
+
+def _pair_parts(e, label, names):
+    """Host statements binding the two code values of the call's argument, a pair, to `names`; then the second, a
+    constant key, as `key` (both elements are taken before any failure leaves)."""
+    return [
+        e.let("els", composite_parts(e, a(e, "argument"), "record")),
+        tm.gather_let(e, "pp_ec"),
+        *[
+            tm.part_opt(
+                e,
+                "pp_ec",
+                n,
+                cve_t(e),
+                lambda f, i=i, n=n: [
+                    e.let(n, unwrap_or(e, e.call_m(e.v("els"), "get", tm.index_key(e, e.int_of(i))), f))
+                ],
+            )
+            for i, n in enumerate(names)
+        ],
+        tm.fail_gathered(e, "pp_ec", fail_ret(e)),
+        *[tm.part_value(e, n) for n in names],
+        *const_arg(e, label, e.v(names[1]), "key", "key"),
+    ]
+
+
+def _field_of_key(e, label):
+    """Host statements binding `c` to the field `key` of the constructor's record, else erroring out."""
+    return [
+        e.let(
+            "cf",
+            tm.member_find(
+                e,
+                acc(e, xx(e), in_(e, "rt"), "rt_m", "caps"),
+                lt(e, "rfield"),
+                lambda m: _field_access(e, m, "key"),
+                e.v("key"),
+            ),
+        ),
+        e.if_only(
+            e.not_(e.fld(e.v("cf"), "is_some")),
+            ret_m(e, err_cve(e, loc(e), e.cat(e.s(label + ": no field "), key_str(e, e.v("key"))))),
+        ),
+        e.let("c", e.fld(e.v("cf"), "value", "m")),
+    ]
+
+
+def takef_parts(e):
+    """The `takef` constructor's call: `(h, key)`, `h` the record handle (a variable reference): the field `key`
+    taken out of its place (a field that drops: through its type's element aspect, the value owned by the taker; a
+    plain field: its place, read where the result is bound)."""
+    return [
+        *_pair_parts(e, "record take", ["hcv", "kcv"]),
+        *_field_of_key(e, "record take"),
+        *place_lets(e, "pl", e.v("hcv"), e.v("c"), acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"), "ty", fail_ret(e)),
+        e.if_only(_field_access(e, e.v("c"), "drops"), e.ret(_elem_fn(e, "elem_take_fn", p("cv", e.v("pl"))))),
+        ret_m(e, ok_cve(e, e.v("pl"))),
+    ]
+
+
+def rest_parts(e):
+    """The `rest` constructor's call: `(h, key)`: every field that drops but `key` taken out of its place and
+    dropped, then the record freed (the field `key` was taken out before)."""
+    return [
+        *_pair_parts(e, "record take", ["hcv", "kcv"]),
+        e.let("codes", e.list_new(code_t(e))),
+        e.push(e.v("codes"), cve_code(e, e.v("hcv"))),
+        *tm.parts_each(e, fail_ret(e), "rf", lambda part: _drop_fields_loop(e, part, e.v("hcv"), e.v("key"))),
+        e.push(
+            e.v("codes"),
+            cve_code(
+                e,
+                staged_in(
+                    e,
+                    e.call(
+                        up(e, e.fld(e.v("heap"), "free"), BODY_MOD),
+                        conv(
+                            e,
+                            up(e, e.v("ptr_cast"), BODY_MOD),
+                            e.mb.as_(graft(e, e.v("hcv")), e.lower(acc(e, xx(e), in_(e, "rt"), "rt_m", "pst"))),
+                            e.lower(in_(e, "pv")),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        ret_m(e, ok_cve(e, cv_no(e, codes_seq(e, e.v("codes"))))),
+    ]
+
+
+def take_parts(e):
+    """The `take` constructor's call: `(r, key)`: the owned record `r` consumed (cast to the owned type `ot`: a
+    binding's reference moves it, so a use of the binding after is an error), its field `key` taken out and yielded,
+    every other field that drops dropped and the record freed. The field is checked before the record is moved."""
+
+    def taken(result):
+        # the field is taken into a binding before the rest drops and the record is freed; a field that drops leaves
+        # the block by its move
+        return e.mb.labeled(
+            "m",
+            e.seq(
+                e.let("__h", graft(e, e.v("hcv"))),
+                e.let("__v", e.call(e.lower(e.v("takef")), e.tup(e.v("__h"), graft(e, e.v("kcv"))))),
+                e.call(e.lower(e.v("rest")), e.tup(e.v("__h"), graft(e, e.v("kcv")))),
+                e.mb.return_to("m", result),
+            ),
+        )
+
+    return [
+        *_pair_parts(e, "record take", ["rcv", "kcv"]),
+        *_field_of_key(e, "record take"),
+        e.let("ocv", unwrap_or(e, cast_value(e, xx(e), loc(e), in_(e, "ot"), e.v("rcv")), fail_ret(e))),
+        e.let("hcv", retag_values(e, e.v("ocv"), in_(e, "rt"))),
+        *[
+            e.let(n, lower_wrap(e, mk(e, "rctor_" + n, *[p(f, in_(e, f)) for f in ["size"] + CTOR_TYPES])))
+            for n in ["takef", "rest"]
+        ],
+        *call_result(
+            e,
+            unwrap_cve_m(
+                e,
+                const_eval_in(
+                    e,
+                    xx(e),
+                    loc(e),
+                    e.if_else(
+                        _field_access(e, e.v("c"), "drops"),
+                        e.mb.as_(e.stage(taken(e.call(e.fld(e.v("__v"), "move"), e.tup()))), e.mb.types_expr()),
+                        e.mb.as_(e.stage(taken(e.v("__v"))), e.mb.types_expr()),
+                    ),
+                ),
+            ),
+        ),
     ]
 
 
@@ -467,8 +613,9 @@ def ctor_type(e, x, obj, desc, call_stmts, extra_fields):
 
 
 def rctor(e, x, tg):
-    """The record constructor types: `rctor_new` (allocate, store the fields, yield the raw record), `rctor_store`
-    and `rctor_drop`."""
+    """The record constructor types: `rctor_new` (allocate, store the fields, yield the raw record), `rctor_store`,
+    `rctor_drop`, and `rctor_take` (the consuming field take, over the owned type `ot`) with its two halves over the
+    record handle, `rctor_takef` (the field taken out) and `rctor_rest` (the other fields dropped, the record freed)."""
 
     def new_parts():
         return [
@@ -514,6 +661,9 @@ def rctor(e, x, tg):
     ctor_type(e, x, "rctor_store", "record constructor store", store_parts(e, "record"), [])
     ctor_type(e, x, "rctor_drop", "record constructor drop", drop_parts(e), [])
     ctor_type(e, x, "rctor_new", "record constructor new", new_parts(), [])
+    ctor_type(e, x, "rctor_takef", "record constructor take field", takef_parts(e), [])
+    ctor_type(e, x, "rctor_rest", "record constructor take rest", rest_parts(e), [])
+    ctor_type(e, x, "rctor_take", "record constructor take", take_parts(e), [("ot", ty(e))])
 
 
 def types_of_record_cv(e, label, cv, bind):
@@ -742,10 +892,11 @@ def host_lets(e):
     return [e.let("pv", e.lower(e.v("pv")))]
 
 
-def _owned_result(e, destroy):
+def _owned_result(e, destroy, take):
     """Host statements ending the const function: its constant result, the owned type over the host's `rtt` with
-    its destroy body `destroy` (a host stage expression), its borrow types and `new` (`newt`)."""
-    return [
+    its destroy body `destroy` (a host stage expression), its borrow types and `new` (`newt`); with `take`, the
+    consuming field take over the owned type too (`taket`)."""
+    out = [
         e.let(
             "__owned",
             e.call(
@@ -753,12 +904,20 @@ def _owned_result(e, destroy):
                 e.rec(p("under", e.v("rtt")), p("destroy", destroy), p("new", e.v("newt"))),
             ),
         ),
+    ]
+    extra = []
+    if take:
+        out.append(e.let("taket", ctor(e, "rctor_take", [p("ot", e.fld(e.v("__owned"), "type"))])))
+        extra.append(("take", e.v("taket")))
+    out.append(
         tm.const_result(
             e,
             *[(f, e.fld(e.v("__owned"), f)) for f in ["type", "ref", "mut"]],
             ("new", e.fld(e.v("__owned"), "new")),
-        ),
-    ]
+            *extra,
+        )
+    )
+    return out
 
 
 def _type(e, x):
@@ -770,14 +929,14 @@ def _type(e, x):
     parts += fields_parts(e, "record.type", e.v("tmap"), fail_ret(e))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor_new", [])))
-    parts += _owned_result(e, destroy_body(e, e.v("dropt"), []))
+    parts += _owned_result(e, destroy_body(e, e.v("dropt"), []), True)
     const_fn(
         e,
         x,
         "type_b",
         "record.type",
         body(e, *parts),
-        result=owner_result(("new", "wrapper")),
+        result=owner_result(("new", "wrapper"), ("take", "wrapper")),
         arg=("rec", [("fields", ("keyed", "type"))]),
     )
 
@@ -897,7 +1056,7 @@ def _owning(e, x):
     parts.append(tm.part_value(e, "drop"))
     parts.append(e.let("dropt", ctor(e, "rctor_drop", [])))
     parts.append(e.let("newt", ctor(e, "rctor_new", [])))
-    parts += _owned_result(e, destroy_body(e, e.v("dropt"), [e.v("drop")]))
+    parts += _owned_result(e, destroy_body(e, e.v("dropt"), [e.v("drop")]), False)
     const_fn(
         e,
         x,
