@@ -6,6 +6,9 @@ and every library compiled under the program see the one configuration. A config
 - `usize` and `isize`: the address-sized integers (`size_t`, `ssize_t`; `ptr_to_int`'s and `int_to_ptr`'s integer
   is `isize`), as the `{bits, signed, min, max}` of their llvm integer types; a pointer takes `usize.bits / 8` bytes,
   aligned to its size.
+- `os`: the operating system the program runs on, as Rust's `target_os` names it: `linux`, or `wasi` (WASI preview 1
+  through wasi-libc, for a WASI command and a browser module alike): a library whose behavior is the platform's
+  (jiff's system time zone) selects it by this.
 - `main`: the symbol the C runtime calls as `main` (a public function named `main` is defined under it): `main`
   natively, `__main_void` under WASI's C runtime (wasi-libc's `_start` calls it, as clang names a `main(void)`).
 - `cc`: the compiler driver `build` runs on the IR (clang, or wasi-sdk-style `wasm32-unknown-wasi-clang`, whose
@@ -21,7 +24,7 @@ from ..target_mb import int_fields, int_spec
 FILE_PREFIX = "llvm-config-"
 DEFAULT = "x86_64"
 
-Config = namedtuple("Config", ["triple", "data_layout", "usize", "isize", "main", "cc", "cc_args", "executor"])
+Config = namedtuple("Config", ["triple", "data_layout", "usize", "isize", "os", "main", "cc", "cc_args", "executor"])
 
 CONFIGS = {
     "x86_64": Config(
@@ -29,6 +32,7 @@ CONFIGS = {
         "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
         "u64",
         "i64",
+        "linux",
         "main",
         "clang",
         [],
@@ -39,6 +43,7 @@ CONFIGS = {
         "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
         "u32",
         "i32",
+        "wasi",
         "__main_void",
         "wasm32-unknown-wasi-clang",
         ["--no-wasm-opt"],
@@ -53,6 +58,7 @@ CONFIGS = {
         "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
         "u32",
         "i32",
+        "wasi",
         "__main_void",
         "wasm32-unknown-wasi-clang",
         [
@@ -94,6 +100,7 @@ def module(e, arch):
                 e.p("data_layout", e.s(config.data_layout)),
                 e.p("usize", _int_spec(e, config.usize)),
                 e.p("isize", _int_spec(e, config.isize)),
+                e.p("os", e.s(config.os)),
                 e.p("main", e.s(config.main)),
                 e.p("cc", e.s(config.cc)),
                 e.p("cc_args", e.str_list(*[e.s(arg) for arg in config.cc_args])),
