@@ -695,9 +695,7 @@ def _parser_next_body(e):
             "event",
             e.rec(*[p(kind, up(e, e.v("ev_" + kind), BODY_HOST)) for kind in EVENTS]),
         ),
-        # json.atz splices the state's code wherever it touches a place, so the argument holds no reservation of the
-        # parameter: the borrow converts to its own type first (the load's reservation ends there)
-        p("p", e.mb.as_(e.mb.as_(e.v("p"), up(e, e.v("prec_mut"), BODY_HOST)), up(e, e.v("places"), BODY_HOST))),
+        p("p", e.mb.as_(e.v("p"), up(e, e.v("places"), BODY_HOST))),
     ]
     return e.seq(e.ret(e.call(up(e, e.fld(e.v("json"), "next"), d), e.rec(*ops))))
 
@@ -929,8 +927,7 @@ def _writer_piece_body(e, piece):
         return e.mb.set(e.fld(e.v("w"), "pending"), e.mb.as_(e.n(0), up(e, e.v("i32"), d)))
     ops = [
         p("write", up(e, e.v("write"), BODY_HOST)),
-        # spliced by json.atz: converted to its own type, so the argument holds no reservation (as the parser's state)
-        p("w", e.mb.as_(e.v("w"), up(e, e.v("wrec_mut"), BODY_HOST))),
+        p("w", e.v("w")),
     ]
     params = WRITER_PIECES[piece]
     if piece != "bool" and params:
