@@ -41,7 +41,10 @@ def _rule(e, parent, selector, *decls):
 
 def _dir(e):
     bytes_t = e.call(e.mb.types_array(), e.mb.types_byte())
-    utf8 = lambda s: e.call(e.mb.eval_str_utf8(), s)
+
+    def utf8(s):
+        return e.call(e.mb.eval_str_utf8(), s)
+
     return e.ret(
         e.call(
             e.mb.builtin("dir"),
@@ -217,9 +220,14 @@ def _app(e):
     out.append(e.let("kf", e.call(_css(e, "at"), e.tup(e.v("sheet"), e.s("@keyframes"), e.s("fade")))))
     out.append(e.let("k0", _rule(e, e.v("kf"), "from", _decl(e, "opacity", _n(e, 0, "num")))))
     out.append(e.let("k1", _rule(e, e.v("kf"), "to", _decl(e, "opacity", _n(e, 1, "num")))))
+
     # common declarations across the grammar's constructs
-    num = lambda v, ty: _n(e, v, ty)
-    sv = lambda v, ty="ident": _s(e, v, ty)
+    def num(v, ty):
+        return _n(e, v, ty)
+
+    def sv(v, ty="ident"):
+        return _s(e, v, ty)
+
     comma = sv(",", "delim")
     slash = sv("/", "delim")
     out.append(
