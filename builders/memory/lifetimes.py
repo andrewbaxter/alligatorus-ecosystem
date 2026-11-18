@@ -1678,18 +1678,23 @@ def _lat(e, x):
             ],
             # An operator is the under's, which takes its operands by casting them to its type (the reference reads
             # as its place); what the reference is to the target (its storage, size, alignment, zero) is the pointer
-            # type's (values.atz's `addr_i` `rep`); nothing else.
+            # type's (values.atz's `addr_i` `rep`), and so is assigning one (a field or binding of it stores the
+            # pointer: `set` below); nothing else.
             e.if_else(
                 borrows.is_operator_key(e, a(e, "key")),
                 type_aspect(e, xx(e), under(), a(e, "key")),
                 e.if_else(
                     borrows.has_addr(e, under()),
-                    bim(
-                        e,
-                        borrows.addr_t(e),
-                        "rep",
-                        lookup_v(e, xx(e), under(), borrows.addr_t(e)),
-                        e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
+                    e.if_else(
+                        e.eq(a(e, "key"), asp_id(e, "set")),
+                        e.opt_some(e.mb.types_aspect(), outer(e)),
+                        bim(
+                            e,
+                            borrows.addr_t(e),
+                            "rep",
+                            lookup_v(e, xx(e), under(), borrows.addr_t(e)),
+                            e.rec(p("xx", xx(e)), p("key", a(e, "key"))),
+                        ),
                     ),
                     e.opt_none(e.mb.types_aspect()),
                 ),
@@ -1783,6 +1788,32 @@ def _lat(e, x):
             e.let("gen", e.call_m(in_(e, "set"), "cur_gen", tm.scope_body(e))),
             e.let("__n", _acquire(e, in_(e, "set"), e.v("gen"), in_(e, "level"))),
         ],
+    )
+    # Assigning a reference (a record field of it, a binding's use) stores the pointer: the value converted to the
+    # reference, both sides as the pointer type over the under (`lb_ptr_t`), assigned by the pointer's set aspect.
+    # Only a target whose places have addresses dispatches to it (see the dispatch above).
+    x.append(
+        e.impl_interface(
+            e.v("lat"),
+            e.mb.eval_aspect_set(),
+            p(
+                "set",
+                body(
+                    e,
+                    e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")), cve_t(e))),
+                    e.let("pv", retag_m(e, e.v("ov"), borrows.lb_ptr_t(e, under()), cve_t(e))),
+                    e.let("pt", retag_m(e, a(e, "target"), borrows.lb_ptr_t(e, under()), cve_t(e))),
+                    e.ret(
+                        tm.const_eval_in(
+                            e,
+                            xx(e),
+                            loc(e),
+                            e.stage(e.mb.set(tm.graft(e, e.v("pt")), tm.graft(e, e.v("pv")))),
+                        )
+                    ),
+                ),
+            ),
+        )
     )
     # A reference value outside a binding (a temporary) carries no live count of its own; dropping it drops the
     # pointer (the referent is the owner's).

@@ -1563,12 +1563,17 @@ def _host_fns(e, x):
                 ),
             ),
             # A temporary reached from a root (a value computed or loaded from a place) whose type drops would be a
-            # copy of what the root owns: a borrow of it needs a place.
+            # copy of what the root owns: a borrow of it needs a place. A level reference (lifetimes.atz's `lat_m`)
+            # is plain data, the pointer: its copy is a plain value (only its binding counts as live).
             e.if_only(
                 and_b(
                     e,
                     and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
-                    has_b(e, xx(e), e.v("rt"), drop_i(e)),
+                    and_b(
+                        e,
+                        has_b(e, xx(e), e.v("rt"), drop_i(e)),
+                        e.not_(has_b(e, xx(e), e.v("rt"), e.lower(e.v("lat_m")))),
+                    ),
                 ),
                 tm.fail_err(
                     e,
