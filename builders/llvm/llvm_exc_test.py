@@ -93,6 +93,19 @@ def module(e, mode=APP):
         )
     )
     top.append(e.let("own_tok", e.fld(e.v("tok_r"), "own")))
+    top.append(
+        e.let(
+            "ttok_fn_t",
+            e.call(
+                e.fld(e.v("llvm"), "fn_throws"),
+                e.rec(
+                    e.p("params", e.tup(e.fld(e.v("tok_r"), "type"), e.v("t_i32"))),
+                    e.p("ret", e.v("t_i32")),
+                    e.p("throws", e.v("t_i32")),
+                ),
+            ),
+        )
+    )
     # An owned pointer block whose destroy counts into `drops` too (a union payload needs a zero: pointers have one).
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
     top.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
@@ -270,6 +283,34 @@ def module(e, mode=APP):
             ),
         )
     )
+    # ttok(t, n): takes the token (dropped once, as it returns or throws); throws n when n is over 2, else n.
+    top.append(
+        func(
+            e,
+            "llvm",
+            "ll",
+            "ttok",
+            ["t", "n"],
+            "ttok_fn_t",
+            e.seq(e.if_only(e.mb.operator_gt(n, e.n(2)), throw(n)), e.ret(n)),
+        )
+    )
+    # held(n): a token bound before a try whose body moves it into ttok(t, n); the catch rethrows (the token is
+    # ttok's on the exception edge too: no drop here).
+    top.append(
+        func(
+            e,
+            "llvm",
+            "ll",
+            "held",
+            ["n"],
+            "check_fn_t",
+            e.seq(
+                e.let("t", e.mb.as_(n, lo("own_tok"))),
+                e.ret(try_(e.call(lo("ttok"), e.tup(e.v("t"), n)), "err", lo("t_i32"), throw(e.v("err")))),
+            ),
+        )
+    )
     # mid(n): holds a token while calling check(n) (no catch: the token drops as the exception unwinds); check(n) + 1.
     top.append(
         func(
@@ -426,6 +467,19 @@ def module(e, mode=APP):
         e.let("v10", try_(tvec_call(1), "err", lo("t_i32"), e.v("err"))),
         check(e.eq(e.v("v10"), e.n(1))),
         check(e.eq(drops(), e.n(2))),
+        # A token bound before the try and moved into a throwing call in its body is the callee's on both edges:
+        # dropped once (by ttok) whether ttok throws or returns, the catch swallowing or rethrowing.
+        e.mb.set(drops(), i32(0)),
+        e.let("t13", e.mb.as_(i32(13), lo("own_tok"))),
+        e.let("v13", try_(e.call(lo("ttok"), e.tup(e.v("t13"), i32(13))), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v13"), e.n(13))),
+        check(e.eq(drops(), e.n(1))),
+        e.let("v14", try_(e.call(lo("held"), i32(14)), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v14"), e.n(14))),
+        check(e.eq(drops(), e.n(2))),
+        e.let("v15", try_(e.call(lo("held"), i32(1)), "err", lo("t_i32"), e.v("err"))),
+        check(e.eq(e.v("v15"), e.n(1))),
+        check(e.eq(drops(), e.n(3))),
         e.mb.set(drops(), i32(0)),
         e.let("v11", try_(tvec2_call(9), "err", lo("t_i32"), e.v("err"))),
         check(e.eq(e.v("v11"), e.n(9))),
