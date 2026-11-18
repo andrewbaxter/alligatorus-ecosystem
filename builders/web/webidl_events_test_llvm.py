@@ -32,6 +32,10 @@ HOOKS = [
     ("h_append", "op", "Node", "appendChild"),
     ("h_listen", "op", "EventTarget", "addEventListener"),
     ("h_listener", "callback", "EventListener", ""),
+    # listeners for one event type: the event typed by the spec's event data (pointerdown a PointerEvent, keydown a
+    # KeyboardEvent)
+    ("h_listener_down", "callback", "EventListener", "pointerdown"),
+    ("h_listener_key", "callback", "EventListener", "keydown"),
     ("h_pressure", "get", "PointerEvent", "pressure"),
     ("h_tilt_x", "get", "PointerEvent", "tiltX"),
     ("h_coalesced", "op", "PointerEvent", "getCoalescedEvents"),
@@ -41,6 +45,7 @@ HOOKS = [
     ("h_tab_index", "set", "HTMLElement", "tabIndex"),
     ("h_set_attr", "op", "Element", "setAttribute"),
     ("h_seq_len", "intrinsic", "", "seq_len"),
+    ("h_seq_get", "intrinsic", "", "seq_get"),
     ("h_string_len", "intrinsic", "", "string_len"),
     ("h_string_copy", "intrinsic", "", "string_copy"),
     ("h_get_attr", "op", "Element", "getAttribute"),
@@ -49,7 +54,6 @@ HOOKS = [
     ("h_value_num", "set", "HTMLInputElement", "valueAsNumber"),
     ("h_value", "get", "HTMLInputElement", "value"),
     # the checked downcasts (a new handle of the interface, none when the object is not one)
-    ("h_as_ke", "cast", "KeyboardEvent", ""),
     ("h_as_canvas", "cast", "HTMLCanvasElement", ""),
     ("h_as_input", "cast", "HTMLInputElement", ""),
     ("h_as_body", "cast", "HTMLElement", ""),
@@ -60,6 +64,8 @@ HOOKS = [
 ]
 HANDLES = [
     ("ev_h", "Event"),
+    ("pe_h", "PointerEvent"),
+    ("ke_h", "KeyboardEvent"),
     ("body_h", "HTMLElement"),
     ("canvas_h", "HTMLCanvasElement"),
     ("num_h", "HTMLInputElement"),
@@ -78,6 +84,7 @@ STRINGS = [
     "number",
     "data-cast",
     "data-cref",
+    "data-c",
     "some",
     "none",
 ]
@@ -89,7 +96,8 @@ def module(e, err=None):
     "err_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a handle);
     "err_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the downcast
     is the checked `cast` hook); "err_outlive" a borrow cast's result used after the handle it borrows was moved away
-    (the borrow holds the handle's binding)."""
+    (the borrow holds the handle's binding); "err_listener_type" the PointerEvent listener registered through the
+    keydown listener hook (its event is a KeyboardEvent: the listener's callable type is not the hook's)."""
     top = []
     k = Kit(e)
     k.bind(top)
@@ -111,12 +119,19 @@ def module(e, err=None):
             e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
         )
     top.append(e.let("start_fn_t", k.fn_t([], "t_void")))
-    # the callback signature behind the object pointer: the owned event in, nothing out
-    top.append(e.let("t_ev", e.fld(v("ev_h"), "type")))
-    top.append(
-        e.let("ev_cb", e.call(e.fld(v("closure"), "callable"), e.rec(e.p("arg", v("t_ev")), e.p("ret", v("t_void")))))
-    )
-    top.append(e.let("ev_cb_t", e.fld(v("ev_cb"), "type")))
+    # the callback signatures behind the object pointer: the owned event in (an `Event`, a `PointerEvent`, a
+    # `KeyboardEvent`), nothing out
+    for cb, h in [("ev_cb", "ev_h"), ("pe_cb", "pe_h"), ("ke_cb", "ke_h")]:
+        top.append(
+            e.let(
+                cb,
+                e.call(
+                    e.fld(v("closure"), "callable"),
+                    e.rec(e.p("arg", e.fld(v(h), "type")), e.p("ret", v("t_void"))),
+                ),
+            )
+        )
+        top.append(e.let(cb + "_t", e.fld(v(cb), "type")))
     # The one global: a static block holding an option of each listener's JS function handle (none until `_start`;
     # the page keeps the listeners, so the handles, which own the closures, are never released).
     top.append(e.let("lis_opt", e.call(e.fld(v("option"), "type"), e.fld(v("lis_h"), "type"))))
@@ -133,7 +148,7 @@ def module(e, err=None):
     top.append(e.let("keep", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("keep")), e.p("ty", v("keep_s"))))))
     for text in STRINGS:
         k.text(top, "s_" + text, text)
-    for name, cap in [("key_buf", KEY_CAP), ("p_buf", NUM_CAP), ("q_buf", NUM_CAP)]:
+    for name, cap in [("key_buf", KEY_CAP), ("p_buf", NUM_CAP), ("q_buf", NUM_CAP), ("c_buf", NUM_CAP)]:
         top.append(e.let("t_" + name, e.call(k.llvm("array"), e.rec(e.p("elem", v("t_u8")), e.p("count", e.n(cap))))))
         k.global_(top, name, "t_" + name)
 
@@ -161,9 +176,9 @@ def module(e, err=None):
             e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
         )
 
-    def listener(name, captures, *stmts):
-        """The closure constructor `<name>_make` of the listener `name` over the event and the `captures` (handle
-        names)."""
+    def listener(name, callable_, captures, *stmts):
+        """The closure constructor `<name>_make` of the listener `name` (the callable type `callable_`) over the event
+        and the `captures` (handle names)."""
         top.append(
             e.let(
                 name + "_make",
@@ -171,7 +186,7 @@ def module(e, err=None):
                     e.call(
                         e.fld(v("closure"), "new"),
                         e.rec(
-                            e.p("callable", v("ev_cb_t")),
+                            e.p("callable", v(callable_)),
                             e.p("capture", e.rec(*[e.p(c, e.fld(v(c + "_h"), "type")) for c in captures])),
                             e.p("body", e.stage(e.seq(*stmts))),
                         ),
@@ -191,12 +206,13 @@ def module(e, err=None):
             k.call("h_string_copy", v(name + "_s"), buf(name), e.n(NUM_CAP)),
         ]
 
+    # the pointer listener's event is a `PointerEvent` (the typed listener: no cast)
     listener(
         "on_down",
+        "pe_cb_t",
         ["canvas", "body", "num"],
-        must(
-            k.call("h_ref_pe", ev),
-            "pe",
+        e.seq(
+            e.let("pe", ev),
             e.let("p", e.mb.as_(k.call("h_pressure", v("pe")), k.lo("t_f64"))),
             *number("p_buf", k.call("h_pow", v("p"), e.n(1))),
             k.call("h_set_attr", caps("body"), *text("data-p"), buf("p_buf"), v("p_buf_n")),
@@ -228,34 +244,44 @@ def module(e, err=None):
             ),
             e.let("seq", k.call("h_coalesced", v("pe"))),
             k.call("h_tab_index", caps("body"), e.call(e.fld(k.call("h_seq_len", v("seq")), "wrap"), k.lo("t_i32"))),
+            # a coalesced event is any handle (a sequence's element): borrowed as a `PointerEvent` by the borrow cast,
+            # its pressure's text into the body's `data-c`
+            e.let("c0", k.call("h_seq_get", v("seq"), k.num(0, "t_u32"))),
+            must(
+                k.call("h_ref_pe", v("c0")),
+                "c0p",
+                *number("c_buf", e.mb.as_(k.call("h_pressure", v("c0p")), k.lo("t_f64"))),
+                k.call("h_set_attr", caps("body"), *text("data-c"), buf("c_buf"), v("c_buf_n")),
+            ),
         ),
     )
     # registered, then its handle released while the body still holds the JS function: a click must never reach it
     listener(
         "on_click",
+        "ev_cb_t",
         ["body"],
         k.call("h_set_attr", caps("body"), *text("data-click"), *text("data-click")),
     )
+    # the key listener's event is a `KeyboardEvent` (the typed listener)
     listener(
         "on_key",
+        "ke_cb_t",
         ["body"],
-        must(
-            k.call("h_as_ke", ev),
-            "ke",
-            e.let("key", k.call("h_key", v("ke"))),
+        e.seq(
+            e.let("key", k.call("h_key", ev)),
             e.let("n", k.call("h_string_len", v("key"))),
             k.call("h_string_copy", v("key"), buf("key_buf"), e.n(KEY_CAP)),
             k.call("h_set_attr", caps("body"), *text("data-key"), buf("key_buf"), v("n")),
         ),
     )
 
-    def listen(target, event, dep, field):
-        """Registers the listener closure bound as `dep` for `event`: moved into its JS function handle, kept in the
-        global's `field`."""
+    def listen(target, event, dep, field, hook):
+        """Registers the listener closure bound as `dep` for `event` through the callback hook `hook`: moved into its
+        JS function handle, kept in the global's `field`."""
         return e.seq(
             e.let(
                 "js_" + dep,
-                k.call("h_listener", e.call(k.lof("closure", "callback_of"), e.call(e.fld(v(dep), "move"), e.tup()))),
+                k.call(hook, e.call(k.lof("closure", "callback_of"), e.call(e.fld(v(dep), "move"), e.tup()))),
             ),
             k.call("h_listen", target, *text(event), k.some("any_h", v("js_" + dep)), k.none("any_h")),
             k.set(
@@ -334,8 +360,15 @@ def module(e, err=None):
                 "on_click",
                 e.call(k.lo("on_click_make"), e.rec(e.p("body", e.call(e.fld(v("body_click"), "move"), e.tup())))),
             ),
-            listen(v("body"), "pointerdown", "on_down", "down"),
-            listen(v("body"), "keydown", "on_key", "key"),
+            # err_listener_type: the PointerEvent listener offered for keydown (a KeyboardEvent, not a PointerEvent)
+            listen(
+                v("body"),
+                "pointerdown",
+                "on_down",
+                "down",
+                "h_listener_key" if err == "err_listener_type" else "h_listener_down",
+            ),
+            listen(v("body"), "keydown", "on_key", "key", "h_listener_key"),
             listen_released(v("body"), "click", "on_click"),
             *([e.let("js_pair", k.call("h_listener", e.tup(k.null(), k.null())))] if err == "err_pair" else []),
         ]

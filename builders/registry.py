@@ -667,6 +667,7 @@ _APPS_BROWSER = {
         ("webidl-events-test-err-adopt-llvm.atz", "webidl_events_test_llvm", ("err_adopt",)),
         ("webidl-events-test-err-downcast-llvm.atz", "webidl_events_test_llvm", ("err_downcast",)),
         ("webidl-events-test-err-outlive-llvm.atz", "webidl_events_test_llvm", ("err_outlive",)),
+        ("webidl-events-test-err-listener-type-llvm.atz", "webidl_events_test_llvm", ("err_listener_type",)),
         ("web-wiggle.atz", "web_wiggle", ()),
     ],
 }

@@ -19,7 +19,9 @@ binds a typed trampoline (`wjtramp`, another generated function) to it and to a 
 slot keeps the destroy and the cell, and releasing the handle marks the cell released and calls the destroy (the
 handle owns the closure). The JS function may outlive its handle (a listener never removed): called after the
 release, the trampoline reads the released cell and throws a JS Error (`js.panic`'s `Panic$`) instead of reaching
-the destroyed closure.
+the destroyed closure. A handle argument the signature types as an interface (a typed listener's event) is checked
+first (`cb_arg`: the interface's prototype on its chain): any other value, e.g. a synthetic `dispatchEvent` of a plain
+`Event` under `pointerdown`, throws a TypeError and the call never reaches wasm.
 """
 
 from .. import target_mb as tm
@@ -61,6 +63,7 @@ RT_VALUES = [
     "h_new",
     "h_new_cb",
     "cb_obj",
+    "cb_arg",
     "h_get",
     "h_free",
     "str",
@@ -76,7 +79,7 @@ RT_VALUES = [
     "reflect_construct",
     "global_this",
 ]
-RT_TYPES = ["instance_t", "exports_t", "anys_t", "numbers_t"]
+RT_TYPES = ["instance_t", "exports_t", "anys_t", "numbers_t", "typeerror_t"]
 
 
 def jsc(e, kind, *fields):
@@ -203,6 +206,7 @@ def _runtime(e):
         ("decoder_t", "TextDecoder"),
         ("encoder_t", "TextEncoder"),
         ("marker_t", "Object"),
+        ("typeerror_t", "TypeError"),
     ]:
         rt.append(e.let(name, _obj(e, js_name)))
     rt.append(e.let("anys_t", jsc(e, "array", e.p("elem", e.v("any_t")))))
@@ -255,6 +259,7 @@ def _runtime(e):
         ("TextDecoder", "TextDecoder", [], "decoder_t"),
         ("TextEncoder", "TextEncoder", [], "encoder_t"),
         ("Uint8Array", "Uint8Array", ["buffer_t", "number_t", "number_t"], "u8array_t"),
+        ("TypeError", "TypeError", ["string_t"], "typeerror_t"),
     ]:
         rt.append(
             e.let(
@@ -507,6 +512,59 @@ def _runtime(e):
                 e.call(
                     e.fld(L("decoder"), "decode"),
                     e.call(L("bytes"), e.tup(e.v("ptr"), e.v("len"))),
+                ),
+            ),
+        )
+    )
+
+    # A callback's handle argument typed as an interface (a listener's event: webidl.atz types it by the event's
+    # static interface), `cb_arg(o, iface)`: the JS value `o` when it is one (the interface's prototype on its
+    # prototype chain, what `instanceof` tests), else a TypeError thrown before the call reaches wasm (a synthetic
+    # event dispatched under a type whose spec interface it does not implement).
+    def proto(base, name):
+        return e.call(L("reflect_get"), e.tup(e.call(L("reflect_get"), e.tup(base, name)), lit("prototype")))
+
+    rt.append(
+        e.let(
+            "cb_arg",
+            _func(
+                e,
+                "cb_arg",
+                ["o", "iface"],
+                _fn_t(e, [any_, string], any_, e.v("typeerror_t")),
+                e.mb.labeled(
+                    "fn",
+                    e.seq(
+                        e.let("cargs", e.call(L("Anys"), e.tup())),
+                        e.seq(e.call(e.fld(e.v("cargs"), "push"), e.v("o")), e.seq()),
+                        e.if_only(
+                            e.not_(
+                                _any_cast(
+                                    e,
+                                    e.call(
+                                        L("reflect_apply"),
+                                        e.tup(
+                                            e.call(
+                                                L("reflect_get"),
+                                                e.tup(proto(L("global_this"), lit("Object")), lit("isPrototypeOf")),
+                                            ),
+                                            proto(L("global_this"), e.v("iface")),
+                                            e.v("cargs"),
+                                        ),
+                                    ),
+                                    L("bool_t"),
+                                )
+                            ),
+                            e.call(
+                                L("throw_v"),
+                                e.call(
+                                    L("TypeError"),
+                                    e.mb.operator_add(lit("webidl: a callback's argument is not a "), e.v("iface")),
+                                ),
+                            ),
+                        ),
+                        e.mb.return_to("fn", e.v("o")),
+                    ),
                 ),
             ),
         )
@@ -1359,10 +1417,21 @@ def _tramp_gen(e, x):
         )
 
     def conv(ck, v):
-        """The JS value `v` (its own type) as what the wasm function takes, an `any`."""
+        """The JS value `v` (its own type) as what the wasm function takes, an `any` (a handle the signature types
+        as an interface checked to be one first: `cb_arg`, `iface` the argument's interface or "")."""
         return e.if_else(
             e.lower(variant_is(e, ck, "handle", "str")),
-            _as_any(e, e.call(_R(e, "h_new"), _as_any(e, v))),
+            _as_any(
+                e,
+                e.call(
+                    _R(e, "h_new"),
+                    e.if_else(
+                        e.lower(e.not_(e.eq(e.v("iface"), e.s("")))),
+                        e.call(_R(e, "cb_arg"), e.tup(_as_any(e, v), _lit(e, e.v("iface")))),
+                        _as_any(e, v),
+                    ),
+                ),
+            ),
             e.if_else(
                 e.lower(variant_is(e, ck, "bool")),
                 _as_any(
@@ -1412,6 +1481,16 @@ def _tramp_gen(e, x):
                     e.let("optional", e.call_m(e.v("cp"), "optional", e.tup())),
                     e.let("nullable", e.call_m(e.v("cp"), "nullable", e.tup())),
                     e.let("absent_able", or_b(e, e.v("optional"), e.v("nullable"))),
+                    e.let(
+                        "iface",
+                        e.match_of(
+                            e.call_m(e.v("cp"), "iface", e.tup()),
+                            "__i",
+                            None,
+                            p("some", e.v("__i")),
+                            p("none", e.dstr("")),
+                        ),
+                    ),
                     *_take(e, "c", tm.fail_ret(e)),
                     # the presence flags: by the nullish member the value holds
                     e.if_only(
@@ -1857,7 +1936,13 @@ def _define(e):
     cb.append(e.let("cb_t", _hfn_t(e, e.v("jtys"), e.v("cb_ret_t"), e.opt_none(ty(e)))))
     cb.append(e.let("ttys", e.list_new(ty(e), e.v("cbfn_t"), e.fld(e.fld(e.v("arg"), "rt"), "numbers_t"))))
     cb.append(e.foreach(e.v("jtys"), "jt", e.push(e.v("ttys"), e.v("jt"))))
-    cb.append(e.let("tramp_t", _hfn_t(e, e.v("ttys"), e.v("cb_ret_t"), throws_o)))
+    # the trampoline throws a TypeError for an argument that is not its interface (`cb_arg`)
+    cb.append(
+        e.let(
+            "tramp_t",
+            _hfn_t(e, e.v("ttys"), e.v("cb_ret_t"), e.opt_some(ty(e), e.fld(e.fld(e.v("arg"), "rt"), "typeerror_t"))),
+        )
+    )
     cb.append(
         e.let(
             "tramp",

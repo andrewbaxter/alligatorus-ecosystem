@@ -15,9 +15,10 @@ an option of it). The downcast is a hook: `cast({iface})` takes any handle and y
 staying the caller's. Its borrow form, `cast_ref({iface})`, makes no handle: it takes a borrow of any handle and
 yields what `match` reads as an option of a shared borrow of `iface`'s owned handle over the same handle place, with
 the argument's provenance (lifetimes.atz: binding the payload borrows the argument's root, so it cannot outlive the
-handle), one JS test and no new table slot; it is matched where it is made (it does not bind). A string or buffer argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one
-tuple type. An optional or nullable argument is an option (option-llvm.atz) of the argument's type (`bytes_t` for a
-string or buffer; an option of an option when both), the import taking the option's pair: `handle(name)` yields `opt`
+handle), one JS test and no new table slot; it is matched where it is made (it does not bind). A string or buffer
+argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one tuple type. An optional or nullable argument
+is an option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option of an option when
+both), the import taking the option's pair: `handle(name)` yields `opt`
 (the option of the raw handle), `some` (a const function making one from an owned handle or a borrow of one: the handle
 as the plain value it is at the boundary, as a hook argument of the handle type is) and `none` for them; a scalar's or
 bytes' option is option-llvm.atz's own. A hook whose result is nullable yields an option of the result (an owned option
@@ -26,7 +27,9 @@ read with `match`. A callback hook takes the owned callback by move (closure-llv
 as the triple of its call function's pointer, its object pointer and its destroy's pointer), whose call function type
 must be the callback's signature behind the object pointer (its optional or nullable arguments options likewise), and
 yields the owned handle of the callback's name, which owns the closure: the JS side holds the destroy with the handle's
-slot and calls it when the handle is released (webidl-js.atz).
+slot and calls it when the handle is released (webidl-js.atz). A listener for one event type (`callback` with the
+type as `member`, "" for any event) takes a callback over the event's static interface (webidl.atz `h_event_iface`):
+a handler of another interface does not convert.
 """
 
 from .. import target_mb as tm
@@ -1244,7 +1247,7 @@ def module(e):
                     tm.part_opt(e, "__wpc", "iface", str_(e), lambda fail: _hook_name(e, "iface", fail)),
                     e.let("mcell", e.rec(p("v", e.dstr("constructor")))),
                     e.if_only(
-                        e.not_(_kind_is(e, "ctor", "callback", "cast", "cast_ref")),
+                        e.not_(_kind_is(e, "ctor", "cast", "cast_ref")),
                         e.mb.labeled(
                             "__wpm",
                             e.seq(
@@ -1297,10 +1300,15 @@ def module(e):
                             e.rec(
                                 p("table", e.lower(e.fld(e.v("webidl"), "spec"))),
                                 p("iface", e.v("iface")),
+                                # a callback's member is the event type of a listener for one ("": any event)
                                 p(
                                     "member",
                                     e.if_else(
-                                        _kind_is(e, "callback", "cast", "cast_ref"),
+                                        or_b(
+                                            e,
+                                            _kind_is(e, "cast", "cast_ref"),
+                                            and_b(e, _kind_is(e, "callback"), e.eq(e.v("member"), e.s(""))),
+                                        ),
                                         e.opt_none(str_(e)),
                                         e.opt_some(str_(e), e.v("member")),
                                     ),
