@@ -1,12 +1,26 @@
 """The ecosystem's projects: each a directory under `builders/` (a Python package) and under `code/` (its modules).
-Every entry is (module file, builder module, extra builder args); `project_of` finds a file's project, so a module
-importing another names only the file."""
+Every entry is (module file, builder module, extra builder args); `resolve` finds a file's project, so a module
+importing another names only the file.
+
+A module importing the llvm target (llvm-ir-22.atz), directly or through a library, is built for one of the target's
+configurations (llvm/llvm_config.py): `PROJECTS` holds the modules of the native one (CONFIG_NATIVE) and the
+modules importing nothing configured, `PROJECTS_OF_CONFIG` those of each other configuration. A library is named by
+its native name, which is the file a builder imports: built for another configuration `<c>` its file is
+`<native stem>-<c>.atz` (`file_in`: `vec-llvm.atz`, `vec-llvm-wasm32.atz`, `vec-llvm-wasm32-browser.atz`; the
+target itself `llvm-ir-22-wasm32.atz`), also when it has no native build (the editor's libraries, web-llvm.atz,
+merman-editor-llvm.atz: `editor-types-wasm32-browser.atz`), and a module built for a configuration imports the
+libraries of that configuration (`resolve`). An app (a module nothing imports) is named freely."""
 
 from .jiff import table as jiff_table
 from .matrix import table as matrix_table
 from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
+
+# The llvm target's configurations (llvm/llvm_config.py `CONFIGS`).
+CONFIG_NATIVE = "x86_64"
+CONFIG_WASM32 = "wasm32"
+CONFIG_WASM32_BROWSER = "wasm32-browser"
 
 PROJECTS = {
     "ormning": [
@@ -47,36 +61,11 @@ PROJECTS = {
         ("hello-wasi.atz", "hello_wasi", ("app",)),
         ("hello-wasi-wat.atz", "hello_wasi", ("wat",)),
     ],
-    "wasm32": [
-        ("hello-wasm32.atz", "hello", ()),
-        ("box-test-wasm32.atz", "port", ("box-test",)),
-        ("vec-test-wasm32.atz", "port", ("vec-test",)),
-        ("text-test-wasm32.atz", "port", ("text-test",)),
-        ("float-test-wasm32.atz", "port", ("float-test",)),
-        ("math-test-wasm32.atz", "port", ("math-test",)),
-        ("random-test-wasm32.atz", "port", ("random-test",)),
-        ("json-echo-wasm32.atz", "port", ("json-echo",)),
-        ("json-two-wasm32.atz", "port", ("json-two",)),
-        ("idmap-test-wasm32.atz", "port", ("idmap-test",)),
-        ("box-trap-rw-wasm32.atz", "port", ("box-trap-rw",)),
-        ("box-trap-wr-wasm32.atz", "port", ("box-trap-wr",)),
-        ("box-trap-ww-wasm32.atz", "port", ("box-trap-ww",)),
-        ("borrow-ref-test-wasm32.atz", "port", ("borrow-ref-test",)),
-        ("loans-test-wasm32.atz", "port", ("loans-test",)),
-        ("closure-test-wasm32.atz", "port", ("closure-test",)),
-        ("hashmap-test-wasm32.atz", "port", ("hashmap-test",)),
-        ("iface-tagged-test-wasm32.atz", "port", ("iface-tagged-test",)),
-        ("orec-test-wasm32.atz", "port", ("orec-test",)),
-        ("owned-test-wasm32.atz", "port", ("owned-test",)),
-        ("record-test-wasm32.atz", "port", ("record-test",)),
-        ("union-test-wasm32.atz", "port", ("union-test",)),
-        ("leveled-test-wasm32.atz", "port", ("leveled-test",)),
-    ],
     "llvm": [
         ("llvm-ir-22.atz", "llvm_ir", ()),
-        ("llvm-config-x86_64.atz", "llvm_config", ("x86_64",)),
-        ("llvm-config-wasm32.atz", "llvm_config", ("wasm32",)),
-        ("llvm-config-wasm32-browser.atz", "llvm_config", ("wasm32-browser",)),
+        ("llvm-config-x86_64.atz", "llvm_config", (CONFIG_NATIVE,)),
+        ("llvm-config-wasm32.atz", "llvm_config", (CONFIG_WASM32,)),
+        ("llvm-config-wasm32-browser.atz", "llvm_config", (CONFIG_WASM32_BROWSER,)),
         ("llvm-record-test.atz", "llvm_record_test", ()),
         ("llvm-coro-test.atz", "llvm_coro_test", ()),
         ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
@@ -154,14 +143,7 @@ PROJECTS = {
     ],
     "web": [
         ("webidl.atz", "webidl", ()),
-        ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webidl-js.atz", "webidl_js", ()),
-        ("web-llvm.atz", "web_app", ()),
-        ("hello-web-llvm.atz", "hello_web", ()),
-        ("webidl-events-test-llvm.atz", "webidl_events_test_llvm", ("pair",)),
-        ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ("closure",)),
-        ("webgl-uniforms.atz", "webgl_uniforms", ()),
-        ("web-wiggle.atz", "web_wiggle", ()),
     ],
     "css": [
         ("css.atz", "css", ()),
@@ -186,39 +168,7 @@ PROJECTS = {
         ("synth-midi-sine-ir.atz", "synth", (IR,)),
     ],
     "editor": [
-        ("editor-types.atz", "editor_types", ()),
-        ("editor-mem.atz", "editor_mem", ()),
-        ("editor-math-test.atz", "editor_math_test", ()),
-        ("editor-json.atz", "editor_json", ()),
-        ("editor-json-test.atz", "editor_json_test", ()),
-        ("editor-state.atz", "editor_state", ()),
-        ("editor-state-test.atz", "editor_state_test", ()),
-        ("editor-ui.atz", "editor_ui", ()),
-        ("editor-ui-test.atz", "editor_ui_test", ()),
         ("editor-canvas-shaders.atz", "editor_canvas_shaders", ()),
-        ("editor-canvas.atz", "editor_canvas", ()),
-        ("editor-canvas-test.atz", "editor_canvas_test", ()),
-        ("vector-spline.atz", "vector_spline", ()),
-        ("vector-spline-test.atz", "vector_spline_test", ()),
-        ("editor-fit.atz", "editor_fit", ()),
-        ("editor-fit-test.atz", "editor_fit_test", ()),
-        ("raster-color.atz", "raster_color", ()),
-        ("raster-tiles.atz", "raster_tiles", ()),
-        ("raster-brush.atz", "raster_brush", ()),
-        ("image-png.atz", "image_png", ()),
-        ("raster-test.atz", "raster_test", ()),
-        ("editor-layers.atz", "editor_layers", ()),
-        ("editor-layers-test.atz", "editor_layers_test", ()),
-        ("editor-record.atz", "editor_record", ()),
-        ("editor-smooth.atz", "editor_smooth", ()),
-        ("editor-spline.atz", "editor_spline", ()),
-        ("editor-raster.atz", "editor_raster", ()),
-        ("calligraphy.atz", "calligraphy", ()),
-    ],
-    "merman": [
-        ("merman-editor-llvm.atz", "merman_editor", ()),
-        ("editor-hello-test-llvm.atz", "editor_hello_test_llvm", ()),
-        ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "core": [
         ("meta.atz", "meta", ()),
@@ -374,9 +324,8 @@ PROJECTS = {
         ("jiff-dynamic-bench-tzdb-1.atz", "bench_tzdb", (1,)),
         ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
         ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
-        *jiff_table.entries(),
+        *jiff_table.entries(jiff_table.TARGETS_NATIVE),
         ("jiff-llvm-test-now.atz", "now_roots", ("llvm",)),
-        ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32",)),
         ("jiff-js-test-now.atz", "now_roots", ("js",)),
     ],
     "json": [
@@ -462,15 +411,190 @@ PROJECTS = {
 }
 
 
+def file_in(file, config):
+    """The file of the library named `file` (its native name) built for `config`."""
+    if config == CONFIG_NATIVE:
+        return file
+    return file.removesuffix(".atz") + "-" + config + ".atz"
+
+
+def _libs_in(config, libs):
+    """The entries of the libraries `libs` (native name, builder module, extra builder args) built for `config`."""
+    return [(file_in(f, config), s, a) for f, s, a in libs]
+
+
+# The libraries built for both wasm32 configurations, by project.
+_LIBS_WASM32_ALL = {
+    "llvm": [("llvm-ir-22.atz", "llvm_ir", ())],
+    "collections": [
+        ("closure-llvm.atz", "closure", ()),
+        ("enum-llvm.atz", "enumeration", ()),
+        ("handle-llvm.atz", "handle", ()),
+        ("idmap-llvm.atz", "idmap", ()),
+        ("iface-llvm.atz", "iface", ()),
+        ("map-llvm.atz", "hashmap", (True,)),
+        ("option-llvm.atz", "option", ()),
+        ("record-llvm.atz", "record", ()),
+        ("slice-llvm.atz", "slice", ()),
+        ("union-llvm.atz", "union", ()),
+        ("vec-llvm.atz", "vec", ()),
+    ],
+    "editor": [
+        ("editor-types.atz", "editor_types", ()),
+        ("editor-mem.atz", "editor_mem", ()),
+        ("editor-json.atz", "editor_json", ()),
+        ("editor-state.atz", "editor_state", ()),
+        ("vector-spline.atz", "vector_spline", ()),
+        ("editor-fit.atz", "editor_fit", ()),
+        ("raster-color.atz", "raster_color", ()),
+        ("raster-tiles.atz", "raster_tiles", ()),
+        ("raster-brush.atz", "raster_brush", ()),
+        ("image-png.atz", "image_png", ()),
+    ],
+    "json": [("json-llvm.atz", "json_target", ())],
+    "libc": [("libc-2.42.atz", "libc", ())],
+    "memory": [("shared-llvm.atz", "box", ("shared",)), ("cell-llvm.atz", "box", ("cell",))],
+    "wasm": [
+        ("math-llvm.atz", "math_llvm", ()),
+        ("text-llvm.atz", "text_llvm", ()),
+        ("random-llvm.atz", "random", ()),
+    ],
+}
+
+_LIBS_WASM32 = {
+    **_LIBS_WASM32_ALL,
+    "collections": [
+        *_LIBS_WASM32_ALL["collections"],
+        ("iface-tagged-llvm.atz", "iface_tagged", ()),
+        ("set-llvm.atz", "hashmap", (False,)),
+    ],
+    "jiff": [("jiff-llvm.atz", "kit_native", ())],
+    "memory": [*_LIBS_WASM32_ALL["memory"], ("box-llvm.atz", "box", ("box",))],
+    "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
+}
+
+_LIBS_WASM32_BROWSER = {
+    **_LIBS_WASM32_ALL,
+    "editor": [
+        *_LIBS_WASM32_ALL["editor"],
+        ("editor-ui.atz", "editor_ui", ()),
+        ("editor-canvas.atz", "editor_canvas", ()),
+        ("editor-layers.atz", "editor_layers", ()),
+        ("editor-record.atz", "editor_record", ()),
+        ("editor-smooth.atz", "editor_smooth", ()),
+        ("editor-spline.atz", "editor_spline", ()),
+        ("editor-raster.atz", "editor_raster", ()),
+    ],
+    "merman": [("merman-editor-llvm.atz", "merman_editor", ())],
+    "web": [
+        ("webidl-llvm.atz", "webidl_hooks", ()),
+        ("web-llvm.atz", "web_app", ()),
+        ("webgl-uniforms.atz", "webgl_uniforms", ()),
+    ],
+}
+
+# The apps built for each wasm32 configuration, by project.
+_APPS_WASM32 = {
+    "wasm32": [("hello-wasm32.atz", "hello", ())],
+    "memory": [
+        ("box-test-wasm32.atz", "box_test", ()),
+        ("box-trap-rw-wasm32.atz", "box_test", ("rw",)),
+        ("box-trap-wr-wasm32.atz", "box_test", ("wr",)),
+        ("box-trap-ww-wasm32.atz", "box_test", ("ww",)),
+        ("borrow-ref-test-wasm32.atz", "borrow_ref_test", ()),
+        ("loans-test-wasm32.atz", "loans_test", ()),
+        ("leveled-test-wasm32.atz", "leveled_test", (APP,)),
+    ],
+    "collections": [
+        ("vec-test-wasm32.atz", "vec_test", (APP,)),
+        ("closure-test-wasm32.atz", "closure_test", ()),
+        ("hashmap-test-wasm32.atz", "hashmap_test", ()),
+        ("iface-tagged-test-wasm32.atz", "iface_tagged_test", ()),
+        ("orec-test-wasm32.atz", "orec_test", ()),
+        ("owned-test-wasm32.atz", "owned_test", ()),
+        ("record-test-wasm32.atz", "record_test", ()),
+        ("union-test-wasm32.atz", "union_test", ()),
+        ("idmap-test-wasm32.atz", "idmap_test", ()),
+    ],
+    "wasm": [
+        ("text-test-wasm32.atz", "text_test_llvm", ()),
+        ("float-test-wasm32.atz", "float_test_llvm", ()),
+        ("math-test-wasm32.atz", "math_test_llvm", ()),
+        ("random-test-wasm32.atz", "random_test", ()),
+    ],
+    "json": [
+        ("json-echo-wasm32.atz", "json_echo", ()),
+        ("json-two-wasm32.atz", "json_two", ()),
+    ],
+    "editor": [
+        ("editor-math-test.atz", "editor_math_test", ()),
+        ("editor-json-test.atz", "editor_json_test", ()),
+        ("editor-state-test.atz", "editor_state_test", ()),
+        ("vector-spline-test.atz", "vector_spline_test", ()),
+        ("editor-fit-test.atz", "editor_fit_test", ()),
+        ("raster-test.atz", "raster_test", ()),
+    ],
+    "jiff": [
+        *jiff_table.entries([jiff_table.TARGET_WASM32]),
+        ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32",)),
+    ],
+}
+
+_APPS_WASM32_BROWSER = {
+    "editor": [
+        ("editor-ui-test.atz", "editor_ui_test", ()),
+        ("editor-canvas-test.atz", "editor_canvas_test", ()),
+        ("editor-layers-test.atz", "editor_layers_test", ()),
+        ("calligraphy.atz", "calligraphy", ()),
+    ],
+    "merman": [
+        ("editor-hello-test-llvm.atz", "editor_hello_test_llvm", ()),
+        ("stylus-recorder.atz", "stylus_recorder", ()),
+    ],
+    "web": [
+        ("hello-web-llvm.atz", "hello_web", ()),
+        ("webidl-events-test-llvm.atz", "webidl_events_test_llvm", ("pair",)),
+        ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ("closure",)),
+        ("web-wiggle.atz", "web_wiggle", ()),
+    ],
+}
+
+
+def _projects_in(config, libs, apps):
+    return {
+        project: _libs_in(config, libs.get(project, [])) + apps.get(project, []) for project in {**libs, **apps}
+    }
+
+
+# {configuration: {project: entries}}: the modules of each configuration but the native one.
+PROJECTS_OF_CONFIG = {
+    CONFIG_WASM32: _projects_in(CONFIG_WASM32, _LIBS_WASM32, _APPS_WASM32),
+    CONFIG_WASM32_BROWSER: _projects_in(CONFIG_WASM32_BROWSER, _LIBS_WASM32_BROWSER, _APPS_WASM32_BROWSER),
+}
+
+
 def modules():
-    """All (project, file, builder module, args) entries."""
-    return [(p, f, s, a) for p, items in PROJECTS.items() for f, s, a in items]
+    """All (project, file, builder module, args, configuration) entries."""
+    native = [(p, f, s, a, CONFIG_NATIVE) for p, items in PROJECTS.items() for f, s, a in items]
+    return native + [
+        (p, f, s, a, c) for c, projects in PROJECTS_OF_CONFIG.items() for p, items in projects.items() for f, s, a in items
+    ]
 
 
-def project_of(file):
-    """The project of the registered module file `file`."""
-    for p, items in PROJECTS.items():
-        for f, _, _ in items:
-            if f == file:
-                return p
-    raise KeyError(file)
+_PROJECT_OF = {f: p for p, f, _, _, _ in modules()}
+assert len(_PROJECT_OF) == len(modules()), "a module file registered twice"
+
+# The native names of the libraries built for a configuration but the native one.
+_LIBS_CONFIGURED = {f for libs in (_LIBS_WASM32, _LIBS_WASM32_BROWSER) for items in libs.values() for f, _, _ in items}
+
+
+def resolve(file, config):
+    """The (project, file) of the registered module a module built for `config` imports as `file`: a library built
+    for a configuration but the native one by its native name, its build for `config` (KeyError when it has none),
+    any other registered module by its file; None when `file` is not registered."""
+    if file in _LIBS_CONFIGURED:
+        resolved = file_in(file, config)
+        return _PROJECT_OF[resolved], resolved
+    if file not in _PROJECT_OF:
+        return None
+    return _PROJECT_OF[file], file

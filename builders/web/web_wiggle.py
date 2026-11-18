@@ -8,7 +8,6 @@ from .. import target_mb as tm
 from ..target_mb import int_as
 from ..collections import closure as closure_lib
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 
 BLOCK = "u"
 SIZE_CM = 3.0
@@ -285,7 +284,7 @@ def _byte_count(e, text):
 
 
 def module(e):
-    top = [config_select(e, "wasm32-browser")]
+    top = []
     k = Kit(e)
     k.bind(top)
     v = e.v

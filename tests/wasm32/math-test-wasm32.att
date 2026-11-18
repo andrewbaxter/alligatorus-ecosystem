@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/math-test-wasm32.atz",
+  "module": "../../code/wasm/math-test-wasm32.atz",
   "mode": "run",
   "stdout": "ok\n"
 }

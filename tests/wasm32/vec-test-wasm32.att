@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/vec-test-wasm32.atz",
+  "module": "../../code/collections/vec-test-wasm32.atz",
   "mode": "run",
   "stdout": "hi\n"
 }

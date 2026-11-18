@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/iface-tagged-test-wasm32.atz",
+  "module": "../../code/collections/iface-tagged-test-wasm32.atz",
   "mode": "run",
   "stdout": ""
 }

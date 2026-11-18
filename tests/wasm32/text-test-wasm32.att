@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/text-test-wasm32.atz",
+  "module": "../../code/wasm/text-test-wasm32.atz",
   "mode": "run",
   "stdout": "0\n7\n-7\n2147483647\n-2147483648\n42\n-9\nnone\nnone\nnone\n7\nnone\n-2147483648\nnone\n"
 }

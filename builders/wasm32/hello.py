@@ -5,7 +5,6 @@ is a zeroed global of an llvm struct (`{buf, len}`, pointer-wide fields), the me
 is the exit code."""
 
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 from ..root_mode import APP, root_mode_finish
 from ..wasi import wasi
 
@@ -13,7 +12,7 @@ MESSAGE = "hello wasm32!\n"
 
 
 def module(e):
-    top = [config_select(e, "wasm32")]
+    top = []
     k = Kit(e)
     k.bind(top)
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))

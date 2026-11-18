@@ -3,7 +3,7 @@ against the oracle (checks.py).
 
 - dynamic: the checks run as the module compiles; a failed case panics with its index (`at build` fails).
 - llvm: a native app whose `main` returns the failed case's index (0 when every case passes).
-- wasm32: the llvm app compiled for the wasm32 configuration (`llvm_config.config_select`: the kit too), a WASI
+- wasm32: the llvm app built for the wasm32 configuration (registry.py: it imports the kit's build for it), a WASI
   command run by wasmtime.
 - js: a node app (kit_js)."""
 
@@ -12,7 +12,6 @@ import json
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..llvm.llvm_config import config_select
 from ..root_mode import APP, root_mode_finish
 from . import spec, checks, kit, kit_dynamic, kit_js, kit_native, oracle, table
 from .cases import CASES
@@ -416,6 +415,4 @@ def module(e, target, area, part):
         return dynamic(e, root)
     if target == "js":
         return js(e, root)
-    if target == "wasm32":
-        return [config_select(e, "wasm32"), *native(e, root)]
     return native(e, root)

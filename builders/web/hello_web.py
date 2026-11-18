@@ -5,7 +5,6 @@ matched out of its option) are owned and released when `_start` returns.
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 
 TAG = "h1"
 MESSAGE = "Hello world"
@@ -32,7 +31,6 @@ def _hook(e, kind, iface, member):
 
 def module(e):
     top = []
-    top.append(config_select(e, "wasm32-browser"))
     k = Kit(e)
     k.bind(top)
     top.append(e.let("target", e.v("llvm")))

@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/hashmap-test-wasm32.atz",
+  "module": "../../code/collections/hashmap-test-wasm32.atz",
   "mode": "run",
   "stdout": ""
 }

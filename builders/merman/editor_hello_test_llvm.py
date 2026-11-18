@@ -7,7 +7,6 @@ returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 from .merman_editor import FILE as EDITOR_FILE
 
 EDITED = "edited"
@@ -26,7 +25,7 @@ TEXTS = [
 
 
 def module(e):
-    top = [config_select(e, "wasm32-browser")]
+    top = []
     k = Kit(e)
     k.bind(top)
     v = e.v

@@ -1,6 +1,7 @@
-"""llvm-config-<arch>.atz: a configuration of the llvm target, the one module llvm-ir-22.atz takes it from (it imports
-llvm-config-x86_64.atz); a program for another configuration redirects that import (`config_select`), so the target
-and every library compiled under the program see the one configuration. A configuration is constants:
+"""llvm-config-<arch>.atz: a configuration of the llvm target, the one module the target's build for it takes it from
+(llvm-ir-22.atz, the native configuration's, imports llvm-config-x86_64.atz; llvm-ir-22-wasm32.atz
+llvm-config-wasm32.atz; registry.py builds every module importing the target once per configuration it is used
+under, each importing that configuration's target and libraries). A configuration is constants:
 
 - `triple` and `data_layout`: the module's `target triple` and `target datalayout`.
 - `usize` and `isize`: the address-sized integers (`size_t`, `ssize_t`; `ptr_to_int`'s and `int_to_ptr`'s integer
@@ -19,15 +20,15 @@ and every library compiled under the program see the one configuration. A config
 
 from collections import namedtuple
 
+from ..registry import CONFIG_NATIVE, CONFIG_WASM32, CONFIG_WASM32_BROWSER
 from ..target_mb import int_fields, int_spec
 
 FILE_PREFIX = "llvm-config-"
-DEFAULT = "x86_64"
 
 Config = namedtuple("Config", ["triple", "data_layout", "usize", "isize", "os", "main", "cc", "cc_args", "executor"])
 
 CONFIGS = {
-    "x86_64": Config(
+    CONFIG_NATIVE: Config(
         "x86_64-unknown-linux-gnu",
         "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
         "u64",
@@ -38,7 +39,7 @@ CONFIGS = {
         [],
         None,
     ),
-    "wasm32": Config(
+    CONFIG_WASM32: Config(
         "wasm32-unknown-wasi",
         "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
         "u32",
@@ -53,7 +54,7 @@ CONFIGS = {
     # then the module's exports), which links malloc and memcpy without any WASI import; the function table exported
     # (`__indirect_function_table`: the host calls callbacks through it); aggregate results returned as multiple
     # values (the host ABI of the wat target: an import returning a pair returns two values, not through memory).
-    "wasm32-browser": Config(
+    CONFIG_WASM32_BROWSER: Config(
         "wasm32-unknown-wasi",
         "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
         "u32",
@@ -109,31 +110,3 @@ def module(e, arch):
         )
     ]
 
-
-def config_select(e, arch):
-    """The statement making the rest of its block (a program's module, its first statement) compile for `arch`: the
-    imports evaluated after it, and every import they make, take llvm-config-<arch>.atz for the default
-    configuration's module."""
-    mb = e.mb
-
-    def spec(arch_):
-        return mb.as_(e.source_local(file_of(arch_)), mb.builtin("types", "source_spec"))
-
-    request = e.v("arg")
-    return mb.import_override(
-        e.seq(
-            e.if_only(
-                e.call(
-                    mb.builtin("source", "same"),
-                    e.rec(e.p("a", e.fld(request, "spec")), e.p("b", spec(DEFAULT))),
-                ),
-                e.ret(
-                    e.call(
-                        mb.builtin("source", "request"),
-                        e.rec(e.p("spec", spec(arch)), e.p("headers", e.fld(request, "headers"))),
-                    )
-                ),
-            ),
-            e.ret(request),
-        )
-    )

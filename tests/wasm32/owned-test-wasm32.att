@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/owned-test-wasm32.atz",
+  "module": "../../code/collections/owned-test-wasm32.atz",
   "mode": "run",
   "stdout": "",
   "status": 14

@@ -43,7 +43,6 @@ from ..merman.merman_editor import FILE as EDITOR_FILE
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from ..wasm import math_llvm
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 from .. import target_mb as tm
 
 HOST = ["doc_open", "doc_edit", "fs_read", "fs_write", "log"]
@@ -97,7 +96,7 @@ class App:
         k = self.k
         # The module's statements: the module, the types, the host functions' types, the libraries' types and the
         # app record, then the exports.
-        x = [config_select(e, "wasm32-browser")]
+        x = []
         k.bind(x)
         x.append(e.let("m", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
         x.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))

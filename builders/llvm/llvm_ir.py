@@ -5376,8 +5376,8 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    # The target configuration (llvm_config.py): a program compiling for another one redirects this import.
-    x.append(e.let("config", e.import_local("config", llvm_config.file_of(llvm_config.DEFAULT))))
+    # The target configuration (llvm_config.py): the one this build of the target is for.
+    x.append(e.let("config", e.import_local("config", llvm_config.file_of(e.config))))
     for vid in [
         "size_id",
         "align_id",

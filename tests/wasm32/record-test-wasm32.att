@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/record-test-wasm32.atz",
+  "module": "../../code/collections/record-test-wasm32.atz",
   "mode": "run",
   "stdout": ""
 }

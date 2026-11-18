@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/union-test-wasm32.atz",
+  "module": "../../code/collections/union-test-wasm32.atz",
   "mode": "run",
   "stdout": ""
 }

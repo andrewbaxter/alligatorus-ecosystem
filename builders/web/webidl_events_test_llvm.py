@@ -15,7 +15,6 @@ body's `data-key` attribute (tests/web/webidl-events-test-llvm.att, tests/web/we
 
 from .. import target_mb as tm
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 from ..collections import closure as closure_lib
 
 KEY_CAP = 64
@@ -62,7 +61,7 @@ CLOSURE = "closure"
 
 
 def module(e, mode):
-    top = [config_select(e, "wasm32-browser")]
+    top = []
     k = Kit(e)
     k.bind(top)
     v = e.v

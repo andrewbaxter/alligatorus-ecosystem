@@ -1,5 +1,5 @@
 {
-  "module": "../../code/wasm32/json-echo-wasm32.atz",
+  "module": "../../code/json/json-echo-wasm32.atz",
   "mode": "run",
   "stdin": "[0,-0,1.5,-1.5e3,2E-2,123456789,0.000001]",
   "stdout": "[0,-0,1.5,-1.5e3,2E-2,123456789,0.000001]\n"

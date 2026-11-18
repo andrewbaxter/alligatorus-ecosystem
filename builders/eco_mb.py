@@ -1,7 +1,7 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
 from .mb import Mb
-from .registry import project_of
+from .registry import resolve
 
 
 def p(key, value):
@@ -11,11 +11,13 @@ def p(key, value):
 
 class EcoMb:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
-    `import_local` uses to place other modules; None for a builder outside the registry.
+    `import_local` uses to place other modules, None for a builder outside the registry; `config` the llvm target
+    configuration it is built for (registry.py: `PROJECTS_OF_CONFIG`), whose libraries it imports.
     """
 
-    def __init__(self, project=None):
+    def __init__(self, project, config):
         self.project = project
+        self.config = config
         self.fn_sigs = {}
         # The result type of each host function by name, and of those that fail (`target_mb.fn_fails`).
         self.fn_ret_types = {}
@@ -194,7 +196,9 @@ class EcoMb:
 
     def import_local(self, key, path):
         """Imports a local file: a registered module by its bare file name (its project's directory comes from the
-        registry, relative to this builder's project), or any other file by a path relative to this module's.
+        registry, relative to this builder's project; a library built for several configurations by its native name,
+        its build for this module's configuration: registry.py `resolve`), or any other file by a path relative to
+        this module's.
         """
         return self.mb.field(
             self.mb.import_record([(self.mb.str(key), self.source_local(path))]),
@@ -202,13 +206,13 @@ class EcoMb:
         )
 
     def source_local(self, path):
-        try:
-            target = project_of(path)
-        except KeyError:
+        registered = resolve(path, self.config)
+        if registered is None:
             return self.mb.source_local(self.mb.str(path))
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
-        rel = path if target == self.project else "../" + target + "/" + path
+        target, file = registered
+        rel = file if target == self.project else "../" + target + "/" + file
         return self.mb.source_local(self.mb.str(rel))
 
     def import_git(self, key, url, commit):

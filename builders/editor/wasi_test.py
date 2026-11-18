@@ -5,7 +5,6 @@ its other exports) are bound for the checks, libc as `libc` and text-llvm.atz as
 
 from . import editor_types
 from ..llvm.kit import Kit
-from ..llvm.llvm_config import config_select
 from ..wasm import text_llvm
 from ..wasm.text_test_llvm import app_main, line
 
@@ -15,7 +14,7 @@ def module(e, imports, checks):
     (`k.check`), `str_const(text)` (the constant text as a `str`) and `print(value)` (an i32 and a newline on
     stdout, for looking at values while a test is being written)."""
     k = Kit(e)
-    top = [config_select(e, "wasm32")]
+    top = []
     k.bind(top)
     k.text(top, "nl", "\n")
     count = [0]

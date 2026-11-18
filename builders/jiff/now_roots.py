@@ -4,13 +4,12 @@ built app under each `TZ` case and compares the lines with the oracle's (now.py 
 case's computed by the check on the machine it runs on).
 
 - llvm: a native app whose `main` writes the report with libc's `write`;
-- wasm32: the llvm app compiled for the wasm32 configuration (`llvm_config.config_select`: the kit too), a WASI
+- wasm32: the llvm app built for the wasm32 configuration (registry.py: it imports the kit's build for it), a WASI
   command run by wasmtime;
 - js: a node app writing it with `process.stdout.write`."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
-from ..llvm.llvm_config import config_select
 from ..root_mode import APP, root_mode_finish
 from . import kit_js, kit_native
 
@@ -96,6 +95,4 @@ def _js(e):
 def module(e, target):
     if target == "js":
         return _js(e)
-    if target == "wasm32":
-        return [config_select(e, "wasm32"), *_native(e)]
     return _native(e)

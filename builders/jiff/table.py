@@ -45,9 +45,11 @@ PART_CASES = 400
 
 # The kits (spec.KITS).
 KITS = ["dynamic", "llvm", "js"]
-# The test roots' targets: each kit's, and wasm32, the llvm kit's roots compiled for the wasm32 configuration (a WASI
-# command run by wasmtime, llvm_config.py).
-TARGETS = ["dynamic", "llvm", "wasm32", "js"]
+# The test roots' targets: each kit's, and wasm32, the llvm kit's roots built for the wasm32 configuration (a WASI
+# command run by wasmtime, llvm_config.py: registry.py lists them there, `TARGETS_NATIVE` the others).
+TARGET_WASM32 = "wasm32"
+TARGETS_NATIVE = ["dynamic", "llvm", "js"]
+TARGETS = [*TARGETS_NATIVE, TARGET_WASM32]
 KIT_OF_TARGET = {"dynamic": "dynamic", "llvm": "llvm", "wasm32": "llvm", "js": "js"}
 
 # The kits of the areas building on fewer than all (spec.py checks they are the area modules' `KITS`): a
@@ -75,6 +77,8 @@ def core_entries():
     return [("jiff-core-" + a + ".atz", "core", (a,)) for a in AREAS]
 
 
-def entries():
-    roots = [(root_file(t, a, i), "roots", (t, a, i)) for t in TARGETS for a in AREAS for i in range(PARTS[a])]
-    return [r for r in roots if r[2][0] in targets_of(r[2][1])] + [(ZIC_DB_ROOT, "zic_db", ())]
+def entries(targets):
+    """The registry entries of the roots of `targets` (and, with the dynamic target, the database's root)."""
+    roots = [(root_file(t, a, i), "roots", (t, a, i)) for t in targets for a in AREAS for i in range(PARTS[a])]
+    zic_db = [(ZIC_DB_ROOT, "zic_db", ())] if "dynamic" in targets else []
+    return [r for r in roots if r[2][0] in targets_of(r[2][1])] + zic_db

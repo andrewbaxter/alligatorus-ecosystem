@@ -1,4 +1,4 @@
-"""jiff-llvm.atz: the jiff port on the llvm target (natively and, compiled under another configuration, for wasm32:
+"""jiff-llvm.atz: the jiff port on the llvm target (natively, and as jiff-llvm-wasm32.atz for wasm32, registry.py:
 the now area's platform functions are the configuration's os's, now_native.py). Data is by value: a struct is the
 target's named record (`lib.record_declare`, given its fields by `lib.record_impl`; a record literal cast to it
 constructs one), a union a union-llvm.atz union.
