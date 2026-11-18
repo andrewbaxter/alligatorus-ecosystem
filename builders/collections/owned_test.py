@@ -99,7 +99,7 @@ def module(e, mode=APP):
     # The owned block type, one stage above the top: a const function's result is a value of the context
     # it ran in, so `destructor.type` takes the lifted destroy dependency, and the collections (below) take the
     # lifted owned type as their constant element type.
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",

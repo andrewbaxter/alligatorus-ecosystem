@@ -65,6 +65,25 @@ def keys_joined(e, keys, sep):
     )
 
 
+def sys_raw(e, value, key):
+    """`value.[raw_key]()`: the plain under of a reference to an owned thing (destructor-sys.atz's `raw` field, by
+    its key `key`, an expression for destructor-sys's `raw_key` at the use's level): sys layers only."""
+    return e.call(e.mb.field(value, key), e.tup())
+
+
+def sys_forget(e, value, key):
+    """`value.[forget_key]()`: an owned binding's plain under value, the binding marked moved (destructor-sys.atz's
+    `forget` field, by its key `key`, an expression for destructor-sys's `forget_key`): sys layers only."""
+    return e.call(e.mb.field(value, key), e.tup())
+
+
+def sys_unchecked(e, lifetimes, borrow_t):
+    """Host expression: the unchecked type over the borrow type `borrow_t` (lifetimes-sys.atz's `lbun`, `lifetimes`
+    an expression for the imported lifetimes-sys module): casting a plain value of the borrow's under type (one that
+    does not drop) to it yields the borrow as a fresh root. Sys layers only: a pointer a foreign library hands out."""
+    return e.mb.as_(e.call(e.fld(lifetimes, "lbun_new"), e.rec(p("lb", borrow_t))), e.mb.eval_type())
+
+
 def key_eq(e, key, name):
     """Whether the constkey `key` is the string key `name` (constkey equality)."""
     return e.eq(key, e.mb.as_(e.s(name), e.mb.types_constkey()))
@@ -6231,7 +6250,9 @@ def elem_view(e, x):
             e.fld(e.v("values"), "addr_i"),
             p(
                 "addr",
-                bim(e, addr_t, "addr", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))),
+                bim(
+                    e, addr_t, "addr", under_addr(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", place(a(e, "cv"))))
+                ),
             ),
             p(
                 "is_place",

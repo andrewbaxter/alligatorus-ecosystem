@@ -717,8 +717,8 @@ def destroy_body(e, dropt_expr, hooks):
 def module_lets(e, x, tg):
     """The module-level imports and types the record machinery lowers (for closure-llvm.atz too)."""
     tg.imports(e, x, heap=True)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))

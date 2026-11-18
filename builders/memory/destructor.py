@@ -88,6 +88,7 @@ from ..target_mb import (
     fn_def,
     fn_impl,
     fn_fails,
+    fresh_unique,
     graft,
     has,
     has_b,
@@ -127,6 +128,7 @@ from ..target_mb import (
 )
 from . import lifetimes
 from .borrows import (
+    is_raw_key,
     field_stmts,
     branch_check,
     kind_eq,
@@ -176,6 +178,30 @@ from .borrows import (
 )
 
 FILE = "destructor.atz"
+# The implementation, whose record adds the sys-only surface (`SYS_EXPORTS`) to the public one: imported only by the
+# sys layers (registry.py `SYS_IMPORTERS`).
+FILE_SYS = "destructor-sys.atz"
+# The sys-only surface: making owned types over a raw under (`type`, `owning`, their host forms, `owned_of`,
+# `owning_of`, each with the adopting type `own`), adopting (`adopt`), and the keys of a reference's `raw` and
+# `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb `sys_raw`/`sys_forget`).
+PUBLIC_EXPORTS = [
+    "ref",
+    "mut",
+    "under_of",
+    "owned_m",
+    "owner_m",
+    "owner_m_id",
+    "oref_m",
+    "leveled",
+    "lb_m",
+    "lat_m",
+    "levels_m",
+    "levels_m_id",
+    "floor_t",
+    "floor_rec_t",
+    "floor_join",
+]
+SYS_EXPORTS = ["type", "adopt", "owned_of", "h_type", "h_owning", "owning_of", "owning", "raw_key", "forget_key"]
 
 TARGET = "destructor"
 
@@ -2104,7 +2130,7 @@ def _oref(e, x):
                 ret_m(e, err_cve(e, loc(e), "use of a moved owned value")),
             ),
             e.if_only(
-                tm.key_eq(e, a(e, "key"), "raw"),
+                is_raw_key(e, a(e, "key")),
                 ret_m(
                     e,
                     ok_cve(
@@ -2122,7 +2148,11 @@ def _oref(e, x):
             ),
             *[
                 e.if_only(
-                    tm.key_eq(e, a(e, "key"), key),
+                    (
+                        e.eq(a(e, "key"), e.mb.as_(e.lower(e.v("forget_key")), e.mb.types_constkey()))
+                        if key == "forget"
+                        else tm.key_eq(e, a(e, "key"), key)
+                    ),
                     ret_m(
                         e,
                         ok_cve(
@@ -3026,12 +3056,19 @@ def _octor(e, x):
     )
 
 
-def module(e):
+def module(e, variant="public"):
+    if variant == "public":
+        return [
+            e.let("sys", e.import_local("destructor_sys", FILE_SYS)),
+            e.ret(e.rec(*[p(n, e.fld(e.v("sys"), n)) for n in PUBLIC_EXPORTS])),
+        ]
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
+    # the key of the sys-only `forget` field of an owned binding's reference
+    x.append(e.let("forget_key", fresh_unique(e)))
     # The borrow machinery is lifetimes.atz's: its tracker, hooks, borrow objects and interfaces are bound here under
     # the names the shared builders (borrows.py) use.
     bind_exports(e, x, e.v("lifetimes"))
@@ -3177,6 +3214,8 @@ def module(e):
                 p("floor_t", e.v("floor_t")),
                 p("floor_rec_t", e.v("floor_rec_t")),
                 p("floor_join", e.v("c_floor_join")),
+                p("raw_key", e.v("raw_key")),
+                p("forget_key", e.v("forget_key")),
             )
         )
     )

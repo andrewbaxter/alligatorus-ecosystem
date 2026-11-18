@@ -226,8 +226,6 @@ def owned_checks(e, lo, check, malloc, mk, empty, mk_key, empty_key):
 OWNED_DESTROYS = 11
 
 
-
-
 def _destroy_lets(e, top, lib, count_arg):
     """Setup statements: the destroy-count cell (a zeroed block) and the counting destroy dependency over `t_pv`."""
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
@@ -284,7 +282,7 @@ def _destroy_lets(e, top, lib, count_arg):
 
 def _block_type_lets(e, top):
     """Statements one stage above the top: the owned block type over the lifted destroy dependency."""
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",

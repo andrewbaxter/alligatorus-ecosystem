@@ -193,7 +193,7 @@ def module(e, mode=APP):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)
 
     top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",
@@ -369,7 +369,7 @@ def module(e, mode=APP):
     top.append(fn_dep("mkb", [], [], "blk_type", e.seq(e.let("b", block()), e.ret(e.v("b")))))
     top.append(fn_dep("mkr", [], [], "rec_t", e.seq(e.let("r", row()), e.ret(e.v("r")))))
     # lifetime functions (lifetimes.atz)
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("ropt_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("ropt_t"))))
     # a borrow type over the plain record holding an owned option field
 

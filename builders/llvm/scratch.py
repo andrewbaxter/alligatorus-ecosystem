@@ -35,7 +35,7 @@ def prelude(e, out, raw_name, raw_file, sizes):
     TargetLlvm().imports(e, out, heap=True, libs=("slice", "vec"))
     out.append(e.let("values", e.import_local("values", values.FILE)))
     out.append(e.let("raw", e.import_local(raw_name, raw_file)))
-    out.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    out.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_top(e)
     out.append(e.let("llvm", e.v("lib")))
     bind_types(e, out, llvm)
@@ -85,7 +85,10 @@ def block(e, name, size):
     (`ptr(void)`), valid until the function returns."""
     return [
         e.let(name, e.call(e.lower(e.fld(e.v("values"), "zero")), _lo(e, f"t_scratch_{_words(size)}"))),
-        e.let(name + "_p", e.call(e.lower(e.fld(e.v("llvm"), "addr_of")), e.rec(p("value", e.v(name)), p("to", _lo(e, "t_pv"))))),
+        e.let(
+            name + "_p",
+            e.call(e.lower(e.fld(e.v("llvm"), "addr_of")), e.rec(p("value", e.v(name)), p("to", _lo(e, "t_pv")))),
+        ),
     ]
 
 

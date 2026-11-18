@@ -90,6 +90,7 @@ FILE = "iface-llvm.atz"
 BODY_MOD = 2
 BODY_HOST = 1
 
+
 def vtable_ptr_t(e):
     """Module-level: the vtable's pointer type (its entries: function pointers)."""
     return e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))
@@ -224,6 +225,7 @@ def _it(e, x):
             ),
         )
     )
+
     def callee():
         return entry_fn(e, e.v("__v"), e.lower(e.v("kidx")), e.lower(e.v("fnt")))
 
@@ -742,8 +744,8 @@ def _mself_t(e):
 def module(e):
     x = []
     tm.TargetLlvm().imports(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
     x.append(e.let("values", e.import_local("values", values.FILE)))
     bind_value_aspects(e, x)
     x.append(e.let("size_id", e.fld(e.v("values"), "size_id")))

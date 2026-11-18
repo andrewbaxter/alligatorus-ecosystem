@@ -690,7 +690,7 @@ def module(e):
     _TG.imports(e, x, heap=True)
     x.append(e.let("raw", e.import_local("sqlite", sqlite_raw.FILE)))
     x.append(e.let("sq", e.import_local("sqlite", sqlite.FILE)))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_top(e)
     x.append(e.let("llvm", e.v("lib")))
     bind_types(e, x, llvm)

@@ -70,7 +70,7 @@ def module(e, mode=APP):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)
 
     top.append(fn_dep("destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",
@@ -98,13 +98,16 @@ def module(e, mode=APP):
         top.append(e.let("prec_" + f, e.fld(e.v("prec"), f)))
     top.append(fn_dep("bsink", ["q"], ["blk_type"], "t_void", e.seq()))
     top.append(fn_dep("keep", ["q"], ["prec_type"], "t_void", e.seq()))
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
 
     def result(b):
         return e.seq(
             e.ret(
                 e.mb.as_(
-                    e.rec(e.p("b", e.call(e.fld(b, "raw"), e.tup())), e.p("x", e.mb.as_(e.n(1), _lo(e, "t_i32")))),
+                    e.rec(
+                        e.p("b", tm.sys_raw(e, b, e.lower(e.fld(e.v("destructor"), "raw_key")))),
+                        e.p("x", e.mb.as_(e.n(1), _lo(e, "t_i32"))),
+                    ),
                     _lo(e, "prec_own"),
                 )
             )

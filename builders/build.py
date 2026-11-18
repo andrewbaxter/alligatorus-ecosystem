@@ -46,7 +46,7 @@ def build_text(file):
                 if e.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            e = EcoMb(project, triple, platform)
+            e = EcoMb(project, triple, platform, module_name)
             exprs = builder.module(e, *builder_args)
             return module_json(fails.resolve(e, exprs))
     raise KeyError(file)

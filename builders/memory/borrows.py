@@ -692,8 +692,25 @@ def _is_runtime(e, cv):
 
 
 OPERATORS = [
-    "add", "sub", "mul", "div", "mod", "and", "or", "xor", "shl", "shr", "ushr",
-    "eq", "ne", "lt", "le", "gt", "ge", "neg", "bit_not",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "mod",
+    "and",
+    "or",
+    "xor",
+    "shl",
+    "shr",
+    "ushr",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "neg",
+    "bit_not",
 ]
 
 
@@ -953,6 +970,12 @@ def plain_refused(e, owned, under):
     )
 
 
+def is_raw_key(e, key):
+    """Whether the constkey `key` is the sys-only `raw` key (`raw_key`, a unique the sys surface exports: no other
+    module can name the field)."""
+    return e.eq(key, e.mb.as_(e.lower(e.v("raw_key")), e.mb.types_constkey()))
+
+
 def empty_path(e):
     return e.list_new(e.mb.types_constkey())
 
@@ -1022,6 +1045,48 @@ def _braw(e, x):
             ),
             p("exception_type", e.option_type_lowered_none()),
         )
+    )
+
+
+def _lbun(e, x):
+    """`lbun`: the sys-only unchecked borrow type over the borrow type `lb` (lifetimes-sys.atz's `unchecked(B)`):
+    casting a plain value of `lb`'s under type (one that does not drop: nothing would destroy it) to it yields the
+    borrow, a fresh root nothing checks against (a pointer a foreign library hands out, a raw handle a sys layer
+    keeps). Nothing else converts a plain value into a borrow, so above the sys layers every borrow is checked."""
+    x.append(e.impl_interface(e.v("lbun"), t(e, "lbun_m"), p("lb", in_(e, "lb"))))
+
+    def under():
+        return lb_acc(e, in_(e, "lb"), "under")
+
+    self_type(
+        e,
+        x,
+        "lbun",
+        e.cat(e.s("unchecked "), ty_desc(e, in_(e, "lb"))),
+        dispatch(e, [e.lower(e.v("lbun_m_id"))], e.opt_none(e.mb.types_aspect())),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    is_equal(e, xx(e), under(), a(e, "source_type")),
+                    e.not_(has_b(e, xx(e), a(e, "source_type"), drop_i(e))),
+                )
+            ),
+        ),
+        body(e, e.ret(ok_cve(e, lb_addr_m(e, under(), a(e, "cv"), in_(e, "lb"), cve_t(e))))),
+        e.mb.as_(e.b(False), bool_t(e)),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "lbun_m"),
+                    is_equal(e, xx(e), in_(e, "lb"), acc(e, xx(e), a(e, "other"), "lbun_m", "lb")),
+                )
+            ),
+        ),
     )
 
 
@@ -1372,17 +1437,11 @@ def _host_fns(e, x):
             e.if_only(e.not_(cve_has(e, a(e, "r"))), ret_m(e, a(e, "r"))),
             e.let("rt", cve_type(e, a(e, "r"))),
             e.let("npath", _path_add(e, a(e, "path"), a(e, "key"))),
-            # A runtime result reached from a root, or through a shared reference without one (an untracked shared
-            # borrow: a level reference's view, lifetimes.atz), is a part of the referenced place: what is a place
-            # becomes a reference to it at the access's kind, so nothing is assigned through a shared reference.
-            e.let(
-                "reached",
-                and_b(
-                    e,
-                    or_b(e, has_origin(e, a(e, "origin")), e.not_(is_mut(e, a(e, "cap")))),
-                    _is_runtime(e, a(e, "r")),
-                ),
-            ),
+            # A runtime result is a part of the referenced place, whatever the reference's provenance (reached from a
+            # root, or through a reference without one: a `lifetimes.call_of` result, a level reference's view, an
+            # unchecked borrow): what is a place becomes a reference to it at the access's kind, so nothing is
+            # assigned through a shared reference and nothing mutable is reached untracked.
+            e.let("reached", _is_runtime(e, a(e, "r"))),
             e.if_only(
                 has_b(e, xx(e), e.v("rt"), _mkind_t(e)),
                 ret_m(
@@ -1573,13 +1632,13 @@ def _host_fns(e, x):
                     ),
                 ),
             ),
-            # A temporary reached from a root (a value computed or loaded from a place) whose type drops would be a
-            # copy of what the root owns: a borrow of it needs a place. A level reference (lifetimes.atz's `lat_m`)
+            # A temporary reached through a reference (a value computed or loaded from a place; with a root or
+            # without one) whose type drops would be a copy of what the referent owns: a borrow of it needs a place. A level reference (lifetimes.atz's `lat_m`)
             # is plain data, the pointer: its copy is a plain value (only its binding counts as live).
             e.if_only(
                 and_b(
                     e,
-                    and_b(e, has_origin(e, a(e, "origin")), _is_runtime(e, a(e, "r"))),
+                    _is_runtime(e, a(e, "r")),
                     and_b(
                         e,
                         has_b(e, xx(e), e.v("rt"), drop_i(e)),
@@ -1888,8 +1947,8 @@ def _lborrow(e, x):
             ),
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
-        # value of its under type: a plain one (a raw handle kept in a record, a host import's result; not one that
-        # drops: nothing would destroy it), a dropping composite (a record with owned parts: the payload of a union
+        # value of its under type: a plain one (a plain local's place, a raw handle kept in a record, a host import's
+        # result; not one that drops: nothing would destroy it), a dropping composite (a record with owned parts: the payload of a union
         # read in place) as its view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved, so
         # no later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where
         # it is derived), or an element view of it (the element's place, elem-view.atz): an unchecked root.
@@ -2248,7 +2307,7 @@ def _lborrow(e, x):
                 and_b(
                     e,
                     has_owned(e, in_(e, "owned")),
-                    tm.key_eq(e, a(e, "key"), "raw"),
+                    is_raw_key(e, a(e, "key")),
                 ),
                 ret_m(
                     e,
@@ -3126,6 +3185,8 @@ def defs(e, x):
         e.rec(p("inner", asp_iface(e, "union")), p("through", opt_ty_t(e)), *provenance),
     )
     def_obj(e, x, "lmeth", "tracked method", e.rec(p("mcv", cve_t(e)), *provenance))
+    def_iface(e, x, "lbun_m", p("lb", ty(e)))
+    def_obj(e, x, "lbun", "unchecked borrow", e.rec(p("lb", ty(e))))
     def_obj(
         e,
         x,
@@ -3165,11 +3226,13 @@ def build(e, x):
     _lmeth(e, x)
     _lunion_impl(e, x)
     _braw(e, x)
+    _lbun(e, x)
     _derive_fns(e, x)
 
 
 VALUE_EXPORTS = [
     "tracker",
+    "raw_key",
     "h_cat",
     "h_use",
     "h_wrap",
@@ -3179,7 +3242,10 @@ VALUE_EXPORTS = [
     "loans_m_id",
 ]
 TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m", "loans_m"]
-NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter"]
+NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun"]
+# What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
+# owner types; the tracker, the hooks, the object constructors and the `raw` key are the sys surface's alone.
+PUBLIC_EXPORTS = ["lborrow_ident_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
 
 
 def exports(e):

@@ -23,7 +23,7 @@ def module(e):
     lo = app.lo
     lib = e.v(app.lib)
     top.append(e.let("iface", e.import_local("iface", "iface-tagged-llvm.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
 
     def fn_dep(name, params, param_types, ret, body_):
         return typed_func_dep(e, lib, name, params, param_types, ret, body_)

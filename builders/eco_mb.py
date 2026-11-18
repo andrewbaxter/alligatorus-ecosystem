@@ -1,7 +1,7 @@
 """Shorthand builders over `Mb` shared by every ecosystem module."""
 
 from .mb import Mb
-from .registry import PLATFORM_FILES, resolve
+from .registry import PLATFORM_FILES, SYS_FILES, SYS_IMPORTERS, resolve
 
 
 def p(key, value):
@@ -17,8 +17,10 @@ class EcoMb:
     a library of a triple but x86_64.
     """
 
-    def __init__(self, project, triple, platform):
+    def __init__(self, project, triple, platform, builder=None):
         self.project = project
+        # the builder module (registry.py's name for it): what `SYS_IMPORTERS` admits to the sys-only modules
+        self.builder = builder
         self.triple = triple
         self.platform = platform
         self.fn_sigs = {}
@@ -215,6 +217,11 @@ class EcoMb:
         if self.project is None:
             raise ValueError("import of the module " + path + " from a builder with no project")
         target, file = registered
+        if file in SYS_FILES and (self.project, self.builder) not in SYS_IMPORTERS:
+            raise ValueError(
+                f"{self.project}.{self.builder} imports the sys-only module {file}: only the sys layers (registry.py "
+                "SYS_IMPORTERS) may"
+            )
         rel = file if target == self.project else "../" + target + "/" + file
         return self.mb.source_local(self.mb.str(rel))
 

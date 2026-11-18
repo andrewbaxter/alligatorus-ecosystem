@@ -17,7 +17,7 @@ def _lo(e, name):
 def module(e, mode):
     top = []
     llvm_setup(e, top)
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
     top.append(
         e.let(

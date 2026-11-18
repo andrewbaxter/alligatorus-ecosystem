@@ -271,7 +271,7 @@ def module(e):
     exprs = []
     exprs.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     exprs.append(e.let("spa", e.import_local("spa", "spa-pod-1.6.atz")))
-    exprs.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    exprs.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     llvm = llvm_top(e)
     bind_types(e, exprs, llvm)
     for s in _STRUCTS:

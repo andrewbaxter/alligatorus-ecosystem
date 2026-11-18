@@ -72,7 +72,7 @@ def module(e):
 
     # The owned types and the interface, declared in the top too (a const function's result is a value of the
     # context it ran in, one stage in, so each composition step is a stage of its own).
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("iface", e.import_local("iface", iface.FILE)))
     for name, destroy in [("a", "a_destroy"), ("b", "b_destroy")]:
         top.append(

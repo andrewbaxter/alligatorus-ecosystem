@@ -128,6 +128,27 @@ from ..target_mb import (
 )
 
 FILE = "lifetimes.atz"
+# The implementation and its sys-only surface (`SYS_EXPORTS`): imported only by the sys layers (registry.py
+# `SYS_IMPORTERS`).
+FILE_SYS = "lifetimes-sys.atz"
+# What the public module re-exports of the implementation: the lifetime sets and levels, the borrow types and the
+# lifetime functions, and the interfaces and ids for recognizing them.
+PUBLIC_EXPORTS = [
+    "set",
+    "ref",
+    "mut",
+    "ref_type",
+    "mut_type",
+    "input",
+    "output",
+    "call_of",
+    "at",
+    "own",
+    "level_m",
+    "level_m_id",
+    "set_t",
+    *borrows.PUBLIC_EXPORTS,
+]
 
 TARGET = "lifetimes"
 
@@ -2085,7 +2106,10 @@ def _at_factory(e, x):
     )
 
 
-def module(e):
+def module(e, variant="public"):
+    if variant == "public":
+        lib = e.import_local("lifetimes_sys", FILE_SYS)
+        return [e.let("sys", lib), e.ret(e.rec(*[p(n, e.fld(e.v("sys"), n)) for n in PUBLIC_EXPORTS]))]
     x = []
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
@@ -2274,6 +2298,8 @@ def module(e):
             e.call(e.v("h_set"), e.rec(p("name", e.s("borrows")), p("count", e.int_of(1)))),
         )
     )
+    # the key of the sys-only `raw` field of a reference to an owned thing (borrows.py `is_raw_key`)
+    x2.append(e.let("raw_key", fresh_unique(e)))
     x2.append(e.let("d", e.define()))
     x2.append(e.option_type_let())
     borrows.defs(e, x2)

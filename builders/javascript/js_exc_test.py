@@ -40,7 +40,7 @@ def _try(e, body, name, exc_t, catch_body, finally_=None):
 def module(e):
     top = []
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
     number, string, void = _jsf(e, "number"), _jsf(e, "string"), _jsf(e, "void")
     top.append(e.let("syntax_t", _def(e, "object", e.p("name", e.s("SyntaxError")))))

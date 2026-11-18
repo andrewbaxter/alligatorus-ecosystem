@@ -63,7 +63,7 @@ def module(e, err=None):
             e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
         )
     )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",
@@ -142,6 +142,7 @@ def module(e, err=None):
         ),
         destroyed(4),
     ]
+
     def clone(lib_, r):
         return e.call(e.lower(e.fld(e.v(lib_), "clone")), r)
 

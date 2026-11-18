@@ -30,7 +30,7 @@ def _fn_t(e, llvm, params, ret, throws=None):
 def _lib(e):
     top = []
     top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("t_i32", e.fld(e.v("llvm"), "i32")))
     top.append(e.let("t_pi32", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_i32"))))
     top.append(

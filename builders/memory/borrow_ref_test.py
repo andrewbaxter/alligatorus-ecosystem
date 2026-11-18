@@ -52,7 +52,7 @@ def module(e):
             e, lib, "destroy", ["p"], ["t_pv"], "t_void", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))
         )
     )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk",
@@ -65,11 +65,17 @@ def module(e):
     for f in ["type", "own", "mut"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
     top.append(e.let("rec_t", e.call(e.fld(lib, "record"), e.rec(e.p("n", e.v("t_i32")), e.p("k", e.v("t_i32"))))))
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
-    for name, of in [("rec_ref", ("ref_type", "rec_t")), ("rec_mut", ("mut_type", "rec_t")), ("i32_mut", ("mut_type", "t_i32"))]:
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    for name, of in [
+        ("rec_ref", ("ref_type", "rec_t")),
+        ("rec_mut", ("mut_type", "rec_t")),
+        ("i32_mut", ("mut_type", "t_i32")),
+    ]:
         top.append(e.let(name, e.call(e.fld(e.v("lt"), of[0]), e.v(of[1]))))
     top.append(e.let("lset", e.call(e.fld(e.v("lt"), "set"), e.rec(e.p("name", e.s("b")), e.p("count", e.n(1))))))
-    top.append(e.let("rec_own", e.call(e.fld(e.v("lt"), "own"), e.rec(e.p("set", e.v("lset")), e.p("under", e.v("rec_t"))))))
+    top.append(
+        e.let("rec_own", e.call(e.fld(e.v("lt"), "own"), e.rec(e.p("set", e.v("lset")), e.p("under", e.v("rec_t")))))
+    )
     top.append(
         e.let(
             "rec_L0",
@@ -93,16 +99,27 @@ def module(e):
     dep("setn", ["m", "n"], ["rec_mut", "t_i32"], "t_void", e.mb.set(e.fld(e.v("m"), "n"), e.v("n")))
     dep("seti", ["m", "n"], ["i32_mut", "t_i32"], "t_void", e.mb.set(e.v("m"), e.v("n")))
     dep("getn", ["m"], ["rec_ref"], "t_i32", e.seq(e.ret(e.fld(e.v("m"), "n"))))
+
     def marker(b):
         """The first i32 of the block `b` (a load of an owned binding)."""
-        return tm.ptr_at(e, tm.conv(e, _lo(e, "ptr_cast"), e.call(e.fld(b, "raw"), e.tup()), _lo(e, "t_pi32")), e.n(0))
+        return tm.ptr_at(
+            e,
+            tm.conv(
+                e, _lo(e, "ptr_cast"), tm.sys_raw(e, b, e.lower(e.fld(e.v("destructor"), "raw_key"))), _lo(e, "t_pi32")
+            ),
+            e.n(0),
+        )
 
     dep(
         "swap",
         ["b"],
         ["blk_mut"],
         "t_void",
-        e.seq(e.let("nb", block()), e.mb.set(marker(e.v("nb")), i32(42)), e.mb.set(e.v("b"), e.call(e.fld(e.v("nb"), "move"), e.tup()))),
+        e.seq(
+            e.let("nb", block()),
+            e.mb.set(marker(e.v("nb")), i32(42)),
+            e.mb.set(e.v("b"), e.call(e.fld(e.v("nb"), "move"), e.tup())),
+        ),
     )
 
     numbers = iter(range(1, 100))

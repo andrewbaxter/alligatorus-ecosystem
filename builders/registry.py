@@ -35,6 +35,70 @@ PLATFORM_FILES = {
     PLATFORM_BROWSER: "web-llvm.atz",
 }
 
+
+# The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
+# destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals.
+SYS_FILES = {"lifetimes-sys.atz", "destructor-sys.atz"}
+# The builders (project, module) that may import them: the public surfaces themselves, the memory and container
+# libraries (their own allocation behind owning constructors), the FFI layers (the targets, libc, libuv, sqlite,
+# sockets, PipeWire, WebIDL) and the tests of those.
+SYS_IMPORTERS = (
+    {
+        ("memory", m)
+        for m in [
+            "lifetimes",
+            "destructor",
+            "box",
+            "box_test",
+            "lifetimes_test",
+            "destructor_test",
+            "borrow_ref_test",
+            "owned_returns",
+            "loans_test",
+            "leveled_test",
+            "leveled_loop_llvm",
+            "tracker_body_llvm",
+        ]
+    }
+    | {
+        ("collections", m)
+        for m in [
+            "vec",
+            "closure",
+            "union_test",
+            "hashmap",
+            "idmap",
+            "option",
+            "union",
+            "record",
+            "iface",
+            "iface_tagged",
+            "closure_test",
+            "iface_test",
+            "owned_test",
+            "owned_tree_test",
+            "hashmap_test",
+            "orec_test",
+            "option_test",
+            "record_test",
+            "iface_tagged_test",
+        ]
+    }
+    | {
+        ("llvm", "scratch"),
+        ("llvm", "llvm_coro_test"),
+        ("llvm", "llvm_coro_dep_test"),
+        ("llvm", "llvm_exc_test"),
+        ("javascript", "js_exc_test"),
+        ("web", "webidl_hooks"),
+        ("pipewire", "pipewire"),
+        ("uv", "executor"),
+        ("sqlite", "sqlite_rarray"),
+        ("sqlite", "sqlite"),
+        ("net", "socket"),
+    }
+)
+
 PROJECTS = {
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
@@ -205,7 +269,9 @@ PROJECTS = {
         ("const-kinds-test.atz", "const_big", ("kinds_test",)),
     ],
     "memory": [
+        ("lifetimes-sys.atz", "lifetimes", ("sys",)),
         ("lifetimes.atz", "lifetimes", ()),
+        ("destructor-sys.atz", "destructor", ("sys",)),
         ("lifetimes-test.atz", "lifetimes_test", ("app",)),
         ("lifetimes-test-err.atz", "lifetimes_test", ("err",)),
         ("destructor.atz", "destructor", ()),

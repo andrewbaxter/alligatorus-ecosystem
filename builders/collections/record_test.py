@@ -67,7 +67,7 @@ def module(e):
             ),
         )
     )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "blk_r",
@@ -173,7 +173,12 @@ def module(e):
                     e.eq(
                         tm.ptr_at(
                             e,
-                            conv(e, lo("ptr_cast"), e.call(e.fld(fld("r", "b"), "raw"), e.tup()), lo("t_pi32")),
+                            conv(
+                                e,
+                                lo("ptr_cast"),
+                                tm.sys_raw(e, fld("r", "b"), e.lower(e.fld(e.v("destructor"), "raw_key"))),
+                                lo("t_pi32"),
+                            ),
                             e.n(0),
                         ),
                         e.n(7),

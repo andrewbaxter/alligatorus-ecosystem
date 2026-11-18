@@ -694,7 +694,7 @@ def module(e):
     )
     _raw_type(e, x)
     _some_type(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     _handle_fn(e, x)
     self_type(

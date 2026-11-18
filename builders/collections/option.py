@@ -142,9 +142,7 @@ def _stored(e, cv):
                 "__st",
                 unwrap_cve_m(
                     e,
-                    tagged.storage_store(
-                        e, e.call_m(in_(e, "slots"), "get", e.int_of(0)), e.opt_some(cve_t(e), cv)
-                    ),
+                    tagged.storage_store(e, e.call_m(in_(e, "slots"), "get", e.int_of(0)), e.opt_some(cve_t(e), cv)),
                 ),
             ),
             e.mb.return_to(
@@ -639,10 +637,10 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x)
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
     # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     bind_exports(e, x, e.v("lifetimes"))
     for n in ["ref", "mut"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))

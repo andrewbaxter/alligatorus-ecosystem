@@ -182,7 +182,7 @@ def module(e, mode=APP):
     def drops():
         return tm.ptr_at(e, e.call(lo("drops"), e.tup()), e.n(0))
 
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "tok_r",

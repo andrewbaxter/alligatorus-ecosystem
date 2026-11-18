@@ -16,7 +16,7 @@ from . import record
 def module(e):
     app = AppTest(e, LLVM)
     lib = app.lib_v()
-    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    app.setup.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     app.setup.append(e.let("record", e.import_local("record", record.FILE)))
     app.prim("void")
     app.ptr("t_pv", "t_void")
@@ -100,7 +100,9 @@ def module(e):
         return e.call(lo("node_new"), e.rec(e.p("v", e.n(v)), e.p("next", next_)))
 
     def forgotten(name):
-        return conv(e, lo("ptr_cast"), e.call(e.fld(e.v(name), "forget"), e.tup()), lo("t_pv"))
+        return conv(
+            e, lo("ptr_cast"), tm.sys_forget(e, e.v(name), e.lower(e.fld(e.v("destructor"), "forget_key"))), lo("t_pv")
+        )
 
     return app.finish(
         [

@@ -28,7 +28,7 @@ def module(e):
     check = app.lower()
     top = app.top
     lo = app.lo
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("closure", e.import_local("closure", closure.FILE)))
 
     def cell(ptr):

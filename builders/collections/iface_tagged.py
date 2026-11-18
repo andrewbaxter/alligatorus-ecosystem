@@ -690,7 +690,7 @@ def module(e):
     bind_value_aspects(e, x)
     # the borrow machinery's cell-held bindings (lifetimes.atz, under borrows.py's names): a method call binds an
     # interface value for a borrowed dispatch
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     bind_exports(e, x, e.v("lifetimes"))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())

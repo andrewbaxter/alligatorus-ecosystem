@@ -75,6 +75,7 @@ from ..eco_mb import p
 from ..core import values
 from ..memory import destructor
 from .libuv import SOCKADDR_STORAGE
+from .. import target_mb as tm
 from ..target_mb import errs_t, loc_t, module_fail
 
 FILE = "executor-uv.atz"
@@ -257,7 +258,7 @@ def module(e):
     k.bind(top)
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
     top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
     top.append(e.let("t_p_sockaddr_in", e.fld(e.v("uv"), "p_sockaddr_in")))
@@ -322,7 +323,7 @@ def module(e):
 
     def raw(owned):
         """The under value of a borrow of an owned value."""
-        return e.call(e.fld(owned, "raw"), e.tup())
+        return tm.sys_raw(e, owned, k.lof("destructor", "raw_key"))
 
     def sizeof(ptr_ty):
         return k.sizeof(k.lo(ptr_ty))
@@ -1180,7 +1181,7 @@ def module(e):
         ["sr", "b", "len"],
         ["stream_ref", "buf_t", "t_u64"],
         "op_t",
-        let("hb", e.call(e.fld(v("b"), "forget"), e.tup())),
+        let("hb", tm.sys_forget(e, v("b"), k.lof("destructor", "forget_key"))),
         k.if_(k.gt(v("len"), k.fld(v("hb"), "len")), trap()),
         let("base", k.fld(v("hb"), "base")),
         free(k.cast(v("hb"), "t_pv")),
@@ -1856,7 +1857,7 @@ def module(e):
     # Each constructor is a lifetime function (lifetimes.call_of): a resource is an input borrow of the function (a
     # buffer mutable, a stream or event shared), so the pending value it returns holds a loan on the caller's binding
     # of it until it is dropped; the record keeps the plain pointers (the loans keep what they point at alive).
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
+    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("buf_mut", e.fld(e.v("buf_r"), "mut")))
     unders = {"stream": "t_p_stream", "buf": "t_p_buf", "event": "t_p_event", "addrs": "t_pv"}
     borrowed = {"stream": "stream_ref", "buf": "buf_mut", "event": "event_ref", "addrs": "addrs_ref"}

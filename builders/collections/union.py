@@ -398,9 +398,7 @@ def _objs(e, x):
                     e.let("pair", _as_pair(e, a(e, "base"))),
                     e.let("ptag", tagged.component(e, e.v("pair"), e.int_of(0), cve_t(e))),
                     e.ret(
-                        e.eresult_ok(
-                            cve_t(e), sh.tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e))
-                        )
+                        e.eresult_ok(cve_t(e), sh.tag_test(e, e.v("ptag"), outer(e), a(e, "variant_index"), cve_t(e)))
                     ),
                 ),
             ),
@@ -811,10 +809,10 @@ def module(e):
     x.append(e.let("values", e.import_local("values", values.FILE)))
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(e, x)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     # The borrow machinery (lifetimes.atz) under the names the shared builders use (borrows.py): a bound union whose
     # payloads drop is a root in its tracker and borrows as a borrow type over its tuple (tagged.py).
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE)))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
     bind_exports(e, x, e.v("lifetimes"))
     for n in ["ref", "mut"]:
         x.append(e.let("c_" + n, e.fld(e.v("lifetimes"), n)))

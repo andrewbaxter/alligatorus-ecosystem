@@ -144,7 +144,7 @@ def _clone_body(e):
     """clone(r) -> pv: over a borrow of a shared value, one more count and the block (the owning constructor over
     this dependency adopts it as another owner)."""
     return e.seq(
-        e.let("b", e.call(e.fld(e.v("r"), "raw"), e.tup())),
+        e.let("b", tm.sys_raw(e, e.v("r"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))),
         e.mb.set(_count(e, e.v("b")), e.mb.operator_add(_count(e, e.v("b")), e.n(1))),
         e.ret(e.v("b")),
     )
@@ -163,7 +163,7 @@ def _guard_body(e, kind):
         taken = e.n(WRITTEN)
     g = "rg" if kind == "read" else "wg"
     return e.seq(
-        e.let("b", e.call(e.fld(e.v("c"), "raw"), e.tup())),
+        e.let("b", tm.sys_raw(e, e.v("c"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))),
         e.if_only(conflict, e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup())),
         e.mb.set(state, taken),
         e.let("p", conv(e, up(e, e.v("ptr_cast"), BODY_HOST), e.v("b"), up(e, e.v("pv"), BODY_MOD))),
@@ -255,8 +255,12 @@ def _host(e, tg, variant, label, out):
             e.let(
                 local,
                 func_dep(
-                    e, e.lower(e.fld(e.v("lib"), "h_func_dep")), e.cat(e.v("name"), e.s("_" + suffix)), params,
-                    fn_type, fbody,
+                    e,
+                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
+                    e.cat(e.v("name"), e.s("_" + suffix)),
+                    params,
+                    fn_type,
+                    fbody,
                 ),
             )
         )
@@ -327,7 +331,15 @@ def _guards(e, label, fn_t):
     """Host statements after the cell's owned type (`owned_r`): per guard, its handle and owned types (`<g>_raw`,
     `<g>_type`, `<g>_own`; dropping one releases its borrow), and `read`/`write`, the lifetime functions
     (lifetimes.call_of) over a shared borrow of the cell yielding one."""
-    out = [*tm.macro_type(e, label, e.fld(e.v("lifetimes"), "input"), e.rec(p("level", e.n(0)), p("type", e.lower(e.fld(e.v("owned_r"), "ref")))), "cin")]
+    out = [
+        *tm.macro_type(
+            e,
+            label,
+            e.fld(e.v("lifetimes"), "input"),
+            e.rec(p("level", e.n(0)), p("type", e.lower(e.fld(e.v("owned_r"), "ref")))),
+            "cin",
+        )
+    ]
     for g, _, _, kind, release in GUARDS:
         out.append(e.let(g + "_raw", _raw_of(e, g)))
         out.append(
@@ -397,9 +409,9 @@ def module(e, variant=BOX):
     label = variant + ".type"
     x = []
     tg.imports(e, x, heap=True)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE)))
+    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes.atz")))
+    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
     bind_value_aspects(e, x)
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
@@ -420,7 +432,9 @@ def module(e, variant=BOX):
         # the element type's borrow, size and alignment checks: all errors together
         tm.gather_let(e, "__tc"),
         refuse_borrow_part(e, label, e.s("the element type"), e.v("elem"), tm.fail_collect(e, "__tc", e.seq())),
-        tm.part_opt(e, "__tc", "elem_size", tm.int_t(e), lambda fail: size_of(e, label, e.v("elem"), "elem_size", fail)),
+        tm.part_opt(
+            e, "__tc", "elem_size", tm.int_t(e), lambda fail: size_of(e, label, e.v("elem"), "elem_size", fail)
+        ),
         tm.part_opt(
             e,
             "__tc",

@@ -65,7 +65,7 @@ def module(e, mode):
         )
     )
 
-    top.append(e.let("destructor", e.import_local("destructor", "destructor.atz")))
+    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
     top.append(
         e.let(
             "owned_r",
