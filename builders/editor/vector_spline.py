@@ -740,7 +740,11 @@ def module(e):
                 e.let("diag", k.mul(e.n(2), k.add(v("hp"), v("hn")))),
                 e.let(
                     "cprev",
-                    k.if_else(k.gt(v("j"), e.n(1)), scratch("cp", k.sub(v("j"), e.n(1))), f(0)),
+                    k.if_else(
+                        k.gt(v("j"), e.n(1)),
+                        e.mb.as_(scratch("cp", k.sub(v("j"), e.n(1))), k.lo("t_f64")),
+                        f(0),
+                    ),
                 ),
                 e.let("den", k.sub(v("diag"), k.mul(v("hp"), v("cprev")))),
                 k.set(scratch("cp", v("j")), k.div(v("hn"), v("den"))),
@@ -772,7 +776,7 @@ def module(e):
                             "dprev" + q,
                             k.if_else(
                                 k.gt(v("j"), e.n(1)),
-                                scratch("dp" + q, k.sub(v("j"), e.n(1))),
+                                e.mb.as_(scratch("dp" + q, k.sub(v("j"), e.n(1))), k.lo("t_f64")),
                                 f(0),
                             ),
                         ),
@@ -1021,7 +1025,7 @@ def module(e):
                             "cprev",
                             k.if_else(
                                 k.gt(v("j"), e.n(1)),
-                                hv("cp", k.sub(v("j"), e.n(1))),
+                                e.mb.as_(hv("cp", k.sub(v("j"), e.n(1))), k.lo("t_f64")),
                                 f(0),
                             ),
                         ),
@@ -1029,7 +1033,7 @@ def module(e):
                             "rprev",
                             k.if_else(
                                 k.gt(v("j"), e.n(1)),
-                                hv("th", k.sub(v("j"), e.n(1))),
+                                e.mb.as_(hv("th", k.sub(v("j"), e.n(1))), k.lo("t_f64")),
                                 f(0),
                             ),
                         ),

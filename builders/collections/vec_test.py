@@ -1,17 +1,22 @@
 """vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of failed
 checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through the slice, sub-slice length and element, write
-through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element in place on one arm and a temporary on
-the other, in both orders: the temporary is spilled to a place of its own when the element's borrow types the `if`).
+through a sub-slice element, pop, length, capacity, write through `at`, clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on
+the other, in both orders: an `if` takes its first valued arm's type, so an element first is cast to the element
+type, `if c { v.at(i) as i32 } else { -1 }`).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
-neither the pointer type nor the other vec type takes the value for its own."""
+neither the pointer type nor the other vec type takes the value for its own.
+
+vec-test-err-temp.atz (mode `err_temp`) must fail to build: `if c { v.at(i) } else { -1 }`, the element uncast: the
+`if` is the element's borrow type, and a temporary (the second arm) has no place to borrow."""
 
 from ..root_mode import APP, root_mode_finish
 from .. import apps
 from ..apps import llvm_check, llvm_fails_body, llvm_setup, llvm_top
 
 ERR_CAST = "err_cast"
+ERR_TEMP = "err_temp"
 
 COUNT = 100
 MESSAGE = b"hi"
@@ -146,13 +151,13 @@ def module(e, mode):
         method("v", "extend", method("v2", "slice", e.tup())),
         check(e.eq(e.fld(e.v("v"), "len"), e.n(5))),
         check(e.eq(method("v", "at", e.n(4)), e.n(6))),
-        # an `if` whose one branch is an element in place and the other a temporary
+        # an `if` whose one branch is an element and the other a temporary
         *[
             check(
                 e.eq(
                     e.if_else(
                         e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(at)),
-                        method("v", "at", e.n(at)),
+                        e.mb.as_(method("v", "at", e.n(at)), _lo(e, "t_i32")),
                         e.mb.as_(e.n(-1), _lo(e, "t_i32")),
                     ),
                     e.n(want),
@@ -177,6 +182,20 @@ def module(e, mode):
         body = e.seq(
             e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
             e.let("bad", e.mb.as_(e.v("v"), _lo(e, "bytes_own"))),
+            e.ret(e.n(0)),
+        )
+    elif mode == ERR_TEMP:
+        body = e.seq(
+            e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
+            method("v", "push", e.n(1)),
+            e.let(
+                "bad",
+                e.if_else(
+                    e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(0)),
+                    method("v", "at", e.n(0)),
+                    e.mb.as_(e.n(-1), _lo(e, "t_i32")),
+                ),
+            ),
             e.ret(e.n(0)),
         )
     else:

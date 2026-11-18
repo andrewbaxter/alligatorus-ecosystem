@@ -368,6 +368,7 @@ PROJECTS = {
         ("vec-llvm.atz", "vec", ()),
         ("vec-test.atz", "vec_test", ("app",)),
         ("vec-test-err-cast.atz", "vec_test", ("err_cast",)),
+        ("vec-test-err-temp.atz", "vec_test", ("err_temp",)),
         ("vec-trap.atz", "vec_trap_test", ()),
         ("tuple-test-wasm.atz", "tuple_test", ("wasm",)),
         ("tuple-test.atz", "tuple_test", ("llvm",)),

@@ -457,7 +457,7 @@ def module(e):
             rs("painting"),
             "pa",
             None,
-            p("active", e.fld(v("pa"), "done")),
+            p("active", e.mb.as_(e.fld(v("pa"), "done"), k.lo("t_bool"))),
             p("idle", k.b(False)),
             p("waiting", k.b(False)),
         )
@@ -840,7 +840,7 @@ def module(e):
             slot,
             "__s",
             None,
-            p("some", sample_channel_at(k, e, v("smp"), j, v("__s"))),
+            p("some", e.mb.as_(sample_channel_at(k, e, v("smp"), j, v("__s")), k.lo("t_f64"))),
             p("none", f(default)),
         )
 
@@ -1359,7 +1359,7 @@ def module(e):
                         k.mut(v("pb"), "bytes"),
                         k.div(
                             k.mul(rs("done"), e.n(100)),
-                            k.if_else(k.gt(rs("total"), e.n(0)), rs("total"), k.i32(1)),
+                            k.if_else(k.gt(rs("total"), e.n(0)), e.mb.as_(rs("total"), k.lo("t_i32")), k.i32(1)),
                         ),
                     ),
                 ),

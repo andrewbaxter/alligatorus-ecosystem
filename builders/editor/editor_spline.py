@@ -1137,7 +1137,7 @@ def module(e):
                     kind,
                     "_",
                     None,
-                    p("radius", nat(sp, "y", i)),
+                    p("radius", e.mb.as_(nat(sp, "y", i), k.lo("t_f64"))),
                     p("angle", k.add(nat(sp, "y", i), k.mul(M("m_sin", rad), scale))),
                     p("point", k.add(nat(sp, "y", i), k.mul(val1, scale))),
                 ),
