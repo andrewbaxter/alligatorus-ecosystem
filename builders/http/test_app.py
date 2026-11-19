@@ -17,8 +17,8 @@ The client connects to `localhost` at the port (the addresses tried in order) an
 `/data.bin` (1000 bytes with a `Content-Length`, HTTP/1.0), `/close` (a body running until the peer closes: the
 connection not kept) and `/nosp` (a status line without the space before an empty reason). Then the failures, each
 checked by its error kind: connecting to the dead port and to an unresolvable name (`io`), writing a header value
-holding CRLF and reading a body into no room (`invalid`). It prints `client done <failed checks>`, `peer done
-<failed checks>` and `errors done <failed checks>`.
+holding CRLF, writing header lines without the end line and reading a body into no room (`invalid`). It prints
+`client done <failed checks>`, `peer done <failed checks>` and `errors done <failed checks>`.
 """
 
 from ..llvm.kit import Kit
@@ -59,8 +59,8 @@ COROUTINES = [
 LIB_NAMES = [
     "conn",
     "error",
-    "request",
-    "response",
+    "t_Request",
+    "t_Response",
     "headers_new",
     "bytes_new",
     *COROUTINES,
@@ -72,6 +72,9 @@ LIB_NAMES = [
     "header_value_u64",
     "text",
     "header",
+    "header_end",
+    "status_of",
+    "status_line_of",
 ]
 TEXTS = [
     ("s_port_env", "PORT"),
@@ -205,13 +208,15 @@ def module(e, mode=APP):
     def text(name):
         return lib("text", k.cstr(name))
 
-    def headers(*pairs):
-        """A new owned header list of the (name text, value text) `pairs`."""
+    def headers(*pairs, ended=True):
+        """A new owned header line list of the (name text, value text) `pairs`, the end line last (none unless
+        `ended`)."""
         return e.mb.labeled(
             "__hv",
             e.seq(
                 let("__hl", e.call(k.lo("headers_new"), e.tup())),
                 *[e.call(e.fld(v("__hl"), "push"), lib("header", k.cstr(n), k.cstr(val))) for n, val in pairs],
+                *([e.call(e.fld(v("__hl"), "push"), e.call(k.lo("header_end"), e.tup()))] if ended else []),
                 e.mb.return_to("__hv", e.call_m0(v("__hl"), "move")),
             ),
         )
@@ -220,11 +225,10 @@ def module(e, mode=APP):
         return e.mb.as_(
             e.rec(
                 p("version", text("s_http11")),
-                p("status", k.num(status, "t_u16")),
-                p("reason", text(reason)),
+                p("status_reason", lib("status_line_of", k.num(status, "t_u16"), k.cstr(reason))),
                 p("headers", hv),
             ),
-            k.lo("response"),
+            k.lo("t_Response"),
         )
 
     def request(method, target, hv):
@@ -232,7 +236,7 @@ def module(e, mode=APP):
             e.rec(
                 p("method", text(method)), p("target", text(target)), p("version", text("s_http11")), p("headers", hv)
             ),
-            k.lo("request"),
+            k.lo("t_Request"),
         )
 
     def read_body(cn, buf, total):
@@ -278,20 +282,30 @@ def module(e, mode=APP):
             k.loop(
                 "hdrs",
                 k.if_(k.ge(v("hi"), e.fld(e.fld(v("req"), "headers"), "len")), k.brk("hdrs")),
-                *fmt(
-                    "hn",
-                    v("ebp"),
-                    BODY_MAX,
-                    "s_header_line",
-                    *[
-                        (prec if part == "len" else lambda x: x)(
-                            e.fld(e.fld(e.call(e.fld(e.fld(v("req"), "headers"), "at"), v("hi")), f), part)
-                        )
-                        for f in ["name", "value"]
-                        for part in ["len", "data"]
-                    ],
+                # a header line's header borrowed in place (the end line writes nothing)
+                e.match_of(
+                    e.call(e.fld(e.fld(v("req"), "headers"), "at"), v("hi")),
+                    "h",
+                    None,
+                    p(
+                        "Field",
+                        e.seq(
+                            *fmt(
+                                "hn",
+                                v("ebp"),
+                                BODY_MAX,
+                                "s_header_line",
+                                *[
+                                    (prec if part == "len" else lambda x: x)(e.fld(e.fld(v("h"), f), part))
+                                    for f in ["name", "value"]
+                                    for part in ["len", "data"]
+                                ],
+                            ),
+                            await_lib("body_write", v("conn"), v("ebp"), v("hn"), v("dl")),
+                        ),
+                    ),
+                    p("End", e.seq()),
                 ),
-                await_lib("body_write", v("conn"), v("ebp"), v("hn"), v("dl")),
                 k.set(v("hi"), k.add(v("hi"), e.n(1))),
             ),
             await_lib("body_write", v("conn"), v("bodyp"), v("total"), v("dl")),
@@ -462,7 +476,7 @@ def module(e, mode=APP):
         exchange(
             request("s_get", "s_hello_path", headers(("s_host", "s_localhost"))),
             i1(False),
-            check(k.eq(e.fld(v("resp"), "status"), e.n(200)), 1),
+            check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 1),
             header_is("resp", "s_content_length", "s_hello_len", 2),
             body_is("s_hello", len(HELLO), 3),
             check(lib("keep_alive", v("cl")), 4),
@@ -479,21 +493,21 @@ def module(e, mode=APP):
         let("resp2", await_lib("response_read", v("cl"), v("dl"), i1(False))),
         let("total", usize(0)),
         *read_body("cl", "rbuf", "total"),
-        check(k.eq(e.fld(v("resp2"), "status"), e.n(200)), 5),
+        check(k.eq(lib("status_of", e.fld(v("resp2"), "status_reason")), e.n(200)), 5),
         header_is("resp2", "s_transfer_encoding", "s_chunked", 6),
         body_is("s_echo_expected", ECHO_EXPECTED_LEN, 7),
         # GET /nobody
         exchange(
             request("s_get", "s_nobody_path", headers(("s_host", "s_localhost"))),
             i1(False),
-            check(k.eq(e.fld(v("resp"), "status"), e.n(204)), 8),
+            check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(204)), 8),
             check(k.eq(v("total"), e.n(0)), 9),
         ),
         # HEAD /hello
         exchange(
             request("s_head", "s_hello_path", headers(("s_host", "s_localhost"))),
             i1(True),
-            check(k.eq(e.fld(v("resp"), "status"), e.n(200)), 10),
+            check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 10),
             header_is("resp", "s_content_length", "s_hello_len", 11),
             check(k.eq(v("total"), e.n(0)), 12),
         ),
@@ -503,7 +517,7 @@ def module(e, mode=APP):
         exchange(
             request("s_get", "s_peer_path", headers(("s_host", "s_localhost"))),
             i1(False),
-            check(k.eq(e.fld(v("resp"), "status"), e.n(200)), 21),
+            check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 21),
             check(k.eq(v("total"), e.n(PEER_LEN)), 22),
             let("__hx", lib("header_find", e.fld(v("resp"), "headers"), k.cstr("s_content_length"))),
             check(
@@ -533,7 +547,7 @@ def module(e, mode=APP):
             exchange(
                 request("s_get", "s_close_path", headers(("s_host", "s_localhost"))),
                 i1(False),
-                check(k.eq(e.fld(v("resp"), "status"), e.n(200)), 25),
+                check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 25),
                 body_is("s_close_body", len(CLOSE_BODY), 26),
                 check(e.not_(lib("keep_alive", v("cl"))), 27),
             ),
@@ -544,8 +558,8 @@ def module(e, mode=APP):
             exchange(
                 request("s_get", "s_nosp_path", headers(("s_host", "s_localhost"))),
                 i1(False),
-                check(k.eq(e.fld(v("resp"), "status"), e.n(200)), 28),
-                check(k.eq(e.fld(e.fld(v("resp"), "reason"), "len"), e.n(0)), 29),
+                check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 28),
+                check(k.eq(e.fld(e.fld(v("resp"), "status_reason"), "len"), e.n(3)), 29),
                 body_is("s_nosp_body", len(NOSP_BODY), 30),
             ),
         ),
@@ -580,6 +594,13 @@ def module(e, mode=APP):
                     "__rq",
                     request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), ("s_x_note", "s_injected"))),
                 ),
+                await_lib("request_write", v("cl"), v("__rq"), v("dl")),
+            ),
+            # header lines without the end line are never written
+            expect_error(
+                "invalid",
+                45,
+                let("__rq", request("s_get", "s_hello_path", headers(("s_host", "s_localhost"), ended=False))),
                 await_lib("request_write", v("cl"), v("__rq"), v("dl")),
             ),
             # a body read into no room is refused, not an empty read

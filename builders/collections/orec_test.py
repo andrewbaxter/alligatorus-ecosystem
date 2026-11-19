@@ -22,6 +22,10 @@ number of the first step whose count was wrong (100 + the number for a count che
   a union holding that union borrowed whole, matched and the payload matched again (as it is, cast to the inner
   union's borrow), the union used after; an element of a vec of unions borrowed shared and matched through the borrow,
   directly and through a whole borrow of the vec (the mutable element place borrowed shared);
+- unions matched in place (Rust's `match &v[i] { V(h) => .. }`): a vec element matched as it is, the record payload
+  bound as a borrow of the element at the place's access (mutable through the owned vec: a field assigned, the owned
+  field replaced, read back after; shared through a shared borrow of the vec; mutable through a mutable one), the vec
+  pushed to after the case; a record's union field matched through a borrow of the record and through a vec element;
 - a declared record (`record_declare`/`record_impl`), a vec, an option and a union holding a record;
 - an owned vec of records (values.atz's element aspect): the element read in place (a field, a borrow of the owned
   field), assigned (the old element drops at once), the owned field bound out of it (moved), popped (the option owns
@@ -42,7 +46,9 @@ bound in place (`vbind`); lifetime functions: two mutable results of one owner a
 reassigned while a result lives (`lfset`), a local's borrow returned (`lfbad`), a nested call's result held while
 the owner is used again (`lfnest2`), one of two inputs reassigned while the result lives (`lftwoin2`), a shared
 input as a mutable result (`lfrefmut`), a call over a call's result held while the owner is used again (`lfchain`:
-the inner result's loans carry over).
+the inner result's loans carry over); while a case's payload borrow of a vec element lives: the payload taken whole
+(`upmv`) or its owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec
+moved away (`upout`); a payload reached through a shared borrow of the vec assigned (`upshset`).
 
 A plain record has no module-level borrow type (lifetimes.atz's `ref`/`mut` are host functions; a destructor type
 computes its `ref` for it), so a whole borrow of a plain record with an owned field arises only through parameters and
@@ -75,6 +81,12 @@ ERR_STEPS = [
     "ptmp",
     "ubwmv",
     "ubfmv",
+    "upmv",
+    "upfmv",
+    "uppush",
+    "uprm",
+    "upout",
+    "upshset",
 ]
 # the run's steps in order, each with the destroys it adds
 RUN_STEPS = [
@@ -120,6 +132,12 @@ RUN_STEPS = [
     ("uwmut_own", 2),
     ("vuref", 1),
     ("vuwref", 1),
+    ("upmut", 2),
+    ("upref", 1),
+    ("upwmut", 1),
+    ("upafter", 2),
+    ("uprf", 1),
+    ("upvrf", 1),
     ("uuwref", 1),
     ("uuwref_as", 1),
     ("decl", 1),
@@ -259,6 +277,12 @@ def module(e, mode=APP):
     top.append(e.let("urows", e.call(e.fld(e.v("vec"), "type"), e.v("u_t"))))
     top.append(e.let("urows_new", e.fld(e.v("urows"), "new")))
     top.append(e.let("urows_ref", e.fld(e.v("urows"), "ref")))
+    top.append(e.let("urows_mut", e.fld(e.v("urows"), "mut")))
+    top.append(e.let("urows_t", e.fld(e.v("urows"), "type")))
+    # a record holding the union (its field matched in place) and a vec of such records
+    top.append(e.let("urec_t", e.call(e.fld(lib, "record"), e.rec(e.p("u", e.v("u_t")), e.p("n", e.v("t_i32"))))))
+    top.append(e.let("urecs", e.call(e.fld(e.v("vec"), "type"), e.v("urec_t"))))
+    top.append(e.let("urecs_new", e.fld(e.v("urecs"), "new")))
     top.append(e.let("ud2", e.call(e.fld(e.v("union"), "declare"), e.tup(e.s("b"), e.s("n")))))
     top.append(
         e.let(
@@ -313,6 +337,7 @@ def module(e, mode=APP):
     )
     top.append(e.let("u_ro", e.call(e.fld(e.fld(e.v("ui3"), "make"), "get"), e.s("ro"))))
     top.append(fn_dep("usink", ["q"], ["u_t"], "t_void", e.seq()))
+    top.append(fn_dep("uvsink", ["q"], ["urows_t"], "t_void", e.seq()))
     top.append(fn_dep("sink", ["q"], ["rec_t"], "t_void", e.seq()))
     top.append(fn_dep("rosink", ["q"], ["ropt_t"], "t_void", e.seq()))
     top.append(fn_dep("take_a", ["q"], ["rec_t"], "t_void", e.seq(e.let("qa", e.fld(e.v("q"), "a")))))
@@ -381,6 +406,7 @@ def module(e, mode=APP):
     # lifetime functions (lifetimes.atz)
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
     top.append(e.let("ropt_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("ropt_t"))))
+    top.append(e.let("urec_ref", e.call(e.fld(e.v("lt"), "ref_type"), e.v("urec_t"))))
     # a borrow type over the plain record holding an owned option field
 
     def lfunc(name, params, types, ret, body_):
@@ -449,6 +475,13 @@ def module(e, mode=APP):
 
     def match_row(u, arm):
         return e.match_of(u, "it", None, e.p("row", arm), e.p("none", e.seq()))
+
+    def urec():
+        return e.mb.as_(e.rec(e.p("u", e.call(_lo(e, "u_row"), row())), e.p("n", i32(2))), _lo(e, "urec_t"))
+
+    def n_is(v, k, code):
+        """Statement: `fail(code)` unless the row payload of the union `v` holds `n == k`."""
+        return match_row(v, e.if_only(e.not_(e.eq(e.fld(e.v("it"), "n"), i32(k))), fail(code)))
 
     def steps(base, number):
         """The steps: `base` the destroy count before the step, `number` its number (for a count checked inside)."""
@@ -623,6 +656,103 @@ def module(e, mode=APP):
                 upush(),
                 e.let("b", e.mb.as_(uat0(e.v("v")), _lo(e, "u_ref"))),
                 match_row(e.v("b"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            # a union element matched in place (the element's place, not cast to a borrow first): the record payload
+            # bound as a borrow of the element at the place's access, mutable through the owned vec (its plain field
+            # assigned, its owned field replaced: the old block destroyed at once; read back after), shared through a
+            # shared borrow of the vec (a field read, the owned field borrowed), mutable through a mutable one; the
+            # vec pushed to after the case (the payload borrow ended with it)
+            "upmut": e.seq(
+                uvec(),
+                upush(),
+                match_row(
+                    uat0(e.v("v")),
+                    e.seq(
+                        e.mb.set(e.fld(e.v("it"), "n"), i32(5)),
+                        e.mb.set(e.fld(e.v("it"), "a"), block()),
+                        mid(1),
+                    ),
+                ),
+                n_is(uat0(e.v("v")), 5, 200 + number),
+            ),
+            "upref": e.seq(
+                uvec(),
+                upush(),
+                e.let("vr", e.mb.as_(e.v("v"), _lo(e, "urows_ref"))),
+                match_row(
+                    uat0(e.v("vr")),
+                    e.seq(
+                        e.let("n", e.fld(e.v("it"), "n")),
+                        e.let("ba", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_ref"))),
+                    ),
+                ),
+            ),
+            "upwmut": e.seq(
+                uvec(),
+                upush(),
+                e.seq(
+                    e.let("vm", e.mb.as_(e.v("v"), _lo(e, "urows_mut"))),
+                    match_row(uat0(e.v("vm")), e.mb.set(e.fld(e.v("it"), "n"), i32(6))),
+                ),
+                n_is(uat0(e.v("v")), 6, 200 + number),
+            ),
+            "upafter": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+                upush(),
+            ),
+            # a record's union field matched in place through a borrow of the record, and through a vec element
+            # holding the record: the payload's field assigned there, read back
+            "uprf": e.seq(
+                e.let("r", urec()),
+                e.seq(
+                    e.let("rb", e.mb.as_(e.v("r"), _lo(e, "urec_ref"))),
+                    match_row(e.fld(e.v("rb"), "u"), e.seq(e.let("n", e.fld(e.v("it"), "n")))),
+                ),
+            ),
+            "upvrf": e.seq(
+                e.let("v", e.call(_lo(e, "urecs_new"), e.tup())),
+                e.call(e.fld(e.v("v"), "push"), urec()),
+                match_row(e.fld(uat0(e.v("v")), "u"), e.mb.set(e.fld(e.v("it"), "n"), i32(8))),
+                n_is(e.fld(uat0(e.v("v")), "u"), 8, 200 + number),
+            ),
+            # refused while a case's payload borrow of a vec element lives: the payload taken whole (`upmv`) or its
+            # owned field taken (`upfmv`), the vec pushed to (`uppush`), the element removed (`uprm`), the vec moved
+            # away (`upout`: the borrow would outlive it); and a payload reached through a shared borrow of the vec
+            # assigned (`upshset`)
+            "upmv": e.seq(
+                uvec(), upush(), match_row(uat0(e.v("v")), e.seq(e.let("x", e.mb.as_(e.v("it"), _lo(e, "rec_t")))))
+            ),
+            "upfmv": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(e.let("x", e.mb.as_(e.fld(e.v("it"), "a"), _lo(e, "blk_type"))))),
+            ),
+            "uppush": e.seq(
+                uvec(), upush(), match_row(uat0(e.v("v")), e.seq(upush(), e.let("n", e.fld(e.v("it"), "n"))))
+            ),
+            "uprm": e.seq(
+                uvec(),
+                upush(),
+                match_row(
+                    uat0(e.v("v")),
+                    e.seq(
+                        e.let("o", e.call(e.fld(e.v("v"), "remove"), e.mb.as_(e.n(0), _lo(e, "t_usize")))),
+                        e.let("n", e.fld(e.v("it"), "n")),
+                    ),
+                ),
+            ),
+            "upout": e.seq(
+                uvec(),
+                upush(),
+                match_row(uat0(e.v("v")), e.seq(call("uvsink", e.v("v")), e.let("n", e.fld(e.v("it"), "n")))),
+            ),
+            "upshset": e.seq(
+                uvec(),
+                upush(),
+                e.let("vr", e.mb.as_(e.v("v"), _lo(e, "urows_ref"))),
+                match_row(uat0(e.v("vr")), e.mb.set(e.fld(e.v("it"), "n"), i32(5))),
             ),
             # a union holding an owned union borrowed whole, matched through the borrow and the payload (a reference
             # derived from it) matched again, as it is and cast to the inner union's borrow; the union read after

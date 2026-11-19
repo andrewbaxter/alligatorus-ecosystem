@@ -1202,10 +1202,40 @@ def lunion_dispatch(e, under, cap, origin, path, held, loans, owned=None, throug
     )
 
 
+def _payload_in_place(e, w):
+    """The payload reference `w` (h_wrap's result, a variable) of a `match` on a reference: a reference to an element
+    view (elem-view.atz: a payload whose parts drop, read in place in the matched union's storage) is declared, so the
+    case binds it as the borrow it is (Rust's `match &v[i] { V(h) => .. }` binding `h: &P`, `&mut P` through a
+    mutable place) at the reference's kind and provenance; the payload stays in its place, a view is never copied out.
+    Any other payload is `w` as it is."""
+    wt = cve_type(e, w)
+    return e.if_else(
+        and_b(e, has(e, xx(e), wt, "lb_m"), has_b(e, xx(e), lb_acc(e, wt, "under"), _view_m(e))),
+        retag(
+            e,
+            w,
+            lb(
+                e,
+                lb_acc(e, wt, "kind"),
+                lb_acc(e, wt, "under"),
+                lb_acc(e, wt, "owned"),
+                e.b(True),
+                lb_acc(e, wt, "origin"),
+                lb_acc(e, wt, "path"),
+                lb_acc(e, wt, "held"),
+                level=lb_acc(e, wt, "level"),
+                loans=lb_acc(e, wt, "loans"),
+            ),
+        ),
+        w,
+    )
+
+
 def _lunion_impl(e, x):
     """`lunion`: the union aspect (`match`) of a reference: the under type's aspect `inner` over the base read as
     the under (a borrow's place: `through`, the type it points at; else as it is: the under type reads it in place),
-    the extracted payload given the reference's provenance at `*`.
+    the extracted payload given the reference's provenance at `*` (a payload read in place as an element view bound
+    as that borrow: `_payload_in_place`).
     """
 
     def base_stmts():
@@ -1273,22 +1303,21 @@ def _lunion_impl(e, x):
                     *base_stmts(),
                     e.let("rx", call("extract")),
                     e.let("r", after_deref(e.v("rx"))),
-                    e.ret(
-                        ok_cve(
+                    e.let(
+                        "w",
+                        wrap_m(
                             e,
-                            wrap_m(
-                                e,
-                                e.v("r"),
-                                in_(e, "cap"),
-                                in_(e, "origin"),
-                                in_(e, "path"),
-                                e.dstr("*"),
-                                in_(e, "held"),
-                                in_(e, "loans"),
-                                cve_t(e),
-                            ),
-                        )
+                            e.v("r"),
+                            in_(e, "cap"),
+                            in_(e, "origin"),
+                            in_(e, "path"),
+                            e.dstr("*"),
+                            in_(e, "held"),
+                            in_(e, "loans"),
+                            cve_t(e),
+                        ),
                     ),
+                    e.ret(ok_cve(e, _payload_in_place(e, e.v("w")))),
                 ),
             ),
         )
