@@ -392,7 +392,7 @@ def module(e):
                 "h_unlisten",
                 e.fld(v("r"), "target"),
                 e.fld(e.fld(v("r"), "ev"), "data"),
-                k.m(e.fld(e.fld(v("r"), "ev"), "len"), "wrap", k.lo("t_u32")),
+                e.fld(e.fld(v("r"), "ev"), "len"),
                 k.call("any_some", e.fld(v("r"), "fn")),
                 k.call("any_none"),
             ),
@@ -548,16 +548,17 @@ def module(e):
     )
 
     def read_string(h, into):
-        """Appends the JS string handle `h` (owned) to the byte vec `into`."""
+        """Appends the JS string handle `h` (owned) to the byte vec `into` (the hooks' u32 byte count is wasm32's
+        `usize`)."""
         return [
-            e.let("n", k.m(k.call("h_string_len", v(h)), "wrap", k.lo("t_i32"))),
-            e.let("at", e.fld(v(into), "len")),
-            k.for_("i", 0, v("n"), "grow", k.m(v(into), "push", e.n(0))),
+            e.let("n", k.call("h_string_len", v(h))),
+            e.let("at", k.num(e.fld(v(into), "len"), "t_usize")),
+            k.for_("i", k.num(0, "t_usize"), v("n"), "grow", k.m(v(into), "push", e.n(0))),
             k.call(
                 "h_string_copy",
                 v(h),
                 k.add(e.fld(v(into), "data"), v("at")),
-                k.m(v("n"), "wrap", k.lo("t_u32")),
+                v("n"),
             ),
         ]
 

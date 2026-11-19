@@ -316,12 +316,12 @@ def module(e):
             ("model_sel", "select_t"),
             ("ink_els", "inels_t"),
             ("brush_els", "inels_t"),
-            ("ch_p", "opt_i32_t"),
-            ("ch_v", "opt_i32_t"),
-            ("ch_tx", "opt_i32_t"),
-            ("ch_ty", "opt_i32_t"),
-            ("total", "t_i32"),
-            ("done", "t_i32"),
+            ("ch_p", "opt_usize_t"),
+            ("ch_v", "opt_usize_t"),
+            ("ch_tx", "opt_usize_t"),
+            ("ch_ty", "opt_usize_t"),
+            ("total", "t_usize"),
+            ("done", "t_usize"),
             ("dpi", "t_f64"),
             ("changed_at", "t_f64"),
         ],
@@ -672,10 +672,10 @@ def module(e):
         [
             "st_sref",
             "str_t",
-            "opt_i32_t",
-            "opt_i32_t",
-            "opt_i32_t",
-            "opt_i32_t",
+            "opt_usize_t",
+            "opt_usize_t",
+            "opt_usize_t",
+            "opt_usize_t",
             "node_ref",
             "ev_cb_t",
         ],
@@ -684,7 +684,7 @@ def module(e):
             e.let("stops", k.call("rgbs_new", e.tup())),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 e.n(3),
                 "stops",
                 k.m(v("stops"), "push", ink_rgb(f(0), f(0), f(0))),
@@ -740,8 +740,8 @@ def module(e):
                         ("ch_v", v("cv")),
                         ("ch_tx", v("ctx")),
                         ("ch_ty", v("cty")),
-                        ("total", k.i32(0)),
-                        ("done", k.i32(0)),
+                        ("total", k.num(0, "t_usize")),
+                        ("done", k.num(0, "t_usize")),
                         ("dpi", f(DEFAULTS["dpi"])),
                         ("changed_at", f(0)),
                     ],
@@ -845,8 +845,8 @@ def module(e):
         "t_void",
         k.for_(
             "j",
-            0,
-            e.mb.as_(e.fld(v("smp"), "len"), k.lo("t_i32")),
+            k.num(0, "t_usize"),
+            e.fld(v("smp"), "len"),
             "samples",
             k.m(
                 v("dabs"),
@@ -925,7 +925,7 @@ def module(e):
                                 (
                                     ts("k_c"),
                                     [
-                                        e.let("i", k.i32(0)),
+                                        e.let("i", k.num(0, "t_usize")),
                                         *[e.let("c%d" % c, f(0)) for c in range(3)],
                                         *read_array(
                                             k,
@@ -1034,7 +1034,7 @@ def module(e):
             e.let("y1", f(-1e300)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 ED("ed_count", v("ed")),
                 "strokes",
                 with_eff(
@@ -1042,7 +1042,7 @@ def module(e):
                     e.let("segs", k.ref(e.fld(v("eff"), "segs"), "segs")),
                     k.for_(
                         "s",
-                        0,
+                        k.num(0, "t_usize"),
                         e.fld(v("segs"), "len"),
                         "segs",
                         *[
@@ -1114,7 +1114,7 @@ def module(e):
             k.set(rs("done"), e.n(0)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 ED("ed_count", v("ed")),
                 "sample",
                 with_eff(
@@ -1214,7 +1214,7 @@ def module(e):
                     e.let("color", CO("rc_model", rs("model"))),
                     k.for_(
                         "i",
-                        0,
+                        k.num(0, "t_usize"),
                         v("n"),
                         "tiles",
                         k.if_(k.not_(T("rt_dirty", v("img"), v("i"))), k.cont("tiles")),
@@ -1340,19 +1340,18 @@ def module(e):
             e.let("png", k.mut(rs("png"), "bytes")),
             k.if_(
                 k.not_(v("finished")),
-                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buf`)
+                # the percentage's digits (text-llvm.atz; `status` builds its text in the state's `buf`): the dab
+                # counts are `usize`s, the percentage below 100 a number for the text (`wrap` to i32: it fits)
                 e.let("pb", k.call("bytes_new", e.tup())),
                 e.let(
-                    "pct",
-                    TX(
-                        "int_text",
-                        k.mut(v("pb"), "bytes"),
-                        k.div(
-                            k.mul(rs("done"), e.n(100)),
-                            k.if_else(k.gt(rs("total"), e.n(0)), e.mb.as_(rs("total"), k.lo("t_i32")), k.i32(1)),
-                        ),
+                    "pct_n",
+                    k.if_else(
+                        k.gt(rs("total"), e.n(0)),
+                        k.div(k.mul(rs("done"), e.n(100)), rs("total")),
+                        k.num(0, "t_usize"),
                     ),
                 ),
+                e.let("pct", TX("int_text", k.mut(v("pb"), "bytes"), k.wrap(v("pct_n"), "t_i32"))),
                 status("s_painting", ("str", v("pct")), "s_percent"),
                 k.ret(k.b(False)),
             ),
@@ -1440,7 +1439,7 @@ def module(e):
                         k.ge(e.fld(v("texs"), "len"), v("n")),
                         k.for_(
                             "i",
-                            0,
+                            k.num(0, "t_usize"),
                             v("n"),
                             "tiles",
                             e.let("r", T("rt_tile_rect", v("img"), v("i"))),

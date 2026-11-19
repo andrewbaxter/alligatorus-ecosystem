@@ -29,7 +29,7 @@ the app's implementation: `app.implement(name, iface, methods)` defines one depe
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
 `app.st()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
-(`app.text(name, text)`) are `str` values in staged code (`app.s(name)`) or (ptr(u8), i32) pairs (`app.ts(name)`);
+(`app.text(name, text)`) are `str` values in staged code (`app.s(name)`) or (ptr(u8), usize) pairs (`app.ts(name)`);
 `app.let(name, expr)` binds another module-level constant the staged code lowers.
 
 The module is one level: the types, the libraries' types and the app record, the host imports, the cell, the texts,
@@ -61,12 +61,13 @@ LIBS = [
 
 FN_TYPES = {
     "fn_void_t": ([], "t_void"),
-    "fn_alloc_t": (["t_i32"], "t_pu8"),
+    # the protocol's byte counts are `usize` (the triple's: wasm32's u32)
+    "fn_alloc_t": (["t_usize"], "t_pu8"),
     "fn_ret_ptr_t": ([], "t_pu8"),
-    "fn_ret_i32_t": ([], "t_i32"),
-    "fn_doc_t": (["t_pu8", "t_i32"], "t_void"),
-    "fn_level_t": (["t_pu8", "t_i32", "t_i32"], "t_void"),
-    "fn_fs_t": (["t_i32", "t_i32", "t_pu8", "t_i32"], "t_void"),
+    "fn_ret_len_t": ([], "t_usize"),
+    "fn_doc_t": (["t_pu8", "t_usize"], "t_void"),
+    "fn_level_t": (["t_pu8", "t_usize", "t_i32"], "t_void"),
+    "fn_fs_t": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
 }
 
 # The editor-ui and editor-types names the app and its code bind by name.
@@ -434,7 +435,7 @@ class App:
         self._export(
             "doc_len",
             [],
-            "fn_ret_i32_t",
+            "fn_ret_len_t",
             self.with_app(k.ret(e.fld(self.g("doc_out"), "len"))),
         )
         self._export(
@@ -550,7 +551,7 @@ class App:
         return k.sconst(name)
 
     def ts(self, name):
-        """The text `name` as (ptr(u8), i32) host-import arguments."""
+        """The text `name` as (ptr(u8), usize) host-import arguments."""
         return [self.k.cstr(name), self.k.clen(name)]
 
     def ui(self, f, *args):

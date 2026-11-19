@@ -14,8 +14,8 @@ The recorder is an owned record (`rc_t`): `rec_new(st, key)` makes one on the st
 strokes). `rec_pointer(rc, ptr)` takes a pointer event (`ptr`, editor-types' `pointer_t`; its `kind` a `pkind`):
 the primary button starts a stroke, moves add samples, and the release puts it in the document and is its id (an
 option; the editor commits then). `rec_sync(rc)` follows the document; `rec_clear(rc)` removes every stroke. Strokes, in
-id order: `rec_count(rc)`, `rec_id(rc, i)`, `rec_stamp(rc, i)` (changes whenever the stroke does), `rec_has(rc,
-id)`; a stroke itself is borrowed through the recorder's `strokes` map (`rc.strokes.get(id)`, a
+id order (counts and positions `usize`s): `rec_count(rc)`, `rec_id(rc, i)`, `rec_stamp(rc, i)` (changes whenever
+the stroke does), `rec_has(rc, id)`; a stroke itself is borrowed through the recorder's `strokes` map (`rc.strokes.get(id)`, a
 `stroke_ref` over the place; every `rec_*` takes the recorder as `rc_ref` or `rc_mut`). `rec_draw(rc, cv, alpha)`
 draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' extent (editor-canvas.atz's `rect_opt_t`).
 `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
@@ -274,7 +274,7 @@ def module(e):
                 J("jw_array_begin", v("w")),
                 k.for_(
                     "j",
-                    0,
+                    k.num(0, "t_usize"),
                     count(v("live")),
                     "samples",
                     J("jw_array_begin", v("w")),
@@ -324,7 +324,7 @@ def module(e):
             e.let("strokes", k.mut(r("strokes"), "strokes")),
             k.for_(
                 "c",
-                0,
+                k.num(0, "t_usize"),
                 S("st_changed_count", r("st"), r("sec")),
                 "changed",
                 e.let("id", S("st_changed_at", r("st"), r("sec"), v("c"))),
@@ -418,19 +418,19 @@ def module(e):
             e.let("strokes", k.ref(r("strokes"), "strokes")),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(v("strokes"), "len"),
                 "all",
                 S("st_del", r("st"), r("sec"), k.m(v("strokes"), "id_at", v("i"))),
             ),
         ),
     )
-    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_i32", e.ret(e.fld(r("strokes"), "len")))
+    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_usize", e.ret(e.fld(r("strokes"), "len")))
     k.dep(
         x,
         "rec_id",
         ["rc", "i"],
-        ["rc_ref", "t_i32"],
+        ["rc_ref", "t_usize"],
         "t_i32",
         e.ret(k.m(r("strokes"), "id_at", v("i"))),
     )
@@ -438,7 +438,7 @@ def module(e):
         x,
         "rec_stamp",
         ["rc", "i"],
-        ["rc_ref", "t_i32"],
+        ["rc_ref", "t_usize"],
         "t_i32",
         with_stroke(v("i"), k.ret(e.fld(v("s"), "stamp"))),
     )
@@ -447,7 +447,7 @@ def module(e):
         x,
         "rec_stroke_channel",
         ["s", "c", "j"],
-        ["stroke_ref", "pchan_t", "t_i32"],
+        ["stroke_ref", "pchan_t", "t_usize"],
         "opt_f64_t",
         e.ret(
             e.match_of(
@@ -473,14 +473,14 @@ def module(e):
             e.let("any", k.b(False)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(r("strokes"), "len"),
                 "strokes",
                 with_stroke(
                     v("i"),
                     k.for_(
                         "j",
-                        0,
+                        k.num(0, "t_usize"),
                         count(v("s")),
                         "samples",
                         # a sample without a position does not join
@@ -533,7 +533,7 @@ def module(e):
         "t_void",
         k.for_(
             "j",
-            1,
+            k.num(1, "t_usize"),
             count(v("s")),
             "segs",
             e.let("pw", k.add(e.n(0.2), or0(at(v("s"), "pressure", v("j"))))),
@@ -563,7 +563,7 @@ def module(e):
         e.seq(
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 k.call("rec_count", v("rc")),
                 "strokes",
                 with_stroke(v("i"), k.call("rec_draw_stroke", v("s"), v("cv"), v("alpha"))),

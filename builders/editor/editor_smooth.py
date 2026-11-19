@@ -25,9 +25,8 @@ the selected stroke the layer's amount again, each handled by a closure sharing 
 and then calls `changed`. `sm_select(sm, id)` is the stroke those controls are for (0: none).
 
 `sm_sync(sm, rec)` refits the strokes whose amount changed and follows the recorder's strokes. Fits by stroke id, in
-id order: `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count), `sm_id(sm, i)`, `sm_fit(sm, i)` (the
-fit
-record, raw: `sp` its spline and `segs` its prepared segments, valid until the next sync), `sm_stamp(sm, i)` (changes
+id order (counts and positions `usize`s): `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count),
+`sm_id(sm, i)`, `sm_fit(sm, i)` (the fit record, raw: `sp` its spline and `segs` its prepared segments, valid until the next sync), `sm_stamp(sm, i)` (changes
 when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits. `sm_stale(sm, rec)` removes the own
 amounts of strokes that are gone."""
 
@@ -337,7 +336,7 @@ def module(e):
 
     def nch():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return e.mb.as_(e.fld(sm("map"), "len"), k.lo("t_i32"))
+        return k.num(e.fld(sm("map"), "len"), "t_usize")
 
     def widget_el(name):
         """A range control's input element (`amount_in`, `own_in`) as a reference."""
@@ -584,16 +583,16 @@ def module(e):
             e.let("speeds", k.mut(sm("speeds"), "f64s")),
             e.let("points", k.ref(e.fld(v("s"), "points"), "points")),
             k.m(v("track"), "clear", e.tup()),
-            e.let("n", e.mb.as_(e.fld(v("points"), "len"), k.lo("t_i32"))),
+            e.let("n", k.num(e.fld(v("points"), "len"), "t_usize")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "samples",
                 e.let("cs", k.call("f64s_new", e.tup())),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(),
                     "chs",
                     k.m(
@@ -637,12 +636,12 @@ def module(e):
             F("fit_speeds", v("track"), v("speeds")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "speeds",
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(),
                     "chs",
                     e.match_of(
@@ -673,7 +672,7 @@ def module(e):
             # fits of strokes no longer recorded go (from the end: the positions shift)
             e.seq(
                 e.let("fits", k.mut(sm("fits"), "fits")),
-                e.let("i", e.mb.as_(e.fld(v("fits"), "len"), k.lo("t_i32"))),
+                e.let("i", k.num(e.fld(v("fits"), "len"), "t_usize")),
                 k.loop(
                     "gone",
                     k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
@@ -687,7 +686,7 @@ def module(e):
             ),
             k.for_(
                 "r",
-                0,
+                k.num(0, "t_usize"),
                 R("rec_count", v("rec")),
                 "strokes",
                 e.let("id", R("rec_id", v("rec"), v("r"))),
@@ -769,13 +768,13 @@ def module(e):
             k.call("sm_show", v("sm")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_i32", e.ret(e.fld(sm("fits"), "len")))
-    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_i32", e.ret(nch()))
+    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(e.fld(sm("fits"), "len")))
+    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", e.ret(nch()))
     k.dep(
         x,
         "sm_id",
         ["sm", "i"],
-        ["sm_ref", "t_i32"],
+        ["sm_ref", "t_usize"],
         "t_i32",
         e.ret(k.m(sm("fits"), "id_at", v("i"))),
     )
@@ -783,7 +782,7 @@ def module(e):
         x,
         "sm_stamp",
         ["sm", "i"],
-        ["sm_ref", "t_i32"],
+        ["sm_ref", "t_usize"],
         "t_i32",
         with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))),
     )
@@ -803,7 +802,7 @@ def module(e):
             ),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 k.call("sm_count", v("sm")),
                 "fits",
                 with_fit(
@@ -823,7 +822,7 @@ def module(e):
         ["sm_mut", "rc_ref"],
         "t_void",
         e.seq(
-            e.let("i", k.i32(0)),
+            e.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")),

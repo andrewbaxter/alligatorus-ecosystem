@@ -14,10 +14,11 @@ relied on); it owns its sections, entries, changes and texts, freed when the las
 entries in an idmap from id to text (idmap-llvm.atz, which owns the texts and keeps the ids in ascending order, the
 iteration order), the changed ids (sorted) and an index from id to its change since the last commit (`pending`).
 `st_section(st, key)` registers a section (a constant `str` key) and is its handle (`sec_t`: handle-llvm.atz over
-its index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
+its `usize` index, which nothing but `st_section` makes). `st_put(st, sec, id, text)` sets
 entry `id` to the bytes of the `bytes` buffer `text` (copied) and `st_del(st, sec, id)` removes it;
-`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)`,
-`st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy) walk a section's entries in id order, and `st_next_id(st,
+`st_get(st, sec, id)` is `some` of a copy of the entry's text (owned `bytes`) or `none`. `st_count(st, sec)` (a
+`usize`), `st_id_at(st, sec, i)` and `st_text_at(st, sec, i)` (a copy; `i` a `usize` position) walk a section's
+entries in id order, and `st_next_id(st,
 sec)` is one past its largest id (1 for an empty section).
 
 Every put and delete since the last commit is one change of the document: `st_commit(st)` serializes the document
@@ -29,7 +30,8 @@ undo (the `before`s) or redo (the `after`s), and `st_load(st, text)` replaces ev
 that no component registered are kept as they are.
 
 Every entry that a put, delete, level or load touches is listed as changed in its section until the component
-takes the list: `st_changed_count(st, sec)`, `st_changed_at(st, sec, i)` (an id, ascending; the entry may be gone),
+takes the list: `st_changed_count(st, sec)` (a `usize`), `st_changed_at(st, sec, i)` (`i` a `usize` position; an id,
+ascending; the entry may be gone),
 `st_changed_clear(st, sec)`."""
 
 from .component import imports, map_, record, trap, use, vec
@@ -106,8 +108,8 @@ def module(e):
         ("json", editor_json.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)
-    # a section's handle: its index viewed as its own type (only `st_section` makes one)
-    x.append(e.let("sec_h", e.call(e.fld(e.v("handle"), "type"), e.v("t_i32"))))
+    # a section's handle: its index (a `usize`) viewed as its own type (only `st_section` makes one)
+    x.append(e.let("sec_h", e.call(e.fld(e.v("handle"), "type"), e.v("t_usize"))))
     for f_ in ["t", "of", "raw"]:
         x.append(e.let("sec_" + f_, e.fld(e.v("sec_h"), "type" if f_ == "t" else f_)))
     x.append(e.let("opt_sec_r", e.call(e.fld(e.v("option"), "type"), e.v("sec_t"))))
@@ -135,7 +137,8 @@ def module(e):
     vec(e, x, "entries", "bytes_t", lib="idmap")
     vec(e, x, "changes", "change_t")
     vec(e, x, "extras", "extra_t")
-    map_(e, x, "pending", "t_i32", "t_i32")
+    # an entry id to the index of its change
+    map_(e, x, "pending", "t_i32", "t_usize")
     record(
         e,
         x,
@@ -271,7 +274,7 @@ def module(e):
         "st_find",
         ["st", "sec", "id"],
         ["st_ref", "sec_t", "t_i32"],
-        "opt_i32_t",
+        "opt_usize_t",
         e.seq(*entries_of(v("sec")), e.ret(k.m(v("ents"), "index_of", v("id")))),
     )
     k.dep(
@@ -340,7 +343,7 @@ def module(e):
         e.seq(
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 secs_count(),
                 "secs",
                 k.m(e.fld(sec_at(v("s")), "pending"), "clear", e.tup()),
@@ -353,7 +356,7 @@ def module(e):
         """Statements recording a change of entry `id` (its text before the first change since the last commit, and
         after: `after_text`, a `str` or none), then applying it (`apply`)."""
         return [
-            e.let("found", k.call("opt_i32_none")),
+            e.let("found", k.call("opt_usize_none")),
             # each borrow of the store is held in its own block, so the calls on `st` between them see no live borrow
             e.seq(
                 e.let("pending", k.ref(e.fld(sec(v("sec")), "pending"), "pending")),
@@ -365,13 +368,13 @@ def module(e):
                         "some",
                         e.mb.set(
                             v("found"),
-                            k.call("opt_i32_some", k.at(v("pl"), 0)),
+                            k.call("opt_usize_some", k.at(v("pl"), 0)),
                         ),
                     ),
                     p("none", e.seq()),
                 ),
             ),
-            e.let("at", k.i32(0)),
+            e.let("at", k.num(0, "t_usize")),
             e.match_of(
                 v("found"),
                 "f",
@@ -509,14 +512,14 @@ def module(e):
         "st_count",
         ["st", "sec"],
         ["st_ref", "sec_t"],
-        "t_i32",
+        "t_usize",
         e.ret(e.fld(e.fld(sec(v("sec")), "entries"), "len")),
     )
     k.dep(
         x,
         "st_id_at",
         ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_i32"],
+        ["st_ref", "sec_t", "t_usize"],
         "t_i32",
         e.ret(k.m(e.fld(sec(v("sec")), "entries"), "id_at", v("i"))),
     )
@@ -524,7 +527,7 @@ def module(e):
         x,
         "st_text_at_in",
         ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_i32"],
+        ["st_ref", "sec_t", "t_usize"],
         "str_t",
         e.seq(
             *entries_of(v("sec")),
@@ -559,7 +562,7 @@ def module(e):
             W("object_begin"),
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 secs_count(),
                 "secs",
                 e.let("sa", k.ref(sec_at(v("s")), "section")),
@@ -568,7 +571,7 @@ def module(e):
                 e.let("ents", k.ref(e.fld(v("sa"), "entries"), "entries")),
                 k.for_(
                     "i",
-                    0,
+                    k.num(0, "t_usize"),
                     e.fld(v("ents"), "len"),
                     "ents",
                     e.let("id", k.m(v("ents"), "id_at", v("i"))),
@@ -579,7 +582,7 @@ def module(e):
             ),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(st("extra"), "len"),
                 "extra",
                 e.let("ex", k.ref(k.m(st("extra"), "at", v("j")), "extra")),
@@ -609,7 +612,7 @@ def module(e):
                         W("array_begin"),
                         k.for_(
                             "i",
-                            0,
+                            k.num(0, "t_usize"),
                             e.fld(v("chs"), "len"),
                             "chs",
                             e.let("c", k.ref(k.m(v("chs"), "at", v("i")), "change")),
@@ -650,7 +653,7 @@ def module(e):
         e.seq(
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 secs_count(),
                 "secs",
                 k.if_(
@@ -759,7 +762,7 @@ def module(e):
             # Every entry there was is changed (it may be gone).
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 secs_count(),
                 "clear",
                 e.let("sh", k.call("sec_of", v("s"))),
@@ -872,14 +875,14 @@ def module(e):
         "st_changed_count",
         ["st", "sec"],
         ["st_ref", "sec_t"],
-        "t_i32",
+        "t_usize",
         e.ret(e.fld(e.fld(sec(v("sec")), "changed"), "len")),
     )
     k.dep(
         x,
         "st_changed_at",
         ["st", "sec", "i"],
-        ["st_ref", "sec_t", "t_i32"],
+        ["st_ref", "sec_t", "t_usize"],
         "t_i32",
         e.ret(k.m(e.fld(sec(v("sec")), "changed"), "at", v("i"))),
     )
@@ -929,7 +932,7 @@ def module(e):
         ),
     )
     for name, params, types in [
-        ("st_text_at", ["st", "sec", "i"], ["st_ref", "sec_t", "t_i32"]),
+        ("st_text_at", ["st", "sec", "i"], ["st_ref", "sec_t", "t_usize"]),
         ("st_doc", ["st"], ["st_ref"]),
         ("st_level_text", ["st"], ["st_ref"]),
     ]:

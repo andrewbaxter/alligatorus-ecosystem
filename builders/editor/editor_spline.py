@@ -36,7 +36,7 @@ where the curve is; `ed_key(ed, sm, ev)` removes the selected node on Delete or 
 the active channel is drawn every 4 mm, faded.
 
 `ed_sync(ed, sm)` follows the document and the fits. The splines for later layers, in stroke id order: `ed_count(ed)`,
-`ed_id(ed, i)`, `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any does).
+`ed_id(ed, i)` (a `usize` count and position), `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any does).
 `ed_draw(ed, cv, alpha)`."""
 
 from ..collections import closure as closure_lib
@@ -186,7 +186,7 @@ def module(e):
             "sel_t",
             e.call(
                 e.fld(e.v("llvm"), "record"),
-                e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_i32"))),
+                e.rec(p("stroke", e.v("t_i32")), p("node", e.v("t_usize"))),
             ),
         )
     )
@@ -233,7 +233,7 @@ def module(e):
         e,
         x,
         "chd",
-        [("kind", "chk_t"), ("slot", "t_i32"), ("scale", "t_f64"), ("name", "str_t")],
+        [("kind", "chk_t"), ("slot", "t_usize"), ("scale", "t_f64"), ("name", "str_t")],
     )
     record(
         e,
@@ -261,7 +261,7 @@ def module(e):
             ("effs", "effs_t"),
             ("smp", "samples_t"),
             ("sel", "sel_opt_t"),
-            ("active", "t_i32"),
+            ("active", "t_usize"),
             ("drag", "drag_opt_t"),
             ("label", "el_t"),
             ("geom_sel", "select_t"),
@@ -346,7 +346,7 @@ def module(e):
         return interp_at(k, e, sp, i, c)
 
     def count(vec_):
-        return e.mb.as_(e.fld(vec_, "len"), k.lo("t_i32"))
+        return e.fld(vec_, "len")
 
     def chd_at(i):
         """Statements binding `ch` to a shared borrow of the channel descriptor `i`."""
@@ -405,7 +405,7 @@ def module(e):
         x,
         "ed_chd",
         ["kind", "slot", "scale", "name"],
-        ["chk_t", "t_i32", "t_f64", "str_t"],
+        ["chk_t", "t_usize", "t_f64", "str_t"],
         "chd_t",
         e.ret(
             k.call(
@@ -436,12 +436,12 @@ def module(e):
         ),
     )
     # The strokes with splines, in id order.
-    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_i32", e.ret(e.fld(ed("effs"), "len")))
+    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_usize", e.ret(e.fld(ed("effs"), "len")))
     k.dep(
         x,
         "ed_id",
         ["ed", "i"],
-        ["ed_ref", "t_i32"],
+        ["ed_ref", "t_usize"],
         "t_i32",
         e.ret(k.m(ed("effs"), "id_at", v("i"))),
     )
@@ -460,7 +460,7 @@ def module(e):
             e.let("any", k.b(False)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 k.call("ed_count", v("ed")),
                 "strokes",
                 with_sp(
@@ -468,7 +468,7 @@ def module(e):
                     "ref",
                     k.for_(
                         "n",
-                        0,
+                        k.num(0, "t_usize"),
                         SP("sp_count", v("sp")),
                         "nodes",
                         e.mb.set(v("any"), k.b(True)),
@@ -556,7 +556,7 @@ def module(e):
                                     ],
                                     k.for_(
                                         "c",
-                                        0,
+                                        k.num(0, "t_usize"),
                                         nch(v("sp")),
                                         "interps",
                                         expect(
@@ -572,7 +572,7 @@ def module(e):
                                     ),
                                     k.for_(
                                         "c",
-                                        0,
+                                        k.num(0, "t_usize"),
                                         nch(v("sp")),
                                         "values",
                                         expect(
@@ -614,7 +614,7 @@ def module(e):
             J("jw_array_begin", v("w")),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 SP("sp_count", v("sp")),
                 "nodes",
                 J("jw_array_begin", v("w")),
@@ -632,7 +632,7 @@ def module(e):
                 ],
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(v("sp")),
                     "interps",
                     J(
@@ -643,7 +643,7 @@ def module(e):
                 ),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     nch(v("sp")),
                     "values",
                     J("jw_num", v("w"), chan(v("sp"), v("i"), v("c"))),
@@ -726,7 +726,7 @@ def module(e):
             # edited strokes rebuild
             k.for_(
                 "c",
-                0,
+                k.num(0, "t_usize"),
                 S("st_changed_count", ed("st"), ed("sec")),
                 "changed",
                 e.let("cid", S("st_changed_at", ed("st"), ed("sec"), v("c"))),
@@ -743,7 +743,7 @@ def module(e):
             # strokes the smoothing layer no longer fits go (from the end: the positions shift)
             e.seq(
                 e.let("effs", k.mut(ed("effs"), "effs")),
-                e.let("i", e.mb.as_(e.fld(v("effs"), "len"), k.lo("t_i32"))),
+                e.let("i", k.num(e.fld(v("effs"), "len"), "t_usize")),
                 k.loop(
                     "gone",
                     k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
@@ -758,7 +758,7 @@ def module(e):
             ),
             k.for_(
                 "s",
-                0,
+                k.num(0, "t_usize"),
                 SM("sm_count", v("sm")),
                 "fits",
                 e.let("id", SM("sm_id", v("sm"), v("s"))),
@@ -837,7 +837,7 @@ def module(e):
                     k.not_(k.call("ed_has", v("ed"), v("stroke"))),
                     sel_clear(),
                     e.seq(
-                        e.let("sn", k.i32(0)),
+                        e.let("sn", k.num(0, "t_usize")),
                         with_sp(
                             v("stroke"),
                             "ref",
@@ -864,7 +864,7 @@ def module(e):
         ["ed_mut", "sm_sref"],
         "t_void",
         e.seq(
-            e.let("i", k.i32(0)),
+            e.let("i", k.num(0, "t_usize")),
             k.loop(
                 "entries",
                 k.if_(k.ge(v("i"), S("st_count", ed("st"), ed("sec"))), k.brk("entries")),
@@ -1061,7 +1061,7 @@ def module(e):
                         ("effs", k.call("effs_new", e.tup())),
                         ("smp", SP("samples_new")),
                         ("sel", k.call("sel_opt_none")),
-                        ("active", k.i32(0)),
+                        ("active", k.num(0, "t_usize")),
                         ("drag", k.call("drag_opt_none")),
                         ("label", k.m(v("label"), "move", e.tup())),
                         ("geom_sel", k.m(v("geom_sel"), "move", e.tup())),
@@ -1205,10 +1205,10 @@ def module(e):
                 e.let("best", f(1e300)),
                 e.let("found", k.b(False)),
                 e.let("bs", k.i32(0)),
-                e.let("bn", k.i32(0)),
+                e.let("bn", k.num(0, "t_usize")),
                 k.for_(
                     "i",
-                    0,
+                    k.num(0, "t_usize"),
                     k.call("ed_count", v("ed")),
                     "strokes",
                     e.let("id", k.call("ed_id", v("ed"), v("i"))),
@@ -1484,7 +1484,7 @@ def module(e):
                                 ed("active"),
                                 k.rem(
                                     k.add(ed("active"), e.n(1)),
-                                    e.mb.as_(e.fld(ed("chans"), "len"), k.lo("t_i32")),
+                                    e.fld(ed("chans"), "len"),
                                 ),
                             ),
                             k.call("ed_show", v("ed")),
@@ -1509,11 +1509,11 @@ def module(e):
             e.let("best", f(1e300)),
             e.let("found", k.b(False)),
             e.let("bid", k.i32(0)),
-            e.let("bsi", k.i32(0)),
+            e.let("bsi", k.num(0, "t_usize")),
             e.let("bu", f(0)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 k.call("ed_count", v("ed")),
                 "strokes",
                 e.let("id", k.call("ed_id", v("ed"), v("i"))),
@@ -1683,7 +1683,7 @@ def module(e):
             e.let("px", k.div(e.n(1), C("cv_scale", v("cv")))),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 k.call("ed_count", v("ed")),
                 "strokes",
                 e.let("id", k.call("ed_id", v("ed"), v("i"))),
@@ -1706,7 +1706,7 @@ def module(e):
                     C("cv_stroke", v("cv")),
                     k.for_(
                         "n",
-                        0,
+                        k.num(0, "t_usize"),
                         SP("sp_count", v("sp")),
                         "nodes",
                         C(
@@ -1731,7 +1731,7 @@ def module(e):
                     ),
                     k.for_(
                         "g",
-                        0,
+                        k.num(0, "t_usize"),
                         count(v("smp")),
                         "glyphs",
                         glyph(
@@ -1748,7 +1748,7 @@ def module(e):
                         e.let("sn", v("node")),
                         k.for_(
                             "c",
-                            0,
+                            k.num(0, "t_usize"),
                             e.fld(ed("chans"), "len"),
                             "chans",
                             e.let("cc", k.ref(k.m(ed("chans"), "at", v("c")), "chd")),

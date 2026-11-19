@@ -33,13 +33,13 @@ FILE = "merman-editor-llvm.atz"
 
 MODULE = "merman"
 
-# (name, parameter types, result type) (`pu8` is a pointer, an i32 on wasm32)
+# (name, parameter types, result type) (`pu8` is a pointer, an i32 on wasm32; a byte count is a `usize`, wasm32's u32)
 IMPORTS = [
-    ("fs_read", ["i32", "pu8", "i32"], "void"),
-    ("fs_write", ["i32", "pu8", "i32", "pu8", "i32"], "void"),
-    ("log", ["pu8", "i32"], "void"),
-    ("doc_open", ["pu8", "i32", "pu8", "i32"], "void"),
-    ("doc_edit", ["pu8", "i32"], "void"),
+    ("fs_read", ["i32", "pu8", "usize"], "void"),
+    ("fs_write", ["i32", "pu8", "usize", "pu8", "usize"], "void"),
+    ("log", ["pu8", "usize"], "void"),
+    ("doc_open", ["pu8", "usize", "pu8", "usize"], "void"),
+    ("doc_edit", ["pu8", "usize"], "void"),
 ]
 
 

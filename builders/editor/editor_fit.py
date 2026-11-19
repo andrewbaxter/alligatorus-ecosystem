@@ -6,8 +6,8 @@ A recorded track is a vec (`track_t`; `track_new()`) of `tsample` records (`tsam
 (mm/s) per sample, for its speed channel. `fit_spline(track, nch, amount, out)` smooths the track by a Gaussian over
 the distance along it (`amount`, mm, its sigma), keeps the samples a Ramer-Douglas-Peucker pass over the smoothed
 points selects (a quarter of the amount, at least 0.05 mm) as Catmull-Rom nodes of `out` (cleared first, its channel
-count `nch`; each node's `t` and channels the smoothed values) and sets the nodes' handles from the Catmull-Rom
-segments."""
+count `nch`, a `usize`; each node's `t` and channels the smoothed values) and sets the nodes' handles from the
+Catmull-Rom segments."""
 
 from .component import imports, record, use
 from . import component, editor_types, vector_spline
@@ -120,10 +120,10 @@ def module(e):
         "t_void",
         e.seq(
             k.m(v("out"), "clear", e.tup()),
-            e.let("n", e.mb.as_(e.fld(v("track"), "len"), k.lo("t_i32"))),
+            e.let("n", k.num(e.fld(v("track"), "len"), "t_usize")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "speeds",
                 k.if_else(
@@ -169,12 +169,12 @@ def module(e):
         x,
         "fit_spline",
         ["track", "nch", "amount", "out"],
-        ["track_ref", "t_i32", "t_f64", "spline_mut"],
+        ["track_ref", "t_usize", "t_f64", "spline_mut"],
         "t_void",
         e.seq(
             SP("sp_clear", v("out")),
             k.set(col(v("out"), "nch"), v("nch")),
-            e.let("n", e.mb.as_(e.fld(v("track"), "len"), k.lo("t_i32"))),
+            e.let("n", k.num(e.fld(v("track"), "len"), "t_usize")),
             k.if_(k.eq(v("n"), e.n(0)), k.ret()),
             # per sample: distance along the track, then the smoothed x, y, t and channels
             *zeros("dist", v("n")),
@@ -185,7 +185,7 @@ def module(e):
             e.let("acc", f(0)),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "dists",
                 k.if_(
@@ -211,10 +211,10 @@ def module(e):
             ),
             e.let("sigma", k.fmax(v("amount"), e.n(1e-6))),
             e.let("reach", k.mul(v("sigma"), e.n(3))),
-            e.let("lo", k.i32(0)),
+            e.let("lo", k.num(0, "t_usize")),
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "smooth",
                 e.let("dj", scratch("dist", v("j"))),
@@ -249,7 +249,7 @@ def module(e):
                     ),
                     k.for_(
                         "c",
-                        0,
+                        k.num(0, "t_usize"),
                         v("nch"),
                         "chs",
                         e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
@@ -267,7 +267,7 @@ def module(e):
                 k.set(scratch("st", v("j")), k.div(v("atime"), v("wsum"))),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     v("nch"),
                     "norm",
                     e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
@@ -279,11 +279,11 @@ def module(e):
             ),
             # simplification: Ramer-Douglas-Peucker over the smoothed points, marking kept samples
             *izeros("keep", v("n")),
-            e.let("stack", k.call("ints_new", e.tup())),
+            e.let("stack", k.call("usizes_new", e.tup())),
             k.set(scratch("keep", e.n(0)), k.i32(1)),
             k.set(scratch("keep", k.sub(v("n"), e.n(1))), k.i32(1)),
             e.let("tol", k.fmax(k.mul(v("amount"), e.n(0.25)), e.n(0.05))),
-            k.m(v("stack"), "push", k.i32(0)),
+            k.m(v("stack"), "push", k.num(0, "t_usize")),
             k.m(v("stack"), "push", k.sub(v("n"), e.n(1))),
             k.loop(
                 "rdp",
@@ -336,7 +336,7 @@ def module(e):
             # the kept samples become the nodes
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 v("n"),
                 "nodes",
                 k.if_(k.eq(scratch("keep", v("j")), e.n(0)), k.cont("nodes")),
@@ -347,7 +347,7 @@ def module(e):
                 k.set(nat(v("out"), "geom", v("i")), gc("catmull")),
                 k.for_(
                     "c",
-                    0,
+                    k.num(0, "t_usize"),
                     v("nch"),
                     "chs",
                     k.set(
@@ -362,7 +362,7 @@ def module(e):
             SP("sp_prepare", v("out"), v("segs")),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(v("segs"), "len"),
                 "handles",
                 e.let("ib", k.add(v("i"), e.n(1))),

@@ -210,7 +210,7 @@ def module(e):
     # `tex_set_n(n)` / `tex_sub_n(n)`: the texture's upload (the whole 2x2 / the 1x1 rectangle at (0, 0)) from the
     # first `n` pixel bytes; a length other than 16 / 4 traps (the check calls each with the right length, then with
     # one byte less, on a page of its own)
-    app.let("fn_n_t", k.fn_t(["t_i32"], "t_void"))
+    app.let("fn_n_t", k.fn_t(["t_usize"], "t_void"))
     for name, f, dims in [("tex_set_n", "cv_tex_set", [2, 2]), ("tex_sub_n", "cv_tex_sub", [0, 0, 1, 1])]:
         app.export(
             name,

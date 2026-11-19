@@ -182,9 +182,10 @@ class Kit:
         return self.str_of(e.fld(b, "data"), e.fld(b, "len"))
 
     def sargs(self, s):
-        """A `str` value as a hook's text argument: (ptr(u8), u32)."""
+        """A `str` value as a web hook's text argument, (ptr(u8), usize): the hooks' `(ptr, u32)` on wasm32, where
+        `usize` is u32."""
         e = self.e
-        return [e.fld(s, "data"), self.wrap(e.fld(s, "len"), "t_u32")]
+        return [e.fld(s, "data"), e.fld(s, "len")]
 
     def ref(self, v, name):
         """The reference `v` borrowed shared, as the type binding `<name>_ref` (lifetimes.atz's borrow type): bind

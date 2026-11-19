@@ -120,7 +120,7 @@ def module(e):
     sync = e.seq(
         k.for_(
             "i",
-            0,
+            k.num(0, "t_usize"),
             S("st_changed_count", app.st(), app.g("sec")),
             "changed",
             e.let("id", S("st_changed_at", app.st(), app.g("sec"), v("i"))),

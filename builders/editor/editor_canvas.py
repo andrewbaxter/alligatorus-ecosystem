@@ -630,7 +630,7 @@ def module(e):
         x,
         "cv_context",
         ["canvas", "kind", "len"],
-        ["canvas_ref", "t_pu8", "t_u32"],
+        ["canvas_ref", "t_pu8", "t_usize"],
         "any_t",
         e.match_of(
             k.call("h_context", v("canvas"), v("kind"), v("len"), k.call("any_none")),
@@ -658,7 +658,7 @@ def module(e):
         x,
         "cv_uloc",
         ["gl", "prog", "name", "len"],
-        ["gl_ref", "prog_ref", "t_pu8", "t_u32"],
+        ["gl_ref", "prog_ref", "t_pu8", "t_usize"],
         "uloc_t",
         e.match_of(
             k.call("g_uniform_loc", v("gl"), v("prog"), v("name"), v("len")),
@@ -675,7 +675,7 @@ def module(e):
             x,
             name,
             ["canvas", "kind", "len"],
-            ["canvas_ref", "t_pu8", "t_u32"],
+            ["canvas_ref", "t_pu8", "t_usize"],
             ret,
             e.seq(
                 e.let("any", k.call("cv_context", v("canvas"), v("kind"), v("len"))),
@@ -897,13 +897,13 @@ def module(e):
                 "x_stroke_style",
                 cx("x_over"),
                 e.fld(v("buf"), "data"),
-                k.m(e.fld(v("buf"), "len"), "wrap", k.lo("t_u32")),
+                e.fld(v("buf"), "len"),
             ),
             k.call(
                 "x_fill_style",
                 cx("x_over"),
                 e.fld(v("buf"), "data"),
-                k.m(e.fld(v("buf"), "len"), "wrap", k.lo("t_u32")),
+                e.fld(v("buf"), "len"),
             ),
             k.call("x_alpha", cx("x_over"), k.f64(1)),
             k.call("x_line_width", cx("x_over"), k.div(v("width"), c("scale"))),
@@ -950,7 +950,7 @@ def module(e):
         ["cv_mut", "f64s_ref", "t_bool"],
         "t_void",
         e.seq(
-            e.let("n", k.div(e.mb.as_(e.fld(v("pts"), "len"), k.lo("t_i32")), e.n(2))),
+            e.let("n", k.div(e.fld(v("pts"), "len"), e.n(2))),
             k.if_(k.lt(v("n"), e.n(2)), k.ret()),
             k.call("x_begin", cx("x_over")),
             k.call(
@@ -961,7 +961,7 @@ def module(e):
             ),
             k.for_(
                 "i",
-                1,
+                k.num(1, "t_usize"),
                 v("n"),
                 "points",
                 k.call(
@@ -1119,10 +1119,12 @@ def module(e):
     )
 
     def px_checked():
-        """Statements binding `n` to the byte length of `w` by `h` RGBA8 pixels; `px` holding another traps (the GL
-        call reads exactly `n` bytes from it)."""
+        """Statements binding `n` to the byte length (a `usize`) of `w` by `h` RGBA8 pixels (GL's i32 dimensions: a
+        negative one traps, the rest `wrap` losslessly); `px` holding another traps (the GL call reads exactly `n`
+        bytes from it)."""
         return [
-            e.let("n", k.mul(k.mul(v("w"), v("h")), e.n(4))),
+            k.if_(k.or_(k.lt(v("w"), e.n(0)), k.lt(v("h"), e.n(0))), trap(e)),
+            e.let("n", k.mul(k.mul(k.wrap(v("w"), "t_usize"), k.wrap(v("h"), "t_usize")), e.n(4))),
             k.if_(k.ne(e.fld(v("px"), "len"), v("n")), trap(e)),
         ]
 
@@ -1148,7 +1150,7 @@ def module(e):
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(e.fld(v("px"), "data"), k.m(v("n"), "wrap", k.lo("t_u32"))),
+                    e.tup(e.fld(v("px"), "data"), v("n")),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
@@ -1178,7 +1180,7 @@ def module(e):
                 K("UNSIGNED_BYTE"),
                 k.call(
                     "opt_bytes_some",
-                    e.tup(e.fld(v("px"), "data"), k.m(v("n"), "wrap", k.lo("t_u32"))),
+                    e.tup(e.fld(v("px"), "data"), v("n")),
                 ),
             ),
             k.call("g_mipmap", gl(), K("TEXTURE_2D")),
@@ -1522,16 +1524,17 @@ def module(e):
             k.if_(
                 k.not_(v("__panned")),
                 e.let("seq", k.call("h_coalesced", e.v("arg"))),
-                e.let("n", k.m(k.call("h_seq_len", v("seq")), "wrap", k.lo("t_i32"))),
+                # the hooks' u32 count and index are wasm32's `usize`
+                e.let("n", k.call("h_seq_len", v("seq"))),
                 k.if_else(
                     k.eq(v("n"), e.n(0)),
                     one(e.v("arg")),
                     k.for_(
                         "i",
-                        0,
+                        k.num(0, "t_usize"),
                         v("n"),
                         "coalesced",
-                        e.let("one", k.call("h_seq_get", v("seq"), k.m(v("i"), "wrap", k.lo("t_u32")))),
+                        e.let("one", k.call("h_seq_get", v("seq"), v("i"))),
                         # a sequence's element is any handle: borrowed as the PointerEvent the spec's
                         # `getCoalescedEvents` yields (none traps)
                         e.match_of(
@@ -1642,7 +1645,7 @@ def module(e):
                     v("el"),
                     *t("t_style"),
                     e.fld(v("css"), "data"),
-                    k.m(e.fld(v("css"), "len"), "wrap", k.lo("t_u32")),
+                    e.fld(v("css"), "len"),
                 ),
             ),
             *[e.let(cn, k.call("cv_canvas", v("el"))) for cn in ["c_grid", "c_gl", "c_over"]],

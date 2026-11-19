@@ -12,8 +12,8 @@ A model is a `color` interface value (iface-llvm.atz: `color_t` owned, `color_re
 makes one (owned) for the model `model` (a `cmodel`: `rgb` or `km`, Kubelka-Munk; both implementations are
 stateless). Its
 methods: `ink((lr, lg, lb))` is one unit of ink of a linear RGB color; `deposit((data, i, ink, amount))` puts
-`amount` (0..1) of the ink `ink` (an amount-weighted mixture: its fourth value is its amount) on the pixel at `i` of
-`data`; `take((data, i, frac, ink))` takes the fraction `frac` of the pixel's ink and is `ink` plus it; `rgb((data,
+`amount` (0..1) of the ink `ink` (an amount-weighted mixture: its fourth value is its amount) on the pixel at `i` (a
+`usize` position) of `data`; `take((data, i, frac, ink))` takes the fraction `frac` of the pixel's ink and is `ink` plus it; `rgb((data,
 i))` is the pixel over white paper as linear RGB (`rgb_t`, three f64). Model-free: `rc_mix(dst, src, frac)` is `dst`
 moved the fraction `frac` toward `src` (a reservoir refilled); `rc_srgb(c)` encodes a linear value for display
 (a `u8`, rounded); `rc_gradient(stops, t)` is the linear RGB color at `t` (0..1) of the evenly spaced sRGB stops
@@ -84,9 +84,9 @@ def module(e):
         x.append(e.let("rgb_t", e.fld(e.v("types"), "rgb_t")))
         x.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
         component.vec(e, x, "rgbs", "rgb_t")
-        x.append(e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_i32", "ink_t", "t_f64"])))
-        x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_i32", "t_f64", "ink_t"])))
-        x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_i32"])))
+        x.append(e.let("deposit_args_t", k.tuple_t(["f32s_mut", "t_usize", "ink_t", "t_f64"])))
+        x.append(e.let("take_args_t", k.tuple_t(["f32s_mut", "t_usize", "t_f64", "ink_t"])))
+        x.append(e.let("rgb_args_t", k.tuple_t(["f32s_ref", "t_usize"])))
         return [
             "f64s_ref",
             "t_pv",
@@ -282,7 +282,8 @@ def module(e):
             e.seq(
                 k.call("rc_lut_fill"),
                 e.let("t", k.mul(M("m_clamp", v("c"), f(0), f(1)), e.n(LUT_N))),
-                e.let("i", k.trunc(k.floor(v("t")))),
+                # the table position (`t` is clamped non-negative)
+                e.let("i", k.m(k.floor(v("t")), "trunc", k.lo("t_usize"))),
                 e.let("out", e.mb.as_(e.n(0), k.lo("t_u8"))),
                 e.match_of(
                     lut_place(),
@@ -455,8 +456,8 @@ def module(e):
             ["rgbs_ref", "t_f64"],
             "rgb_t",
             e.seq(
-                e.let("n", e.mb.as_(e.fld(v("stops"), "len"), k.lo("t_i32"))),
-                k.if_(k.le(v("n"), e.n(0)), trap(e)),
+                e.let("n", k.num(e.fld(v("stops"), "len"), "t_usize")),
+                k.if_(k.eq(v("n"), e.n(0)), trap(e)),
                 k.if_(
                     k.eq(v("n"), e.n(1)),
                     e.let("only", k.m(v("stops"), "at", e.n(0))),
@@ -471,7 +472,7 @@ def module(e):
                 ),
                 e.let(
                     "i0",
-                    k.trunc(k.fmin(k.floor(v("pos")), k.to_f64(k.sub(v("n"), e.n(2))))),
+                    k.m(k.fmin(k.floor(v("pos")), k.to_f64(k.sub(v("n"), e.n(2)))), "trunc", k.lo("t_usize")),
                 ),
                 e.let("fr", k.sub(v("pos"), k.to_f64(v("i0")))),
                 e.let("a", k.m(v("stops"), "at", v("i0"))),

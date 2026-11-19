@@ -109,8 +109,8 @@ def module(e):
                 e.let("dabs", k.lib("brush", "dabs_new", e.tup())),
                 k.for_(
                     "j",
-                    0,
-                    e.mb.as_(e.fld(v("copy"), "len"), k.lo("t_i32")),
+                    k.num(0, "t_usize"),
+                    e.fld(v("copy"), "len"),
                     "dabs",
                     k.m(
                         v("dabs"),

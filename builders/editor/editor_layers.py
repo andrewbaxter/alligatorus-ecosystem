@@ -18,7 +18,7 @@ a bare pointer; dropping the component removes the listeners first, then drops t
 take the component (`llc_ref`/`llc_mut`). `ll_add(ll, id, name)` adds a layer at the end (the first added is
 selected): its row's listeners are closures sharing the state and capturing the id, so a row knows which layer it is.
 `ll_remove(ll, id)` removes a layer, its row and its entry (the selection moves to the first layer);
-`ll_move(ll, id, to)` moves a layer's row to position `to`. `ll_props(ll, id)` is another owned handle of the
+`ll_move(ll, id, to)` moves a layer's row to position `to` (a `usize`; past the last traps). `ll_props(ll, id)` is another owned handle of the
 element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`, `ll_opacity(ll, id)`,
 `ll_selected(ll)` (an option).
 `ll_sync(ll)` follows the document."""
@@ -244,17 +244,17 @@ def module(e):
         "ll_find",
         ["ll", "id"],
         ["ll_ref", "t_i32"],
-        "opt_i32_t",
+        "opt_usize_t",
         e.seq(
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(ll("rows"), "len"),
                 "rows",
                 *row_at(v("i")),
-                k.if_(k.eq(rf("id"), v("id")), k.ret(k.call("opt_i32_some", v("i")))),
+                k.if_(k.eq(rf("id"), v("id")), k.ret(k.call("opt_usize_some", v("i")))),
             ),
-            e.ret(k.call("opt_i32_none")),
+            e.ret(k.call("opt_usize_none")),
         ),
     )
     # The rows' look and the properties shown: the selected layer's.
@@ -266,7 +266,7 @@ def module(e):
         "t_void",
         k.for_(
             "i",
-            0,
+            k.num(0, "t_usize"),
             e.fld(ll("rows"), "len"),
             "rows",
             *row_at(v("i")),
@@ -471,7 +471,7 @@ def module(e):
             # the row's listeners, by the id (before the state's writer is taken: it borrows through `llc`)
             k.for_(
                 "j",
-                0,
+                k.num(0, "t_usize"),
                 e.fld(e.fld(v("llc"), "rowls"), "len"),
                 "rowls",
                 k.if_(
@@ -511,7 +511,7 @@ def module(e):
         x,
         "ll_move",
         ["llc", "id", "to"],
-        ["llc_mut", "t_i32", "t_i32"],
+        ["llc_mut", "t_i32", "t_usize"],
         "t_void",
         over(
             "mut",
@@ -519,7 +519,7 @@ def module(e):
                 v("id"),
                 "i",
                 k.if_(
-                    k.or_(k.lt(v("to"), e.n(0)), k.ge(v("to"), e.fld(ll("rows"), "len"))),
+                    k.ge(v("to"), e.fld(ll("rows"), "len")),
                     trap(e),
                 ),
                 e.let("moved", k.m(ll("rows"), "remove", v("i"))),
@@ -593,7 +593,7 @@ def module(e):
             "mut",
             k.for_(
                 "c",
-                0,
+                k.num(0, "t_usize"),
                 S("st_changed_count", ll("st"), ll("sec")),
                 "changed",
                 e.let("id", S("st_changed_at", ll("st"), ll("sec"), v("c"))),

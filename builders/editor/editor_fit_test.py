@@ -92,7 +92,7 @@ def module(e):
             e.let("worst", k.f64(0)),
             k.for_(
                 "i",
-                0,
+                k.num(0, "t_usize"),
                 count(v("smp")),
                 "circle",
                 e.let(
@@ -112,7 +112,7 @@ def module(e):
                 k.if_(k.gt(v("off"), v("worst")), e.mb.set(v("worst"), v("off"))),
             ),
             k.check(k.lt(v("worst"), e.n(0.3))),
-            e.let("mid", k.div(e.mb.as_(count(v("smp")), k.lo("t_i32")), e.n(2))),
+            e.let("mid", k.div(count(v("smp")), e.n(2))),
             k.check(near(sample_channel_at(k, e, v("smp"), v("mid"), e.n(0)), e.n(0.5), 0.1)),
             k.check(
                 near(

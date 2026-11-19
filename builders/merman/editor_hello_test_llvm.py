@@ -55,12 +55,12 @@ def module(e):
         )
     types = {
         "void_t": ([], "t_void"),
-        "alloc_t": (["t_i32"], "t_pu8"),
+        "alloc_t": (["t_usize"], "t_pu8"),
         "ret_ptr_t": ([], "t_pu8"),
-        "ret_i32_t": ([], "t_i32"),
-        "doc_t": (["t_pu8", "t_i32"], "t_void"),
-        "level_t": (["t_pu8", "t_i32", "t_i32"], "t_void"),
-        "fs_t": (["t_i32", "t_i32", "t_pu8", "t_i32"], "t_void"),
+        "ret_len_t": ([], "t_usize"),
+        "doc_t": (["t_pu8", "t_usize"], "t_void"),
+        "level_t": (["t_pu8", "t_usize", "t_i32"], "t_void"),
+        "fs_t": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
     }
     for name, (params, ret) in types.items():
         top.append(e.let(name, k.fn_t(params, ret)))
@@ -84,7 +84,7 @@ def module(e):
     for name, text in TEXTS:
         k.text(top, name, text)
     # the cells: the document's text (pointer and length)
-    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_i32")])))
+    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_usize")])))
     k.global_(top, "cells", "t_cells")
     # the state: the root's and the paragraph's handles, owned; the global holds an option of it
     top.append(
@@ -110,7 +110,7 @@ def module(e):
         return e.fld(e.mb.as_(k.gptr("keep"), k.lo("keep_raw")), "st")
 
     def length(text):
-        return k.num(len(text.encode()), "t_i32")
+        return k.num(len(text.encode()), "t_usize")
 
     def show(ptr, len_):
         """Sets the paragraph's text to the `len_` bytes at `ptr` (the state is set by `_start`; none traps)."""
@@ -118,9 +118,7 @@ def module(e):
             kept(),
             "st",
             None,
-            e.p(
-                "some", k.call("h_text", e.fld(v("st"), "para"), k.some("opt_bytes", e.tup(ptr, k.numc(len_, "t_u32"))))
-            ),
+            e.p("some", k.call("h_text", e.fld(v("st"), "para"), k.some("opt_bytes", e.tup(ptr, len_)))),
             e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
         )
 
@@ -168,7 +166,7 @@ def module(e):
     )
     on_level = e.seq(
         k.set(cell("doc"), k.cstr("s_edited")),
-        k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_i32"), length(EDITED))),
+        k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_usize"), length(EDITED))),
         show(cell("doc"), cell("len")),
     )
     stop = e.seq(
@@ -178,7 +176,7 @@ def module(e):
     )
     alloc = tm.alloc_or_trap(
         e,
-        k.lib("libc", "malloc", k.numc(v("n"), "t_usize")),
+        k.lib("libc", "malloc", v("n")),
         k.lof("llvm", "ptr_to_int"),
         k.lo("t_isize"),
         e.call(k.lof("llvm", "trap"), e.tup()),
@@ -187,7 +185,7 @@ def module(e):
         ("stop", [], "void_t", stop),
         ("alloc", ["n"], "alloc_t", e.ret(k.cast(alloc, "t_pu8"))),
         ("doc_ptr", [], "ret_ptr_t", e.ret(cell("doc"))),
-        ("doc_len", [], "ret_i32_t", e.ret(cell("len"))),
+        ("doc_len", [], "ret_len_t", e.ret(cell("len"))),
         ("on_doc", ["ptr", "len"], "doc_t", on_doc),
         ("on_level", ["ptr", "len", "redo"], "level_t", on_level),
         ("on_fs", ["req", "status", "ptr", "len"], "fs_t", k.call("log", k.cstr("s_fs"), length("fs done"))),
