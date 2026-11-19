@@ -22,7 +22,8 @@ html, body { margin: 0; height: 100%; background: var(--merman-background); colo
 <script type="module">
 // A stand-in for merman's editor pane (merman/web/src/panels/editor.rs) and the ide's document history: one document,
 // its undo levels, files in memory. `window.host` is for the checks: `undo()`, `redo()`, `docText()`, `files`,
-// `logs`, `stop()`, `outside(text)` (a change of the document from outside), `idle()` (a promise: whether the editor
+// `logs`, `stop()` (stops the editor and yields its live heap blocks: the test platform layer's `heap_live()`),
+// `outside(text)` (a change of the document from outside), `idle()` (a promise: whether the editor
 // has started and, two frames later, no host callback and no animation frame is pending: what the checks wait for).
 const decoder = new TextDecoder();
 const host = {
@@ -82,7 +83,7 @@ host.outside = (text) => {
   host.pos++;
   host.instance.exports.on_doc(deliver(bytes), bytes.length);
 };
-host.stop = () => { host.instance.exports.stop(); };
+host.stop = () => { host.instance.exports.stop(); return host.instance.exports.heap_live(); };
 const imports = {
   fs_read(req, ptr, len) {
     const path = str(ptr, len);

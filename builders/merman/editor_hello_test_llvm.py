@@ -4,7 +4,8 @@ document is edited to `edited` (an undo level), whose text the paragraph shows a
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
 paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
 after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
-hands bytes in at what `alloc` returns (libc's malloc) (tests/merman/editor-hello-test-llvm.att)."""
+hands bytes in at what `alloc` returns (libc's malloc), each buffer the module's to free: a level's at once (its bytes
+are not read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test-llvm.att)."""
 
 from .. import target_mb as tm
 from ..collections import record as record_lib
@@ -83,8 +84,9 @@ def module(e):
         )
     for name, text in TEXTS:
         k.text(top, name, text)
-    # the cells: the document's text (pointer and length)
-    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_usize")])))
+    # the cells: the document's text (pointer and length) and the host's buffer the module owns (the delivered
+    # document the text is, else null: freed when the text changes and at stop)
+    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_usize"), ("held", "t_pu8")])))
     k.global_(top, "cells", "t_cells")
     # the state: the root's and the paragraph's handles, owned; the global holds an option of it
     top.append(
@@ -152,7 +154,14 @@ def module(e):
         ),
         k.call("doc_open", k.cstr("s_doc"), length("hello.txt"), k.cstr("s_key"), length("1")),
     )
+
+    def release():
+        """Frees the held host buffer (none: null, free does nothing)."""
+        return e.seq(k.lib("libc", "free", k.cast(cell("held"), "t_pv")), k.set(cell("held"), k.null("t_pu8")))
+
     on_doc = e.seq(
+        release(),
+        k.set(cell("held"), v("ptr")),
         k.set(cell("doc"), v("ptr")),
         k.set(cell("len"), v("len")),
         k.if_(
@@ -164,7 +173,10 @@ def module(e):
         show(cell("doc"), cell("len")),
         k.call("fs_write", k.num(7, "t_i32"), k.cstr("s_out"), length("out.txt"), cell("doc"), cell("len")),
     )
+    # the level's bytes are not read: freed at once
     on_level = e.seq(
+        k.lib("libc", "free", k.cast(v("ptr"), "t_pv")),
+        release(),
         k.set(cell("doc"), k.cstr("s_edited")),
         k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_usize"), length(EDITED))),
         show(cell("doc"), cell("len")),
@@ -173,6 +185,7 @@ def module(e):
         show(k.cstr("s_stopped"), length("stopped")),
         # assigning none drops the state: the handles are released
         k.set(kept(), e.call(k.lof("st_opt", "none"), e.tup())),
+        release(),
     )
     alloc = tm.alloc_or_trap(
         e,

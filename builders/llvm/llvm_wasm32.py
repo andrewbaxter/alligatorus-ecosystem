@@ -9,7 +9,11 @@ only, so a module built for another triple cannot import it.
   `import_t` is the type its empty value is (a const function, for a library building imports in host code;
   `h_import_t` the host function under it).
 - `export_host_fn`: the target's `export_fn` also exported to the host under its name (`wasm-export-name`).
-- `host_imports(meta)`: the `{module, name}` of each import a render's metadata names."""
+- `host_imports(meta)`: the `{module, name}` of each import a render's metadata names.
+- `memory_size` and `memory_grow`: the linear memory's size and its growth (`memory.size`, `memory.grow`), LLVM's wasm
+  intrinsics as externs: `memory_size(mem)` the size of the memory `mem` (an `i32` constant, 0 for the module's one)
+  in 64 KiB pages, `memory_grow((mem, pages))` grows it by `pages` and yields the size before, or -1 when it cannot
+  grow (both `isize`)."""
 
 from ..core import meta
 from ..eco_mb import p
@@ -166,6 +170,26 @@ def module(e):
             e.ret(e.v("out")),
         ),
     )
+    # the memory intrinsics (llvm.wasm.memory.*.i32: wasm32's memory is addressed by 32-bit offsets)
+    isize = e.fld(e.v("llvm"), "isize")
+    for name, params in [
+        ("memory_size", [e.fld(e.v("llvm"), "i32")]),
+        ("memory_grow", [e.fld(e.v("llvm"), "i32"), isize]),
+    ]:
+        fn_t = e.call(e.fld(e.v("llvm"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", isize)))
+        x.append(
+            e.let(
+                name,
+                e.call(
+                    e.fld(e.v("llvm"), "extern_fn"),
+                    e.rec(
+                        p("name", e.s("llvm.wasm." + name.replace("_", ".") + ".i32")),
+                        p("ty", fn_t),
+                        p("libs", e.tup()),
+                    ),
+                ),
+            )
+        )
     x.append(e.finish(e.v("d")))
     x.append(
         e.ret(
@@ -175,6 +199,8 @@ def module(e):
                 p("import_fn", e.v("import_fn")),
                 p("export_host_fn", e.v("export_host_fn")),
                 p("host_imports", e.v("host_imports")),
+                p("memory_size", e.v("memory_size")),
+                p("memory_grow", e.v("memory_grow")),
             )
         )
     )
