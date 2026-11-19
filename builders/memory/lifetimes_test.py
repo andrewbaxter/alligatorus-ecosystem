@@ -132,8 +132,9 @@ def module(e, mode):
                 e.seq(e.mb.set(flag, e.mb.as_(e.n(3), _lo(e, "t_i32")))),
             ),
             e.call(_lo(e, "use_ref"), e.mb.as_(e.v("b"), _lo(e, "L1"))),
-            # references act as their underlying type
+            # references act as their underlying type; the owners have no destroy, so the app frees both blocks
             e.call(e.lower(e.fld(e.v("c"), "free")), e.mb.as_(e.v("r1"), _lo(e, "t_pv"))),
+            e.call(e.lower(e.fld(e.v("c"), "free")), e.mb.as_(e.v("r0"), _lo(e, "t_pv"))),
             e.call(e.lower(e.fld(e.v("c"), "puts")), _lo(e, "s_ok")),
             e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32"))),
         )

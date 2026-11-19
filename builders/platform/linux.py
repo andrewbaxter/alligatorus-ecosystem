@@ -8,4 +8,6 @@ DATA_LAYOUT = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8
 
 
 def module(e, triple):
-    return driver.module(e, triple, DATA_LAYOUT, "main", "clang", [], ["m"], e.opt_none(e.mb.types_string()), [], [])
+    return driver.module(
+        e, triple, DATA_LAYOUT, "main", [], "clang", ["-O2"], ["m"], e.opt_none(e.mb.types_string()), [], []
+    )

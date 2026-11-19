@@ -116,6 +116,7 @@ SYS_IMPORTERS = (
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
+        ("platform", "heap_leak_test"),
     }
 )
 
@@ -331,6 +332,9 @@ LIBS = {
     ],
 }
 
+# The allocation routes of the heap balance check's leaking controls (platform/heap_leak_test.py), one app each.
+HEAP_LEAK_ROUTES = ["vec", "box", "shared", "record", "option", "json", "executor"]
+
 # The modules of each triple, by project: (name, builder module, args).
 LINUX = {
     "ormning": sqlite_db_spec.registry_entries(),
@@ -382,6 +386,7 @@ LINUX = {
     "platform": [
         ("heap-balance-test.atz", "heap_balance_test", ()),
         ("heap-balance-test-leak.atz", "heap_balance_test", (True,)),
+        *[("heap-leak-test-" + route + ".atz", "heap_leak_test", (route,)) for route in HEAP_LEAK_ROUTES],
     ],
     "sqlite": [
         ("sqlite-raw-3.51.atz", "sqlite_raw", ()),

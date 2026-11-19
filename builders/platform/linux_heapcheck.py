@@ -1,7 +1,7 @@
 """platform-linux-heapcheck.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
-platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple, data layout and build
-(driver.py, glibc's C runtime calls `main`, clang links a native executable that runs itself, with libm) with a heap
-balance check. Production apps (registry.py `APPS_PRODUCTION`) run on platform-linux.atz, which has none.
+platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple and data layout
+(driver.py, glibc's C runtime calls `main`, a native executable that runs itself, with libm) with a heap balance
+check. Production apps (registry.py `APPS_PRODUCTION`) run on platform-linux.atz, which has none.
 
 The app is linked with `--wrap` over `malloc`, `calloc`, `realloc`, `free` and `main`, so every reference to them from
 the app's own object (and the C runtime's reference to `main`) goes to the layer's `__wrap_*` definitions, which forward
@@ -13,6 +13,15 @@ that it returned (`heap_returned`); the C runtime's `exit` then runs the exit ha
 registration, the app's own first (a static owned slot dropping its value), `heap_at_exit` last: after a return from
 `main`, a nonzero count prints `heap: N blocks live at exit` to stderr and ends the process with status 86 instead of
 `main`'s (`_exit`; a status no trap, signal (128 + n) or sanitizer convention uses).
+
+The optimizer must not know the heap functions: knowing them, it deletes an allocation whose block nothing reads (a
+`malloc` whose result is only stored to memory that is later overwritten or dropped, its `free`, a block that only
+lives between the two), so a block the app's code leaks (an old value overwritten, a forgotten owner) has no call
+left to count, and the leak the code has is not seen. The IR is optimized by `opt -O2` with each heap function
+disabled as a library function (`-disable-builtin`, which the compiler driver does not offer for IR input), compiled
+by `llc -O2` (position-independent, the driver's default executable is) and only linked by clang: every allocation
+the code makes is a call the wraps count. Its leaking controls are heap-balance-test-leak.atz (a bare `malloc`) and
+heap-leak-test-<route>.atz (one per library allocation route).
 
 What it does not check: an app ending through `exit()` or a trap never returns from `main`, so its count is never
 read; references from shared libraries (libc, libuv, sqlite) are not wrapped, so a block a library allocates and the
@@ -37,6 +46,8 @@ EXTERNS = [
     Extern("_exit", ["i32"], "void", False),
 ]
 LEAK_STATUS = 86
+# The heap functions the app's references to are wrapped, and that the optimizer does not know as library functions.
+HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
 
 def module(e, triple):
@@ -147,7 +158,21 @@ def module(e, triple):
         )
         for name, params, body in wrappers
     ]
-    cc_args = ["-Wl," + ",".join(f"--wrap={name}" for name in ["malloc", "calloc", "realloc", "free", "main"])]
+    passes = [
+        ("opt", ["-O2", *[f"-disable-builtin={name}" for name in HEAP_FNS]], "app.bc"),
+        ("llc", ["-O2", "-relocation-model=pic", "-filetype=obj"], "app.o"),
+    ]
+    cc_args = ["-Wl," + ",".join(f"--wrap={name}" for name in [*HEAP_FNS, "main"])]
     return driver.module(
-        e, triple, linux.DATA_LAYOUT, "main", "clang", cc_args, ["m"], e.opt_none(e.mb.types_string()), defs, main_defs
+        e,
+        triple,
+        linux.DATA_LAYOUT,
+        "main",
+        passes,
+        "clang",
+        cc_args,
+        ["m"],
+        e.opt_none(e.mb.types_string()),
+        defs,
+        main_defs,
     )
