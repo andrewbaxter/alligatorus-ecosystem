@@ -4928,6 +4928,24 @@ def loaded_as(e, base_ty, cv, make):
     )
 
 
+def h_set_whole(e, mod):
+    """The set aspect's result storing the value whole into the target (the target's `h_set`, `mod` its module)."""
+    return as_er(
+        e,
+        hf_rec(
+            e,
+            "h_set",
+            e.p("xx", xx(e)),
+            e.p("loc", loc(e)),
+            e.p("mod", mod),
+            e.p("ty", outer(e)),
+            e.p("self", a(e, "target")),
+            e.p("value", a(e, "value")),
+        ),
+        cve_t(e),
+    )
+
+
 def set_impl(e, x, obj, mod):
     x.append(
         e.impl_interface(
@@ -4937,22 +4955,7 @@ def set_impl(e, x, obj, mod):
                 "set",
                 body(
                     e,
-                    e.ret(
-                        as_er(
-                            e,
-                            hf_rec(
-                                e,
-                                "h_set",
-                                e.p("xx", xx(e)),
-                                e.p("loc", loc(e)),
-                                e.p("mod", mod),
-                                e.p("ty", outer(e)),
-                                e.p("self", a(e, "target")),
-                                e.p("value", a(e, "value")),
-                            ),
-                            cve_t(e),
-                        )
-                    ),
+                    e.ret(h_set_whole(e, mod)),
                 ),
             ),
         )
@@ -6536,22 +6539,7 @@ def composite_store_whole(e, xmod):
     replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`)."""
     return [
         e.if_only(any_elem_drops(e), ret_m(e, raw_place_refused(e, outer(e)))),
-        e.ret(
-            as_er(
-                e,
-                hf_rec(
-                    e,
-                    "h_set",
-                    e.p("xx", xx(e)),
-                    e.p("loc", loc(e)),
-                    e.p("mod", xmod),
-                    e.p("ty", outer(e)),
-                    e.p("self", a(e, "target")),
-                    e.p("value", a(e, "value")),
-                ),
-                cve_t(e),
-            )
-        ),
+        e.ret(h_set_whole(e, xmod)),
     ]
 
 
