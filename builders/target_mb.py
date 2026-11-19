@@ -4037,7 +4037,9 @@ def fn_call_impl(
     `exception_type` is the aspect's `exception_type` expression (the exception the callee throws; none by default).
     The call's errors are gathered in the expr_err list `__aec` (open before `callee` runs, so a callee that converts
     a value adds its errors there, by `fail_collect`, and binds `fnv` in `callee_bind`, statements run once every
-    error was gathered).
+    error was gathered). A converted argument that is a tracked borrow is held for the call (values.atz's `arg_i`):
+    all of a call's argument borrows coexist, so two overlapping ones (a mutable one and any other of a related path)
+    are refused; the holds end once the call has its arguments.
     """
     valued_stmts, valued_value = call_valued()
     arg_fail = fail_collect(e, "__aec", e.mb.return_label("__al"))
@@ -4055,6 +4057,7 @@ def fn_call_impl(
                     gather_let(e, "__aec"),
                     *callee,
                     e.let("args", e.list_new(val_t)),
+                    e.let("holds", e.list_new(e.rec(p("type", e.mb.eval_type()), p("id", int_t(e))))),
                     *call_args(e, params, varargs),
                     e.foreach(
                         e.v("elems"),
@@ -4094,6 +4097,29 @@ def fn_call_impl(
                                             ),
                                             append_code(e.v("out"), cve_code(e, e.v("v"))),
                                             push(e, e.v("args"), val_of(e.v("v"))),
+                                            # a borrow passed is held for the call (`arg_hold`): every argument
+                                            # borrow of the call coexists, so overlapping ones conflict
+                                            e.let(
+                                                "__ah",
+                                                e.match_er(
+                                                    e.call(
+                                                        e.lower(e.fld(e.v("values"), "arg_hold")),
+                                                        e.rec(
+                                                            p("xx", xx(e)),
+                                                            p("loc", loc(e)),
+                                                            p("type", cve_type(e, e.v("v"))),
+                                                        ),
+                                                    ),
+                                                    "__r",
+                                                    e.mb.as_(e.v("__r"), int_t(e)),
+                                                    arg_fail.errs(e.v("__r")),
+                                                ),
+                                            ),
+                                            push(
+                                                e,
+                                                e.v("holds"),
+                                                e.rec(p("type", cve_type(e, e.v("v"))), p("id", e.v("__ah"))),
+                                            ),
                                         ),
                                     ),
                                     e.if_only(
@@ -4134,6 +4160,24 @@ def fn_call_impl(
                     e.if_only(
                         e.mb.operator_lt(e.fld(e.v("st"), "i"), e.fld(e.v("pn"), "v")),
                         e.seq(*err_push(e, "__aec", "too few call arguments")),
+                    ),
+                    # the call has all its arguments: their holds end (nothing is checked before it returns)
+                    e.foreach(
+                        e.v("holds"),
+                        "__ho",
+                        e.seq(
+                            e.let(
+                                "__hr",
+                                e.call(
+                                    e.lower(e.fld(e.v("values"), "arg_release")),
+                                    e.rec(
+                                        p("xx", xx(e)),
+                                        p("type", e.fld(e.v("__ho"), "type")),
+                                        p("id", e.fld(e.v("__ho"), "id")),
+                                    ),
+                                ),
+                            )
+                        ),
                     ),
                     fail_gathered(e, "__aec", fail_ret(e)),
                     *callee_bind,

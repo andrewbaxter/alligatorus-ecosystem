@@ -7,13 +7,19 @@ checks:
   `q`: `outer(1)` is q + r = 115 + 2;
 - the same over an owned block (destructor.atz, freed when it drops): `mark(b)` (a mutable borrow of the block)
   suspends, then adds 1 to the block's first i32; `mark2(b)` awaits `mark(b)` twice, then adds 10; `bouter(n)` awaits
-  `mark(bb)` and `mark2(bb)` on a block it owns, marked `n`, and reads the mark: `bouter(1)` is 14.
+  `mark(bb)` and `mark2(bb)` on a block it owns, marked `n`, and reads the mark: `bouter(1)` is 14;
+- disjoint parts of one borrow passed to two mutable parameters of one call (every argument borrow of a call is held
+  for it, so only overlapping ones conflict): `cfields(m)` (a mutable borrow of a record {n, k}) awaits
+  `pair(m.n, m.k)` and yields n + k, awaited by `outer` on a local {n: 1, k: 2} (`outer(1)` is 117 + 5); `fsum(m)`, a
+  plain function, calls the plain `ppair(m.n, m.k)` (the same as `pair`) and yields n + k: 5 on {n: 1, k: 2}.
 
 ERR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
 (the frame can be spawned or stored: nothing bounds how long it holds the borrow), `init` the same in a frame
 allocation `init` fills, `owned_new` an owned block's borrow in a frame by value, and `twice_held` passes the same
 owned block to both mutable borrows of `bpair` in one awaited call (the first is held by the call while the second
-is taken).
+is taken). Plain functions, called from `main`: `twice_held_plain` the same in a plain call (`bpairp`), `ref_mut` the
+block as both a mutable and a shared borrow of one call (`bmixed`), `field_twice` one field of a record borrow as both
+mutable borrows of `ppair`.
 """
 
 from .. import target_mb as tm
@@ -21,7 +27,9 @@ from ..eco_mb import p
 from ..apps import fails_check, frame_dep, func, llvm_setup, main_func
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = ["new", "init", "owned_new", "twice_held"]
+ERR_MODES = ["new", "init", "owned_new", "twice_held", "twice_held_plain", "ref_mut", "field_twice"]
+# The modes whose failing call is in a plain function (`bad`, called from `main`).
+PLAIN_ERRS = ["twice_held_plain", "ref_mut", "field_twice"]
 
 
 def _fn_t(e, params, ret):
@@ -50,8 +58,12 @@ def module(e, mode=APP):
             ),
         )
     )
-    for f in ["own", "mut"]:
+    for f in ["own", "ref", "mut"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
+    top.append(e.let("rec_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(p("n", e.v("t_i32")), p("k", e.v("t_i32"))))))
+    top.append(e.let("rec_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("rec_t"))))
+    top.append(e.let("rec_fn_t", _fn_t(e, [e.v("rec_mut")], e.v("t_i32"))))
+    top.append(e.let("bmixed_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_ref")], e.v("t_i32"))))
     top.append(e.let("mut_fn_t", _fn_t(e, [e.v("i32_mut")], e.v("t_i32"))))
     top.append(e.let("pair_fn_t", _fn_t(e, [e.v("i32_mut"), e.v("i32_mut")], e.v("t_i32"))))
     top.append(e.let("blk_fn_t", _fn_t(e, [e.v("blk_mut")], e.v("t_i32"))))
@@ -73,6 +85,12 @@ def module(e, mode=APP):
 
     def coro(name, params, fn_t, *stmts):
         top.append(func(e, "llvm", "ll", name, params, fn_t, e.seq(*stmts), kind="coro_fn"))
+
+    def plain(name, params, fn_t, *stmts):
+        top.append(func(e, "llvm", "ll", name, params, fn_t, e.seq(*stmts)))
+
+    def pcall(name, *args):
+        return e.call(lo(name), args[0] if len(args) == 1 else e.tup(*args))
 
     def call(name, *args):
         return e.call(lof(name, "call"), args[0] if len(args) == 1 else e.tup(*args))
@@ -117,6 +135,18 @@ def module(e, mode=APP):
         add(e.v("b"), 1),
         e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
     )
+    plain(
+        "ppair",
+        ["a", "b"],
+        "pair_fn_t",
+        add(e.v("a"), 1),
+        add(e.v("b"), 1),
+        e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
+    )
+
+    def nk_sum():
+        return e.ret(e.mb.operator_add(e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k")))
+
     coro("mark", ["b"], "blk_fn_t", suspend(), add(marker(e.v("b")), 1), e.ret(marker(e.v("b"))))
     coro(
         "mark2",
@@ -131,6 +161,12 @@ def module(e, mode=APP):
         coro("bpair", ["a", "b"], "bpair_fn_t", suspend(), e.ret(marker(e.v("a"))))
     if err is None:
         coro(
+            "cfields", ["m"], "rec_fn_t", e.let("c", call("pair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k"))), nk_sum()
+        )
+        plain(
+            "fsum", ["m"], "rec_fn_t", e.let("c", pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k"))), nk_sum()
+        )
+        coro(
             "outer",
             ["n"],
             "i32_fn_t",
@@ -140,7 +176,9 @@ def module(e, mode=APP):
             local("r"),
             e.let("c", call("pair", e.v("q"), e.v("r"))),
             add(e.v("q"), 100),
-            e.ret(e.mb.operator_add(e.v("q"), e.v("r"))),
+            e.let("s", e.mb.as_(e.rec(p("n", i32(1)), p("k", i32(2))), lo("rec_t"))),
+            e.let("d", call("cfields", e.v("s"))),
+            e.ret(e.mb.operator_add(e.mb.operator_add(e.v("q"), e.v("r")), e.v("d"))),
         )
         coro(
             "bouter",
@@ -166,7 +204,29 @@ def module(e, mode=APP):
                 check(e.eq(e.call(lof(co, "result"), e.v(frame)), e.n(want))),
             ]
 
-        checks = [e.let("fails", i32(0)), *run("outer", "of", 1, 117), *run("bouter", "bf", 1, 14), e.ret(e.v("fails"))]
+        checks = [
+            e.let("fails", i32(0)),
+            *run("outer", "of", 1, 122),
+            *run("bouter", "bf", 1, 14),
+            e.let("s", e.mb.as_(e.rec(p("n", i32(1)), p("k", i32(2))), lo("rec_t"))),
+            check(e.eq(pcall("fsum", e.v("s")), e.n(5))),
+            e.ret(e.v("fails")),
+        ]
+    elif err in PLAIN_ERRS:
+        plain("bpairp", ["a", "b"], "bpair_fn_t", e.ret(marker(e.v("a"))))
+        plain("bmixed", ["a", "b"], "bmixed_fn_t", e.ret(marker(e.v("a"))))
+        bodies = {
+            "twice_held_plain": [*block(), e.let("c", pcall("bpairp", e.v("bb"), e.v("bb")))],
+            "ref_mut": [*block(), e.let("c", pcall("bmixed", e.v("bb"), e.v("bb")))],
+            "field_twice": [
+                e.let("s", e.mb.as_(e.rec(p("n", e.v("n")), p("k", e.v("n"))), lo("rec_t"))),
+                e.let("c", pcall("fsame", e.v("s"))),
+            ],
+        }
+        if err == "field_twice":
+            plain("fsame", ["m"], "rec_fn_t", e.ret(pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "n"))))
+        plain("bad", ["n"], "i32_fn_t", *bodies[err], e.ret(e.v("n")))
+        checks = [e.ret(pcall("bad", i32(1)))]
     else:
         top.append(frame_dep(e, "bump"))
         bodies = {

@@ -385,12 +385,17 @@ def module(e):
         ["sm"],
         ["sm_mut"],
         "t_void",
-        k.call(
-            "sm_put_in",
-            v("sm"),
-            sm("lsec"),
-            k.i32(0),
-            U("value", widget_el("amount_in")),
+        # the section is read before the call (as in sm_on_own): a call's arguments coexist, so `sm.lsec` beside
+        # `sm` borrowed mutably is refused
+        e.seq(
+            e.let("ls", sm("lsec")),
+            k.call(
+                "sm_put_in",
+                v("sm"),
+                v("ls"),
+                k.i32(0),
+                U("value", widget_el("amount_in")),
+            ),
         ),
     )
     k.dep(
@@ -405,12 +410,15 @@ def module(e):
             None,
             p(
                 "some",
-                k.call(
-                    "sm_put_in",
-                    v("sm"),
-                    sm("sec"),
-                    v("s"),
-                    U("value", widget_el("own_in")),
+                e.seq(
+                    e.let("ss", sm("sec")),
+                    k.call(
+                        "sm_put_in",
+                        v("sm"),
+                        v("ss"),
+                        v("s"),
+                        U("value", widget_el("own_in")),
+                    ),
                 ),
             ),
             p("none", e.seq()),
