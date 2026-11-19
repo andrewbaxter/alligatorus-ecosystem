@@ -28,6 +28,7 @@ from .expr_common import (
     err,
     one_bt,
     order_list,
+    outer_rev,
     pdebug,
     pp,
     prim,
@@ -1822,14 +1823,6 @@ def declare_build(L):
             " }",
         )
 
-    def outer_rev(name, *stmts):
-        return L.range_(
-            L.g(ctx, "outer_len"),
-            name + "j",
-            e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
-            *stmts,
-        )
-
     def field_case():
         v = e.v("v")
         fid = e.fld(v, "field_id")
@@ -1853,6 +1846,8 @@ def declare_build(L):
                 e.mb.labeled(
                     "os",
                     outer_rev(
+                        L,
+                        ctx,
                         "osc",
                         e.match_of(
                             L.call("scope_get", e.tup(e.v("osc"), e.v("name"))),
@@ -1904,6 +1899,8 @@ def declare_build(L):
                                     e.mb.labeled(
                                         "os2",
                                         outer_rev(
+                                            L,
+                                            ctx,
                                             "osc2",
                                             collect(e.v("osc2")),
                                             L.if_(L.lt(L.int_(0), L.len_(e.v("found_list"))), e.mb.return_label("os2")),

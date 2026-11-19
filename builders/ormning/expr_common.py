@@ -626,19 +626,22 @@ def param_case(L, ctx, path, scope, marker):
     )
 
 
+def outer_rev(L, ctx, name, *stmts):
+    """A loop over the context's outer scopes, innermost first, each bound as `name`, running `stmts`."""
+    e = L.e
+    return L.range_(
+        L.g(ctx, "outer_len"),
+        name + "j",
+        e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
+        *stmts,
+    )
+
+
 def field_case(L, ctx, path, scope, qualified):
     """`qualified(v)`: the statements writing the table-qualified field `v` to `out`."""
     e = L.e
     v = e.v("v")
     b = L.mk("binding", p("id", e.fld(v, "field_id")), p("table_id", e.fld(v, "table_id")))
-
-    def outer_rev(name, *stmts):
-        return L.range_(
-            L.g(ctx, "outer_len"),
-            name + "j",
-            e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
-            *stmts,
-        )
 
     return e.seq(
         e.let("name", b),
@@ -648,6 +651,8 @@ def field_case(L, ctx, path, scope, qualified):
             e.mb.labeled(
                 "os",
                 outer_rev(
+                    L,
+                    ctx,
                     "osc",
                     e.match_of(
                         L.call("scope_get", e.tup(e.v("osc"), e.v("name"))),
@@ -716,6 +721,8 @@ def field_case(L, ctx, path, scope, qualified):
                                 e.mb.labeled(
                                     "os2",
                                     outer_rev(
+                                        L,
+                                        ctx,
                                         "osc2",
                                         L.each(
                                             L.g(e.v("osc2"), "entries"),
