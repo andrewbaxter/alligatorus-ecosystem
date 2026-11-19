@@ -6,7 +6,6 @@ from .. import target_mb as tm
 from ..apps import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value
 from .idmap import FILE
 
-
 # got_len's length of an absent value: no stored vec is that long
 ABSENT_LEN = 1000
 
