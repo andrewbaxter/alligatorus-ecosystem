@@ -32,6 +32,11 @@ Aspects on types (looked up through the type's aspect dispatch):
   leaves the function; a borrow's type (destructor.atz's reference to a bound owned value, lifetimes.atz's borrows
   of one) refuses with the error naming what it was borrowed from: its origin is a local of that function, dropped
   as it returns.
+- `escape_i`: `escape({xx, loc}) -> eresult(())`, asked by a target of an argument passed as a reference parameter of
+  a function that keeps it past the call (a coroutine frame by value: its `new` and `init`, a frame that can be
+  spawned or stored); a reference into the borrow tracker (lifetimes.atz's borrow with a root, destructor.atz's
+  reference to an owned binding) refuses: nothing bounds how long the frame holds it. An awaited call lends it
+  instead.
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -67,8 +72,8 @@ target's values and the target libraries' value objects alike (a constant is a b
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`, `under_id`, `addr_id`,
-`parts_id`, `loans_id`) are exported for type dispatch tables.
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `plain_id`, `mkind_id`, `deref_id`, `under_id`,
+`addr_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
 from .. import target_mb as tm
@@ -440,6 +445,17 @@ def module(e):
             e.call(e.mb.types_eresult(), e.tup()),
         ),
         id_name="leaves_id",
+    )
+    def_iface(
+        e,
+        top,
+        "escape_i",
+        (
+            "escape",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))),
+            e.call(e.mb.types_eresult(), e.tup()),
+        ),
+        id_name="escape_id",
     )
     def_iface(
         e,
@@ -831,6 +847,7 @@ def module(e):
         p("zero_i", e.fld(e.v("zero_i"), "type")),
         p("ident_i", e.fld(e.v("ident_i"), "type")),
         p("leaves_i", e.fld(e.v("leaves_i"), "type")),
+        p("escape_i", e.fld(e.v("escape_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
@@ -858,6 +875,7 @@ def module(e):
         p("zero_id", e.v("zero_id")),
         p("ident_id", e.v("ident_id")),
         p("leaves_id", e.v("leaves_id")),
+        p("escape_id", e.v("escape_id")),
         p("plain_id", e.v("plain_id")),
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),

@@ -41,8 +41,8 @@ Types:
   body ended short of it, a `body_read` range of no bytes); `ek_<kind>` are the variants' constructors. Nothing the
   peer sends and nothing the application asks out of turn traps.
 
-Coroutines (each takes `c: conn_mut` and a deadline; `<name>_frame_p` is the pointer type of each one's frame, what
-`tasks.Io.await_co` awaits it through):
+Coroutines (each takes `c: conn_mut` and a deadline; awaited in place through its `call`, as `tasks.Io.await_co`
+does, which lends the borrowed connection for the await):
 - `request_read(c, dl)` -> `request`: the next request head; its body's framing is recorded for `body_read`
   (`Transfer-Encoding: chunked`, else `Content-Length: n` with n > 0, else no body) and whether the peer allows the
   connection to serve another request after it (`keep_alive`: HTTP/1.1 without a `close` in `Connection`, or HTTP/1.0
@@ -901,8 +901,7 @@ def lib_body(e):
 
     # --- coroutines ---
     def coro(name, params, types, ret, *stmts):
-        """A coroutine dependency throwing `error`, labeled `fn` (`k.ret` leaves it), with its frame pointer type
-        `<name>_frame_p`."""
+        """A coroutine dependency throwing `error`, labeled `fn` (`k.ret` leaves it)."""
         x.append(
             let(
                 name + "_fn_t",
@@ -913,33 +912,37 @@ def lib_body(e):
             )
         )
         lib_coro_dep(e, x, "lib", name, params, v(name + "_fn_t"), e.mb.labeled("fn", e.seq(*stmts)))
-        x.append(let(name + "_frame_p", e.call(e.fld(v("lib"), "ptr"), e.fld(v(name), "frame_t"))))
+
+    # fill(c, dl) -> i64: more bytes from the peer into the buffer (what is unread moved to its start when the end is
+    # reached): their count, 0 at the end of the stream; a full buffer holding one unfinished head is `too_large`
+    coro(
+        "fill",
+        ["c", "dl"],
+        ["conn_mut", "t_u64"],
+        "t_i64",
+        let("cap", blen(buffer())),
+        k.if_(k.eq(st("start"), st("end")), k.set(st("start"), usize(0)), k.set(st("end"), usize(0))),
+        k.if_(
+            k.eq(st("end"), v("cap")),
+            k.if_(k.eq(st("start"), e.n(0)), throw("too_large", limit=v("cap"))),
+            c("memmove", k.cast(base(), "t_pv"), k.cast(k.add(base(), st("start")), "t_pv"), unread()),
+            k.set(st("end"), unread()),
+            k.set(st("start"), usize(0)),
+        ),
+        let(
+            "got",
+            io.read_within(stream(), buffer(), st("end"), k.sub(v("cap"), st("end")), io.remaining(v("dl"))),
+        ),
+        k.if_(k.eq(v("got"), kon("e_eof")), k.ret(i64(0))),
+        k.if_(k.lt(v("got"), e.n(0)), throw("io", code=v("got"))),
+        k.set(st("end"), k.add(st("end"), io.count(v("got")))),
+        k.ret(v("got")),
+    )
 
     def fill():
-        """In a coroutine taking `c` and `dl`: more bytes from the peer into the buffer (what is unread moved to its
-        start when the end is reached): their count, 0 at the end of the stream; a full buffer holding one
-        unfinished head is `too_large`. Inline code: the connection's borrow stays the caller's (handed to another
-        coroutine's frame it would move)."""
-        return valued(
-            "__fill",
-            let("__cap", blen(buffer())),
-            k.if_(k.eq(st("start"), st("end")), k.set(st("start"), usize(0)), k.set(st("end"), usize(0))),
-            k.if_(
-                k.eq(st("end"), v("__cap")),
-                k.if_(k.eq(st("start"), e.n(0)), throw("too_large", limit=v("__cap"))),
-                c("memmove", k.cast(base(), "t_pv"), k.cast(k.add(base(), st("start")), "t_pv"), unread()),
-                k.set(st("end"), unread()),
-                k.set(st("start"), usize(0)),
-            ),
-            let(
-                "__got",
-                io.read_within(stream(), buffer(), st("end"), k.sub(v("__cap"), st("end")), io.remaining(v("dl"))),
-            ),
-            k.if_(k.eq(v("__got"), kon("e_eof")), e.mb.return_to("__fill", i64(0))),
-            k.if_(k.lt(v("__got"), e.n(0)), throw("io", code=v("__got"))),
-            k.set(st("end"), k.add(st("end"), io.count(v("__got")))),
-            v("__got"),
-        )
+        """In a coroutine taking `c` and `dl`: `fill` awaited on them (the connection's borrow reborrowed for the
+        await)."""
+        return io.await_co("fill", v("c"), v("dl"))
 
     def more_read():
         """Statement: when the local `more` says so (a loop round found too few bytes: MORE_NEEDED, the stream ending
@@ -1350,7 +1353,7 @@ def lib_body(e):
     members += ["t_" + n for n in proto.MODEL_TYPES]
     members += ["text_eq", "header_find", "header_value_is", "header_value_u64", "header_has_token", "text_u64"]
     members += ["bytes_of", "text", "header", "conn_new", "keep_alive", "body_done"]
-    members += COROUTINES + [name + "_frame_p" for name in COROUTINES]
+    members += COROUTINES
     return x, members
 
 

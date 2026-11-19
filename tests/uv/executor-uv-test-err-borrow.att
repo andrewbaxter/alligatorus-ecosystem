@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor-uv-test-err-borrow.atz",
+  "mode": "build_fail"
+}

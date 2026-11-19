@@ -961,6 +961,20 @@ def root_drop_m(e, gen, id_, what, ret_inner):
     return unwrap_m(e, root_drop_er(e, gen, id_, what), ret_inner)
 
 
+def escape_refused(e, typ):
+    """values.atz's `escape` of a tracked reference of type `typ`: the error (a frame made by a coroutine's `new` or
+    `init` would hold the borrow for as long as the frame lives, which nothing bounds)."""
+    return e.eresult_err(
+        e.tup(),
+        a(e, "loc"),
+        e.cat(
+            e.s("borrow: a coroutine frame made by new or init can be spawned or stored, so it cannot hold this "),
+            ty_desc(e, typ),
+            e.s(": await the coroutine in place (its call), which lends the borrow for the await"),
+        ),
+    )
+
+
 def plain_refused(e, owned, under):
     """The error text for a reference to an owned thing converted to its plain under type."""
     return e.cat(
@@ -1928,6 +1942,15 @@ def _lborrow(e, x):
                     )
                     for aid in ["leaves_id", "plain_id"]
                 ],
+                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below)
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "escape_id"))),
+                        has_origin(e, in_(e, "origin")),
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
                 *[
                     (
@@ -2254,6 +2277,15 @@ def _lborrow(e, x):
                     ),
                 ),
             ),
+        )
+    )
+    # Kept past the call it is passed to (a coroutine frame by value, which can be spawned or stored): nothing
+    # bounds how long its root would stay borrowed. Awaiting the coroutine in place lends it for the await instead.
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "escape_i"),
+            p("escape", escape_refused(e, outer(e))),
         )
     )
     x.append(

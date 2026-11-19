@@ -1959,6 +1959,7 @@ def module(e):
         p("destroy", e.mb.eval_value()),
         p("result", e.mb.eval_value()),
         p("await", e.mb.eval_value()),
+        p("call", e.mb.eval_value()),
         p("new", e.mb.eval_value()),
         p("throws", e.mb.types_bool()),
         p("returns", e.mb.types_bool()),
