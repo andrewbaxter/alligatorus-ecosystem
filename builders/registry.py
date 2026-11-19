@@ -175,7 +175,6 @@ FREE = {
     "web": [
         ("webidl.atz", "webidl", ()),
         ("webidl-js.atz", "webidl_js", ()),
-        ("crt-browser.atz", "crt_browser", ()),
     ],
     "css": [
         ("css.atz", "css", ()),
@@ -676,6 +675,8 @@ BROWSER = {
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "web": [
+        ("crt-browser.atz", "crt_browser", (False,)),
+        ("crt-browser-heapcheck.atz", "crt_browser", (True,)),
         ("webidl-llvm.atz", "webidl_hooks", ()),
         ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("hello-web-llvm.atz", "hello_web", ()),

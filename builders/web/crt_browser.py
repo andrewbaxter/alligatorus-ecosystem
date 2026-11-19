@@ -1,80 +1,392 @@
-"""crt-browser.atz: the browser's C runtime as sources, the libc-core.atz contract a browser module links (its
-allocator, memory and string functions, `strtod` and libm) with no import at all: dlmalloc, its heap grown by
-`memory.grow`, and musl's string, `strtod` and math functions, vendored from wasi-libc with their license notices
-(crt_browser/NOTICE). platform-browser.atz compiles them in its build step, beside the app's IR. Constants:
+"""crt-browser.atz (and crt-browser-heapcheck.atz, the heap balance check's): the browser's C runtime, the
+libc-core.atz contract a browser module links (allocation, memory and string functions, `strtod`, libm) with no
+import at all, as the files its objects are built from. platform-browser.atz builds them beside the app's IR.
 
-- `files`: every file of the runtime by its path (under `crt/`), as its text: the translation units, the headers
-  they include and the license notices.
-- `sources`: the translation units: every C file but dlmalloc's `malloc.c`, which the allocator's configuration
-  (`crt/browser/dlmalloc.c`) includes.
-- `cflags`: what the sources are compiled with beyond the target: C99 under musl's feature macros, freestanding
-  (no host header but the compiler's own), wasi-libc's bulk-memory threshold, and the include path: the runtime's
-  own headers first (they stand in for musl's and wasi-libc's stdio and errno, which are WASI's), then the installed
-  headers, dlmalloc, and musl's internal and wasm32 ones."""
+What LLVM lowers to wasm instructions is llvm code (the module `ir`, its own translation unit: libc-core.atz's
+externs are declared in the app's): `memcpy`, `memmove` and `memset` (LLVM's memory intrinsics: wasm's bulk
+memory), `memcmp` and `strlen` (byte loops), `sqrt`, `floor`, `ceil`, `fabs` (f64 and the f32 ones libc-core
+declares), `fmin` and `fmax` (`llvm.minimumnum`/`maximumnum`: the operand that is not a NaN, -0 below +0, as musl's;
+`llvm.minnum` would lower to a call of `fmin` itself), `sbrk` (over `memory.grow` in whole 64 KiB pages: the heap is
+the memory past its initial size, which `sbrk(0)` yields; it cannot shrink) and musl's `___errno_location`. Every
+one has the `no-builtins` attribute, so LLVM does not turn its body into a call of itself.
 
-import pathlib
+The rest is upstream C, fetched at pinned versions: Doug Lea's dlmalloc (malloc.c 2.8.6, configured by its macros
+for `sbrk` alone: no mmap, no trimming, 64 KiB pages, no stats, no locks, `ABORT` a trap) and musl's (v1.2.5) libm
+functions LLVM lowers to library calls, its `strtod` and what they use. musl has no wasm32 architecture: its
+architecture headers are generated here from the llvm target's `arch` (the address-sized integers' width and range;
+the floating types from the compiler's own predefined macros), `bits/alltypes.h` by musl's own
+`tools/mkalltypes.sed` in the build, and the system call headers declare no call (the browser has none).
 
+`files` maps each path under `crt/` to its bytes: the sources and headers, the generated headers and `crt/build.sh`,
+which (run as `sh crt/build.sh CC TARGET...` in the build's directory after `ir`, under the triple, is written to
+`crt/crt.ll`) leaves every object in `crt/obj/`: crt.ll stripped of its debug info (its line table would name the
+app's frame sidecar) through `opt` and `llc`, the C files through `CC`.
+
+The heap check's variant compiles dlmalloc under `USE_DL_PREFIX` (`dlmalloc`, `dlfree`, ...) and defines `malloc`,
+`calloc`, `realloc` and `free` in llvm code over them, counting the live blocks in `heap_live` as
+platform-linux-heapcheck.atz does (+1 for a non-null block of `malloc`, `calloc` or `realloc(NULL, n)`, -1 for
+`free` of a non-null pointer and a `realloc(p, 0)` yielding NULL), and exports `heap_live()` to the host: a test
+reads it at its end point. A link-time `--wrap` cannot count dlmalloc: wasm-ld wraps the references inside its own
+object too (its `calloc` calls `malloc`)."""
+
+from .. import target_mb as tm
 from ..eco_mb import p
+from ..libc import libc_core
+from ..llvm.extern import Extern
+from ..llvm.kit import Kit
 
 FILE = "crt-browser.atz"
+FILE_HEAPCHECK = "crt-browser-heapcheck.atz"
 
-# The vendored tree (crt_browser/NOTICE), and its root in the build's directory.
-ROOT = pathlib.Path(__file__).resolve().parent / "crt_browser"
-DIR = "crt"
+MUSL_REPO = "https://git.musl-libc.org/git/musl"
+# v1.2.5
+MUSL_COMMIT = "0784374d561435f7c787a555aeab8ede699ed298"
+DLMALLOC_URL = "https://gee.cs.oswego.edu/pub/misc/malloc-2.8.6.c"
+DLMALLOC_SHA256 = "103602c3fcbe200d5e257cdd7353d84bcc033d887bea3b245321319bf5401f47"
 
-# The C file the allocator's configuration includes rather than compiling it.
-INCLUDED = "dlmalloc/src/malloc.c"
-
-MUSL = DIR + "/libc-top-half/musl"
-CFLAGS = [
-    "-std=c99",
-    "-D_XOPEN_SOURCE=700",
-    "-DBULK_MEMORY_THRESHOLD=32",
-    "-ffreestanding",
-    "-nostdlibinc",
-    "-I" + DIR + "/browser",
-    "-isystem",
-    DIR + "/include",
-    "-I" + DIR + "/dlmalloc/src",
-    "-I" + MUSL + "/src/include",
-    "-I" + MUSL + "/src/internal",
-    "-I" + MUSL + "/arch/wasm32",
-    "-I" + DIR + "/libc-top-half/headers/private",
-    # musl's style, as musl and wasi-libc compile it
-    "-Wno-parentheses",
-    "-Wno-shift-op-parentheses",
-    "-Wno-bitwise-op-parentheses",
-    "-Wno-logical-op-parentheses",
-    "-Wno-dangling-else",
+MATH = (
+    "sin cos tan sinf cosf tanf exp exp2 expf exp2f log logf pow powf fmod fmodf atan2 atan hypot __sin __cos __tan"
+    " __rem_pio2 __rem_pio2_large __sindf __cosdf __tandf __rem_pio2f exp_data exp2f_data log_data logf_data pow_data"
+    " powf_data __math_oflow __math_uflow __math_xflow __math_invalid __math_divzero __math_oflowf __math_uflowf"
+    " __math_xflowf __math_invalidf __math_divzerof scalbn scalbnl fmodl copysignl fabsl __fpclassifyl"
+).split()
+# musl's translation units: the libm functions, strtod and its scanner (over a string as a FILE)
+MUSL_SOURCES = [f"src/math/{f}.c" for f in MATH] + [
+    "src/stdlib/strtod.c",
+    "src/internal/floatscan.c",
+    "src/internal/shgetc.c",
+    "src/stdio/__uflow.c",
+    "src/stdio/__toread.c",
+]
+# the headers they and dlmalloc include, and what bits/alltypes.h is made from
+MUSL_HEADERS = [
+    "arch/generic/bits/errno.h",
+    "arch/generic/bits/limits.h",
+    "arch/generic/fp_arch.h",
+    *[f"include/{h}.h" for h in "alloca ctype endian errno features float limits math stdint stdio stdlib".split()],
+    *[f"include/{h}.h" for h in "string strings unistd sys/syscall sys/types sys/select".split()],
+    *[f"src/include/{h}.h" for h in "errno features stdio stdlib string unistd".split()],
+    *[f"src/internal/{h}.h" for h in "floatscan libm shgetc stdio_impl syscall".split()],
+    *[f"src/math/{h}.h" for h in "exp2f_data exp_data log_data logf_data pow_data powf_data".split()],
+    "tools/mkalltypes.sed",
+    "include/alltypes.h.in",
 ]
 
+GEN = "crt/gen"
+# musl's flags for clang (its configure's), its include order: the architecture's, the generic ones, the internal and
+# then the installed headers
+CFLAGS = [
+    "-std=c99",
+    "-nostdinc",
+    "-ffreestanding",
+    "-fno-strict-aliasing",
+    "-D_XOPEN_SOURCE=700",
+    f"-I{GEN}/arch",
+    "-Icrt/musl/arch/generic",
+    "-Icrt/musl/src/include",
+    "-Icrt/musl/src/internal",
+    f"-I{GEN}/obj/include",
+    "-Icrt/musl/include",
+    "-w",
+    "-Qunused-arguments",
+    "-Wno-pointer-to-int-cast",
+    *[
+        "-Werror=" + w
+        for w in "implicit-function-declaration implicit-int pointer-sign pointer-arith int-conversion".split()
+        + ["incompatible-pointer-types"]
+    ],
+]
+# dlmalloc's configuration (its documented macros; sbrk is a BSD interface in musl's unistd.h)
+DLMALLOC_FLAGS = [
+    "-D_BSD_SOURCE",
+    "-DHAVE_MMAP=0",
+    "-DHAVE_MREMAP=0",
+    "-DMORECORE_CANNOT_TRIM",
+    "-DNO_MALLOC_STATS=1",
+    "-DLACKS_TIME_H",
+    "-DLACKS_SYS_PARAM_H",
+    "-Dmalloc_getpagesize=65536",
+    "-DABORT=__builtin_trap()",
+]
+PAGE = 65536
+ENOMEM = 12
+HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
-def _files():
-    """The vendored files' paths (relative to `ROOT`), sorted."""
-    return sorted(f.relative_to(ROOT).as_posix() for f in ROOT.rglob("*") if f.is_file())
+
+def _script(heapcheck):
+    def q(arg):
+        return "'" + arg + "'"
+
+    lines = [
+        "set -eu",
+        'cc="$1"',
+        "shift",
+        f"mkdir -p crt/obj {GEN}/obj/include/bits",
+        f"sed -f crt/musl/tools/mkalltypes.sed {GEN}/arch/bits/alltypes.h.in crt/musl/include/alltypes.h.in"
+        f" > {GEN}/obj/include/bits/alltypes.h",
+        "opt -O2 --strip-debug crt/crt.ll -o crt/obj/crt.bc",
+        "llc -O2 -filetype=obj crt/obj/crt.bc -o crt/obj/crt.o",
+    ]
+    flags = " ".join(q(f) for f in CFLAGS)
+    for src in MUSL_SOURCES:
+        obj = "musl-" + src.removeprefix("src/").replace("/", "-").removesuffix(".c") + ".o"
+        lines.append(f'"$cc" "$@" {flags} -c {q("crt/musl/" + src)} -o {q("crt/obj/" + obj)}')
+    dl = DLMALLOC_FLAGS + (["-DUSE_DL_PREFIX"] if heapcheck else [])
+    lines.append(f'"$cc" "$@" {flags} {" ".join(q(f) for f in dl)} -c crt/dlmalloc/malloc.c -o crt/obj/dlmalloc.o')
+    return "\n".join(lines) + "\n"
 
 
-def _text(f):
-    """The text of the vendored file `f`."""
-    return (ROOT / f).read_text(encoding="utf-8")
-
-
-def module(e):
-    files = _files()
-    sources = [f for f in files if f.endswith(".c") and f != INCLUDED]
+def _headers(e):
+    """The generated architecture headers, (path under crt/gen, text expression)."""
+    arch = e.fld(e.v("llvm"), "arch")
+    bits = e.to_str(e.fld(arch, "usize", "bits"))
+    is32 = e.eq(e.fld(arch, "usize", "bits"), e.int_of(32))
+    alltypes = e.cat(
+        # the address-sized integer is `long` (ILP32 and LP64 alike), as clang's size_t
+        e.s("#define _Addr long\n#define _Int64 long long\n#define _Reg long\n\n#define __BYTE_ORDER 1234\n"),
+        e.s("#define __LONG_MAX "),
+        e.to_str(e.mb.as_(e.fld(arch, "isize", "max"), e.mb.types_int())),
+        e.s("L\n\n#ifndef __cplusplus\nTYPEDEF __WCHAR_TYPE__ wchar_t;\n#endif\n\n"),
+        e.s("TYPEDEF float float_t;\nTYPEDEF double double_t;\n\n"),
+        e.s("TYPEDEF struct { long long __ll; long double __ld; } max_align_t;\n"),
+    )
+    float_h = "".join(
+        f"#define {m} __{c}__\n"
+        for m, c in [
+            ("FLT_EVAL_METHOD", "FLT_EVAL_METHOD"),
+            ("LDBL_TRUE_MIN", "LDBL_DENORM_MIN"),
+            *[(f"LDBL_{x}", f"LDBL_{x}") for x in "MIN MAX EPSILON MANT_DIG MIN_EXP MAX_EXP DIG MIN_10_EXP".split()],
+            ("LDBL_MAX_10_EXP", "LDBL_MAX_10_EXP"),
+            ("DECIMAL_DIG", "DECIMAL_DIG"),
+        ]
+    )
+    fast = "".join(f"typedef {s}int32_t {s}int_fast{n}_t;\n" for s in ["", "u"] for n in [16, 32]) + "".join(
+        f"#define {s}INT_FAST{n}_{lim} {s}INT32_{lim}\n"
+        for s, lim in [("", "MIN"), ("", "MAX"), ("U", "MAX")]
+        for n in [16, 32]
+    )
+    limits = [("INTPTR_MIN", "INT", "MIN"), ("INTPTR_MAX", "INT", "MAX"), ("UINTPTR_MAX", "UINT", "MAX")]
+    limits += [("PTRDIFF_MIN", "INT", "MIN"), ("PTRDIFF_MAX", "INT", "MAX"), ("SIZE_MAX", "UINT", "MAX")]
+    stdint = e.cat(e.s(fast), *[e.cat(e.s(f"#define {m} {t}"), bits, e.s(f"_{lim}\n")) for m, t, lim in limits])
+    posix = e.if_else(
+        is32,
+        e.dstr("#define _POSIX_V6_ILP32_OFFBIG 1\n#define _POSIX_V7_ILP32_OFFBIG 1\n"),
+        e.dstr("#define _POSIX_V6_LP64_OFF64 1\n#define _POSIX_V7_LP64_OFF64 1\n"),
+    )
+    syscalls = "".join(f"long __syscall{n}(long{', long' * n});\n" for n in range(7))
     return [
+        ("arch/bits/alltypes.h.in", alltypes),
+        ("arch/bits/float.h", e.s(float_h)),
+        ("arch/bits/stdint.h", stdint),
+        ("arch/bits/posix.h", posix),
+        ("arch/syscall_arch.h", e.s(syscalls)),
+        ("obj/include/bits/syscall.h", e.s("")),
+    ]
+
+
+def _bytes_t(e):
+    return e.call(e.mb.types_array(), e.mb.types_byte())
+
+
+def _read(e, file):
+    """The bytes of the imported file `file` (opened and read in one expression)."""
+    return e.seq(
+        e.let("f", file),
         e.ret(
-            e.rec(
-                p(
-                    "files",
-                    e.map_new(
-                        e.mb.types_string(),
-                        e.mb.types_string(),
-                        *[p(DIR + "/" + f, e.s(_text(f))) for f in files],
-                    ),
+            e.mb.as_(
+                e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len")))),
+                _bytes_t(e),
+            )
+        ),
+    )
+
+
+def module(e, heapcheck):
+    k = Kit(e)
+    top = []
+    k.bind(top)
+    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
+    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
+    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    width = e.to_str(e.fld(e.v("llvm"), "arch", "usize", "bits"))
+    intrinsics = [
+        ("i_memcpy", e.cat(e.s("llvm.memcpy.p0.p0.i"), width), ["pv", "pv", "usize", "i1"], "void"),
+        ("i_memmove", e.cat(e.s("llvm.memmove.p0.p0.i"), width), ["pv", "pv", "usize", "i1"], "void"),
+        ("i_memset", e.cat(e.s("llvm.memset.p0.i"), width), ["pv", "i8", "usize", "i1"], "void"),
+        ("i_fmin", e.s("llvm.minimumnum.f64"), ["f64", "f64"], "f64"),
+        ("i_fmax", e.s("llvm.maximumnum.f64"), ["f64", "f64"], "f64"),
+    ]
+    for op in ["sqrt", "floor", "ceil", "fabs"]:
+        for t in ["f64", "f32"]:
+            intrinsics.append((f"i_{op}_{t}", e.s(f"llvm.{op}.{t}"), [t], t))
+    if heapcheck:
+        for name in HEAP_FNS:
+            ex = next(x for x in libc_core.EXTERNS if x.name == name)
+            intrinsics.append(("dl" + name, e.s("dl" + name), ex.params, ex.ret))
+    for name, sym, params, ret in intrinsics:
+        top.append(
+            e.let(
+                name,
+                e.call(
+                    k.llvm("extern_fn"),
+                    e.rec(p("name", sym), p("ty", k.fn_t(["t_" + t for t in params], "t_" + ret)), p("libs", e.tup())),
                 ),
-                p("sources", e.str_list(*[e.s(DIR + "/" + f) for f in sources])),
-                p("cflags", e.str_list(*[e.s(flag) for flag in CFLAGS])),
             )
         )
+    k.global_(top, "errno", "t_i32")
+    if heapcheck:
+        k.global_(top, "heap_live", "t_i32")
+    v = e.v
+    no = k.b(False)
+    i, n = v("i"), v("n")
+
+    def byte_loop(label, *body):
+        """`i` (usize) from 0 while the loop runs: `body` per byte, then the next."""
+        return [
+            e.let("i", k.num(0, "t_usize")),
+            k.loop(label, *body, k.set(i, k.add(i, e.n(1)))),
+        ]
+
+    def minus_one():
+        return tm.conv(e, k.lof("llvm", "int_to_ptr"), k.num(-1, "t_isize"), k.lo("t_pv"))
+
+    fns = [
+        ("memcpy", ["d", "s", "n"], [k.call("i_memcpy", v("d"), v("s"), n, no), k.ret(v("d"))]),
+        ("memmove", ["d", "s", "n"], [k.call("i_memmove", v("d"), v("s"), n, no), k.ret(v("d"))]),
+        ("memset", ["d", "c", "n"], [k.call("i_memset", v("d"), k.wrap(v("c"), "t_i8"), n, no), k.ret(v("d"))]),
+        (
+            "memcmp",
+            ["a", "b", "n"],
+            [
+                e.let("pa", k.cast(v("a"), "t_pu8")),
+                e.let("pb", k.cast(v("b"), "t_pu8")),
+                *byte_loop(
+                    "l",
+                    k.if_(k.ge(i, n), k.brk("l")),
+                    e.let("x", k.numc(k.at(v("pa"), i), "t_i32")),
+                    e.let("y", k.numc(k.at(v("pb"), i), "t_i32")),
+                    k.if_(k.ne(v("x"), v("y")), k.ret(k.sub(v("x"), v("y")))),
+                ),
+                k.ret(k.i32(0)),
+            ],
+        ),
+        (
+            "strlen",
+            ["s"],
+            byte_loop("l", k.if_(k.eq(k.at(v("s"), i), e.n(0)), k.ret(i))),
+        ),
+        ("fmin", ["x", "y"], [k.ret(k.call("i_fmin", v("x"), v("y")))]),
+        ("fmax", ["x", "y"], [k.ret(k.call("i_fmax", v("x"), v("y")))]),
     ]
+    for op in ["sqrt", "floor", "ceil", "fabs"]:
+        for t, suffix in [("f64", ""), ("f32", "f")]:
+            if any(x.name == op + suffix for x in libc_core.EXTERNS):
+                fns.append((op + suffix, ["x"], [k.ret(k.call(f"i_{op}_{t}", v("x")))]))
+    types = {x.name: x for x in libc_core.EXTERNS}
+    types["sbrk"] = Extern("sbrk", ["isize"], "pv", False)
+    types["___errno_location"] = Extern("___errno_location", [], "pi32", False)
+    fns += [
+        (
+            "sbrk",
+            ["n"],
+            [
+                k.if_(k.lt(n, e.n(0)), k.ret(minus_one())),
+                k.if_(k.ne(k.rem(n, e.n(PAGE)), e.n(0)), k.trap()),
+                e.let("old", e.call(k.lof("wasm32", "memory_grow"), e.tup(k.i32(0), k.div(n, e.n(PAGE))))),
+                k.if_(
+                    k.eq(v("old"), k.num(-1, "t_isize")),
+                    k.set(k.at(k.gptr("errno")), k.i32(ENOMEM)),
+                    k.ret(minus_one()),
+                ),
+                k.ret(tm.conv(e, k.lof("llvm", "int_to_ptr"), k.mul(v("old"), e.n(PAGE)), k.lo("t_pv"))),
+            ],
+        ),
+        ("___errno_location", [], [k.ret(k.gptr("errno"))]),
+    ]
+    if heapcheck:
+        live = k.at(k.gptr("heap_live"))
+
+        def count(delta):
+            return k.set(live, k.add(live, e.n(delta)))
+
+        fns += [
+            (
+                "malloc",
+                ["n"],
+                [e.let("r", k.call("dlmalloc", n)), k.if_(k.not_(k.is_null(v("r"))), count(1)), k.ret(v("r"))],
+            ),
+            (
+                "calloc",
+                ["n", "size"],
+                [
+                    e.let("r", k.call("dlcalloc", n, v("size"))),
+                    k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                    k.ret(v("r")),
+                ],
+            ),
+            (
+                "realloc",
+                ["q", "n"],
+                [
+                    e.let("r", k.call("dlrealloc", v("q"), n)),
+                    k.if_else(
+                        k.is_null(v("q")),
+                        k.if_(k.not_(k.is_null(v("r"))), count(1)),
+                        k.if_(k.and_(k.is_null(v("r")), k.eq(n, e.n(0))), count(-1)),
+                    ),
+                    k.ret(v("r")),
+                ],
+            ),
+            ("free", ["q"], [k.if_(k.not_(k.is_null(v("q"))), count(-1)), k.call("dlfree", v("q"))]),
+        ]
+    for name, params, body in fns:
+        ex = types[name]
+        top.append(
+            e.let(
+                "d_" + name,
+                e.call(
+                    k.llvm("export_attrs_fn"),
+                    e.rec(
+                        p("mod", v("m")),
+                        p("name", e.s(name)),
+                        p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
+                        p("ty", k.fn_t(["t_" + t for t in ex.params], "t_" + ex.ret)),
+                        p("body", e.stage(k.fn_body(body))),
+                        p("attrs", e.s('"no-builtins"')),
+                    ),
+                ),
+            )
+        )
+    if heapcheck:
+        top.append(
+            e.let(
+                "d_heap_live",
+                e.call(
+                    e.fld(v("wasm32"), "export_host_fn"),
+                    e.rec(
+                        p("mod", v("m")),
+                        p("name", e.s("heap_live")),
+                        p("params", e.list_new(e.mb.types_string())),
+                        p("ty", k.fn_t([], "t_i32")),
+                        p("body", e.stage(k.fn_body([k.ret(live)]))),
+                    ),
+                ),
+            )
+        )
+    top.append(e.let("render", tm.module_must(e, e.call_m0(v("m"), "render"))))
+    utf8 = e.mb.eval_str_utf8()
+    entries = [p("crt/build.sh", e.call(utf8, e.s(_script(heapcheck))))]
+    entries += [p(f"{GEN}/{path}", e.call(utf8, text)) for path, text in _headers(e)]
+    musl = e.import_git("musl", MUSL_REPO, MUSL_COMMIT)
+    for path in MUSL_SOURCES + MUSL_HEADERS:
+        entries.append(p("crt/musl/" + path, _read(e, e.fld(musl, *path.split("/")))))
+    entries.append(p("crt/dlmalloc/malloc.c", _read(e, e.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))))
+    top.append(
+        e.ret(
+            e.rec(
+                p("ir", e.fld(v("render"), "ir")),
+                p("files", e.map_new(e.mb.types_string(), _bytes_t(e), *entries)),
+            )
+        )
+    )
+    return top

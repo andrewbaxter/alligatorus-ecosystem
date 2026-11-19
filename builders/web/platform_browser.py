@@ -7,19 +7,22 @@ it as an ES module instead (no index.html): main.js exports `start({root, host, 
 the wasm module's `host_module` from `host.imports`, instantiates the wasm at the URL `wasm`, calls
 `host.attach(instance)` and then `_start(root)` with an owned handle of the element `root`.
 
-The build compiles the browser's C runtime (crt-browser.atz: the C library's core, libc-core.atz, with no import)
-and the llvm module's IR, under the triple and its data layout, with the unwrapped clang (`CC`: the host's `clang`
-is a wrapper adding the host C library's headers and objects) for `wasm32-unknown-unknown` with no C library
-(`-nostdlib`), and links them with wasm-ld and compiler-rt's wasm32 builtins (the runtime's `strtod` scans in
-`long double`, which wasm32's is f128, whose arithmetic is compiler-rt's), found on the link path the environment
-gives (`LIBRARY_PATH`, which clang's wasm32 driver does not read itself). The module has no entry (the loader calls
+The build builds the browser's C runtime (crt-browser.atz: the C library's core, libc-core.atz, with no import; its
+`crt/build.sh`) and compiles the llvm module's IR, both under the triple and its data layout, with the host's `clang`
+for `wasm32-unknown-unknown` (`CC`: the C runtime's files are freestanding, `-nostdinc`, so the wrapper's host
+headers are never searched), and links them with `wasm-ld` itself (the host clang's wrapper would hand the link the
+host's dynamic linker) and compiler-rt's wasm32 builtins (musl's `strtod` scans in `long double`, which wasm32's is
+f128, whose arithmetic is compiler-rt's), found on the link path the environment gives (`LIBRARY_PATH`). The heap
+check's layer (platform-browser-heapcheck.atz, the test layer of every browser app but the production ones: the
+`heapcheck` variant) links crt-browser-heapcheck.atz instead, whose `heap_live()` export counts the app's live heap
+blocks, and compiles the IR through `opt -O2` with the heap functions disabled as library functions and `llc` (as
+platform-linux-heapcheck.atz does: knowing them, the optimizer deletes an allocation nothing reads, and the leak with
+it). The module has no entry (the loader calls
 `__wasm_call_ctors`, the static constructors wasm-ld gathers, then `_start`); its imports are the host's alone (the
 `webidl` ones), the function table exported (`__indirect_function_table`: the host calls callbacks through it).
 Aggregate results cross as multiple values (`experimental-mv`, the only ABI under which LLVM lowers a struct
 return to multivalue): the host is JS, where an import or export returning an aggregate returns several wasm
-results, an iterable, instead of writing it to linear memory through a pointer. `--no-wasm-opt`: the driver would
-otherwise run binaryen's `wasm-opt` over the linked module when it is on PATH, which rejects (and would rewrite) the
-DWARF 5 line table. The module keeps its DWARF line
+results, an iterable, instead of writing it to linear memory through a pointer. The module keeps its DWARF line
 table, whose lines are frame indices plus one; srcmap-wasm.atz then turns that table into the map (a segment per row
 at the row's offset in the module: the code section's payload offset plus the row's address; a row of another file,
 of line 0 or ending a sequence ends a range), strips the DWARF and names the map in the module's `sourceMappingURL`
@@ -47,19 +50,11 @@ TABLE = "__indirect_function_table"
 # The triple's data layout (clang's for wasm32-unknown-unknown).
 DATA_LAYOUT = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
 
-# The compiler driver (see the module's doc), the target, and the link's arguments before the input.
-CC = "clang-21"
-TARGET = ["--target=wasm32-unknown-unknown", "-nostdlib", "-O2"]
-LINK_ARGS = [
-    "--no-wasm-opt",
-    "-Wl,--no-entry",
-    "-Wl,--export-table",
-    "-Wl,--export=__wasm_call_ctors",
-    "-Xclang",
-    "-target-abi",
-    "-Xclang",
-    "experimental-mv",
-]
+# The compiler driver (see the module's doc) and the target.
+CC = "clang"
+TARGET = ["--target=wasm32-unknown-unknown", "-O2"]
+# The heap functions the heap check's optimizer does not know as library functions.
+HEAP_FNS = ["malloc", "calloc", "realloc", "free"]
 
 # The libraries the link takes after the module: compiler-rt's builtins.
 RUNTIME_LIBS = ["clang_rt.builtins-wasm32"]
@@ -67,16 +62,22 @@ RUNTIME_LIBS = ["clang_rt.builtins-wasm32"]
 # The entry point the loader calls.
 ENTRY = "_start"
 
-# The build (`sh -c`, its arguments the driver, then the link's arguments and libraries; the runtime's sources and
-# flags in the environment): the runtime's translation units compiled (`-c`: each object named after its source,
-# in the build's directory), then app.ll and them linked into linked.wasm, `-L` each directory of `LIBRARY_PATH`.
+# The build (`sh -c`, its arguments the driver, then the link's libraries; the target in the environment): the C
+# runtime's objects (crt/build.sh), app.ll's object, then them linked into linked.wasm, `-L` each directory of
+# `LIBRARY_PATH`. The app's IR compiled by the driver, or (the heap check) by `opt` and `llc`.
+APP_CC = '"$cc" $TARGET -Xclang -target-abi -Xclang experimental-mv -c app.ll -o app.o'
+APP_HEAPCHECK = (
+    "opt -O2 " + " ".join("-disable-builtin=" + f for f in HEAP_FNS) + " app.ll -o app.bc\n"
+    "llc -O2 -filetype=obj -target-abi=experimental-mv app.bc -o app.o"
+)
 LINK = r"""set -eu
 cc="$1"
 shift
-"$cc" $TARGET -c $CRT_CFLAGS $CRT_SOURCES
+sh crt/build.sh "$cc" $TARGET
+{app}
 dirs=""
-for d in $(printf '%s' "${LIBRARY_PATH:-}" | tr ':' ' '); do dirs="$dirs -L$d"; done
-"$cc" $TARGET $dirs "$@" app.ll ./*.o -o linked.wasm
+for d in $(printf '%s' "${{LIBRARY_PATH:-}}" | tr ':' ' '); do dirs="$dirs -L$d"; done
+wasm-ld --no-entry --export-table --export=__wasm_call_ctors $dirs app.o crt/obj/*.o "$@" -o linked.wasm
 """
 
 # The linked module's map, named in it by its sourceMappingURL, and the map's one source (the frame sidecar).
@@ -143,9 +144,10 @@ def _declare(e, body, start_params):
         body.append(e.let(g, jsc(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
 
 
-def _exec_files(e, body, triple):
+def _exec_files(e, body, triple, heapcheck):
     """Runs `LINK` over `arg` and the C runtime (`crt`) into `r`, the run whose dir holds linked.wasm."""
-    body.append(e.let("args", e.str_list(e.s("-c"), e.s(LINK), e.s("sh"), e.s(CC), *[e.s(arg) for arg in LINK_ARGS])))
+    link = LINK.format(app=APP_HEAPCHECK if heapcheck else APP_CC)
+    body.append(e.let("args", e.str_list(e.s("-c"), e.s(link), e.s("sh"), e.s(CC))))
     body.append(e.foreach(e.fld(e.v("arg"), "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l")))))
     for lib in RUNTIME_LIBS:
         body.append(tm.push(e, e.v("args"), e.s("-l" + lib)))
@@ -159,6 +161,12 @@ def _exec_files(e, body, triple):
                     "app.ll",
                     e.call(e.mb.eval_str_utf8(), driver.ir_of(e, triple, DATA_LAYOUT, e.fld(e.v("arg"), "ir"))),
                 ),
+                e.p(
+                    "crt/crt.ll",
+                    e.call(
+                        e.mb.eval_str_utf8(), driver.ir_of(e, triple, DATA_LAYOUT, e.lower(e.fld(e.v("crt"), "ir")))
+                    ),
+                ),
             ),
         )
     )
@@ -169,7 +177,7 @@ def _exec_files(e, body, triple):
             e.call_m(
                 e.v("files"),
                 "put",
-                e.tup(e.fld(e.v("f"), "key"), e.call(e.mb.eval_str_utf8(), e.fld(e.v("f"), "value"))),
+                e.tup(e.fld(e.v("f"), "key"), e.fld(e.v("f"), "value")),
             ),
         )
     )
@@ -187,8 +195,6 @@ def _exec_files(e, body, triple):
                             e.mb.types_string(),
                             e.mb.types_string(),
                             e.p("TARGET", e.s(" ".join(TARGET))),
-                            e.p("CRT_CFLAGS", e.join(e.lower(e.fld(e.v("crt"), "cflags")), " ")),
-                            e.p("CRT_SOURCES", e.join(e.lower(e.fld(e.v("crt"), "sources")), " ")),
                         ),
                     ),
                     e.p("files", e.v("files")),
@@ -199,10 +205,10 @@ def _exec_files(e, body, triple):
     )
 
 
-def _assemble(e, body, triple):
+def _assemble(e, body, triple, heapcheck):
     """Assembles the module (`arg`) into `wasm_bytes` and its map `wasm_map`: the linked module read back and handed
     to srcmap-wasm.atz."""
-    _exec_files(e, body, triple)
+    _exec_files(e, body, triple, heapcheck)
     body.append(e.let("linked_f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("linked.wasm"))))
     linked = e.call_m(
         e.v("linked_f"),
@@ -397,14 +403,14 @@ def _arg_t(e, *extra):
     )
 
 
-def module(e, triple):
+def module(e, triple, heapcheck=False):
     top = []
     top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
     top.append(e.let("target", e.import_local("llvm", "llvm-ir-22.atz")))
     top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-js.atz")))
     top.append(e.let("srcmap_wasm", e.import_local("srcmap_wasm", srcmap_wasm.FILE)))
-    top.append(e.let("crt", e.import_local("crt", crt_browser.FILE)))
+    top.append(e.let("crt", e.import_local("crt", crt_browser.FILE_HEAPCHECK if heapcheck else crt_browser.FILE)))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     fn_fields = [
@@ -437,7 +443,7 @@ def module(e, triple):
     body = []
     _module(e, body)
     _declare(e, body, [])
-    _assemble(e, body, triple)
+    _assemble(e, body, triple, heapcheck)
     _glue(e, body)
     body.append(e.let("ready", _ready(e, "ready", ["r"], [], [], e.tup())))
     body.append(
@@ -485,7 +491,7 @@ def module(e, triple):
     mbody = []
     _module(e, mbody)
     _declare(e, mbody, [e.lower(e.fld(e.v("js"), "number"))])
-    _assemble(e, mbody, triple)
+    _assemble(e, mbody, triple, heapcheck)
     _glue(e, mbody)
     # `start({root, host, wasm})`: `host.imports` become the imports of the module `host_module`, the wasm at the
     # URL `wasm` is instantiated, then `ready` (bound to the options: `host.attach(instance)`, then `_start` with an
