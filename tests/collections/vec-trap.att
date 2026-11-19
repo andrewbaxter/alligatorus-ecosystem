@@ -1,5 +1,5 @@
 {
-  "module": "../../code/collections/vec-trap.atz",
+  "module": "../../code/collections/vec-trap-x86_64-unknown-linux-gnu.atz",
   "mode": "run",
   "stdout": "",
   "status": 132

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/enum-test-err-set-wasm32-unknown-wasi.atz",
+  "mode": "build_fail"
+}

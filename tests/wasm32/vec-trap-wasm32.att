@@ -1,0 +1,6 @@
+{
+  "module": "../../code/collections/vec-trap-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 134
+}

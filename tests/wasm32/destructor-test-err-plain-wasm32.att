@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/destructor-test-err-plain-wasm32-unknown-wasi.atz",
+  "mode": "build_fail"
+}
