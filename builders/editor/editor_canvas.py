@@ -696,7 +696,7 @@ def module(e):
             k.call("g_attach", glv, prog, v("sh")),
         ]
 
-    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", e.ret(c("scale")))
+    k.dep(x, "cv_scale", ["cv"], ["cv_ref"], "t_f64", e.ret(k.val(c("scale"), "t_f64")))
     # The area captures the pointer of `ev` (a child's drag goes on outside the area).
 
     # world to CSS pixels of the area

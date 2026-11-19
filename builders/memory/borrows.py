@@ -463,7 +463,7 @@ def lb(e, kind, under, owned, declared, origin, path, held, level=None, loans=No
     )
 
 
-def _reserve(e, gen, root, path):
+def reserve(e, gen, root, path):
     """Expression: a new reservation (a shared borrow registered unchecked) of `path` of `root` in `gen`; its id."""
     return e.call_m(
         tr(e),
@@ -618,6 +618,12 @@ def _unreserve(e, origin, held):
             )
         ),
     )
+
+
+def reservation_end(e, typ):
+    """Statement: the reservation the borrow type `typ` holds ends (nothing when it holds none): its value is consumed
+    by host code deriving another borrow from its provenance (which registers its own when bound)."""
+    return _unreserve(e, lb_acc(e, typ, "origin"), lb_acc(e, typ, "held"))
 
 
 def is_output(e, io_level):
@@ -1489,7 +1495,7 @@ def _host_fns(e, x):
                         "hn",
                         e.opt_some(
                             int_t(e),
-                            _reserve(
+                            reserve(
                                 e,
                                 e.call_m(tr(e), "cur_gen", tm.scope_body(e)),
                                 origin_root(e, a(e, "origin")),
@@ -2423,7 +2429,9 @@ def _lborrow(e, x):
         )
     )
     # An argument of a call: a borrow of its place at its kind, registered for the call (checked against the live
-    # borrows, the call's earlier arguments' among them), ended once the call has all its arguments.
+    # borrows, the call's earlier arguments' among them), ended once the call has all its arguments. The reservation
+    # the converted argument holds (an owned binding's reference converted to the parameter reserves it) ends as the
+    # hold takes its place.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2432,6 +2440,7 @@ def _lborrow(e, x):
                 "arg_hold",
                 body(
                     e,
+                    _unreserve(e, in_(e, "origin"), in_(e, "held")),
                     e.let("id", e.call_m(tr(e), "next_id", e.tup())),
                     e.let(
                         "__b",
@@ -2970,8 +2979,8 @@ def _lbb_impl(e, x):
                         "rid",
                         e.if_else(
                             aliased(),
-                            _reserve(e, in_(e, "gen"), origin_root(e, lb_f("origin")), lb_f("path")),
-                            _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e)),
+                            reserve(e, in_(e, "gen"), origin_root(e, lb_f("origin")), lb_f("path")),
+                            reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e)),
                         ),
                     ),
                     e.let("__uvia", e.list_new(int_t(e))),

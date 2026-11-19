@@ -455,7 +455,7 @@ def module(e):
                 v("c"),
                 "_",
                 None,
-                *[p(PCHAN[name], at(v("s"), name, v("j"))) for name in CHANNELS],
+                *[p(PCHAN[name], k.val(at(v("s"), name, v("j")), "opt_f64_t")) for name in CHANNELS],
             )
         ),
     )

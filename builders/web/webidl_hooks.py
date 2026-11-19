@@ -826,6 +826,8 @@ def _cast_ref_types(e, x):
                             loans=borrows.lb_acc(e, e.v("st"), "loans"),
                         ),
                     ),
+                    # the converted argument is consumed: the payload borrow takes its provenance
+                    borrows.reservation_end(e, e.v("st")),
                     *call_result(
                         e,
                         retag_values(
