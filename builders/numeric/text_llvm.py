@@ -9,11 +9,12 @@ i32 range.
 `f64_text(out, x)` appends the shortest text that reads back as the f64 `x`, laid out as ECMAScript's
 `Number.prototype.toString` lays numbers out, as a `str` the same way; a NaN or an infinity has no text (a trap), a
 zero is `0`. C has no shortest round-trip formatter (printf's `%g` takes a precision; the ECMAScript layout needs
-the shortest digits), so the digits are the module's own, the same on every platform: text_digits.py's: Steele & White's free-format generation as Burger & Dybvig state it, over big integers
-of u32 limbs in zeroed globals (`LIMBS` limbs after a count). `f64_parse(s)` reads an f64 from a JSON number's text
-(`-?digits(.digits)?([eE][+-]?digits)?`) as an `option(f64)`: the grammar checked here, the value libc's `strtod`'s
-(libc-core.atz's: correctly rounded) over a NUL-terminated copy; `none` for any other
-text, and for a magnitude past the f64 range (a JSON number cannot be an infinity).
+the shortest digits), so the digits are the module's own, the same on every platform: text_digits.py's: Steele & White's
+free-format generation as Burger & Dybvig state it, over big integers of u32 limbs in zeroed globals (`LIMBS` limbs
+after a count). `f64_parse(s)` reads an f64 from a JSON number's text (`-?digits(.digits)?([eE][+-]?digits)?`) as an
+`option(f64)`: the grammar checked here, the value libc's `strtod`'s (libc-core.atz's: correctly rounded) over a
+NUL-terminated copy; `none` for any other text, and for a magnitude past the f64 range (a JSON number cannot be an
+infinity).
 
 The `str`, buffer and option types are exported (`str_t`, `str_of`, `bytes_t`, `bytes_mut`, `bytes_new`,
 `opt_i32_t`, `opt_i32_some`, `opt_i32_none`, `opt_f64_t`, `opt_f64_some`, `opt_f64_none`); a library's

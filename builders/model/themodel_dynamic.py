@@ -17,9 +17,9 @@ nothing); the set is finished before `build` returns. On a graph `g`:
   function aspect; `g.union_of(variant)` the variant's union type.
 
 `typeof(x)` is the constant function yielding the type of the value `x` (for naming a builtin object's type, which
-no type expression names); `make((g, variant, payload))` is the constant function making a union value: `g` and `variant` are constants (a
-graph and a variant handle lowered into the caller's code), `payload` the payload value (`()` for a variant without
-one); the result is typed by the variant's union.
+no type expression names); `make((g, variant, payload))` is the constant function making a union value: `g` and
+`variant` are constants (a graph and a variant handle lowered into the caller's code), `payload` the payload value (`()`
+for a variant without one); the result is typed by the variant's union.
 """
 
 from .. import target_mb as tm

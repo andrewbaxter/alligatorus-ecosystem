@@ -36,8 +36,8 @@ where the curve is; `ed_key(ed, sm, ev)` removes the selected node on Delete or 
 the active channel is drawn every 4 mm, faded.
 
 `ed_sync(ed, sm)` follows the document and the fits. The splines for later layers, in stroke id order: `ed_count(ed)`,
-`ed_id(ed, i)` (a `usize` count and position), `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any does).
-`ed_draw(ed, cv, alpha)`."""
+`ed_id(ed, i)` (a `usize` count and position), `ed_extent(ed)` (their extent), `ed_version(ed)` (changes whenever any
+does). `ed_draw(ed, cv, alpha)`."""
 
 from ..collections import closure as closure_lib
 from ..eco_mb import p

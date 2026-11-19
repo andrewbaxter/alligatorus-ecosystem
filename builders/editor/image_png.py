@@ -1,13 +1,13 @@
 """image-png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
 row by row.
 
-`png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` (i32, the format's fields; negative traps) RGB8 pixels appended to the `bytes` `out` (editor-types.atz):
-the signature, `IHDR` (8-bit truecolor) and `pHYs` (the resolution: `dpi` as pixels per meter), and yields the
-writer (owned: `pw_t`; it holds no reference to `out`: every call takes the buffer again). `png_row(pw, out, row)`
-adds the next row (a `str` of 3 `w` bytes, top row first): the rows go through a zlib stream of stored deflate
-blocks (each row after its filter byte 0, uncompressed), each block of up to 65535 bytes written as its own `IDAT`
-chunk once full, so the writer holds one block, never the image. `png_end(pw, out)` (taking the writer) writes the
-last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or too few trap.
+`png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` (i32, the format's fields; negative traps) RGB8 pixels appended to
+the `bytes` `out` (editor-types.atz): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the resolution: `dpi` as
+pixels per meter), and yields the writer (owned: `pw_t`; it holds no reference to `out`: every call takes the buffer
+again). `png_row(pw, out, row)` adds the next row (a `str` of 3 `w` bytes, top row first): the rows go through a zlib
+stream of stored deflate blocks (each row after its filter byte 0, uncompressed), each block of up to 65535 bytes
+written as its own `IDAT` chunk once full, so the writer holds one block, never the image. `png_end(pw, out)` (taking
+the writer) writes the last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or too few trap.
 """
 
 from .component import imports, record, trap, use

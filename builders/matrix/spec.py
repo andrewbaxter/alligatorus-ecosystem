@@ -15,9 +15,9 @@ A check runs once per op assignment of the set it runs over (`assignments`), wit
                 whose fields are its methods (`S.m(x)` calls `m` on `x`); an implementation a value with
                 `new(inner)`
 
-A case's functions and declared types are defined once per type `t` a check uses them with. A negative case's checks and functions
-may have a rejected form (`bad`): each assignment of each of its checks makes one module that must fail to build,
-with every rejected form of the case in place of its accepted one; a module of the accepted forms (the case's
+A case's functions and declared types are defined once per type `t` a check uses them with. A negative case's checks and
+functions may have a rejected form (`bad`): each assignment of each of its checks makes one module that must fail to
+build, with every rejected form of the case in place of its accepted one; a module of the accepted forms (the case's
 twin) must pass, so a rejection can't come from anything but the rejected form."""
 
 from collections import namedtuple

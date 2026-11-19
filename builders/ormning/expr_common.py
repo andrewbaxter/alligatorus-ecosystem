@@ -905,7 +905,8 @@ def in_array_check(L, ctx, path):
 
 
 def in_set_check(L, ctx, path, mismatch):
-    """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the error otherwise."""
+    """`in` over a list/subquery: `rb`'s types (`rt_`) checked against `lb`'s (`lt_`) whole or per row; `mismatch()` the
+    error otherwise."""
     e, mb = L.e, L.mb
     return [
         e.let("lt_", e.fld(e.v("lb"), "type")),
@@ -956,7 +957,8 @@ def in_set_check(L, ctx, path, mismatch):
 
 
 def chain_body(L, ctx, path, scope, v, simple_, wrap):
-    """An and/or chain `v`'s elements joined by the let `token` (`wrap(x, b)`: the SQL of the element `x` built as `b`), typed an optional-if-any bool."""
+    """An and/or chain `v`'s elements joined by the let `token` (`wrap(x, b)`: the SQL of the element `x` built as
+    `b`), typed an optional-if-any bool."""
     e = L.e
     return [
         e.let("out", tok(L)),

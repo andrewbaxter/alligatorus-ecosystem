@@ -1,6 +1,6 @@
 """js-decls-test.atz (`decls`) and js-decls-app-test.atz: a declarations module exporting a js object type that refers
-to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it under node), so
-a cyclic declaration crosses a module boundary."""
+to itself (`Node.parent: Node | null`), and an app importing it (tests/javascript/js-decls-app-test.att runs it under
+node), so a cyclic declaration crosses a module boundary."""
 
 from .. import target_mb as tm
 

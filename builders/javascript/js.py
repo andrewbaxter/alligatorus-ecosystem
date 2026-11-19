@@ -10,10 +10,10 @@ what a handle table holds: every js value converts into it with `as`; out of it 
 converts to an array literal), `object{name}` (a nominal object type, identified by its name; `members{object,
 fields, methods}` declares its members, so declarations can refer to each other; `index{object, elem}`, after them,
 makes its values indexed by a number, `o.at(i)` the place `o[i]` as an array's (a typed array); a record with
-exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an untagged union
-whose members have distinct runtime tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T, ...}` (a tagged
-union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{ty, variants}` for a named one that may
-contain itself: `variant{ty, name}` is a variant's constructor, `match` compares the tag; an
+exactly its fields converts to an object literal; a method value keeps its receiver as `this`), `union{k: T, ...}` (an
+untagged union whose members have distinct runtime tags; `match` tests `typeof`/`=== null`/...), `tagged{k: T, ...}` (a
+tagged union, the object `{tag, value}`; `tagged_declare{name}` then `tagged_impl{ty, variants}` for a named one that
+may contain itself: `variant{ty, name}` is a variant's constructor, `match` compares the tag; an
 option is the tagged union of `some` and `none`), `method_ref{object, name}` (an object type's method called with
 the receiver first, `S.m((x, a))` is `x.m(a)`: an interface is an object type with methods) and `impl{name, object,
 inner, methods}` (an implementation of an object type's methods over an inner value, each a staged body compiled to
@@ -39,8 +39,8 @@ A `return` to a block exits with `break`: the block's landing is a marker statem
 the marker is wrapped in a labeled block, `$Ln: { ... }`, as the wat target opens its `block`s. The wrap can take in
 variables the code after the block uses, so they are `var`s (function scoped) rather than block scoped `const`s.
 A block's runtime result is carried to its landing in a variable named after the landing's label (`$Lnv`): each
-exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception to its
-landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
+exit assigns it, the landing reads it. Exceptions: a guarded region is a js `try` whose `catch` transfers the exception
+to its landing's labeled block (`_exc_hooks`, `_try_hook`); panics are `Panic$`, rethrown by every catch.
 
 The module's text is a `jtext`: the lines and, parallel, the source location each maps to (an option: none for
 text with no source location), two primitive lists (a unit of any size exports as a few artifacts); the render
@@ -3361,9 +3361,9 @@ def _array_at_type(e, x):
 
 
 def _array_type(e, x):
-    """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`, `a.pop()` (the
-    last element, which an empty array has not: the caller's to know), and `a.iter()`, a `js.cursor` over it (so
-    `foreach` works); a tuple of elements converts to an array literal."""
+    """`js.array{elem}`: a js Array of `elem`. `a.length` (a number), `a[i]` (an element, a place), `a.push(v)`,
+    `a.pop()` (the last element, which an empty array has not: the caller's to know), and `a.iter()`, a `js.cursor` over
+    it (so `foreach` works); a tuple of elements converts to an array literal."""
     elem = in_(e, "elem")
     _js_type(
         e,

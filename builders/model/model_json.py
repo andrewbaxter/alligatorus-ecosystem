@@ -21,17 +21,17 @@ variant, `range` for a number outside its type, `utf8` for text that is not UTF-
 document, `nan` for a float without a JSON form.
 
 The codec (`codec.new({...})`, made by a layer's `build`) holds the model, the options, `target` (the layer's own
-graph object as a plain object, `types.object`, handed back to its ops as the constant it is), the struct types (`types`) and partials (`partials`: a struct's fields as
-options, what a reader fills) by handle id, the generated `writers` and `readers` (function values: `w((writer,
-value))` and `r((parser, first_event))`, both throwing), the target's `err_t` (a record type of `code` and `detail`
-strings), `int_t` (the int a parser's error event carries) and `str_t` (its string). Every constant function here
-takes the codec, then the layer's ops (a constant record of its functions by name: a generated body lowers the
-layer's record in), then its own arguments. A writer is a value with the methods `null()`, `bool(b)`, `object_begin()`, `object_end()`, `array_begin()`,
-`array_end()` and `text()`; a parser one with `next()`, yielding the events of json.atz by its variant names. The
-ops, each called with one tuple:
-- functions over run-time values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`, `string((w, s))`, `number((w, s))` (a writer piece over a string's
-  text), `text(payload)` (a string, key or number event's payload as a string), `cat((a, b))` (strings joined),
-  `int_text(n)` (an `int_t` as decimal text);
+graph object as a plain object, `types.object`, handed back to its ops as the constant it is), the struct types
+(`types`) and partials (`partials`: a struct's fields as options, what a reader fills) by handle id, the generated
+`writers` and `readers` (function values: `w((writer, value))` and `r((parser, first_event))`, both throwing), the
+target's `err_t` (a record type of `code` and `detail` strings), `int_t` (the int a parser's error event carries) and
+`str_t` (its string). Every constant function here takes the codec, then the layer's ops (a constant record of its
+functions by name: a generated body lowers the layer's record in), then its own arguments. A writer is a value with the
+methods `null()`, `bool(b)`, `object_begin()`, `object_end()`, `array_begin()`, `array_end()` and `text()`; a parser one
+with `next()`, yielding the events of json.atz by its variant names. The ops, each called with one tuple:
+- functions over run-time values (as the ops record's fields: callable once lowered into generated code): `key((w, s))`,
+  `string((w, s))`, `number((w, s))` (a writer piece over a string's text), `text(payload)` (a string, key or number
+  event's payload as a string), `cat((a, b))` (strings joined), `int_text(n)` (an `int_t` as decimal text);
 - constant functions over `(codec, target, ...)`, composing code: `num_text(ref, v)` (a number of the int or float
   ref as JSON number text), `parse_num(ref, s)` (number text as a value of the ref, throwing `type` or `range`),
   `list_new(ref)` (an empty list of the list ref, which has `push` and is iterated by `foreach`), `bytes_new()`,

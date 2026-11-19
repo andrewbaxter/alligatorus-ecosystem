@@ -7,7 +7,8 @@ representation of the place): a field read is the field type's in-place use of t
 component is a mutable borrow of it, a dropping composite one a view again); assigning it drops the element there
 (taken out of the place) and puts the new value; it is never bound and converts to nothing but itself (the element
 stays in its container: its fields are used, or it is moved out through the container's own operations); a view
-itself drops nothing (it has no drop aspect). Every target's composites use it; lifetimes.atz's borrows take one as their own place.
+itself drops nothing (it has no drop aspect). Every target's composites use it; lifetimes.atz's borrows take one as
+their own place.
 """
 
 from .. import target_mb as tm

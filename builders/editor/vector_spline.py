@@ -14,8 +14,8 @@ and the interpolation of the channel over the segment to the next node (`ci`, a 
 `sp_geom_name(g)`/`sp_geom_of_name(s)` and `sp_interp_name(m)`/`sp_interp_of_name(s)` between them and their names (a
 document's).
 Counts, node, segment and channel indices are `usize`s. `sp_count(sp)` is the node count; `sp_push(sp)` (yielding
-its index), `sp_insert(sp, i)` add a zeroed node (at the end, at `i`), `sp_remove(sp, i)` takes one out, `sp_clear(sp)` all, and `sp_copy(dst, src)` makes `dst` a copy of `src` (its
-channel count too).
+its index), `sp_insert(sp, i)` add a zeroed node (at the end, at `i`), `sp_remove(sp, i)` takes one out, `sp_clear(sp)`
+all, and `sp_copy(dst, src)` makes `dst` a copy of `src` (its channel count too).
 
 
 Geometry, chosen per segment: `line`; `catmull`, centripetal Catmull-Rom (through the nodes, from the neighbors);

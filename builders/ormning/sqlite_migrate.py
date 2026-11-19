@@ -256,7 +256,9 @@ def declare(L):
                 L.s(
                     "Sqlite can't "
                     + verb
-                    + " or change constraints on an existing table. Instead create a new table with the desired constraints, copy the data over in the `migrate` callback, then drop the old table in a later version."
+                    + " or change constraints on an existing table. Instead create a new table with the desired"
+                    " constraints, copy the data over in the `migrate` callback, then drop the old table in a later"
+                    " version."
                 ),
             ),
         )
@@ -427,7 +429,8 @@ def declare(L):
                         e.tup(
                             L.new_list("str"),
                             L.cat(
-                                "These schema changes depend on each other and can't be ordered, split them across versions: ",
+                                "These schema changes depend on each other and can't be ordered, split them across"
+                                " versions: ",
                                 L.join(e.v("parts"), ", "),
                             ),
                         ),
@@ -874,10 +877,12 @@ def declare(L):
                             L.new_list(
                                 "str",
                                 L.s(
-                                    "create table if not exists __good_version (rid int primary key, version bigint not null, lock int not null);"
+                                    "create table if not exists __good_version (rid int primary key, version bigint not"
+                                    " null, lock int not null);"
                                 ),
                                 L.s(
-                                    "insert into __good_version (rid, version, lock) values (0, -1, 0) on conflict do nothing;"
+                                    "insert into __good_version (rid, version, lock) values (0, -1, 0) on conflict do"
+                                    " nothing;"
                                 ),
                             ),
                         ),

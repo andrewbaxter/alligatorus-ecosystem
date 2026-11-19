@@ -593,8 +593,8 @@ def _ptr_hash_body(e):
 
 # SipHash-1-3 (the hash aspect of ints and pointers): one 64-bit word under a 128-bit key. The key lives in the
 # module's zeroed `siphash_key` block (an `alloc_dep`), so an app may seed it at startup; the function itself is the
-# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to every
-# builder (`new(cell)`, `child`, the dependency factories); tm.sip_hash_dep reads it from the builder.
+# `siphash13_u64` dependency, one per module: its cell is made by `c_sip_dep` when this module compiles and handed to
+# every builder (`new(cell)`, `child`, the dependency factories); tm.sip_hash_dep reads it from the builder.
 
 
 def _wval_of(e, cve_tp):
@@ -4339,8 +4339,8 @@ def _fn_index_fn(e, x):
     `import{sym, fn, module, name}` and `dep{dep}` (a dependency key's function type is read from the dependency, by
     `h_key_fn{xx, key}`). `h_key_index{xx, loc, key}`
     is the key's index in the current module's table, registered when new: an import is declared in the module, a
-    dependency's cell recorded in the builder's uses (`use_cell`, as a call records it). `h_fn_index{xx, loc, cv}` is both:
-    `{index, fn}`. All throw their errors."""
+    dependency's cell recorded in the builder's uses (`use_cell`, as a call records it). `h_fn_index{xx, loc, cv}` is
+    both: `{index, fn}`. All throw their errors."""
     # The key: a symbol (a defined function, as its symbol and type), an import (declared in the module on use), or
     # a function dependency (defined in the module on use).
     x.append(e.let("wfkey_u", e.call_m0(e.v("d"), "union")))

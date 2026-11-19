@@ -1782,10 +1782,11 @@ def values(e, top):
 
 def tops(e, top):
     """`gen_read_top((codec, scope, src))`: a top level scope's reader body: the input the bytes the borrowed byte
-    slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended; `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a
-    borrow) the root's binding, the scope written into its buffer, which is the result (a new owned byte vec);
-    `gen_proc_read((codec, scope))` a procedure reader's body: the input
-    its parameters `__data`, `__end` and `__pos0` (where it starts), its parameters bound by name (`root_name`)."""
+    slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended;
+    `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a borrow) the root's
+    binding, the scope written into its buffer, which is the result (a new owned byte vec); `gen_proc_read((codec,
+    scope))` a procedure reader's body: the input its parameters `__data`, `__end` and `__pos0` (where it starts), its
+    parameters bound by name (`root_name`)."""
     cf_impl(
         e,
         top,

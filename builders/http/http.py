@@ -70,7 +70,8 @@ does, which lends the borrowed connection for the await):
   stream and shut it down.
 - `body_write(c, data, len, dl)`: `len` (usize) bytes at `data` of the body, written in place (`ex.write_gather`: a
   chunk's size line, its data and CRLF as one write; what the stream does not take at once is copied), so they are
-  free once the call returns (an empty chunked write sends nothing: the empty chunk ends a body). `body_end(c, dl)`: the body complete.
+  free once the call returns (an empty chunked write sends nothing: the empty chunk ends a body). `body_end(c, dl)`: the
+  body complete.
 - `connect(host, port, cap, dl)` -> `conn`: `host` (a NUL-terminated name or address) resolved (`ex.resolve`, within
   the deadline), each address tried in order on a fresh TCP stream until one connects (the last failure's status is
   the `io` error when none does), the connection made with a buffer of `cap` (usize) bytes.

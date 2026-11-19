@@ -1427,8 +1427,8 @@ CASES = [
             ]
         ],
     },
-    # fixes_sqlite, without its last assertion (`good_query_one` erroring on two rows is the crate's Rust runtime, SQLite
-    # returns the rows).
+    # fixes_sqlite, without its last assertion (`good_query_one` erroring on two rows is the crate's Rust runtime,
+    # SQLite returns the rows).
     {
         "name": "fixes_sqlite",
         "versions": SCHEMAS["fixes"],

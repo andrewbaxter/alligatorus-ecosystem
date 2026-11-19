@@ -22,10 +22,10 @@ lowered into an llvm body.
 Internal symbols are minted per module from a hint; only externs and exported functions carry user names (the C
 entry point is a platform layer's export, registry.py `PLATFORMS`). An extern's type (`h_extern_t`) may carry
 further IR attributes of its declaration and metadata (`other`) a use of it adds to the render's meta once (an
-architecture extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function attributes.
-Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of function
-pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name: two
-libraries naming a dependency alike define two items. The module's SipHash key block is reached through
+architecture extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function
+attributes. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of
+function pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name:
+two libraries naming a dependency alike define two items. The module's SipHash key block is reached through
 `mod.siphash_key()`.
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
@@ -34,11 +34,12 @@ ones of the architecture (llvm_arch.py, imported once: the pointer width; export
 that width. The render names neither the target triple nor the data layout (both the triple's): the platform layer
 building it does. Floats are `f32`
 and `f64`; a float type is made from its format, data (`float_fmt`: its bits, IR name, size, integer bound,
-strictness and hex literal layout; `h_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's `f80`). A strict function (`func_strict_fn`, `export_strict_fn`,
-`func_dep_strict`) is `strictfp`: its float operations and conversions are constrained intrinsics (dynamic rounding,
-strict exceptions; `fneg` stays) and its calls `strictfp`, and a strict format's arithmetic and conversions compile
-only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
-the function type `ty`, `indirect` the parameter indices bound to `*m` constraints (their pointee as `elementtype`)."""
+strictness and hex literal layout; `h_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's `f80`).
+A strict function (`func_strict_fn`, `export_strict_fn`, `func_dep_strict`) is `strictfp`: its float operations and
+conversions are constrained intrinsics (dynamic rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and
+a strict format's arithmetic and conversions compile only there. `asm_fn({text, constraints, ty, indirect})` is inline
+asm callable as the function type `ty`, `indirect` the parameter indices bound to `*m` constraints (their pointee as
+`elementtype`)."""
 
 from .. import target_mb as tm
 
@@ -6123,8 +6124,8 @@ def module(e):
             e.p("name", str_(e)),
             e.p("base", ty(e)),
             e.p("libs", e.list_type(str_(e))),
-            # further IR attributes of its declaration (an architecture extension's), and the metadata (`other`) a use of
-            # it adds to the module (once)
+            # further IR attributes of its declaration (an architecture extension's), and the metadata (`other`) a use
+            # of it adds to the module (once)
             e.p("attrs", str_(e)),
             e.p("meta", e.list_type(e.fld(e.v("meta"), "other_t"))),
         ),

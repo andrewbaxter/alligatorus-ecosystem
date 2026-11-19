@@ -18,9 +18,9 @@ a bare pointer; dropping the component removes the listeners first, then drops t
 take the component (`llc_ref`/`llc_mut`). `ll_add(ll, id, name)` adds a layer at the end (the first added is
 selected): its row's listeners are closures sharing the state and capturing the id, so a row knows which layer it is.
 `ll_remove(ll, id)` removes a layer, its row and its entry (the selection moves to the first layer);
-`ll_move(ll, id, to)` moves a layer's row to position `to` (a `usize`; past the last traps). `ll_props(ll, id)` is another owned handle of the
-element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`, `ll_opacity(ll, id)`,
-`ll_selected(ll)` (an option).
+`ll_move(ll, id, to)` moves a layer's row to position `to` (a `usize`; past the last traps). `ll_props(ll, id)` is
+another owned handle of the element for the layer's properties (the element goes with the layer); `ll_visible(ll, id)`,
+`ll_opacity(ll, id)`, `ll_selected(ll)` (an option).
 `ll_sync(ll)` follows the document."""
 
 from ..collections import closure as closure_lib

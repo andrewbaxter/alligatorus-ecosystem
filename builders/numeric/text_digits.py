@@ -1,8 +1,8 @@
 """The shortest-digits formatting of text-llvm.atz: the big integers (`bigint`) and `f64_text` (`f64_text`), over
-the text kit `t` (text_llvm.TextLlvm): its code kit `t.k` and expression builder `t.e`, numbers (`i32`, `i64`, `u32`, `f64`, `wrap`), the big integers' storage
-and places (`storage`, `blk`, `n_of`, `limb`, `bg_t`), the digit buffer and the double's bits (`digit_at`, `fk`,
-`fbits_f64`, `fbits_i64`), the out buffer (`push`, `out_len`, `appended`), `dep`, `ifelse`, `trap`, `ceil` and the
-boolean type `bool_t`.
+the text kit `t` (text_llvm.TextLlvm): its code kit `t.k` and expression builder `t.e`, numbers (`i32`, `i64`, `u32`,
+`f64`, `wrap`), the big integers' storage and places (`storage`, `blk`, `n_of`, `limb`, `bg_t`), the digit buffer and
+the double's bits (`digit_at`, `fk`, `fbits_f64`, `fbits_i64`), the out buffer (`push`, `out_len`, `appended`), `dep`,
+`ifelse`, `trap`, `ceil` and the boolean type `bool_t`.
 
 The digits are Steele & White's free-format generation as Burger & Dybvig state it (exact big-integer arithmetic,
 so the digits are the shortest and the result deterministic), laid out as ECMAScript's `Number.prototype.toString`

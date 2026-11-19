@@ -796,7 +796,8 @@ def declare(L):
                 ),
                 err(
                     L.cat(
-                        "These renames swap names, which can't be done safely in one migration step; rename through a temporary name in an intermediate version instead: ",
+                        "These renames swap names, which can't be done safely in one migration step; rename through a"
+                        " temporary name in an intermediate version instead: ",
                         L.join(e.v("parts"), ", "),
                     )
                 ),
@@ -837,7 +838,8 @@ def declare(L):
                     ),
                     err(
                         L.cat(
-                            "These schema changes depend on each other and MariaDB can only make them together within one table, split them across versions: ",
+                            "These schema changes depend on each other and MariaDB can only make them together within"
+                            " one table, split them across versions: ",
                             L.join(e.v("parts"), ", "),
                         )
                     ),
@@ -1612,7 +1614,8 @@ def declare(L):
                                                 fid,
                                                 " has scale ",
                                                 L.to_s(e.v("sc")),
-                                                ", but MariaDB decimal scales must be at most 38 and at most the precision",
+                                                ", but MariaDB decimal scales must be at most 38 and at most the"
+                                                " precision",
                                             ),
                                         ),
                                     ),
@@ -1834,7 +1837,9 @@ def declare(L):
                                                             e.fld(e.v("ct"), "remote_table"),
                                                             ".",
                                                             L.at(e.v("pr"), 1),
-                                                            " which has no maximum length; MariaDB needs string and bytes fields to have a maximum length (`max_len`) to be used in keys",
+                                                            " which has no maximum length; MariaDB needs string and"
+                                                            " bytes fields to have a maximum length (`max_len`) to be"
+                                                            " used in keys",
                                                         ),
                                                     ),
                                                 ),
@@ -1864,7 +1869,8 @@ def declare(L):
                     L.if_(
                         L.not_(contains(L, e.v("keyed_first"), lambda x: x, e.v("af"))),
                         verr(
-                            "MariaDB requires auto increment fields to be the first field in the primary key or an index, but ",
+                            "MariaDB requires auto increment fields to be the first field in the primary key or an"
+                            " index, but ",
                             e.v("af"),
                             " isn't",
                         ),
@@ -2058,10 +2064,12 @@ def declare(L):
                             L.new_list(
                                 "str",
                                 L.s(
-                                    "create table if not exists `__good_version` (`rid` int primary key, `version` bigint not null, `step` bigint not null, `hash` varchar(16) not null)"
+                                    "create table if not exists `__good_version` (`rid` int primary key, `version`"
+                                    " bigint not null, `step` bigint not null, `hash` varchar(16) not null)"
                                 ),
                                 L.s(
-                                    "insert into `__good_version` (`rid`, `version`, `step`, `hash`) values (0, -1, 0, '') on duplicate key update `rid` = `rid`"
+                                    "insert into `__good_version` (`rid`, `version`, `step`, `hash`) values (0, -1, 0,"
+                                    " '') on duplicate key update `rid` = `rid`"
                                 ),
                             ),
                         ),

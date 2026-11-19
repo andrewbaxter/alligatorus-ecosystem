@@ -5,8 +5,9 @@
 must have values.atz's `size`, `hash` and `eq` aspects; the value type its `size`.
 
 A table is a pointer to a header: keys pointer, values pointer (maps), states pointer (one byte per slot: 0 empty,
-1 full, 2 removed), then `len`, `cap` and `tombs` as `usize` (the triple's; every header cell is pointer-sized). Capacity is a power of two; probing is linear; the table
-rehashes to twice its capacity when full plus removed slots reach three quarters.
+1 full, 2 removed), then `len`, `cap` and `tombs` as `usize` (the triple's; every header cell is pointer-sized).
+Capacity is a power of two; probing is linear; the table rehashes to twice its capacity when full plus removed slots
+reach three quarters.
 
 On a table value: `len` and `cap` are read-only places (readonly.atz); `has(k)` → i1, `remove(k)` → i1 (whether it was
 present), `clear()`; values are stored as themselves and handled through their type's element aspect (values.atz's

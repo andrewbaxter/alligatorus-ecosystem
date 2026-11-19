@@ -15,10 +15,11 @@ strokes). `rec_pointer(rc, ptr)` takes a pointer event (`ptr`, editor-types' `po
 the primary button starts a stroke, moves add samples, and the release puts it in the document and is its id (an
 option; the editor commits then). `rec_sync(rc)` follows the document; `rec_clear(rc)` removes every stroke. Strokes, in
 id order (counts and positions `usize`s): `rec_count(rc)`, `rec_id(rc, i)`, `rec_stamp(rc, i)` (changes whenever
-the stroke does), `rec_has(rc, id)`; a stroke itself is borrowed through the recorder's `strokes` map (`rc.strokes.get(id)`, a
-`stroke_ref` over the place; every `rec_*` takes the recorder as `rc_ref` or `rc_mut`). `rec_draw(rc, cv, alpha)`
-draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' extent (editor-canvas.atz's `rect_opt_t`).
-`rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke `s` (an `opt_f64_t`).
+the stroke does), `rec_has(rc, id)`; a stroke itself is borrowed through the recorder's `strokes` map
+(`rc.strokes.get(id)`, a `stroke_ref` over the place; every `rec_*` takes the recorder as `rc_ref` or `rc_mut`).
+`rec_draw(rc, cv, alpha)` draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' extent
+(editor-canvas.atz's `rect_opt_t`). `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke
+`s` (an `opt_f64_t`).
 """
 
 from ..eco_mb import p

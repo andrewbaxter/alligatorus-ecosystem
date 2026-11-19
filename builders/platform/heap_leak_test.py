@@ -1,7 +1,8 @@
-"""heap-leak-test-<route>.atz: the leaking controls of platform-linux-heapcheck.atz's heap balance check, one per route a
-library allocates through (registry.py `HEAP_LEAK_ROUTES`). Each app makes one value of its route and loses it, so one or more of the library's blocks
-stay live past `main`, and the check must end the run with status 86 (tests/platform). Nothing reads a lost block:
-an optimizer that knows the heap functions deletes such an allocation, and the check would see nothing.
+"""heap-leak-test-<route>.atz: the leaking controls of platform-linux-heapcheck.atz's heap balance check, one per route
+a library allocates through (registry.py `HEAP_LEAK_ROUTES`). Each app makes one value of its route and loses it, so one
+or more of the library's blocks stay live past `main`, and the check must end the run with status 86 (tests/platform).
+Nothing reads a lost block: an optimizer that knows the heap functions deletes such an allocation, and the check would
+see nothing.
 
 - `vec`: an i32 vec (vec-llvm.atz) with an element pushed (its buffer), forgotten (destructor-sys's `forget`);
 - `box`: a box of an i32 (box-llvm.atz), forgotten;

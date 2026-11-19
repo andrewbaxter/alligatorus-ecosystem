@@ -2,8 +2,8 @@
 module, the function types, the exports of the setup level, the process exit, a check that counts or prints, the
 `_start`/`main` export and the build), so a test module holds only its own types, functions and checks.
 
-A WASI app exits with its count of failed checks (`fails_check`); an llvm app does too, printing `fail N` per failed check
-(`llvm_check`) and exits 0. Both are two-level modules: `setup` (lowered into `k`) binds the target, the module
+A WASI app exits with its count of failed checks (`fails_check`); an llvm app does too, printing `fail N` per failed
+check (`llvm_check`) and exits 0. Both are two-level modules: `setup` (lowered into `k`) binds the target, the module
 and the types, `top` the dependencies and the body."""
 
 import itertools

@@ -13,10 +13,10 @@ place and never copied) and yields `{value, pos}` (the value and where it ended 
 everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
 its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
 `write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
-`iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)` -> a new owned byte
-vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct
-or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
-`read((codec, prefix, src))` -> `{value, pos}` (`src` a byte slice) and `write((codec, prefix, v))` -> a new
+`iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)`
+-> a new owned byte vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow
+types, a struct or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant
+functions `read((codec, prefix, src))` -> `{value, pos}` (`src` a byte slice) and `write((codec, prefix, v))` -> a new
 owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
@@ -30,16 +30,16 @@ started reading, `none` for a write error (a writer has no input position), `kin
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
 len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a usize,
-`bits` usize's width) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`, `inconsistent`,
-`region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
+`bits` usize's width) when reading; `range {value, bits}`, `length {len, expected}`, `count {len, expected}`,
+`inconsistent`, `region {len, room}` when writing; `custom {detail}` a node function's own failure (`detail` a C
 string). `error.make` holds each kind's constructor (`error.make.custom`, ...), `error.payloads` the payload record
 types.
 
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
-one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position reading, `none` writing), `inputs`/`context` the value of
-the node's single input (context input), a tuple of them in creation order when there are several, `()` when there
-are none (a written value is a borrow); every record also holds `bytes_new`, the graph's byte vec constructor
-(`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
+one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position reading, `none` writing),
+`inputs`/`context` the value of the node's single input (context input), a tuple of them in creation order when there
+are several, `()` when there are none (a written value is a borrow); every record also holds `bytes_new`, the graph's
+byte vec constructor (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
 - `custom`: read `{ctx, inputs, context}` -> the value; write `{ctx, value, context}` -> the inputs (one value or a
   tuple; nothing without inputs);
 - `serial_custom`: read `{ctx, data, len, inputs, context}` (`data` the input at the node's position, a byte

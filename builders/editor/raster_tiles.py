@@ -6,13 +6,13 @@ painted on; an absent tile is paper.
 An image is an owned record (`img_t`; `img_ref`/`img_mut` its borrow types, which the `rt_*` take):
 `rt_new(w, h, x0, y0, mmpp)` makes one whose top-left pixel corner is at world (x0, y0) mm, `mmpp` mm per pixel
 (owned: dropping it frees the tiles); its fields `w`, `h`, `x0`, `y0`, `mmpp` read it back. A pixel's tile is
-`rt_tile_at(img, x, y)` (a tile index, row by row) and `rt_local(img, x, y)` its index in that tile's pixels (both `usize`: the image's dimensions and pixel coordinates
-are i32 geometry, its tile and pixel positions `usize`s; `to_index`/`to_coord` in the builders convert between them);
-`rt_data(img, i)` is tile `i`'s pixels (an `f32s` of `rt_tile_w * rt_tile_h * 4`), allocated zeroed when absent;
-`rt_has(img, i)` whether it is allocated and `rt_used(img)` how many are (a `usize`). `rt_mark(img, x0, y0, x1, y1)` makes the
-allocated tiles over a pixel rectangle (inclusive) dirty: each tile keeps the rectangle (tile pixels, inclusive:
-`drect_t`, a record x0, y0, x1, y1 of i32) painted on since its last redraw. Tiles: `rt_tiles(img)` is their count (a `usize`),
-`rt_dirty(img, i)` /
+`rt_tile_at(img, x, y)` (a tile index, row by row) and `rt_local(img, x, y)` its index in that tile's pixels (both
+`usize`: the image's dimensions and pixel coordinates are i32 geometry, its tile and pixel positions `usize`s;
+`to_index`/`to_coord` in the builders convert between them); `rt_data(img, i)` is tile `i`'s pixels (an `f32s` of
+`rt_tile_w * rt_tile_h * 4`), allocated zeroed when absent; `rt_has(img, i)` whether it is allocated and `rt_used(img)`
+how many are (a `usize`). `rt_mark(img, x0, y0, x1, y1)` makes the allocated tiles over a pixel rectangle (inclusive)
+dirty: each tile keeps the rectangle (tile pixels, inclusive: `drect_t`, a record x0, y0, x1, y1 of i32) painted on
+since its last redraw. Tiles: `rt_tiles(img)` is their count (a `usize`), `rt_dirty(img, i)` /
 `rt_clean(img, i)` (an absent tile is never dirty), `rt_tile_w(img, i)` and `rt_tile_h(img, i)`,
 `rt_tile_rect(img, i)` (its world rectangle: `rect_t`, a record x0, y0, x1, y1 of f64), `rt_tile_rgba(img, i, color,
 out)`

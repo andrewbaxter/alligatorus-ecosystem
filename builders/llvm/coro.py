@@ -721,7 +721,8 @@ def type_defs(e, x):
                                             ),
                                             target_mb.ty_desc(e, cve_type(e, e.v("ec"))),
                                             e.s(
-                                                ": await the coroutine in place (its call), which lends it for the await"
+                                                ": await the coroutine in place (its call), which lends it for the"
+                                                " await"
                                             ),
                                         ),
                                     )

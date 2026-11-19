@@ -10,9 +10,9 @@ An unset `TZ` reads the zone of the machine the check runs on, so its expectatio
 by the port's rule (builders/jiff/now.py `system_get_force`, `system_read`): llvm reads `/etc/localtime` as jiff on
 Unix does (a link whose UTF-8 target has a `zoneinfo/` names the database zone after the last one; else the file's
 TZif data is an unnamed zone; else the system zone error), js looks node's `Intl` zone up in the database (else the
-error), wasm32 (the llvm app for WASI) has no system zone (the error). A database zone's report is the oracle's (the expected file's
-`zones`, looked up ASCII case-insensitively as the database does); an unnamed zone's offsets are its TZif data's
-(Python's `zoneinfo`) printed as jiff prints them."""
+error), wasm32 (the llvm app for WASI) has no system zone (the error). A database zone's report is the oracle's (the
+expected file's `zones`, looked up ASCII case-insensitively as the database does); an unnamed zone's offsets are its
+TZif data's (Python's `zoneinfo`) printed as jiff prints them."""
 
 import calendar
 import datetime

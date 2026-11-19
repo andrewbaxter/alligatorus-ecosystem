@@ -1,10 +1,10 @@
 """slice-llvm.atz: bounds-checked views over a run of elements.
 
 `slice.type(elem)` yields `{type, idx, of}` for a constant element type `elem` (which must have values.atz's `size`
-aspect). A slice is the target's tuple `(ptr(elem), usize)` (the data pointer and the length: `usize`, the triple's) viewed as its own type,
-so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes one (`of` is the
-constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces into a slice.
-On a slice value:
+aspect). A slice is the target's tuple `(ptr(elem), usize)` (the data pointer and the length: `usize`, the triple's)
+viewed as its own type, so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes
+one (`of` is the constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces
+into a slice. On a slice value:
 `len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
 values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap

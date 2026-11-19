@@ -11,8 +11,8 @@ record handle for its fields. On an idmap value: `len` is a read-only place; `ge
 `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it
 has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
 both; `index_of(id)` is the id's position in the order as an `option(usize)` (none when absent); `id_at(i)` is the id at
-position `i` (a `usize`) (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`, `_put`,
-`_remove`, `_new`, `_free`), got by a module when its code first uses them.
+position `i` (a `usize`) (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`,
+`_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
 from .. import target_mb as tm

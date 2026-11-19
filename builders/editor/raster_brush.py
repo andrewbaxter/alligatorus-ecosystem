@@ -17,8 +17,8 @@ dab, spaced `br_spacing(brush, mmpp)` apart: the position (mm), the direction (a
 the speed (mm/ms), the tilts (degrees) and the time (ms); the caller maps its channels to them. `br_reach(brush)` is
 how far (mm) a dab paints around its position. `br_start(job)` lays the bristles out and loads them with the
 gradient's first color; then `br_step(job, img, dabs)` paints up to `dabs` dabs on the image `img` (raster-tiles.atz,
-borrowed for the call) and is the number painted (fewer than asked: every stroke is painted; both `usize`). The run position of a
-dab is the time painted before it over the strokes' total time (each stroke's own span, gaps not counted).
+borrowed for the call) and is the number painted (fewer than asked: every stroke is painted; both `usize`). The run
+position of a dab is the time painted before it over the strokes' total time (each stroke's own span, gaps not counted).
 """
 
 from .component import imports, record, use, vec

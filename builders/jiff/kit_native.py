@@ -1,7 +1,7 @@
-"""jiff-llvm.atz: the jiff port on the llvm target (a file per architecture, jiff-llvm-x86_64.atz and jiff-llvm-wasm32.atz, registry.py),
-but for the now area, whose platform functions are the platform's: its functions are jiff-now-<platform>.atz's
-(now_native.py), built on this module's `setup` (its types), `fns` (the functions the now area calls) and `texts`
-(the text constants it uses). Data is by value: a struct is the
+"""jiff-llvm.atz: the jiff port on the llvm target (a file per architecture, jiff-llvm-x86_64.atz and
+jiff-llvm-wasm32.atz, registry.py), but for the now area, whose platform functions are the platform's: its functions are
+jiff-now-<platform>.atz's (now_native.py), built on this module's `setup` (its types), `fns` (the functions the now area
+calls) and `texts` (the text constants it uses). Data is by value: a struct is the
 target's named record (`lib.record_declare`, given its fields by `lib.record_impl`; a record literal cast to it
 constructs one), a union a union-llvm.atz union.
 

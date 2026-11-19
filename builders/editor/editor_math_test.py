@@ -1,5 +1,5 @@
-"""editor-math-test.atz: a WASI app (llvm, wasm32) checking math-llvm.atz's functions and editor-mem.atz's memory functions; it prints
-the index of the first failed check (exit status 1)."""
+"""editor-math-test.atz: a WASI app (llvm, wasm32) checking math-llvm.atz's functions and editor-mem.atz's memory
+functions; it prints the index of the first failed check (exit status 1)."""
 
 import math
 
