@@ -13,9 +13,9 @@ Constants (`int`s that take the integer type they meet): `result_<name>` for the
 `type_<name>` for the fundamental datatypes (`integer`, `float`, `text`, `blob`, `null`), `open_<name>` for the
 `sqlite3_open_v2` flags, `prepare_<name>` for the `sqlite3_prepare_v3` flags, `limit_<name>` for the
 `sqlite3_limit` categories, `blob_<name>` for the `sqlite3_blob_open` flags (`readonly`, `readwrite`), `enc_<name>`
-for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: `sqlite3_result_text64`'s last argument) and
-`index_constraint_<name>` for the operators of a virtual table's `sqlite3_index_info` constraints (`eq`, `gt`, ...,
-`function`).
+for the text encodings (`utf8`, `utf16le`, `utf16be`, `utf16`: the last argument of `sqlite3_bind_text64` and
+`sqlite3_result_text64`) and `index_constraint_<name>` for the operators of a virtual table's `sqlite3_index_info`
+constraints (`eq`, `gt`, ..., `function`).
 """
 
 from ..llvm.extern import Extern, bind_types, llvm_top
@@ -71,6 +71,7 @@ EXTERNS = [
     Extern("sqlite3_bind_int64", ["pv", "i32", "i64"], "i32", False),
     Extern("sqlite3_bind_double", ["pv", "i32", "f64"], "i32", False),
     Extern("sqlite3_bind_text", ["pv", "i32", "pu8", "i32", "pv"], "i32", False),
+    Extern("sqlite3_bind_text64", ["pv", "i32", "pu8", "u64", "pv", "u8"], "i32", False),
     Extern("sqlite3_bind_blob", ["pv", "i32", "pv", "i32", "pv"], "i32", False),
     Extern("sqlite3_bind_blob64", ["pv", "i32", "pv", "u64", "pv"], "i32", False),
     Extern("sqlite3_bind_zeroblob", ["pv", "i32", "i32"], "i32", False),

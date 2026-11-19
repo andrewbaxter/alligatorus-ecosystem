@@ -9,7 +9,7 @@ when its code first uses them, once):
   (`sqlite3_close_v2`), so statements and their connection drop in any order. An owned connection or statement
   passes to sqlite-raw's externs as it is, for what this module does not cover.
 - `bytes` is the byte slice type (slice.atz) every text and blob is passed as, in and out: SQL, bound values, paths,
-  parameter names and what is read back; `bytes_of` makes one (`(ptr, len) as bytes_of`).
+  parameter names and what is read back; `bytes_of` makes one (`(ptr, len) as bytes_of`, `len` a `usize`).
 - The functions that can fail throw the SQLite result code (an `i32`, the primary codes: extended result codes stay
   off) as an llvm exception (`llvm.fn_throws`); the message of a connection's last failure is `errmsg(db)`.
 - Misuse SQLite leaves undefined traps (`llvm.trap`): reading a column when no row is ready (before the first
@@ -24,15 +24,16 @@ Functions (`db` a `db_ref`, `s` a statement borrow, `i` an `i32`; statement para
 - `prepare(db, sql)`: the first statement of the SQL text `sql`, as an owned `stmt` (the rest of the text is not
   read); text with no statement in it yields a statement whose `step` throws `result_misuse`.
 - `exec(db, sql)`: runs every statement of `sql` in order to completion, the rows of a query discarded; throws the
-  first failure's code (the statements before it have run).
+  first failure's code (the statements before it have run). SQL text (what is left of it, for `exec`) longer than
+  C's `int` (2147483647 bytes, `sqlite3_prepare_v2`'s length) traps.
 - `step(s)`: runs the statement to its next row: true when a row is ready (read it with the `column_*` functions),
   false when the statement is done (`reset` runs it again); throws the code of a failure.
 - `reset(s)` rewinds the statement, keeping its bindings; `clear_bindings(s)` sets every parameter to NULL.
 - `bind_null(s, i)`, `bind_int64(s, i, v)` (`i64`), `bind_double(s, i, v)` (`f64`), `bind_text(s, i, b)` and
-  `bind_blob(s, i, b)` (`bytes`: SQLite copies them, `SQLITE_TRANSIENT`; an empty one binds the empty text or blob,
-  never NULL) set parameter `i`; each throws `result_range` for an index out of range. `bind_parameter_count(s)` is
-  the number of parameters; `bind_parameter_index(s, name)` the index of the parameter `name` (with its prefix,
-  `:a`), 0 when there is none.
+  `bind_blob(s, i, b)` (`bytes`: SQLite copies them, `SQLITE_TRANSIENT`, through the 64-bit length binds; an empty
+  one binds the empty text or blob, never NULL) set parameter `i`; each throws `result_range` for an index out of
+  range. `bind_parameter_count(s)` is the number of parameters; `bind_parameter_index(s, name)` the index of the
+  parameter `name` (with its prefix, `:a`), 0 when there is none.
 - `column_count(s)`, and for the ready row: `column_type(s, i)` (a `type_*` constant), `column_int64(s, i)` (`i64`),
   `column_double(s, i)` (`f64`), `column_text(s, i)` and `column_blob(s, i)` (`bytes`: the value converted as
   SQLite converts it; valid until the next `step`, `reset` or the statement's drop, or another conversion of the
@@ -127,16 +128,31 @@ def _bytes(e, ptr, length):
     return e.mb.as_(e.tup(ptr, length), _lo(e, "bytes_of"))
 
 
-def _cstr_len(e, ptr):
-    """The length of the NUL-terminated text at `ptr` (a bound `ptr(u8)`) as `i32`."""
-    return e.call(e.fld(e.call(_lo(e, "strlen"), e.v(ptr)), "wrap"), _lo(e, "t_i32"))
+def _c_int(e, name, n):
+    """Statements binding `name` to the byte count `n` (a `usize`) as the C `int` of `sqlite3_prepare_v2`'s `nByte`:
+    the one conversion to C's int, trapping past its range (2147483647)."""
+    return [
+        e.if_only(e.mb.operator_gt(n, e.n(2147483647)), _TG.trap(e, _D)),
+        e.let(name, e.call(e.fld(n, "wrap"), _lo(e, "t_i32"))),
+    ]
+
+
+def _c_len(e, n):
+    """The byte count `n` SQLite returned as a C `int` (`sqlite3_column_bytes`: never negative) as a `usize`: the one
+    conversion from C's int, lossless there."""
+    return e.call(e.fld(n, "wrap"), _lo(e, "t_usize"))
+
+
+def _u64(e, n):
+    """The byte count `n` (a `usize`) as the `sqlite3_uint64` of SQLite's 64-bit length parameters: lossless."""
+    return e.mb.as_(n, _lo(e, "t_u64"))
 
 
 def _cstr_bytes(e, ptr):
     """Statements returning the NUL-terminated text at `ptr` (a bound name) as bytes; a null pointer traps."""
     return [
         e.if_only(e.eq(e.v(ptr), _lo(e, "null_pu8")), _TG.trap(e, _D)),
-        e.ret(_bytes(e, e.v(ptr), _cstr_len(e, ptr))),
+        e.ret(_bytes(e, e.v(ptr), e.call(_lo(e, "strlen"), e.v(ptr)))),
     ]
 
 
@@ -185,6 +201,7 @@ def _fns(e):
         True,
         *_blk(e),
         e.let("q", e.v("sql")),
+        *_c_int(e, "qn", e.fld(e.v("q"), "len")),
         e.let(
             "rc",
             _x(
@@ -192,7 +209,7 @@ def _fns(e):
                 "sqlite3_prepare_v2",
                 e.v("db"),
                 e.fld(e.v("q"), "data"),
-                e.fld(e.v("q"), "len"),
+                e.v("qn"),
                 _slot_ptr(e, "t_ppv", 0),
                 _lo(e, "null_ppu8"),
             ),
@@ -203,7 +220,7 @@ def _fns(e):
     )
 
     def addr(ptr):
-        return conv(e, _lo(e, "ptr_to_int"), ptr, _lo(e, "t_i64"))
+        return conv(e, _lo(e, "ptr_to_int"), ptr, _lo(e, "t_usize"))
 
     fn(
         "exec",
@@ -214,15 +231,16 @@ def _fns(e):
         *_blk(e),
         e.let("q", e.v("sql")),
         e.let("at", e.fld(e.v("q"), "data")),
-        e.let("end", e.mb.operator_add(addr(e.v("at")), e.mb.as_(e.fld(e.v("q"), "len"), _lo(e, "t_i64")))),
+        e.let("end", e.mb.operator_add(addr(e.v("at")), e.fld(e.v("q"), "len"))),
         e.mb.labeled(
             "stmts",
             e.foreach(
                 _TG.loop(e, _D),
                 "_",
                 e.seq(
-                    e.let("n", e.call(e.fld(e.mb.operator_sub(e.v("end"), addr(e.v("at"))), "wrap"), _lo(e, "t_i32"))),
-                    e.if_only(e.eq(e.v("n"), e.n(0)), e.mb.return_label("stmts")),
+                    e.let("rest", e.mb.operator_sub(e.v("end"), addr(e.v("at")))),
+                    e.if_only(e.eq(e.v("rest"), e.n(0)), e.mb.return_label("stmts")),
+                    *_c_int(e, "n", e.v("rest")),
                     e.let(
                         "rc",
                         _x(
@@ -301,7 +319,19 @@ def _fns(e):
             e.eq(e.fld(e.v("v"), "len"), e.n(0)),
             e.mb.set(e.v("data"), e.mb.field(e.call(_lo(e, "empty_text"), e.tup()), e.n(0))),
         ),
-        _checked(e, _x(e, "sqlite3_bind_text", e.v("s"), e.v("i"), e.v("data"), e.fld(e.v("v"), "len"), transient)),
+        _checked(
+            e,
+            _x(
+                e,
+                "sqlite3_bind_text64",
+                e.v("s"),
+                e.v("i"),
+                e.v("data"),
+                _u64(e, e.fld(e.v("v"), "len")),
+                transient,
+                e.mb.as_(_k(e, "enc_utf8"), _lo(e, "t_u8")),
+            ),
+        ),
     )
     fn(
         "bind_blob",
@@ -318,11 +348,11 @@ def _fns(e):
                 e,
                 _x(
                     e,
-                    "sqlite3_bind_blob",
+                    "sqlite3_bind_blob64",
                     e.v("s"),
                     e.v("i"),
                     conv(e, _lo(e, "ptr_cast"), e.fld(e.v("v"), "data"), _lo(e, "t_pv")),
-                    e.fld(e.v("v"), "len"),
+                    _u64(e, e.fld(e.v("v"), "len")),
                     transient,
                 ),
             ),
@@ -368,7 +398,7 @@ def _fns(e):
         False,
         *_row_check(e),
         e.let("data", _x(e, "sqlite3_column_text", e.v("s"), e.v("i"))),
-        e.ret(_bytes(e, e.v("data"), _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i")))),
+        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
     )
     fn(
         "column_blob",
@@ -378,7 +408,7 @@ def _fns(e):
         False,
         *_row_check(e),
         e.let("data", conv(e, _lo(e, "ptr_cast"), _x(e, "sqlite3_column_blob", e.v("s"), e.v("i")), _lo(e, "t_pu8"))),
-        e.ret(_bytes(e, e.v("data"), _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i")))),
+        e.ret(_bytes(e, e.v("data"), _c_len(e, _x(e, "sqlite3_column_bytes", e.v("s"), e.v("i"))))),
     )
     fn(
         "column_name",

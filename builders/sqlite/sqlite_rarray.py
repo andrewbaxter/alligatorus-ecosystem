@@ -17,7 +17,7 @@ The module record (no target module argument: these are dependencies, `func_dep`
   `push_blob(vs, b)` (sqlite-3.51.atz's `bytes`, copied) append an element to `vs` (a `values_mut`); an empty text or
   blob is the empty text or blob, never NULL.
 - `new(vs)`: the elements `vs` (moved) as an owned `array`.
-- `len(a)` (`i64`): the number of elements; `refs(a)` (`i64`): the number of owners of the array (the bindings', one
+- `len(a)` (`usize`): the number of elements; `refs(a)` (`i64`): the number of owners of the array (the bindings', one
   per statement parameter it is bound to, one per cursor reading it; rusqlite's `Rc::strong_count`, shared's
   `count`).
 - `module(ll)` (`ll` the llvm module of the app) defines the virtual table's methods (C functions SQLite calls) and
@@ -63,10 +63,11 @@ _COLUMN_POINTER = 1
 _VALUE = [("kind", "t_i32"), ("int", "t_i64"), ("real", "t_f64"), ("bytes", "bytes_vec")]
 
 # (struct, [(field, type binding)]): SQLite's table and cursor bases (the cursor with the scan's state after it: the
-# row and the cursor's own owner of the array, a block pointer, null for none), the planner's structures
+# row's index into the elements and the cursor's own owner of the array, a block pointer, null for none), the
+# planner's structures
 _STRUCTS = [
     ("sqlite3_vtab", [("pModule", "t_pv"), ("nRef", "t_i32"), ("zErrMsg", "t_pu8")]),
-    ("rarray_cursor", [("pVtab", "t_pv"), ("row_id", "t_i64"), ("arr", "t_pv")]),
+    ("rarray_cursor", [("pVtab", "t_pv"), ("row", "t_usize"), ("arr", "t_pv")]),
     ("sqlite3_index_constraint", [("iColumn", "t_i32"), ("op", "t_u8"), ("usable", "t_u8"), ("iTermOffset", "t_i32")]),
     ("sqlite3_index_constraint_usage", [("argvIndex", "t_i32"), ("omit", "t_u8")]),
     (
@@ -227,6 +228,12 @@ def _wide(e, n, d):
     return e.call(e.fld(e.mb.as_(n, _lo(e, "t_i32", d)), "wrap"), _lo(e, "t_i64", d))
 
 
+def _rowid(e, row, d):
+    """The rowid (an `i64`, from 1) of the row at the element index `row` (a `usize`, under the array's length): the
+    one conversion of an index to SQLite's integer, lossless (a vec's length fits an `i64`)."""
+    return e.call(e.fld(e.mb.operator_add(row, e.n(1)), "wrap"), _lo(e, "t_i64", d))
+
+
 def _fns(e):
     """(name, parameter names, parameter type bindings, result type binding, body): the module's dependencies."""
     fns = [
@@ -248,7 +255,7 @@ def _fns(e):
             "array",
             e.seq(e.ret(e.call(_lo(e, "array_new", 1), e.call(e.fld(e.v("vs"), "move"), e.tup())))),
         ),
-        ("len", ["a"], ["array_ref"], "t_i64", e.seq(e.ret(_wide(e, e.fld(_values(e, e.v("a")), "len"), 1)))),
+        ("len", ["a"], ["array_ref"], "t_usize", e.seq(e.ret(e.fld(_values(e, e.v("a")), "len")))),
         ("refs", ["a"], ["array_ref"], "t_i64", e.seq(e.ret(_wide(e, e.call(_lo(e, "array_count", 1), e.v("a")), 1)))),
     ]
     return fns
@@ -360,8 +367,8 @@ def _methods(e):
     def row_len():
         """The cursor's array's length (0 for none), bound as `n`."""
         return [
-            e.let("n", _i64(e, d, 0)),
-            e.if_only(has_array(), e.seq(held(), e.mb.set(e.v("n"), _wide(e, e.fld(_values(e, e.v("h")), "len"), d)))),
+            e.let("n", e.mb.as_(e.n(0), lo("t_usize"))),
+            e.if_only(has_array(), e.seq(held(), e.mb.set(e.v("n"), e.fld(_values(e, e.v("h")), "len")))),
         ]
 
     def item(field, *more):
@@ -377,12 +384,9 @@ def _methods(e):
         e.if_only(e.eq(e.v("i"), e.n(_COLUMN_POINTER)), _ok(e)),
         e.if_only(e.not_(has_array()), _ok(e)),
         held(),
-        e.let(
-            "row",
-            e.call(e.fld(e.mb.operator_sub(_at(e, cur, "row_id"), e.n(1)), "wrap"), lo("t_i32")),
-        ),
+        e.let("row", _at(e, cur, "row")),
         e.let("kind", item("kind")),
-        e.let("blen", e.mb.as_(item("bytes", "len"), lo("t_i32"))),
+        e.let("blen", item("bytes", "len")),
         e.let("bdata", _cast(e, d, item("bytes", "data"), "t_pu8")),
         e.if_only(e.eq(e.v("kind"), e.n(_KINDS["null"])), _x(e, d, "sqlite3_result_null", e.v("ctx"))),
         e.if_only(
@@ -405,7 +409,7 @@ def _methods(e):
                     "sqlite3_result_text64",
                     e.v("ctx"),
                     e.v("tdata"),
-                    e.call(e.fld(e.v("blen"), "wrap"), lo("t_u64")),
+                    e.mb.as_(e.v("blen"), lo("t_u64")),
                     transient,
                     _k(e, "enc_utf8", d),
                 ),
@@ -422,7 +426,7 @@ def _methods(e):
                     "sqlite3_result_blob64",
                     e.v("ctx"),
                     _cast(e, d, e.v("bdata"), "t_pv"),
-                    e.call(e.fld(e.v("blen"), "wrap"), lo("t_u64")),
+                    e.mb.as_(e.v("blen"), lo("t_u64")),
                     transient,
                 ),
             ),
@@ -491,7 +495,7 @@ def _methods(e):
                         ),
                     ),
                 ),
-                e.mb.set(_at(e, cur, "row_id"), _i64(e, d, 1)),
+                e.mb.set(_at(e, cur, "row"), e.mb.as_(e.n(0), lo("t_usize"))),
                 _ok(e),
             ),
         ),
@@ -502,7 +506,7 @@ def _methods(e):
             "t_i32",
             e.seq(
                 cursor(),
-                e.mb.set(_at(e, cur, "row_id"), e.mb.operator_add(_at(e, cur, "row_id"), e.n(1))),
+                e.mb.set(_at(e, cur, "row"), e.mb.operator_add(_at(e, cur, "row"), e.n(1))),
                 _ok(e),
             ),
         ),
@@ -514,7 +518,7 @@ def _methods(e):
             e.seq(
                 cursor(),
                 *row_len(),
-                e.if_only(e.mb.operator_gt(_at(e, cur, "row_id"), e.v("n")), e.ret(_i32(e, d, 1))),
+                e.if_only(e.mb.operator_ge(_at(e, cur, "row"), e.v("n")), e.ret(_i32(e, d, 1))),
                 e.ret(_i32(e, d, 0)),
             ),
         ),
@@ -524,7 +528,7 @@ def _methods(e):
             ["cursor", "p_rowid"],
             ["t_pv", "t_pi64"],
             "t_i32",
-            e.seq(cursor(), e.mb.set(ptr_at(e, e.v("p_rowid"), e.n(0)), _at(e, cur, "row_id")), _ok(e)),
+            e.seq(cursor(), e.mb.set(ptr_at(e, e.v("p_rowid"), e.n(0)), _rowid(e, _at(e, cur, "row"), d)), _ok(e)),
         ),
         # the bound array's destructor: drops the statement's owner
         ("x_free_array", ["p"], ["t_pv"], "t_void", e.seq(e.let("__owner", _adopt(e, e.v("p"), d)))),
