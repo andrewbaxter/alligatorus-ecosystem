@@ -1,9 +1,10 @@
 """borrow-ref-test.atz: an llvm app checking that a borrow refers to the place it
 borrows (writes through a mutable borrow reach that place, whoever holds the borrow). The exit status is 0, else the
 number of the first check that failed:
-1. an i32 binding assigned through a local mutable borrow of it;
-2. a record's field assigned in a function taking a mutable borrow of the record (`setn`);
-3. an i32 binding assigned in a function taking a mutable borrow of it (`seti`);
+1. an owned local i32 (`destructor.local`: borrows come only from owned values) assigned through a local mutable
+   borrow of it;
+2. an owned local record's field assigned in a function taking a mutable borrow of the record (`setn`);
+3. an owned local i32 assigned in a function taking a mutable borrow of it (`seti`);
 4. a function reading through a shared borrow sees the caller's current value (`getn` after 2);
 5-7. an owned block (destructor.atz, counting its destroys) replaced in a function taking a mutable borrow of it
    (`swap`, marking the new block 42): the old block destroyed there, once (count 1); the caller's binding holds the
@@ -72,6 +73,9 @@ def module(e):
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
     top.append(e.let("rec_t", e.call(e.fld(lib, "record"), e.rec(e.p("n", e.v("t_i32")), e.p("k", e.v("t_i32"))))))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    # the owned locals the checks lend by reference (a plain value never converts to a borrow)
+    for name, of in [("i32_l", "t_i32"), ("rec_l", "rec_t")]:
+        top.append(e.let(name + "_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v(of)), "own")))
     for name, of in [
         ("rec_ref", ("ref_type", "rec_t")),
         ("rec_mut", ("mut_type", "rec_t")),
@@ -140,14 +144,16 @@ def module(e):
     stmts = [
         e.let("fails", i32(0)),
         e.seq(
-            e.let("q", i32(1)),
+            e.let("q", e.mb.as_(i32(1), _lo(e, "i32_l_own"))),
             e.seq(e.let("qm", e.mb.as_(e.v("q"), _lo(e, "i32_mut"))), e.mb.set(e.v("qm"), i32(2))),
             check(e.eq(e.v("q"), e.n(2))),
         ),
         e.seq(
-            e.let("r", e.mb.as_(e.rec(e.p("n", i32(1)), e.p("k", i32(9))), _lo(e, "rec_t"))),
+            e.let(
+                "r", e.mb.as_(e.mb.as_(e.rec(e.p("n", i32(1)), e.p("k", i32(9))), _lo(e, "rec_t")), _lo(e, "rec_l_own"))
+            ),
             e.call(_lo(e, "setn"), e.tup(e.v("r"), i32(5))),
-            e.let("i", i32(1)),
+            e.let("i", e.mb.as_(i32(1), _lo(e, "i32_l_own"))),
             e.call(_lo(e, "seti"), e.tup(e.v("i"), i32(7))),
             check(e.eq(e.fld(e.v("r"), "n"), e.n(5))),
             check(e.eq(e.v("i"), e.n(7))),

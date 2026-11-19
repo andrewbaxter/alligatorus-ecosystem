@@ -1779,13 +1779,13 @@ def _lborrow(e, x):
     (`origin`: the root binding and its generation, and the `path` down from it). `declared` marks a type
     written as such (`destructor.ref/mut`, a cast, a container's pointee type), which binds as a tracked borrow; a
     reference derived from another (a field, an element) must be cast to a kind before it binds, unless it is plain (no
-    owned type), which binds a copy. A plain value of the under type converts to a declared borrow type too (a raw
-    handle a record keeps, a host import's result): a root nothing checks against. It has the runtime representation of
-    `under`. `held` is the reservation the reference holds while it is a value (an option): a shared borrow of its
-    place that refuses mutable uses and borrows by others, made where the reference is (h_wrap, loading a borrow
-    binding), passed down a chain of accesses, and ended when the value is consumed (`consume_dynamic`), converted
-    (a cast), bound (the binding borrows at its kind) or dropped. Its own uses are checked against the other
-    borrows: a mutable use through the reference is allowed while only its reservation stands (two-phase).
+    owned type), which binds a copy. A plain value of the under type never converts to one (borrows come only from owned
+    values; the sys layers' `lbun` makes a raw pointer or host handle a borrow). It has the runtime representation of
+    `under`. `held` is the reservation the reference holds while it is a value (an option): a shared borrow of its place
+    that refuses mutable uses and borrows by others, made where the reference is (h_wrap, loading a borrow binding),
+    passed down a chain of accesses, and ended when the value is consumed (`consume_dynamic`), converted (a cast), bound
+    (the binding borrows at its kind) or dropped. Its own uses are checked against the other borrows: a mutable use
+    through the reference is allowed while only its reservation stands (two-phase).
     """
     br_t = e.mb.types_bind_result()
     fields = [
@@ -2030,12 +2030,13 @@ def _lborrow(e, x):
             ),
         ),
         # A borrow type is made by a cast from a reference (which does the conversion), is itself, or is made from a
-        # value of its under type: a plain one (a plain local's place, a raw handle kept in a record, a host import's
-        # result; not one that drops: nothing would destroy it), a dropping composite (a record with owned parts: the
-        # payload of a union read in place) as its view (values.atz's `view_i`: the parts read as owner-typed values,
-        # nothing moved, so no later materialization moves a part out of its owner; `h_wrap` gives the reference its
-        # provenance where it is derived), or an element view of it (the element's place, elem-view.atz): an unchecked
-        # root.
+        # value of its under type that is a dropping composite (a record with owned parts: the payload of a union read
+        # in place) as its view (values.atz's `view_i`: the parts read as owner-typed values, nothing moved, so no
+        # later materialization moves a part out of its owner; `h_wrap` gives the reference its provenance where it is
+        # derived), or an element view of it (the element's place, elem-view.atz). A plain value (one that does not
+        # drop: a plain local, parameter, field or temporary) never converts: borrows come only from owned values
+        # (make the value owned first: destructor.local), and a raw pointer or host handle re-enters as a borrow only
+        # through the sys layers' `lbun`.
         body(
             e,
             # an output (a `lifetimes.func` result) is made only from a reference (its cast checks the level)
@@ -2052,9 +2053,9 @@ def _lborrow(e, x):
                         and_b(
                             e,
                             is_equal(e, xx(e), under(), a(e, "source_type")),
-                            or_b(
+                            and_b(
                                 e,
-                                e.not_(has_b(e, xx(e), a(e, "source_type"), drop_i(e))),
+                                has_b(e, xx(e), a(e, "source_type"), drop_i(e)),
                                 e.fld(
                                     lookup(e, xx(e), a(e, "source_type"), e.lower(e.fld(e.v("values"), "view_i"))),
                                     "is_some",

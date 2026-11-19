@@ -3,7 +3,8 @@ coro.py) is lent for the await: the caller uses its borrow again after it. The e
 checks:
 - `bump(m)` (a mutable borrow of an i32) suspends once, then adds 1 through the borrow; `twice(m)` awaits `bump(m)`
   twice on its own borrow parameter (nested reborrows), then adds 10 through it; `pair(a, b)` (two mutable borrows)
-  adds 1 to each; `outer(n)` awaits `bump(q)`, `twice(q)` and `pair(q, r)` on locals `q = r = n`, then adds 100 to
+  adds 1 to each; `outer(n)` awaits `bump(q)`, `twice(q)` and `pair(q, r)` on owned locals (`destructor.local`:
+  borrows come only from owned values) `q = r = n`, then adds 100 to
   `q`: `outer(1)` is q + r = 115 + 2;
 - the same over an owned block (destructor.atz, freed when it drops): `mark(b)` (a mutable borrow of the block)
   suspends, then adds 1 to the block's first i32; `mark2(b)` awaits `mark(b)` twice, then adds 10; `bouter(n)` awaits
@@ -62,6 +63,9 @@ def module(e, mode=APP):
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
     top.append(e.let("rec_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(p("n", e.v("t_i32")), p("k", e.v("t_i32"))))))
     top.append(e.let("rec_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("rec_t"))))
+    # the owned locals lent by reference (a plain value never converts to a borrow)
+    for name, of in [("i32_l", "t_i32"), ("rec_l", "rec_t")]:
+        top.append(e.let(name + "_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v(of)), "own")))
     top.append(e.let("rec_fn_t", _fn_t(e, [e.v("rec_mut")], e.v("t_i32"))))
     top.append(e.let("bmixed_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_ref")], e.v("t_i32"))))
     top.append(e.let("mut_fn_t", _fn_t(e, [e.v("i32_mut")], e.v("t_i32"))))
@@ -99,7 +103,12 @@ def module(e, mode=APP):
         return e.call(lof("llvm", "suspend"), e.tup())
 
     def local(name):
-        return e.let(name, e.mb.operator_add(e.v("n"), e.n(0)))
+        """An owned local i32 `name` (`destructor.local`) holding `n`."""
+        return e.let(name, e.mb.as_(e.mb.operator_add(e.v("n"), e.n(0)), lo("i32_l_own")))
+
+    def rec_local(n, k):
+        """An owned local record {n, k}."""
+        return e.mb.as_(e.mb.as_(e.rec(p("n", n), p("k", k)), lo("rec_t")), lo("rec_l_own"))
 
     def marker(b):
         """The first i32 of the block `b`."""
@@ -176,7 +185,7 @@ def module(e, mode=APP):
             local("r"),
             e.let("c", call("pair", e.v("q"), e.v("r"))),
             add(e.v("q"), 100),
-            e.let("s", e.mb.as_(e.rec(p("n", i32(1)), p("k", i32(2))), lo("rec_t"))),
+            e.let("s", rec_local(i32(1), i32(2))),
             e.let("d", call("cfields", e.v("s"))),
             e.ret(e.mb.operator_add(e.mb.operator_add(e.v("q"), e.v("r")), e.v("d"))),
         )
@@ -208,7 +217,7 @@ def module(e, mode=APP):
             e.let("fails", i32(0)),
             *run("outer", "of", 1, 122),
             *run("bouter", "bf", 1, 14),
-            e.let("s", e.mb.as_(e.rec(p("n", i32(1)), p("k", i32(2))), lo("rec_t"))),
+            e.let("s", rec_local(i32(1), i32(2))),
             check(e.eq(pcall("fsum", e.v("s")), e.n(5))),
             e.ret(e.v("fails")),
         ]
@@ -219,7 +228,7 @@ def module(e, mode=APP):
             "twice_held_plain": [*block(), e.let("c", pcall("bpairp", e.v("bb"), e.v("bb")))],
             "ref_mut": [*block(), e.let("c", pcall("bmixed", e.v("bb"), e.v("bb")))],
             "field_twice": [
-                e.let("s", e.mb.as_(e.rec(p("n", e.v("n")), p("k", e.v("n"))), lo("rec_t"))),
+                e.let("s", rec_local(e.v("n"), e.v("n"))),
                 e.let("c", pcall("fsame", e.v("s"))),
             ],
         }

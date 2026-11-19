@@ -37,8 +37,12 @@ dropping, moving or reassigning a root while any borrow of it is live. A reserva
 registered without a check for a reference that exists as a value but is not bound yet: it refuses mutable uses and
 borrows by others until the value is consumed (`unreserve` ends it in every generation it was copied into).
 
-A plain `under` value converts to a borrow type unchecked, as a fresh root: that is how raw pointers kept in records
-and handles from host imports enter tracking. The other direction is refused: a borrow of an owned binding never
+Borrows come only from owned values: a plain `under` value (a plain local, parameter, field or temporary: one that
+does not drop) never converts to a borrow type, so nothing takes the address of a place no binding tracks. A plain
+value lent by reference is made owned first (destructor.atz's `local(T)`, an owned type with a destroy that does
+nothing); one that is only read is passed by value. A raw pointer or a host handle re-enters as a borrow only in the
+sys layers (registry.py `SYS_IMPORTERS`), through lifetimes-sys.atz's `unchecked(B)` (borrows.py's `lbun`): a fresh
+root nothing checks against. The other direction is refused: a borrow of an owned binding never
 becomes a plain `under` value (as one it could be stored and outlive the borrow), so a parameter, field or element
 that wants the value takes a `ref`/`mut` of the owned type, or the owner is moved or forgotten. Two things get the
 plain value: a host import's argument (values.atz's `plain_i`, asked by the targets' import and extern calls:

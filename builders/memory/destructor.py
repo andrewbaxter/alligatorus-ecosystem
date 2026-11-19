@@ -44,6 +44,13 @@ value holding loans converts only to a type holding them all: it cannot be passe
 leveled as a type that does not, which would let it outlive the arguments it borrows. A binding holding different
 loans in some branches than in others is refused at the join.
 
+`destructor.local(T)` (public; `destructor.type` and the rest of the constructors are sys-only) is `{type, own, ref,
+mut}` for a plain type `T` that does not drop, with a destroy that does nothing: the owned local. Borrows come only
+from owned values (a plain value never converts to a borrow type, lifetimes.atz), so a plain value that is lent by
+reference is made owned first (`let x = 5 as l.own`, `l = destructor.local(i32)`) and gets an owned binding's
+tracking: its borrows are checked against each other, and it cannot drop, move or be reassigned while one is live. A
+`T` that drops is refused (its own owned type owns it).
+
 `destructor.adopt(T)` is `T`'s adopting type `own` again, for a container that stores elements as `under` and hands
 ownership back (`v as own`); `owned_m` is the owned types' interface (`under`, `destroy`), for finding the under type
 of one.
@@ -54,6 +61,7 @@ from ..core import elem_view, values
 from ..eco_mb import p
 from ..target_mb import (
     bind_value_aspects,
+    drop_i,
     drop_id,
     elem_id,
     a,
@@ -190,6 +198,7 @@ FILE_SYS = "destructor-sys.atz"
 # reference's `raw` and `forget` fields (`raw_key`, `forget_key`: `r.[raw_key]()`, `b.[forget_key]()`, target_mb
 # `sys_raw`/`sys_forget`).
 PUBLIC_EXPORTS = [
+    "local",
     "ref",
     "mut",
     "owned_m",
@@ -562,8 +571,25 @@ def _assign_checks(e, owned, under):
     def value_stmts(fail):
         return [
             e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
+            e.let("vt", cve_type(e, a(e, "value"))),
+            # an owned local (`destructor.local`) also takes a plain value of (or converting to) its under: a copy,
+            # nothing owned
             e.if_only(
-                e.not_(is_equal(e, xx(e), owned, cve_type(e, a(e, "value")))),
+                e.not_(
+                    or_b(
+                        e,
+                        is_equal(e, xx(e), owned, e.v("vt")),
+                        and_b(
+                            e,
+                            is_local(e, owned),
+                            or_b(
+                                e,
+                                is_equal(e, xx(e), under, e.v("vt")),
+                                type_can_convert(e, xx(e), loc(e), e.v("vt"), under),
+                            ),
+                        ),
+                    )
+                ),
                 fail(
                     e.cat(
                         e.s("only an "),
@@ -572,7 +598,18 @@ def _assign_checks(e, owned, under):
                     )
                 ),
             ),
-            e.let("nv", tm.unwrap_or(e, as_er(e, retag(e, a(e, "value"), under), cve_t(e)), fail)),
+            e.let(
+                "nv",
+                tm.unwrap_or(
+                    e,
+                    e.if_else(
+                        is_equal(e, xx(e), owned, e.v("vt")),
+                        as_er(e, retag(e, a(e, "value"), under), cve_t(e)),
+                        cast_value(e, xx(e), loc(e), under, a(e, "value")),
+                    ),
+                    fail,
+                ),
+            ),
         ]
 
     return [
@@ -673,6 +710,30 @@ def _view_under(e):
             ),
         ),
     ]
+
+
+def is_local(e, owned):
+    """Whether the owned type `owned` (an `owned_m`) is an owned local (`destructor.local`): its under does not drop
+    and its destroy does nothing, so a reference to it reads as a copy of the value."""
+    return acc(e, xx(e), owned, "owned_m", "local")
+
+
+def _copy_dest(e, dest):
+    """Whether this reference's owned type is an owned local and `dest` its under or a type the under converts to
+    (not a borrow or level type: those borrow the binding)."""
+    return and_b(
+        e,
+        is_local(e, in_(e, "owned")),
+        and_b(
+            e,
+            e.not_(or_b(e, _borrow_dest(e, dest), _lat_dest(e, dest))),
+            or_b(
+                e,
+                is_equal(e, xx(e), _ref_under(e), dest),
+                type_can_convert(e, xx(e), loc(e), _ref_under(e), dest),
+            ),
+        ),
+    )
 
 
 def _borrow_dest(e, dest):
@@ -1366,6 +1427,7 @@ def _owned(e, x):
             t(e, "owned_m"),
             p("under", in_(e, "under")),
             p("destroy", in_(e, "destroy")),
+            p("local", in_(e, "local")),
         )
     )
     x.append(e.impl_interface(e.v("owned"), t(e, "owner_m"), p("under", in_(e, "under"))))
@@ -1378,7 +1440,12 @@ def _owned(e, x):
                 "with_loans",
                 e.mb.as_(
                     mk(
-                        e, "owned", p("under", in_(e, "under")), p("destroy", in_(e, "destroy")), p("loans", e.v("arg"))
+                        e,
+                        "owned",
+                        p("under", in_(e, "under")),
+                        p("destroy", in_(e, "destroy")),
+                        p("local", in_(e, "local")),
+                        p("loans", e.v("arg")),
                     ),
                     ty(e),
                 ),
@@ -1880,14 +1947,19 @@ def _oref(e, x):
         cast_to_panic(e),
         # A reference to an owned value casts to a borrow type over its under (a shared or mutable borrow of the
         # binding), to a level type `L<i>` over it (lifetimes' sets: the binding takes level i, once) and nothing
-        # else: as the plain under it could outlive the binding.
+        # else: as the plain under it could outlive the binding. An owned local's (`destructor.local`: its under does
+        # not drop, its destroy does nothing) also reads as a copy of its value (a shared use of the binding).
         or_b(
             e,
             is_equal(e, xx(e), in_(e, "owned"), a(e, "dest_type")),
             e.if_else(
                 in_(e, "moved"),
                 e.mb.as_(e.b(False), bool_t(e)),
-                or_b(e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))),
+                or_b(
+                    e,
+                    or_b(e, _borrow_dest(e, a(e, "dest_type")), _lat_dest(e, a(e, "dest_type"))),
+                    _copy_dest(e, a(e, "dest_type")),
+                ),
             ),
         ),
         body(
@@ -2074,6 +2146,19 @@ def _oref(e, x):
                     ret_m(e, ok_cve(e, retag_m(e, e.v("uc"), a(e, "dest_type"), cve_t(e)))),
                 ),
             ),
+            # an owned local's copy: its value, then the under's conversion to the destination
+            e.if_only(
+                _copy_dest(e, a(e, "dest_type")),
+                e.seq(
+                    e.let("__u", use_(bk(e, False), cve_t(e))),
+                    e.let("cpv", retag_m(e, a(e, "cv"), _ref_under(e), cve_t(e))),
+                    e.if_only(
+                        is_equal(e, xx(e), _ref_under(e), a(e, "dest_type")),
+                        ret_m(e, ok_cve(e, e.v("cpv"))),
+                    ),
+                    ret_m(e, cast_value(e, xx(e), loc(e), a(e, "dest_type"), e.v("cpv"))),
+                ),
+            ),
             e.ret(cast_to_panic(e)),
         ),
         # equal to another reference to an owned value of the same under
@@ -2234,7 +2319,13 @@ def _oref(e, x):
                             _obinding(
                                 e,
                                 e.call_m(e.v("__cur"), "inner", e.tup()),
-                                cve_type(e, a(e, "value")),
+                                # the assigned value's type (its loans); a plain value assigned to an owned local
+                                # holds none
+                                e.if_else(
+                                    is_equal(e, xx(e), in_(e, "owned"), cve_type(e, a(e, "value"))),
+                                    cve_type(e, a(e, "value")),
+                                    in_(e, "owned"),
+                                ),
                                 e.b(False),
                                 e.v("__gen"),
                                 e.v("__id"),
@@ -2875,6 +2966,7 @@ def _derive_fns(e, x):
                         "owned",
                         p("under", e.fld(e.v("arg"), "under")),
                         p("destroy", e.fld(e.v("arg"), "destroy")),
+                        p("local", e.b(False)),
                         p("loans", e.list_new(lv(e, "loan_t"))),
                     ),
                     e.mb.eval_type(),
@@ -2917,12 +3009,26 @@ def _ctor_fns(e, x):
     """`destructor.type({under, destroy})`: `{type, own, ref, mut}` for the plain type `under` and the staged body
     `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.owning({under,
     destroy, new})` yields `new` too: the owning constructor over the constructor type `new` (whose call yields a raw
-    `under` value), adopting what it yields, so a collection's `new` yields an owned value.
+    `under` value), adopting what it yields, so a collection's `new` yields an owned value. `c_local(T)` is
+    `destructor.local`'s: the owned local over the plain type `T` (one that does not drop, checked by
+    `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
+    `mut` are the plain borrow types over `T`.
     """
-    for name, with_new in [("c_type", False), ("c_owning", True)]:
-        arg = [p("under", ty(e)), p("destroy", e.mb.types_expr())] + ([p("new", e.mb.eval_value())] if with_new else [])
+    for name, with_new, local in [("c_type", False, False), ("c_owning", True, False), ("c_local", False, True)]:
+        if local:
+            arg_t = ty(e)
+            under = e.v("arg")
+            destroy = e.stage(e.tup())
+        else:
+            arg_t = e.rec(
+                p("under", ty(e)),
+                p("destroy", e.mb.types_expr()),
+                *([p("new", e.mb.eval_value())] if with_new else []),
+            )
+            under = a(e, "under")
+            destroy = a(e, "destroy")
         ret = [p(f, ty(e)) for f in ["type", "own", "ref", "mut"]] + ([p("new", e.mb.eval_value())] if with_new else [])
-        fn_def(e, x, TARGET, name, e.rec(*arg), e.rec(*ret))
+        fn_def(e, x, TARGET, name, arg_t, e.rec(*ret))
         fn_impl(
             e,
             x,
@@ -2935,8 +3041,9 @@ def _ctor_fns(e, x):
                         mk(
                             e,
                             "owned",
-                            p("under", a(e, "under")),
-                            p("destroy", a(e, "destroy")),
+                            p("under", under),
+                            p("destroy", destroy),
+                            p("local", e.b(local)),
                             p("loans", e.list_new(lv(e, "loan_t"))),
                         ),
                         e.mb.eval_type(),
@@ -2956,8 +3063,10 @@ def _ctor_fns(e, x):
                                 lb(
                                     e,
                                     bk(e, kind == "mut"),
-                                    a(e, "under"),
-                                    e.opt_some(ty(e), e.v("__ot")),
+                                    under,
+                                    # an owned local's are the plain borrow types over its under (`lifetimes.ref(T)`
+                                    # / `mut(T)`): nothing drops, so assigning through one destroys nothing
+                                    e.opt_none(ty(e)) if local else e.opt_some(ty(e), e.v("__ot")),
                                     e.b(True),
                                     no_origin(e),
                                     empty_path(e),
@@ -3011,6 +3120,27 @@ def _octor(e, x):
         e.v("c_owning"),
         ("rec", [("under", "type"), ("destroy", "expr"), ("new", "wrapper")]),
         result=tm.owner_result(("own", "type"), ("new", "wrapper")),
+    )
+    tm.const_factory(
+        e,
+        x,
+        "local_b",
+        "destructor.local",
+        e.v("c_local"),
+        "type",
+        result=tm.owner_result(("own", "type")),
+        check=lambda arg: [
+            e.if_only(
+                has_b(e, xx(e), arg, drop_i(e)),
+                tm.fail_ret(e)(
+                    e.cat(
+                        e.s("destructor.local: "),
+                        ty_desc(e, arg),
+                        e.s(" drops: a value that drops is owned through its own owned type, not a local"),
+                    )
+                ),
+            )
+        ],
     )
 
 
@@ -3085,7 +3215,7 @@ def module(e, variant="public"):
     x.append(e.let("floor_t", e.call(e.mb.types_option(), e.v("floor_rec_t"))))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    def_iface(e, x, "owned_m", p("under", ty(e)), p("destroy", e.mb.types_expr()))
+    def_iface(e, x, "owned_m", p("under", ty(e)), p("destroy", e.mb.types_expr()), p("local", bool_t(e)))
     def_iface(
         e,
         x,
@@ -3111,7 +3241,12 @@ def module(e, variant="public"):
         x,
         "owned",
         "owned type",
-        e.rec(p("under", ty(e)), p("destroy", e.mb.types_expr()), p("loans", e.list_type(e.v("loan_t")))),
+        e.rec(
+            p("under", ty(e)),
+            p("destroy", e.mb.types_expr()),
+            p("local", bool_t(e)),
+            p("loans", e.list_type(e.v("loan_t"))),
+        ),
     )
     def_obj(
         e,
@@ -3180,6 +3315,7 @@ def module(e, variant="public"):
         e.ret(
             e.rec(
                 p("type", e.fld(e.v("octor_b"), "func")),
+                p("local", e.fld(e.v("local_b"), "func")),
                 p("ref", e.v("c_ref")),
                 p("mut", e.v("c_mut")),
                 p("adopt", e.v("c_adopt")),
