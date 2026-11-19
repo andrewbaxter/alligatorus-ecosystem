@@ -97,11 +97,6 @@ def vtable_ptr_t(e):
     return e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))
 
 
-def ptr_bytes(e):
-    """Module-level: a pointer's bytes (the triple's address size)."""
-    return e.mb.operator_div(e.fld(e.v("lib"), "arch", "usize", "bits"), e.int_of(8))
-
-
 def vtable(e, name, pv, keys):
     """Host expression: the vtable data dependency `name` over the function keys `keys` (in order), `pv` the host's
     `ptr(void)` (the entry type)."""
@@ -770,7 +765,7 @@ def module(e):
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
     x.append(e.let("pvt", vtable_ptr_t(e)))
     x.append(e.let("pt", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pv"), e.v("pvt")))))
-    x.append(e.let("ptr_bytes", ptr_bytes(e)))
+    x.append(e.let("ptr_bytes", tm.ptr_bytes(e)))
     def_obj(
         e,
         x,

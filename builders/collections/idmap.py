@@ -10,8 +10,8 @@ record freed). The idmap handle's representation is the record's struct pointer 
 record handle for its fields. On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz:
 `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it
 has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
-both; `index_of(id)` is the id's position in the order as an `option(i32)` (none when absent); `id_at(i)` is the id at
-position `i` (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`, `_put`,
+both; `index_of(id)` is the id's position in the order as an `option(usize)` (none when absent); `id_at(i)` is the id at
+position `i` (a `usize`) (traps outside the order). The methods are dependencies (`idmap_<value>_index`, `_find`, `_put`,
 `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
@@ -69,7 +69,7 @@ FIELDS = [
     "pst",
     "value",
     "i32",
-    "ro_i32",
+    "ro_usize",
     "m_find",
     "m_put",
     "m_remove",
@@ -110,9 +110,8 @@ def _map(e):
 
 
 def _index_body(e, tg):
-    """index(m, id) -> (i1, i32): a binary search of the order: whether `id` is there, and its position or the one
+    """index(m, id) -> (i1, usize): a binary search of the order: whether `id` is there, and its position or the one
     it would take."""
-    i32 = up(e, e.v("i32"), BODY_SETUP)
 
     def at(found, pos):
         return e.mb.as_(
@@ -123,8 +122,8 @@ def _index_body(e, tg):
     return e.mb.labeled(
         "fn",
         e.seq(
-            e.let("lo", e.mb.as_(e.n(0), i32)),
-            e.let("hi", e.mb.as_(e.fld(_order(e), "len"), i32)),
+            e.let("lo", e.mb.as_(e.n(0), up(e, e.v("usize"), BODY_SETUP))),
+            e.let("hi", e.mb.as_(e.fld(_order(e), "len"), up(e, e.v("usize"), BODY_SETUP))),
             e.mb.labeled(
                 "search",
                 e.foreach(
@@ -158,7 +157,7 @@ def _index_body(e, tg):
 
 
 def _find_body(e, tg):
-    """find(m, id) -> option(i32): the id's position in the order, none when absent."""
+    """find(m, id) -> option(usize): the id's position in the order, none when absent."""
     return e.seq(
         e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
         e.ret(
@@ -231,7 +230,7 @@ def _setup(e, out, tg):
     """In the const function's host body: the map and order types over the value (their const functions, run in the
     caller's context), the record holding both, the dependencies and the idmap types; the result constant."""
     label = "idmap.type"
-    for name in ["i32", "i1", "ix_t", "void", "ptr_cast", "ptr_to_int"]:
+    for name in ["i32", "usize", "i1", "ix_t", "void", "ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, e.lower(e.v(name))))
     out += tm.macros_deferred(
         e,
@@ -244,9 +243,9 @@ def _setup(e, out, tg):
             ["new"],
         ),
         (e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "ints", ["type"], ["new"]),
-        (e.fld(e.v("readonly"), "type"), e.lower(e.v("i32")), "ro_i32", None, ()),
+        (e.fld(e.v("readonly"), "type"), e.lower(e.v("usize")), "ro_usize", None, ()),
         # a position in the order, or none: `index_of`'s result
-        (e.fld(e.v("option"), "type"), e.lower(e.v("i32")), "idx", ["type"], ["some", "none"]),
+        (e.fld(e.v("option"), "type"), e.lower(e.v("usize")), "idx", ["type"], ["some", "none"]),
     )
     # the idmap's storage: a record of the owned map and the owned order
     out += tm.macro_types(
@@ -357,7 +356,7 @@ def _it(e, x):
 
     places = {
         "len": lambda self_as: e.mb.as_(
-            e.fld(e.mb.as_(self_as("pst"), e.lower(in_(e, "rtt"))), "order", "len"), e.lower(in_(e, "ro_i32"))
+            e.fld(e.mb.as_(self_as("pst"), e.lower(in_(e, "rtt"))), "order", "len"), e.lower(in_(e, "ro_usize"))
         ),
     }
     handle_type(
@@ -432,9 +431,10 @@ def module(e):
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
     x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
     x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
     # index's result: whether the id is in the order, and a position
-    x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("i32")))))
+    x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("usize")))))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     for name in ["ptr_cast", "ptr_to_int"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))

@@ -2,7 +2,8 @@
 
 `vec.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have values.atz's
 `size` aspect):
-- a vec is a pointer to a 16-byte header: data pointer at 0, length (i32) at 8, capacity (i32) at 12;
+- a vec is a pointer to a header of three pointer-sized cells: the data pointer, the length and the capacity (both
+  `usize`, the triple's: llvm-arch.atz);
 - `new()` yields an empty owned vec (destructor.atz) whose drop frees the data and the header: the only way a vec
   is made (the adopting type and the unowned handle type are not exported, so no pointer becomes a vec);
 - on a vec value: `len`, `cap`, `data` (ptr(elem): the raw storage, whose places are plain places of the element
@@ -78,9 +79,10 @@ from ..target_mb import (
 
 FILE = "vec-llvm.atz"
 
-HEADER = 16
-LEN_CELL = 2
-CAP_CELL = 3
+# The header's cells (each as wide as a pointer: the data pointer, then `usize` cells).
+HEADER_CELLS = 3
+LEN_CELL = 1
+CAP_CELL = 2
 MIN_CAP = 4
 
 METHODS = [
@@ -106,9 +108,6 @@ KINDS = {
     "extend": ("mut", "value"),
     "zeroed": ("mut", "value"),
 }
-# The largest byte size the 32-bit size arithmetic handles.
-MAX_BYTES = 2147483647
-
 # Stage depths. The dependencies are made in the const function's host body (so they are constants wherever they are
 # lowered); their bodies are staged there, so a body sees the host locals one lower up and module-level values two
 # up. The setup staged in the caller's context also sits one below the host body.
@@ -151,8 +150,8 @@ class _Target(TargetLlvm):
 
 
 def _cell(e, h, index, depth):
-    """Header cell `index` (i32) of the vec whose header is `h`."""
-    return header_cell(e, h, index, "pi32", depth)
+    """Header cell `index` (usize) of the vec whose header is `h`."""
+    return header_cell(e, h, index, "pusize", depth)
 
 
 def _data_cell(e, h, depth):
@@ -178,9 +177,9 @@ def _grow_body(e, tg):
             "cap",
             e.if_else(e.mb.operator_gt(e.v("cap1"), e.n(MIN_CAP)), e.v("cap1"), e.n(MIN_CAP)),
         ),
-        # The byte size must fit the (signed 32-bit) size arithmetic: a capacity past that traps.
+        # The byte size must fit `usize`: a capacity past the largest size over the element size traps.
         e.if_only(
-            e.mb.operator_gt(e.v("cap"), up(e, e.v("max_cap"), BODY_HOST)),
+            e.mb.operator_gt(e.v("cap"), e.mb.operator_div(tg.size_max(e, d), tg.size(e, size, d))),
             tg.trap(e, d),
         ),
         e.let("fresh", tg.malloc(e, e.mb.operator_mul(e.v("cap"), size), d)),
@@ -246,7 +245,7 @@ def _free_body(e, tg):
 def _new_body(e, tg):
     d = BODY_MOD
     return e.seq(
-        e.let("h", tg.malloc(e, e.n(HEADER), d)),
+        e.let("h", tg.malloc(e, up(e, e.v("header_size"), d), d)),
         e.mb.set(_data_cell(e, e.v("h"), d), tg.null(e, d)),
         e.mb.set(_cell(e, e.v("h"), LEN_CELL, d), e.n(0)),
         e.mb.set(_cell(e, e.v("h"), CAP_CELL, d), e.n(0)),
@@ -379,7 +378,6 @@ def _insert_body(e, tg):
         return tm.ptr_at(e, _data(e, e.v("v")), j)
 
     return e.seq(
-        e.if_only(e.mb.operator_lt(e.v("i"), e.n(0)), tg.trap(e, d)),
         e.if_only(e.mb.operator_gt(e.v("i"), len_), tg.trap(e, d)),
         e.if_only(
             e.eq(len_, _cell(e, e.v("v"), CAP_CELL, d)),
@@ -413,7 +411,6 @@ def _remove_body(e, tg):
         return tm.ptr_at(e, _data(e, e.v("v")), j)
 
     return e.seq(
-        e.if_only(e.mb.operator_lt(e.v("i"), e.n(0)), tg.trap(e, d)),
         e.if_only(e.not_(e.mb.operator_lt(e.v("i"), len_)), tg.trap(e, d)),
         e.let("__t", _take(e, at(e.v("i")))),
         _shift(
@@ -441,7 +438,7 @@ def _extend_body(e, tg, dm, dh):
         tg,
         dm,
         "ext",
-        e.mb.as_(e.n(0), up(e, e.v("i32"), dh)),
+        e.mb.as_(e.n(0), up(e, e.v("usize"), dh)),
         lambda j: e.not_(e.mb.operator_lt(j, e.fld(e.v("s"), "len"))),
         lambda j: e.seq(
             _dep_fn(e, "m_push", e.v("v"), e.call(e.fld(e.v("s"), "at"), j), dh=dh),
@@ -454,7 +451,7 @@ def _drop_elems(e, tg, d, dh):
     """A statement dropping every element (elements that drop): each is taken out into a binding whose drop drops
     it."""
     return e.seq(
-        e.let("__i", e.mb.as_(e.n(0), up(e, e.v("i32"), dh))),
+        e.let("__i", e.mb.as_(e.n(0), up(e, e.v("usize"), dh))),
         e.mb.labeled(
             "dr",
             e.foreach(
@@ -528,7 +525,7 @@ SETUP_DEPS = [
         "at",
         ("v", "i"),
         _at_body,
-        lambda e, fn_t: fn_t([e.v("pv"), e.v("i32")], e.v("pelem")),
+        lambda e, fn_t: fn_t([e.v("pv"), e.v("usize")], e.v("pelem")),
     ),
     (
         "m_pop",
@@ -559,13 +556,13 @@ FIELDS = [
     "floor",
     "elem",
     "pv",
-    "pi32",
+    "pusize",
     "ppv",
     "pelem",
     "slice_t",
     "slice_of",
     "opt_t",
-    "ro_i32",
+    "ro_usize",
     "ro_pelem",
     "elem_drops",
     "m_at",
@@ -602,11 +599,9 @@ def _deps(e, tg, out):
 
 def _host_types(e, out):
     """In the const function's host body: the element-dependent types and function types."""
-    out.append(e.let("i32", e.lower(e.v("i32"))))
+    out.append(e.let("usize", e.lower(e.v("usize"))))
     for name in ["ptr_cast", "ptr_to_int"]:
         out.append(e.let(name, e.lower(e.v(name))))
-    # The largest capacity whose byte size the 32-bit size arithmetic handles.
-    out.append(e.let("max_cap", e.mb.operator_div(e.int_of(MAX_BYTES), e.v("elem_size"))))
     # Elements are stored as themselves; their type's element aspect does what a plain place would not
     # (values.atz's elem_i).
     out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
@@ -615,10 +610,10 @@ def _host_types(e, out):
         ("push_t", [e.lower(e.v("pv")), e.v("elem")], e.lower(e.v("void"))),
         (
             "insert_t",
-            [e.lower(e.v("pv")), e.v("i32"), e.v("elem")],
+            [e.lower(e.v("pv")), e.v("usize"), e.v("elem")],
             e.lower(e.v("void")),
         ),
-        ("remove_t", [e.lower(e.v("pv")), e.v("i32")], e.v("elem")),
+        ("remove_t", [e.lower(e.v("pv")), e.v("usize")], e.v("elem")),
     ]:
         out.append(e.let(name, fn_type_of(e, e.lower(e.v("lib")), params, ret)))
 
@@ -628,7 +623,7 @@ def _setup(e, tg, out):
     the caller's context), the dependencies that need them, and the vec types over all of it; the result constant.
     """
     label = "vec.type"
-    for name in ["pv", "pi32", "ppv", "void"]:
+    for name in ["pv", "pusize", "ppv", "void"]:
         out.append(e.let(name, e.lower(e.v(name))))
     out += tm.macros_deferred(
         e,
@@ -639,7 +634,7 @@ def _setup(e, tg, out):
         # The places' types: read-only, so a user cannot desynchronize the length, capacity and data.
         *[
             (e.fld(e.v("readonly"), "type"), e.lower(e.v(under)), name, None, ())
-            for name, under in [("ro_i32", "i32"), ("ro_pelem", "pelem")]
+            for name, under in [("ro_usize", "usize"), ("ro_pelem", "pelem")]
         ],
     )
     for name, f in [("slice_t", "type"), ("slice_of", "of"), ("slice_idx", "idx")]:
@@ -720,8 +715,8 @@ def _vt(e, x):
         for f in FIELDS
     ]
     places = {
-        "len": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pi32"), e.n(LEN_CELL)), e.lower(in_(e, "ro_i32"))),
-        "cap": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pi32"), e.n(CAP_CELL)), e.lower(in_(e, "ro_i32"))),
+        "len": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pusize"), e.n(LEN_CELL)), e.lower(in_(e, "ro_usize"))),
+        "cap": lambda self_as: e.mb.as_(tm.ptr_at(e, self_as("pusize"), e.n(CAP_CELL)), e.lower(in_(e, "ro_usize"))),
         "data": lambda self_as: e.mb.as_(
             conv(
                 e,
@@ -840,15 +835,16 @@ def module(e):
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
+    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
     x.append(e.let("void", e.fld(e.v("lib"), "void")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
-    x.append(e.let("pi32", e.call(e.fld(e.v("lib"), "ptr"), e.v("i32"))))
+    x.append(e.let("pusize", e.call(e.fld(e.v("lib"), "ptr"), e.v("usize"))))
+    x.append(e.let("header_size", e.mb.operator_mul(tm.ptr_bytes(e), e.int_of(HEADER_CELLS))))
     for name in ["ptr_cast", "ptr_to_int"]:
         x.append(e.let(name, e.fld(e.v("lib"), name)))
     x.append(e.let("ppv", e.call(e.fld(e.v("lib"), "ptr"), e.v("pv"))))
     for name, params, ret in [
-        ("grow_t", ["pv", "i32"], "void"),
+        ("grow_t", ["pv", "usize"], "void"),
         ("free_t", ["pv"], "void"),
         ("new_t", [], "pv"),
     ]:

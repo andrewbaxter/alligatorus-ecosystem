@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/vec-usize-err-i32-wasm32-unknown-wasi.atz",
+  "mode": "build_fail"
+}

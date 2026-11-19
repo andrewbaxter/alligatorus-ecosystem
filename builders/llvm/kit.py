@@ -163,7 +163,7 @@ class Kit:
 
     def str_of(self, ptr, len_):
         """A `str` (slice-llvm.atz's `slice(u8)`, its constructing type bound as `str_of`) over `ptr` (a `ptr(u8)`)
-        and `len_` (i32)."""
+        and `len_` (usize)."""
         e = self.e
         return e.mb.as_(e.tup(ptr, len_), self.lo("str_of"))
 
@@ -172,7 +172,7 @@ class Kit:
         return self.str_of(self.cstr(name), self.clen(name))
 
     def clen(self, name):
-        """The byte length (i32) of the text dependency `name`."""
+        """The byte length (a number constant: it takes the type it meets) of the text dependency `name`."""
         e = self.e
         return e.mb.field(e.call(self.lo(name), e.tup()), e.n(1))
 

@@ -113,11 +113,11 @@ def module(e, mode=INLINE):
         top.append(e.let("own_fl", e.fld(v("fl_r"), "own")))
 
     def fresh():
-        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_u64")), k.lo("own_blk"))
+        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
 
     if mode in FLOORS:
         body = e.seq(
-            e.let("pf", k.cast(k.lib("c", "malloc", k.num(32, "t_u64")), "p_fl_t")),
+            e.let("pf", k.cast(k.lib("c", "malloc", k.num(32, "t_usize")), "p_fl_t")),
             e.let("fv", e.mb.as_(k.at(v("pf")), k.lo("own_fl"))),
             e.ret(k.num(0, "t_i32")),
         )

@@ -7,10 +7,15 @@ from ..apps import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value
 from .idmap import FILE
 
 
+# got_len's length of an absent value: no stored vec is that long
+ABSENT_LEN = 1000
+
+
 def module(e):
     setup = []
     llvm_setup(e, setup)
     setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
+    setup.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
     setup.append(
         e.let(
             "main_fn_t",
@@ -63,9 +68,9 @@ def module(e):
             None,
             e.p(
                 "some",
-                e.mb.as_(e.fld(tm.ptr_at(e, e.v("p"), e.n(0)), "len"), lo("t_i32")),
+                e.mb.as_(e.fld(tm.ptr_at(e, e.v("p"), e.n(0)), "len"), lo("t_usize")),
             ),
-            e.p("none", e.mb.as_(e.n(-1), lo("t_i32"))),
+            e.p("none", e.mb.as_(e.n(ABSENT_LEN), lo("t_usize"))),
         )
 
     def at(m, id_, index):

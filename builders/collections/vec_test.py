@@ -32,6 +32,7 @@ def module(e, mode):
     llvm_setup(e, setup)
     setup.append(e.let("t_u8", e.fld(e.v("llvm"), "u8")))
     setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
+    setup.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
     setup.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_u8"))))
     setup.append(
         e.let(
@@ -63,8 +64,8 @@ def module(e, mode):
     def method(v, name, *args):
         return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
 
-    def counted_loop(label, limit, body):
-        return apps.counted_loop(e, _lo(e, "loop"), _lo(e, "t_i32"), label, limit, body)
+    def counted_loop(label, limit, body, int_t="t_i32"):
+        return apps.counted_loop(e, _lo(e, "loop"), _lo(e, int_t), label, limit, body)
 
     checks = e.seq(
         e.let("s", e.call(_lo(e, "bytes_new"), e.tup())),
@@ -88,6 +89,7 @@ def module(e, mode):
             "sum",
             COUNT,
             e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))),
+            "t_usize",
         ),
         check(e.eq(e.v("sum"), e.n(COUNT * (COUNT - 1) // 2))),
         e.let("s", method("v", "slice", e.tup())),
@@ -100,6 +102,7 @@ def module(e, mode):
                 e.v("sum2"),
                 e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))),
             ),
+            "t_usize",
         ),
         check(e.eq(e.v("sum2"), e.n(COUNT * (COUNT - 1) // 2))),
         e.let("s2", e.call(e.fld(e.v("s"), "sub"), e.tup(e.n(10), e.n(20)))),

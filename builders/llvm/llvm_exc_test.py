@@ -107,6 +107,7 @@ def module(e, mode=APP):
     # have one).
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
     top.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
+    top.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
     top.append(e.let("t_i8", e.fld(e.v("llvm"), "i8")))
     top.append(
         e.let(
@@ -198,7 +199,7 @@ def module(e, mode=APP):
             ["v", "n"],
             "tvec_fn_t",
             e.seq(
-                e.let("i", i32(0)),
+                e.let("i", e.mb.as_(e.n(0), lo("t_usize"))),
                 e.let("an", e.fld(e.fld(e.v("v"), "labels"), "len")),
                 e.mb.labeled(
                     "al",
@@ -274,7 +275,7 @@ def module(e, mode=APP):
             ["v", "n"],
             "tvec2_fn_t",
             e.seq(
-                e.let("i", i32(0)),
+                e.let("i", e.mb.as_(e.n(0), lo("t_usize"))),
                 e.let("an", e.fld(e.v("v"), "len")),
                 e.mb.labeled(
                     "al",
@@ -476,8 +477,8 @@ def module(e, mode=APP):
             e.p(
                 "Part",
                 e.mb.operator_add(
-                    e.mb.operator_mul(e.fld(pv, "len"), e.n(100)),
-                    e.mb.as_(e.call(e.fld(pv, "at"), i32(0)), lo("t_i32")),
+                    e.mb.operator_mul(e.call(e.fld(e.fld(pv, "len"), "wrap"), lo("t_i32")), e.n(100)),
+                    e.mb.as_(e.call(e.fld(pv, "at"), e.n(0)), lo("t_i32")),
                 ),
             ),
             e.p("End", i32(0)),

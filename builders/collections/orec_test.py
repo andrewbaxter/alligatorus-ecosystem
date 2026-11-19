@@ -164,7 +164,7 @@ def module(e, mode=APP):
     top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     lib = e.v("llvm")
-    for t in ["i32", "void"]:
+    for t in ["i32", "usize", "void"]:
         top.append(e.let("t_" + t, e.fld(lib, t)))
     top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
     top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
@@ -427,7 +427,7 @@ def module(e, mode=APP):
         return e.call(e.fld(e.v("v"), "push"), row())
 
     def at0():
-        return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
+        return e.call(e.fld(e.v("v"), "at"), e.mb.as_(e.n(0), _lo(e, "t_usize")))
 
     def uvec():
         return e.let("v", e.call(_lo(e, "urows_new"), e.tup()))
@@ -436,7 +436,7 @@ def module(e, mode=APP):
         return e.call(e.fld(e.v("v"), "push"), e.call(_lo(e, "u_row"), row()))
 
     def uat0(v):
-        return e.call(e.fld(v, "at"), e.mb.as_(e.n(0), _lo(e, "t_i32")))
+        return e.call(e.fld(v, "at"), e.mb.as_(e.n(0), _lo(e, "t_usize")))
 
     def i32(n):
         return e.mb.as_(e.n(n), _lo(e, "t_i32"))
@@ -706,7 +706,7 @@ def module(e, mode=APP):
             "vbind": e.seq(ovec(), push(), e.let("r", at0())),
             "vmv": e.seq(ovec(), push(), e.let("b", e.fld(at0(), "a"))),
             "vpop": e.seq(ovec(), push(), e.let("o", e.call(e.fld(e.v("v"), "pop"), e.tup()))),
-            "vrm": e.seq(ovec(), push(), push(), e.let("r", e.call(e.fld(e.v("v"), "remove"), i32(0))), mid(0)),
+            "vrm": e.seq(ovec(), push(), push(), e.let("r", e.call(e.fld(e.v("v"), "remove"), e.n(0))), mid(0)),
             "retb": e.seq(e.let("r", call("mkb"))),
             "retr": e.seq(e.let("r", call("mkr"))),
             "lfok": e.seq(

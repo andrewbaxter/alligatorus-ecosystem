@@ -29,7 +29,7 @@ def module(e):
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
 
     def fresh():
-        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_u64")), k.lo("own_blk"))
+        return e.mb.as_(k.lib("c", "malloc", k.num(8, "t_usize")), k.lo("own_blk"))
 
     k.dep(top, "two", ["n"], ["t_i32"], "blk_t", k.if_(e.eq(v("n"), e.n(0)), k.ret(fresh())), k.ret(fresh()))
     body = e.seq(

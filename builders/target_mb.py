@@ -5720,6 +5720,11 @@ def sip_hash(e, to_i64, key_arg, siphash_t, xmod_must, key_lets, key_cv, key_id,
 LLVM = "llvm"
 
 
+def ptr_bytes(e):
+    """Module-level: a pointer's bytes (the triple's address size, `usize`'s), the llvm target bound as `lib`."""
+    return e.mb.operator_div(e.fld(e.v("lib"), "arch", "usize", "bits"), e.int_of(8))
+
+
 class TargetLlvm:
     """What an llvm library's module takes from its target: the imports (the target and its allocator, the sibling
     libraries), the allocator and its size argument, null, the trap, the loop, element addresses, byte copies and
@@ -5739,8 +5744,19 @@ class TargetLlvm:
         return up(e, e.v(var), depth)
 
     def size(self, e, n, depth):
-        """`n` (i32) as the allocator's size argument (`usize`, the triple's `size_t`)."""
-        return int_as(e, n, up(e, e.fld(e.v("lib"), "usize"), depth))
+        """`n` as a size (`usize`, the triple's `size_t`: the allocator's and the byte operations' argument): a
+        constant cast to it; a runtime value is one already."""
+        if is_const_expr(n):
+            return e.mb.as_(n, up(e, e.fld(e.v("lib"), "usize"), depth))
+        return n
+
+    def size_max(self, e, depth):
+        """The largest size (`usize` with every bit set) in target code: -1 as `isize` wrapped to `usize` (a number
+        literal holds no more than 2^53)."""
+        return e.call(
+            e.fld(e.mb.as_(e.n(-1), self.addr_int(e, depth)), "wrap"),
+            up(e, e.fld(e.v("lib"), "usize"), depth),
+        )
 
     def trap(self, e, depth):
         """A trap statement in target code: the target's trap (a lowering wrapper), called where it arrives lowered."""
