@@ -200,7 +200,9 @@ def module(e, mode=APP):
     def fd(i):
         return k.at(v("fds"), i)
 
-    body = e.seq(
+    body = tasks.main_body(
+        e,
+        k,
         k.set(fails(), i32(0)),
         let("fds", k.cast(k.lib("c", "malloc", k.num(24, "t_usize")), "t_pi32")),
         k.lib("c_linux", "pipe", k.cast(v("fds"), "t_pv")),
@@ -217,7 +219,7 @@ def module(e, mode=APP):
         tasks.spawn(e, k, "eof", fd(4)),
         count(k.eq(io.ex("run", e.tup()), e.n(0))),
         k.lib("c", "free", k.cast(v("fds"), "t_pv")),
-        e.ret(fails()),
+        e.mb.return_to("main", fails()),
     )
     top.append(platform_let(e))
     top.append(

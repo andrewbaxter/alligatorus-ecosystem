@@ -8,6 +8,7 @@ EXTERNS = [
     Extern("signal", ["i32", "pv"], "pv", False),
     Extern("raise", ["i32"], "i32", False),
     Extern("pipe", ["pv"], "i32", False),
+    Extern("fcntl", ["i32", "i32"], "i32", True),
 ]
 
 

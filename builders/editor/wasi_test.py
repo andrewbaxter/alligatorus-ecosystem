@@ -41,7 +41,7 @@ def module(e, imports, checks):
         e.let("print_buf", k.call("bytes_new", e.tup())),
         e.let("fail", k.i32(0)),
         *checks(k),
-        k.if_(k.ne(v("fail"), e.n(0)), print_(v("fail")), k.lib("libc", "exit", k.i32(1))),
+        k.if_(k.ne(v("fail"), e.n(0)), print_(v("fail")), e.mb.return_to("main", k.i32(1))),
     ]
     libs = [(name, file, []) for name, file in imports]
     libs.append(("types", editor_types.FILE, [n for n in editor_types.EXPORTS if n != "t_pu8"]))

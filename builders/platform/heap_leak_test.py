@@ -13,7 +13,11 @@ see nothing.
 - `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
   forgotten;
 - `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buf_new`) and forgetting it, the executor
-  run to completion."""
+  run to completion and torn down;
+- `libc`: a path resolved by glibc into a block it allocates (`realpath(".", NULL)`: a shared library's allocation,
+  counted through the executable's `malloc`), never freed;
+- `uv`: a name resolved on libuv's thread pool (`ex.resolve`, its address list dropped), the executor run to
+  completion but not torn down: what libuv keeps until `ex.teardown` (its thread pool) stays live."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -91,7 +95,30 @@ def module(e, route):
             "lose_fn_t",
             e.seq(e.let("b", io.ex("buf_new", k.num(16, "t_usize"))), forget("b")),
         )
-        body = [tasks.spawn(e, k, "lose", i32(0)), e.let("left", io.ex("run", e.tup()))]
+        body = [
+            tasks.spawn(e, k, "lose", i32(0)),
+            e.let("left", io.ex("run", e.tup())),
+            io.ex("teardown", e.tup()),
+        ]
+    elif route == "libc":
+        import_("c", "libc", "libc-2.42.atz")
+        k.text(top, "s_dot", ".")
+        body = [e.let("x", k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")))]
+    elif route == "uv":
+        tasks.bind_libs(e, k, top)
+        k.text(top, "s_host", "127.0.0.1")
+        top.append(e.let("look_fn_t", k.fn_t(["t_i32"], "t_void")))
+        io = tasks.Io(e, k)
+        tasks.coro(
+            e,
+            k,
+            top,
+            "look",
+            ["n"],
+            "look_fn_t",
+            e.seq(e.let("r", io.resolve(k.cstr("s_host"), i32(80), k.num(5000, "t_u64")))),
+        )
+        body = [tasks.spawn(e, k, "look", i32(0)), e.let("left", io.ex("run", e.tup()))]
     else:
         raise AssertionError(route)
     body.append(e.ret(i32(0)))
