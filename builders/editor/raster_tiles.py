@@ -432,7 +432,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "rt_tiles", ["img"], ["img_ref"], "t_usize", e.ret(e.fld(g("tiles"), "len")))
+    k.dep(x, "rt_tiles", ["img"], ["img_ref"], "t_usize", e.ret(k.val(e.fld(g("tiles"), "len"), "t_usize")))
     k.dep(
         x,
         "rt_dirty",

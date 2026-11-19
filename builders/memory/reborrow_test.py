@@ -12,7 +12,10 @@ checks:
 - disjoint parts of one borrow passed to two mutable parameters of one call (every argument borrow of a call is held
   for it, so only overlapping ones conflict): `cfields(m)` (a mutable borrow of a record {n, k}) awaits
   `pair(m.n, m.k)` and yields n + k, awaited by `outer` on a local {n: 1, k: 2} (`outer(1)` is 117 + 5); `fsum(m)`, a
-  plain function, calls the plain `ppair(m.n, m.k)` (the same as `pair`) and yields n + k: 5 on {n: 1, k: 2}.
+  plain function, calls the plain `ppair(m.n, m.k)` (the same as `pair`) and yields n + k: 5 on {n: 1, k: 2};
+- a mutable borrow parameter passed whole to a call in a loop and assigned through after it (the call's hold ends with
+  the call): `fstep(m)` runs three rounds of `padd(m, d)` (adds `d` to `m.n`) with `d` copied out of `m.k` before
+  the call, then `m.k += 1`, and yields `m.n`: 10 on {n: 1, k: 2}.
 
 ERR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
 (the frame can be spawned or stored: nothing bounds how long it holds the borrow), `init` the same in a frame
@@ -74,6 +77,7 @@ def module(e, mode=APP):
     top.append(e.let("blk_fn_t", _fn_t(e, [e.v("blk_mut")], e.v("t_i32"))))
     top.append(e.let("bpair_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_mut")], e.v("t_i32"))))
     top.append(e.let("i32_fn_t", _fn_t(e, [e.v("t_i32")], e.v("t_i32"))))
+    top.append(e.let("padd_fn_t", _fn_t(e, [e.v("rec_mut"), e.v("t_i32")], e.fld(e.v("llvm"), "void"))))
     top.append(e.let("main_fn_t", _fn_t(e, [], e.v("t_i32"))))
 
     def lo(name):
@@ -168,6 +172,31 @@ def module(e, mode=APP):
         plain(
             "fsum", ["m"], "rec_fn_t", e.let("c", pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k"))), nk_sum()
         )
+        plain(
+            "padd",
+            ["m", "d"],
+            "padd_fn_t",
+            e.mb.set(e.fld(e.v("m"), "n"), e.mb.operator_add(e.fld(e.v("m"), "n"), e.v("d"))),
+        )
+        plain(
+            "fstep",
+            ["m"],
+            "rec_fn_t",
+            e.let("left", i32(3)),
+            e.mb.labeled(
+                "work",
+                e.mb.loop(
+                    e.seq(
+                        e.if_only(e.not_(e.mb.operator_gt(e.v("left"), e.n(0))), e.mb.return_label("work")),
+                        e.let("d", e.fld(e.v("m"), "k")),
+                        pcall("padd", e.v("m"), e.v("d")),
+                        add(e.fld(e.v("m"), "k"), 1),
+                        e.mb.set(e.v("left"), e.mb.operator_sub(e.v("left"), e.n(1))),
+                    )
+                ),
+            ),
+            e.ret(e.mb.operator_add(e.fld(e.v("m"), "n"), e.n(0))),
+        )
         coro(
             "outer",
             ["n"],
@@ -212,6 +241,8 @@ def module(e, mode=APP):
             *run("bouter", "bf", 1, 14),
             e.let("s", rec_local(i32(1), i32(2))),
             check(e.eq(pcall("fsum", e.v("s")), e.n(5))),
+            e.let("s2", rec_local(i32(1), i32(2))),
+            check(e.eq(pcall("fstep", e.v("s2")), e.n(10))),
             e.ret(e.v("fails")),
         ]
     elif err in PLAIN_ERRS:

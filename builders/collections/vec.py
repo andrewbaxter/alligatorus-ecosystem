@@ -550,6 +550,9 @@ SETUP_DEPS = [
     ),
 ]
 HOST_FN_TYPES = ["push_t", "insert_t", "remove_t"]
+# The setup dependencies that copy elements out of a slice: present (an option's value) only for elements without a
+# destructor, the methods using them refused for the others.
+COPYING_DEPS = {"m_extend"}
 # What the vec type carries: the element and pointer types, the slice and option types of its elements, and its
 # method dependencies.
 FIELDS = [
@@ -645,19 +648,18 @@ def _setup(e, tg, out):
         return fn_type_of(e, e.lower(e.v("lib")), params, ret)
 
     for fn, suffix, params, fbody, make_t in SETUP_DEPS:
-        out.append(
-            e.let(
-                fn,
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_" + suffix)),
-                    params,
-                    make_t(e, fn_t),
-                    e.stage(fbody(e, tg, BODY_MOD, BODY_HOST)),
-                ),
-            )
+        dep = func_dep(
+            e,
+            e.lower(e.fld(e.v("lib"), "h_func_dep")),
+            e.cat(e.v("name"), e.s("_" + suffix)),
+            params,
+            make_t(e, fn_t),
+            e.stage(fbody(e, tg, BODY_MOD, BODY_HOST)),
         )
+        if fn in COPYING_DEPS:
+            # copies elements: only for elements without a destructor (absent otherwise, never built)
+            dep = e.if_else(e.v("elem_drops"), e.opt_none(e.mb.eval_value()), e.opt_some(e.mb.eval_value(), dep))
+        out.append(e.let(fn, dep))
     out.append(
         e.let(
             "raw",
@@ -708,7 +710,11 @@ def _vt(e, x):
                 else (
                     e.fld(e.v("destructor"), "floor_t")
                     if f == "floor"
-                    else e.mb.eval_value() if f.startswith("m_") else ty(e)
+                    else (
+                        e.call(e.mb.types_option(), e.mb.eval_value())
+                        if f in COPYING_DEPS
+                        else e.mb.eval_value() if f.startswith("m_") else ty(e)
+                    )
                 )
             ),
         )
@@ -746,7 +752,9 @@ def _vt(e, x):
     levels_impl(e, x, "vt")
 
     def dep(kind):
-        return e.lower(e.v("m_" + kind))
+        f = "m_" + kind
+        # a copying dependency is present whenever its method passed the prelude (elements without a destructor)
+        return e.lower(e.fld(e.v(f), "value") if f in COPYING_DEPS else e.v(f))
 
     def method_body(kind):
         if kind == "at":

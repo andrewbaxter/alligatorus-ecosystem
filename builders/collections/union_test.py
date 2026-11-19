@@ -4,9 +4,10 @@ passed to and returned from a function, assigned through its binding; and a unio
 destroy counting into a cell) beside a unit variant, declared and implemented with a type made at runtime: a consumed
 temporary's payload is destroyed with the case binding, a bound union destroys its payload at its scope's end, `.move()`
 consumes, an unmatched union destroys its payload when dropped or assigned over, a unit variant destroys nothing, a
-match without `.move()` reads the payload in place; and a union whose variants lay out differently, each variant
-read back bound and through a function. The app exits with the number of failed checks. The `ERR_*` apps must fail to
-compile.
+match without `.move()` reads the payload in place, and a match through a shared borrow yields its payload out of the
+arm (a reborrow of the matched place, used after the match: Rust's `match &o { Some(h) => h, .. }`); and a union whose
+variants lay out differently, each variant read back bound and through a function. The app exits with the number of
+failed checks. The `ERR_*` apps must fail to compile.
 """
 
 from .. import target_mb as tm
@@ -23,6 +24,10 @@ ERR_DROP_USE = "err_drop_use"
 ERR_IF_MOVED = "err_if_moved"
 ERR_TAKE_MOVED = "err_take_moved"
 ERR_BORROW_MOVED = "err_borrow_moved"
+# The payload yielded out of a match through a shared borrow (`yielded`) outliving the matched value: dropped, or moved
+# into `eat_own`, while it is used after.
+ERR_YIELD_DROP = "err_yield_drop"
+ERR_YIELD_MOVE = "err_yield_move"
 # The layout union: variants of different shapes, each payload's components with the type binding they are made of;
 # each is the one storage, sized for the largest (`r`).
 LAYOUT = [
@@ -143,6 +148,20 @@ def _owned(e, lo, check, malloc, mode):
     def eat_case(name):
         return e.seq(e.let(name, e.call(lo("eat_blk"), e.v("x"))))
 
+    def yielded(name, o):
+        """The payload of the bound union `o` (holding a block) matched through its shared borrow and yielded out of
+        the arm, bound as `name`: a borrow of `o`'s place (`empty` traps)."""
+        return e.let(
+            name,
+            e.match_of(
+                e.mb.as_(e.v(o), lo("ou_ref")),
+                "x",
+                None,
+                e.p("blk", e.v("x")),
+                e.p("empty", e.call(e.lower(e.fld(e.v("llvm"), "trap")), e.tup())),
+            ),
+        )
+
     n = OWNED_DESTROYS
     out = owned_checks(e, lo, check, malloc, "ou_blk", "ou_empty", "blk", "empty") + [
         # a bound value matched through a shared borrow in a function (`ou_tag`): read in place, nothing moves or
@@ -153,6 +172,15 @@ def _owned(e, lo, check, malloc, mode):
             check(e.eq(cell(), e.n(n))),
         ),
         check(e.eq(cell(), e.n(n + 1))),
+        # the payload yielded out of a match through a shared borrow is used after the match (`blk_live`); nothing
+        # moves or drops until the value's scope ends
+        e.seq(
+            e.let("o7", blk("ou_blk")),
+            yielded("h7", "o7"),
+            check(e.eq(e.call(lo("blk_live"), e.v("h7")), e.n(1))),
+            check(e.eq(cell(), e.n(n + 1))),
+        ),
+        check(e.eq(cell(), e.n(n + 2))),
     ]
     if mode == APP:
         return out
@@ -182,6 +210,12 @@ def _owned(e, lo, check, malloc, mode):
         ERR_IF_MOVED: [e.if_only(e.eq(cell(), e.n(0)), e.seq(moved_by_match("ob")))],
         ERR_TAKE_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("eat_own"), e.v("ob")))],
         ERR_BORROW_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("ou_tag"), e.v("ob")))],
+        ERR_YIELD_DROP: [yielded("hb", "ob"), drop(e.v("ob")), e.let("tb", e.call(lo("blk_live"), e.v("hb")))],
+        ERR_YIELD_MOVE: [
+            yielded("hb", "ob"),
+            e.let("ub", e.call(lo("eat_own"), e.v("ob"))),
+            e.let("tb", e.call(lo("blk_live"), e.v("hb"))),
+        ],
     }[mode]
     return out + [e.seq(e.let("ob", blk("ou_blk")), *bad)]
 
@@ -253,6 +287,13 @@ def _owned_union_lets(e, top, lib):
     arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
     _union(e, top, "zu", ("a",), [("a", arr)])
     top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
+    top.append(e.let("blk_ref", e.fld(e.v("blk"), "ref")))
+    # 1 for a block taken by shared borrow (a use of the borrow)
+    top.append(
+        typed_func_dep(
+            e, e.v(lib), "blk_live", ["b"], ["blk_ref"], "t_i32", e.seq(e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))))
+        )
+    )
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
     top.append(
         typed_func_dep(

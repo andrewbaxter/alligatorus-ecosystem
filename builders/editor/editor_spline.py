@@ -436,7 +436,7 @@ def module(e):
         ),
     )
     # The strokes with splines, in id order.
-    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_usize", e.ret(e.fld(ed("effs"), "len")))
+    k.dep(x, "ed_count", ["ed"], ["ed_ref"], "t_usize", e.ret(k.val(e.fld(ed("effs"), "len"), "t_usize")))
     k.dep(
         x,
         "ed_id",

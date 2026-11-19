@@ -599,6 +599,8 @@ LINUX = {
         ("union-test-err-ifmoved.atz", "union_test", ("err_if_moved",)),
         ("union-test-err-takemoved.atz", "union_test", ("err_take_moved",)),
         ("union-test-err-brmoved.atz", "union_test", ("err_borrow_moved",)),
+        ("union-test-err-yield-drop.atz", "union_test", ("err_yield_drop",)),
+        ("union-test-err-yield-move.atz", "union_test", ("err_yield_move",)),
         ("enum-test.atz", "enum_test", ()),
         ("enum-test-err.atz", "enum_test", ("err",)),
         ("enum-test-err-set.atz", "enum_test", ("err_set",)),

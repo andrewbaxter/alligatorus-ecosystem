@@ -439,9 +439,11 @@ def mr_is_borrow(e, mresult):
     )
 
 
-def lb(e, kind, under, owned, declared, origin, path, held, level=None, loans=None):
+def lb(e, kind, under, owned, declared, origin, path, held, level=None, loans=None, payload=None):
     """A borrow type (`lborrow`); `level` its declared level (a `lifetimes.func` input or output, else none), `loans`
-    the loans it holds besides its origin's (a function's result: none else)."""
+    the loans it holds besides its origin's (a function's result: none else); `payload` marks a `match` payload read
+    in place (`_payload_in_place`), whose binding is no root (`lbb`'s `alias`): what derives from it, the bound
+    reference's provenance, is the matched place's (false for every other borrow, derived ones included)."""
     return e.mb.as_(
         mk(
             e,
@@ -455,6 +457,7 @@ def lb(e, kind, under, owned, declared, origin, path, held, level=None, loans=No
             p("held", held),
             p("level", level if level is not None else e.opt_none(io_level_t(e))),
             p("loans", loans if loans is not None else e.list_new(loan_t(e))),
+            p("payload", payload if payload is not None else e.b(False)),
         ),
         e.mb.eval_type(),
     )
@@ -503,12 +506,17 @@ def loan_t(e, module=False):
     result lives, whatever the result's kind) and the id of that borrow in the tracker (registered where the value
     is made, ended where it is). In a body by default; `module` at module level."""
     kind = bkind_t(e) if module else e.lower(bkind_t(e))
-    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("kind", kind), p("id", int_t(e)))
+    return e.rec(
+        p("root", int_t(e)), p("path", path_t(e)), p("kind", kind), p("id", int_t(e)), p("via", e.list_type(int_t(e)))
+    )
 
 
 def _loan_spec_t(e):
-    """A loan to register (in a body): the root, the path and the kind."""
-    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("kind", e.lower(bkind_t(e))))
+    """A loan to register (in a body): the root, the path, the kind and the payload bindings the borrowed argument
+    reaches the root through (`origin_t`'s `via`)."""
+    return e.rec(
+        p("root", int_t(e)), p("path", path_t(e)), p("kind", e.lower(bkind_t(e))), p("via", e.list_type(int_t(e)))
+    )
 
 
 def loans_end(e, loans):
@@ -534,9 +542,12 @@ def loans_end(e, loans):
 
 
 def origin_t(e):
-    """A reference's provenance: its root binding, the generation it was made in, and the level it carries (inside a
-    function made by `lifetimes.func`: reached from a parameter of that level; else none)."""
-    return e.rec(p("root", int_t(e)), p("gen", int_t(e)), p("level", opt_level_t(e)))
+    """A reference's provenance: its root binding, the generation it was made in, the level it carries (inside a
+    function made by `lifetimes.func`: reached from a parameter of that level; else none), and the payload bindings
+    it reaches the root through (`via`, ids: Rust's `match &slot { Some(h) => .. }` binds `h` as a reborrow of
+    `slot`'s place, no root of its own; each holds its borrow of the root, which what derives from it never
+    conflicts with)."""
+    return e.rec(p("root", int_t(e)), p("gen", int_t(e)), p("level", opt_level_t(e)), p("via", e.list_type(int_t(e))))
 
 
 def opt_origin_t(e):
@@ -544,10 +555,15 @@ def opt_origin_t(e):
     return e.call(e.mb.types_option(), origin_t(e))
 
 
-def origin_of(e, root, gen, level=None):
+def origin_of(e, root, gen, level=None, via=None):
     return e.opt_some(
         origin_t(e),
-        e.rec(p("root", root), p("gen", gen), p("level", level if level is not None else e.opt_none(int_t(e)))),
+        e.rec(
+            p("root", root),
+            p("gen", gen),
+            p("level", level if level is not None else e.opt_none(int_t(e))),
+            p("via", via if via is not None else e.list_new(int_t(e))),
+        ),
     )
 
 
@@ -570,6 +586,11 @@ def origin_root(e, origin):
 
 def origin_gen(e, origin):
     return e.fld(e.fld(origin, "value"), "gen")
+
+
+def origin_via(e, origin):
+    """The payload bindings the provenance `origin` (one that has a root) reaches its root through."""
+    return e.fld(e.fld(origin, "value"), "via")
 
 
 def opt_ty_t(e):
@@ -1203,14 +1224,15 @@ def lunion_dispatch(e, under, cap, origin, path, held, loans, owned=None, throug
 
 
 def _payload_in_place(e, w):
-    """The payload reference `w` (h_wrap's result, a variable) of a `match` on a reference: a reference to an element
-    view (elem-view.atz: a payload whose parts drop, read in place in the matched union's storage) is declared, so the
-    case binds it as the borrow it is (Rust's `match &v[i] { V(h) => .. }` binding `h: &P`, `&mut P` through a
-    mutable place) at the reference's kind and provenance; the payload stays in its place, a view is never copied out.
-    Any other payload is `w` as it is."""
+    """The payload reference `w` (h_wrap's result, a variable) of a `match` on a reference, read in place: a borrow is
+    marked a payload (`lb`'s `payload`), so the case binds it as a reborrow of the matched place (Rust's
+    `match &slot { Some(h) => .. }` binding `h: &P`, `&mut P` through a mutable place: no root of its own, `lbb`'s
+    `alias`), which the arm can yield; a reference to an element view (elem-view.atz: a payload whose parts drop, read
+    in place in the matched union's storage) is declared too, so the case binds it as the borrow it is: a view is
+    never copied out. Any other payload is `w` as it is."""
     wt = cve_type(e, w)
     return e.if_else(
-        and_b(e, has(e, xx(e), wt, "lb_m"), has_b(e, xx(e), lb_acc(e, wt, "under"), _view_m(e))),
+        has(e, xx(e), wt, "lb_m"),
         retag(
             e,
             w,
@@ -1219,12 +1241,13 @@ def _payload_in_place(e, w):
                 lb_acc(e, wt, "kind"),
                 lb_acc(e, wt, "under"),
                 lb_acc(e, wt, "owned"),
-                e.b(True),
+                or_b(e, lb_acc(e, wt, "declared"), has_b(e, xx(e), lb_acc(e, wt, "under"), _view_m(e))),
                 lb_acc(e, wt, "origin"),
                 lb_acc(e, wt, "path"),
                 lb_acc(e, wt, "held"),
                 level=lb_acc(e, wt, "level"),
                 loans=lb_acc(e, wt, "loans"),
+                payload=e.b(True),
             ),
         ),
         w,
@@ -1406,6 +1429,7 @@ def _host_fns(e, x):
                             p("path", a(e, "path")),
                             p("kind", a(e, "kind")),
                             p("except", a(e, "held")),
+                            p("via", origin_via(e, a(e, "origin"))),
                             p("what", a(e, "what")),
                         ),
                     ),
@@ -1798,6 +1822,7 @@ def _lborrow(e, x):
         ("held", opt_int_t(e)),
         ("level", opt_io_level_t(e)),
         ("loans", e.list_type(loan_t(e, module=True))),
+        ("payload", bool_t(e)),
     ]
     x.append(e.impl_interface(e.v("lborrow"), t(e, "lb_m"), *[p(f, in_(e, f)) for f, _ in fields]))
 
@@ -2365,6 +2390,7 @@ def _lborrow(e, x):
                                     p("path", in_(e, "path")),
                                     p("kind", in_(e, "kind")),
                                     p("id", e.v("id")),
+                                    p("via", origin_via(e, in_(e, "origin"))),
                                 ),
                             ),
                             cve_t(e),
@@ -2421,6 +2447,7 @@ def _lborrow(e, x):
                                     p("path", in_(e, "path")),
                                     p("kind", in_(e, "kind")),
                                     p("id", e.v("id")),
+                                    p("via", origin_via(e, in_(e, "origin"))),
                                 ),
                             ),
                             e.mb.types_int_box(),
@@ -2661,7 +2688,7 @@ def _lborrow(e, x):
         )
     )
 
-    def lbb(inner, gen, id_, lids=None):
+    def lbb(inner, gen, id_, lids=None, alias=None):
         return mk(
             e,
             "lbb",
@@ -2670,6 +2697,7 @@ def _lborrow(e, x):
             p("gen", gen),
             p("id", id_),
             p("lids", lids if lids is not None else e.list_new(int_t(e))),
+            p("alias", alias if alias is not None else e.b(False)),
         )
 
     # Binding: a declared borrow type, or a derived reference to an owned thing (at the kind it allows: cast it to
@@ -2770,6 +2798,7 @@ def _lborrow(e, x):
                                             p("path", in_(e, "path")),
                                             p("kind", in_(e, "kind")),
                                             p("id", e.v("id")),
+                                            p("via", origin_via(e, in_(e, "origin"))),
                                         ),
                                     ),
                                     br_t,
@@ -2795,6 +2824,7 @@ def _lborrow(e, x):
                                             e.v("gen"),
                                             e.v("id"),
                                             e.v("lids"),
+                                            alias=in_(e, "payload"),
                                         ),
                                     ),
                                 ),
@@ -2902,6 +2932,10 @@ def _lbb_impl(e, x):
     """The borrow binding `lbb`: loading it yields the reference rooted at it, holding a reservation of the binding;
     dropping it ends its borrow (refused while something derived from it is borrowed) and nothing else: the referent
     belongs to its owner, so the under's binding (a composite's parts bound through their own types) drops nothing.
+    An `alias` (a `match` payload read in place: `lb`'s `payload`) is no root: loading it yields the bound reference's
+    provenance (the matched place's root and path, the binding added to its `via`: what derives from it never
+    conflicts with the binding's own borrow of the place), holding a reservation of that place, so what is reached
+    through it borrows the place itself and can outlive the binding (an arm's result), never the place.
     """
 
     def lb_f(f):
@@ -2916,7 +2950,12 @@ def _lbb_impl(e, x):
             p("gen", gen),
             p("id", id_),
             p("lids", in_(e, "lids")),
+            p("alias", in_(e, "alias")),
         )
+
+    def aliased():
+        """Whether loading yields the bound reference's provenance (an alias of a place with a root)."""
+        return and_b(e, in_(e, "alias"), has_origin(e, lb_f("origin")))
 
     x.append(
         e.impl_interface(
@@ -2926,7 +2965,20 @@ def _lbb_impl(e, x):
                 "use",
                 e.seq(
                     e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
-                    e.let("rid", _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e))),
+                    # the reservation: of the binding (a root), or of the aliased place
+                    e.let(
+                        "rid",
+                        e.if_else(
+                            aliased(),
+                            _reserve(e, in_(e, "gen"), origin_root(e, lb_f("origin")), lb_f("path")),
+                            _reserve(e, in_(e, "gen"), in_(e, "id"), empty_path(e)),
+                        ),
+                    ),
+                    e.let("__uvia", e.list_new(int_t(e))),
+                    e.if_only(
+                        aliased(), e.foreach(origin_via(e, lb_f("origin")), "__vi", e.push(e.v("__uvia"), e.v("__vi")))
+                    ),
+                    e.push(e.v("__uvia"), in_(e, "id")),
                     # the level its references carry: the bound type's declared level (a function's parameter),
                     # else the one its own provenance carries (a binding of a reference reached from one)
                     e.let(
@@ -2955,6 +3007,7 @@ def _lbb_impl(e, x):
                                     p("gen", in_(e, "gen")),
                                     p("id", in_(e, "id")),
                                     p("lids", in_(e, "lids")),
+                                    p("alias", in_(e, "alias")),
                                 ),
                                 a(e, "code"),
                             ),
@@ -2964,8 +3017,14 @@ def _lbb_impl(e, x):
                                 lb_f("under"),
                                 lb_f("owned"),
                                 e.b(False),
-                                origin_of(e, in_(e, "id"), in_(e, "gen"), e.v("lvl")),
-                                empty_path(e),
+                                e.if_else(
+                                    aliased(),
+                                    origin_of(
+                                        e, origin_root(e, lb_f("origin")), in_(e, "gen"), e.v("lvl"), e.v("__uvia")
+                                    ),
+                                    origin_of(e, in_(e, "id"), in_(e, "gen"), e.v("lvl")),
+                                ),
+                                e.if_else(aliased(), lb_f("path"), empty_path(e)),
                                 e.opt_some(int_t(e), e.v("rid")),
                             ),
                         )
@@ -3090,6 +3149,7 @@ def _lbb_impl(e, x):
                         p("gen", in_(e, "gen")),
                         p("id", in_(e, "id")),
                         p("lids", in_(e, "lids")),
+                        p("alias", in_(e, "alias")),
                     ),
                     a(e, "drop_modified"),
                 ),
@@ -3295,6 +3355,7 @@ def payload_borrow_bind(e, x, obj, under, elem):
                                             p("path", lb_acc(e, elem, "path")),
                                             p("kind", lb_acc(e, elem, "kind")),
                                             p("id", e.v("id")),
+                                            p("via", origin_via(e, lb_acc(e, elem, "origin"))),
                                         ),
                                     ),
                                     br_t,
@@ -3607,6 +3668,7 @@ def defs(e, x):
         p("held", opt_int_t(e)),
         p("level", opt_io_level_t(e)),
         p("loans", e.list_type(loan_t(e, module=True))),
+        p("payload", bool_t(e)),
     ]
     def_iface(e, x, "lb_m", *lb_fields)
     def_obj(e, x, "lborrow", "borrow type", e.rec(*lb_fields))
@@ -3615,7 +3677,13 @@ def defs(e, x):
         x,
         "lbb",
         "borrow binding",
-        e.rec(p("inner", binding_t(e)), p("lb", ty(e)), *gen_id, p("lids", e.list_type(int_t(e)))),
+        e.rec(
+            p("inner", binding_t(e)),
+            p("lb", ty(e)),
+            *gen_id,
+            p("lids", e.list_type(int_t(e))),
+            p("alias", bool_t(e)),
+        ),
     )
     # the binding of a borrowed composite: the value as the reference holds it (a place, or the view it carries)
     def_obj(
@@ -3623,7 +3691,13 @@ def defs(e, x):
         x,
         "lbs",
         "borrow binding setter",
-        e.rec(p("setter", setter_t(e)), p("lb", ty(e)), *gen_id, p("lids", e.list_type(int_t(e)))),
+        e.rec(
+            p("setter", setter_t(e)),
+            p("lb", ty(e)),
+            *gen_id,
+            p("lids", e.list_type(int_t(e))),
+            p("alias", bool_t(e)),
+        ),
     )
     for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
         x.append(e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
@@ -3883,6 +3957,7 @@ def func_builder(e, x):
                                                 p("root", origin_root(e, lb_acc(e, e.v("at"), "origin"))),
                                                 p("path", lb_acc(e, e.v("at"), "path")),
                                                 p("kind", lb_acc(e, e.v("pt"), "kind")),
+                                                p("via", origin_via(e, lb_acc(e, e.v("at"), "origin"))),
                                             ),
                                         ),
                                     ),
@@ -3895,6 +3970,7 @@ def func_builder(e, x):
                                                 p("root", e.fld(e.v("__al"), "root")),
                                                 p("path", e.fld(e.v("__al"), "path")),
                                                 p("kind", e.fld(e.v("__al"), "kind")),
+                                                p("via", e.fld(e.v("__al"), "via")),
                                             ),
                                         ),
                                     ),
@@ -3995,6 +4071,7 @@ def func_builder(e, x):
                                                     p("path", e.fld(e.v("__nl"), "path")),
                                                     p("kind", e.fld(e.v("__nl"), "kind")),
                                                     p("id", e.v("lid")),
+                                                    p("via", e.fld(e.v("__nl"), "via")),
                                                 ),
                                             ),
                                             cve_t(e),
@@ -4007,6 +4084,7 @@ def func_builder(e, x):
                                             p("path", e.fld(e.v("__nl"), "path")),
                                             p("kind", e.fld(e.v("__nl"), "kind")),
                                             p("id", e.v("lid")),
+                                            p("via", e.fld(e.v("__nl"), "via")),
                                         ),
                                     ),
                                 ),

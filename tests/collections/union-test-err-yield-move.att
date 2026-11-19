@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/union-test-err-yield-move.atz",
+  "mode": "build_fail"
+}

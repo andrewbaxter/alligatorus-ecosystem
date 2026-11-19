@@ -2090,6 +2090,7 @@ def _oref(e, x):
                                             p("path", empty_path(e)),
                                             p("kind", bk(e, False)),
                                             p("id", e.v("__hb")),
+                                            p("via", e.list_new(int_t(e))),
                                         ),
                                     ),
                                     cve_t(e),

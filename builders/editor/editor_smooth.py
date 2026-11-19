@@ -776,7 +776,7 @@ def module(e):
             k.call("sm_show", v("sm")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(e.fld(sm("fits"), "len")))
+    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(k.val(e.fld(sm("fits"), "len"), "t_usize")))
     k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", e.ret(nch()))
     k.dep(
         x,
@@ -792,7 +792,7 @@ def module(e):
         ["sm", "i"],
         ["sm_ref", "t_usize"],
         "t_i32",
-        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(e.fld(v("fa"), "stamp"))),
+        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(k.val(e.fld(v("fa"), "stamp"), "t_i32"))),
     )
     k.dep(
         x,

@@ -426,7 +426,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_usize", e.ret(e.fld(r("strokes"), "len")))
+    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_usize", e.ret(k.val(e.fld(r("strokes"), "len"), "t_usize")))
     k.dep(
         x,
         "rec_id",
@@ -441,7 +441,7 @@ def module(e):
         ["rc", "i"],
         ["rc_ref", "t_usize"],
         "t_i32",
-        with_stroke(v("i"), k.ret(e.fld(v("s"), "stamp"))),
+        with_stroke(v("i"), k.ret(k.val(e.fld(v("s"), "stamp"), "t_i32"))),
     )
     # Field `c` (a `pchan`) of sample `j` of the stroke `s` (a borrow: `rc.strokes.get(id)`'s place).
     k.dep(

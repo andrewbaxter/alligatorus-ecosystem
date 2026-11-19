@@ -367,9 +367,10 @@ def _lset_borrows(e, x):
     def loc_of(id_):
         return e.call_m(in_(e, "blocs"), "get", to_str(e, id_))
 
-    def conflict_check(path, kind, loc_, except_, what):
+    def conflict_check(path, kind, loc_, except_, what, via):
         """Statements leaving the method (label `m`) with an error for every live borrow in `ids` other than `except_`
-        (the user's own reservation, an option) that conflicts with a `kind` use of `path`.
+        (the user's own reservation, an option) and those in `via` (the payload bindings the user reaches the root
+        through: it derives from their borrows) that conflicts with a `kind` use of `path`.
         """
         loop = e.foreach(
             e.v("ids"),
@@ -378,10 +379,14 @@ def _lset_borrows(e, x):
                 and_b(
                     e,
                     e.not_(
-                        e.if_else(
-                            e.fld(except_, "is_some"),
-                            e.eq(e.v("bid"), e.fld(except_, "value")),
-                            e.b(False),
+                        or_b(
+                            e,
+                            e.if_else(
+                                e.fld(except_, "is_some"),
+                                e.eq(e.v("bid"), e.fld(except_, "value")),
+                                e.b(False),
+                            ),
+                            tm.any_of(e, via, "__cv", e.eq(e.v("__cv"), e.v("bid")), "__cvh"),
                         )
                     ),
                     and_b(
@@ -497,7 +502,8 @@ def _lset_borrows(e, x):
             e.call_m(in_(e, "borrows"), "put", e.tup(_bkey(e, gen, root), ids)),
         )
 
-    # borrow({loc, gen, root, path, kind, id}): binding `id` borrows `path` of `root` with `kind` in `gen`.
+    # borrow({loc, gen, root, path, kind, id, via}): binding `id` borrows `path` of `root` with `kind` in `gen`,
+    # through the payload bindings `via` (their borrows do not conflict with it).
     method(
         e,
         x,
@@ -510,6 +516,7 @@ def _lset_borrows(e, x):
             p("path", path_t(e)),
             p("kind", borrows.bkind_t(e)),
             p("id", int_t(e)),
+            p("via", e.list_type(int_t(e))),
         ),
         eres_int,
         e.mb.labeled(
@@ -517,7 +524,9 @@ def _lset_borrows(e, x):
             e.seq(
                 e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e)), e.dstr("borrow")),
+                *conflict_check(
+                    a(e, "path"), a(e, "kind"), a(e, "loc"), e.opt_none(int_t(e)), e.dstr("borrow"), a(e, "via")
+                ),
                 *register(a(e, "gen"), a(e, "root"), a(e, "path"), a(e, "kind"), a(e, "id"), a(e, "loc"), "bound"),
                 count_let(e, "n"),
                 count_loop(e, "n", e.v("nids")),
@@ -525,9 +534,9 @@ def _lset_borrows(e, x):
             ),
         ),
     )
-    # use_check({loc, gen, root, path, kind, except}): a temporary `kind` use of `path` of `root` (a call's receiver,
-    # a read, an assignment) by the holder of reservation `except` (0 for none): refused while a conflicting borrow
-    # is live.
+    # use_check({loc, gen, root, path, kind, except, via, what}): a temporary `kind` use of `path` of `root` (a call's
+    # receiver, a read, an assignment) by the holder of reservation `except` (an option) reaching the root through the
+    # payload bindings `via`: refused while a conflicting borrow is live.
     method(
         e,
         x,
@@ -540,6 +549,7 @@ def _lset_borrows(e, x):
             p("path", path_t(e)),
             p("kind", borrows.bkind_t(e)),
             p("except", borrows.opt_int_t(e)),
+            p("via", e.list_type(int_t(e))),
             p("what", str_(e)),
         ),
         eres_int,
@@ -548,7 +558,7 @@ def _lset_borrows(e, x):
             e.seq(
                 e.let("__ev", e.call_m(outer(e), "event", a(e, "gen"))),
                 *ids_of(a(e, "gen"), a(e, "root"), "ids"),
-                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), a(e, "except"), a(e, "what")),
+                *conflict_check(a(e, "path"), a(e, "kind"), a(e, "loc"), a(e, "except"), a(e, "what"), a(e, "via")),
                 e.mb.return_to("m", e.eresult_ok(e.mb.types_int_box(), e.int_of(0))),
             ),
         ),
