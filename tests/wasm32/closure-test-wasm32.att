@@ -1,5 +1,5 @@
 {
-  "module": "../../code/collections/closure-test-wasm32.atz",
+  "module": "../../code/collections/closure-test-wasm32-unknown-wasi.atz",
   "mode": "run",
   "stdout": ""
 }

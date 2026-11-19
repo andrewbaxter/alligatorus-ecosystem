@@ -49,8 +49,8 @@ from ..collections import closure as closure_lib, iface as iface_lib
 from ..eco_mb import p
 from .component import constant, record, trap, use
 from . import component, editor_mem, editor_types, editor_ui
-from ..wasm import math_llvm
-from ..wasm.kit import library
+from ..numeric import math_llvm
+from ..llvm.kit import library
 
 FILE = "editor-canvas.atz"
 SHADERS_FILE = "editor-canvas-shaders.atz"
@@ -356,7 +356,7 @@ def module(e):
     # Level one: the handle types, the editor-ui types, the WebGL constants.
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     x.append(e.let("ui", e.import_local("ui", editor_ui.FILE)))

@@ -1,5 +1,5 @@
 {
-  "module": "../../code/json/json-echo-libc.atz",
+  "module": "../../code/json/json-echo-libc-x86_64-unknown-linux-gnu.atz",
   "mode": "run",
   "stdin": "\"\\ud800\\u0041\"",
   "stdout": "json error 5\n",

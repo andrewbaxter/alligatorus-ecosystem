@@ -37,7 +37,7 @@ def _compress(text):
 
 def build_text(file):
     """The compact module JSON the builders produce for `file`, or None when its builder is absent."""
-    for project, known_file, module_name, builder_args, triple, platform in modules():
+    for project, known_file, module_name, builder_args, build, registered in modules():
         if known_file == file:
             name = __package__ + "." + project + "." + module_name
             try:
@@ -46,7 +46,7 @@ def build_text(file):
                 if e.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            e = EcoMb(project, triple, platform, module_name)
+            e = EcoMb(project, build, module_name, registered)
             exprs = builder.module(e, *builder_args)
             return module_json(fails.resolve(e, exprs))
     raise KeyError(file)

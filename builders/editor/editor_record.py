@@ -32,8 +32,7 @@ from . import (
     editor_types,
     editor_ui,
 )
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-record.atz"
 
@@ -84,7 +83,7 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     imports(
         e,
         x,

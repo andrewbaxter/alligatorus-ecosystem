@@ -1,4 +1,4 @@
-"""jiff-llvm.atz: the jiff port on the llvm target (for x86_64, and as jiff-llvm-wasm32.atz for wasm32, registry.py),
+"""jiff-llvm.atz: the jiff port on the llvm target (a file per architecture, jiff-llvm-x86_64.atz and jiff-llvm-wasm32.atz, registry.py),
 but for the now area, whose platform functions are the platform's: its functions are jiff-now-<platform>.atz's
 (now_native.py), built on this module's `setup` (its types), `fns` (the functions the now area calls) and `texts`
 (the text constants it uses). Data is by value: a struct is the

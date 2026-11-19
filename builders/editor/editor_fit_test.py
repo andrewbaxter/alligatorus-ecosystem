@@ -4,7 +4,7 @@ the index of the first failed check (exit status 1)."""
 
 import math
 
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from . import wasi_test, vector_spline, editor_fit
 from .vector_spline import sample_channel_at
 from .editor_fit import track_channel_at

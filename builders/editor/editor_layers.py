@@ -28,8 +28,7 @@ from ..eco_mb import p
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from .component import imports, record, trap, use, vec
 from .editor_json import expect, read_object, written
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-layers.atz"
 

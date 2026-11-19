@@ -6,7 +6,7 @@ failed check (exit status 1)."""
 import struct
 import zlib
 
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from . import (
     wasi_test,
     editor_types,

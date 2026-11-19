@@ -3,8 +3,7 @@ dependencies): `mem_alloc(n)` is a pointer to `n` zeroed bytes (libc's `calloc`;
 `mem_free(a)` frees one."""
 
 from .. import target_mb as tm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-mem.atz"
 
@@ -15,7 +14,7 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     k.dep(
         x,
         "mem_alloc",

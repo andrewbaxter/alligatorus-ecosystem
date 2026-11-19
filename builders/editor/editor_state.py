@@ -36,7 +36,7 @@ from .component import imports, map_, record, trap, use, vec
 from ..eco_mb import p
 from . import component, editor_json, editor_types
 from .editor_json import next_event
-from ..wasm.kit import library
+from ..llvm.kit import library
 
 FILE = "editor-state.atz"
 

@@ -3,7 +3,7 @@ the index of the first failed check (exit status 1)."""
 
 import math
 
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from . import wasi_test, editor_mem
 
 # (function, arguments, expected): the libm values, to about one ulp.

@@ -99,7 +99,7 @@ def vtable_ptr_t(e):
 
 def ptr_bytes(e):
     """Module-level: a pointer's bytes (the triple's address size)."""
-    return e.mb.operator_div(e.fld(e.v("lib"), "triple", "usize", "bits"), e.int_of(8))
+    return e.mb.operator_div(e.fld(e.v("lib"), "arch", "usize", "bits"), e.int_of(8))
 
 
 def vtable(e, name, pv, keys):

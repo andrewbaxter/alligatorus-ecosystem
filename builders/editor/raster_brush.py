@@ -25,9 +25,8 @@ from .component import imports, record, use, vec
 from ..eco_mb import p
 from .raster_tiles import TILE
 from . import component, editor_types, raster_color, raster_tiles
-from ..wasm import math_llvm, random
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..numeric import math_llvm, random
+from ..llvm.kit import Kit, library
 
 FILE = "raster-brush.atz"
 
@@ -88,7 +87,7 @@ def module(e):
         x,
         ("record", component.RECORD_FILE),
         ("random", random.FILE),
-        ("libc", "libc-2.42.atz"),
+        ("libc", "libc-core.atz"),
         ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
         ("color", raster_color.FILE),

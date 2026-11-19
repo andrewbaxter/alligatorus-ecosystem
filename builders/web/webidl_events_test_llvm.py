@@ -9,8 +9,8 @@ borrow of the same handle, checked by the JS side; the canvas cast to an `HTMLIn
 canvas, the number input and the body's duplicates are cast likewise, and the canvas cast to an `HTMLInputElement`
 must fail: `data-cast` is "none"); the pointer listener writes the text of
 `pow(pressure, 1)` into the body's `data-p` and of `pressure + 1` into `data-q` (each the number input's `value` once
-its `valueAsNumber` is set: a number's text without libc's stdio, whose FILE machinery would import WASI's fd functions,
-which a browser does not provide), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
+its `valueAsNumber` is set: a number's text without a C formatter: a browser's C runtime has its core alone,
+libc-core.atz, no stdio), reads `data-p` back (`getAttribute`, `string_len`, `string_copy`, libc's `strtod`)
 and writes `pressure * 1000` and `tiltX + 100` into the canvas's width and height and the number of coalesced events
 into the body's `tabIndex`; the key listener copies the `KeyboardEvent.key` string into memory and sets it as the
 body's `data-key` attribute. A third listener (`click`, setting `data-click`) is registered and its handle released
@@ -103,7 +103,7 @@ def module(e, err=None):
     k.bind(top)
     v = e.v
     top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     top.append(platform_let(e))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))

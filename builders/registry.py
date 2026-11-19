@@ -1,19 +1,26 @@
 """The ecosystem's projects: each a directory under `builders/` (a Python package) and under `code/` (its modules).
-Every entry is (module file, builder module, extra builder args); `resolve` finds a file's project, so a module
-importing another names only the file.
+A module is registered by its name (the file other modules import it by: `resolve`, so an import names only the
+name) with its builder module, extra builder args and the builds it has.
 
-A module importing the llvm target (llvm-ir-22.atz), directly or through a library, is built for one of the target's
-triples (llvm/llvm_triple.py): `PROJECTS` holds the modules of x86_64 (TRIPLE_X86_64) and the modules importing no
-llvm target, `PROJECTS_OF_TRIPLE` those of each other triple. A library built for several triples (a portable one:
-built only on the target and the C contract both libcs have) is named by its x86_64 name, which is the file a
-builder imports: built for another triple `<t>` its file is `<x86_64 stem>-<t>.atz` (`file_in`: `vec-llvm.atz`,
-`vec-llvm-wasm32.atz`; the target itself `llvm-ir-22-wasm32.atz`), also when it has no x86_64 build (the editor's
-libraries: `editor-types-wasm32.atz`), and a module built for a triple imports the libraries of that triple
-(`resolve`). A module of one triple only (a triple extension, a platform layer, an app) is named freely.
+A build is what a module importing the llvm target (llvm-ir-22.atz), directly or through another module, is compiled
+for, one of:
 
-An app runs on a platform (`PLATFORM_OF`: linux on x86_64, a test app there linux with a heap balance check, a WASI
-command or a browser module on wasm32): its platform layer (`PLATFORM_FILES`, what `EcoMb.import_platform` imports)
-owns the C entry point and how the app is built and run; every other module is built for its triple alone."""
+- an architecture (`ARCH_*`, llvm/llvm_arch.py): the module is portable on it, written against the target, its
+  architecture's extension (llvm-x86_64.atz, llvm-wasm32.atz) and the C runtime's core (libc-core.atz) alone, so a
+  module of any platform on that architecture imports it (`LIBS`: each library lists its architectures);
+- a target triple (`TRIPLE_*`): the module is one platform's (`OF_TRIPLE`): it uses what only that platform has (its
+  platform layer, `PLATFORMS`, an app's C entry point and build, a test app's the triple's test layer when it has one,
+  `PLATFORMS_TEST`: Linux's with a heap balance check; the hosted C library libc-2.42.atz, WASI's or the
+  browser host's imports), and imports the modules of its triple and of its triple's architecture (`ARCH_OF`).
+
+A module importing no llvm target has no build (`FREE`): any module imports it. A module with one build is its name's
+file; one with several (a library portable on both architectures, a test app run on two platforms, the hosted C
+library of Linux and WASI) has a file per build, its name suffixed by the build (`vec-llvm-x86_64.atz`,
+`vec-llvm-wasm32.atz`; `box-test-x86_64-unknown-linux-gnu.atz`, `box-test-wasm32-unknown-wasi.atz`), and a module
+importing it gets the build its own build may import. An import of a module with no build the importer may import
+(a portable library importing a platform's module, a browser module importing libc-2.42.atz, a module of one
+architecture importing a library of the other only) fails the generation, naming both. A sys-only module
+(`SYS_FILES`) is imported by the builders `SYS_IMPORTERS` admits alone (`EcoMb.source_local`)."""
 
 from .jiff import table as jiff_table
 from .matrix import table as matrix_table
@@ -21,23 +28,32 @@ from .model import iby_llvm_cases
 from .ormning import sqlite_db_spec
 from .root_mode import APP, IR
 
-# The llvm target's triples (llvm/llvm_triple.py `TRIPLES`).
-TRIPLE_X86_64 = "x86_64"
-TRIPLE_WASM32 = "wasm32"
+# The llvm target's architectures (llvm/llvm_arch.py).
+ARCH_X86_64 = "x86_64"
+ARCH_WASM32 = "wasm32"
 
-# The platforms an app runs on, and their platform layers (imported by their x86_64 name: `resolve`).
-PLATFORM_LINUX = "linux"
-# The test apps' linux platform: linux's with a heap balance check (platform/linux_heapcheck.py).
-PLATFORM_LINUX_HEAPCHECK = "linux-heapcheck"
-PLATFORM_WASI = "wasi"
-PLATFORM_BROWSER = "browser"
-PLATFORM_FILES = {
-    PLATFORM_LINUX: "platform-linux.atz",
-    PLATFORM_LINUX_HEAPCHECK: "platform-linux-heapcheck.atz",
-    PLATFORM_WASI: "platform-wasi.atz",
-    PLATFORM_BROWSER: "web-llvm.atz",
+# The target triples of the platforms, and the architecture of each.
+TRIPLE_LINUX = "x86_64-unknown-linux-gnu"
+TRIPLE_WASI = "wasm32-unknown-wasi"
+TRIPLE_BROWSER = "wasm32-unknown-unknown"
+ARCH_OF = {TRIPLE_LINUX: ARCH_X86_64, TRIPLE_WASI: ARCH_WASM32, TRIPLE_BROWSER: ARCH_WASM32}
+
+# The platform layer of each triple, (project, name, builder module): the module an app of the triple imports
+# (`EcoMb.import_platform`, `platform_of`), which owns its C entry point, its link and how it runs. Its builder takes
+# the triple.
+PLATFORMS = {
+    TRIPLE_LINUX: ("platform", "platform-linux.atz", "linux"),
+    TRIPLE_WASI: ("platform", "platform-wasi.atz", "wasi"),
+    TRIPLE_BROWSER: ("web", "platform-browser.atz", "platform_browser"),
 }
-
+# The test platform layer of a triple, (project, name, builder module): its platform layer with a check of the run
+# (platform-linux-heapcheck.atz: a heap balance check), the layer of every app of the triple but the production apps
+# (`APPS_PRODUCTION`). Its builder takes the triple.
+PLATFORMS_TEST = {
+    TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
+}
+# The apps that are not tests: they run on their triple's production layer (`PLATFORMS`).
+APPS_PRODUCTION = {"synth-midi-sine.atz", "http-static-uv.atz"}
 
 # The sys-only modules: the memory implementation whose records add, to the public surface (lifetimes.atz,
 # destructor.atz), making owned types over raw values, adopting, the `raw`/`forget` keys and the borrow internals.
@@ -102,32 +118,23 @@ SYS_IMPORTERS = (
     }
 )
 
-PROJECTS = {
+# The modules importing no llvm target, by project: (name, builder module, args).
+FREE = {
+    "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_table.KITS_FREE)],
     "ormning": [
         ("good-ormning-sqlite.atz", "sqlite", ()),
         ("good-ormning-sqlite-test.atz", "sqlite_test", ()),
-        *sqlite_db_spec.registry_entries(),
         ("good-ormning-pg.atz", "pg", ()),
         ("good-ormning-pg-test.atz", "pg_test", ()),
         ("good-ormning-mariadb.atz", "mariadb", ()),
         ("good-ormning-mariadb-test.atz", "mariadb_test", ()),
     ],
-    "matrix": matrix_table.entries(),
     "wasm": [
-        ("math-llvm.atz", "math_llvm", ()),
-        ("math-test-llvm.atz", "math_test_llvm", ()),
-        ("text-llvm.atz", "text_llvm", ()),
-        ("text-test-llvm.atz", "text_test_llvm", ()),
-        ("float-test-llvm.atz", "float_test_llvm", ()),
-        ("random-llvm.atz", "random", ()),
-        ("random-test-llvm.atz", "random_test", ()),
         ("wat-float-test.atz", "wat_float_test", ()),
         ("wat-multi-test.atz", "wat_multi_test", ()),
         ("wat-record-test.atz", "wat_record_test", ()),
         ("struct-test-wasm.atz", "struct_test", ("wasm",)),
-        ("struct-test-ir.atz", "struct_test", ("llvm",)),
         ("struct-decl-test-wasm.atz", "struct_decl_test", ("wasm",)),
-        ("struct-decl-test-ir.atz", "struct_decl_test", ("llvm",)),
         ("struct-decl-err.atz", "struct_decl_test", ("err",)),
         ("wat-table-test.atz", "wat_table_test", ()),
         ("wat-ret-err.atz", "wat_ret_test", ()),
@@ -137,19 +144,212 @@ PROJECTS = {
     ],
     "wasi": [
         ("wasi-0.1.atz", "wasi", ("wasm",)),
-        ("wasi-0.1-llvm.atz", "wasi", ("llvm",)),
-        ("hello-wasi.atz", "hello_wasi", ("app",)),
+        ("hello-wasi.atz", "hello_wasi", (APP,)),
         ("hello-wasi-wat.atz", "hello_wasi", ("wat",)),
     ],
+    "javascript": [
+        ("js-es2020.atz", "js", ()),
+        ("js-srcmap-test.atz", "js_srcmap_test", ()),
+        ("js-loop-test.atz", "js_loop_test", ()),
+        ("js-types-test.atz", "js_types_test", ()),
+        ("js-data-test.atz", "js_data_test", ()),
+        ("js-exc-test.atz", "js_exc_test", ()),
+        ("js-decls-test.atz", "js_decls_test", ("decls",)),
+        ("js-decls-app-test.atz", "js_decls_test", (APP,)),
+        ("js-fail-member.atz", "js_fail_test", ("member",)),
+        ("js-fail-arg.atz", "js_fail_test", ("arg",)),
+        ("js-fail-union.atz", "js_fail_test", ("union",)),
+        ("js-fail-cond.atz", "js_fail_test", ("cond",)),
+        ("js-fail-untyped.atz", "js_fail_test", ("untyped",)),
+        ("js-fail-throw.atz", "js_fail_test", ("throw",)),
+        ("js-fail-data.atz", "js_fail_test", ("data",)),
+        ("js-const-test.atz", "js_const_test", ("lib",)),
+        ("js-const-app-test.atz", "js_const_test", (APP,)),
+    ],
+    "glsl": [
+        ("glsl-es-3.00.atz", "glsl", ()),
+    ],
+    "web": [
+        ("webidl.atz", "webidl", ()),
+        ("webidl-js.atz", "webidl_js", ()),
+        ("crt-browser.atz", "crt_browser", ()),
+    ],
+    "css": [
+        ("css.atz", "css", ()),
+        ("css-classes.atz", "css_classes", ()),
+        ("css-test.atz", "css_test", (APP,)),
+        ("css-test-err-value.atz", "css_test", ("err_value",)),
+        ("css-test-err-prop.atz", "css_test", ("err_prop",)),
+        ("css-test-err-ident.atz", "css_test", ("err_ident",)),
+        ("css-test-err-unit.atz", "css_test", ("err_unit",)),
+        ("css-test-err-range.atz", "css_test", ("err_range",)),
+        ("css-test-err-prose.atz", "css_test", ("err_prose",)),
+        ("css-test-err-urange.atz", "css_test", ("err_urange",)),
+        ("css-test-err-at.atz", "css_test", ("err_at",)),
+        ("css-test-err-desc.atz", "css_test", ("err_desc",)),
+    ],
+    "pipewire": [
+        ("spa-pod-1.6.atz", "spa_pod", ()),
+    ],
+    "editor": [
+        ("editor-canvas-shaders.atz", "editor_canvas_shaders", ()),
+    ],
+    "core": [
+        ("meta.atz", "meta", ()),
+        ("srcmap.atz", "srcmap", ()),
+        ("srcmap-wasm.atz", "srcmap_wasm", ()),
+        ("srcmap-wasm-test.atz", "srcmap_wasm_test", ()),
+        ("values.atz", "values", ()),
+        ("elem-view.atz", "elem_view", ()),
+        ("errs.atz", "errs", ()),
+        ("errs-test.atz", "errs_test", ()),
+        ("errs-test-err-throw.atz", "errs_test", ("err_throw",)),
+        ("values-test-wasm.atz", "values_test", ("wasm",)),
+        ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
+        ("const-big-lib.atz", "const_big", ("lib",)),
+        ("const-big-test.atz", "const_big", ("test",)),
+        ("const-kinds-lib.atz", "const_big", ("kinds_lib",)),
+        ("const-kinds-test.atz", "const_big", ("kinds_test",)),
+    ],
+    "memory": [
+        ("lifetimes-sys.atz", "lifetimes", ("sys",)),
+        ("lifetimes.atz", "lifetimes", ()),
+        ("destructor-sys.atz", "destructor", ("sys",)),
+        ("destructor.atz", "destructor", ()),
+        ("readonly.atz", "readonly", ()),
+        ("defer.atz", "defer", ()),
+        ("defer-test-wasm.atz", "defer_test", ("wasm",)),
+    ],
+    "model": [
+        ("themodel.atz", "themodel", ()),
+        ("themodel-test.atz", "themodel_test", ()),
+        ("themodel-dynamic.atz", "themodel_dynamic", ()),
+        ("themodel-dynamic-test.atz", "themodel_dynamic_test", ()),
+        ("themodel-js.atz", "themodel_js", ()),
+        ("themodel-js-test.atz", "themodel_js_test", ()),
+        ("model-json.atz", "model_json", ()),
+        ("model-json-dynamic.atz", "model_json_dynamic", ()),
+        ("model-json-js.atz", "model_json_js", ()),
+        ("model-json-js-test.atz", "model_json_js_test", ()),
+        ("model-json-dynamic-test.atz", "model_json_dynamic_test", ()),
+        ("inarybay.atz", "inarybay", ()),
+        ("inarybay-test.atz", "inarybay_test", ()),
+        ("inarybay-dynamic.atz", "inarybay_dynamic", ()),
+        ("inarybay-dynamic-test.atz", "inarybay_dynamic_test", ()),
+        ("inarybay-formats-test.atz", "inarybay_formats_test", ()),
+        ("inarybay-network-test.atz", "inarybay_network_test", ()),
+        ("inarybay-unit-ok.atz", "inarybay_unit", ("ok",)),
+        ("inarybay-unit-type-mismatch.atz", "inarybay_unit", ("type_mismatch",)),
+        ("inarybay-unit-constraint-mismatch.atz", "inarybay_unit", ("constraint_mismatch",)),
+        ("inarybay-unit-unresolved-output.atz", "inarybay_unit", ("unresolved_output",)),
+        ("inarybay-unit-cross-array-boundary.atz", "inarybay_unit", ("cross_array_boundary",)),
+        ("inarybay-unit-unconnected-field.atz", "inarybay_unit", ("unconnected_field",)),
+        ("inarybay-unit-overlapping-range.atz", "inarybay_unit", ("overlapping_range",)),
+        ("inarybay-unit-value-escapes-one-variant.atz", "inarybay_unit", ("value_escapes_one_variant",)),
+        ("inarybay-unit-default-tag-unconsumed.atz", "inarybay_unit", ("default_tag_unconsumed",)),
+        ("inarybay-unit-param-outside-procedure.atz", "inarybay_unit", ("param_outside_procedure",)),
+        ("inarybay-unit-procedure-captures-outer-value.atz", "inarybay_unit", ("procedure_captures_outer_value",)),
+    ],
+    "jiff": [
+        *jiff_table.core_entries(),
+        ("jiff-dynamic-build.atz", "kit_dynamic", ("build",)),
+        ("jiff-tzdb.atz", "tzdb_module", ()),
+        ("jiff-dynamic.atz", "kit_dynamic", ("full",)),
+        ("jiff-js.atz", "kit_js", ()),
+        ("jiff-dynamic-bench-tzdb-1.atz", "bench_tzdb", (1,)),
+        ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
+        ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
+        *jiff_table.entries(jiff_table.TARGETS_FREE),
+        ("jiff-js-test-now.atz", "now_roots", ("js", "jiff-js.atz")),
+    ],
+    "json": [
+        ("json.atz", "json", ()),
+        ("json-dynamic.atz", "json_dynamic", ()),
+        ("json-js.atz", "json_js", ()),
+        ("json-js-test.atz", "json_js_test", ()),
+        ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
+    ],
+    "collections": [
+        ("tuple-test-wasm.atz", "tuple_test", ("wasm",)),
+        ("bool-test-wasm.atz", "bool_test", ("wasm",)),
+    ],
+}
+
+# The llvm libraries portable on architectures, by project: (name, builder module, args, architectures).
+LIBS = {
     "llvm": [
-        ("llvm-ir-22.atz", "llvm_ir", ()),
-        ("llvm-x86_64.atz", "llvm_x86_64", ()),
-        ("llvm-triple-x86_64.atz", "llvm_triple", (TRIPLE_X86_64,)),
+        ("llvm-ir-22.atz", "llvm_ir", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("llvm-arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("llvm-x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
+        ("llvm-wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
+    ],
+    "libc": [("libc-core.atz", "libc_core", (), (ARCH_X86_64, ARCH_WASM32))],
+    "numeric": [
+        ("math-llvm.atz", "math_llvm", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("text-llvm.atz", "text_llvm", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("random-llvm.atz", "random", (), (ARCH_X86_64, ARCH_WASM32)),
+    ],
+    "memory": [
+        ("box-llvm.atz", "box", ("box",), (ARCH_X86_64, ARCH_WASM32)),
+        ("shared-llvm.atz", "box", ("shared",), (ARCH_X86_64, ARCH_WASM32)),
+        ("cell-llvm.atz", "box", ("cell",), (ARCH_X86_64, ARCH_WASM32)),
+        ("view-test-lib-llvm.atz", "view_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
+    ],
+    "jiff": [
+        ("jiff-llvm.atz", "kit_native", (), (ARCH_X86_64, ARCH_WASM32)),
+    ],
+    "json": [
+        ("json-llvm.atz", "json_target", (), (ARCH_X86_64, ARCH_WASM32)),
+    ],
+    "collections": [
+        ("slice-llvm.atz", "slice", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("option-llvm.atz", "option", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("vec-llvm.atz", "vec", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("union-llvm.atz", "union", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("iface-tagged-llvm.atz", "iface_tagged", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("enum-llvm.atz", "enumeration", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("handle-llvm.atz", "handle", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("map-llvm.atz", "hashmap", (True,), (ARCH_X86_64, ARCH_WASM32)),
+        ("set-llvm.atz", "hashmap", (False,), (ARCH_X86_64, ARCH_WASM32)),
+        ("idmap-llvm.atz", "idmap", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("iface-llvm.atz", "iface", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("record-llvm.atz", "record", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("closure-llvm.atz", "closure", (), (ARCH_X86_64, ARCH_WASM32)),
+    ],
+    "editor": [
+        ("editor-types.atz", "editor_types", (), (ARCH_WASM32,)),
+        ("editor-mem.atz", "editor_mem", (), (ARCH_WASM32,)),
+        ("editor-json.atz", "editor_json", (), (ARCH_WASM32,)),
+        ("editor-state.atz", "editor_state", (), (ARCH_WASM32,)),
+        ("vector-spline.atz", "vector_spline", (), (ARCH_WASM32,)),
+        ("editor-fit.atz", "editor_fit", (), (ARCH_WASM32,)),
+        ("raster-color.atz", "raster_color", (), (ARCH_WASM32,)),
+        ("raster-tiles.atz", "raster_tiles", (), (ARCH_WASM32,)),
+        ("raster-brush.atz", "raster_brush", (), (ARCH_WASM32,)),
+        ("image-png.atz", "image_png", (), (ARCH_WASM32,)),
+    ],
+}
+
+# The modules of each triple, by project: (name, builder module, args).
+LINUX = {
+    "ormning": sqlite_db_spec.registry_entries(),
+    "matrix": matrix_table.entries(matrix_table.KITS_LLVM),
+    "numeric": [
+        ("math-test-llvm.atz", "math_test_llvm", ()),
+        ("text-test-llvm.atz", "text_test_llvm", ()),
+        ("float-test-llvm.atz", "float_test_llvm", ()),
+        ("random-test-llvm.atz", "random_test", ()),
+    ],
+    "wasm": [
+        ("struct-test-ir.atz", "struct_test", ("llvm",)),
+        ("struct-decl-test-ir.atz", "struct_decl_test", ("llvm",)),
+    ],
+    "llvm": [
         ("llvm-record-test.atz", "llvm_record_test", ()),
         ("llvm-coro-test.atz", "llvm_coro_test", ()),
         ("llvm-coro-test-ir.atz", "llvm_coro_test", (IR,)),
         ("llvm-coro-dep-lib.atz", "llvm_coro_dep_test", ("lib",)),
-        ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", ("app",)),
+        ("llvm-coro-dep-test.atz", "llvm_coro_dep_test", (APP,)),
         ("llvm-exc-test.atz", "llvm_exc_test", ()),
         ("llvm-exc-test-ir.atz", "llvm_exc_test", (IR,)),
         ("llvm-exc-test-err-thrown-use.atz", "llvm_exc_test", ("err_thrown_use",)),
@@ -179,8 +379,6 @@ PROJECTS = {
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [
-        ("platform-linux.atz", "linux", ()),
-        ("platform-linux-heapcheck.atz", "linux_heapcheck", ()),
         ("heap-balance-test.atz", "heap_balance_test", ()),
         ("heap-balance-test-leak.atz", "heap_balance_test", (True,)),
     ],
@@ -206,92 +404,28 @@ PROJECTS = {
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
         ("http-static-uv.atz", "http_static", ()),
     ],
-    "javascript": [
-        ("js-es2020.atz", "js", ()),
-        ("js-srcmap-test.atz", "js_srcmap_test", ()),
-        ("js-loop-test.atz", "js_loop_test", ()),
-        ("js-types-test.atz", "js_types_test", ()),
-        ("js-data-test.atz", "js_data_test", ()),
-        ("js-exc-test.atz", "js_exc_test", ()),
-        ("js-decls-test.atz", "js_decls_test", ("decls",)),
-        ("js-decls-app-test.atz", "js_decls_test", ("app",)),
-        ("js-fail-member.atz", "js_fail_test", ("member",)),
-        ("js-fail-arg.atz", "js_fail_test", ("arg",)),
-        ("js-fail-union.atz", "js_fail_test", ("union",)),
-        ("js-fail-cond.atz", "js_fail_test", ("cond",)),
-        ("js-fail-untyped.atz", "js_fail_test", ("untyped",)),
-        ("js-fail-throw.atz", "js_fail_test", ("throw",)),
-        ("js-fail-data.atz", "js_fail_test", ("data",)),
-        ("js-const-test.atz", "js_const_test", ("lib",)),
-        ("js-const-app-test.atz", "js_const_test", ("app",)),
-    ],
-    "glsl": [
-        ("glsl-es-3.00.atz", "glsl", ()),
-    ],
-    "web": [
-        ("webidl.atz", "webidl", ()),
-        ("webidl-js.atz", "webidl_js", ()),
-    ],
-    "css": [
-        ("css.atz", "css", ()),
-        ("css-classes.atz", "css_classes", ()),
-        ("css-test.atz", "css_test", ("app",)),
-        ("css-test-err-value.atz", "css_test", ("err_value",)),
-        ("css-test-err-prop.atz", "css_test", ("err_prop",)),
-        ("css-test-err-ident.atz", "css_test", ("err_ident",)),
-        ("css-test-err-unit.atz", "css_test", ("err_unit",)),
-        ("css-test-err-range.atz", "css_test", ("err_range",)),
-        ("css-test-err-prose.atz", "css_test", ("err_prose",)),
-        ("css-test-err-urange.atz", "css_test", ("err_urange",)),
-        ("css-test-err-at.atz", "css_test", ("err_at",)),
-        ("css-test-err-desc.atz", "css_test", ("err_desc",)),
-    ],
     "pipewire": [
-        ("spa-pod-1.6.atz", "spa_pod", ()),
         ("pipewire-1.6.atz", "pipewire", ()),
     ],
     "synth": [
         ("synth-midi-sine.atz", "synth", (APP,)),
         ("synth-midi-sine-ir.atz", "synth", (IR,)),
     ],
-    "editor": [
-        ("editor-canvas-shaders.atz", "editor_canvas_shaders", ()),
-    ],
     "core": [
-        ("meta.atz", "meta", ()),
-        ("srcmap.atz", "srcmap", ()),
-        ("srcmap-wasm.atz", "srcmap_wasm", ()),
-        ("srcmap-wasm-test.atz", "srcmap_wasm_test", ()),
-        ("values.atz", "values", ()),
-        ("elem-view.atz", "elem_view", ()),
-        ("errs.atz", "errs", ()),
-        ("errs-test.atz", "errs_test", ()),
-        ("errs-test-err-throw.atz", "errs_test", ("err_throw",)),
         ("values-test.atz", "values_test", ("llvm",)),
         ("values-test-ir.atz", "values_test", ("llvm", IR)),
-        ("values-test-wasm.atz", "values_test", ("wasm",)),
         ("recursion-test.atz", "recursion_test", ("llvm",)),
-        ("recursion-test-wasm.atz", "recursion_test", ("wasm",)),
-        ("const-big-lib.atz", "const_big", ("lib",)),
-        ("const-big-test.atz", "const_big", ("test",)),
-        ("const-kinds-lib.atz", "const_big", ("kinds_lib",)),
-        ("const-kinds-test.atz", "const_big", ("kinds_test",)),
     ],
     "memory": [
-        ("lifetimes-sys.atz", "lifetimes", ("sys",)),
-        ("lifetimes.atz", "lifetimes", ()),
-        ("destructor-sys.atz", "destructor", ("sys",)),
-        ("lifetimes-test.atz", "lifetimes_test", ("app",)),
+        ("lifetimes-test.atz", "lifetimes_test", (APP,)),
         ("lifetimes-test-err.atz", "lifetimes_test", ("err",)),
-        ("destructor.atz", "destructor", ()),
-        ("destructor-test.atz", "destructor_test", ("app",)),
+        ("destructor-test.atz", "destructor_test", (APP,)),
         ("destructor-test-err.atz", "destructor_test", ("err",)),
         ("destructor-test-err-loan.atz", "destructor_test", ("err_loan",)),
         ("destructor-test-err-borrow.atz", "destructor_test", ("err_borrow",)),
         ("destructor-test-err-move.atz", "destructor_test", ("err_move",)),
         ("destructor-test-err-plain.atz", "destructor_test", ("err_plain",)),
-        ("readonly.atz", "readonly", ()),
-        ("readonly-test.atz", "readonly_test", ("app",)),
+        ("readonly-test.atz", "readonly_test", (APP,)),
         ("readonly-test-err-ro.atz", "readonly_test", ("err_ro",)),
         ("readonly-test-err-sealed.atz", "readonly_test", ("err_sealed",)),
         ("leveled-test.atz", "leveled_test", (APP,)),
@@ -323,13 +457,7 @@ PROJECTS = {
         ("tracker-body-test-llvm.atz", "tracker_body_llvm", ("loop",)),
         ("tracker-body-test-err-llvm.atz", "tracker_body_llvm", ("err_borrow",)),
         ("owned-returns-test-llvm.atz", "owned_returns", ()),
-        ("defer.atz", "defer", ()),
-        ("defer-test-wasm.atz", "defer_test", ("wasm",)),
         ("defer-test.atz", "defer_test", ("llvm",)),
-        ("box-llvm.atz", "box", ("box",)),
-        ("view-test-lib-llvm.atz", "view_test_lib", ()),
-        ("shared-llvm.atz", "box", ("shared",)),
-        ("cell-llvm.atz", "box", ("cell",)),
         ("borrow-ref-test.atz", "borrow_ref_test", ()),
         ("box-test.atz", "box_test", ()),
         ("box-test-err-borrow-elem.atz", "box_test", ("borrow_elem",)),
@@ -342,96 +470,20 @@ PROJECTS = {
         ("box-trap-ww.atz", "box_test", ("ww",)),
     ],
     "model": [
-        ("themodel.atz", "themodel", ()),
-        ("themodel-test.atz", "themodel_test", ()),
-        ("themodel-dynamic.atz", "themodel_dynamic", ()),
-        ("themodel-dynamic-test.atz", "themodel_dynamic_test", ()),
-        ("themodel-js.atz", "themodel_js", ()),
-        ("themodel-js-test.atz", "themodel_js_test", ()),
         ("themodel-llvm.atz", "themodel_llvm", ()),
         ("themodel-llvm-test.atz", "themodel_llvm_test", ()),
-        ("model-json.atz", "model_json", ()),
-        ("model-json-dynamic.atz", "model_json_dynamic", ()),
-        ("model-json-js.atz", "model_json_js", ()),
-        ("model-json-js-test.atz", "model_json_js_test", ()),
-        ("model-json-dynamic-test.atz", "model_json_dynamic_test", ()),
-        ("inarybay.atz", "inarybay", ()),
-        ("inarybay-test.atz", "inarybay_test", ()),
-        ("inarybay-dynamic.atz", "inarybay_dynamic", ()),
-        ("inarybay-dynamic-test.atz", "inarybay_dynamic_test", ()),
         ("inarybay-llvm.atz", "inarybay_llvm", ()),
         ("inarybay-llvm-test-setup.atz", "inarybay_llvm_test", ("setup",)),
         ("inarybay-llvm-test.atz", "inarybay_llvm_test", ("test",)),
         *iby_llvm_cases.FORMATS.entries(),
         *iby_llvm_cases.NETWORK.entries(),
-        ("inarybay-formats-test.atz", "inarybay_formats_test", ()),
-        ("inarybay-network-test.atz", "inarybay_network_test", ()),
-        ("inarybay-unit-ok.atz", "inarybay_unit", ("ok",)),
-        ("inarybay-unit-type-mismatch.atz", "inarybay_unit", ("type_mismatch",)),
-        (
-            "inarybay-unit-constraint-mismatch.atz",
-            "inarybay_unit",
-            ("constraint_mismatch",),
-        ),
-        (
-            "inarybay-unit-unresolved-output.atz",
-            "inarybay_unit",
-            ("unresolved_output",),
-        ),
-        (
-            "inarybay-unit-cross-array-boundary.atz",
-            "inarybay_unit",
-            ("cross_array_boundary",),
-        ),
-        (
-            "inarybay-unit-unconnected-field.atz",
-            "inarybay_unit",
-            ("unconnected_field",),
-        ),
-        (
-            "inarybay-unit-overlapping-range.atz",
-            "inarybay_unit",
-            ("overlapping_range",),
-        ),
-        (
-            "inarybay-unit-value-escapes-one-variant.atz",
-            "inarybay_unit",
-            ("value_escapes_one_variant",),
-        ),
-        (
-            "inarybay-unit-default-tag-unconsumed.atz",
-            "inarybay_unit",
-            ("default_tag_unconsumed",),
-        ),
-        (
-            "inarybay-unit-param-outside-procedure.atz",
-            "inarybay_unit",
-            ("param_outside_procedure",),
-        ),
-        (
-            "inarybay-unit-procedure-captures-outer-value.atz",
-            "inarybay_unit",
-            ("procedure_captures_outer_value",),
-        ),
     ],
     "jiff": [
-        *jiff_table.core_entries(),
-        ("jiff-dynamic-build.atz", "kit_dynamic", ("build",)),
-        ("jiff-tzdb.atz", "tzdb_module", ()),
-        ("jiff-dynamic.atz", "kit_dynamic", ("full",)),
-        ("jiff-llvm.atz", "kit_native", ()),
-        ("jiff-js.atz", "kit_js", ()),
-        ("jiff-dynamic-bench-tzdb-1.atz", "bench_tzdb", (1,)),
-        ("jiff-dynamic-bench-tzdb-2001.atz", "bench_tzdb", (2001,)),
-        ("jiff-dynamic-bench-tzdb-20001.atz", "bench_tzdb", (20001,)),
-        *jiff_table.entries(jiff_table.TARGETS_NATIVE),
+        *jiff_table.entries([jiff_table.TARGET_LLVM]),
         ("jiff-now-linux.atz", "now_linux", ()),
         ("jiff-llvm-test-now.atz", "now_roots", ("llvm", "jiff-now-linux.atz")),
-        ("jiff-js-test-now.atz", "now_roots", ("js", "jiff-js.atz")),
     ],
     "json": [
-        ("json.atz", "json", ()),
-        ("json-llvm.atz", "json_target", ()),
         ("json-echo-libc.atz", "json_echo", ()),
         ("json-echo-libc-ir.atz", "json_echo", (IR,)),
         ("json-two-libc.atz", "json_two", ()),
@@ -440,10 +492,6 @@ PROJECTS = {
         ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
         ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
         ("json-two-libc-err-writer-into.atz", "json_two", ("err_writer_into",)),
-        ("json-dynamic.atz", "json_dynamic", ()),
-        ("json-js.atz", "json_js", ()),
-        ("json-js-test.atz", "json_js_test", ()),
-        ("json-echo-dynamic.atz", "json_echo_dynamic", ()),
     ],
     "collections": [
         ("orec-test.atz", "orec_test", ()),
@@ -468,18 +516,12 @@ PROJECTS = {
         ("orec-test-err-ptmp.atz", "orec_test", ("err_ptmp",)),
         ("orec-test-err-ubwmv.atz", "orec_test", ("err_ubwmv",)),
         ("orec-test-err-ubfmv.atz", "orec_test", ("err_ubfmv",)),
-        ("slice-llvm.atz", "slice", ()),
-        ("option-llvm.atz", "option", ()),
-        ("vec-llvm.atz", "vec", ()),
-        ("vec-test.atz", "vec_test", ("app",)),
+        ("vec-test.atz", "vec_test", (APP,)),
         ("vec-test-err-cast.atz", "vec_test", ("err_cast",)),
         ("vec-test-err-temp.atz", "vec_test", ("err_temp",)),
         ("vec-trap.atz", "vec_trap_test", ()),
-        ("tuple-test-wasm.atz", "tuple_test", ("wasm",)),
         ("tuple-test.atz", "tuple_test", ("llvm",)),
         ("option-test.atz", "option_test", ()),
-        ("union-llvm.atz", "union", ()),
-        ("iface-tagged-llvm.atz", "iface_tagged", ()),
         ("iface-tagged-test.atz", "iface_tagged_test", ()),
         ("union-test.atz", "union_test", ()),
         ("union-test-err-dropbr.atz", "union_test", ("err_drop_borrowed",)),
@@ -487,149 +529,64 @@ PROJECTS = {
         ("union-test-err-ifmoved.atz", "union_test", ("err_if_moved",)),
         ("union-test-err-takemoved.atz", "union_test", ("err_take_moved",)),
         ("union-test-err-brmoved.atz", "union_test", ("err_borrow_moved",)),
-        ("enum-llvm.atz", "enumeration", ()),
         ("enum-test.atz", "enum_test", ()),
         ("enum-test-err.atz", "enum_test", ("err",)),
         ("enum-test-err-set.atz", "enum_test", ("err_set",)),
-        ("handle-llvm.atz", "handle", ()),
         ("handle-test.atz", "handle_test", ()),
         ("handle-test-err.atz", "handle_test", ("err",)),
-        ("bool-test-wasm.atz", "bool_test", ("wasm",)),
         ("bool-test.atz", "bool_test", ("llvm",)),
-        ("map-llvm.atz", "hashmap", (True,)),
-        ("set-llvm.atz", "hashmap", (False,)),
-        ("idmap-llvm.atz", "idmap", ()),
         ("idmap-test-llvm.atz", "idmap_test", ()),
         ("hashmap-test.atz", "hashmap_test", ()),
         ("owned-test.atz", "owned_test", ()),
         ("owned-tree-test.atz", "owned_tree_test", ()),
-        ("owned-test-ir.atz", "owned_test", ("ir",)),
+        ("owned-test-ir.atz", "owned_test", (IR,)),
         ("owned-test-err-alias.atz", "owned_test", ("err_alias",)),
         ("owned-test-err-temp.atz", "owned_test", ("err_temp",)),
         ("owned-test-err-recv.atz", "owned_test", ("err_recv",)),
-        ("iface-llvm.atz", "iface", ()),
         ("iface-test.atz", "iface_test", ()),
-        ("record-llvm.atz", "record", ()),
         ("record-test.atz", "record_test", ()),
         ("record-test-err-take-use.atz", "record_test", ("take_use",)),
-        ("closure-llvm.atz", "closure", ()),
         ("closure-test.atz", "closure_test", ()),
         ("closure-test-err-cb-binding.atz", "closure_test", ("err_cb_binding",)),
         ("closure-test-err-cb-ref.atz", "closure_test", ("err_cb_ref",)),
     ],
 }
 
-
-def file_in(file, triple):
-    """The file of the library named `file` (its x86_64 name) built for `triple`."""
-    if triple == TRIPLE_X86_64:
-        return file
-    return file.removesuffix(".atz") + "-" + triple + ".atz"
-
-
-# The libraries built for wasm32 (by their x86_64 name), by project.
-_LIBS_WASM32 = {
-    "llvm": [("llvm-ir-22.atz", "llvm_ir", ())],
-    "collections": [
-        ("closure-llvm.atz", "closure", ()),
-        ("enum-llvm.atz", "enumeration", ()),
-        ("handle-llvm.atz", "handle", ()),
-        ("idmap-llvm.atz", "idmap", ()),
-        ("iface-llvm.atz", "iface", ()),
-        ("iface-tagged-llvm.atz", "iface_tagged", ()),
-        ("map-llvm.atz", "hashmap", (True,)),
-        ("option-llvm.atz", "option", ()),
-        ("record-llvm.atz", "record", ()),
-        ("set-llvm.atz", "hashmap", (False,)),
-        ("slice-llvm.atz", "slice", ()),
-        ("union-llvm.atz", "union", ()),
-        ("vec-llvm.atz", "vec", ()),
-    ],
-    "editor": [
-        ("editor-types.atz", "editor_types", ()),
-        ("editor-mem.atz", "editor_mem", ()),
-        ("editor-json.atz", "editor_json", ()),
-        ("editor-state.atz", "editor_state", ()),
-        ("vector-spline.atz", "vector_spline", ()),
-        ("editor-fit.atz", "editor_fit", ()),
-        ("raster-color.atz", "raster_color", ()),
-        ("raster-tiles.atz", "raster_tiles", ()),
-        ("raster-brush.atz", "raster_brush", ()),
-        ("image-png.atz", "image_png", ()),
-        ("editor-ui.atz", "editor_ui", ()),
-        ("editor-canvas.atz", "editor_canvas", ()),
-        ("editor-layers.atz", "editor_layers", ()),
-        ("editor-record.atz", "editor_record", ()),
-        ("editor-smooth.atz", "editor_smooth", ()),
-        ("editor-spline.atz", "editor_spline", ()),
-        ("editor-raster.atz", "editor_raster", ()),
-    ],
-    "jiff": [("jiff-llvm.atz", "kit_native", ())],
-    "json": [("json-llvm.atz", "json_target", ())],
+WASI = {
     "libc": [("libc-2.42.atz", "libc", ())],
-    "memory": [
-        ("shared-llvm.atz", "box", ("shared",)),
-        ("cell-llvm.atz", "box", ("cell",)),
-        ("box-llvm.atz", "box", ("box",)),
-        ("view-test-lib-llvm.atz", "view_test_lib", ()),
-    ],
-    "merman": [("merman-editor-llvm.atz", "merman_editor", ())],
     "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
-    "wasm": [
-        ("math-llvm.atz", "math_llvm", ()),
-        ("text-llvm.atz", "text_llvm", ()),
-        ("random-llvm.atz", "random", ()),
+    "wasm32": [
+        ("hello-wasm32.atz", "hello", ()),
     ],
-    "web": [
-        ("webidl-llvm.atz", "webidl_hooks", ()),
-        ("web-llvm.atz", "web_app", ()),
-        ("webgl-uniforms.atz", "webgl_uniforms", ()),
-    ],
-}
-
-# The modules of wasm32 only: its target parameters, its extension, the WASI platform layer and WASI's parts of
-# libraries.
-_ONLY_WASM32 = {
-    "llvm": [
-        ("llvm-triple-wasm32.atz", "llvm_triple", (TRIPLE_WASM32,)),
-        ("llvm-wasm32.atz", "llvm_wasm32", ()),
-    ],
-    "platform": [("platform-wasi.atz", "wasi", ())],
-    "jiff": [("jiff-now-wasi.atz", "now_wasi", ())],
-}
-
-# The apps of each wasm32 platform, by project.
-_APPS_WASI = {
-    "wasm32": [("hello-wasm32.atz", "hello", ())],
     "memory": [
-        ("box-test-wasm32.atz", "box_test", ()),
-        ("box-trap-rw-wasm32.atz", "box_test", ("rw",)),
-        ("box-trap-wr-wasm32.atz", "box_test", ("wr",)),
-        ("box-trap-ww-wasm32.atz", "box_test", ("ww",)),
-        ("borrow-ref-test-wasm32.atz", "borrow_ref_test", ()),
-        ("loans-test-wasm32.atz", "loans_test", ()),
-        ("leveled-test-wasm32.atz", "leveled_test", (APP,)),
+        ("box-test.atz", "box_test", ()),
+        ("box-trap-rw.atz", "box_test", ("rw",)),
+        ("box-trap-wr.atz", "box_test", ("wr",)),
+        ("box-trap-ww.atz", "box_test", ("ww",)),
+        ("borrow-ref-test.atz", "borrow_ref_test", ()),
+        ("loans-test.atz", "loans_test", ()),
+        ("leveled-test.atz", "leveled_test", (APP,)),
     ],
     "collections": [
-        ("vec-test-wasm32.atz", "vec_test", (APP,)),
-        ("closure-test-wasm32.atz", "closure_test", ()),
-        ("hashmap-test-wasm32.atz", "hashmap_test", ()),
-        ("iface-tagged-test-wasm32.atz", "iface_tagged_test", ()),
-        ("orec-test-wasm32.atz", "orec_test", ()),
-        ("owned-test-wasm32.atz", "owned_test", ()),
-        ("record-test-wasm32.atz", "record_test", ()),
-        ("union-test-wasm32.atz", "union_test", ()),
-        ("idmap-test-wasm32.atz", "idmap_test", ()),
+        ("vec-test.atz", "vec_test", (APP,)),
+        ("closure-test.atz", "closure_test", ()),
+        ("hashmap-test.atz", "hashmap_test", ()),
+        ("iface-tagged-test.atz", "iface_tagged_test", ()),
+        ("orec-test.atz", "orec_test", ()),
+        ("owned-test.atz", "owned_test", ()),
+        ("record-test.atz", "record_test", ()),
+        ("union-test.atz", "union_test", ()),
+        ("idmap-test-llvm.atz", "idmap_test", ()),
     ],
-    "wasm": [
-        ("text-test-wasm32.atz", "text_test_llvm", ()),
-        ("float-test-wasm32.atz", "float_test_llvm", ()),
-        ("math-test-wasm32.atz", "math_test_llvm", ()),
-        ("random-test-wasm32.atz", "random_test", ()),
+    "numeric": [
+        ("text-test-llvm.atz", "text_test_llvm", ()),
+        ("float-test-llvm.atz", "float_test_llvm", ()),
+        ("math-test-llvm.atz", "math_test_llvm", ()),
+        ("random-test-llvm.atz", "random_test", ()),
     ],
     "json": [
-        ("json-echo-wasm32.atz", "json_echo", ()),
-        ("json-two-wasm32.atz", "json_two", ()),
+        ("json-echo-libc.atz", "json_echo", ()),
+        ("json-two-libc.atz", "json_two", ()),
     ],
     "editor": [
         ("editor-math-test.atz", "editor_math_test", ()),
@@ -642,21 +599,32 @@ _APPS_WASI = {
     "jiff": [
         *jiff_table.entries([jiff_table.TARGET_WASM32]),
         ("jiff-wasm32-test-now.atz", "now_roots", ("wasm32", "jiff-now-wasi.atz")),
+        ("jiff-now-wasi.atz", "now_wasi", ()),
     ],
 }
 
-_APPS_BROWSER = {
+BROWSER = {
     "editor": [
+        ("editor-ui.atz", "editor_ui", ()),
+        ("editor-canvas.atz", "editor_canvas", ()),
+        ("editor-layers.atz", "editor_layers", ()),
+        ("editor-record.atz", "editor_record", ()),
+        ("editor-smooth.atz", "editor_smooth", ()),
+        ("editor-spline.atz", "editor_spline", ()),
+        ("editor-raster.atz", "editor_raster", ()),
         ("editor-ui-test.atz", "editor_ui_test", ()),
         ("editor-canvas-test.atz", "editor_canvas_test", ()),
         ("editor-layers-test.atz", "editor_layers_test", ()),
         ("calligraphy.atz", "calligraphy", ()),
     ],
     "merman": [
+        ("merman-editor-llvm.atz", "merman_editor", ()),
         ("editor-hello-test-llvm.atz", "editor_hello_test_llvm", ()),
         ("stylus-recorder.atz", "stylus_recorder", ()),
     ],
     "web": [
+        ("webidl-llvm.atz", "webidl_hooks", ()),
+        ("webgl-uniforms.atz", "webgl_uniforms", ()),
         ("hello-web-llvm.atz", "hello_web", ()),
         ("webidl-events-test-closure-llvm.atz", "webidl_events_test_llvm", ()),
         ("webidl-events-test-err-pair-llvm.atz", "webidl_events_test_llvm", ("err_pair",)),
@@ -669,68 +637,87 @@ _APPS_BROWSER = {
     ],
 }
 
+OF_TRIPLE = {TRIPLE_LINUX: LINUX, TRIPLE_WASI: WASI, TRIPLE_BROWSER: BROWSER}
 
-def _merged(*tables):
+
+def _entries():
+    """Every (project, name, builder module, args, builds) entry: the builds of a name registered under several
+    triples merged (its builder, args and project agree)."""
     out = {}
-    for table in tables:
-        for project, items in table.items():
-            out.setdefault(project, []).extend(items)
+
+    def add(project, name, builder, args, builds):
+        if name in out:
+            known = out[name]
+            assert known[:3] == (project, builder, args), "the module " + name + " registered twice"
+            out[name] = (*known[:3], known[3] + builds)
+        else:
+            out[name] = (project, builder, args, builds)
+
+    for project, items in FREE.items():
+        for name, builder, args in items:
+            add(project, name, builder, args, ())
+    for project, items in LIBS.items():
+        for name, builder, args, arches in items:
+            add(project, name, builder, args, arches)
+    for platforms in [PLATFORMS, PLATFORMS_TEST]:
+        for triple, (project, name, builder) in platforms.items():
+            add(project, name, builder, (triple,), (triple,))
+    for triple, projects in OF_TRIPLE.items():
+        for project, items in projects.items():
+            for name, builder, args in items:
+                add(project, name, builder, args, (triple,))
     return out
 
 
-# {triple: {project: entries}}: the modules of each triple but x86_64.
-PROJECTS_OF_TRIPLE = {
-    TRIPLE_WASM32: _merged(
-        {project: [(file_in(f, TRIPLE_WASM32), s, a) for f, s, a in libs] for project, libs in _LIBS_WASM32.items()},
-        _ONLY_WASM32,
-        _APPS_WASI,
-        _APPS_BROWSER,
-    ),
-}
-
-# The platform of each app (by file) that is not linux's.
-_PLATFORM_OF = {
-    **{f: PLATFORM_WASI for items in _APPS_WASI.values() for f, _, _ in items},
-    **{f: PLATFORM_BROWSER for items in _APPS_BROWSER.values() for f, _, _ in items},
-}
+_ENTRIES = _entries()
 
 
-# The x86_64 apps that are not tests: they run on linux's production layer; every other x86_64 module (the test apps,
-# and the libraries, which import no platform) is the heap-checking test layer's.
-_APPS_LINUX = {"synth-midi-sine.atz", "http-static-uv.atz"}
+def file_of(name, build):
+    """The file of the build `build` of the module `name`."""
+    builds = _ENTRIES[name][3]
+    if len(builds) <= 1:
+        return name
+    return name.removesuffix(".atz") + "-" + build + ".atz"
 
 
 def modules():
-    """All (project, file, builder module, args, triple, platform) entries: a module of x86_64 is linux's when it is a
-    production app (`_APPS_LINUX`), the heap-checking test layer's otherwise, a wasm32 app its platform's, a wasm32
-    library none's."""
-    native = [
-        (p, f, s, a, TRIPLE_X86_64, PLATFORM_LINUX if f in _APPS_LINUX else PLATFORM_LINUX_HEAPCHECK)
-        for p, items in PROJECTS.items()
-        for f, s, a in items
-    ]
-    return native + [
-        (p, f, s, a, t, _PLATFORM_OF.get(f))
-        for t, projects in PROJECTS_OF_TRIPLE.items()
-        for p, items in projects.items()
-        for f, s, a in items
-    ]
+    """All (project, file, builder module, args, build, name) entries, a module with no build once with build None."""
+    out = []
+    for name, (project, builder, args, builds) in _ENTRIES.items():
+        for build in builds or (None,):
+            out.append((project, file_of(name, build) if build else name, builder, args, build, name))
+    return out
 
 
-_PROJECT_OF = {f: p for p, f, _, _, _, _ in modules()}
-assert len(_PROJECT_OF) == len(modules()), "a module file registered twice"
-
-# The x86_64 names of the libraries built for a triple but x86_64.
-_LIBS_TRIPLED = {f for items in _LIBS_WASM32.values() for f, _, _ in items}
+assert len({f for _, f, _, _, _, _ in modules()}) == len(modules()), "two modules have one file"
 
 
-def resolve(file, triple):
-    """The (project, file) of the registered module a module built for `triple` imports as `file`: a library built
-    for a triple but x86_64 by its x86_64 name, its build for `triple` (KeyError when it has none), any other
-    registered module by its file; None when `file` is not registered."""
-    if file in _LIBS_TRIPLED:
-        resolved = file_in(file, triple)
-        return _PROJECT_OF[resolved], resolved
-    if file not in _PROJECT_OF:
+def platform_of(name, triple):
+    """The name of the platform layer the app `name` of the triple `triple` runs on: its triple's test layer
+    (`PLATFORMS_TEST`) unless it is a production app (`APPS_PRODUCTION`) or the triple has none, else its triple's."""
+    if triple in PLATFORMS_TEST and name not in APPS_PRODUCTION:
+        return PLATFORMS_TEST[triple][1]
+    return PLATFORMS[triple][1]
+
+
+def resolve(name, build):
+    """The (project, file) of the registered module a module of the build `build` (None: no build) imports as
+    `name`: its build `build`, else its build for `build`'s architecture; None when `name` is not registered. An
+    import of a module with neither raises ValueError."""
+    if name not in _ENTRIES:
         return None
-    return _PROJECT_OF[file], file
+    project, _, _, builds = _ENTRIES[name]
+    if not builds:
+        return project, name
+    for candidate in [build, ARCH_OF.get(build)]:
+        if candidate is not None and candidate in builds:
+            return project, file_of(name, candidate)
+    raise ValueError(
+        "a module "
+        + ("importing no llvm target" if build is None else "built for " + build)
+        + " imports "
+        + name
+        + ", which is built for "
+        + ", ".join(builds)
+        + " only"
+    )

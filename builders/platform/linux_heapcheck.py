@@ -1,7 +1,7 @@
-"""platform-linux-heapcheck.atz: the test platform layer of a Linux command on x86_64 (registry.py
-`PLATFORM_LINUX_HEAPCHECK`, the platform of the x86_64 test apps): platform-linux.atz's entry point and build
-(driver.py, glibc's C runtime calls `main`, clang links a native executable that runs itself) with a heap balance check.
-Production apps run on platform-linux.atz, which has none.
+"""platform-linux-heapcheck.atz: the test platform layer of a Linux command (registry.py `PLATFORMS_TEST`, the
+platform of the x86_64-unknown-linux-gnu test apps): platform-linux.atz's entry point, triple, data layout and build
+(driver.py, glibc's C runtime calls `main`, clang links a native executable that runs itself, with libm) with a heap
+balance check. Production apps (registry.py `APPS_PRODUCTION`) run on platform-linux.atz, which has none.
 
 The app is linked with `--wrap` over `malloc`, `calloc`, `realloc`, `free` and `main`, so every reference to them from
 the app's own object (and the C runtime's reference to `main`) goes to the layer's `__wrap_*` definitions, which forward
@@ -23,7 +23,7 @@ from ..eco_mb import p
 from ..llvm.extern import Extern, bind_types, llvm_top
 from ..llvm.kit import Kit
 from ..target_mb import a, str_
-from . import driver
+from . import driver, linux
 
 # The real functions the wrappers forward to, and the stderr printer.
 EXTERNS = [
@@ -39,7 +39,7 @@ EXTERNS = [
 LEAK_STATUS = 86
 
 
-def module(e):
+def module(e, triple):
     llvm = llvm_top(e)
     defs = []
     bind_types(e, defs, llvm)
@@ -148,4 +148,6 @@ def module(e):
         for name, params, body in wrappers
     ]
     cc_args = ["-Wl," + ",".join(f"--wrap={name}" for name in ["malloc", "calloc", "realloc", "free", "main"])]
-    return driver.module(e, "main", "clang", cc_args, e.opt_none(e.mb.types_string()), defs, main_defs)
+    return driver.module(
+        e, triple, linux.DATA_LAYOUT, "main", "clang", cc_args, ["m"], e.opt_none(e.mb.types_string()), defs, main_defs
+    )

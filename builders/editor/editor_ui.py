@@ -55,9 +55,8 @@ from ..collections import closure as closure_lib
 from ..eco_mb import p
 from . import component, editor_types
 from .component import record
-from ..wasm import text_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..numeric import text_llvm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-ui.atz"
 
@@ -281,7 +280,7 @@ def shared_types(e, k, x):
     x.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
     x.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     x.append(e.let("textlib", e.import_local("textlib", text_llvm.FILE)))
-    x.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     x.append(e.let("closure", e.import_local("closure", closure_lib.FILE)))
     x.append(e.let("types", e.import_local("types", editor_types.FILE)))
     for n in editor_types.EXPORTS:

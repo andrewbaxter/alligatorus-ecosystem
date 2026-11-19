@@ -23,9 +23,8 @@ never empty). A malformed document traps where read: the editor's documents are 
 from ..eco_mb import p
 from .component import imports, trap, use
 from . import component, editor_types
-from ..wasm import text_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..numeric import text_llvm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-json.atz"
 

@@ -1,5 +1,5 @@
 """llvm-x86_64.atz: the llvm target's x86_64 extension, what LLVM IR offers on x86_64 only, over the target built for
-x86_64 (llvm-ir-22.atz). A module using it imports it beside the target; a module built for another triple cannot
+x86_64 (llvm-ir-22-x86_64.atz). A module using it imports it beside the target; a module built for another triple cannot
 (registry.py builds it for x86_64 only), so a use there is an unknown module, not a link error.
 
 - `f80`: x87 `x86_fp80`, stored as x86-64's long double (16 bytes aligned to 16, its 10 value bytes first); its

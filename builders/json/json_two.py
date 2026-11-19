@@ -1,5 +1,5 @@
-"""json-two-libc.atz: an llvm app parsing two documents at once through one parser definition (json-two-wasm32.atz
-runs it as a WASI command).
+"""json-two-libc.atz: an llvm app parsing two documents at once through one parser definition (built for Linux
+and WASI: json-two-libc-x86_64-unknown-linux-gnu.atz, json-two-libc-wasm32-unknown-wasi.atz).
 
 Two parsers read two embedded documents (each copied into a byte vec) through json-llvm.atz's `bytes_parser`,
 their `next` calls interleaved, and two writers (`vec_writer`) collect compact json into the byte vecs they own; the

@@ -1,7 +1,6 @@
-"""idmap-test-llvm.atz: a native llvm app exercising idmap-llvm.atz (`fail N` printed per failed check) with i32
-values and with owned values (vec(i32)), through owners, borrows and a record field (an idmap stored in a record's
-layout); its exit status is the number of failed checks (idmap-test-wasm32.atz runs it
-as a WASI command)."""
+"""idmap-test-llvm.atz: an llvm app (built for Linux and WASI, a file per triple) exercising idmap-llvm.atz (`fail N`
+printed per failed check) with i32 values and with owned values (vec(i32)), through owners, borrows and a record field
+(an idmap stored in a record's layout); its exit status is the number of failed checks."""
 
 from .. import target_mb as tm
 from ..apps import llvm_check, llvm_finish, llvm_setup, llvm_top, opt_ptr_value

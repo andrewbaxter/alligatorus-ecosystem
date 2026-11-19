@@ -13,8 +13,7 @@ last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or 
 from .component import imports, record, trap, use
 from ..eco_mb import p
 from . import component, editor_types
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "image-png.atz"
 STORED_MAX = 65535
@@ -49,7 +48,7 @@ def module(e):
     k = Kit(e)
     x = []
     k.bind(x)
-    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-2.42.atz"))
+    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-core.atz"))
     use(e, x, "types", editor_types.EXPORTS)
     record(e, x, "pw", WRITER_FIELDS)
     x.append(

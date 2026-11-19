@@ -2,7 +2,7 @@
 signals and no pipes), for x86_64 Linux programs: `signal`, `raise`, `pipe`."""
 
 from ..llvm.extern import Extern
-from .libc import externs_module
+from .libc_core import externs_module
 
 EXTERNS = [
     Extern("signal", ["i32", "pv"], "pv", False),

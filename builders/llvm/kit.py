@@ -1,6 +1,6 @@
-"""Shorthand for llvm code, all at one staging depth (the llvm counterpart of wasm/kit.py): a module-level name (a
-type, a dependency, an extern, a C string) is reached from a staged body by lowering it once (`Kit.lo`). Library
-modules bind their types and dependencies at their top level and export them; app modules build at their top level
+"""Shorthand for llvm code, all at one staging depth: a module-level name (a type, a dependency, an extern, a C
+string) is reached from a staged body by lowering it once (`Kit.lo`). Library modules bind their types and
+dependencies at their top level and export them (`library`); app modules build at their top level
 too. Heap structs are reached through typed pointers (`Kit.fld` on a `ptr(struct)`), opaque memory is `ptr(void)`
 retagged with `Kit.cast`."""
 
@@ -397,3 +397,9 @@ class Kit:
 
     def ushr(self, a, b):
         return self.e.mb.operator_ushr(a, b)
+
+
+def library(e, x, type_exports, exports):
+    """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
+    function values."""
+    return x + [e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]))]

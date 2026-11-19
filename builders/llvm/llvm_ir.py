@@ -20,9 +20,9 @@ hint). Declarations (`extern_fn`, `func_fn`, `export_fn`, `export_attrs_fn`, `re
 llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its name), an empty of that type once
 lowered into an llvm body.
 Internal symbols are minted per module from a hint; only externs and exported functions carry user names (the C
-entry point is a platform layer's export, registry.py `PLATFORM_FILES`). An extern's type (`h_extern_t`) may carry
-further IR attributes of its declaration and metadata (`other`) a use of it adds to the render's meta once (a triple
-extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function attributes.
+entry point is a platform layer's export, registry.py `PLATFORMS`). An extern's type (`h_extern_t`) may carry
+further IR attributes of its declaration and metadata (`other`) a use of it adds to the render's meta once (an
+architecture extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function attributes.
 Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of function
 pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name: two
 libraries naming a dependency alike define two items. The module's SipHash key block is reached through
@@ -30,10 +30,11 @@ libraries naming a dependency alike define two items. The module's SipHash key b
 
 Integers are `i1` (the bool), `i8` to `i64`, `u8` to `u64` (the register targets' shared set) and llvm's own `i128`
 (a constant of it is a number literal within ±2^53, as for every integer); `usize` and `isize` are the address-sized
-ones of the triple (llvm_triple.py, imported once: the data layout, the triple and the pointer width; exported as
-`triple`), the integers of that width. Floats are `f32` and `f64`; a float type is made from its format, data
-(`float_fmt`: its bits, IR name, size, integer bound, strictness and hex literal layout; `h_float(fmt)`), so a triple
-extension adds its own (llvm-x86_64.atz's `f80`). A strict function (`func_strict_fn`, `export_strict_fn`,
+ones of the architecture (llvm_arch.py, imported once: the pointer width; exported as `arch`), the integers of
+that width. The render names neither the target triple nor the data layout (both the triple's): the platform layer
+building it does. Floats are `f32`
+and `f64`; a float type is made from its format, data (`float_fmt`: its bits, IR name, size, integer bound,
+strictness and hex literal layout; `h_float(fmt)`), so an architecture extension adds its own (llvm-x86_64.atz's `f80`). A strict function (`func_strict_fn`, `export_strict_fn`,
 `func_dep_strict`) is `strictfp`: its float operations and conversions are constrained intrinsics (dynamic rounding,
 strict exceptions; `fneg` stays) and its calls `strictfp`, and a strict format's arithmetic and conversions compile
 only there. `asm_fn({text, constraints, ty, indirect})` is inline asm callable as
@@ -45,7 +46,7 @@ from collections import namedtuple
 
 from ..core import elem_view, errs, meta, srcmap, values
 from .. import target_mb
-from . import coro, exc, llvm_triple
+from . import coro, exc, llvm_arch
 from ..target_mb import (
     bind_value_aspects,
     drop_i,
@@ -4207,7 +4208,7 @@ def _lmod_render(e, x):
     # `lneeds.gather`: the needs closure (target_mb.needs_gather); a dependency used but never implemented fails it.
     target_mb.needs_gather(e, x, "lneeds", "lfunc", "llvm")
     # `render`: the application assembled from this module's units and everything they need, rendered once: the
-    # triple's data layout and triple, the structs (declared in dependency order as the types render), the
+    # architecture's data layout, the structs (declared in dependency order as the types render), the
     # externs and libs, the globals and constants (each symbol once), every unit as a function under its own debug
     # subprogram, then the debug nodes. Its errors are the gather's.
     method(
@@ -4413,15 +4414,8 @@ def _lmod_render(e, x):
                     e.incr(e.fld(e.v("di"), "v")),
                 ),
             ),
-            # the triple's target first
-            e.let(
-                "all",
-                e.list_new(
-                    str_(e),
-                    e.cat(e.s('target datalayout = "'), e.fld(lv(e, "triple"), "data_layout"), e.s('"')),
-                    e.cat(e.s('target triple = "'), e.fld(lv(e, "triple"), "triple"), e.s('"')),
-                ),
-            ),
+            # no `target datalayout` nor `target triple`: both are the triple's, named by the platform layer's build
+            e.let("all", e.list_new(str_(e))),
             e.foreach(in_(e, "struct_lines"), "l", push(e, e.v("all"), e.v("l"))),
             e.foreach(e.v("out"), "l", push(e, e.v("all"), e.v("l"))),
             e.ret(
@@ -4722,7 +4716,7 @@ def _declaration_fns(e, y):
             ),
         ),
     )
-    # `export_attrs_fn` is `export_fn` with further IR function attributes `attrs` (a triple extension's: a wasm
+    # `export_attrs_fn` is `export_fn` with further IR function attributes `attrs` (an architecture extension's: a wasm
     # export name).
     for name, public, strict, attrs in [
         ("func_fn", False, False, False),
@@ -5473,8 +5467,8 @@ def module(e):
     x.append(e.let("elem_view", e.import_local("elem_view", elem_view.FILE)))
     x.append(e.let("errs", e.import_local("errs", errs.FILE)))
     x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    # The target's parameters (llvm_triple.py): the triple this build of the target is for.
-    x.append(e.let("triple", e.import_local("triple", llvm_triple.file_of(e.triple))))
+    # The architecture this build of the target is for (llvm_arch.py).
+    x.append(e.let("arch", e.import_local("arch", llvm_arch.FILE)))
     for vid in [
         "size_id",
         "align_id",
@@ -6048,7 +6042,7 @@ def module(e):
             e.p("max", e.types_double()),
         ),
     )
-    # a float type: its format (`_fmt_t`: the target's own f32 and f64, a triple extension's further ones)
+    # a float type: its format (`_fmt_t`: the target's own f32 and f64, an architecture extension's further ones)
     def_obj(e, x, "lt_float", "llvm float type", e.rec(e.p("fmt", _fmt_t(e))))
     def_obj(e, x, "lt_ptr", "llvm pointer type", e.rec(e.p("pointee", ty(e))))
     def_obj(
@@ -6129,7 +6123,7 @@ def module(e):
             e.p("name", str_(e)),
             e.p("base", ty(e)),
             e.p("libs", e.list_type(str_(e))),
-            # further IR attributes of its declaration (a triple extension's), and the metadata (`other`) a use of
+            # further IR attributes of its declaration (an architecture extension's), and the metadata (`other`) a use of
             # it adds to the module (once)
             e.p("attrs", str_(e)),
             e.p("meta", e.list_type(e.fld(e.v("meta"), "other_t"))),
@@ -7781,7 +7775,7 @@ def module(e):
     fn_impl(e, x, "c_ptr", body(e, e.ret(mk(e, "lt_ptr", e.p("pointee", e.v("arg"))))))
     # `h_extern_t{name, ty, libs, attrs, meta}`: the type of the extern function `name` of the function type `ty`,
     # linked with `libs`, its declaration carrying the further IR attributes `attrs` (` "key"="value"` each), a use of
-    # it adding the metadata `meta` to the module (a triple extension's import); its empty value is the callable
+    # it adding the metadata `meta` to the module (an architecture extension's import); its empty value is the callable
     # extern (`extern_fn` lowers it).
     _fn_def(
         e,
@@ -9824,12 +9818,12 @@ def module(e):
         _float_lit(e, in_(e, "fmt"), e.mb.as_(e.n(0.0), e.types_double())),
         _lval_new,
     )
-    # a pointer is as wide as the triple's address-sized integer
+    # a pointer is as wide as the architecture's address-sized integer
     value_aspects(
         e,
         x,
         "lt_ptr",
-        e.mb.operator_div(e.fld(lv(e, "triple"), "usize", "bits"), e.int_of(8)),
+        e.mb.operator_div(e.fld(lv(e, "arch"), "usize", "bits"), e.int_of(8)),
         _ptr_hash_body(e),
         e.s("null"),
         _lval_new,
@@ -12127,7 +12121,7 @@ def module(e):
     _initial_bind_impl(e, x, "lt_void")
 
     # The unsafe conversions, named: a pointer to another pointer type and a function to a pointer (retags, every
-    # pointer being `ptr`), a pointer to an address-sized integer (`ptrtoint`, the triple's `isize` width) and
+    # pointer being `ptr`), a pointer to an address-sized integer (`ptrtoint`, the architecture's `isize` width) and
     # one to a pointer (`inttoptr`).
     def base_of(ty_):
         return e.if_else(has(e, xx(e), ty_, "lgtype_m"), acc(e, xx(e), ty_, "lgtype_m", "base"), ty_)
@@ -12149,7 +12143,7 @@ def module(e):
         return and_b(
             e,
             has(e, xx(e), base_of(ty_), "lint"),
-            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), e.fld(lv(e, "triple"), "isize", "bits")),
+            e.eq(acc(e, xx(e), base_of(ty_), "lint", "bits"), e.fld(lv(e, "arch"), "isize", "bits")),
         )
 
     def fn_ref(cv, to):
@@ -12470,12 +12464,12 @@ def module(e):
     # the type and integer interface ids, for a type delegating a chosen set of an llvm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("ltype_id")))
     defs.append(e.p("int_id", e.v("lint_id")))
-    # the float type of a format, for a triple extension's further formats
+    # the float type of a format, for an architecture extension's further formats
     defs.append(e.p("h_float", e.v("c_float")))
-    # the extern type with attributes and metadata, for a triple extension's imports
+    # the extern type with attributes and metadata, for an architecture extension's imports
     defs.append(e.p("h_extern_t", e.v("c_extern_t")))
     defs.append(e.p("meta_other_t", e.fld(e.v("meta"), "other_t")))
-    defs.append(e.p("triple", e.v("triple")))
+    defs.append(e.p("arch", e.v("arch")))
     defs.append(e.p("meta_t", t(e, "lmeta")))
     defs.append(e.p("meta_other", e.v("lm_other")))
     defs.append(e.p("meta_new", e.fld(e.v("lmeta"), "new")))
@@ -12555,14 +12549,14 @@ def module(e):
                 ),
             )
         )
-    # the triple's parameters (llvm_triple.py: data layout, triple, pointer width), for libraries sizing pointers
-    exported.append("triple")
-    y.append(e.let("triple", e.fld(e.v("k"), "triple")))
-    # the address-sized integers (`size_t`, `ssize_t`): the triple's, the same types as the integers of
+    # the architecture's parameters (llvm_arch.py: the pointer width), for libraries sizing pointers
+    exported.append("arch")
+    y.append(e.let("arch", e.fld(e.v("k"), "arch")))
+    # the address-sized integers (`size_t`, `ssize_t`): the architecture's, the same types as the integers of
     # their width
     for name in ["usize", "isize"]:
         exported.append(name)
-        y.append(e.let(name, lty(e, "lt_int", e.fld(e.v("k"), "triple", name))))
+        y.append(e.let(name, lty(e, "lt_int", e.fld(e.v("k"), "arch", name))))
     for bits, ir, int_bound in [(32, "float", 2.0**24), (64, "double", 2.0**53)]:
         exported.append("f" + str(bits))
         fmt = float_fmt(e, bits, ir, bits // 8, int_bound, False, None)

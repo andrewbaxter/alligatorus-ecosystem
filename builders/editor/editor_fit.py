@@ -12,9 +12,8 @@ segments."""
 from .component import imports, record, use
 from . import component, editor_types, vector_spline
 from .vector_spline import channel_at, interp_at, node_at, sample_channel_at
-from ..wasm import math_llvm
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..numeric import math_llvm
+from ..llvm.kit import Kit, library
 
 FILE = "editor-fit.atz"
 
@@ -35,7 +34,7 @@ def module(e):
         ("vec", "vec-llvm.atz"),
         ("types", editor_types.FILE),
         ("math", math_llvm.FILE),
-        ("libc", "libc-2.42.atz"),
+        ("libc", "libc-core.atz"),
         ("spline", vector_spline.FILE),
     )
     use(e, x, "types", editor_types.EXPORTS)

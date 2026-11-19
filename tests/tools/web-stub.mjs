@@ -1,4 +1,4 @@
-// Runs a web-llvm.atz app dir's main.js under a stub DOM: prints the first element appended to the body as
+// Runs a platform-browser.atz app dir's main.js under a stub DOM: prints the first element appended to the body as
 // `<tag>:<textContent>` and the number of handles the app released.
 // Usage: node tests/tools/web-stub.mjs <dir>
 import fs from "node:fs";

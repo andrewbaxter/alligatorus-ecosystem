@@ -1,11 +1,11 @@
-"""What the wat and llvm matrix kits share: both build an app module whose entry function runs the checks, with
-the types, function types and declared types made in a setup block one stage below the module (as their app
-builders do) and the functions declared, then implemented, at the module's top. A struct is the target's record
-(`lib.record`), a union a union-<target>.atz union, an option an option-<target>.atz option (the target's libraries,
-`Native.libraries`). An implementation is a named record (`lib.record_declare`) holding its `inner` value, with a
-constructor function (`A.new(v)`) and a function per method over the record; an interface an iface-tagged-<target>.atz
-interface over its implementations (`S.m((x))` its method reference), declared at the top once the implementations' functions exist (so the setup block's function
-types can't name an interface). `Native` holds what differs."""
+"""The llvm matrix kit's program: an app module whose entry function runs the checks, with the types, function
+types and declared types made in a setup block one stage below the module (as the llvm app builders do) and the
+functions declared, then implemented, at the module's top. A struct is the target's record (`lib.record`), a union
+a union-llvm.atz union, an option an option-llvm.atz option (`Native.libraries`). An implementation is a named record
+(`lib.record_declare`) holding its `inner` value, with a constructor function (`A.new(v)`) and a function per
+method over the record; an interface an iface-tagged-llvm.atz interface over its implementations (`S.m((x))` its
+method reference), declared at the top once the implementations' functions exist (so the setup block's function
+types can't name an interface). `Native` holds the kit's parts (kit_llvm.py)."""
 
 from collections import namedtuple
 
@@ -14,7 +14,7 @@ from . import keys
 # `lib`: the target module's file; `mod`: its module value's binding; `entry(e, fields)`: the entry function's
 # definition from its record fields (`mod`, `params`, `ty`, `body`), `entry_ret` its return prim; `prims`: every prim
 # the kit binds; `libraries`: the module file of each declaration kind a library provides (`option`, `union`,
-# `iface`: `LIBRARY_KINDS`; a kit without libraries excludes the cases declaring them); `fail(e, body, index)`: the
+# `iface`); `fail(e, body, index)`: the
 # failure report; `exit_ok(e, body)`: the entry's last statements; `imports(e, top)`: module-level imports and host
 # functions; `finish(e)`: the module's last expression.
 Native = namedtuple(
@@ -34,17 +34,9 @@ Native = namedtuple(
 )
 
 
-# The cases a native kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
+# The cases the kit excludes: a record holds its fields by value, so one holding an option of itself (or of a
 # record holding it) would be infinite.
-HEAP = "recursive data types need heap allocation; the native targets express by-value data"
-
-# The declaration kinds a library provides (`Native.libraries`).
-LIBRARY_KINDS = ("option", "union", "iface")
-
-
-def library_exclusions(cases, reason):
-    """The exclusions (case id -> `reason`) of a kit without libraries: the cases declaring a library kind."""
-    return {case.id: reason for case in cases if any(d.kind in LIBRARY_KINDS for d in case.decls)}
+HEAP = "recursive data types need heap allocation; the llvm target expresses by-value data"
 
 
 def prim(name):

@@ -1,9 +1,9 @@
 """merman-editor-llvm.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
-editor on the llvm target (a browser app on wasm32, web-llvm.atz).
+editor on the llvm target (a browser app on wasm32, platform-browser.atz).
 
 A module whose root export is an `editor` instance shows an editor button in merman. The editor's `files` hold an
 ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
-(web-llvm.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
+(platform-browser.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks). The pane imports
 `main.js` and starts it with an element: the wasm's `_start(root)` gets an owned handle of that element and builds
 the editor inside it; before the pane loads a new build, and when it closes, it calls the wasm's `stop()`, after
 which the editor must have released everything it holds outside `root` (listeners on other targets, animation frames,
@@ -76,7 +76,7 @@ def module(e):
     setup.append(e.let("fn_types", e.rec(*entries)))
 
     top = setup
-    top.append(e.let("web", e.import_local("web", "web-llvm.atz")))
+    top.append(e.let("web", e.import_platform("web")))
     top.append(e.let("d", e.define()))
     top.append(e.option_type_let())
     top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))

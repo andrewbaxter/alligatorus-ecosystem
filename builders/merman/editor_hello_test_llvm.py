@@ -37,7 +37,7 @@ def module(e):
     top.append(platform_let(e))
     top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
     top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
     top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("record", e.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument

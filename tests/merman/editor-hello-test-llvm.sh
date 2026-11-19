@@ -1,10 +1,14 @@
 #!/usr/bin/env sh
 # Builds editor-hello-test-llvm.atz (the llvm target, wasm32-browser), extracts its files as merman reads them (tests/tools/editor-files.py) and runs it in the
 # editor host page (tests/tools/editor-host.html, a stand-in for merman's pane) in headless chromium: the empty document
-# must become "edited" (one undo level, written to out.txt), undo and redo must swap it, and stop must run.
+# must become "edited" (one undo level, written to out.txt), undo and redo must swap it, and stop must run. The module
+# must import from its hosts alone (the browser's `webidl`, merman's `merman`; tests/tools/wasm-imports.mjs).
 # Usage: the check of editor-hello-test-llvm.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
+if ! node "../tools/wasm-imports.mjs" "$W/main.wasm" webidl merman; then
+    echo "FAIL editor-hello-test-llvm imports beyond its hosts"; exit 1
+fi
 cp "../tools/editor-host.html" "$W/"
 cat > "$W/events.json" <<'JSON'
 [{"eval": "[host.started, host.errors.length, document.querySelector('p').textContent, host.docText(), host.levels.length, Object.keys(host.files).join(), host.logs.join()].join('|')"},

@@ -20,8 +20,7 @@ absent (the vec's own `remove(i)` keeps the order).
 
 from ..eco_mb import p
 from . import component
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "editor-types.atz"
 

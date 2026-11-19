@@ -5723,11 +5723,11 @@ class TargetLlvm:
     fills. A library with more of its own subclasses it."""
 
     def imports(self, e, out, heap=False, libs=()):
-        """The target module as `lib` (with libc, its allocator, as `heap` when `heap`) and each of `libs` (a binding
+        """The target module as `lib` (with the C library's core, its allocator, as `heap` when `heap`) and each of `libs` (a binding
         name) from `<name>-llvm.atz`."""
         out.append(e.let("lib", e.import_local("llvm", "llvm-ir-22.atz")))
         if heap:
-            out.append(e.let("heap", e.import_local("libc", "libc-2.42.atz")))
+            out.append(e.let("heap", e.import_local("libc", "libc-core.atz")))
         for name in libs:
             out.append(e.let(name, e.import_local(name, name + "-llvm.atz")))
 

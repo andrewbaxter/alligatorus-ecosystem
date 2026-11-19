@@ -42,7 +42,7 @@ from ..eco_mb import p
 from ..memory import destructor
 from ..merman.merman_editor import FILE as EDITOR_FILE
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
-from ..wasm import math_llvm
+from ..numeric import math_llvm
 from ..llvm.kit import Kit
 from .. import target_mb as tm
 from ..root_mode import platform_let

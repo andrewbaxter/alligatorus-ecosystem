@@ -1,11 +1,14 @@
 """The platform layer of a C runtime's command (platform-linux.atz, platform-wasi.atz): an app imports its platform's
 layer beside the llvm target, and the layer owns what the platform decides about the program, the rest being the
-target's (the triple's):
+target's (the architecture's):
 
 - `main_fn({mod, params, ty, body})`: the C entry point, the target's `export_fn` under the symbol the platform's C
   runtime calls (`entry`).
-- `build(render)`: the rendered IR compiled and linked by the platform's compiler driver `cc` (its arguments
-  `cc_args`, then `-l` each library the render names) into the app `executor` runs (none: the app runs itself).
+- `build(render)`: the rendered IR, under the platform's target triple and its data layout (`target triple`,
+  `target datalayout`: the lines the render leaves to the platform), compiled and linked by the platform's compiler
+  driver `cc` (its arguments `cc_args`, then `-l` each library the render names, then `-l` each of `runtime_libs`,
+  the libraries of the platform's C runtime that hold part of the C library's core, libc-core.atz) into the app
+  `executor` runs (none: the app runs itself).
 
 A layer adds its own definitions: `defs` (module-level statements, after the `llvm` import) and `main_defs`
 (statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
@@ -16,7 +19,12 @@ from ..llvm.llvm_ir import render_t
 from ..target_mb import a, int_t, str_, ty
 
 
-def module(e, entry, cc, cc_args, executor, defs, main_defs):
+def ir_of(e, triple, data_layout, ir):
+    """The IR text `ir` (a render's) as a module of the target triple `triple`, whose data layout is `data_layout`."""
+    return e.cat(e.s('target datalayout = "' + data_layout + '"\ntarget triple = "' + triple + '"\n'), ir)
+
+
+def module(e, triple, data_layout, entry, cc, cc_args, runtime_libs, executor, defs, main_defs):
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
     x = [
         e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")),
@@ -58,6 +66,7 @@ def module(e, entry, cc, cc_args, executor, defs, main_defs):
                 e.seq(
                     e.let("args", e.str_list(*[e.s(arg) for arg in ["-O2", *cc_args, "app.ll", "-o", "app"]])),
                     e.foreach(a(e, "libs"), "l", tm.push(e, e.v("args"), e.cat(e.s("-l"), e.v("l")))),
+                    *[tm.push(e, e.v("args"), e.s("-l" + lib)) for lib in runtime_libs],
                     e.let(
                         "r",
                         e.call(
@@ -71,7 +80,10 @@ def module(e, entry, cc, cc_args, executor, defs, main_defs):
                                     e.map_new(
                                         str_(e),
                                         e.call(e.mb.types_array(), e.mb.types_byte()),
-                                        p("app.ll", e.call(e.mb.eval_str_utf8(), a(e, "ir"))),
+                                        p(
+                                            "app.ll",
+                                            e.call(e.mb.eval_str_utf8(), ir_of(e, triple, data_layout, a(e, "ir"))),
+                                        ),
                                     ),
                                 ),
                                 p("success_codes", e.opt_none(e.list_type(int_t(e)))),

@@ -22,8 +22,7 @@ same way (paper where no tile is)."""
 from .component import imports, record, use, vec
 from ..eco_mb import p
 from . import component, editor_types, raster_color
-from ..llvm.kit import Kit
-from ..wasm.kit import library
+from ..llvm.kit import Kit, library
 
 FILE = "raster-tiles.atz"
 TILE = 256
