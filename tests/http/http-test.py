@@ -154,6 +154,8 @@ STATUS_LINES = {
 class Peer(socketserver.BaseRequestHandler):
     """The peer the app's client fetches from: one request per connection, then the connection closed."""
 
+    # `buf` is a bytearray: appending and taking from its front are amortized constant, so an 8 MiB body read in
+    # small pieces stays well inside the app's deadline
     def more(self):
         chunk = self.request.recv(65536)
         if not chunk:
@@ -163,13 +165,16 @@ class Peer(socketserver.BaseRequestHandler):
     def need(self, n):
         while len(self.buf) < n:
             self.more()
-        out, self.buf = self.buf[:n], self.buf[n:]
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
         return out
 
     def line(self):
         while b"\r\n" not in self.buf:
             self.more()
-        out, _, self.buf = self.buf.partition(b"\r\n")
+        at = self.buf.index(b"\r\n")
+        out = bytes(self.buf[:at])
+        del self.buf[: at + 2]
         return out
 
     def sink(self, head):
@@ -179,27 +184,30 @@ class Peer(socketserver.BaseRequestHandler):
             sinks.append("no sink pending")
             return b"HTTP/1.1 500 Wrong\r\nContent-Length: 0\r\n\r\n"
         if b"transfer-encoding: chunked" in head.lower():
-            body = b""
+            parts = []
             while True:
                 size = int(self.line(), 16)
                 if size == 0:
                     self.line()
                     break
-                body += self.need(size)
+                parts.append(self.need(size))
                 self.need(2)
+            body = b"".join(parts)
         else:
             body = self.need(SINK_LEN)
         sinks.append(body == SINK)
         return b"HTTP/1.1 %s\r\nContent-Length: 0\r\n\r\n" % (b"200 OK" if body == SINK else b"500 Wrong")
 
     def handle(self):
-        self.buf = b""
+        self.buf = bytearray()
         while b"\r\n\r\n" not in self.buf:
             chunk = self.request.recv(65536)
             if not chunk:
                 return
             self.buf += chunk
-        head, _, self.buf = self.buf.partition(b"\r\n\r\n")
+        at = self.buf.index(b"\r\n\r\n")
+        head = bytes(self.buf[:at])
+        del self.buf[: at + 4]
         target = head.split(b" ")[1]
         if target == b"/sink":
             out = self.sink(head)
