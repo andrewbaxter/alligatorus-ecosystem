@@ -1,4 +1,4 @@
 {
-  "module": "../../code/memory/destructor-test-err-move.atz",
+  "module": "../../code/memory/destructor-test-err-move-x86_64-unknown-linux-gnu.atz",
   "mode": "build_fail"
 }

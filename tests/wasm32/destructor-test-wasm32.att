@@ -1,0 +1,5 @@
+{
+  "module": "../../code/memory/destructor-test-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "A\nA\nC\nD\nA2\nend\nD2\nB\nA2\n"
+}
