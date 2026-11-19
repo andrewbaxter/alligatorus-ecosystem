@@ -420,6 +420,7 @@ LINUX = {
         ("executor-uv-test-err-borrow.atz", "executor_test", ("err_borrow",)),
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
+        ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
         ("http-static-uv.atz", "http_static", ()),
     ],
     "pipewire": [

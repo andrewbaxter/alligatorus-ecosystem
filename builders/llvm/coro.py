@@ -39,8 +39,11 @@ which the passes' frame (opaque size, no per-state destroy) does not express.
 
 Nothing schedules anything: a frame and a resume function are the primitive an executor is built on. The frame is
 the executor's: `init` assumes a fresh or finished frame (a suspended one must be destroyed first, since its live
-bindings are dropped by nothing else), and a frame an `await` loop (`lawait_t`) waits on belongs to the awaiter:
-destroying the awaiter drops the awaiter's bindings, not the awaited frame, which the executor destroys itself.
+bindings are dropped by nothing else), and a frame an `await` loop (`lawait_t`) waits on through a pointer is not the
+awaiter's: destroying the awaiter drops the awaiter's bindings, not that frame, which its owner destroys. A frame a
+`call` awaits in place (`lawait_in_t`, in a binding of the caller's) is the caller's: each suspension of that await
+(`lsuspend_in_t`) has the frame's `destroy` first in its glue, so destroying the caller there destroys the frame,
+with whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
 """
 
 from .. import target_mb
@@ -469,10 +472,26 @@ def callee_fn_t(e, callee):
 
 def type_defs(e, x):
     """`lsuspend_t` (its call takes the drop glue of the scope there, numbers the suspension and is the `suspend`
-    instruction, no value) and `lawait_t{resume, result}` (over the two function types naming a coroutine's `resume`
-    and `result` symbols, equal to another `await` over the same two: its call on a frame pointer resumes that
-    frame until it completes, suspending after each step, then yields its result; it throws what `resume`
-    throws)."""
+    instruction, no value), `lsuspend_in_t{destroy}` (the suspension of an await in place: its call on the awaited
+    frame's pointer is a suspension whose glue destroys that frame first) and `lawait_t{resume, result}` (over the two
+    function types naming a coroutine's `resume` and `result` symbols, equal to another `await` over the same two:
+    its call on a frame pointer resumes that frame until it completes, suspending after each step, then yields its
+    result; it throws what `resume` throws)."""
+
+    def gv(name):
+        return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
+
+    def suspension(pre, glue):
+        """Host statements of a suspension's call: the instructions `pre` (a host list) then the `suspend`
+        instruction, numbered, with `glue` (a code) its drop glue."""
+        return [
+            e.let("mod", li._xmod(e)),
+            e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
+            e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), glue)),
+            push(e, pre, suspend_inst(e, loc(e), e.v("n"))),
+            e.ret(ok_cve(e, cv_no(e, li._code_of(e, pre)))),
+        ]
+
     callable_type(
         e,
         x,
@@ -482,18 +501,40 @@ def type_defs(e, x):
         None,
         "lebinding",
         [
-            e.let("mod", li._xmod(e)),
-            e.let("glue", unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
-            e.let("n", e.call_m(e.v("mod"), "fresh_n", e.tup())),
-            e.call_m(e.call_m(e.v("mod"), "suspends", e.tup()), "put", e.tup(to_str(e, e.v("n")), e.v("glue"))),
             e.let("out", li._insts_new(e)),
-            push(e, e.v("out"), suspend_inst(e, loc(e), e.v("n"))),
-            e.ret(ok_cve(e, cv_no(e, li._code_of(e, e.v("out"))))),
+            *suspension(e.v("out"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
         ],
     )
-
-    def gv(name):
-        return graft(e, cv_of(e, code_none(e, loc(e)), e.v(name)))
+    # The awaited frame is destroyed before the awaiter's bindings drop: it may borrow them (a `call` lends its
+    # arguments for the await).
+    callable_type(
+        e,
+        x,
+        "lsuspend_in_t",
+        e.s("suspend in an await in place"),
+        [("destroy", ty(e))],
+        lambda other: is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lsuspend_in_t_m", "destroy")),
+        "lebinding",
+        [
+            e.let("destroy_v", _empty(e, in_(e, "destroy"))),
+            e.let(
+                "fr_v",
+                cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "argument"))),
+            ),
+            e.let(
+                "dcall",
+                unwrap_cve_m(
+                    e, const_eval_in(e, xx(e), loc(e), e.stage(e.call(gv("destroy_v"), graft(e, e.v("fr_v")))))
+                ),
+            ),
+            e.let("gout", li._insts_new(e)),
+            append_code(e, e.v("gout"), cve_code(e, e.v("dcall"))),
+            append_code(e, e.v("gout"), unwrap_cve_m(e, glue_of(e, xx(e), loc(e)))),
+            e.let("out", li._insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, a(e, "argument"))),
+            *suspension(e.v("out"), li._code_of(e, e.v("gout"))),
+        ],
+    )
 
     def empty(type_):
         return _empty(e, type_)
@@ -511,10 +552,11 @@ def type_defs(e, x):
     def throws_of(resume):
         return im0(e, "lfn", "throws", asp(e, xx(e), callee_fn_t(e, resume), "lfn"))
 
-    def await_loop(frame):
+    def await_loop(frame, suspend_arg):
         """Host statement: the staged loop resuming the frame at the pointer `frame` (a host variable holding a code
         value; grafted, so never an expression of host code) until it completes,
-        suspending after each step, then its result (`resume_v`, `result_v`, `suspend_v` bound)."""
+        suspending after each step (`suspend_v` called on `suspend_arg`, a staged expression over the pointer `fr`),
+        then its result (`resume_v`, `result_v`, `suspend_v` bound)."""
         return e.ret(
             const_eval_in(
                 e,
@@ -528,7 +570,7 @@ def type_defs(e, x):
                             e.mb.loop(
                                 e.seq(
                                     e.if_only(e.call(gv("resume_v"), e.v("fr")), e.mb.return_label("aw")),
-                                    e.call(gv("suspend_v"), e.tup()),
+                                    e.call(gv("suspend_v"), suspend_arg),
                                 )
                             ),
                         ),
@@ -538,11 +580,13 @@ def type_defs(e, x):
             )
         )
 
-    def await_vals():
+    def await_vals(suspend):
+        """Host statements binding `resume_v`, `result_v` and `suspend_v` (the empty value of the suspension type
+        `suspend`, a host expression)."""
         return [
             e.let("resume_v", empty(in_(e, "resume"))),
             e.let("result_v", empty(in_(e, "result"))),
-            e.let("suspend_v", empty(e.mb.as_(mk_arg(e, "lsuspend_t", e.tup()), ty(e)))),
+            e.let("suspend_v", empty(e.mb.as_(suspend, ty(e)))),
         ]
 
     callable_type(
@@ -553,21 +597,26 @@ def type_defs(e, x):
         [("resume", ty(e)), ("result", ty(e))],
         same_await,
         "lebinding",
-        [*await_vals(), await_loop(a(e, "argument"))],
+        [*await_vals(mk_arg(e, "lsuspend_t", e.tup())), await_loop(a(e, "argument"), e.tup())],
         exception_type=throws_of(in_(e, "resume")),
     )
-    # `lawait_in_t{resume, result}`: the same await of a frame given as its place (a binding of the frame by value,
-    # in memory), what a coroutine's `call` awaits the frame it makes with.
+    # `lawait_in_t{resume, result, destroy}`: the same await of a frame given as its place (a binding of the frame by
+    # value, in memory), what a coroutine's `call` awaits the frame it makes with. The frame is the awaiter's: its
+    # suspensions (`lsuspend_in_t`) destroy it with the awaiter, which a destroy of the awaiter reaches there.
     callable_type(
         e,
         x,
         "lawait_in_t",
         e.s("await in place"),
-        [("resume", ty(e)), ("result", ty(e))],
+        [("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
         lambda other: and_b(
             e,
             is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lawait_in_t_m", "resume")),
-            is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_in_t_m", "result")),
+            and_b(
+                e,
+                is_equal(e, xx(e), in_(e, "result"), acc(e, xx(e), other, "lawait_in_t_m", "result")),
+                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lawait_in_t_m", "destroy")),
+            ),
         ),
         "lebinding",
         [
@@ -588,25 +637,30 @@ def type_defs(e, x):
                 "fp",
                 cv_of(e, cve_code(e, a(e, "argument")), li._lval_new(e, e.v("fp_t"), li._lv_mem(e, e.v("lv")))),
             ),
-            *await_vals(),
-            await_loop(e.v("fp")),
+            *await_vals(mk(e, "lsuspend_in_t", p("destroy", in_(e, "destroy")))),
+            await_loop(e.v("fp"), e.v("fr")),
         ],
         exception_type=throws_of(in_(e, "resume")),
     )
-    # `lcall_t{new, resume, result}`: a coroutine's `call`, the coroutine awaited in place on the call's argument (as
-    # Rust's `f(args).await`): a frame made by `new` in a binding of the caller's, awaited there (`lawait_in_t`), its
-    # result. The arguments convert to the parameters at `new` as a call's do, so a borrow passed is reborrowed for
-    # the call, and the call lasts until the await completes: the caller, suspended meanwhile, has its borrow back
-    # after it. The frame never leaves the call, so nothing it holds outlives it.
+    # `lcall_t{new, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
+    # argument (as Rust's `f(args).await`): a frame made by `new` in a binding of the caller's, awaited there
+    # (`lawait_in_t`), its result. The arguments convert to the parameters at `new` as a call's do, so a borrow passed
+    # is reborrowed for the call, and the call lasts until the await completes: the caller, suspended meanwhile, has its
+    # borrow back after it. The frame never leaves the call, so nothing it holds outlives it: a destroy of the caller
+    # while the await is suspended destroys the frame first (`lsuspend_in_t`).
     callable_type(
         e,
         x,
         "lcall_t",
         e.s("awaited call"),
-        [("new", ty(e)), ("resume", ty(e)), ("result", ty(e))],
+        [("new", ty(e)), ("resume", ty(e)), ("result", ty(e)), ("destroy", ty(e))],
         lambda other: and_b(
             e,
-            is_equal(e, xx(e), in_(e, "new"), acc(e, xx(e), other, "lcall_t_m", "new")),
+            and_b(
+                e,
+                is_equal(e, xx(e), in_(e, "new"), acc(e, xx(e), other, "lcall_t_m", "new")),
+                is_equal(e, xx(e), in_(e, "destroy"), acc(e, xx(e), other, "lcall_t_m", "destroy")),
+            ),
             and_b(
                 e,
                 is_equal(e, xx(e), in_(e, "resume"), acc(e, xx(e), other, "lcall_t_m", "resume")),
@@ -620,7 +674,13 @@ def type_defs(e, x):
                 "here_v",
                 empty(
                     e.mb.as_(
-                        mk(e, "lawait_in_t", p("resume", in_(e, "resume")), p("result", in_(e, "result"))),
+                        mk(
+                            e,
+                            "lawait_in_t",
+                            p("resume", in_(e, "resume")),
+                            p("result", in_(e, "result")),
+                            p("destroy", in_(e, "destroy")),
+                        ),
                         ty(e),
                     )
                 ),
@@ -1884,6 +1944,7 @@ def dep_defs(e, x):
                                 p("new", e.v("d_new")),
                                 p("resume", e.v("d_resume")),
                                 p("result", e.v("d_result")),
+                                p("destroy", e.v("d_destroy")),
                             ),
                         ),
                     ),
@@ -1993,6 +2054,7 @@ def y_defs(e, y, exported, mod_t):
                                     p("new", e.v("new_g")),
                                     p("resume", e.v("resume_g")),
                                     p("result", e.v("result_g")),
+                                    p("destroy", e.v("destroy_g")),
                                 ),
                             ),
                         ),
