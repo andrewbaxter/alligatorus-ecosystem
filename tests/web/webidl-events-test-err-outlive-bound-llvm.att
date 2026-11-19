@@ -1,0 +1,4 @@
+{
+  "module": "../../code/web/webidl-events-test-err-outlive-bound-llvm.atz",
+  "mode": "build_fail"
+}
