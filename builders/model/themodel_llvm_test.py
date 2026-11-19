@@ -20,7 +20,7 @@ HANDLES = ["point", "circle", "polygon", "shape", "node", "a_", "b_"]
 def module(e):
     mb = e.mb
     app = AppTest(e, "llvm")
-    for prim in ["f64", "u8", "i1", "i32", "i64"]:
+    for prim in ["f64", "u8", "i1", "i32", "i64", "usize"]:
         app.prim(prim)
     check = app.lower()
     top = app.top
@@ -78,6 +78,10 @@ def module(e):
 
     def i64(v):
         return mb.as_(e.n(v), lo("t_i64"))
+
+    def usize(v):
+        """A usize: the number `v`, or the expression `v` (a length) as one."""
+        return mb.as_(e.n(v) if isinstance(v, int) else v, lo("t_usize"))
 
     def i1(v):
         return mb.as_(e.b(v), lo("t_i1"))
@@ -143,8 +147,8 @@ def module(e):
                     mb.as_(e.fld(e.v("poly"), "name"), lo("name_opt_ref")),
                     "n",
                     None,
-                    p("some", mb.as_(e.fld(e.v("n"), "len"), lo("t_i32"))),
-                    p("none", i32(0)),
+                    p("some", usize(e.fld(e.v("n"), "len"))),
+                    p("none", usize(0)),
                 ),
                 e.n(3),
             )
@@ -201,9 +205,9 @@ def module(e):
                     e.v("s3"),
                     "pp",
                     None,
-                    p("circle", i32(-1)),
-                    p("poly", mb.as_(e.fld(e.v("pp"), "points", "len"), lo("t_i32"))),
-                    p("empty", i32(-1)),
+                    p("circle", usize(0)),
+                    p("poly", usize(e.fld(e.v("pp"), "points", "len"))),
+                    p("empty", usize(0)),
                 ),
                 e.n(2),
             )

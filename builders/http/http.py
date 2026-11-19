@@ -355,7 +355,8 @@ def lib_body(e):
         owned byte vec; the codec's refusal is `invalid`."""
         return e.mb.try_catch_finally(
             e.call(e.lower(e.fld(v("ibl"), "write")), e.tup(k.lo("codec"), e.s(prefix), value)),
-            ("__we", k.lo("err_t"), throw("invalid", offset=e.fld(v("__we"), "offset"))),
+            # a write error has no input position: -1
+            ("__we", k.lo("err_t"), throw("invalid", offset=i64(-1))),
             None,
         )
 
@@ -719,7 +720,7 @@ def lib_body(e):
                         e.match_of(
                             e.fld(v("__pe"), "kind"),
                             "__kind",
-                            throw("malformed", offset=e.fld(v("__pe"), "offset")),
+                            throw("malformed", offset=k.numc(e.fld(v("__pe"), "offset"), "t_i64")),
                             *[
                                 p(
                                     kind,
@@ -749,9 +750,8 @@ def lib_body(e):
         )
 
     def consumed():
-        """Statement: the parsed head's bytes taken off the buffer (the codec's position, never negative, as a
-        usize)."""
-        return k.set(hs("start"), k.add(hs("start"), k.numc(e.fld(v("r"), "pos"), "t_usize")))
+        """Statement: the parsed head's bytes taken off the buffer (the codec's position, a usize)."""
+        return k.set(hs("start"), k.add(hs("start"), e.fld(v("r"), "pos")))
 
     def no_body_pending():
         """Statements: a head read while a body is unfinished is a bug."""

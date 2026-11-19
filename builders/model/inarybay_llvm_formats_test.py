@@ -44,13 +44,13 @@ def crc32(f, bytes_expr):
         "__crc",
         e.let("__crc_b", bytes_expr),
         e.let("__crc_c", u32(0xFFFFFFFF)),
-        e.let("__crc_i", f.n(0, "i32")),
+        e.let("__crc_i", f.n(0, "usize")),
         f.while_(
             "__crc_l",
             e.mb.operator_lt(i, e.fld(bb, "len")),
             e.mb.set(c, e.mb.operator_xor(c, f.wrap(e.call(e.fld(bb, "at"), i), "u32"))),
             *[step] * 8,
-            e.mb.set(i, e.mb.operator_add(i, f.n(1, "i32"))),
+            e.mb.set(i, e.mb.operator_add(i, f.n(1, "usize"))),
         ),
         e.mb.operator_xor(c, u32(0xFFFFFFFF)),
     )

@@ -3,7 +3,8 @@ codecs throw. See inarybay_llvm.py for the module's description.
 
 The helpers are module-level function dependencies (a module gets each when its code first uses one) over raw
 memory: a byte pointer and lengths, so they serve any byte vec a graph makes. Integers travel as `u64` (the bits) and
-`i64` (a signed value); positions and lengths are `i32`, as vec lengths are.
+`i64` (a signed value); positions, lengths and byte counts are the triple's `usize`, as vec lengths are; a bit
+width is an `i32`.
 """
 
 from ..eco_mb import p
@@ -14,50 +15,61 @@ from ..target_mb import body, conv, lib_fn_t, lib_func_dep, ptr_at, ret_m
 # shorter stream), `varint` (a varint overflowing 64 bits), `magic` (a const that did not match), `tag` (an enum tag
 # no variant takes), `utf8`, `mismatch` (an `assert_eq`), `unconsumed` (a sized or scanned region read `consumed` of
 # its `len` bytes), `not_found` (no signature found by a scan), `range` (a length or position `value` read that is
-# negative or doesn't fit a position: `bits` 31). Writing: `range` (`value` doesn't fit in `bits` bits),
+# negative or doesn't fit a usize: `bits` usize's width). Writing: `range` (`value` doesn't fit in `bits` bits),
 # `length` (a fixed byte field given `len` bytes, not `expected`), `count` (a fixed array of `len` elements, not
 # `expected`), `inconsistent` (two derived values differ), `region` (a region of `len` bytes with `room` for fewer).
 # `custom`: a custom node's function failed (`detail` its own text, a C string). As inarybay-dynamic.atz's.
 ERROR_KINDS = {
-    "eof": [("needed", "t_i32")],
+    "eof": [("needed", "t_usize")],
     "unterminated": [],
-    "before_start": [("distance", "t_i32")],
+    "before_start": [("distance", "t_usize")],
     "varint": [],
     "magic": [],
     "tag": [],
     "utf8": [],
     "mismatch": [],
-    "unconsumed": [("consumed", "t_i32"), ("len", "t_i32")],
+    "unconsumed": [("consumed", "t_usize"), ("len", "t_usize")],
     "not_found": [],
     "range": [("value", "t_i64"), ("bits", "t_i32")],
-    "length": [("len", "t_i32"), ("expected", "t_i32")],
-    "count": [("len", "t_i32"), ("expected", "t_i32")],
+    "length": [("len", "t_usize"), ("expected", "t_usize")],
+    "count": [("len", "t_usize"), ("expected", "t_usize")],
     "inconsistent": [],
-    "region": [("len", "t_i32"), ("room", "t_i32")],
+    "region": [("len", "t_usize"), ("room", "t_usize")],
     "custom": [("detail", "t_pu8")],
 }
 
-PRIMS = ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "f32", "f64", "void"]
+# The bytes of a fixup record's header (`end`, `pos`, the region's length: iby_fixups_len).
+FIXUP_HEAD = 17
+
+PRIMS = ["i1", "i8", "i32", "i64", "u8", "u32", "u64", "usize", "f32", "f64", "void"]
 
 # The runtime functions: name -> (parameter names and type bindings, result type binding).
 SIGS = {
-    "iby_get_uint": ([("p", "t_pu8"), ("n", "t_i32"), ("big", "t_i1")], "t_u64"),
-    "iby_put_uint": ([("p", "t_pu8"), ("n", "t_i32"), ("big", "t_i1"), ("v", "t_u64")], "t_void"),
-    "iby_bits_get": ([("p", "t_pu8"), ("start", "t_i32"), ("n", "t_i32"), ("msb", "t_i1")], "t_u64"),
-    "iby_bits_set": ([("p", "t_pu8"), ("start", "t_i32"), ("n", "t_i32"), ("msb", "t_i1"), ("v", "t_u64")], "t_void"),
+    "iby_get_uint": ([("p", "t_pu8"), ("n", "t_usize"), ("big", "t_i1")], "t_u64"),
+    "iby_put_uint": ([("p", "t_pu8"), ("n", "t_usize"), ("big", "t_i1"), ("v", "t_u64")], "t_void"),
+    "iby_bits_get": ([("p", "t_pu8"), ("start", "t_usize"), ("n", "t_usize"), ("msb", "t_i1")], "t_u64"),
+    "iby_bits_set": (
+        [("p", "t_pu8"), ("start", "t_usize"), ("n", "t_usize"), ("msb", "t_i1"), ("v", "t_u64")],
+        "t_void",
+    ),
     "iby_sign_extend": ([("v", "t_u64"), ("bits", "t_i32")], "t_i64"),
     "iby_fits": ([("v", "t_i64"), ("bits", "t_i32"), ("signed", "t_i1")], "t_i1"),
-    "iby_bytes_eq": ([("a", "t_pu8"), ("an", "t_i32"), ("b", "t_pu8"), ("bn", "t_i32")], "t_i1"),
-    "iby_find": ([("p", "t_pu8"), ("n", "t_i32"), ("d", "t_pu8"), ("dn", "t_i32")], "t_i32"),
-    "iby_utf8_ok": ([("p", "t_pu8"), ("n", "t_i32")], "t_i1"),
-    "iby_copy": ([("dst", "t_pu8"), ("src", "t_pu8"), ("n", "t_i32")], "t_void"),
-    "iby_varint_len": ([("v", "t_u64")], "t_i32"),
+    "iby_fits_u": ([("v", "t_u64"), ("bits", "t_i32")], "t_i1"),
+    "iby_bytes_eq": ([("a", "t_pu8"), ("an", "t_usize"), ("b", "t_pu8"), ("bn", "t_usize")], "t_i1"),
+    "iby_find": ([("p", "t_pu8"), ("n", "t_usize"), ("d", "t_pu8"), ("dn", "t_usize")], "t_usize"),
+    "iby_utf8_ok": ([("p", "t_pu8"), ("n", "t_usize")], "t_i1"),
+    "iby_copy": ([("dst", "t_pu8"), ("src", "t_pu8"), ("n", "t_usize")], "t_void"),
+    "iby_varint_len": ([("v", "t_u64")], "t_usize"),
     "iby_varint_put": ([("p", "t_pu8"), ("v", "t_u64")], "t_void"),
-    "iby_varint_size": ([("p", "t_pu8"), ("n", "t_i32")], "t_i32"),
-    "iby_varint_get": ([("p", "t_pu8"), ("n", "t_i32")], "t_u64"),
-    "iby_find_back": ([("p", "t_pu8"), ("n", "t_i32"), ("d", "t_pu8"), ("dn", "t_i32"), ("before", "t_i32")], "t_i32"),
-    "iby_fixups_len": ([("fx", "t_pu8"), ("fn", "t_i32"), ("len", "t_i32")], "t_i32"),
-    "iby_fixups_apply": ([("out", "t_pu8"), ("len", "t_i32"), ("fx", "t_pu8"), ("fn", "t_i32")], "t_void"),
+    "iby_varint_size": ([("p", "t_pu8"), ("n", "t_usize")], "t_usize"),
+    "iby_varint_fits": ([("p", "t_pu8"), ("k", "t_usize")], "t_i1"),
+    "iby_varint_get": ([("p", "t_pu8"), ("n", "t_usize")], "t_u64"),
+    "iby_find_back": (
+        [("p", "t_pu8"), ("n", "t_usize"), ("d", "t_pu8"), ("dn", "t_usize"), ("before", "t_usize")],
+        "t_usize",
+    ),
+    "iby_fixups_len": ([("fx", "t_pu8"), ("fn", "t_usize"), ("len", "t_usize")], "t_usize"),
+    "iby_fixups_apply": ([("out", "t_pu8"), ("len", "t_usize"), ("fx", "t_pu8"), ("fn", "t_usize")], "t_void"),
     "iby_get_f64": ([("p", "t_pu8"), ("big", "t_i1")], "t_f64"),
     "iby_put_f64": ([("p", "t_pu8"), ("big", "t_i1"), ("v", "t_f64")], "t_void"),
     "iby_get_f32": ([("p", "t_pu8"), ("big", "t_i1")], "t_f32"),
@@ -99,11 +111,12 @@ def _at(e, ptr, i):
 
 
 def types(e, x):
-    """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`; the
-    conversions `ptr_cast` and `ptr_to_int`; `t_scratch`, the stack block a float's bytes go through (a struct of
-    one i64: 8 bytes, 8-byte aligned)."""
+    """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`;
+    `usize_bits`, the bit width of the triple's `usize` (a host number); the conversions `ptr_cast` and `ptr_to_int`;
+    `t_scratch`, the stack block a float's bytes go through (a struct of one i64: 8 bytes, 8-byte aligned)."""
     for name in PRIMS:
         x.append(e.let("t_" + name, e.fld(e.v("lib"), name)))
+    x.append(e.let("usize_bits", e.fld(e.v("lib"), "arch", "usize", "bits")))
     for name, elem in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(elem))))
     x.append(e.let("ptr_cast", e.fld(e.v("lib"), "ptr_cast")))
@@ -127,9 +140,10 @@ def types(e, x):
 
 def errors(e, x):
     """The error: `ekind` (a union of the failure kinds, each a record of what it knows) and `err_t`, the record
-    `{kind, node, offset}` (`node` the failing node's id, a C string; `offset` the byte offset where it started reading,
-    -1 for a write error); `ek_<kind>` each kind's constructor; `ctx_t`, the record a node's function is given as
-    its `ctx`: `{node, offset, writing}`."""
+    `{kind, node, offset, writing}` (`node` the failing node's id, a C string; `writing` whether a writer failed;
+    `offset` (usize) the byte offset where the node started reading, 0 for a write error: a writer has no input
+    position); `ek_<kind>` each kind's constructor; `ctx_t`, the record a node's function is given as its `ctx`:
+    `{node, offset, writing}` (`offset` the input position reading, 0 writing)."""
     x.append(e.let("ek_d", e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(k) for k in ERROR_KINDS]))))
     payloads = []
     for kind, fields in ERROR_KINDS.items():
@@ -160,17 +174,22 @@ def errors(e, x):
             "err_t",
             e.call(
                 e.fld(e.v("lib"), "record"),
-                e.rec(p("kind", e.v("ekind_t")), p("node", e.v("t_pu8")), p("offset", e.v("t_i32"))),
+                e.rec(
+                    p("kind", e.v("ekind_t")),
+                    p("node", e.v("t_pu8")),
+                    p("offset", e.v("t_usize")),
+                    p("writing", e.v("t_i1")),
+                ),
             ),
         )
     )
-    # what a node's function is told: the node's id, where it reads (-1 writing) and whether it writes
+    # what a node's function is told: the node's id, where it reads (0 writing) and whether it writes
     x.append(
         e.let(
             "ctx_t",
             e.call(
                 e.fld(e.v("lib"), "record"),
-                e.rec(p("node", e.v("t_pu8")), p("offset", e.v("t_i32")), p("writing", e.v("t_i1"))),
+                e.rec(p("node", e.v("t_pu8")), p("offset", e.v("t_usize")), p("writing", e.v("t_i1"))),
             ),
         )
     )
@@ -192,7 +211,7 @@ def _bodies(e):
     lt = mb.operator_lt
     v, i = e.v("v"), e.v("i")
     u64 = lambda x: e.mb.as_(x, lo(e, "t_u64"))  # noqa: E731
-    i0 = lambda name: e.let(name, _c(e, 0, "t_i32"))  # noqa: E731
+    i0 = lambda name: e.let(name, _c(e, 0, "t_usize"))  # noqa: E731
 
     def byte_at(ptr, idx):
         return mb.as_(_at(e, ptr, idx), lo(e, "t_u64"))
@@ -392,6 +411,12 @@ def _bodies(e):
             ),
             ret_m(e, e.eq(ushr(_wrap(e, v, "t_u64"), _wrap(e, e.v("bits"), "t_u64")), e.n(0))),
         ),
+        # the unsigned v is representable in `bits` bits
+        "iby_fits_u": body(
+            e,
+            e.if_only(mb.operator_ge(e.v("bits"), e.n(64)), ret_m(e, mb.as_(e.b(True), lo(e, "t_i1")))),
+            ret_m(e, e.eq(ushr(v, _wrap(e, e.v("bits"), "t_u64")), e.n(0))),
+        ),
         "iby_bytes_eq": body(
             e,
             e.if_only(e.not_(e.eq(e.v("an"), e.v("bn"))), ret_m(e, mb.as_(e.b(False), lo(e, "t_i1")))),
@@ -405,7 +430,8 @@ def _bodies(e):
             ),
             ret_m(e, mb.as_(e.b(True), lo(e, "t_i1"))),
         ),
-        # the index of the first occurrence of the dn bytes at d in the n bytes at p, -1 when there is none
+        # the index of the first occurrence of the dn (1 or more) bytes at d in the n bytes at p, n when there is none
+        # (an occurrence starts before n - dn + 1)
         "iby_find": body(
             e,
             i0("i"),
@@ -419,7 +445,7 @@ def _bodies(e):
                 ),
                 _inc(e, "i"),
             ),
-            ret_m(e, _c(e, -1, "t_i32")),
+            ret_m(e, e.v("n")),
         ),
         # well-formed UTF-8 (no overlong forms, surrogates or values past U+10FFFF)
         "iby_utf8_ok": _utf8_body(e),
@@ -429,11 +455,13 @@ def _bodies(e):
             _while(e, "l", lt(i, e.v("n")), mb.set(_at(e, "dst", i), _at(e, "src", i)), _inc(e, "i")),
         ),
         # LEB128: the byte count of v, its bytes into p, and reading: the count of bytes of the varint at p within
-        # n bytes (0: the input ends first, -1: the value overflows 64 bits), its value
+        # n bytes (up to its last byte, at most 10: a tenth byte is the last a 64-bit value has, whatever its
+        # continuation bit says; 0: the input ends first), whether the k-byte varint at p fits 64 bits (a tenth byte
+        # holds bit 63 alone: 0 or 1), its value
         "iby_varint_len": body(
             e,
             e.let("w", ushr(v, e.n(7))),
-            e.let("k", _c(e, 1, "t_i32")),
+            e.let("k", _c(e, 1, "t_usize")),
             _while(e, "l", e.not_(e.eq(e.v("w"), e.n(0))), mb.set(e.v("w"), ushr(e.v("w"), e.n(7))), _inc(e, "k")),
             ret_m(e, e.v("k")),
         ),
@@ -464,13 +492,19 @@ def _bodies(e):
                 lt(i, e.v("n")),
                 e.let("b", mb.as_(_at(e, "p", i), lo(e, "t_u64"))),
                 e.if_only(
-                    e.if_else(e.eq(i, e.n(9)), mb.operator_gt(e.v("b"), e.n(1)), mb.as_(e.b(False), lo(e, "t_i1"))),
-                    ret_m(e, _c(e, -1, "t_i32")),
+                    e.if_else(
+                        e.eq(i, e.n(9)), mb.as_(e.b(True), lo(e, "t_i1")), e.eq(and_(e.v("b"), e.n(128)), e.n(0))
+                    ),
+                    ret_m(e, add(i, e.n(1))),
                 ),
-                e.if_only(e.eq(and_(e.v("b"), e.n(128)), e.n(0)), ret_m(e, add(i, e.n(1)))),
                 _inc(e, "i"),
             ),
-            ret_m(e, _c(e, 0, "t_i32")),
+            ret_m(e, _c(e, 0, "t_usize")),
+        ),
+        "iby_varint_fits": body(
+            e,
+            e.if_only(lt(e.v("k"), e.n(10)), ret_m(e, mb.as_(e.b(True), lo(e, "t_i1")))),
+            ret_m(e, mb.operator_le(_at(e, "p", e.n(9)), e.n(1))),
         ),
         "iby_varint_get": body(
             e,
@@ -486,33 +520,33 @@ def _bodies(e):
             ),
             ret_m(e, v),
         ),
-        # the last index below `before` (and at least 0) where the dn bytes at d start within the n bytes at p, -1
-        # when there is none
+        # the last index below `before` where the dn (1 or more) bytes at d start within the n bytes at p, n when
+        # there is none (an occurrence starts before n - dn + 1)
         "iby_find_back": body(
             e,
-            e.let("i", sub(e.v("before"), e.n(1))),
-            e.let("last", sub(e.v("n"), e.v("dn"))),
-            e.if_only(mb.operator_gt(i, e.v("last")), mb.set(i, e.v("last"))),
+            e.if_only(mb.operator_gt(e.v("dn"), e.v("n")), ret_m(e, e.v("n"))),
+            e.let("i", add(sub(e.v("n"), e.v("dn")), e.n(1))),
+            e.if_only(lt(e.v("before"), i), mb.set(i, e.v("before"))),
             _while(
                 e,
                 "l",
-                mb.operator_ge(i, e.n(0)),
+                mb.operator_gt(i, e.n(0)),
+                mb.set(i, sub(i, e.n(1))),
                 e.if_only(
                     e.call(lo(e, "iby_bytes_eq"), e.tup(add(e.v("p"), i), e.v("dn"), e.v("d"), e.v("dn"))),
                     ret_m(e, i),
                 ),
-                mb.set(i, sub(i, e.n(1))),
             ),
-            ret_m(e, _c(e, -1, "t_i32")),
+            ret_m(e, e.v("n")),
         ),
         # Fixups (regions a stream root places after the rest of it is written) are records in a byte buffer:
-        # `end` (1 byte), `pos` and the region's length (4 bytes each, little-endian), then the region's bytes. The
-        # length of the stream once they are placed: start-relative ones extend it to their end, then it grows by
-        # the largest end distance.
+        # `end` (1 byte), `pos` and the region's length (usizes, as 8 bytes each, little-endian: FIXUP_HEAD bytes
+        # of header), then the region's bytes. The length of the stream once they are placed: start-relative ones
+        # extend it to their end, then it grows by the largest end distance.
         "iby_fixups_len": body(
             e,
             e.let("out", e.v("len")),
-            e.let("tail", _c(e, 0, "t_i32")),
+            e.let("tail", _c(e, 0, "t_usize")),
             i0("i"),
             _while(
                 e,
@@ -527,7 +561,7 @@ def _bodies(e):
                     ),
                     e.if_only(mb.operator_gt(e.v("fp"), e.v("tail")), mb.set(e.v("tail"), e.v("fp"))),
                 ),
-                mb.set(i, add(add(i, e.n(9)), e.v("fl"))),
+                mb.set(i, add(add(i, e.n(FIXUP_HEAD)), e.v("fl"))),
             ),
             ret_m(e, add(e.v("out"), e.v("tail"))),
         ),
@@ -542,8 +576,11 @@ def _bodies(e):
                 lt(i, e.v("fn")),
                 *_fixup_fields(e),
                 e.let("at", e.if_else(e.eq(e.v("fe"), e.n(0)), e.v("fp"), sub(e.v("len"), e.v("fp")))),
-                e.call(lo(e, "iby_copy"), e.tup(add(e.v("out"), e.v("at")), add(add(e.v("fx"), i), e.n(9)), e.v("fl"))),
-                mb.set(i, add(add(i, e.n(9)), e.v("fl"))),
+                e.call(
+                    lo(e, "iby_copy"),
+                    e.tup(add(e.v("out"), e.v("at")), add(add(e.v("fx"), i), e.n(FIXUP_HEAD)), e.v("fl")),
+                ),
+                mb.set(i, add(add(i, e.n(FIXUP_HEAD)), e.v("fl"))),
             ),
         ),
         "iby_get_f64": f_get("t_f64", "t_pf64", 8),
@@ -555,7 +592,7 @@ def _bodies(e):
 
 def _fixup_fields(e):
     """In a fixup function's loop: the fixup at `i` of the buffer `fx`: `fe` its end flag, `fp` its position, `fl`
-    its region's length."""
+    its region's length (usizes: the u64 fields hold what a usize was, so the wrap is exact)."""
     add = e.mb.operator_add
 
     def get(off, n):
@@ -566,8 +603,8 @@ def _fixup_fields(e):
 
     return [
         e.let("fe", get(0, 1)),
-        e.let("fp", _wrap(e, get(1, 4), "t_i32")),
-        e.let("fl", _wrap(e, get(5, 4), "t_i32")),
+        e.let("fp", _wrap(e, get(1, 8), "t_usize")),
+        e.let("fl", _wrap(e, get(9, 8), "t_usize")),
     ]
 
 
@@ -587,7 +624,7 @@ def _utf8_body(e):
 
     return body(
         e,
-        e.let("i", _c(e, 0, "t_i32")),
+        e.let("i", _c(e, 0, "t_usize")),
         _while(
             e,
             "l",
@@ -601,12 +638,12 @@ def _utf8_body(e):
                         "len",
                         e.if_else(
                             e.eq(and_(e.v("c"), e.n(224)), e.n(192)),
-                            _c(e, 2, "t_i32"),
+                            _c(e, 2, "t_usize"),
                             e.if_else(
                                 e.eq(and_(e.v("c"), e.n(240)), e.n(224)),
-                                _c(e, 3, "t_i32"),
+                                _c(e, 3, "t_usize"),
                                 e.if_else(
-                                    e.eq(and_(e.v("c"), e.n(248)), e.n(240)), _c(e, 4, "t_i32"), _c(e, 0, "t_i32")
+                                    e.eq(and_(e.v("c"), e.n(248)), e.n(240)), _c(e, 4, "t_usize"), _c(e, 0, "t_usize")
                                 ),
                             ),
                         ),

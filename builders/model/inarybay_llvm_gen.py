@@ -2,7 +2,7 @@
 of values (see inarybay_llvm.py for the module's description).
 
 Generated code keeps one state per scope run, a local record binding named by the scope's key (`codec.state_key`):
-an option per net the scope owns (the net's value; none until produced), an `i32` per fixed range (reading: where
+an option per net the scope owns (the net's value; none until produced), a `usize` per fixed range (reading: where
 its bytes start in the input) and an option of bytes per serial node (writing: its segment). A node's code reaches
 the state of its own scope and of every scope around it by name, as the blocks nest. Reading, the input is the
 byte pointer `__data` and the end `__end` of the current region (a sized region shadows it), the position `__pos`
@@ -72,7 +72,13 @@ def LIB(e, name):
 
 
 def i32(e, x):
+    """`x` as an i32 (a bit width)."""
     return e.mb.as_(x, M(e, "t_i32"))
+
+
+def usize(e, x):
+    """`x` as a usize (a position, a length, a byte count)."""
+    return e.mb.as_(x, M(e, "t_usize"))
 
 
 def wrap(e, x, ty_expr):
@@ -99,13 +105,15 @@ def field(e, base, key_var):
 
 def throw(e, kind, fields=(), offset=None):
     """In a snippet: throws the codec's error of `kind` (its payload `fields`, (name, expression) pairs) at the node
-    whose id the host local `nid` holds (a C string dependency), `offset` an i32 expression (none: a write error)."""
+    whose id the host local `nid` holds (a C string dependency), `offset` a usize expression, the input position
+    (none: a write error, `writing` set and the offset 0)."""
     payload = e.mb.as_(e.rec(*[p(n, x) for n, x in fields]), M(e, "ekp_" + kind)) if ERROR_KINDS[kind] else e.tup()
     err = e.mb.as_(
         e.rec(
             p("kind", e.call(M(e, "ek_" + kind), payload)),
             p("node", e.mb.field(e.call(lo(e, "nid"), e.tup()), e.n(0))),
-            p("offset", i32(e, e.n(-1)) if offset is None else offset),
+            p("offset", usize(e, e.n(0)) if offset is None else offset),
+            p("writing", e.mb.as_(e.b(offset is None), M(e, "t_i1"))),
         ),
         M(e, "err_t"),
     )
@@ -468,7 +476,7 @@ def build(e, top):
         return [
             e.let("__rm", m),
             e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("value")), rt)),
-            e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("pos")), e.mb.as_(lib("i32"), e.mb.eval_type()))),
+            e.call_m(e.v("__rm"), "put", e.tup(key(e, e.s("pos")), e.mb.as_(lib("usize"), e.mb.eval_type()))),
         ]
 
     body_ = e.seq(
@@ -585,7 +593,9 @@ def build(e, top):
                     e.call_m0(e.v("__sl"), "ranges"),
                     "__k",
                     e.call_m(
-                        e.v("__fm"), "put", e.tup(slot_key(e, "p", e.v("__k")), e.mb.as_(lib("i32"), e.mb.eval_type()))
+                        e.v("__fm"),
+                        "put",
+                        e.tup(slot_key(e, "p", e.v("__k")), e.mb.as_(lib("usize"), e.mb.eval_type())),
                     ),
                 ),
                 e.foreach(
@@ -655,7 +665,7 @@ def build(e, top):
                         e.let("rnames", e.list_new(e.mb.types_string(), e.s("__data"), e.s("__end"), e.s("__pos0"))),
                         e.let(
                             "rtypes",
-                            e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("i32"), lib("i32")),
+                            e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("usize"), lib("usize")),
                         ),
                         e.let("wnames", e.list_new(e.mb.types_string(), e.s("__iby_v"))),
                         e.let(
@@ -737,7 +747,7 @@ def build(e, top):
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_read_"), e.fld(e.v("cfg"), "prefix")),
                                             ["__iby_src", "__iby_at"],
-                                            fn_throws([e.v("bref"), lib("i32")], e.v("res_t")),
+                                            fn_throws([e.v("bref"), lib("usize")], e.v("res_t")),
                                             _gen_body(e, "gen_read_top", e.v("__iby_src"), e.v("__iby_at")),
                                         ),
                                     ),
@@ -865,7 +875,7 @@ def scopes(e, top):
                             slot_key(e, "s", e.v("__k")),
                             S(
                                 e,
-                                _zeroed_bytes(e, i32(e, lo(e, "len"))),
+                                _zeroed_bytes(e, usize(e, lo(e, "len"))),
                             ),
                         ),
                     ),
@@ -873,7 +883,7 @@ def scopes(e, top):
                 e.foreach(
                     e.call_m0(e.v("sl"), "ranges"),
                     "__k",
-                    put(slot_key(e, "p", e.v("__k")), S(e, i32(e, e.n(0)))),
+                    put(slot_key(e, "p", e.v("__k")), S(e, usize(e, e.n(0)))),
                 ),
             ),
             ret_code(
@@ -1319,7 +1329,7 @@ def values(e, top):
                         lambda ptr: e.mb.labeled(
                             "__sv",
                             e.seq(
-                                *copy_bytes(e, "__cb", e.mb.operator_add(ptr, lo(e, "start")), i32(e, lo(e, "len"))),
+                                *copy_bytes(e, "__cb", e.mb.operator_add(ptr, lo(e, "start")), usize(e, lo(e, "len"))),
                                 e.mb.return_to("__sv", taken(e, e.v("__cb"), "btype")),
                             ),
                         ),
@@ -1345,8 +1355,8 @@ def values(e, top):
                                 e,
                                 "iby_bits_get",
                                 ptr,
-                                i32(e, lo(e, "sb")),
-                                i32(e, lo(e, "nb")),
+                                usize(e, lo(e, "sb")),
+                                usize(e, lo(e, "nb")),
                                 e.mb.as_(lo(e, "msb"), M(e, "t_i1")),
                             ),
                             lo(e, "vty"),
@@ -1598,7 +1608,7 @@ def values(e, top):
                                     throw(
                                         e,
                                         "length",
-                                        [("len", e.fld(e.v("__sv"), "len")), ("expected", i32(e, lo(e, "len")))],
+                                        [("len", e.fld(e.v("__sv"), "len")), ("expected", usize(e, lo(e, "len")))],
                                     ),
                                 ),
                                 at_seg(
@@ -1608,7 +1618,7 @@ def values(e, top):
                                         "iby_copy",
                                         e.mb.operator_add(ptr, lo(e, "start")),
                                         e.fld(e.v("__sv"), "data"),
-                                        i32(e, lo(e, "len")),
+                                        usize(e, lo(e, "len")),
                                     ),
                                 ),
                             ),
@@ -1655,8 +1665,8 @@ def values(e, top):
                                         e,
                                         "iby_bits_set",
                                         ptr,
-                                        i32(e, lo(e, "sb")),
-                                        i32(e, lo(e, "nb")),
+                                        usize(e, lo(e, "sb")),
+                                        usize(e, lo(e, "nb")),
                                         e.mb.as_(lo(e, "msb"), M(e, "t_i1")),
                                         e.v("__av"),
                                     ),
@@ -1823,14 +1833,10 @@ def tops(e, top):
                             # would hold it for the whole body
                             e.let("__srcb", graft(e, e.v("src"))),
                             e.let("__data", e.fld(e.v("__srcb"), "data")),
-                            e.let("__end", e.mb.as_(e.fld(e.v("__srcb"), "len"), M(e, "t_i32"))),
-                            e.let("__pos", e.mb.as_(graft(e, e.v("at")), M(e, "t_i32"))),
+                            e.let("__end", usize(e, e.fld(e.v("__srcb"), "len"))),
+                            e.let("__pos", usize(e, graft(e, e.v("at")))),
                             e.if_only(
-                                e.if_else(
-                                    e.mb.operator_lt(e.v("__pos"), e.n(0)),
-                                    e.mb.as_(e.b(True), M(e, "t_i1")),
-                                    e.mb.operator_gt(e.v("__pos"), e.v("__end")),
-                                ),
+                                e.mb.operator_gt(e.v("__pos"), e.v("__end")),
                                 throw(e, "eof", [("needed", e.v("__pos"))], e.v("__pos")),
                             ),
                             e.let("__rbase", e.v("__pos")),
@@ -1886,7 +1892,7 @@ def sugar(e, top):
             e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
             ret_code(
                 e,
-                S(e, e.call(lo(e, "fn"), e.tup(e.mb.as_(graft(e, e.v("src")), lo(e, "bref")), i32(e, e.n(0))))),
+                S(e, e.call(lo(e, "fn"), e.tup(e.mb.as_(graft(e, e.v("src")), lo(e, "bref")), usize(e, e.n(0))))),
             ),
         ),
     )

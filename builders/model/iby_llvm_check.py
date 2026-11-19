@@ -15,8 +15,8 @@ borrowed (reads, comparisons), never consumed; a payload taken out of a value (`
 `Case(suite, mirror, label)` mirrors iby_check.Case: `read`, `round_trip`, `check(var, path, expected)` (paths as
 iby_check: field names, list indexes, `("var", name)` a union's variant payload, `"some"` an option's value, `"len"`
 a list's length; a check is one `pass` line), `write`, `modify`, `write_var`, `read_var`, `check_bytes`,
-`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id and offset are checked: a
-write error's offset is -1), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
+`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id, offset and `writing` are
+checked: a write error's offset is 0), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
 `part`, `wrap_bytes`, `update` (leaves `to`, `append`), `same`, `same_after_read`, `list_`, `find`, `contains`,
 `ints`, `plaintext_handshake`; `Checks` presents them as inarybay_network_test.Checks does (the case first), so the
 dynamic tests' case scripts run over llvm cases. `stmt()` is the case's statement (an unexpected error is one
@@ -33,7 +33,7 @@ from . import iby_mirror, inarybay, inarybay_llvm, themodel, themodel_llvm
 from .gen import cf_impl
 from .iby_mirror import Rec, Var, data_of
 
-PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"]
+PRIMS = ["i1", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "usize", "f32", "f64"]
 # a byte literal up to this long is pushed byte by byte; longer ones are constant data copied in
 SMALL_LITERAL = 32
 
@@ -49,6 +49,8 @@ def tname(t_):
 def prim_of(t_):
     """The llvm primitive (`t_<prim>`) of a plain mirror type."""
     t_ = data_of(t_)
+    if t_[0] == "usize":
+        return "usize"
     if t_[0] == "int":
         return ("i" if t_[1] else "u") + str(t_[2])
     if t_[0] == "bool":
@@ -390,8 +392,9 @@ class Case:
             return e.mb.as_(e.b(v), self.lo("t_i1"))
         return e.mb.as_(e.n(v), self.lo("t_" + prim_of(t_)))
 
-    def i32(self, x):
-        return self.e.mb.as_(self.e.n(x), self.lo("t_i32"))
+    def usize(self, x):
+        """The usize constant `x` (an index, a length)."""
+        return self.e.mb.as_(self.e.n(x), self.lo("t_usize"))
 
     def true(self):
         return self.e.mb.as_(self.e.b(True), self.lo("t_i1"))
@@ -419,7 +422,7 @@ class Case:
         """`stmts` for `i` (a binding made here) from 0 below `limit`."""
         e = self.e
         return e.seq(
-            e.let(i, self.i32(0)),
+            e.let(i, self.usize(0)),
             e.mb.labeled(
                 label,
                 e.foreach(
@@ -428,7 +431,7 @@ class Case:
                     e.seq(
                         e.if_only(e.not_(e.mb.operator_lt(e.v(i), limit)), e.mb.return_label(label)),
                         *stmts,
-                        e.mb.set(e.v(i), e.mb.operator_add(e.v(i), self.i32(1))),
+                        e.mb.set(e.v(i), e.mb.operator_add(e.v(i), self.usize(1))),
                     ),
                 ),
             ),
@@ -443,7 +446,7 @@ class Case:
         if len(data) <= SMALL_LITERAL:
             out += [e.call(e.fld(e.v(name), "push"), self.lit(("int", False, 8), b)) for b in data]
         else:
-            sl = e.mb.as_(e.tup(self.s.data_ptr(data), self.i32(len(data))), self.lo("sl_u8_of"))
+            sl = e.mb.as_(e.tup(self.s.data_ptr(data), self.usize(len(data))), self.lo("sl_u8_of"))
             out.append(e.call(e.fld(e.v(name), "extend"), sl))
         return out, name
 
@@ -631,7 +634,7 @@ class Case:
         for step in path:
             t_ = data_of(t_)
             if step == "len":
-                expr, t_ = self.length(expr), ("int", True, 32)
+                expr, t_ = self.length(expr), ("usize",)
             elif step == "some":
                 info, pv = option_info(m.name, t_[1]), self.fresh("so")
                 ref = self.lo(info + ("_mut" if mut else "_ref"))
@@ -642,7 +645,7 @@ class Case:
                 )
                 expr, t_ = e.v(pv), t_[1]
             elif isinstance(step, int):
-                expr, t_ = self.at(expr, self.i32(step)), ("int", False, 8) if t_[0] == "vec" else t_[1]
+                expr, t_ = self.at(expr, self.usize(step)), ("int", False, 8) if t_[0] == "vec" else t_[1]
             elif isinstance(step, tuple) and step[0] == "var":
                 pv, base = self.fresh("vp"), self.union_ref(expr, t_, mut)
                 wraps.append(lambda inner, x=base, pv=pv, vn=step[1]: e.match_of(x, pv, default, p(vn, inner)))
@@ -732,7 +735,7 @@ class Case:
 
     def check_bytes(self, var, index, expected):
         e = self.e
-        self._check(e.eq(self.at(e.v(self.data[var]), self.i32(index)), self.lit(("int", False, 8), expected)))
+        self._check(e.eq(self.at(e.v(self.data[var]), self.usize(index)), self.lit(("int", False, 8), expected)))
 
     def bytes_equal(self, var, data):
         stmts, lit = self.bytes_lit(data)
@@ -742,7 +745,8 @@ class Case:
     def _fails(self, fn, prefix, arg_stmts, arg, kind, node, offset):
         """Running `fn` over `arg` (made by `arg_stmts`, inside the try: a value the call takes must not be a binding
         from outside it, moved in the body alone) throws the error of `kind` at the node `node`, read at `offset`
-        (None: a write error, offset -1). The body and the catch are sequences (neither yields a value)."""
+        (None: a write error, `writing` set and offset 0). The body and the catch are sequences (neither yields a
+        value)."""
         e = self.e
         err, ek = self.fresh("err"), self.fresh("ek")
         ok = self.and_(
@@ -750,9 +754,12 @@ class Case:
             self.and_(
                 e.eq(
                     e.call(e.lower(e.fld(e.v("c"), "strcmp")), e.tup(e.fld(e.v(err), "node"), self.s.cstr(node))),
-                    self.i32(0),
+                    e.mb.as_(e.n(0), self.lo("t_i32")),
                 ),
-                e.eq(e.fld(e.v(err), "offset"), self.i32(-1 if offset is None else offset)),
+                self.and_(
+                    e.eq(e.fld(e.v(err), "offset"), self.usize(0 if offset is None else offset)),
+                    e.eq(e.fld(e.v(err), "writing"), self.true() if offset is None else self.false()),
+                ),
             ),
         )
         index = next(self.checks)
