@@ -1,8 +1,8 @@
-"""hashmap-test.atz: an llvm app exercising map and set (`map-llvm.atz`, `set-llvm.atz`)
-with i32 keys, then with owned block keys (destructor.atz, a destroy counting into a cell; a key is a block's
-identity, its address): `add`/`put` move the key in, a present key drops the one passed, lookups take a borrow of
-the key type (a raw address converts to one), and `remove` and `clear` destroy the stored keys. The app exits with
-the number of failed checks (37)."""
+"""hashmap-test.atz: an llvm app exercising map and set (`map-llvm.atz`, `set-llvm.atz`) with i32 keys, then with owned
+block keys (destructor.atz, a destroy counting into a cell; a key is a block's identity, its address): `add`/`put` move
+the key in, a present key drops the one passed, lookups take a borrow of the key type (a raw address converts to one
+unchecked, lifetimes-sys's `unchecked`), and `remove` and `clear` destroy the stored keys. The app exits with the number
+of failed checks (37)."""
 
 from .. import target_mb as tm
 from ..apps import LLVM, AppTest, opt_ptr_value, typed_func_dep
@@ -51,6 +51,9 @@ def module(e):
     )
     for f in ["type", "ref", "own"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
+    # a raw address re-enters as a borrow only unchecked (lifetimes-sys's `unchecked`): the lookups' keys
+    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
+    top.append(e.let("blk_ref_raw", tm.sys_unchecked(e, e.v("lt"), e.v("blk_ref"))))
     top.append(e.let("oset", e.call(e.fld(e.v("set"), "type"), e.v("blk_type"))))
     top.append(e.let("omap", e.call(e.fld(e.v("map"), "type"), e.tup(e.v("blk_type"), e.v("t_i32")))))
     for tname in ["oset", "omap"]:
@@ -66,7 +69,7 @@ def module(e):
         return e.mb.as_(e.v(ptr), lo("blk_own"))
 
     def ref(ptr):
-        return e.mb.as_(e.v(ptr), lo("blk_ref"))
+        return e.mb.as_(e.v(ptr), lo("blk_ref_raw"))
 
     def got(m, key):
         return opt_ptr_value(e, lo, method(m, "get", key))
