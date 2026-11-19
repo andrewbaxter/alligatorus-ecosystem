@@ -16,7 +16,7 @@ binding) with the staged statement `destroy()` over `self`.
 from ..core import values
 from ..eco_mb import p
 from ..memory import destructor
-from ..target_mb import TargetLlvm, conv, int_as
+from ..target_mb import TargetLlvm, conv
 from .kit import Kit
 from .extern import bind_types, llvm_top
 
@@ -114,7 +114,7 @@ def cstr_copy(e, name, b):
                         e.tup(
                             conv(e, _lo(e, "ptr_cast"), e.v(name), _lo(e, "t_pv")),
                             conv(e, _lo(e, "ptr_cast"), e.fld(e.v(b), "data"), _lo(e, "t_pv")),
-                            int_as(e, n, e.lower(e.fld(e.v("llvm"), "u64"))),
+                            n,
                         ),
                     ),
                 )
@@ -122,6 +122,6 @@ def cstr_copy(e, name, b):
         ),
         e.let(
             name + "_whole",
-            e.eq(e.call(e.fld(e.call(_lo(e, "strlen"), e.v(name)), "wrap"), _lo(e, "t_i32")), n),
+            e.eq(e.call(_lo(e, "strlen"), e.v(name)), n),
         ),
     ]

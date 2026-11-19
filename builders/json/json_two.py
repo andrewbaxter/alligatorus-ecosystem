@@ -130,7 +130,7 @@ def _body(e, docs, write_byte, t_i32, err=None):
     def print_vec(i):
         return e.seq(
             e.let("n", e.fld(e.v(f"v{i}p"), "len")),
-            e.let("j", e.mb.as_(e.n(0), _lo(e, t_i32))),
+            e.let("j", e.mb.as_(e.n(0), _lo(e, "t_usize"))),
             e.mb.labeled(
                 "out",
                 e.mb.loop(
@@ -183,7 +183,7 @@ def module(e, mode=APP):
     setup.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
     setup.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
     setup.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
-    for prim in ["i32", "u8", "void"]:
+    for prim in ["i32", "usize", "u8", "void"]:
         setup.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
     setup.append(e.let("main_fn_t", fn_const_type(e, "llvm", [], "t_i32")))
     top = setup

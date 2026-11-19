@@ -64,7 +64,7 @@ def print_str(e, k, s):
                 "write",
                 k.num(1, "t_i32"),
                 k.cast(e.fld(e.v("ps"), "data"), "t_pv"),
-                k.numc(e.fld(e.v("ps"), "len"), "t_usize"),
+                e.fld(e.v("ps"), "len"),
             ),
         ),
     )

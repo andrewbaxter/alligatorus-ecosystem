@@ -25,7 +25,7 @@ def module(e, mode=APP):
     top.append(e.let("sk", e.import_local("socket", socket.FILE)))
     top.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "u8"))))
     top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
-    top.append(e.let("t_u64", e.fld(e.v("llvm"), "u64")))
+    top.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
     top.append(
         e.let(
             "main_fn_t",
@@ -54,6 +54,9 @@ def module(e, mode=APP):
 
     def i32(n):
         return e.mb.as_(e.n(n), lo("t_i32"))
+
+    def usize(n):
+        return e.mb.as_(e.n(n), lo("t_usize"))
 
     def text(name):
         return e.mb.as_(e.call(lo(name), e.tup()), sk("bytes_of"))
@@ -86,20 +89,20 @@ def module(e, mode=APP):
         e.let(
             "buf",
             conv(
-                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(16), lo("t_u64"))),
+                e.call(e.lower(e.fld(e.v("c"), "malloc")), e.mb.as_(e.n(16), lo("t_usize"))),
                 lo("t_pu8"),
             ),
         ),
         call("write_all", a, text("s_hello")),
-        check(e.eq(call("read", b, buf, i32(3)), e.n(3))),
+        check(e.eq(call("read", b, buf, usize(3)), e.n(3))),
         check(e.eq(byte(0), e.n(104))),
         check(e.eq(byte(2), e.n(108))),
-        call("read_exact", b, buf, i32(2)),
+        call("read_exact", b, buf, usize(2)),
         check(e.eq(byte(0), e.n(108))),
         check(e.eq(byte(1), e.n(111))),
         call("shutdown_write", a),
-        check(e.eq(call("read", b, buf, i32(4)), e.n(0))),
-        caught("eof", call("read_exact", b, buf, i32(1))),
+        check(e.eq(call("read", b, buf, usize(4)), e.n(0))),
+        caught("eof", call("read_exact", b, buf, usize(1))),
         check(e.eq(e.v("eof"), e.n(0))),
         caught("missing", e.let("m", call("unix_connect", text("s_missing")))),
         check(e.eq(e.v("missing"), e.n(2))),

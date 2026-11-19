@@ -16,8 +16,9 @@ Functions:
   holding a NUL byte throws `EAI_NONAME` (-2), as a name that does not resolve.
 - `unix_connect(path)`: a connected Unix domain stream socket to the socket file `path` (bytes); a path that does not
   fit `sockaddr_un` (107 bytes) or holds a NUL byte throws `ENAMETOOLONG`.
-- `read((s, buf, len))` -> `i32`: up to `len` bytes into `buf`, the count read (0 at the end of the stream).
-- `read_exact((s, buf, len))`: exactly `len` bytes into `buf` (throws 0 when the stream ends first).
+- `read((s, buf, len))` -> `usize`: up to `len` (`usize`) bytes into `buf`, the count read (0 at the end of the
+  stream).
+- `read_exact((s, buf, len))`: exactly `len` (`usize`) bytes into `buf` (throws 0 when the stream ends first).
 - `write_all((s, data))`: all of `data`.
 - `shutdown_write(s)`: the end of what is sent (the peer reads the end of the stream; reading continues).
 - Constants: socket-raw's `eintr`, `enametoolong`.
@@ -43,9 +44,9 @@ def _lo(e, name):
     return e.lower(e.v(name))
 
 
-def _k(e, name):
-    """The raw layer's constant `name` as an `i32`, in a body."""
-    return e.mb.as_(e.lower(e.fld(e.v("raw"), name)), _lo(e, "t_i32"))
+def _k(e, name, ty="t_i32"):
+    """The raw layer's constant `name` as the type binding `ty` (an `i32` unless given), in a body."""
+    return e.mb.as_(e.lower(e.fld(e.v("raw"), name)), _lo(e, ty))
 
 
 def _x(e, name, *args):
@@ -78,8 +79,14 @@ def _errno(e):
     return e.call(e.fld(_cast(e, _x(e, "__errno_location"), "t_pi32"), "at"), e.n(0))
 
 
-def _i64(e, n):
-    return e.mb.as_(e.n(n), _lo(e, "t_i64"))
+def _usize(e, n):
+    return e.mb.as_(e.n(n), _lo(e, "t_usize"))
+
+
+def _count(e, n):
+    """The byte count `n` a successful `read`/`write` returned (an `isize`, ssize_t: non-negative once the -1 failure
+    is excluded) as a `usize`: the one conversion from C's signed count, lossless there."""
+    return _wrap(e, n, "t_usize")
 
 
 def _wrap(e, value, ty):
@@ -92,7 +99,7 @@ def _loop(e, label, *stmts):
 
 
 def _retrying(e, label, call_, result, *on_ok):
-    """A loop running `call_` (an `i64` count, -1 on failure) until a signal does not interrupt it: `result` bound to
+    """A loop running `call_` (an `isize` count, -1 on failure) until a signal does not interrupt it: `result` bound to
     the count, a failure throws errno, `on_ok` the statements after a successful call (`return_label(label)` ends the
     loop)."""
     return _loop(
@@ -100,7 +107,7 @@ def _retrying(e, label, call_, result, *on_ok):
         label,
         e.let(result, call_),
         e.if_else(
-            e.mb.operator_lt(e.v(result), _i64(e, 0)),
+            e.mb.operator_lt(e.v(result), e.n(0)),
             e.seq(
                 e.let("err", _errno(e)),
                 e.if_only(e.not_(e.eq(e.v("err"), _k(e, "eintr"))), _throw(e, e.v("err"))),
@@ -212,7 +219,7 @@ def _fns(e):
         "socket",
         e.let("pb", e.v("path")),
         e.if_only(
-            e.mb.operator_ge(e.fld(e.v("pb"), "len"), _k(e, "unix_path_max")),
+            e.mb.operator_ge(e.fld(e.v("pb"), "len"), _k(e, "unix_path_max", "t_usize")),
             _throw(e, _k(e, "enametoolong")),
         ),
         *scratch.cstr_copy(e, "cpath", "pb"),
@@ -253,6 +260,7 @@ def _fns(e):
                 "connect",
                 e.v("s"),
                 e.v("sa_p"),
+                # socklen_t: the path is shorter than unix_path_max (checked above), so the length fits
                 _wrap(e, e.mb.operator_add(e.fld(e.v("pb"), "len"), e.n(3)), "t_u32"),
             ),
         ),
@@ -261,9 +269,9 @@ def _fns(e):
     fn(
         "read",
         ["s", "buf", "len"],
-        ["socket_ref", "t_pu8", "t_i32"],
-        "t_i32",
-        e.let("got", _i32(e, 0)),
+        ["socket_ref", "t_pu8", "t_usize"],
+        "t_usize",
+        e.let("got", _usize(e, 0)),
         _retrying(
             e,
             "reading",
@@ -272,10 +280,10 @@ def _fns(e):
                 "read",
                 e.v("s"),
                 _cast(e, e.v("buf"), "t_pv"),
-                _wrap(e, e.v("len"), "t_u64"),
+                e.v("len"),
             ),
             "n",
-            e.mb.set(e.v("got"), _wrap(e, e.v("n"), "t_i32")),
+            e.mb.set(e.v("got"), _count(e, e.v("n"))),
             e.mb.return_label("reading"),
         ),
         e.ret(e.v("got")),
@@ -283,9 +291,9 @@ def _fns(e):
     fn(
         "read_exact",
         ["s", "buf", "len"],
-        ["socket_ref", "t_pu8", "t_i32"],
+        ["socket_ref", "t_pu8", "t_usize"],
         "t_void",
-        e.let("done", _i32(e, 0)),
+        e.let("done", _usize(e, 0)),
         _loop(
             e,
             "all",
@@ -298,14 +306,11 @@ def _fns(e):
                     "read",
                     e.v("s"),
                     _cast(e, e.mb.operator_add(e.v("buf"), e.v("done")), "t_pv"),
-                    _wrap(e, e.mb.operator_sub(e.v("len"), e.v("done")), "t_u64"),
+                    e.mb.operator_sub(e.v("len"), e.v("done")),
                 ),
                 "n",
-                e.if_only(e.eq(e.v("n"), _i64(e, 0)), _throw(e, _i32(e, 0))),
-                e.mb.set(
-                    e.v("done"),
-                    e.mb.operator_add(e.v("done"), _wrap(e, e.v("n"), "t_i32")),
-                ),
+                e.if_only(e.eq(e.v("n"), e.n(0)), _throw(e, _i32(e, 0))),
+                e.mb.set(e.v("done"), e.mb.operator_add(e.v("done"), _count(e, e.v("n")))),
                 e.mb.return_label("reading"),
             ),
         ),
@@ -316,7 +321,7 @@ def _fns(e):
         ["socket_ref", "bytes"],
         "t_void",
         e.let("d", e.v("data")),
-        e.let("done", _i32(e, 0)),
+        e.let("done", _usize(e, 0)),
         _loop(
             e,
             "all",
@@ -336,17 +341,10 @@ def _fns(e):
                         e.mb.operator_add(e.fld(e.v("d"), "data"), e.v("done")),
                         "t_pv",
                     ),
-                    _wrap(
-                        e,
-                        e.mb.operator_sub(e.fld(e.v("d"), "len"), e.v("done")),
-                        "t_u64",
-                    ),
+                    e.mb.operator_sub(e.fld(e.v("d"), "len"), e.v("done")),
                 ),
                 "n",
-                e.mb.set(
-                    e.v("done"),
-                    e.mb.operator_add(e.v("done"), _wrap(e, e.v("n"), "t_i32")),
-                ),
+                e.mb.set(e.v("done"), e.mb.operator_add(e.v("done"), _count(e, e.v("n")))),
                 e.mb.return_label("writing"),
             ),
         ),

@@ -44,8 +44,9 @@ EXPORTS = ["int_text", "int_parse", "f64_text", "f64_parse"]
 
 
 def _out_len(e, k):
-    """The length (i32) of the `out` buffer, in a formatter's body."""
-    return e.mb.as_(e.fld(e.v("out"), "len"), k.lo("t_i32"))
+    """The length of the `out` buffer, in a formatter's body: a usize value (the buffer's `len` is a read-only
+    place)."""
+    return e.mb.as_(e.fld(e.v("out"), "len"), k.lo("t_usize"))
 
 
 def _out_byte(e, k, i):
@@ -61,7 +62,7 @@ def _push(e, k, c):
 
 
 def _appended(e, k, start):
-    """The `str` over the bytes of the `out` buffer from `start` (an i32 expression) to its end."""
+    """The `str` over the bytes of the `out` buffer from `start` (a usize expression) to its end."""
     return e.mb.as_(
         e.tup(k.add(e.fld(e.v("out"), "data"), start), k.sub(_out_len(e, k), start)),
         k.lo("str_of"),
@@ -69,7 +70,7 @@ def _appended(e, k, start):
 
 
 def _char(e, k, s, i):
-    """Byte `i` of the `str` `s`, as an i32."""
+    """Byte `i` (a usize) of the `str` `s`, as an i32 (a character code)."""
     return e.mb.as_(k.m(s, "at", i), k.lo("t_i32"))
 
 
@@ -156,9 +157,9 @@ def _int_parse(e, k, x):
         ["s"],
         ["str_t"],
         "opt_i32_t",
-        e.let("len", e.mb.as_(e.fld(v("s"), "len"), k.lo("t_i32"))),
+        e.let("len", e.fld(v("s"), "len")),
         e.let("n", k.num(0, "t_i32")),
-        e.let("i", k.num(0, "t_i32")),
+        e.let("i", k.num(0, "t_usize")),
         e.let("neg", k.num(0, "t_i32")),
         k.if_(
             k.and_(k.gt(v("len"), e.n(0)), k.eq(_char(e, k, v("s"), e.n(0)), e.n(ord("-")))),
@@ -299,8 +300,8 @@ def _f64_parse(e, k, x):
         ["s"],
         ["str_t"],
         "opt_f64_t",
-        e.let("len", e.mb.as_(e.fld(v("s"), "len"), k.lo("t_i32"))),
-        e.let("i", k.num(0, "t_i32")),
+        e.let("len", e.fld(v("s"), "len")),
+        e.let("i", k.num(0, "t_usize")),
         k.if_(at_is("-"), e.mb.set(v("i"), k.add(v("i"), e.n(1)))),
         *digits("int"),
         k.if_(at_is("."), e.mb.set(v("i"), k.add(v("i"), e.n(1))), *digits("frac")),
@@ -312,7 +313,7 @@ def _f64_parse(e, k, x):
         ),
         k.if_(k.ne(v("i"), v("len")), none),
         e.let("z", k.call("bytes_new", e.tup())),
-        k.for_("ci", 0, v("len"), "copy", k.m(v("z"), "push", k.m(v("s"), "at", v("ci")))),
+        k.for_("ci", k.num(0, "t_usize"), v("len"), "copy", k.m(v("z"), "push", k.m(v("s"), "at", v("ci")))),
         _push_to(e, k, "z", 0),
         e.let("r", k.lib("libc", "strtod", e.fld(v("z"), "data"), k.null())),
         k.if_(k.or_(k.gt(v("r"), k.num(F64_MAX, "t_f64")), k.lt(v("r"), k.num(-F64_MAX, "t_f64"))), none),

@@ -227,6 +227,7 @@ def _parser(e, top):
                     e.fld(e.lower(e.v("json")), "next"),
                     e.rec(
                         e.p("int", e.mb.types_int()),
+                        e.p("size", e.mb.types_int()),
                         e.p("read", e.lower(e.v("read"))),
                         e.p(
                             "event",
@@ -308,7 +309,7 @@ def _writer(e, top):
                 None,
                 e.seq(
                     e.let("sb", _bytebuf_new(e, _arg(e), e.fld(_arg(e), "len"))),
-                    piece(kind, [e.p("int", e.mb.types_int()), e.p("s", e.v("sb"))]),
+                    piece(kind, [e.p("int", e.mb.types_int()), e.p("size", e.mb.types_int()), e.p("s", e.v("sb"))]),
                 ),
             )
     _method(

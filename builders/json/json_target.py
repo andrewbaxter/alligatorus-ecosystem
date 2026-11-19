@@ -127,7 +127,7 @@ EVENTS = json.EVENTS
 SLICE_EVENTS = ["number", "string", "key"]
 INT_EVENTS = ["error", "bool"]
 # What the event type carries: the target's i32, the byte pointer type, the target's unit (the payload type of the
-# bare variants), the tuple type `(i32 tag, ptr(u8) data, i32 len, i32 value)` the event is a view of, and the
+# bare variants), the tuple type `(i32 tag, ptr(u8) data, usize len, i32 value)` the event is a view of, and the
 # byte slice constructor (the payload of number, string and key is a slice).
 EVENT_BASE = ["i32", "bool", "pu8", "unit", "pt", "slice_t", "slice_of"]
 
@@ -553,8 +553,8 @@ VIEW_METHODS = ["len", "at"]
 
 
 def _buffer_types(e, x):
-    """`jbuf`, a byte vec's mutable borrow with json.atz's buffer methods (bytes as ints), and `jview`, a (pointer,
-    length) tuple with its view methods."""
+    """`jbuf`, a byte vec's mutable borrow with json.atz's buffer methods (bytes as ints, lengths and indices
+    usize), and `jview`, a (pointer, usize length) tuple with its view methods."""
     fields = [p(f, ty(e)) for f in BUF_FIELDS]
     handle_type(
         e,
@@ -691,6 +691,7 @@ def _parser_next_body(e):
     d = BODY_MOD
     ops = [
         p("int", up(e, e.v("i32"), d)),
+        p("size", up(e, e.v("usize"), d)),
         p("read", up(e, e.v("read"), BODY_HOST)),
         p(
             "event",
@@ -933,6 +934,8 @@ def _writer_piece_body(e, piece):
     params = WRITER_PIECES[piece]
     if piece != "bool" and params:
         ops.append(p("int", up(e, e.v("i32"), d)))
+    if params == ["s"]:
+        ops.append(p("size", up(e, e.v("usize"), d)))
     if params == ["v"]:
         ops.append(p("value", e.v("v")))
     if params != ["s"]:
@@ -1047,7 +1050,7 @@ INNER_EXPORTS = [
     "writer",
     "read_t",
     "write_t",
-    "i32",
+    "usize",
     "bytes_type",
     "bytes_ref",
     "src_type",
@@ -1071,7 +1074,7 @@ def _readers(e, x):
             "src",
             e.call(
                 e.fld(e.v("record"), "type"),
-                e.rec(p("fields", e.rec(p("data", e.v("pu8")), p("len", e.v("i32")), p("pos", e.v("i32"))))),
+                e.rec(p("fields", e.rec(p("data", e.v("pu8")), p("len", e.v("usize")), p("pos", e.v("usize"))))),
             ),
         )
     )
@@ -1143,7 +1146,7 @@ def _over_bytes(e, x):
                             e.rec(
                                 p("data", e.fld(e.v("text"), "data")),
                                 p("len", e.fld(e.v("text"), "len")),
-                                p("pos", e.mb.as_(e.n(0), e.lower(e.v("i32")))),
+                                p("pos", e.mb.as_(e.n(0), e.lower(e.v("usize")))),
                             ),
                         ),
                     )
@@ -1180,7 +1183,7 @@ def module(e):
     x.append(e.let("json", e.import_local("json", json.FILE)))
     x.append(e.let("d", e.define()))
     x.append(e.option_type_let())
-    for prim in ["i32", "u8", "void", "unit"]:
+    for prim in ["i32", "usize", "u8", "void", "unit"]:
         x.append(e.let(prim, e.fld(e.v("lib"), prim)))
     x.append(e.let("bool", e.fld(e.v("lib"), "i1")))
     x.append(e.let("pv", e.call(e.fld(e.v("lib"), "ptr"), e.v("void"))))
@@ -1191,11 +1194,11 @@ def module(e):
             "pt",
             e.call(
                 e.fld(e.v("lib"), "tuple"),
-                e.tup(e.v("i32"), e.v("pu8"), e.v("i32"), e.v("i32")),
+                e.tup(e.v("i32"), e.v("pu8"), e.v("usize"), e.v("i32")),
             ),
         )
     )
-    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("i32")))))
+    x.append(e.let("pt2", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("pu8"), e.v("usize")))))
     x.append(e.let("read_t", _fn_t(e, [e.v("pv")], e.v("i32"), 0)))
     x.append(e.let("write_t", _fn_t(e, [e.v("pv"), e.v("i32")], e.v("void"), 0)))
     x.append(e.let("bytes", e.call(e.fld(e.v("vec"), "type"), e.v("u8"))))
