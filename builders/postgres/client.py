@@ -48,7 +48,8 @@ Functions (each throws `error`):
   `error_fields_new` its parts).
 
 Received messages are dispatched by name over postgres-proto.atz's `BACKEND` table (name -> type byte); a message
-with a length under the header's own 4 bytes is a `protocol` error.
+with a length under the header's own 4 bytes is a `protocol` error, as is sending a body too long for the Int32
+length field (lengths are `usize`, converted at the length field).
 
 Not done by this client: SCRAM-SHA-256 and md5 authentication (both throw `auth`), TCP and TLS connections (Unix
 domain sockets only), the extended query protocol (Parse/Bind/Execute: no parameters, no binary formats), cancel
@@ -129,6 +130,26 @@ def _throw(e, value):
 
 def _i32(e, n):
     return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+
+
+def _usize(e, n):
+    return e.mb.as_(e.n(n), _lo(e, "t_usize"))
+
+
+def _wire_len(e, name, n, type_byte):
+    """Statements binding `name` to the message length field (the protocol's Int32) of a body of `n` bytes (a
+    `usize`) and the field's own 4: the one conversion of a length to the wire's Int32, a body too long for it (past
+    2147483643 bytes) a `protocol` error over the message's type byte."""
+    return [
+        e.if_only(e.mb.operator_gt(n, e.n(2147483643)), _err(e, "protocol", type=type_byte)),
+        e.let(name, e.call(e.fld(e.mb.operator_add(n, e.n(4)), "wrap"), _lo(e, "t_i32"))),
+    ]
+
+
+def _body_len(e, n):
+    """The body length (a `usize`) of a received message's length field less its own 4 bytes, `n` (an `i32`, not
+    negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
+    return e.call(e.fld(n, "wrap"), _lo(e, "t_usize"))
 
 
 def _u8(e, n):
@@ -245,7 +266,7 @@ def _fns(e):
         ["bytes"],
         "buf",
         _new_buf(e, "v"),
-        e.let("i", _i32(e, 0)),
+        e.let("i", _usize(e, 0)),
         e.mb.labeled(
             "__cp",
             e.foreach(
@@ -254,7 +275,7 @@ def _fns(e):
                 e.seq(
                     e.if_only(e.eq(e.v("i"), e.fld(e.v("sl"), "len")), e.mb.return_label("__cp")),
                     e.call(e.fld(e.v("v"), "push"), e.call(e.fld(e.v("sl"), "at"), e.v("i"))),
-                    e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), _i32(e, 1))),
+                    e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
                 ),
             ),
         ),
@@ -266,13 +287,8 @@ def _fns(e):
         ["s", "type", "body"],
         ["socket_ref", "t_u8", "buf"],
         "t_void",
-        e.let(
-            "hv",
-            e.mb.as_(
-                e.rec(p("type", e.v("type")), p("len", e.mb.operator_add(e.fld(e.v("body"), "len"), _i32(e, 4)))),
-                _lo(e, "t_Header"),
-            ),
-        ),
+        *_wire_len(e, "wl", e.fld(e.v("body"), "len"), e.v("type")),
+        e.let("hv", e.mb.as_(e.rec(p("type", e.v("type")), p("len", e.v("wl"))), _lo(e, "t_Header"))),
         e.let("hdr", _write(e, "header", e.v("hv"), e.v("type"))),
         _io(
             e,
@@ -297,10 +313,8 @@ def _fns(e):
             ),
         ),
         e.let("body", _write(e, "startup", e.v("sv"), _u8(e, 0))),
-        e.let(
-            "lv",
-            e.mb.as_(e.rec(p("len", e.mb.operator_add(e.fld(e.v("body"), "len"), _i32(e, 4)))), _lo(e, "t_StartupLen")),
-        ),
+        *_wire_len(e, "wl", e.fld(e.v("body"), "len"), _u8(e, 0)),
+        e.let("lv", e.mb.as_(e.rec(p("len", e.v("wl"))), _lo(e, "t_StartupLen"))),
         e.let("hdr", _write(e, "startup_len", e.v("lv"), _u8(e, 0))),
         _io(
             e,
@@ -316,8 +330,8 @@ def _fns(e):
         ["socket_ref"],
         "message",
         _new_buf(e, "hb"),
-        e.call(e.fld(e.v("hb"), "zeroed"), _i32(e, 5)),
-        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("hb"), "data"), _i32(e, 5)))),
+        e.call(e.fld(e.v("hb"), "zeroed"), _usize(e, 5)),
+        _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("hb"), "data"), _usize(e, 5)))),
         e.let("h", _read(e, "header", e.v("hb"), _u8(e, 0))),
         e.let("n", e.mb.operator_sub(e.fld(e.v("h"), "len"), _i32(e, 4))),
         e.if_only(
@@ -325,11 +339,12 @@ def _fns(e):
             _err(e, "protocol", type=e.fld(e.v("h"), "type")),
         ),
         _new_buf(e, "body"),
+        e.let("bn", _body_len(e, e.v("n"))),
         e.if_only(
-            e.mb.operator_gt(e.v("n"), _i32(e, 0)),
+            e.mb.operator_gt(e.v("bn"), e.n(0)),
             e.seq(
-                e.call(e.fld(e.v("body"), "zeroed"), e.v("n")),
-                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("body"), "data"), e.v("n")))),
+                e.call(e.fld(e.v("body"), "zeroed"), e.v("bn")),
+                _io(e, e.call(_sk(e, "read_exact"), e.tup(e.v("s"), e.fld(e.v("body"), "data"), e.v("bn")))),
             ),
         ),
         e.ret(e.mb.as_(e.rec(p("type", e.fld(e.v("h"), "type")), p("body", e.v("body"))), _lo(e, "message"))),
@@ -516,7 +531,7 @@ def client_body(e):
     ]
     x += const_arg(e, "postgres.client", e.fld(e.v("arg"), "argument"), ("rec", spec), "k", "setup")
     k = e.v("k")
-    for name in ["i1", "u8", "i32", "void"]:
+    for name in ["i1", "u8", "i32", "usize", "void"]:
         x.append(e.let("t_" + name, e.fld(e.v("lib"), name)))
     x.append(e.let("err_t", e.fld(e.v("ibl"), "error", "type")))
     x.append(e.let("graph", e.fld(k, "graph")))
