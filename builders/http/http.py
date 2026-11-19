@@ -17,13 +17,16 @@ Types:
 - `deadline` arguments (`dl`, u64) are absolute executor times (`ex.now()` in milliseconds): every wait on the peer
   inside a call ends there with `io {code: uv.e_timedout}`, whatever came before, so a request or a response has one
   deadline across its head and body.
-- `request` is `{method, target, version, headers}` and `response` `{version, status: u16, reason, headers}` (llvm
-  records, owned through their fields): the heads as the application reads and writes them. `bytes` is the owned
-  byte vec text is (`bytes_ref`, `bytes_mut`; `bytes_new(())` an owned empty one), `headers` the owned vec of
-  `t_Header` (`{name, value}`; `headers_ref`, `headers_mut`, `headers_new`), in order; a header element's fields
-  are read in place (`hd.at(i).name`). The protocol's heads (http-proto.atz's `t_Request`, `t_Response`) hold their
-  header lines with the end line and the status line's rest as one text; http.atz converts. `graph` and `codec` are
-  the protocol's.
+- the heads are the protocol's (http-proto.atz), as the application reads and writes them: `t_Request` is
+  `{method, target, version, headers}` and `t_Response` `{version, status_reason, headers}` (llvm records, owned
+  through their fields; `status_reason` the status line's rest: three digits, then a space and the reason;
+  `status_of(sr)` reads its status (u16; 0 when it has none), `status_line_of(status, reason)` makes one of a status
+  and a NUL-terminated reason, empty for a status outside 100..999). `bytes`
+  is the owned byte vec text is (`bytes_ref`, `bytes_mut`; `bytes_new(())` an owned empty one), `headers` the owned
+  vec of header lines `t_HeaderLine` (`headers_ref`, `headers_mut`, `headers_new`), in order: a union of `Field`
+  (a `t_Header`, `{name, value}`) and `End` (the empty line ending the head: the last line, once; a head written
+  otherwise is `invalid`). A line is matched in place, its header bound as a borrow of the element (`match
+  hd.at(i) { Field(h) => h.name ... }`). `graph` and `codec` are the protocol's.
 - `error` is a union (an llvm exception; every coroutine throws it): `io {code}` (an executor status, i64:
   `uv.e_timedout` past the deadline, `uv.e_eof` when the peer ends the stream inside a head or a declared body,
   `uv.e_ai_*` when a name does not resolve, `uv.e_connrefused`, ...), `malformed {offset}` (a head or chunk framing
@@ -35,20 +38,20 @@ Types:
   smuggling, RFC 9112 6.3), a `Transfer-Encoding` other than the one coding `chunked`, a chunk not followed by CRLF),
   `too_large {limit}` (a head longer than the connection's buffer, `limit` its capacity: usize) and `invalid
   {offset}` (what the application asked that the library refuses: a head it built that the codec refuses to write, a
-  header name or value with forbidden bytes (header injection), a status outside 100..999 (`offset` -1: a write has
-  no input position), the same framing refusals as `malformed`, a head read while the body before it is unfinished,
-  a head written while the body before it is, a body write past the declared length or with no body declared, a
-  body ended short of it, a `body_read` range of no bytes); `ek_<kind>` are the variants' constructors. Nothing the
-  peer sends and nothing the application asks out of turn traps.
+  header name or value with forbidden bytes (header injection), a status outside 100..999, header lines not ended by
+  the one end line (`offset` -1: a write has no input position), the same framing refusals as `malformed`, a head
+  read while the body before it is unfinished, a head written while the body before it is, a body write past the
+  declared length or with no body declared, a body ended short of it, a `body_read` range of no bytes); `ek_<kind>`
+  are the variants' constructors. Nothing the peer sends and nothing the application asks out of turn traps.
 
 Coroutines (each takes `c: conn_mut` and a deadline; `<name>_frame_p` is the pointer type of each one's frame, what
 `tasks.Io.await_co` awaits it through):
-- `request_read(c, dl)` -> `request`: the next request head; its body's framing is recorded for `body_read`
+- `request_read(c, dl)` -> `t_Request`: the next request head; its body's framing is recorded for `body_read`
   (`Transfer-Encoding: chunked`, else `Content-Length: n` with n > 0, else no body) and whether the peer allows the
   connection to serve another request after it (`keep_alive`: HTTP/1.1 without a `close` in `Connection`, or HTTP/1.0
   with a `keep-alive` and no `close` there; `Connection` read as a comma list of tokens, case-insensitive; never for
   a chunked HTTP/1.0 message). Bytes already buffered past the previous body (a pipelined request) are read first.
-- `response_read(c, dl, head_only)` -> `response`: the next response head; `head_only` (i1) says the request was
+- `response_read(c, dl, head_only)` -> `t_Response`: the next response head; `head_only` (i1) says the request was
   HEAD, so the response has no body whatever it declares, as a 1xx, 204 or 304 has none; else chunked,
   `Content-Length`, or (neither) a body running until the peer closes (the connection then not kept).
 - `body_read(c, buf, at, dl)` -> usize: the next bytes of the current body copied into `buf` (an `ex.buf`, borrowed
@@ -73,15 +76,15 @@ Coroutines (each takes `c: conn_mut` and a deadline; `<name>_frame_p` is the poi
   application's to read away (`ex.read` on `c.stream`) before dropping the connection, if it wants the peer to see
   the response (closing with unread bytes resets the connection).
 Dependencies: `keep_alive(c)` (conn_ref -> i1), `body_done(c)` (whether no body is left to read), `header_find(hd,
-name)` (headers_ref, a NUL-terminated name -> the index (usize) of the first header with that name, ASCII
-case-insensitive, or the header count `hd.len` when none has it), `header_value_is(hd, i, text)` (whether header
-`i`'s value is `text`, case-insensitive; indices are usize),
-`header_value_u64(hd, i)` (header `i`'s value as a decimal number, or -1), `header_has_token(hd, name, token)`
+name)` (headers_ref, a NUL-terminated name -> the index (usize) of the first header line with that name, ASCII
+case-insensitive, or the line count `hd.len` when none has it), `header_value_is(hd, i, text)` (whether line `i` is a
+header whose value is `text`, case-insensitive; indices are usize),
+`header_value_u64(hd, i)` (line `i`'s header value as a decimal number, or -1), `header_has_token(hd, name, token)`
 (whether a header `name`'s value, read as a comma list, holds the token, case-insensitive), `text_eq(a, b)`
 (bytes_ref, a NUL-terminated text -> i1, case-insensitive), `text_u64(a)` (bytes_ref -> the decimal number, or -1),
 `text(s)` (a NUL-terminated text -> a new `bytes`), `bytes_of(ptr, len)` (`len` (usize) bytes copied into a new `bytes`)
  and
-`header(name, value)` (two NUL-terminated texts -> a new `t_Header`).
+`header(name, value)` (two NUL-terminated texts -> a new `Field` line), `header_end()` (the `End` line).
 """
 
 from ..core import values
@@ -96,7 +99,6 @@ from ..target_mb import (
     lib_coro_dep,
     lib_func_dep,
     loc,
-    unwrap_cve_m,
     xx,
 )
 from ..uv import tasks
@@ -138,7 +140,7 @@ W_NONE, W_LENGTH, W_CHUNKED = 0, 1, 2
 # what `content_length` yields besides a length
 CL_NONE, CL_INVALID = -1, -2
 # the dependencies that fail (a framing header they refuse, a status they cannot write); the others are plain
-THROWING = ["framing_request", "framing_response", "framing_write", "status_line_of"]
+THROWING = ["framing_request", "framing_response", "framing_write", "status_written"]
 # the error kinds of the codec's reader that mean the head is not all there yet
 NEED_MORE = ["eof", "unterminated"]
 TEXTS = [
@@ -204,41 +206,12 @@ def lib_body(e):
         x.append(let("t_" + name, e.call_m(e.fld(st, "types"), "get", e.s(name))))
     for name, info in [
         ("bytes", e.call_m0(v("graph"), "bytes")),
-        ("lines", e.call_m(e.fld(st, "lists"), "get", e.s("lines"))),
-        (
-            "headers",
-            unwrap_cve_m(
-                e,
-                e.call(
-                    e.fld(v("tml"), "list_of"),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("graph", v("graph")),
-                        p(
-                            "ref",
-                            e.call(
-                                e.fld(v("tm"), "ref", "list"),
-                                e.call(
-                                    e.fld(v("tm"), "ref", "named"), e.call_m(e.fld(st, "handles"), "get", e.s("Header"))
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
+        ("headers", e.call_m(e.fld(st, "lists"), "get", e.s("lines"))),
     ]:
         x.append(let(name + "_r", info))
         for part in ["type", "ref", "mut", "new"]:
             x.append(let(f"{name}_{part}", e.call_m0(v(name + "_r"), part)))
         x.append(let(name, v(name + "_type")))
-    # the heads as the application has them: the protocol's, their header lines as the headers alone
-    for name, fields in [
-        ("request", [("method", "bytes"), ("target", "bytes"), ("version", "bytes"), ("headers", "headers")]),
-        ("response", [("version", "bytes"), ("status", "t_u16"), ("reason", "bytes"), ("headers", "headers")]),
-    ]:
-        x.append(let(name, e.call(e.fld(v("lib"), "record"), e.rec(*[p(f, v(t_)) for f, t_ in fields]))))
     for _, variant in proto.VARIANTS:
         x.append(
             let(
@@ -465,6 +438,12 @@ def lib_body(e):
         "t_i1",
         k.ret(k.call("range_eq", v("a"), usize(0), e.fld(v("a"), "len"), v("b"))),
     )
+
+    def on_field(line, *stmts):
+        """Statement: `stmts` over `h` (the header, borrowed in place) when the header line `line` is a field, nothing
+        for the end line."""
+        return e.match_of(line, "h", None, p("Field", e.seq(*stmts)), p("End", e.seq()))
+
     dep(
         "header_find",
         ["hd", "name"],
@@ -473,7 +452,7 @@ def lib_body(e):
         loop_i(
             "find",
             e.fld(v("hd"), "len"),
-            k.if_(k.call("text_eq", e.fld(at(v("hd"), v("i")), "name"), v("name")), k.ret(v("i"))),
+            on_field(at(v("hd"), v("i")), k.if_(k.call("text_eq", e.fld(v("h"), "name"), v("name")), k.ret(v("i")))),
         ),
         k.ret(e.fld(v("hd"), "len")),
     )
@@ -486,15 +465,18 @@ def lib_body(e):
             "hi",
             usize(0),
             e.fld(v("hd"), "len"),
-            k.if_(
-                k.call("text_eq", e.fld(at(v("hd"), v("hi")), "name"), name),
-                let("n", e.fld(e.fld(at(v("hd"), v("hi")), "value"), "len")),
-                *stmts,
+            on_field(
+                at(v("hd"), v("hi")),
+                k.if_(
+                    k.call("text_eq", e.fld(v("h"), "name"), name),
+                    let("n", e.fld(e.fld(v("h"), "value"), "len")),
+                    *stmts,
+                ),
             ),
         )
 
     def val():
-        return e.fld(at(v("hd"), v("hi")), "value")
+        return e.fld(v("h"), "value")
 
     # list_count(hd, name, token): the elements of the comma lists the headers `name` hold (RFC 9110 5.6.1: empty
     # ones dropped, each trimmed of spaces and tabs) and how many of them are `token` (case-insensitive)
@@ -641,37 +623,43 @@ def lib_body(e):
         ["sr"],
         ["bytes_ref"],
         "t_u16",
+        k.if_(k.lt(e.fld(v("sr"), "len"), e.n(STATUS_DIGITS)), k.ret(k.num(0, "t_u16"))),
         let("n", k.num(0, "t_u16")),
         loop_i(
             "digits",
             usize(STATUS_DIGITS),
-            k.set(v("n"), k.add(k.mul(v("n"), e.n(10)), k.sub(k.numc(at(v("sr"), v("i")), "t_u16"), e.n(ord("0"))))),
+            let("d", at(v("sr"), v("i"))),
+            k.if_(e.not_(digit(v("d"))), k.ret(k.num(0, "t_u16"))),
+            k.set(v("n"), k.add(k.mul(v("n"), e.n(10)), k.sub(k.numc(v("d"), "t_u16"), e.n(ord("0"))))),
         ),
         k.ret(v("n")),
     )
+    # the status of a head the application writes: one outside 100..999 (or no status: 0) is refused
     dep(
-        "reason_of",
+        "status_written",
         ["sr"],
         ["bytes_ref"],
-        "bytes",
-        new_bytes("out"),
-        loop_over("copy", "i", usize(STATUS_DIGITS + 1), e.fld(v("sr"), "len"), push(v("out"), at(v("sr"), v("i")))),
-        k.ret(e.call_m0(v("out"), "move")),
+        "t_u16",
+        let("n", k.call("status_of", v("sr"))),
+        k.if_(k.lt(v("n"), e.n(100)), throw("invalid", offset=i64(-1))),
+        k.ret(v("n")),
     )
 
     def status_digit(div):
         return k.wrap(k.add(k.rem(k.div(v("status"), e.n(div)), e.n(10)), e.n(ord("0"))), "t_u8")
 
+    # a status line's rest of a status and a reason (a NUL-terminated text); a status outside 100..999 makes an empty
+    # one (no status: writing it is refused)
     dep(
         "status_line_of",
         ["status", "reason"],
-        ["t_u16", "bytes_ref"],
+        ["t_u16", "t_pu8"],
         "bytes",
-        k.if_(either(k.lt(v("status"), e.n(100)), k.gt(v("status"), e.n(999))), throw("invalid", offset=i64(-1))),
         new_bytes("out"),
+        k.if_(either(k.lt(v("status"), e.n(100)), k.gt(v("status"), e.n(999))), k.ret(e.call_m0(v("out"), "move"))),
         *[push(v("out"), status_digit(div)) for div in [100, 10, 1]],
         push(v("out"), k.num(ord(" "), "t_u8")),
-        loop_i("copy", e.fld(v("reason"), "len"), push(v("out"), at(v("reason"), v("i")))),
+        loop_i("copy", c("strlen", v("reason")), push(v("out"), k.at(v("reason"), v("i")))),
         k.ret(e.call_m0(v("out"), "move")),
     )
 
@@ -705,61 +693,39 @@ def lib_body(e):
         "header",
         ["name", "value"],
         ["t_pu8", "t_pu8"],
-        "t_Header",
+        "t_HeaderLine",
         k.ret(
-            e.mb.as_(
-                e.rec(p("name", k.call("text", v("name"))), p("value", k.call("text", v("value")))), k.lo("t_Header")
+            line(
+                "Field",
+                e.mb.as_(
+                    e.rec(p("name", k.call("text", v("name"))), p("value", k.call("text", v("value")))),
+                    k.lo("t_Header"),
+                ),
             )
         ),
+    )
+    dep(
+        "header_end",
+        [],
+        [],
+        "t_HeaderLine",
+        k.ret(line("End", e.call(k.lof("values", "zero"), k.lo("t_EndOfHeaders")))),
     )
     dep(
         "header_value_is",
         ["hd", "i", "text"],
         ["headers_ref", "t_usize", "t_pu8"],
         "t_i1",
-        k.ret(k.call("text_eq", e.fld(at(v("hd"), v("i")), "value"), v("text"))),
+        on_field(at(v("hd"), v("i")), k.ret(k.call("text_eq", e.fld(v("h"), "value"), v("text")))),
+        k.ret(false()),
     )
     dep(
         "header_value_u64",
         ["hd", "i"],
         ["headers_ref", "t_usize"],
         "t_i64",
-        k.ret(k.call("text_u64", e.fld(at(v("hd"), v("i")), "value"))),
-    )
-    # the codec's header lines and the application's headers: each line taken off in order, a field's header kept
-    # (the end line dropped); and back, the end line last
-    dep(
-        "headers_of_lines",
-        ["ls"],
-        ["lines"],
-        "headers",
-        let("out", e.call(k.lo("headers_new"), e.tup())),
-        k.loop(
-            "lines",
-            k.if_(k.eq(e.fld(v("ls"), "len"), e.n(0)), k.brk("lines")),
-            e.match_of(
-                e.call(e.fld(v("ls"), "remove"), usize(0)),
-                "__l",
-                None,
-                p("Field", push(v("out"), v("__l"))),
-                p("End", e.seq()),
-            ),
-        ),
-        k.ret(e.call_m0(v("out"), "move")),
-    )
-    dep(
-        "lines_of_headers",
-        ["hs"],
-        ["headers"],
-        "lines",
-        let("out", e.call(k.lo("lines_new"), e.tup())),
-        k.loop(
-            "headers",
-            k.if_(k.eq(e.fld(v("hs"), "len"), e.n(0)), k.brk("headers")),
-            push(v("out"), line("Field", e.call(e.fld(v("hs"), "remove"), usize(0)))),
-        ),
-        push(v("out"), line("End", e.call(k.lof("values", "zero"), k.lo("t_EndOfHeaders")))),
-        k.ret(e.call_m0(v("out"), "move")),
+        on_field(at(v("hd"), v("i")), k.ret(k.call("text_u64", e.fld(v("h"), "value")))),
+        k.ret(i64(-1)),
     )
     dep(
         "conn_new",
@@ -881,11 +847,36 @@ def lib_body(e):
         "t_framing",
         *framing_read(either(v("head_only"), bodiless(v("status"))), R_UNTIL_CLOSE),
     )
+    # whether the header lines `hd` end with the one end line (what the codec writes ends the head where it is)
+    dep(
+        "lines_ended",
+        ["hd"],
+        ["headers_ref"],
+        "t_i1",
+        let("ends", usize(0)),
+        loop_i(
+            "lines",
+            e.fld(v("hd"), "len"),
+            e.match_of(
+                at(v("hd"), v("i")),
+                "h",
+                None,
+                p("Field", e.seq()),
+                p(
+                    "End",
+                    e.seq(k.if_(k.ne(k.add(v("i"), e.n(1)), e.fld(v("hd"), "len")), k.ret(false())), incr("ends")),
+                ),
+            ),
+        ),
+        k.ret(k.eq(v("ends"), e.n(1))),
+    )
     dep(
         "framing_write",
         ["hd", "none"],
         ["headers_ref", "t_i1"],
         "t_framing",
+        # the application's lines end with the one end line
+        k.if_(e.not_(k.call("lines_ended", v("hd"))), throw("invalid", offset=i64(-1))),
         let("mode", i32(W_NONE)),
         let("left", u64(0)),
         let("keep", i32(0)),
@@ -1025,14 +1016,11 @@ def lib_body(e):
             k.set(st("keep"), e.fld(v("fr"), "keep")),
         ]
 
-    def headers_moved(rv):
-        return p("headers", k.call("headers_of_lines", e.call_m0(e.fld(v(rv), "headers"), "move")))
-
     coro(
         "request_read",
         ["c", "dl"],
         ["conn_mut", "t_u64"],
-        "request",
+        "t_Request",
         body_unfinished_refused(),
         let("more", i32(MORE_NONE)),
         parse(
@@ -1040,17 +1028,7 @@ def lib_body(e):
             "request",
             "head",
             consumed(),
-            let("rv", e.fld(v("r"), "value")),
-            let(
-                "m",
-                e.mb.as_(
-                    e.rec(
-                        *[p(f, e.call_m0(e.fld(v("rv"), f), "move")) for f in ["method", "target", "version"]],
-                        headers_moved("rv"),
-                    ),
-                    k.lo("request"),
-                ),
-            ),
+            let("m", e.fld(v("r"), "value")),
             *state_read_set(k.call("framing_request", e.fld(v("m"), "headers"), e.fld(v("m"), "version"))),
             k.ret(v("m")),
         ),
@@ -1059,7 +1037,7 @@ def lib_body(e):
         "response_read",
         ["c", "dl", "head_only"],
         ["conn_mut", "t_u64", "t_i1"],
-        "response",
+        "t_Response",
         body_unfinished_refused(),
         let("more", i32(MORE_NONE)),
         parse(
@@ -1067,25 +1045,13 @@ def lib_body(e):
             "response",
             "head",
             consumed(),
-            let("rv", e.fld(v("r"), "value")),
-            let(
-                "m",
-                e.mb.as_(
-                    e.rec(
-                        p("version", e.call_m0(e.fld(v("rv"), "version"), "move")),
-                        p("status", k.call("status_of", e.fld(v("rv"), "status_reason"))),
-                        p("reason", k.call("reason_of", e.fld(v("rv"), "status_reason"))),
-                        headers_moved("rv"),
-                    ),
-                    k.lo("response"),
-                ),
-            ),
+            let("m", e.fld(v("r"), "value")),
             *state_read_set(
                 k.call(
                     "framing_response",
                     e.fld(v("m"), "headers"),
                     e.fld(v("m"), "version"),
-                    e.fld(v("m"), "status"),
+                    k.call("status_of", e.fld(v("m"), "status_reason")),
                     v("head_only"),
                 )
             ),
@@ -1211,15 +1177,14 @@ def lib_body(e):
         ),
     )
 
-    def write_head(name, params, types, prefix, fields, none):
-        """The coroutine writing a head of `prefix` over the parameter `m` (taken, `fields` the protocol head's
-        fields from it): the body framing to write is the head's, none when `none`; the protocol's head holds the
-        header lines. The framing becomes the connection's once the head is written; a body before it unfinished
-        (chunked, or a length not all written) is the application's misuse."""
+    def write_head(name, params, types, prefix, none):
+        """The coroutine writing a head of `prefix` (the parameter `m`, taken: the codec's writer takes it): the
+        body framing to write is the head's, none when `none`. The framing becomes the connection's once the head is
+        written; a body before it unfinished (chunked, or a length not all written) is the application's misuse."""
         coro(
             name,
             ["c", "m"] + params + ["dl"],
-            ["conn_mut", prefix] + types + ["t_u64"],
+            ["conn_mut", "t_" + prefix.capitalize()] + types + ["t_u64"],
             "t_void",
             k.if_(
                 either(
@@ -1228,36 +1193,19 @@ def lib_body(e):
                 misuse(),
             ),
             let("fr", k.call("framing_write", e.fld(v("m"), "headers"), none)),
-            let(
-                "pm",
-                e.mb.as_(
-                    e.rec(
-                        *[p(f, val) for f, val in fields],
-                        p("headers", k.call("lines_of_headers", e.call_m0(e.fld(v("m"), "headers"), "move"))),
-                    ),
-                    k.lo("t_" + prefix.capitalize()),
-                ),
-            ),
-            let("out", codec_write(prefix, v("pm"))),
+            let("out", codec_write(prefix, v("m"))),
             *stream_write(v("out"), vlen(v("out"))),
             k.set(st("wmode"), e.fld(v("fr"), "mode")),
             k.set(st("wleft"), e.fld(v("fr"), "left")),
         )
 
-    def moved(f):
-        return e.call_m0(e.fld(v("m"), f), "move")
-
-    write_head("request_write", [], [], "request", [(f, moved(f)) for f in ["method", "target", "version"]], false())
+    write_head("request_write", [], [], "request", false())
     write_head(
         "response_write",
         ["head_only"],
         ["t_i1"],
         "response",
-        [
-            ("version", moved("version")),
-            ("status_reason", k.call("status_line_of", e.fld(v("m"), "status"), e.fld(v("m"), "reason"))),
-        ],
-        either(v("head_only"), bodiless(e.fld(v("m"), "status"))),
+        either(v("head_only"), bodiless(k.call("status_written", e.fld(v("m"), "status_reason")))),
     )
     coro(
         "body_write",
@@ -1346,10 +1294,11 @@ def lib_body(e):
     members = ["conn", "conn_ref", "conn_mut", "error", "graph", "codec"]
     members += ["ek_" + kind for kind in ERROR_KINDS]
     members += [f"{n}_{part}" for n in ["bytes", "headers"] for part in ["ref", "mut", "new"]]
-    members += ["bytes", "headers", "request", "response"]
+    members += ["bytes", "headers"]
     members += ["t_" + n for n in proto.MODEL_TYPES]
     members += ["text_eq", "header_find", "header_value_is", "header_value_u64", "header_has_token", "text_u64"]
-    members += ["bytes_of", "text", "header", "conn_new", "keep_alive", "body_done"]
+    members += ["bytes_of", "text", "header", "header_end", "status_of", "status_line_of"]
+    members += ["conn_new", "keep_alive", "body_done"]
     members += COROUTINES + [name + "_frame_p" for name in COROUTINES]
     return x, members
 

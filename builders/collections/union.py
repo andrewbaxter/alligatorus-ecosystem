@@ -29,8 +29,9 @@ payload was moved out, and is a root in the borrow tracker. The constructors tak
 (`make.get("painting")(v.move())`), dropping an unmatched union destroys the active payload (read from its parts)
 when it has a destructor, and `match` moves the payload out of a union it consumes (a temporary, or a bound union: the
 case gets the payload as an owned value and the variant is marked moved; a binding's `.move()`); matched in
-place (a union borrowed, or one held in a record or a container), it hands the payload out as its under value (the raw
-form an owned type's borrow converts to), leaving the union as it is.
+place (a union borrowed, or one held in a record or a container), it hands the payload out as a borrow of it there at
+the place's access (shared or mutable, tied to the place's root by lifetimes.atz: a payload whose parts drop is bound
+as that borrow, never moved out), leaving the union as it is.
 """
 
 from .. import target_mb as tm
