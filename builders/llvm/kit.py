@@ -187,6 +187,20 @@ class Kit:
         e = self.e
         return [e.fld(s, "data"), e.fld(s, "len")]
 
+    def snprintf_len(self, name, buf, size, text, *args):
+        """Statements: `buf` formatted by libc's `snprintf` (libc bound as `c`; at most `size` bytes with the NUL, the
+        format the text dependency `text`), its length (usize) bound as `name`: the bytes written, not the length the
+        text would have had. snprintf's count is a C `int`, negative only when formatting fails (a bug with a fixed
+        format: it traps); a non-negative one converts losslessly."""
+        e = self.e
+        count = name + "_c"
+        return [
+            e.let(count, self.lib("c", "snprintf", buf, self.num(size, "t_usize"), self.cstr(text), *args)),
+            self.if_(self.lt(e.v(count), e.n(0)), self.trap()),
+            e.let(name, self.num(size - 1, "t_usize")),
+            self.if_(self.lt(e.v(count), e.n(size)), self.set(e.v(name), self.numc(e.v(count), "t_usize"))),
+        ]
+
     def ref(self, v, name):
         """The reference `v` borrowed shared, as the type binding `<name>_ref` (lifetimes.atz's borrow type): bind
         it to hold the borrow."""

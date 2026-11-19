@@ -204,16 +204,7 @@ def module(e, mode=APP):
             io.stdout(v("line"), usize(0), v("fn")),
         )
 
-    def fmt(name, buf, size, fmt_, *args):
-        """Statements: `buf` formatted (at most `size` bytes with the NUL), its length (usize) bound as `name`.
-        snprintf's count is a C `int`, negative only when formatting fails (a bug with these formats: it traps); a
-        non-negative one converts losslessly."""
-        return [
-            let(name + "_c", c("snprintf", buf, usize(size), k.cstr(fmt_), *args)),
-            k.if_(k.lt(v(name + "_c"), e.n(0)), k.trap()),
-            let(name, usize(size - 1)),
-            k.if_(k.lt(v(name + "_c"), e.n(size)), k.set(v(name), k.numc(v(name + "_c"), "t_usize"))),
-        ]
+    fmt = k.snprintf_len
 
     def owned_bytes(name, n):
         """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes (the vec's data)."""
