@@ -24,7 +24,7 @@ not taken). - the elements are stored as themselves and handled through their ty
 The methods and the helpers (`vec_<elem>_at`, `_push`, `_pop`, `_clear`, `_slice`, `_grow`, `_free`, `_new`) are
 dependencies (`func_dep`): a module gets each when its code first uses it, once. A method call is a call of its
 dependency. Memory comes from libc; an allocation that fails traps, as does growing
-past the capacity whose byte size fits the 32-bit size arithmetic. A byte vec plus the target's string conversion
+past the capacity whose byte size fits `usize`. A byte vec plus the target's string conversion
 stands in for a growable string.
 """
 
