@@ -238,6 +238,19 @@ class EcoMb:
         )
         return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
 
+    def import_http(self, key, url, sha256):
+        """Imports the remote file at `url` whose SHA-256 digest is `sha256` (hex), under `key`."""
+        digest = bytes.fromhex(sha256)
+        hash_ = self.mb.call(
+            self.mb.builtin("source", "sha256"),
+            self.mb.call(self.mb.builtin("zbase32", "decode"), self.mb.str(_zbase32(digest))),
+        )
+        entry = (
+            self.mb.str(key),
+            self.mb.call(self.mb.builtin("source", "remote", "http"), self.mb.tuple([self.mb.str(url), hash_])),
+        )
+        return self.mb.field(self.mb.import_record([entry]), self.mb.str(key))
+
     def impl_interface(self, object_builder, iface_ref, *methods):
         staged = []
         for key, value in methods:
@@ -343,3 +356,20 @@ class EcoMb:
                 )
             )
         return self.mb.if_of(branches, self.opt_none(self.mb.types_aspect()))
+
+
+# z-base-32 (the compiler's `zbase32`): 5-bit groups, most significant first, the last group padded with zero bits.
+ZBASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
+
+
+def _zbase32(data):
+    out, buffer, bits = [], 0, 0
+    for b in data:
+        buffer = (buffer << 8) | b
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            out.append(ZBASE32[(buffer >> bits) & 31])
+    if bits > 0:
+        out.append(ZBASE32[(buffer << (5 - bits)) & 31])
+    return "".join(out)
