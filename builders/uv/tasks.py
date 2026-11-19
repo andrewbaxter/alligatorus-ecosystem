@@ -93,6 +93,35 @@ class Io:
         (`ex.count`: a negative outcome traps, so check for errors first)."""
         return self.ex("count", n)
 
+    def remaining(self, dl):
+        """What is left until the absolute executor time `dl` (u64 milliseconds, `ex.now()`'s): 0 past it, so a wait
+        given it times out at once."""
+        e = self.e
+        k = self.k
+        now = self.ex("now", e.tup())
+        return e.if_else(k.ge(now, dl), k.num(0, "t_u64"), k.sub(dl, now))
+
+    def await_co(self, name, *args):
+        """The coroutine dependency `name` (a module-level binding, `<name>_frame_p` its frame pointer type, as
+        http.atz's library yields them) awaited on `args`: a `new` frame awaited in place, its result."""
+        e = self.e
+        k = self.k
+        fr = "__" + name
+        label = "__aw_" + name
+        return e.mb.labeled(
+            label,
+            e.seq(
+                e.let(fr, e.call(k.lof(name, "new"), e.tup(*args))),
+                e.mb.return_to(
+                    label,
+                    e.call(
+                        k.lof(name, "await"),
+                        e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.v(fr)), p("to", k.lo(name + "_frame_p")))),
+                    ),
+                ),
+            ),
+        )
+
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
         return self.await_pending("event_wait", self.ex("event_wait", event))
@@ -104,11 +133,13 @@ class Io:
             k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", path, flags, mode)
         )
 
-    def resolve(self, host, port):
-        """Resolves `host` (a NUL-terminated name or address) and `port`: an `ex.resolved` union, `addrs` the owned
-        address list or `err` the status."""
+    def resolve(self, host, port, ms):
+        """Resolves `host` (a NUL-terminated name or address) and `port` within `ms` milliseconds: an `ex.resolved`
+        union, `addrs` the owned address list or `err` the status (`uv.e_timedout` past the deadline)."""
         k = self.k
-        return self._await(k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port))
+        return self._await(
+            k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", host, port, ms)
+        )
 
     def tcp_connect(self, stream, addrs, i, ms):
         """Connects the fresh TCP `stream` to address `i` of `addrs` (an `ex.addrs`) within `ms` milliseconds: 0,
