@@ -259,6 +259,7 @@ def _objs(e, x):
     x.append(e.impl_interface(e.v("ut"), e.fld(e.v("destructor"), "owner_m"), p("under", _pair_of(e))))
     tagged.bound_type(e, sh, x)
     tagged.elem_impl(e, sh, x)
+    tagged.raw_set_impl(e, sh, x)
     # `impl` gives a declared union its payloads, once.
     x.append(
         e.method_impl(
@@ -340,7 +341,7 @@ def _objs(e, x):
                             type_aspect(e, xx(e), _pair_of(e), a(e, "key")),
                         ),
                     )
-                    for k in ["bind", "initial_bind"]
+                    for k in ["bind", "initial_bind", "set"]
                 ],
             ],
             type_aspect(e, xx(e), _pair_of(e), a(e, "key")),

@@ -11492,6 +11492,11 @@ def module(e):
                         e.not_(in_(e, "mem")),
                         ret_m(e, err_cve(e, loc(e), "cannot assign to a constant global")),
                     ),
+                    # a global holding a value that drops is a raw place
+                    e.if_only(
+                        has_b(e, xx(e), in_(e, "base"), drop_i(e)),
+                        ret_m(e, target_mb.raw_place_refused(e, in_(e, "base"))),
+                    ),
                     e.ret(
                         as_er(
                             e,

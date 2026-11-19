@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/raw-place-test-err-field.atz",
+  "mode": "build_fail"
+}

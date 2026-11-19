@@ -23,8 +23,10 @@ accessors, methods and `match` carry the root (lifetimes' `h_wrap`), that casts 
 could outlive the binding; a host import's argument gets it through values.atz's `plain_i`, and an explicit
 `.raw()` call does: for a field, capture or global typed as the raw pointer whose holder keeps the binding alive),
 and that moves when bound. Dropping, moving or reassigning the binding while a
-borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place is the owned type's
-assignment: the old value is destroyed first. The owned type is an owner type (lifetimes' `owner_m`: its `under`).
+borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
+there: the old value is destroyed first. A plain assignment to a raw place of the owned type (a pointer's element, a
+field of one) is refused: values.atz's `elem_take`/`elem_put` are the operations there. The owned type is an owner
+type (lifetimes' `owner_m`: its `under`).
 An owned binding given a lifetime level (its reference converted to a level reference `L<i>`, lifetimes.atz; a
 leveled type's binding has its declared level from its bind) keeps that level until it is dropped, moved or
 reassigned, where it releases it: refused while a value of a higher level is alive (a reference to the owner
@@ -1493,46 +1495,14 @@ def _owned(e, x):
             ),
         )
     )
-    # Assigning to an owned place reached through a mutable borrow (lifetimes' borrow type delegates here): the
-    # assigned owned value (a temporary or a `move()`) replaces the current one, which is destroyed first.
+    # Assigning to a place of the owned type itself is assigning to a raw place (a pointer's element, a field of
+    # one): refused. An owned binding is assigned through its reference (`oref`), an element in a container's storage
+    # or a place a mutable borrow points at through the borrow (lifetimes' `replace_in_place`).
     x.append(
         e.impl_interface(
             e.v("owned"),
             e.mb.eval_aspect_set(),
-            p(
-                "set",
-                body(
-                    e,
-                    *_assign_checks(e, outer(e), in_(e, "under")),
-                    # The place is computed once: its code runs after the new value's, and its value (a place) is
-                    # read by the destroy and written by the store.
-                    e.let(
-                        "sp",
-                        cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "target"))),
-                    ),
-                    e.let("c2", _destroy_m(e, outer(e), e.v("sp"), cve_t(e))),
-                    _assign_store(e, in_(e, "under"), e.v("sp")),
-                    e.let(
-                        "c12",
-                        cat_m(
-                            e,
-                            e.fld(e.v("br"), "code"),
-                            cve_code(e, a(e, "target")),
-                            cve_t(e),
-                        ),
-                    ),
-                    e.let("c123", cat_m(e, e.v("c12"), e.v("c2"), cve_t(e))),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_no(
-                                e,
-                                cat_m(e, e.v("c123"), cve_code(e, e.v("r")), cve_t(e)),
-                            ),
-                        )
-                    ),
-                ),
-            ),
+            p("set", tm.raw_place_refused(e, outer(e))),
         )
     )
     # An owned value as the element of a compiler container (a dynamic list, array or map) has no owner binding to
@@ -1567,7 +1537,8 @@ def _owned(e, x):
     # An owned value as the element of an ecosystem container (values.atz's element aspect): the container stores
     # the under value. Used in place it is a mutable borrow of its place (usable as the under, assignable with an
     # owned value, which destroys the old one, never bound: the container's accessor gives it the container's
-    # provenance); put, the owned value (moved: a temporary or a binding's reference) is stored as its under value;
+    # provenance); put, the owned value (moved: a temporary or a binding's reference) is put as its under value
+    # (the under's own element put);
     # taken, the stored under value is adopted back into an owned value the caller owns.
     x.append(
         e.impl_interface(
@@ -1588,12 +1559,12 @@ def _owned(e, x):
                     e.let("ov", unwrap_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "cv")), cve_t(e))),
                     e.let("uv", retag_m(e, e.v("ov"), in_(e, "under"), cve_t(e))),
                     e.let("up", retag_m(e, a(e, "place"), in_(e, "under"), cve_t(e))),
+                    # the under's own put: an under that drops (a composite holding owned values) fills its parts'
+                    # places, which hold none
                     e.ret(
-                        const_eval_in(
-                            e,
-                            xx(e),
-                            loc(e),
-                            e.stage(e.mb.set(graft(e, e.v("up")), graft(e, e.v("uv")))),
+                        e.call(
+                            e.lower(e.fld(e.v("values"), "elem_put_fn")),
+                            rec_xl(e, p("place", e.v("up")), p("cv", e.v("uv"))),
                         )
                     ),
                 ),
@@ -1616,7 +1587,10 @@ def _owned(e, x):
             ),
         )
     )
-    # Dropping an owned value held outside a binding (a temporary) destroys it; its loans end.
+    # Dropping an owned value held outside a binding (a temporary) is dropping it bound: the binding's drop destroys
+    # it and drops what the destroy left of the under (a destroy taking the under by value consumes its owned parts,
+    # one borrowing it does not: destroying, then dropping the under whole, would drop those parts twice); its loans
+    # end with the binding.
     x.append(
         e.impl_interface(
             e.v("owned"),
@@ -1625,33 +1599,25 @@ def _owned(e, x):
                 "drop",
                 body(
                     e,
-                    _loans_release(e, outer(e), e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
-                    # the destroy and the under's drop are independent: the errors of both are the drop's
-                    tm.gather_let(e, "__oec"),
-                    tm.part_opt(
-                        e,
-                        "__oec",
-                        "c1",
-                        code_t(e),
-                        lambda fail: [e.let("c1", tm.unwrap_or(e, _destroy_er(e, outer(e), a(e, "cv")), fail))],
-                    ),
-                    tm.part_opt(
-                        e,
-                        "__oec",
-                        "c2",
-                        code_t(e),
-                        lambda fail: [
-                            e.let(
-                                "v",
-                                tm.unwrap_or(e, as_er(e, retag(e, a(e, "cv"), in_(e, "under")), cve_t(e)), fail),
+                    e.let(
+                        "__tb",
+                        unwrap_m(
+                            e,
+                            bim(
+                                e,
+                                e.mb.eval_aspect_bind(),
+                                "bind",
+                                tm.lookup_v(e, xx(e), outer(e), e.mb.eval_aspect_bind()),
+                                rec_xl(e, p("cv", a(e, "cv"))),
                             ),
-                            e.let("c2", tm.unwrap_or(e, drop_value(e, e.v("v")), fail)),
-                        ],
+                            code_t(e),
+                        ),
                     ),
-                    tm.fail_gathered(e, "__oec", fail_result(e, code_t(e))),
-                    tm.part_value(e, "c1"),
-                    tm.part_value(e, "c2"),
-                    e.ret(e.eresult_ok(code_t(e), cat_m(e, e.v("c1"), e.v("c2"), code_t(e)))),
+                    e.let(
+                        "__td",
+                        unwrap_m(e, bim(e, binding_t(e), "drop", e.fld(e.v("__tb"), "binding"), rec_xl(e)), code_t(e)),
+                    ),
+                    e.ret(e.eresult_ok(code_t(e), cat_m(e, e.fld(e.v("__tb"), "code"), e.v("__td"), code_t(e)))),
                 ),
             ),
         )

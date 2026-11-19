@@ -2392,8 +2392,10 @@ def _lborrow(e, x):
             ),
         ],
     )
-    # Assigning through a reference: a mutable use, then the assignment of the place's type: the owner type's when
-    # the under has one (destructor.atz: the old value is destroyed first), else the under type's.
+    # Assigning through a reference: a mutable use, then the place's value replaced. A place whose type drops (the
+    # owner type's when the under has one: destructor.atz's owned values, a dropping union; a composite whose
+    # components drop) holds a value: it is taken out and dropped and the new one put in (`replace_in_place`);
+    # any other place is assigned by the under type's own assignment.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2415,60 +2417,49 @@ def _lborrow(e, x):
                     ),
                     e.let("__u", use_(bk(e, True), cve_t(e), "borrow set")),
                     release_all(),
+                    e.if_only(
+                        has_owned(e, in_(e, "owned")),
+                        e.seq(
+                            *tm.replace_in_place(
+                                e,
+                                retag_m(
+                                    e,
+                                    lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
+                                    e.fld(in_(e, "owned"), "value"),
+                                    cve_t(e),
+                                ),
+                                a(e, "value"),
+                                lambda r: ret_m(e, r),
+                            )
+                        ),
+                    ),
+                    e.if_only(
+                        has_b(e, xx(e), under(), drop_i(e)),
+                        e.seq(
+                            *tm.replace_in_place(
+                                e,
+                                lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
+                                a(e, "value"),
+                                lambda r: ret_m(e, r),
+                            )
+                        ),
+                    ),
                     e.let("us", lookup(e, xx(e), under(), e.mb.eval_aspect_set())),
                     e.if_only(
                         e.not_(e.fld(e.v("us"), "is_some")),
                         ret_m(e, err_cve(e, loc(e), "the value is not assignable")),
-                    ),
-                    e.if_only(
-                        e.not_(has_owned(e, in_(e, "owned"))),
-                        e.seq(
-                            e.let("sv0", lb_deref_m(e, under(), a(e, "target"), cve_t(e))),
-                            ret_m(
-                                e,
-                                bim(
-                                    e,
-                                    e.mb.eval_aspect_set(),
-                                    "set",
-                                    e.fld(e.v("us"), "value"),
-                                    rec_xl(
-                                        e,
-                                        p("target", e.v("sv0")),
-                                        p("value", a(e, "value")),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                    e.let(
-                        "os",
-                        lookup(
-                            e,
-                            xx(e),
-                            e.fld(in_(e, "owned"), "value"),
-                            e.mb.eval_aspect_set(),
-                        ),
-                    ),
-                    e.if_only(
-                        e.not_(e.fld(e.v("os"), "is_some")),
-                        ret_m(e, err_cve(e, loc(e), "the owned value is not assignable")),
-                    ),
-                    e.let(
-                        "sv",
-                        retag_m(
-                            e,
-                            lb_deref_m(e, under(), a(e, "target"), cve_t(e)),
-                            e.fld(in_(e, "owned"), "value"),
-                            cve_t(e),
-                        ),
                     ),
                     e.ret(
                         bim(
                             e,
                             e.mb.eval_aspect_set(),
                             "set",
-                            e.fld(e.v("os"), "value"),
-                            rec_xl(e, p("target", e.v("sv")), p("value", a(e, "value"))),
+                            e.fld(e.v("us"), "value"),
+                            rec_xl(
+                                e,
+                                p("target", lb_deref_m(e, under(), a(e, "target"), cve_t(e))),
+                                p("value", a(e, "value")),
+                            ),
                         )
                     ),
                 ),

@@ -382,6 +382,7 @@ def _objs(e, x):
     x.append(e.impl_interface(e.v("ot"), e.fld(e.v("destructor"), "owner_m"), p("under", in_(e, "pt"))))
     tagged.bound_type(e, sh, x)
     tagged.elem_impl(e, sh, x)
+    tagged.raw_set_impl(e, sh, x)
     self_type(
         e,
         x,
@@ -435,7 +436,7 @@ def _objs(e, x):
                             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),
                         ),
                     )
-                    for k in ["bind", "initial_bind"]
+                    for k in ["bind", "initial_bind", "set"]
                 ],
             ],
             type_aspect(e, xx(e), in_(e, "pt"), a(e, "key")),

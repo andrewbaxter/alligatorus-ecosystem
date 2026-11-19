@@ -830,6 +830,13 @@ def bound_type(e, sh, x):
     )
 
 
+def raw_set_impl(e, sh, x):
+    """The union type's assignment (its dispatch routes `set` here when a payload drops): a place of the union type
+    itself is a raw place (a bound union is assigned through its reference, `uref`; an element in its container's
+    storage through its view; a mutable borrow's place through the borrow): refused (`raw_place_refused`)."""
+    x.append(e.impl_interface(e.v(sh.obj), e.mb.eval_aspect_set(), p("set", tm.raw_place_refused(e, outer(e)))))
+
+
 def elem_impl(e, sh, x):
     """values.atz's element aspect of the union type (its dispatch routes it here when a payload drops): used in
     its container's storage, the element is its view (elem-view.atz: `match` on it borrows the payload in place); put,

@@ -6266,9 +6266,6 @@ def elem_view(e, x):
         """The viewed element's place, as the composite type (with the code of `cv`)."""
         return retag_values(e, cv, in_(e, "under"))
 
-    def values_fn(name, *fields):
-        return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
-
     # The view's place is the element's: its address (values.atz's `addr_i`) is the under's of the place.
     addr_t = e.lower(e.fld(e.v("values"), "addr_i"))
 
@@ -6369,7 +6366,7 @@ def elem_view(e, x):
                             ),
                         ),
                     ),
-                    e.ret(values_fn("elem_use_fn", p("cv", e.v("fp")))),
+                    e.ret(_values_op(e, "elem_use_fn", p("cv", e.v("fp")))),
                 ),
             ),
         )
@@ -6380,54 +6377,7 @@ def elem_view(e, x):
             e.mb.eval_aspect_set(),
             p(
                 "set",
-                body(
-                    e,
-                    # The target's code, the new value's, the old element's drop (taken out of the place), the store.
-                    e.let("pl", place(a(e, "target"))),
-                    e.let("bare", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("pl")))),
-                    e.let("old", unwrap_cve_m(e, values_fn("elem_take_fn", p("cv", e.v("bare"))))),
-                    e.let(
-                        "dc",
-                        unwrap_m(
-                            e,
-                            e.call(
-                                e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("old")))
-                            ),
-                            e.mb.types_cve(),
-                        ),
-                    ),
-                    e.let(
-                        "put",
-                        unwrap_cve_m(
-                            e,
-                            values_fn(
-                                "elem_put_fn",
-                                p("place", e.v("bare")),
-                                p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, a(e, "value")))),
-                            ),
-                        ),
-                    ),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            cv_no(
-                                e,
-                                unwrap_m(
-                                    e,
-                                    code_seq(
-                                        e,
-                                        cve_code(e, e.v("pl")),
-                                        cve_code(e, a(e, "value")),
-                                        cve_code(e, e.v("old")),
-                                        e.v("dc"),
-                                        cve_code(e, e.v("put")),
-                                    ),
-                                    e.mb.types_cve(),
-                                ),
-                            ),
-                        )
-                    ),
-                ),
+                body(e, *replace_in_place(e, place(a(e, "target")), a(e, "value"))),
             ),
         )
     )
@@ -6473,7 +6423,7 @@ def elem_view(e, x):
                             ),
                         ),
                     ),
-                    e.ret(values_fn("elem_use_fn", p("cv", e.v("r")))),
+                    e.ret(_values_op(e, "elem_use_fn", p("cv", e.v("r")))),
                 ),
             ),
         )
@@ -6501,71 +6451,107 @@ def elem_view(e, x):
     )
 
 
-def composite_store_whole(e, xmod):
-    """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
-    whole (the target's `h_set`, `xmod` its module). When a component drops, the target is a memory place (a
-    dropping composite binds part by part) holding a value: as Rust's `*p = v`, the old value there is dropped first
-    (after the target's and the value's code, before the store); storage that holds no value is filled by the
-    element aspect's `put`, never by an assignment."""
+def _values_op(e, name, *fields):
+    """values.atz's host function `name` (an element operation) on `fields`, with the method's `xx` and `loc`."""
+    return e.call(e.lower(e.fld(e.v("values"), name)), e.rec(p("xx", xx(e)), p("loc", loc(e)), *fields))
 
-    def store(target, value):
-        return as_er(
-            e,
-            hf_rec(
-                e,
-                "h_set",
-                e.p("xx", xx(e)),
-                e.p("loc", loc(e)),
-                e.p("mod", xmod),
-                e.p("ty", outer(e)),
-                e.p("self", target),
-                e.p("value", value),
-            ),
-            cve_t(e),
-        )
 
-    def bare(cv):
-        return cv_of(e, code_none(e, loc(e)), cve_value(e, cv))
-
+def replace_in_place(e, target, value, leave=None):
+    """The statements of a `set` aspect (yielding an eresult of cve; the module binds `values`) assigning `value` to
+    `target`, the place of a value of a type that drops which holds one (an element in its container's storage, the
+    place a mutable borrow points at): as Rust's `*p = v`, the target's code, the new value's, the old value taken out
+    of the place (values.atz's `elem_take_fn`) and dropped, the new one put in (`elem_put_fn`, which moves it).
+    `leave(value)` leaves the method with the result (a return by default; `ret_m` inside a statement)."""
+    leave = leave or e.ret
     return [
-        e.if_only(
-            any_elem_drops(e),
-            e.seq(
-                e.let(
-                    "__dold",
+        e.let("__rpl", target),
+        e.let("__rpb", cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("__rpl")))),
+        e.let("__rpo", unwrap_cve_m(e, _values_op(e, "elem_take_fn", p("cv", e.v("__rpb"))))),
+        e.let(
+            "__rpd",
+            unwrap_m(
+                e,
+                e.call(e.mb.eval_drop_value(), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("__rpo")))),
+                e.mb.types_cve(),
+            ),
+        ),
+        e.let(
+            "__rpp",
+            unwrap_cve_m(
+                e,
+                _values_op(
+                    e,
+                    "elem_put_fn",
+                    p("place", e.v("__rpb")),
+                    p("cv", cv_of(e, code_none(e, loc(e)), cve_value(e, value))),
+                ),
+            ),
+        ),
+        leave(
+            ok_cve(
+                e,
+                cv_no(
+                    e,
                     unwrap_m(
                         e,
-                        e.call(
-                            e.mb.eval_drop_value(),
-                            e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("cv", bare(a(e, "target")))),
+                        code_seq(
+                            e,
+                            cve_code(e, e.v("__rpl")),
+                            cve_code(e, value),
+                            cve_code(e, e.v("__rpo")),
+                            e.v("__rpd"),
+                            cve_code(e, e.v("__rpp")),
                         ),
                         e.mb.types_cve(),
                     ),
                 ),
-                e.let("__st", unwrap_cve_m(e, store(bare(a(e, "target")), bare(a(e, "value"))))),
-                ret_m(
-                    e,
-                    ok_cve(
-                        e,
-                        cv_no(
-                            e,
-                            unwrap_m(
-                                e,
-                                code_seq(
-                                    e,
-                                    cve_code(e, a(e, "target")),
-                                    cve_code(e, a(e, "value")),
-                                    e.v("__dold"),
-                                    cve_code(e, e.v("__st")),
-                                ),
-                                e.mb.types_cve(),
-                            ),
-                        ),
-                    ),
-                ),
+            )
+        ),
+    ]
+
+
+def raw_place_refused(e, typ):
+    """eresult(cve): the refusal of a plain assignment to a raw place (memory reached through a pointer: a pointer's
+    element, a field of one, a global) of the type `typ`, whose values drop: nothing tracks whether the place holds a
+    value, so the assignment can neither drop the old one nor know there is none; values.atz's `elem_take` (the old
+    value out, the caller's to drop) and `elem_put` (the new one into a place holding none) are the operations."""
+    return err_cve(
+        e,
+        loc(e),
+        e.cat(
+            e.s("a value of "),
+            ty_desc(e, typ),
+            e.s(
+                " (which drops) cannot be assigned to a raw place: take the old value out with values.elem_take"
+                " and put the new one in with values.elem_put"
             ),
         ),
-        e.ret(store(a(e, "target"), a(e, "value"))),
+    )
+
+
+def composite_store_whole(e, xmod):
+    """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
+    whole (the target's `h_set`, `xmod` its module). When a component drops, the target is a raw place (a dropping
+    composite binds part by part; an element in its container's storage is its view and a mutable borrow's place is
+    replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`)."""
+    return [
+        e.if_only(any_elem_drops(e), ret_m(e, raw_place_refused(e, outer(e)))),
+        e.ret(
+            as_er(
+                e,
+                hf_rec(
+                    e,
+                    "h_set",
+                    e.p("xx", xx(e)),
+                    e.p("loc", loc(e)),
+                    e.p("mod", xmod),
+                    e.p("ty", outer(e)),
+                    e.p("self", a(e, "target")),
+                    e.p("value", a(e, "value")),
+                ),
+                cve_t(e),
+            )
+        ),
     ]
 
 
