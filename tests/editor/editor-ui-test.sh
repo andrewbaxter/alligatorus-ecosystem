@@ -2,7 +2,8 @@
 # Builds editor-ui-test.atz and runs it in the editor host page (tests/tools/editor-host.html) in headless chromium: each
 # control's event must write its value into the document as one undo level, undo must take them back out, and a
 # document present at start must show in the controls. The document doc_ptr hands the host is a copy: it stays as it
-# was when the store changes (an undo level applied) until the next doc_ptr.
+# was when the store changes (an undo level applied) until the next doc_ptr. Stop leaves no heap block live
+# (`heap_live()`, the test platform layer's, platform-browser-heapcheck.atz).
 # Usage: the check of editor-ui-test.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
@@ -15,7 +16,8 @@ cat > "$W/events.json" <<'JSON'
  {"eval": "host.undo(); host.undo(); host.undo(); host.docText()"},
  {"eval": "host.redo(); host.docText()"},
  {"eval": "(() => { const x = host.instance.exports; const m = () => new Uint8Array(x.memory.buffer); const d = new TextDecoder(); const p = x.doc_ptr(), n = x.doc_len(); const before = m().slice(p, p + n); host.pos--; const level = host.levels[host.pos]; const q = x.alloc(level.length); m().set(level, q); x.on_level(q, level.length, 0); const kept = d.decode(m().slice(p, p + n)); const p2 = x.doc_ptr(), n2 = x.doc_len(); host.docs[host.doc] = m().slice(p2, p2 + n2); return [d.decode(before), kept, host.docText()].join('|'); })()"},
- {"eval": "host.errors.length"}]
+ {"eval": "host.errors.length"},
+ {"eval": "host.stop()"}]
 JSON
 got="$(node "../tools/browser.mjs" "$W" --page editor-host.html --until 'host.idle()' --events "$W/events.json")"
 want='eval: "true|0||4"
@@ -25,6 +27,7 @@ eval: 6
 eval: "{\"t\":{\"1\":2,\"2\":7.5}}"
 eval: "{\"t\":{\"1\":2,\"2\":7.5,\"3\":1}}"
 eval: "{\"t\":{\"1\":2,\"2\":7.5,\"3\":1}}|{\"t\":{\"1\":2,\"2\":7.5,\"3\":1}}|{\"t\":{\"1\":2,\"2\":7.5}}"
+eval: 0
 eval: 0'
 if [ "$got" != "$want" ]; then
     echo "FAIL editor-ui-test events: '$got'"; exit 1

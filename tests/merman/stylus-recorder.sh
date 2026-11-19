@@ -2,7 +2,8 @@
 # Builds stylus-recorder.atz and runs it in the editor host page (tests/tools/editor-host.html) in headless chromium: two
 # pen strokes are recorded (two undo levels, two entries of the document's `strokes` section, each with its samples
 # and twelve fields), undo and redo remove and restore the second, the clear button removes both (a third level),
-# the fit button and stop run without errors.
+# the fit button and stop run without errors, and stop leaves no heap block live (`heap_live()`, the test platform
+# layer's, platform-browser-heapcheck.atz).
 # Usage: the check of stylus-recorder.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
@@ -24,7 +25,7 @@ cat > "$W/extra.json" <<'JSON'
 JSON
 python3 -I "../tools/editor-strokes.py" "$W/events.json" "$W/extra.json"
 got="$(node "../tools/browser.mjs" "$W" --page editor-host.html --until 'host.idle()' --events "$W/events.json" | tr '\n' ' ')"
-want='eval: "0|2|1,2|41|12|true|20" eval: true eval: "1" eval: true eval: "1,2" eval: true eval: true eval: "3|0" eval: undefined eval: 0 '
+want='eval: "0|2|1,2|41|12|true|20" eval: true eval: "1" eval: true eval: "1,2" eval: true eval: true eval: "3|0" eval: 0 eval: 0 '
 if [ "$got" != "$want" ]; then
     echo "FAIL stylus-recorder: '$got'"; exit 1
 fi

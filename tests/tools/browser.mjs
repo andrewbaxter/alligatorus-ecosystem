@@ -1,7 +1,7 @@
 // Runs a page in headless chromium over the DevTools protocol: serves DIR over http, opens PAGE (default
 // index.html), waits until UNTIL (an expression, awaited when it is a promise) is truthy, then prints the console
 // messages and uncaught exceptions, and the JSON value of EXPR evaluated in the page (awaited when it is a promise).
-// A condition still false after 60 s fails the run (exit 1).
+// A condition still false after 60 s fails the run (exit 1). The page's wasm instances are `window.wasmInstances`.
 // Usage: node browser.mjs DIR [--page PAGE] [--until UNTIL] [--expr EXPR] [--events FILE] [--shot PNG]
 //   --url URL: open URL (a server already running) instead of DIR's PAGE.
 //   --events FILE: a JSON list of steps run after the wait, each {"pointer": {type, x, y, pressure, tiltX, tiltY,
@@ -123,6 +123,19 @@ listeners.push((msg) => {
 });
 await send("Runtime.enable", {}, sessionId);
 await send("Page.enable", {}, sessionId);
+// every wasm instance the page makes, in order (`window.wasmInstances`): a check reads an app's exports from it (a
+// test app's `heap_live()`, its live heap blocks)
+await send(
+    "Page.addScriptToEvaluateOnNewDocument",
+    {
+        source:
+            "window.wasmInstances = [];" +
+            " for (const f of ['instantiate', 'instantiateStreaming']) { const g = WebAssembly[f];" +
+            " WebAssembly[f] = async (...a) => { const r = await g.apply(WebAssembly, a);" +
+            " window.wasmInstances.push(r instanceof WebAssembly.Instance ? r : r.instance); return r; }; }",
+    },
+    sessionId,
+);
 await send("Page.navigate", { url: url || `http://127.0.0.1:${port}/${page}` }, sessionId);
 
 const evaluate = async (e) => {

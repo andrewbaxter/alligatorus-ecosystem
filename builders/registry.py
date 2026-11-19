@@ -10,8 +10,8 @@ for, one of:
   module of any platform on that architecture imports it (`LIBS`: each library lists its architectures);
 - a target triple (`TRIPLE_*`): the module is one platform's (`OF_TRIPLE`): it uses what only that platform has (its
   platform layer, `PLATFORMS`, an app's C entry point and build, a test app's the triple's test layer when it has one,
-  `PLATFORMS_TEST`: Linux's with a heap balance check; the hosted C library libc-2.42.atz, WASI's or the
-  browser host's imports), and imports the modules of its triple and of its triple's architecture (`ARCH_OF`).
+  `PLATFORMS_TEST`: Linux's and the browser's with a heap balance check; the hosted C library libc-2.42.atz, WASI's
+  or the browser host's imports), and imports the modules of its triple and of its triple's architecture (`ARCH_OF`).
 
 A module importing no llvm target has no build (`FREE`): any module imports it. A module with one build is its name's
 file; one with several (a library portable on both architectures, a test app run on two platforms, the hosted C
@@ -47,10 +47,11 @@ PLATFORMS = {
     TRIPLE_BROWSER: ("web", "platform-browser.atz", "platform_browser"),
 }
 # The test platform layer of a triple, (project, name, builder module): its platform layer with a check of the run
-# (platform-linux-heapcheck.atz: a heap balance check), the layer of every app of the triple but the production apps
-# (`APPS_PRODUCTION`). Its builder takes the triple.
+# (platform-linux-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check), the layer of every app of the
+# triple but the production apps (`APPS_PRODUCTION`). Its builder takes the triple.
 PLATFORMS_TEST = {
     TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
+    TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heapcheck"),
 }
 # The apps that are not tests: they run on their triple's production layer (`PLATFORMS`).
 APPS_PRODUCTION = {"synth-midi-sine.atz", "http-static-uv.atz"}
