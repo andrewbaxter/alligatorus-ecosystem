@@ -6,10 +6,8 @@ from ..target_mb import (
     a,
     body,
     cast_value,
-    code_none,
     const_eval_in,
     const_fn,
-    cv_of,
     cve_type,
     loc,
     ok_cve,
@@ -102,7 +100,7 @@ def object_lets(e, graph, type_handle, field_value, empty):
             xx(e),
             loc(e),
             e.call_m(graph, "type", type_handle),
-            cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+            e.call(e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("fields")))),
         ),
     )
     made = (

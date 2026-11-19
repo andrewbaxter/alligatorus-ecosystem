@@ -728,7 +728,10 @@ def _read_struct(e):
                     xx(e),
                     loc(e),
                     e.v("partial_t"),
-                    cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("nones"))),
+                    e.call(
+                        e.eval_builtin("record_value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("nones"))),
+                    ),
                 ),
             ),
         ),
@@ -948,7 +951,10 @@ def _gen_assemble(e, top):
                         xx(e),
                         loc(e),
                         e.call_m(e.v("codec"), "type", e.v("h")),
-                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                        e.call(
+                            e.eval_builtin("record_value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("fields"))),
+                        ),
                     ),
                 ),
             ),

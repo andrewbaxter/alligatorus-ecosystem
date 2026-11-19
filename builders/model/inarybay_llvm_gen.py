@@ -16,8 +16,6 @@ from ..eco_mb import p
 from ..target_mb import (
     a,
     body,
-    cv_of,
-    code_none,
     errs_t,
     fail_errs,
     fail_ret,
@@ -905,7 +903,10 @@ def scopes(e, top):
                             e.call_m(e.v("codec"), "wstate", e.v("scope")),
                             e.call_m(e.v("codec"), "state", e.v("scope")),
                         ),
-                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                        e.call(
+                            e.eval_builtin("record_value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("fields"))),
+                        ),
                     ),
                 ),
             ),

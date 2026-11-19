@@ -7,7 +7,7 @@ are streamed in order. The crate streams some nesting nodes straight into the ou
 after; those are its optimizations, and give the same bytes as the buffered form made here."""
 
 from ..eco_mb import p
-from ..target_mb import body, cast_value, code_none, code_t, cv_of, graft, loc, unwrap_cve_m, xx
+from ..target_mb import body, cast_value, code_t, graft, loc, unwrap_cve_m, xx
 from .inarybay_dyn_gen import RT, cell_get, cell_set, codec_spec, throw
 from .gen import cf_impl
 from .iby_snip import G, S, args, ib_call, key, lo, lo_key, push_code, ret_code, seq_codes, up
@@ -140,7 +140,10 @@ def scopes(e, L, top):
                         xx(e),
                         loc(e),
                         e.call_m(e.v("codec"), "state", e.v("scope")),
-                        cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("fields"))),
+                        e.call(
+                            e.eval_builtin("record_value"),
+                            e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("fields"))),
+                        ),
                     ),
                 ),
             ),
@@ -341,10 +344,8 @@ def tuple_cv(e, L, ports_expr, st_cv):
             ),
             e.mb.return_to(
                 "__tv",
-                cv_of(
-                    e,
-                    code_none(e, loc(e)),
-                    e.call(e.eval_builtin("record_value"), e.v("__parts")),
+                e.call(
+                    e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("__parts")))
                 ),
             ),
         ),
@@ -361,6 +362,11 @@ def record_cv(e, L, pairs):
         "__rc",
         e.seq(
             *stmts,
-            e.mb.return_to("__rc", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("__rf")))),
+            e.mb.return_to(
+                "__rc",
+                e.call(
+                    e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("__rf")))
+                ),
+            ),
         ),
     )

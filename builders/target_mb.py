@@ -2951,6 +2951,18 @@ def cast_from_self(e):
     return body(e, e.ret(ok_cve(e, a(e, "cv"))))
 
 
+def record_host(e):
+    """The `record` hook's record of parts none of which is the target's own value: the dynamic target's record (a
+    host record of the parts)."""
+    return bim(
+        e,
+        e.mb.eval_target(),
+        "record",
+        e.call(e.eval_builtin("target_dynamic"), e.tup()),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("code", a(e, "code")), p("fields", a(e, "fields"))),
+    )
+
+
 def structural_exits(e):
     return [
         p(
@@ -2995,19 +3007,7 @@ def structural_exits(e):
             ),
         ),
         p("source_value", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
-        p(
-            "record",
-            body(
-                e,
-                e.ret(
-                    cv_of(
-                        e,
-                        a(e, "code"),
-                        e.call(e.eval_builtin("record_value"), a(e, "fields")),
-                    )
-                ),
-            ),
-        ),
+        p("record", body(e, e.ret(record_host(e)))),
     ]
 
 
@@ -5174,7 +5174,7 @@ def composite_exits(e):
     """`eval.target`'s `record`: a literal with a target value among its parts is the target's composite (the other
     parts held in its type); one with none stays the host record."""
 
-    def compose(parts, host):
+    def compose(parts):
         return [
             e.let(
                 "r",
@@ -5189,7 +5189,7 @@ def composite_exits(e):
                 ),
             ),
             e.if_only(e.fld(e.v("r"), "is_some"), ret_m(e, e.fld(e.v("r"), "value"))),
-            e.ret(cv_of(e, a(e, "code"), host)),
+            e.ret(record_host(e)),
         ]
 
     return [
@@ -5197,10 +5197,7 @@ def composite_exits(e):
             "record",
             body(
                 e,
-                *compose(
-                    a(e, "fields"),
-                    e.call(e.eval_builtin("record_value"), a(e, "fields")),
-                ),
+                *compose(a(e, "fields")),
             ),
         ),
     ]

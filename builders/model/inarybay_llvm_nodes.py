@@ -19,7 +19,6 @@ from ..target_mb import (
     a,
     bim,
     body,
-    code_none,
     code_t,
     composite_parts,
     const_eval_in,
@@ -2316,7 +2315,11 @@ def fn_args(e, top):
                     ),
                 ),
                 e.mb.return_to(
-                    "__tv", cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("__parts")))
+                    "__tv",
+                    e.call(
+                        e.eval_builtin("record_value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("__parts"))),
+                    ),
                 ),
             ),
         )
@@ -2330,7 +2333,7 @@ def fn_args(e, top):
     def mode(m, *stmts):
         return e.if_only(e.eq(e.v("mode"), e.int_of(ARG_MODES[m])), e.seq(*stmts))
 
-    rv = cv_of(e, code_none(e, loc(e)), e.call(e.eval_builtin("record_value"), e.v("rf")))
+    rv = e.call(e.eval_builtin("record_value"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("fields", e.v("rf"))))
 
     def params(first, write):
         """Host: the procedure's parameters, the call's elements from `first` on."""
