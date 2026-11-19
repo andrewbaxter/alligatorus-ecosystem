@@ -392,6 +392,7 @@ LINUX = {
         ("http.atz", "http", ()),
         ("http-instrumented.atz", "http", (True,)),
         ("http-test.atz", "test_app", ()),
+        ("http-test-instrumented.atz", "test_app", (APP, True)),
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [

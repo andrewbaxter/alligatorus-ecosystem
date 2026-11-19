@@ -1,17 +1,23 @@
-"""The check of http-test.att (`at test`; $OUT holds the built app): runs the app's server and client against real
-sockets. A Python peer serves the app's client `/data.bin` (1000 bytes, HTTP/1.0 with a Content-Length), `/close`
-(a body running until it closes), `/nosp` (a status line without the space before an empty reason), status lines the
-app refuses (`/bad-digits`, `/low-status`, `/reason-unspaced`) and `/sink` (a 4 MiB body, chunked or by length, read
-late through a small receive buffer so the app's gather write cannot write it at once: 200 when every byte is the
-pattern, twice): `peer done 0`; the app's own client reports `client done 0` and `errors done 0` (its failures
-checked by error kind). Raw requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies
-by length (larger than the app's buffer too: the rest discarded) and chunked (with trailers, an extension after
-whitespace), HEAD, 204, HTTP/1.0 closing, heads split over packets, a long head a byte at a time parsed once (the
-server's `/cost`), and refusals (400 and the connection closed): garbage, a header name with a space, a bad,
-duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another coding, an HTTP/1.1
-request without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk sizes; an
-oversized head is 431; an idle connection, a body stalled past the deadline and one cut by
-EOF are dropped without the server failing; the server exits 0 on SIGTERM."""
+"""The check of http-test.att and http-test-instrumented.att (`at test`; $OUT holds the built app, the argument says
+which: `full` or `cost`): runs the app's server (and client) against real sockets.
+
+`full` (http-test.atz, over the plain http.atz): a Python peer serves the app's client `/data.bin` (1000 bytes,
+HTTP/1.0 with a Content-Length), `/close` (a body running until it closes), `/nosp` (a status line without the space
+before an empty reason), status lines the app refuses (`/bad-digits`, `/low-status`, `/reason-unspaced`) and `/sink`
+(an 8 MiB body, chunked or by length, through a small receive buffer, read only once the app prints `sink pending`:
+its write suspended with the rest copied and its buffer overwritten; 200 when every byte is the pattern, twice):
+`peer done 0`; the app's own client reports `client done 0` and `errors done 0` (its failures checked by error
+kind). Raw requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies by length (larger
+than the app's buffer too: the rest discarded) and chunked (with trailers, an extension after whitespace), HEAD, 204,
+HTTP/1.0 closing, heads split over packets and refusals (400 and the connection closed): garbage, a header name with
+a space, a bad, duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another coding,
+an HTTP/1.1 request without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk
+sizes; an oversized head is 431; an idle connection, a body stalled past the deadline and one cut by EOF are dropped
+without the server failing.
+
+`cost` (http-test-instrumented.atz, the server alone over http-instrumented.atz): a long head arriving a byte at a
+time is parsed once (the server's `/cost`). Either server exits 0 on SIGTERM (its heap balanced: the test platform
+layer's check)."""
 
 import os
 import shutil
@@ -26,6 +32,9 @@ import threading
 import time
 
 OUT = os.environ["OUT"]
+# what the app is: "full" (http-test.atz: the server and the client) or "cost" (http-test-instrumented.atz: the server
+# alone, with `/cost`)
+MODE = sys.argv[1]
 TIMEOUT_MS = 1500
 fails = []
 
@@ -118,14 +127,23 @@ CLOSE_BODY = b"until the peer closes\n"
 # the length of the head sent a byte at a time (the app's buffer holds 16384)
 COST_HEAD = 16000
 DATA = bytes(i % 251 for i in range(1000))
-# what the app writes to `/sink` (test_app.SINK_LEN bytes, byte i is i % 251), the peer's receive buffer while it
-# reads it, and how long the peer waits before reading (the app's socket fills meanwhile)
-SINK_LEN = 4 * 1024 * 1024 + 1
+# what the app writes to `/sink` (test_app.SINK_LEN bytes, byte i is i % 251) and the peer's receive buffer while it
+# reads it: the peer reads a body only once the app prints `sink pending` (its write suspended with the rest copied,
+# its buffer overwritten), released per line to the peer through `sink_pending`
+SINK_LEN = 8 * 1024 * 1024 + 1
 SINK = bytes(i % 251 for i in range(251)) * (SINK_LEN // 251) + bytes(i % 251 for i in range(SINK_LEN % 251))
 SINK_RCVBUF = 4096
-SINK_WAIT = 0.3
+sink_pending = threading.Semaphore(0)
 # what each `/sink` request ended as: whether its body was the pattern
 sinks = []
+
+
+def tcp_wmem_max():
+    """The most a TCP socket's send buffer grows to (net.ipv4.tcp_wmem's maximum)."""
+    with open("/proc/sys/net/ipv4/tcp_wmem") as f:
+        return int(f.read().split()[2])
+
+
 STATUS_LINES = {
     b"/bad-digits": b"HTTP/1.1 2x0 OK",
     b"/low-status": b"HTTP/1.1 099 Low",
@@ -155,8 +173,11 @@ class Peer(socketserver.BaseRequestHandler):
         return out
 
     def sink(self, head):
-        """The body of a `/sink` request, read late, and whether it is the pattern."""
-        time.sleep(SINK_WAIT)
+        """The body of a `/sink` request, read once the app's `sink pending` arrived, and whether it is the
+        pattern."""
+        if not sink_pending.acquire(timeout=30):
+            sinks.append("no sink pending")
+            return b"HTTP/1.1 500 Wrong\r\nContent-Length: 0\r\n\r\n"
         if b"transfer-encoding: chunked" in head.lower():
             body = b""
             while True:
@@ -241,40 +262,11 @@ def dropped(port, data, what, eof):
     )
 
 
-root = tempfile.mkdtemp(prefix="http-test-")
-app = root + "-app"
-shutil.copy(os.path.join(OUT, "app"), app)
-os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR)
-peer = PeerServer(("127.0.0.1", 0), Peer)
-peer_port = peer.server_address[1]
-threading.Thread(target=peer.serve_forever, daemon=True).start()
-dead_port = free_port()
-
-proc = subprocess.Popen(
-    [app],
-    cwd=root,
-    env={**os.environ, "PEER_PORT": str(peer_port), "DEAD_PORT": str(dead_port), "HTTP_TIMEOUT_MS": str(TIMEOUT_MS)},
-    stdout=subprocess.PIPE,
-)
-lines = []
-listening = threading.Event()
-done = threading.Event()
-
-
-def pump():
-    for line in proc.stdout:
-        lines.append(line.decode())
-        if line.startswith(b"listening on"):
-            listening.set()
-        if line.startswith(b"errors done"):
-            done.set()
-
-
-threading.Thread(target=pump, daemon=True).start()
-try:
-    check(listening.wait(10), "the server prints listening")
-    port = int(lines[0].split()[-1]) if lines else 0
-
+def full(port):
+    """The checks of http-test.atz: the raw requests, then what its client reports."""
+    # the sink bodies cannot sit in the socket buffers whole: the app's send buffer at its largest and the peer's
+    # receive buffer (the kernel doubles what is set, and admits about as much again) hold less
+    check(SINK_LEN > tcp_wmem_max() + 4 * SINK_RCVBUF, "the sink body exceeds the socket buffers")
     # keep-alive: two requests on one connection, then pipelined ones
     with connect(port) as s:
         s.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
@@ -459,23 +451,6 @@ try:
         st, h, b = s.response()
         check(st == 200 and b == b"hello\n", "a head over several packets: %r" % st)
 
-    # a long head arriving a byte at a time (in at least 250 separate sends): parsed once, each position searched for
-    # the terminator at most once (the server's `x-cost`: codec runs, positions searched), whatever the reads were
-    pad = b"X-Pad: " + b"p" * (COST_HEAD - 64) + b"\r\n"
-    head = b"GET /cost HTTP/1.1\r\nHost: x\r\n" + pad + b"\r\n"
-    with connect(port) as s:
-        s.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        for i in range(len(head)):
-            s.sendall(head[i : i + 1])
-            if i % 64 == 63:
-                time.sleep(0.001)
-        st, h, b = s.response()
-        cost = [int(x) for x in h.get("x-cost", "-1 -1").split()]
-        check(
-            st == 200 and cost[0] == 1 and 0 <= cost[1] <= len(head),
-            "a %d-byte head a byte at a time: one parse, at most one look per byte: %r %r" % (len(head), st, cost),
-        )
-
     # a body stalled past the deadline, and one cut by the peer's EOF: dropped, the server running on
     dropped(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc", "a stalled body", False)
     dropped(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc", "a body cut by EOF", True)
@@ -495,7 +470,68 @@ try:
     check("client done 0\n" in lines, "the client's checks pass: %r" % client_lines)
     check("peer done 0\n" in lines, "the client's checks against the peer pass: %r" % client_lines)
     check("errors done 0\n" in lines, "the client's failures have their kinds: %r" % client_lines)
-    check(sinks == [True, True], "the sink bodies arrived whole: %r" % sinks)
+    check(sinks == [True, True], "the sink bodies arrived whole, from the write's copy: %r" % sinks)
+
+
+def cost(port):
+    """The check of http-test-instrumented.atz (the server alone): what parsing a slow sender's head costs."""
+    # a long head arriving a byte at a time (in at least 250 separate sends): parsed once, each position searched for
+    # the terminator at most once (the server's `x-cost`: codec runs, positions searched), whatever the reads were
+    pad = b"X-Pad: " + b"p" * (COST_HEAD - 64) + b"\r\n"
+    head = b"GET /cost HTTP/1.1\r\nHost: x\r\n" + pad + b"\r\n"
+    with connect(port) as s:
+        s.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for i in range(len(head)):
+            s.sendall(head[i : i + 1])
+            if i % 64 == 63:
+                time.sleep(0.001)
+        st, h, b = s.response()
+        cost = [int(x) for x in h.get("x-cost", "-1 -1").split()]
+        check(
+            st == 200 and cost[0] == 1 and 0 <= cost[1] <= len(head),
+            "a %d-byte head a byte at a time: one parse, at most one look per byte: %r %r" % (len(head), st, cost),
+        )
+
+
+root = tempfile.mkdtemp(prefix="http-test-")
+app = root + "-app"
+shutil.copy(os.path.join(OUT, "app"), app)
+os.chmod(app, os.stat(app).st_mode | stat.S_IXUSR)
+peer = PeerServer(("127.0.0.1", 0), Peer)
+peer_port = peer.server_address[1]
+threading.Thread(target=peer.serve_forever, daemon=True).start()
+dead_port = free_port()
+
+proc = subprocess.Popen(
+    [app],
+    cwd=root,
+    env={**os.environ, "PEER_PORT": str(peer_port), "DEAD_PORT": str(dead_port), "HTTP_TIMEOUT_MS": str(TIMEOUT_MS)},
+    stdout=subprocess.PIPE,
+)
+lines = []
+listening = threading.Event()
+done = threading.Event()
+
+
+def pump():
+    for line in proc.stdout:
+        lines.append(line.decode())
+        if line.startswith(b"listening on"):
+            listening.set()
+        if line.startswith(b"errors done"):
+            done.set()
+        if line == b"sink pending\n":
+            sink_pending.release()
+
+
+threading.Thread(target=pump, daemon=True).start()
+try:
+    check(listening.wait(10), "the server prints listening")
+    port = int(lines[0].split()[-1]) if lines else 0
+    if MODE == "cost":
+        cost(port)
+    else:
+        full(port)
     check(proc.poll() is None, "the server still runs")
     proc.send_signal(signal.SIGTERM)
     try:

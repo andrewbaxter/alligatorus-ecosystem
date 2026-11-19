@@ -6,7 +6,8 @@
   },
   "check": [
     "python3",
-    "http-test.py"
+    "http-test.py",
+    "full"
   ],
   "timeout": 180000
 }
