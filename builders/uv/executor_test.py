@@ -5,8 +5,9 @@ tasks interleave: `ticker` prints `tick <i>` every 100 ms three times and sets a
 regular file) and a missing file (`fs_open` yields the owned file or the status; a file closes when dropped). The
 event is owned by `main` and cloned for each task that uses it. All print through the executor's stdout. The exit
 status is what `run` returns (0: every task completed) plus the failed checks. ERR_RET and ERR_THROW spawn a
-coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending: each must
-fail to compile."""
+coroutine that returns a value or throws, ERR_PENDING moves a buffer out while a read into it is pending, ERR_BORROW
+spawns a coroutine handed a mutable borrow of a local of `main` (its frame by value, made by `new`, would hold the
+address of the local past it: refused there): each must fail to compile."""
 
 from ..llvm.kit import Kit
 from ..eco_mb import p
@@ -16,6 +17,7 @@ from . import tasks
 ERR_RET = "err_ret"
 ERR_THROW = "err_throw"
 ERR_PENDING = "err_pending"
+ERR_BORROW = "err_borrow"
 
 
 def module(e, mode=APP):
@@ -166,6 +168,12 @@ def module(e, mode=APP):
         )
         tasks.coro(e, k, top, "bad", ["n"], "throw_fn_t", e.seq(e.call(k.lof("llvm", "throw"), v("n"))))
         spawns.append(tasks.spawn(e, k, "bad", i32(1)))
+    if mode == ERR_BORROW:
+        top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
+        top.append(e.let("i32_mut", e.call(e.fld(v("lt"), "mut_type"), v("t_i32"))))
+        top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
+        tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
+        spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
     body = e.seq(
         k.set(fails(), i32(0)),
         let("ev", io.ex("event_new", e.tup())),

@@ -64,7 +64,6 @@ LIB_NAMES = [
     "headers_new",
     "bytes_new",
     *COROUTINES,
-    *[name + "_frame_p" for name in COROUTINES],
     "conn_new",
     "keep_alive",
     "text_eq",

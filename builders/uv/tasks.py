@@ -102,25 +102,10 @@ class Io:
         return e.if_else(k.ge(now, dl), k.num(0, "t_u64"), k.sub(dl, now))
 
     def await_co(self, name, *args):
-        """The coroutine dependency `name` (a module-level binding, `<name>_frame_p` its frame pointer type, as
-        http.atz's library yields them) awaited on `args`: a `new` frame awaited in place, its result."""
+        """The coroutine dependency `name` (a module-level binding, as http.atz's library yields them) awaited in place
+        on `args` (its `call`: a borrow passed is lent for the await), its result."""
         e = self.e
-        k = self.k
-        fr = "__" + name
-        label = "__aw_" + name
-        return e.mb.labeled(
-            label,
-            e.seq(
-                e.let(fr, e.call(k.lof(name, "new"), e.tup(*args))),
-                e.mb.return_to(
-                    label,
-                    e.call(
-                        k.lof(name, "await"),
-                        e.call(k.lof("llvm", "addr_of"), e.rec(p("value", e.v(fr)), p("to", k.lo(name + "_frame_p")))),
-                    ),
-                ),
-            ),
-        )
+        return e.call(self.k.lof(name, "call"), e.tup(*args) if len(args) != 1 else args[0])
 
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""

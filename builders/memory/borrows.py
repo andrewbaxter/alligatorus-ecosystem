@@ -7,7 +7,9 @@ destructor.atz's owned types) the reference reads as the under and `owned` names
 reference is the owner type's assignment). Every binding of a borrow is a root in the tracker (the module's `tracker`
 set); a reference loaded from a root, and everything reached from it through fields (`delegate_field`), element
 accessors and methods (`lmeth`, kinds from values.atz's `mkind_i`) and `match` (`lunion`), carries the root, its
-generation and the path down from it, and holds a reservation of its place while it is a value (`h_wrap`, `h_use`). A
+generation and the path down from it, and holds a reservation of its place while it is a value (`h_wrap`, `h_use`).
+Passed to a call, it is held as a borrow at its parameter's kind until the call has all its arguments (values.atz's
+`arg_i`): a call's argument borrows coexist, so two overlapping ones of which one is mutable are refused. A
 reference to an owned thing refuses to convert to its plain under (the plain value could outlive the borrow); only a
 host import's argument gets it, through values.atz's `plain_i`, and an explicit `.raw()` call (`braw`). The hooks
 `h_use`, `h_wrap`, `h_cat` and the helpers here that build calls to them are shared with destructor.atz, which binds the
@@ -959,6 +961,20 @@ def root_drop_er(e, gen, id_, what):
 def root_drop_m(e, gen, id_, what, ret_inner):
     """Statement value: the tracker's check that root binding `id_` may be dropped, moved or reassigned (`what`)."""
     return unwrap_m(e, root_drop_er(e, gen, id_, what), ret_inner)
+
+
+def escape_refused(e, typ):
+    """values.atz's `escape` of a tracked reference of type `typ`: the error (a frame made by a coroutine's `new` or
+    `init` would hold the borrow for as long as the frame lives, which nothing bounds)."""
+    return e.eresult_err(
+        e.tup(),
+        a(e, "loc"),
+        e.cat(
+            e.s("borrow: a coroutine frame made by new or init can be spawned or stored, so it cannot hold this "),
+            ty_desc(e, typ),
+            e.s(": await the coroutine in place (its call), which lends the borrow for the await"),
+        ),
+    )
 
 
 def plain_refused(e, owned, under):
@@ -1928,6 +1944,19 @@ def _lborrow(e, x):
                     )
                     for aid in ["leaves_id", "plain_id"]
                 ],
+                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below) and is held
+                # for a call it is an argument of (`arg_i`)
+                *[
+                    (
+                        and_b(
+                            e,
+                            e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
+                            has_origin(e, in_(e, "origin")),
+                        ),
+                        e.opt_some(e.mb.types_aspect(), outer(e)),
+                    )
+                    for aid in ["escape_id", "arg_id"]
+                ],
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
                 *[
                     (
@@ -2252,6 +2281,69 @@ def _lborrow(e, x):
                         ty_desc(e, e.fld(in_(e, "owned"), "value")),
                         e.s(": return an owned value (move() it out) or a borrow of a parameter"),
                     ),
+                ),
+            ),
+        )
+    )
+    # Kept past the call it is passed to (a coroutine frame by value, which can be spawned or stored): nothing
+    # bounds how long its root would stay borrowed. Awaiting the coroutine in place lends it for the await instead.
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "escape_i"),
+            p("escape", escape_refused(e, outer(e))),
+        )
+    )
+    # An argument of a call: a borrow of its place at its kind, registered for the call (checked against the live
+    # borrows, the call's earlier arguments' among them), ended once the call has all its arguments.
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "arg_i"),
+            p(
+                "arg_hold",
+                body(
+                    e,
+                    e.let("id", e.call_m(tr(e), "next_id", e.tup())),
+                    e.let(
+                        "__b",
+                        unwrap_m(
+                            e,
+                            e.call_m(
+                                tr(e),
+                                "borrow",
+                                e.rec(
+                                    p("loc", loc(e)),
+                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                    p("root", origin_root(e, in_(e, "origin"))),
+                                    p("path", in_(e, "path")),
+                                    p("kind", in_(e, "kind")),
+                                    p("id", e.v("id")),
+                                ),
+                            ),
+                            e.mb.types_int_box(),
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(e.mb.types_int_box(), e.v("id"))),
+                ),
+            ),
+            p(
+                "arg_release",
+                body(
+                    e,
+                    e.let(
+                        "__n",
+                        e.call_m(
+                            tr(e),
+                            "unborrow",
+                            e.rec(
+                                p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                p("root", origin_root(e, in_(e, "origin"))),
+                                p("id", a(e, "id")),
+                            ),
+                        ),
+                    ),
+                    e.ret(e.int_of(0)),
                 ),
             ),
         )

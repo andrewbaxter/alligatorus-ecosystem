@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/reborrow-test-err-init.atz",
+  "mode": "build_fail"
+}

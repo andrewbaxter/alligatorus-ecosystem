@@ -12517,6 +12517,8 @@ def module(e):
         "ladep",
         "lsuspend_t",
         "lawait_t",
+        "lcall_t",
+        "lco_in_t",
         "lthrow_t",
     ]:
         defs.append(e.p(obj + "_new", e.fld(e.v(obj), "new")))

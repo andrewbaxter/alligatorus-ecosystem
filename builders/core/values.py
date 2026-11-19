@@ -32,6 +32,16 @@ Aspects on types (looked up through the type's aspect dispatch):
   leaves the function; a borrow's type (destructor.atz's reference to a bound owned value, lifetimes.atz's borrows
   of one) refuses with the error naming what it was borrowed from: its origin is a local of that function, dropped
   as it returns.
+- `escape_i`: `escape({xx, loc}) -> eresult(())`, asked by a target of an argument passed as a reference parameter of
+  a function that keeps it past the call (a coroutine frame by value: its `new` and `init`, a frame that can be
+  spawned or stored); a reference into the borrow tracker (lifetimes.atz's borrow with a root, destructor.atz's
+  reference to an owned binding) refuses: nothing bounds how long the frame holds it. An awaited call lends it
+  instead.
+- `arg_i`: a reference passed as a call's argument, converted to its parameter: `arg_hold({xx, loc}) -> eresult(int)`
+  registers a borrow of its place at its kind for the call's duration (an error when a live borrow conflicts, the
+  call's earlier arguments' among them: every argument borrow of one call coexists), yielding its id;
+  `arg_release({xx, id}) -> int` ends it once the call has all its arguments (nothing else runs before it returns).
+  Answered by a reference into the borrow tracker (lifetimes.atz's borrow with a root).
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -62,13 +72,14 @@ Host functions: `elem_use_fn({xx, loc, cv})`, `elem_put_fn({xx, loc, place, cv})
 cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a plain place's operation for a
 type without it; `retag_value({xx, loc, cv, type}) -> cve`, the runtime value of `cv` viewed as `type`, the dynamic
 target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
-`is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value.
+`is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
+eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow).
 
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `plain_id`, `mkind_id`, `deref_id`, `under_id`, `addr_id`,
-`parts_id`, `loans_id`) are exported for type dispatch tables.
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `plain_id`, `mkind_id`, `deref_id`,
+`under_id`, `addr_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
 from .. import target_mb as tm
@@ -444,6 +455,29 @@ def module(e):
     def_iface(
         e,
         top,
+        "escape_i",
+        (
+            "escape",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))),
+            e.call(e.mb.types_eresult(), e.tup()),
+        ),
+        id_name="escape_id",
+    )
+    def_iface(
+        e,
+        top,
+        "arg_i",
+        (
+            "arg_hold",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e))),
+            e.call(e.mb.types_eresult(), e.mb.types_int_box()),
+        ),
+        ("arg_release", e.rec(p("xx", xx_t(e)), p("id", int_t(e))), int_t(e)),
+        id_name="arg_id",
+    )
+    def_iface(
+        e,
+        top,
         "plain_i",
         (
             "plain",
@@ -683,6 +717,70 @@ def module(e):
             e.ret(e.fld(e.v("__ln"), "v")),
         ),
     )
+    # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
+    # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, type, id})` ends it.
+    eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
+    fn_def(
+        e,
+        top,
+        "values",
+        "arg_hold",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("type", e.mb.eval_type())),
+        eres_int,
+    )
+    arg_i = e.lower(e.fld(e.v("arg_i"), "type"))
+    fn_impl(
+        e,
+        top,
+        "arg_hold",
+        body(
+            e,
+            e.if_only(
+                e.fld(lookup(e, xx(e), a(e, "type"), arg_i), "is_some"),
+                ret_m(
+                    e,
+                    bim(
+                        e,
+                        arg_i,
+                        "arg_hold",
+                        e.fld(lookup(e, xx(e), a(e, "type"), arg_i), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e))),
+                    ),
+                ),
+            ),
+            e.ret(e.eresult_ok(e.mb.types_int_box(), e.int_of(-1))),
+        ),
+    )
+    fn_def(
+        e,
+        top,
+        "values",
+        "arg_release",
+        e.rec(p("xx", xx_t(e)), p("type", e.mb.eval_type()), p("id", int_t(e))),
+        int_t(e),
+    )
+    fn_impl(
+        e,
+        top,
+        "arg_release",
+        body(
+            e,
+            e.if_only(
+                e.not_(e.eq(a(e, "id"), e.int_of(-1))),
+                ret_m(
+                    e,
+                    bim(
+                        e,
+                        arg_i,
+                        "arg_release",
+                        e.fld(lookup(e, xx(e), a(e, "type"), arg_i), "value"),
+                        e.rec(p("xx", xx(e)), p("id", a(e, "id"))),
+                    ),
+                ),
+            ),
+            e.ret(e.int_of(0)),
+        ),
+    )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -831,6 +929,8 @@ def module(e):
         p("zero_i", e.fld(e.v("zero_i"), "type")),
         p("ident_i", e.fld(e.v("ident_i"), "type")),
         p("leaves_i", e.fld(e.v("leaves_i"), "type")),
+        p("escape_i", e.fld(e.v("escape_i"), "type")),
+        p("arg_i", e.fld(e.v("arg_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
@@ -858,6 +958,8 @@ def module(e):
         p("zero_id", e.v("zero_id")),
         p("ident_id", e.v("ident_id")),
         p("leaves_id", e.v("leaves_id")),
+        p("escape_id", e.v("escape_id")),
+        p("arg_id", e.v("arg_id")),
         p("plain_id", e.v("plain_id")),
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
@@ -880,6 +982,8 @@ def module(e):
         p("retag_value", e.v("retag_value")),
         p("is_runtime_value", e.v("is_runtime_value")),
         p("loans_end", e.v("loans_end")),
+        p("arg_hold", e.v("arg_hold")),
+        p("arg_release", e.v("arg_release")),
     ]
     top.append(e.ret(e.rec(*exported)))
     return top

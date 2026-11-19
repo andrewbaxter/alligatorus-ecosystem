@@ -149,6 +149,7 @@ from .borrows import (
     dispatch,
     drop_value,
     empty_path,
+    escape_refused,
     is_lb_over,
     is_owner_over,
     lb,
@@ -1727,6 +1728,15 @@ def _olev(e, x):
 
 def _oref(e, x):
     br_t = e.mb.types_bind_result()
+    # Kept past a call (values.atz's `escape_i`: a coroutine frame by value), it would keep the binding borrowed for
+    # as long as the frame lives.
+    x.append(
+        e.impl_interface(
+            e.v("oref"),
+            e.fld(e.v("values"), "escape_i"),
+            p("escape", escape_refused(e, outer(e))),
+        )
+    )
     # A reference is the borrow itself (values.atz's `leaves_i`): a target refuses to return one from a function.
     x.append(
         e.impl_interface(
@@ -1848,7 +1858,7 @@ def _oref(e, x):
                         e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
-                    for aid in ["leaves_id", "plain_id", "view_id"]
+                    for aid in ["leaves_id", "escape_id", "plain_id", "view_id"]
                 ],
                 lunion_dispatch(
                     e,
