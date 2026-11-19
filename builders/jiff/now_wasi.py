@@ -32,7 +32,7 @@ def _bodies(k):
             cell = ptr_at(e, k.cast(k.data("ns"), "t_u64_p"), e.n(0))
             reading = k.union("n_system_clock_reading", "nanos", k.wrap(cell, "i64"))
             return k.block(
-                *k.fresh_bytes("ns", k.n(8, "i32")),
+                *k.fresh_bytes("ns", k.n(8, "usize")),
                 k.call("wasi_clock_time_get", k.n(clock_id, "u32"), k.n(1, "u64"), k.cast(k.data("ns"), "t_u64_p")),
                 k.leave(wrap(reading)),
             )

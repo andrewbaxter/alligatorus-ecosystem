@@ -152,14 +152,19 @@ class Code:
         return self.e.mb.as_(self.e.b(value), self.t("i1"))
 
     def byte(self, view, i):
-        """The byte `i` (an i32) of the `str` `view` (an expression thunk), as an i32."""
+        """The byte `i` (a usize) of the `str` `view` (an expression thunk), as an i32."""
         return self.e.mb.as_(self.e.call_m(view(), "at", i), self.t("i32"))
 
     def length(self, view):
-        return self.wrap(self.e.fld(view(), "len"), "i32")
+        return self.e.fld(view(), "len")
+
+    def count(self, n):
+        """The byte count `n` a successful `read`/`readlink` returned (an `isize`, ssize_t: non-negative once the -1
+        failure is excluded) as a `usize`: the one conversion from C's signed count, lossless there."""
+        return self.wrap(n, "usize")
 
     def str_of(self, ptr, n):
-        """The `str` over `n` (an i32) bytes at the `ptr(u8)` `ptr`."""
+        """The `str` over `n` (a usize) bytes at the `ptr(u8)` `ptr`."""
         return self.e.mb.as_(self.e.tup(ptr, n), self.lo("str_of"))
 
     def text_dep(self, name):
@@ -171,16 +176,16 @@ class Code:
         return self.e.mb.field(self.e.call(self.lo(name), self.e.tup()), self.e.n(0))
 
     def fresh_bytes(self, name, n):
-        """Statements binding `name` to a new owned byte vec of `n` (an i32) zero bytes (freed when the binding
+        """Statements binding `name` to a new owned byte vec of `n` (a usize) zero bytes (freed when the binding
         drops)."""
         e = self.e
         return [e.let(name, e.call(self.lo("bytes_new"), e.tup())), e.call_m(e.v(name), "zeroed", n)]
 
     def head(self, name, n):
-        """Statements binding `out` to a new owned byte vec of the first `n` (an i32) bytes of the byte vec binding
+        """Statements binding `out` to a new owned byte vec of the first `n` (a usize) bytes of the byte vec binding
         `name` (its sub-slice appended)."""
         e = self.e
-        sub = e.call_m(e.call_m(e.v(name), "slice", e.tup()), "sub", e.tup(self.n(0, "i32"), n))
+        sub = e.call_m(e.call_m(e.v(name), "slice", e.tup()), "sub", e.tup(self.n(0, "usize"), n))
         return [e.let("out", e.call(self.lo("bytes_new"), e.tup())), e.call_m(e.v("out"), "extend", sub)]
 
     def data(self, name):
@@ -260,13 +265,13 @@ def c_path(k, name):
     path = lambda: e.v("path")  # noqa: E731
     return [
         e.let(name, e.call(k.lo("bytes_new"), e.tup())),
-        e.let("ci", k.n(0, "i32")),
+        e.let("ci", k.n(0, "usize")),
         k.loop(
             "cpath",
             k.if_(k.ge(e.v("ci"), k.length(path)), k.brk("cpath")),
             k.if_(k.eq(k.byte(path, e.v("ci")), k.n(0, "i32")), k.leave(k.none("bytes_buf"))),
             e.call_m(e.v(name), "push", e.call_m(path(), "at", e.v("ci"))),
-            e.mb.set(e.v("ci"), k.add(e.v("ci"), k.n(1, "i32"))),
+            e.mb.set(e.v("ci"), k.add(e.v("ci"), k.n(1, "usize"))),
         ),
         e.call_m(e.v(name), "push", k.n(0, "u8")),
     ]
@@ -282,7 +287,7 @@ def _libc_bodies(k):
             k.if_(k.is_null(e.v("p")), k.leave(k.union("n_system_env_reading", "unset"))),
             e.let("n", k.libc("strlen", e.v("p"))),
             e.let("tz", e.call(k.lo("bytes_new"), e.tup())),
-            e.call_m(e.v("tz"), "extend", k.str_of(e.v("p"), k.wrap(e.v("n"), "i32"))),
+            e.call_m(e.v("tz"), "extend", k.str_of(e.v("p"), e.v("n"))),
             k.leave(k.union("n_system_env_reading", "value", e.v("tz"))),
         )
 
@@ -293,7 +298,7 @@ def _libc_bodies(k):
             e.let("fd", k.libc("open", k.data("cp"), k.n(k.libc_consts.o_rdonly | k.libc_consts.o_cloexec, "i32"))),
             k.if_(k.lt(e.v("fd"), k.n(0, "i32")), k.leave(k.none("bytes_buf"))),
             e.let("buf", e.call(k.lo("bytes_new"), e.tup())),
-            *k.fresh_bytes("chunk", k.n(READ_CHUNK, "i32")),
+            *k.fresh_bytes("chunk", k.n(READ_CHUNK, "usize")),
             k.loop(
                 "read",
                 e.let("got", k.libc("read", e.v("fd"), k.cast(k.data("chunk"), "t_pv"), k.n(READ_CHUNK, "usize"))),
@@ -308,7 +313,7 @@ def _libc_bodies(k):
                     e.v("buf"),
                     "extend",
                     e.call_m(
-                        e.call_m(e.v("chunk"), "slice", e.tup()), "sub", e.tup(k.n(0, "i32"), k.wrap(e.v("got"), "i32"))
+                        e.call_m(e.v("chunk"), "slice", e.tup()), "sub", e.tup(k.n(0, "usize"), k.count(e.v("got")))
                     ),
                 ),
             ),

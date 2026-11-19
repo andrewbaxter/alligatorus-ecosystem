@@ -19,7 +19,9 @@ Exports, by the spec's names (spec.py):
 - `str_t`, `str_of` (slice-llvm.atz's `slice(u8)`: the text), `bytes_t`, `bytes_mut`, `bytes_new`
   (vec-llvm.atz's `vec(u8)`: the buffer a printer appends to, borrowed mutably), `t_u8`.
 
-The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`.
+The abstract prims are the target's `i8 i16 i32 i64`, `f64` and `i1` (bool); an i128 is llvm's own `i128`. The core's
+text and byte positions and lengths are i64 (every kit's); a view's or buffer's are the triple's `usize`, which the
+kit functions convert to and from (wrapping, the core's positions being within the view).
 
 Text (spec.KIT_TYPES): a `text` is a `str`, read directly (binary data, `bytes`, is a `str` too, taken as itself
 by the exported functions), and a `sink` is a `bytes_mut`, the caller's buffer
@@ -58,8 +60,9 @@ PRIMS = {"i8": "i8", "i16": "i16", "i32": "i32", "i64": "i64", "f64": "f64", "bo
 
 # The i128 representation (spec.REPRS): llvm's own `i128`.
 REPR = "native"
-# The target prims the kit binds (`t_<prim>`).
-BOUND_PRIMS = sorted(set(PRIMS.values()) | {"i128"})
+# The target prims the kit binds (`t_<prim>`): the abstract prims', llvm's `i128` and the triple's `usize` (the type
+# of a slice's or vec's length and index: a kit function converts the core's i64 positions to it).
+BOUND_PRIMS = sorted(set(PRIMS.values()) | {"i128", "usize"})
 
 
 class Body:
@@ -77,6 +80,9 @@ class Body:
         if spec.is_kit_type(prim):
             return self._lo("t_" + prim)
         return self._lo("t_" + PRIMS[prim])
+
+    def usize(self):
+        return self._lo("t_usize")
 
     def struct(self, name):
         return self._lo("s_" + name)
@@ -286,10 +292,10 @@ def _text_setup(e, out):
 
 def _tzdb_setup(e, out):
     """Binds TZDB_BINDINGS into the setup block `out`: a `tzdb` is the record of `str` views on the kit's data
-    (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(i32)`, four per name:
+    (`_tzdb_data`), the names' bytes, the TZif data's and the index (a `slice(usize)` of positions, four per name:
     tzdb_module.flat_lets)."""
     lib = e.v("lib")
-    out.append(e.let("tzdb_index_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_i32"))))
+    out.append(e.let("tzdb_index_r", e.call(e.fld(e.v("slice"), "type"), e.v("t_usize"))))
     out.append(e.let("tzdb_index_of", e.fld(e.v("tzdb_index_r"), "of")))
     out.append(e.let("t_tzdb", e.call(e.fld(lib, "record_declare"), e.s("jiff_tzdb"))))
     fields = e.rec(p("names", e.v("t_text")), p("data", e.v("t_bytes")), p("index", e.fld(e.v("tzdb_index_r"), "type")))
@@ -301,7 +307,7 @@ def _tzdb_setup(e, out):
 TZDB_DATA = [
     ("names", "tzdb_name_bytes", "u8", "str_of"),
     ("data", "tzdb_data_bytes", "u8", "str_of"),
-    ("index", "tzdb_index", "i32", "tzdb_index_of"),
+    ("index", "tzdb_index", "usize", "tzdb_index_of"),
 ]
 
 
@@ -324,7 +330,8 @@ def _kit_body(e, body, f):
         return e.call_m(x, "wrap", body.prim(prim))
 
     def index(name):
-        return wrap(v(name), "i32")
+        """The core's i64 position parameter `name` as the view's usize index."""
+        return e.call_m(v(name), "wrap", body.usize())
 
     def length(name):
         return wrap(e.fld(v(name), "len"), "i64")
@@ -335,12 +342,12 @@ def _kit_body(e, body, f):
     def sub(t):
         return [e.ret(e.call_m(v(t), "sub", e.tup(index("start"), index("end"))))]
 
-    def i32(n):
-        return e.mb.as_(e.n(n), body.prim("i32"))
+    def usize(n):
+        return e.mb.as_(e.n(n), body.usize())
 
     def tzdb_at(k):
         """The name `i`'s entry `k` in a `tzdb`'s index (kit.tzdb_entry)."""
-        return e.call_m(e.fld(v("db"), "index"), "at", kit.tzdb_entry(e, index("i"), k, i32))
+        return e.call_m(e.fld(v("db"), "index"), "at", kit.tzdb_entry(e, index("i"), k, usize))
 
     def tzdb_view(field, k):
         return [e.ret(e.call_m(e.fld(v("db"), field), "sub", e.tup(tzdb_at(k), tzdb_at(k + 1))))]
@@ -355,7 +362,7 @@ def _kit_body(e, body, f):
 
     def tzdb_data(field, values, _, of):
         """The field `field` of the record of views: the view on the data `values` (`_tzdb_data`)."""
-        n = e.mb.as_(e.lower(e.v(values + "_n")), body.prim("i32"))
+        n = e.mb.as_(e.lower(e.v(values + "_n")), body.usize())
         return p(field, e.mb.as_(e.tup(e.call(e.lower(e.v(values + "_dep")), e.tup()), n), e.lower(e.v(of))))
 
     bodies = {
@@ -372,7 +379,7 @@ def _kit_body(e, body, f):
         ],
         "sink_len": lambda: [e.ret(length("w"))],
         "tzdb_len": lambda: [
-            e.ret(wrap(e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), i32(kit.TZDB_STRIDE)), "i64"))
+            e.ret(wrap(e.mb.operator_div(e.fld(e.fld(v("db"), "index"), "len"), usize(kit.TZDB_STRIDE)), "i64"))
         ],
         "tzdb_name": lambda: tzdb_view("names", kit.TZDB_NAME),
         "tzdb_tzif": lambda: tzdb_view("data", kit.TZDB_TZIF),

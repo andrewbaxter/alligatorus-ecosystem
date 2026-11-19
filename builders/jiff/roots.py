@@ -196,7 +196,7 @@ class NativeBody:
         if name not in self.fixtures:
             self.fixtures.append(name)
         e = self.e
-        n = e.mb.as_(e.n(len(spec.FIXTURES[name])), self.prim("i32"))
+        n = e.mb.as_(e.n(len(spec.FIXTURES[name])), e.lower(e.fld(e.v("lib"), "usize")))
         return e.mb.as_(e.tup(e.call(e.lower(e.v("fx_" + name)), e.tup()), n), self._jl("str_of"))
 
     def string(self, value):

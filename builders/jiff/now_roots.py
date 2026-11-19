@@ -51,7 +51,7 @@ def _native(e, now_file):
         e.tup(
             e.mb.as_(e.n(1), t("i32")),
             tm.conv(e, t("ptr_cast"), data, lo("t_pv")),
-            e.call_m(e.fld(v("out"), "len"), "wrap", t("usize")),
+            e.fld(v("out"), "len"),
         ),
     )
     stmts = [e.ret(e.mb.labeled("main", e.seq(*report, written, e.mb.return_to("main", e.mb.as_(e.n(0), t("i32"))))))]

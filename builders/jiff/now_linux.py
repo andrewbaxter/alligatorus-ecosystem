@@ -39,7 +39,7 @@ def _bodies(k):
         def timespec():
             reading = k.union("n_system_clock_reading", "timespec", _system_time(k, field(0), k.wrap(field(1), "i32")))
             return k.block(
-                *k.fresh_bytes("ts", k.n(16, "i32")),
+                *k.fresh_bytes("ts", k.n(16, "usize")),
                 k.libc("clock_gettime", k.n(clock_id, "i32"), k.cast(k.data("ts"), "t_pv")),
                 k.leave(wrap(reading)),
             )
@@ -50,16 +50,16 @@ def _bodies(k):
         return k.block(k.leave(k.union("n_system_zone_default_kind", "path", k.text_dep("jiff_c_localtime"))))
 
     def read_link():
-        got = lambda: k.wrap(e.v("got"), "i32")  # noqa: E731
+        got = lambda: k.count(e.v("got"))  # noqa: E731
         return k.block(
             *now_native.c_path(k, "cp"),
-            e.let("cap", k.n(LINK_CAPACITY, "i32")),
+            e.let("cap", k.n(LINK_CAPACITY, "usize")),
             e.let("buf", e.call(k.lo("bytes_new"), e.tup())),
             e.let("got", k.n(0, "isize")),
             k.loop(
                 "link",
                 e.call_m(e.v("buf"), "zeroed", e.v("cap")),
-                e.mb.set(e.v("got"), k.libc("readlink", k.data("cp"), k.data("buf"), k.wrap(e.v("cap"), "usize"))),
+                e.mb.set(e.v("got"), k.libc("readlink", k.data("cp"), k.data("buf"), e.v("cap"))),
                 k.if_(k.lt(e.v("got"), k.n(0, "isize")), k.leave(k.none("bytes_buf"))),
                 k.if_(k.lt(got(), e.v("cap")), k.brk("link")),
                 e.mb.set(e.v("cap"), k.add(e.v("cap"), e.v("cap"))),
