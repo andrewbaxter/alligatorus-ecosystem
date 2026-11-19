@@ -6,7 +6,6 @@ check panics, failing the build).
 
 The err module throws, from its top level, a collector holding a failure, which must fail the build."""
 
-
 ERR_THROW = "err_throw"
 
 

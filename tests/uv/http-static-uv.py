@@ -197,7 +197,7 @@ try:
     check(all(r[0] == 200 and r[2] == big for r in results), "16 concurrent downloads")
 
     time.sleep(3.5)
-    ticks = [l for l in lines if re.fullmatch(r"\d\d:\d\d:\d\d UTC\n", l)]
+    ticks = [ln for ln in lines if re.fullmatch(r"\d\d:\d\d:\d\d UTC\n", ln)]
     check(len(ticks) >= 3, "the time prints every second: %r" % lines[-6:])
     check(len(ticks) == len(lines) - 1, "stdout holds only the listening line and times: %r" % lines)
     check(proc.poll() is None, "the server still runs")

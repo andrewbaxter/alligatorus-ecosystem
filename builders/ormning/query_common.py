@@ -430,7 +430,10 @@ def insert_build(L, intro, conflict):
     tfield)`: the statements of a set `on_conflict` (the let `oc`)."""
     e = L.e
     q, c, pth, rc = L.a(0), L.a(1), L.a(2), L.a(3)
-    g = lambda f: L.g(q, "get_" + f)
+
+    def g(f):
+        return L.g(q, "get_" + f)
+
     info = e.v("info")
 
     def tfield(f):
@@ -939,7 +942,6 @@ def exports_fields(L, f, t, group, user_prims):
 
 def exports_frames(L, f, t, group):
     """`exports` entries: the window frame constructors."""
-    e = L.e
     return [
         p("frame_type", group("frame_type", ["groups", "range", "rows"])),
         p("frame_exclude", group("frame_exclude", ["current_row", "group", "no_others", "ties"])),
@@ -1018,7 +1020,6 @@ def exports_version(L, f, t, group):
 
 def exports_ops(L, f, t, group, binops, orders, prefix_ops):
     """`exports` entries: the operator and order enums."""
-    e = L.e
     return [
         p("binop", group("binop", [t_ for t_, _ in binops])),
         p("prefix_op", group("prefix_op", [t_ for t_, _, _ in prefix_ops])),

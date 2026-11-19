@@ -631,12 +631,15 @@ def field_case(L, ctx, path, scope, qualified):
     e = L.e
     v = e.v("v")
     b = L.mk("binding", p("id", e.fld(v, "field_id")), p("table_id", e.fld(v, "table_id")))
-    outer_rev = lambda name, *stmts: L.range_(
-        L.g(ctx, "outer_len"),
-        name + "j",
-        e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
-        *stmts,
-    )
+
+    def outer_rev(name, *stmts):
+        return L.range_(
+            L.g(ctx, "outer_len"),
+            name + "j",
+            e.let(name, L.get(L.g(ctx, "outer"), L.sub(L.sub(L.g(ctx, "outer_len"), L.int_(1)), e.v(name + "j")))),
+            *stmts,
+        )
+
     return e.seq(
         e.let("name", b),
         L.cell("found", L.call("scope_get", e.tup(scope, e.v("name")))),
@@ -869,7 +872,7 @@ def prefix_case(L, ctx, path, scope, seg):
 
 def in_array_check(L, ctx, path):
     """`in` over an array: the element types `rt` of the array operand `rb` checked against `lb`'s."""
-    e, mb = L.e, L.mb
+    e = L.e
     return [
         e.let("rt", L.new_list("bt")),
         L.each(

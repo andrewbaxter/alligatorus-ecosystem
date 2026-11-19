@@ -83,7 +83,17 @@ def module(e):
     # `show_fields(x)` prints a str made of the projections of two unbound call results (each into a buffer of its
     # own: the second's growth would move the first's text)
     extra = []
-    k.dep(extra, "show", ["x"], ["t_f64"], "t_void", fresh(), e.let("ft", f64_text(v("x"))), line(e, k, v("ft")), parsed_line(v("ft")))
+    k.dep(
+        extra,
+        "show",
+        ["x"],
+        ["t_f64"],
+        "t_void",
+        fresh(),
+        e.let("ft", f64_text(v("x"))),
+        line(e, k, v("ft")),
+        parsed_line(v("ft")),
+    )
     k.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", fresh(), parsed_line(v("s")))
     k.dep(
         extra,

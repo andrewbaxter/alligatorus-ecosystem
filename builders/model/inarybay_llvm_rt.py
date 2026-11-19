@@ -115,7 +115,10 @@ def types(e, x):
                 e.fld(e.v("lib"), "struct"),
                 e.rec(
                     p("name", e.s("iby.scratch")),
-                    p("fields", e.tup(e.call(e.fld(e.v("lib"), "field"), e.rec(p("key", e.s("w")), p("ty", e.v("t_i64")))))),
+                    p(
+                        "fields",
+                        e.tup(e.call(e.fld(e.v("lib"), "field"), e.rec(p("key", e.s("w")), p("ty", e.v("t_i64"))))),
+                    ),
                 ),
             ),
         )
@@ -211,7 +214,10 @@ def _bodies(e):
         bytes go through memory), and `t`, its address as a byte pointer."""
         return [
             e.let("tm", e.call(e.lower(e.fld(e.v("values"), "zero")), lo(e, "t_scratch"))),
-            e.let("t", e.call(e.lower(e.fld(e.v("lib"), "addr_of")), e.rec(p("value", e.v("tm")), p("to", lo(e, "t_pu8"))))),
+            e.let(
+                "t",
+                e.call(e.lower(e.fld(e.v("lib"), "addr_of")), e.rec(p("value", e.v("tm")), p("to", lo(e, "t_pu8")))),
+            ),
         ]
 
     def f_get(fty, pty, size):

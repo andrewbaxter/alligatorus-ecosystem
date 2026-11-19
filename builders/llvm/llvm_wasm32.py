@@ -57,28 +57,31 @@ def module(e):
         e,
         x,
         "c_import_t",
-        tm.body(e, e.ret(
-            e.call(
-                lo("llvm", "h_extern_t"),
-                e.rec(
-                    # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
-                    p("name", e.cat(e.s('"'), a(e, "module"), e.s("."), a(e, "name"), e.s('"'))),
-                    p("ty", a(e, "ty")),
-                    p("libs", e.list_new(str_(e))),
-                    p(
-                        "attrs",
-                        e.cat(
-                            e.s(' "wasm-import-module"="'),
-                            a(e, "module"),
-                            e.s('" "wasm-import-name"="'),
-                            a(e, "name"),
-                            e.s('"'),
+        tm.body(
+            e,
+            e.ret(
+                e.call(
+                    lo("llvm", "h_extern_t"),
+                    e.rec(
+                        # quoted: an import's name may hold characters a bare symbol cannot (`Node.textContent=`)
+                        p("name", e.cat(e.s('"'), a(e, "module"), e.s("."), a(e, "name"), e.s('"'))),
+                        p("ty", a(e, "ty")),
+                        p("libs", e.list_new(str_(e))),
+                        p(
+                            "attrs",
+                            e.cat(
+                                e.s(' "wasm-import-module"="'),
+                                a(e, "module"),
+                                e.s('" "wasm-import-name"="'),
+                                a(e, "name"),
+                                e.s('"'),
+                            ),
                         ),
+                        p("meta", e.list_new(lo("llvm", "meta_other_t"), import_meta)),
                     ),
-                    p("meta", e.list_new(lo("llvm", "meta_other_t"), import_meta)),
-                ),
-            )
-        )),
+                )
+            ),
+        ),
     )
     tm.const_factory(
         e,
@@ -109,15 +112,18 @@ def module(e):
         e,
         x,
         "export_host_fn",
-        tm.body(e, e.ret(
-            e.call(
-                lo("llvm", "export_attrs_fn"),
-                e.rec(
-                    *[p(k, a(e, k)) for k, _ in fn_fields],
-                    p("attrs", e.cat(e.s('"wasm-export-name"="'), a(e, "name"), e.s('"'))),
-                ),
-            )
-        )),
+        tm.body(
+            e,
+            e.ret(
+                e.call(
+                    lo("llvm", "export_attrs_fn"),
+                    e.rec(
+                        *[p(k, a(e, k)) for k, _ in fn_fields],
+                        p("attrs", e.cat(e.s('"wasm-export-name"="'), a(e, "name"), e.s('"'))),
+                    ),
+                )
+            ),
+        ),
     )
     # `host_imports(meta)`: the imports among a render's metadata (the module made each one's value a map of two
     # strings)

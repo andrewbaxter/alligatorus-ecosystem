@@ -88,9 +88,7 @@ class Kit:
         callable): `apps.lifetime_func_deps`."""
         e = self.e
         out.extend(
-            lifetime_func_deps(
-                e, e.v("llvm"), e.v("lifetimes"), name, params, param_types, ret, self.fn_body(stmts)
-            )
+            lifetime_func_deps(e, e.v("llvm"), e.v("lifetimes"), name, params, param_types, ret, self.fn_body(stmts))
         )
 
     def tuple_t(self, names):

@@ -86,7 +86,10 @@ def _formats_functions(e, f):
     v = e.fld(e.v("arg"), "value")
     cx = e.fld(e.v("arg"), "context")
     L = Lib(e, QUAL, "inarybay_formats_test")
-    n = lambda x, t_: e.mb.as_(e.n(x), t_)
+
+    def n(x, t_):
+        return e.mb.as_(e.n(x), t_)
+
     # websocket: each extended length variant widens its length to the u64 payload length, and narrows it back
     f.func(
         "ws_u16_widen_read",

@@ -129,7 +129,10 @@ class Case:
 
     def long_(self, n):
         e, mb = self.e, self.mb
-        lg = lambda v: mb.as_(e.n(v), mb.types_long())
+
+        def lg(v):
+            return mb.as_(e.n(v), mb.types_long())
+
         if -(1 << 53) <= n <= (1 << 53):
             return lg(n)
         return mb.operator_add(mb.operator_mul(lg(n >> 32), lg(1 << 32)), lg(n & 0xFFFFFFFF))

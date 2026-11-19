@@ -210,9 +210,7 @@ def _helpers(L):
         "byte",
         "int",
         "byte",
-        lambda: [
-            L.ret(e.call(e.fld(e.v("arg"), "wrap"), mb.types_byte()))
-        ],
+        lambda: [L.ret(e.call(e.fld(e.v("arg"), "wrap"), mb.types_byte()))],
     )
     L.func(
         "put_uleb",
@@ -658,7 +656,7 @@ def _order(L):
 
 
 def _mappings(L):
-    e, mb = L.e, L.mb
+    e = L.e
 
     def vlq(x):
         return e.call(e.lower(e.fld(e.v("srcmap"), "vlq")), x)

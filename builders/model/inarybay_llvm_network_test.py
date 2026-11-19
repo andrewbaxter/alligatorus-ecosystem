@@ -38,9 +38,16 @@ CASES = {k: v for k, v in inarybay_network.CASES.items() if k not in ("http_requ
 def functions(e):
     f = LlvmFns(e, QUAL)
     s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
-    u8 = lambda x: f.n(x, "u8")
-    u16 = lambda x: f.n(x, "u16")
-    i32 = lambda x: f.n(x, "i32")
+
+    def u8(x):
+        return f.n(x, "u8")
+
+    def u16(x):
+        return f.n(x, "u16")
+
+    def i32(x):
+        return f.n(x, "i32")
+
     # ethernet: the UDP payload length (the UDP length less its 8 byte header), and back
     f.func(
         "minus8_read",

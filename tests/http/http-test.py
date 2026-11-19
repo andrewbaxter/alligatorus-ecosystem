@@ -182,7 +182,12 @@ try:
         st, h, b = s.response()
         check(b == b"POST /echo\nHost: x\nTransfer-Encoding: chunked\nabcde", "echo of a chunked body: %r" % b)
         # a chunked body split over packets
-        for part in [b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n", b"wx", b"yz\r\n0\r\n", b"\r\n"]:
+        for part in [
+            b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n",
+            b"wx",
+            b"yz\r\n0\r\n",
+            b"\r\n",
+        ]:
             s.sendall(part)
             time.sleep(0.05)
         st, h, b = s.response()

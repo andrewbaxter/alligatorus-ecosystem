@@ -85,7 +85,7 @@ SELECT_BODY_FIELDS = [
 
 
 def declare(L):
-    e, mb = L.e, L.mb
+    e = L.e
     declare_constructors(L)
     L.enum("res_count", [t for t, _ in RES_COUNTS])
     L.record("returning", [("e", "expr"), ("rename", ("opt", "str"))])
@@ -2116,7 +2116,7 @@ def declare_statements(L):
 
 
 def declare_builders(L):
-    e, mb = L.e, L.mb
+    e = L.e
 
     def add_order(obj):
         L.method(

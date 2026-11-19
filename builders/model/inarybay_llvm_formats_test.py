@@ -28,7 +28,10 @@ def crc32(f, bytes_expr):
     """The crate's crc32 (crate_tests/src/lib.rs) of the borrowed bytes `bytes_expr`, as a valued block."""
     e = f.e
     c, i, bb = e.v("__crc_c"), e.v("__crc_i"), e.v("__crc_b")
-    u32 = lambda x: f.n(x, "u32")
+
+    def u32(x):
+        return f.n(x, "u32")
+
     step = e.mb.set(
         c,
         e.if_else(
@@ -56,8 +59,13 @@ def crc32(f, bytes_expr):
 def functions(e):
     f = LlvmFns(e, QUAL)
     s, v, cx = f.arg("inputs"), f.arg("value"), f.arg("context")
-    u8 = lambda x: f.n(x, "u8")
-    u64 = lambda x: f.n(x, "u64")
+
+    def u8(x):
+        return f.n(x, "u8")
+
+    def u64(x):
+        return f.n(x, "u64")
+
     # tcp / ipv4: the options length from the header length in 32-bit words, and back
     f.func(
         "tcp_opts_len_read",

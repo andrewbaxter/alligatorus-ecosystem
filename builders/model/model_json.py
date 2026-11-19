@@ -962,10 +962,18 @@ def _read_union(e):
     variant chains are `gen_read_tag` (a name alone) and `gen_read_tagged` (a name and the payload's first
     event)."""
     pv = graft(e, e.v("p"))
-    by_name = lambda name_expr: _gen(e, "gen_read_tag", _lo(e, "h"), name_expr)
-    by_name_payload = lambda name_expr, ev_expr: _gen(e, "gen_read_tagged", _lo(e, "h"), pv, name_expr, ev_expr)
+
+    def by_name(name_expr):
+        return _gen(e, "gen_read_tag", _lo(e, "h"), name_expr)
+
+    def by_name_payload(name_expr, ev_expr):
+        return _gen(e, "gen_read_tagged", _lo(e, "h"), pv, name_expr, ev_expr)
+
     expect_end = _expect(e, _next(e, pv), "object_end", "the end of the object")
-    text = lambda x: _op(e, "text", x)
+
+    def text(x):
+        return _op(e, "text", x)
+
     tagged = e.match_of(
         graft(e, e.v("ev")),
         "__x",
@@ -1231,7 +1239,9 @@ def _gen_read_ref(e, top):
     first event."""
     pv = graft(e, e.v("p"))
     ev = graft(e, e.v("ev"))
-    text = lambda b: _op(e, "text", b)
+
+    def text(b):
+        return _op(e, "text", b)
 
     def read_ref(ref_bind, ev_expr, nested=False):
         return _gen(e, "gen_read_ref", _lo(e, ref_bind), pv, ev_expr, _true(e) if nested else _false(e))
@@ -1296,18 +1306,22 @@ def _gen_read_ref(e, top):
             ),
         ),
     )
+
     # the map key from its text: a string key as it is, else the key value parsed from it as JSON
-    string_key = lambda k: k
-    other_key = lambda k: e.mb.labeled(
-        "__kv",
-        e.seq(
-            e.let("__p2", _op(e, "parser_of", k)),
-            e.let("__e4", _next(e, e.v("__p2"))),
-            e.let("__kval", _gen(e, "gen_read_ref", _lo(e, "kref"), e.v("__p2"), e.v("__e4"), _false(e))),
-            _gen(e, "gen_expect_end", e.v("__p2")),
-            e.mb.return_to("__kv", e.v("__kval")),
-        ),
-    )
+    def string_key(k):
+        return k
+
+    def other_key(k):
+        return e.mb.labeled(
+            "__kv",
+            e.seq(
+                e.let("__p2", _op(e, "parser_of", k)),
+                e.let("__e4", _next(e, e.v("__p2"))),
+                e.let("__kval", _gen(e, "gen_read_ref", _lo(e, "kref"), e.v("__p2"), e.v("__e4"), _false(e))),
+                _gen(e, "gen_expect_end", e.v("__p2")),
+                e.mb.return_to("__kv", e.v("__kval")),
+            ),
+        )
 
     def map_read(key_value):
         return scalar(

@@ -188,7 +188,8 @@ def module(e, part="test"):
             top.append(e.let(info + "_new", e.call_m0(e.v(info), "new")))
         top.append(e.let(f"bytes_{name}_new", e.call_m0(e.v("bytes_" + name), "new")))
 
-    ibl = lambda n: e.lower(e.fld(e.v("ibl"), n))
+    def ibl(n):
+        return e.lower(e.fld(e.v("ibl"), n))
 
     def same(var, hex_):
         """Whether the byte vec `var` holds the bytes of `hex_`."""

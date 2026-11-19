@@ -311,35 +311,49 @@ def synthetic():
     unit1 = _unit(
         _files_line_strp(line_strs, [SOURCE, "other.c"]),
         _set_address(0x10)
-        + bytes([4]) + enc_uleb(0)  # set_file 0
-        + bytes([3]) + enc_sleb(4)  # advance_line to 5
+        + bytes([4])
+        + enc_uleb(0)  # set_file 0
+        + bytes([3])
+        + enc_sleb(4)  # advance_line to 5
         + bytes([1])  # copy
         + _special(3, 2)
         + _special(0, -1)
-        + bytes([5]) + enc_uleb(7)  # set_column (skipped)
+        + bytes([5])
+        + enc_uleb(7)  # set_column (skipped)
         + bytes([8])  # const_add_pc
         + _special(1, 0)
-        + bytes([9]) + (0x123).to_bytes(2, "little")  # fixed_advance_pc
-        + bytes([3]) + enc_sleb(-6)  # line 0
+        + bytes([9])
+        + (0x123).to_bytes(2, "little")  # fixed_advance_pc
+        + bytes([3])
+        + enc_sleb(-6)  # line 0
         + bytes([1])
-        + bytes([3]) + enc_sleb(30)
-        + bytes([2]) + enc_uleb(200)  # advance_pc
+        + bytes([3])
+        + enc_sleb(30)
+        + bytes([2])
+        + enc_uleb(200)  # advance_pc
         + bytes([1])
-        + bytes([4]) + enc_uleb(1)  # the other file
+        + bytes([4])
+        + enc_uleb(1)  # the other file
         + _special(2, 1)
-        + bytes([0]) + enc_uleb(2) + bytes([0x80, 9])  # an unknown extended opcode
-        + bytes([4]) + enc_uleb(0)
+        + bytes([0])
+        + enc_uleb(2)
+        + bytes([0x80, 9])  # an unknown extended opcode
+        + bytes([4])
+        + enc_uleb(0)
         + _special(4, 3)
         + END_SEQUENCE,
     )
     unit2 = _unit(
         _files_string([SOURCE]),
         _set_address(0x4)
-        + bytes([4]) + enc_uleb(0)
-        + bytes([3]) + enc_sleb(1000)
+        + bytes([4])
+        + enc_uleb(0)
+        + bytes([3])
+        + enc_sleb(1000)
         + bytes([1])
         + _special(0xC, -2)  # the first unit's first row's address
-        + bytes([2]) + enc_uleb(0x2000)
+        + bytes([2])
+        + enc_uleb(0x2000)
         + bytes([1])
         + END_SEQUENCE,
     )
@@ -415,7 +429,11 @@ def module(e):
                         e.to_str(e.fld(e.v("s"), "id")),
                         e.s(","),
                         e.fld(e.v("s"), "name"),
-                        *[x for f in ["start", "payload", "content", "end"] for x in (e.s(","), e.to_str(e.fld(e.v("s"), f)))],
+                        *[
+                            x
+                            for f in ["start", "payload", "content", "end"]
+                            for x in (e.s(","), e.to_str(e.fld(e.v("s"), f)))
+                        ],
                     ),
                 ),
             ),
@@ -475,14 +493,19 @@ def module(e):
         ),
         e.let(
             "built",
-            e.call(lib("build"), e.mb.as_(e.rec(p("wasm", e.v("syn")), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t"))),
+            e.call(
+                lib("build"),
+                e.mb.as_(e.rec(p("wasm", e.v("syn")), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t")),
+            ),
         ),
         check("synthetic map", e.fld(e.v("built"), "map"), e.s(ref_map(syn))),
         e.let(
             "real",
             e.call(
                 lib("build"),
-                e.mb.as_(e.rec(p("wasm", _byte_list(e, real)), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t")),
+                e.mb.as_(
+                    e.rec(p("wasm", _byte_list(e, real)), p("source", e.s(SOURCE)), p("url", e.s(URL))), lib("input_t")
+                ),
             ),
         ),
         check("real map", e.fld(e.v("real"), "map"), e.s(real_map)),

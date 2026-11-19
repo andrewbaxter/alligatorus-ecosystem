@@ -41,7 +41,10 @@ class Case:
     def expr(self, x):
         e, mb = self.e, self.mb
         kind = x[0]
-        ex = lambda name, arg: e.call(self.lib("expr", name), arg)
+
+        def ex(name, arg):
+            return e.call(self.lib("expr", name), arg)
+
         nums = {
             "i16": mb.builtin("types", "short"),
             "i32": mb.types_int(),
@@ -94,8 +97,13 @@ class Case:
     def query_expr(self, x):
         e, mb = self.e, self.mb
         kind = x[0]
-        ex = lambda name, arg: e.call(self.lib("expr", name), arg)
-        boolv = lambda b: mb.as_(e.b(b), mb.types_bool())
+
+        def ex(name, arg):
+            return e.call(self.lib("expr", name), arg)
+
+        def boolv(b):
+            return mb.as_(e.b(b), mb.types_bool())
+
         if kind == "field":
             return ex("field", self.fv(x[1], x[2]))
         if kind == "fref":
@@ -353,14 +361,17 @@ class Case:
         out = [self.log(e.dstr("== " + name))]
         out += self.version(ops, "v")
         out.append(e.let("qr", e.call(self.lib("build_query"), e.tup(e.v("v"), self.query(spec)))))
-        typed = lambda label, item: self.log(
-            e.cat(
-                e.dstr(label),
-                e.fld(e.v(item), "name"),
-                e.dstr(": "),
-                e.call(self.lib("type_debug"), e.fld(e.v(item), "type")),
+
+        def typed(label, item):
+            return self.log(
+                e.cat(
+                    e.dstr(label),
+                    e.fld(e.v(item), "name"),
+                    e.dstr(": "),
+                    e.call(self.lib("type_debug"), e.fld(e.v(item), "type")),
+                )
             )
-        )
+
         out.append(
             e.match_of(
                 e.v("qr"),

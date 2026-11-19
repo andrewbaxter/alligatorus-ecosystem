@@ -12,6 +12,7 @@ lays numbers out."""
 LIMBS = 176
 LOG10_2 = 0.30102999566398114
 
+
 def bigint(t, x):
     """The big-integer dependencies over limb blocks (a count, then `LIMBS` u32 limbs, lowest first):
     `bg_zero(a)`, `bg_set(a, n: i64)` (a u64 value), `bg_copy(dst, src)`, `bg_mul(a, m: u32)`, `bg_shl(a, bits)`,
