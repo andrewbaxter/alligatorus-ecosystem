@@ -106,18 +106,25 @@ def field(e, base, key_var):
 def throw(e, kind, fields=(), offset=None):
     """In a snippet: throws the codec's error of `kind` (its payload `fields`, (name, expression) pairs) at the node
     whose id the host local `nid` holds (a C string dependency), `offset` a usize expression, the input position
-    (none: a write error, `writing` set and the offset 0)."""
+    (None: a write error, its offset `none`)."""
     payload = e.mb.as_(e.rec(*[p(n, x) for n, x in fields]), M(e, "ekp_" + kind)) if ERROR_KINDS[kind] else e.tup()
     err = e.mb.as_(
         e.rec(
             p("kind", e.call(M(e, "ek_" + kind), payload)),
             p("node", e.mb.field(e.call(lo(e, "nid"), e.tup()), e.n(0))),
-            p("offset", usize(e, e.n(0)) if offset is None else offset),
-            p("writing", e.mb.as_(e.b(offset is None), M(e, "t_i1"))),
+            p("offset", position(e, offset)),
         ),
         M(e, "err_t"),
     )
     return e.call(LIB(e, "throw"), err)
+
+
+def position(e, offset):
+    """In a snippet: the input position `offset` (a usize expression) as the error's and a node function's
+    `offset`: `some` of it, `none` for None (writing: a writer has no input position)."""
+    if offset is None:
+        return e.call(M(e, "ou_none"), e.tup())
+    return e.call(M(e, "ou_some"), offset)
 
 
 def bytes_new(e):
@@ -634,7 +641,6 @@ def build(e, top):
                 ),
             ),
         ),
-        e.let("bref", e.call_m0(e.call_m0(c, "bytes"), "ref")),
         e.let("btype", e.call_m0(e.call_m0(c, "bytes"), "type")),
         # a procedure's reader `{value, pos}` from the input (`__data`, `__end`) at `__pos0` and writer appending its
         # value to `__out0`, each taking the parameters after those (by name, a borrow of each value). A dependency
@@ -718,8 +724,8 @@ def build(e, top):
             ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
             None,
         ),
-        # the functions: a top level scope's reader `{value, pos}` from a byte vec borrowed from `at` and writer
-        # appending the value to a byte vec; a procedure's reader and writer (parameters after those)
+        # the functions: a top level scope's reader `{value, pos}` from a borrowed byte slice and writer appending the
+        # value to a byte vec; a procedure's reader and writer (parameters after those)
         e.foreach(
             e.fld(e.v("schema"), "tops"),
             "s",
@@ -746,9 +752,9 @@ def build(e, top):
                                             e,
                                             lib("h_func_dep"),
                                             e.cat(e.s("iby_read_"), e.fld(e.v("cfg"), "prefix")),
-                                            ["__iby_src", "__iby_at"],
-                                            fn_throws([e.v("bref"), lib("usize")], e.v("res_t")),
-                                            _gen_body(e, "gen_read_top", e.v("__iby_src"), e.v("__iby_at")),
+                                            ["__iby_src"],
+                                            fn_throws([e.lower(e.v("src_t"))], e.v("res_t")),
+                                            _gen_body(e, "gen_read_top", e.v("__iby_src")),
                                         ),
                                     ),
                                 ),
@@ -1775,9 +1781,8 @@ def values(e, top):
 
 
 def tops(e, top):
-    """`gen_read_top((codec, scope, src, at))`: a top level scope's reader body: the input the bytes of the borrowed
-    byte vec `src` from `at` (an `eof` error unless `at` is within it), the scope read, `{value, pos}` its value and
-    where it ended; `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a
+    """`gen_read_top((codec, scope, src))`: a top level scope's reader body: the input the bytes the borrowed byte
+    slice `src` views (read in place), the scope read from its start, `{value, pos}` its value and where it ended; `gen_write_top((codec, scope, v))`: its writer's body (a procedure's too): the value `v` (a
     borrow) the root's binding, the scope written into its buffer, which is the result (a new owned byte vec);
     `gen_proc_read((codec, scope))` a procedure reader's body: the input
     its parameters `__data`, `__end` and `__pos0` (where it starts), its parameters bound by name (`root_name`)."""
@@ -1813,15 +1818,8 @@ def tops(e, top):
         "gen_read_top",
         body(
             e,
-            *args(e, "gen_read_top", [("codec", codec_spec(e)), ("scope", "scope"), ("src", None), ("at", None)]),
+            *args(e, "gen_read_top", [("codec", codec_spec(e)), ("scope", "scope"), ("src", None)]),
             e.let("res_t", e.call_m(e.v("codec"), "result", e.v("scope"))),
-            # a position outside the source is the root node's eof error
-            e.let(
-                "nid",
-                e.call_m(
-                    e.v("codec"), "id_by", key(e, e.fld(e.fld(ib_call(e, "root_port", e.v("scope")), "node"), "uid"))
-                ),
-            ),
             ret_code(
                 e,
                 S(
@@ -1829,16 +1827,12 @@ def tops(e, top):
                     e.mb.labeled(
                         "__top",
                         e.seq(
-                            # the source's parts read straight off the borrowed parameter: binding the borrow
-                            # would hold it for the whole body
+                            # the slice's parts: its data pointer and length (the slice is a view: nothing is
+                            # copied, and the values read copy what they keep)
                             e.let("__srcb", graft(e, e.v("src"))),
                             e.let("__data", e.fld(e.v("__srcb"), "data")),
                             e.let("__end", usize(e, e.fld(e.v("__srcb"), "len"))),
-                            e.let("__pos", usize(e, graft(e, e.v("at")))),
-                            e.if_only(
-                                e.mb.operator_gt(e.v("__pos"), e.v("__end")),
-                                throw(e, "eof", [("needed", e.v("__pos"))], e.v("__pos")),
-                            ),
+                            e.let("__pos", usize(e, e.n(0))),
                             e.let("__rbase", e.v("__pos")),
                             e.let("__x", G(e, "gen_scope", lo(e, "codec"), lo_key(e, "scope"), e.b(False))),
                             e.mb.return_to(
@@ -1878,8 +1872,9 @@ def tops(e, top):
 
 
 def sugar(e, top):
-    """`read((codec, prefix, src))`: the top level scope `prefix` read from the byte vec `src` (borrowed) from its
-    start: the result `{value, pos}` (it throws the codec's error); `write((codec, prefix, v))`: the value `v`
+    """`read((codec, prefix, src))`: the top level scope `prefix` read from the byte slice `src` (slice-llvm.atz's
+    slice of u8, a view: a byte vec's `slice()`, or `(ptr, len) as of` over any bytes) from its start: the result
+    `{value, pos}` (it throws the codec's error); `write((codec, prefix, v))`: the value `v`
     (taken) written: a new owned byte vec."""
     cf_impl(
         e,
@@ -1889,11 +1884,7 @@ def sugar(e, top):
             e,
             *args(e, "inarybay_llvm.read", [("codec", codec_spec(e)), ("prefix", "str"), ("src", None)]),
             e.let("fn", e.call_m(e.v("codec"), "reader", e.v("prefix"))),
-            e.let("bref", e.call_m0(e.call_m0(e.v("codec"), "bytes"), "ref")),
-            ret_code(
-                e,
-                S(e, e.call(lo(e, "fn"), e.tup(e.mb.as_(graft(e, e.v("src")), lo(e, "bref")), usize(e, e.n(0))))),
-            ),
+            ret_code(e, S(e, e.call(lo(e, "fn"), e.mb.as_(graft(e, e.v("src")), M(e, "src_t"))))),
         ),
     )
     cf_impl(

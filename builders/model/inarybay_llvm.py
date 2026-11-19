@@ -7,14 +7,16 @@ host object: lowered into the code that uses it). A schema is records, never a c
 and calls `build_h` in a constant function's body (themodel-llvm's `build_h` makes the graph there too) and yields
 the codec, lowered. Its
 functions are dependencies, a module getting each when its code first uses it: for every top-level scope with
-`read`, `iby_read_<prefix>(src, at)` reads the scope's root from the byte vec `src` (borrowed) from the index `at`
-(a usize; an `eof` error unless it is within `src`) and yields `{value, pos}` (the value, owned, and where it ended,
-a usize); with
+`read`, `iby_read_<prefix>(src)` reads the scope's root from the start of `src`, a byte slice (slice-llvm.atz's
+slice of u8: a view of bytes the caller holds, a byte vec's `slice()` or `(ptr, len) as of` over any buffer, read in
+place and never copied) and yields `{value, pos}` (the value and where it ended in `src`, a usize). The value owns
+everything it holds: themodel's bytes and strings are owned byte vecs, so a field read from the input is a copy of
+its bytes, and the input is free to change or go once the reader returns (no view of it outlives the call); with
 `write`, `iby_write_<prefix>(v)` writes the value `v` (taken) and yields a new owned byte vec; every procedure gets
 `iby_pread_<id>(data, end, pos, <params>)` (`end` and `pos` usizes) -> `{value, pos}` and `iby_pwrite_<id>(v, <params>)` -> a new owned byte
 vec, its value and parameters lent (`lend_of`: bytes, text, lists, options and maps as their borrow types, a struct
 or union holding owned values as lifetimes.atz's shared borrow of it, plain values copied). The constant functions
-`read((codec, prefix, src))` -> `{value, pos}` (from the start of `src`) and `write((codec, prefix, v))` -> a new
+`read((codec, prefix, src))` -> `{value, pos}` (`src` a byte slice) and `write((codec, prefix, v))` -> a new
 owned byte vec call them.
 
 What the schema asks that the target can't serve is a compile error, never a panic: the constant functions composing
@@ -22,9 +24,9 @@ a function's body fail (the error of the code using the function) on a procedure
 structure, on a comparison (`assert_eq`, a derived producer that lost) of values of a type without one, and on a net
 read after a structure took its value.
 
-They throw `error.type` (an llvm exception): `{kind, node, offset, writing}`, `node` the id of the failing node (a C
-string), `writing` whether a writer failed, `offset` (a usize) the byte offset where the node started reading (0 for a
-write error: a writer has no input position), `kind` a union (`error.kind`)
+They throw `error.type` (an llvm exception): `{kind, node, offset}`, `node` the id of the failing node (a C
+string), `offset` an option-llvm.atz option of a usize: `some` of the byte offset in the input slice where the node
+started reading, `none` for a write error (a writer has no input position), `kind` a union (`error.kind`)
 of what failed, each variant carrying what that failure knows (inarybay_llvm_rt.ERROR_KINDS): `eof {needed}`,
 `unterminated`, `before_start {distance}`, `varint`, `magic`, `tag`, `utf8`, `mismatch`, `unconsumed {consumed,
 len}`, `not_found`, `range {value, bits}` (a length or position read that is negative or doesn't fit a usize,
@@ -34,7 +36,7 @@ string). `error.make` holds each kind's constructor (`error.make.custom`, ...), 
 types.
 
 A node's function (a function value called by the generated code: an llvm function or a constant function) takes
-one record; `ctx` is `ctx.type` `{node, offset, writing}` (`offset` the input position, a usize; 0 writing), `inputs`/`context` the value of
+one record; `ctx` is `ctx.type` `{node, offset}` (`offset` `some` input position reading, `none` writing), `inputs`/`context` the value of
 the node's single input (context input), a tuple of them in creation order when there are several, `()` when there
 are none (a written value is a borrow); every record also holds `bytes_new`, the graph's byte vec constructor
 (`bytes_new(())` is a new owned byte vec: what a function making a string or bytes yields):
@@ -75,6 +77,8 @@ def module(e):
     top.append(e.let("lib", e.import_local("llvm", themodel_llvm.LLVM_FILE)))
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("union", e.import_local("union", "union-llvm.atz")))
+    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
+    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
     top.append(e.let("values", e.import_local("values", values.FILE)))
     top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
     top.append(e.let("c_ref", e.fld(e.v("lt"), "ref")))
