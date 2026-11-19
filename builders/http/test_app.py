@@ -6,7 +6,9 @@ without it, and `$DEAD_PORT`: one nobody listens at) and a stopper per SIGTERM a
 The server (`serve`, one task per connection, each request under `$HTTP_TIMEOUT_MS`, 10 s without it) reads the
 request body up to 64 KiB and discards the rest (`body_discard`), then answers by target: `/hello` is `hello\\n` with
 a `Content-Length`; `/echo` is a chunked body holding the request line (method and target), each header as `name:
-value` on a line, then the request body; `/nobody` is 204; anything else 404 with a `Content-Length` body. A HEAD
+value` on a line, then the request body; `/nobody` is 204; `/cost` is 200 with no body and `x-cost: <parses>
+<scanned>`, what parsing has cost on the connection so far (`conn_stats`); anything else 404 with a `Content-Length`
+body. A HEAD
 request gets the head alone. A head or body framing the library refuses is answered 400 (431 when too long) and the
 connection closes; any other error ends the connection; the connection serves requests while the peer allows it
 (`keep_alive`), then shuts down its write side and reads what the peer still sends until it closes.
@@ -66,6 +68,7 @@ LIB_NAMES = [
     *COROUTINES,
     "conn_new",
     "keep_alive",
+    "conn_stats",
     "text_eq",
     "header_find",
     "header_value_is",
@@ -109,6 +112,9 @@ TEXTS = [
     ("s_hello_path", "/hello"),
     ("s_echo_path", "/echo"),
     ("s_nobody_path", "/nobody"),
+    ("s_cost_path", "/cost"),
+    ("s_x_cost", "x-cost"),
+    ("s_cost_fmt", "%lu %lu"),
     ("s_peer_path", PEER_PATH),
     ("s_hello", HELLO),
     ("s_not_found", NOT_FOUND),
@@ -311,6 +317,16 @@ def module(e, mode=APP):
             await_lib("body_write", v("conn"), v("bodyp"), v("total"), v("dl")),
         ),
     ]
+    # /cost: what parsing has cost on the connection so far (`conn_stats`), as `x-cost: <parses> <scanned>`
+    cost = [
+        let("cs", lib("conn_stats", v("conn"))),
+        *fmt("cn", v("ebp"), BODY_MAX, "s_cost_fmt", e.fld(v("cs"), "parses"), e.fld(v("cs"), "scanned")),
+        let("ch", e.call(k.lo("headers_new"), e.tup())),
+        e.call(e.fld(v("ch"), "push"), lib("header", k.cstr("s_content_length"), k.cstr("s_zero"))),
+        e.call(e.fld(v("ch"), "push"), lib("header", k.cstr("s_x_cost"), v("ebp"))),
+        e.call(e.fld(v("ch"), "push"), e.call(k.lo("header_end"), e.tup())),
+        *send("conn", response(200, "s_ok", e.call_m0(v("ch"), "move")), v("head_only")),
+    ]
     one_request = e.seq(
         let("req", await_lib("request_read", v("conn"), v("dl"))),
         let("total", usize(0)),
@@ -336,13 +352,17 @@ def module(e, mode=APP):
                 k.if_else(
                     target_is("s_nobody_path"),
                     e.seq(*send("conn", response(204, "s_no_content", headers()), v("head_only"))),
-                    e.seq(
-                        *send(
-                            "conn",
-                            response(404, "s_not_found_reason", headers(("s_content_length", "s_not_found_len"))),
-                            v("head_only"),
+                    k.if_else(
+                        target_is("s_cost_path"),
+                        e.seq(*cost),
+                        e.seq(
+                            *send(
+                                "conn",
+                                response(404, "s_not_found_reason", headers(("s_content_length", "s_not_found_len"))),
+                                v("head_only"),
+                            ),
+                            k.if_(e.not_(v("head_only")), body_text("conn", "s_not_found")),
                         ),
-                        k.if_(e.not_(v("head_only")), body_text("conn", "s_not_found")),
                     ),
                 ),
             ),
@@ -433,12 +453,13 @@ def module(e, mode=APP):
     def header_is(resp, name, value, n):
         """The check `n`: `resp` has the header `name` saying `value`."""
         return e.seq(
-            let("__hx", lib("header_find", e.fld(v(resp), "headers"), k.cstr(name))),
             check(
-                e.if_else(
-                    k.lt(v("__hx"), e.fld(e.fld(v(resp), "headers"), "len")),
-                    lib("header_value_is", e.fld(v(resp), "headers"), v("__hx"), k.cstr(value)),
-                    i1(False),
+                e.match_of(
+                    lib("header_find", e.fld(v(resp), "headers"), k.cstr(name)),
+                    "__hx",
+                    None,
+                    p("some", lib("header_value_is", e.fld(v(resp), "headers"), v("__hx"), k.cstr(value))),
+                    p("none", i1(False)),
                 ),
                 n,
             ),
@@ -519,12 +540,13 @@ def module(e, mode=APP):
             i1(False),
             check(k.eq(lib("status_of", e.fld(v("resp"), "status_reason")), e.n(200)), 21),
             check(k.eq(v("total"), e.n(PEER_LEN)), 22),
-            let("__hx", lib("header_find", e.fld(v("resp"), "headers"), k.cstr("s_content_length"))),
             check(
-                e.if_else(
-                    k.lt(v("__hx"), e.fld(e.fld(v("resp"), "headers"), "len")),
-                    k.eq(lib("header_value_u64", e.fld(v("resp"), "headers"), v("__hx")), e.n(PEER_LEN)),
-                    i1(False),
+                e.match_of(
+                    lib("header_find", e.fld(v("resp"), "headers"), k.cstr("s_content_length")),
+                    "__hx",
+                    None,
+                    p("some", k.eq(lib("header_value_u64", e.fld(v("resp"), "headers"), v("__hx")), e.n(PEER_LEN))),
+                    p("none", i1(False)),
                 ),
                 23,
             ),

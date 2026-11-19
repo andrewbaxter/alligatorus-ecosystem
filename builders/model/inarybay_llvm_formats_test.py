@@ -6,7 +6,7 @@ target's case scripts (inarybay_formats_test.scripts, the same vectors, values a
 custom nodes' code is the constant functions of the setup module (iby_llvm_fns.LlvmFns: the crate's `quote!`
 closures as llvm snippets).
 
-Error cases check the error's kind, node id and offset (a write error's offset is -1); where the crate asserts only
+Error cases check the error's kind, node id and offset (a write error's offset is `none`); where the crate asserts only
 `is_err`, they are the ones the crate's algorithm gives (the dynamic test's).
 
 Cases depending on themodel-llvm features still being added: `tree`, `dns` (recursive types: a node holding a list of

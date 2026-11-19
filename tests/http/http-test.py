@@ -4,7 +4,8 @@ sockets. A Python peer serves the app's client `/data.bin` (1000 bytes, HTTP/1.0
 0`; the app's own client reports `client done 0` and `errors done 0` (its failures checked by error kind). Raw
 requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies by length (larger than the
 app's buffer too: the rest discarded) and chunked (with trailers, an extension after whitespace), HEAD, 204,
-HTTP/1.0 closing, heads split over packets, and refusals (400 and the connection closed): garbage, a header name
+HTTP/1.0 closing, heads split over packets, a long head a byte at a time parsed once (the server's `/cost`), and
+refusals (400 and the connection closed): garbage, a header name
 with a space, a bad, duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another
 coding, an HTTP/1.1 request without `Host` or any with two, CR or LF in the request line, a bad version,
 malformed chunk sizes; an oversized head is 431; an idle connection, a body stalled past the deadline and one cut by
@@ -112,6 +113,8 @@ def connect(port):
 
 
 CLOSE_BODY = b"until the peer closes\n"
+# the length of the head sent a byte at a time (the app's buffer holds 16384)
+COST_HEAD = 16000
 DATA = bytes(i % 251 for i in range(1000))
 
 
@@ -393,6 +396,23 @@ try:
             time.sleep(0.05)
         st, h, b = s.response()
         check(st == 200 and b == b"hello\n", "a head over several packets: %r" % st)
+
+    # a long head arriving a byte at a time (in at least 250 separate sends): parsed once, each position searched for
+    # the terminator at most once (the server's `x-cost`: codec runs, positions searched), whatever the reads were
+    pad = b"X-Pad: " + b"p" * (COST_HEAD - 64) + b"\r\n"
+    head = b"GET /cost HTTP/1.1\r\nHost: x\r\n" + pad + b"\r\n"
+    with connect(port) as s:
+        s.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for i in range(len(head)):
+            s.sendall(head[i : i + 1])
+            if i % 64 == 63:
+                time.sleep(0.001)
+        st, h, b = s.response()
+        cost = [int(x) for x in h.get("x-cost", "-1 -1").split()]
+        check(
+            st == 200 and cost[0] == 1 and 0 <= cost[1] <= len(head),
+            "a %d-byte head a byte at a time: one parse, at most one look per byte: %r %r" % (len(head), st, cost),
+        )
 
     # a body stalled past the deadline, and one cut by the peer's EOF: dropped, the server running on
     dropped(port, b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc", "a stalled body", False)

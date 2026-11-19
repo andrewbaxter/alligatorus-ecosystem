@@ -25,7 +25,11 @@ replaces the deadline. Operations that refer to nothing the caller holds are own
   caught while it lives, deliveries nobody waits for are counted);
 - `write(stream, buf, at, len)` (`len` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
   once), `write_own(stream, buf, len)` (the owned buffer moves into the write, which drops it once libuv is done:
-  nothing is copied), `shutdown(stream)` (the write side, once the pending writes are out); closing the stream
+  nothing is copied), `write_gather(stream, spans)` (the byte ranges of `spans`, in order, as one write: `spans`
+  is a `spans` slice (slice-llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as
+  span_of`), views of bytes the caller holds; what the stream takes at once is written straight from them, only the
+  rest copied, so they are free once the call returns), `shutdown(stream)` (the write side, once the pending writes
+  are out); closing the stream
   completes a pending write with `uv.e_canceled`; `stdout_write(buf, at, len)` writes to fd 1 (copied; blocking
   writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
   see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
@@ -241,6 +245,11 @@ EXPORTS = [
     ("buf_new", "ex_buf_new"),
     ("write", "ex_write"),
     ("write_own", "ex_write_own"),
+    ("write_gather", "ex_write_gather"),
+    ("span", "span_t"),
+    ("span_of", "span_of"),
+    ("spans", "spans_t"),
+    ("spans_of", "spans_of"),
     ("shutdown", "ex_shutdown"),
     ("stdout_write", "ex_stdout_write"),
     ("fs_open", "ex_fs_open"),
@@ -278,6 +287,7 @@ def module(e):
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec.FILE)))
+    top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
     top.append(e.let("shared", e.import_local("shared", box.FILES[box.SHARED])))
     top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
     top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
@@ -308,6 +318,11 @@ def module(e):
     for name, part in [("buf_t", "type"), ("buf_ref", "ref"), ("buf_mut", "mut"), ("buf_new_empty", "new")]:
         top.append(e.let(name, e.fld(e.v("buf_r"), part)))
     top.append(e.let("buf_parts", e.call(e.fld(e.v("destructor"), "owner_parts"), e.v("buf_t"))))
+    # a gather write's ranges: byte slices (slice-llvm.atz views) and a slice of them
+    for name, elem in [("span", "t_u8"), ("spans", "span_t")]:
+        top.append(e.let(name + "_r", e.call(e.fld(e.v("slice"), "type"), e.v(elem))))
+        top.append(e.let(name + "_t", e.fld(e.v(name + "_r"), "type")))
+        top.append(e.let(name + "_of", e.fld(e.v(name + "_r"), "of")))
     top.append(e.let("buf_raw", e.fld(e.v("buf_parts"), "raw")))
     top.append(e.let("buf_own", e.fld(e.v("buf_parts"), "own")))
     # events: shared records (shared-llvm.atz's element: values.atz's size and alignment)
@@ -1057,6 +1072,64 @@ def module(e):
         ["stream_ref", "buf_ref", "t_usize", "t_usize"],
         "op_t",
         k.ret(own_op(call("ex_write_raw", raw(v("sr")), span(raw(v("br")), v("at"), v("len")), v("len")))),
+    )
+    # A gather write: the ranges' descriptors in `o.aux` (an array of uv_bufs), as much as the stream takes at once
+    # written straight from the caller's bytes (`uv_try_write`: nothing of theirs is kept), the rest (all of it while
+    # earlier writes are queued, `uv.e_again`) copied into `o.data` and written from there, so the ranges are free
+    # once the call returns, as `write`'s buffer is. The outcome is 0 or the error, as a write's.
+    k.dep(
+        top,
+        "ex_write_gather",
+        ["sr", "sp"],
+        ["stream_ref", "spans_t"],
+        "op_t",
+        let("h", stream(raw(v("sr")), "handle")),
+        let("n", k.num(e.fld(v("sp"), "len"), "t_usize")),
+        let("o", call("ex_op_new", uv("uv_req_size", kon("req_write")))),
+        k.if_(k.eq(v("n"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        let("b", k.cast(malloc(k.mul(sizeof("t_p_uv_buf"), v("n"))), "t_p_uv_buf")),
+        k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
+        let("total", k.num(0, "t_usize")),
+        k.for_(
+            "i",
+            k.num(0, "t_usize"),
+            v("n"),
+            "spans",
+            let("pt", e.call(e.fld(v("sp"), "at"), v("i"))),
+            k.set(k.fld(k.add(v("b"), v("i")), "base"), e.fld(v("pt"), "data")),
+            k.set(k.fld(k.add(v("b"), v("i")), "len"), k.num(e.fld(v("pt"), "len"), "t_usize")),
+            k.set(v("total"), k.add(v("total"), k.num(e.fld(v("pt"), "len"), "t_usize"))),
+        ),
+        k.if_(k.eq(v("total"), e.n(0)), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        let("w", uv("uv_try_write", v("h"), v("b"), k.wrap(v("n"), "t_u32"))),
+        k.if_(k.eq(v("w"), kon("e_again")), k.set(v("w"), i32(0))),
+        k.if_(k.lt(v("w"), e.n(0)), finish(v("o"), v("w")), k.ret(own_op(v("o")))),
+        let("skip", k.wrap(v("w"), "t_usize")),
+        k.if_(k.eq(v("skip"), v("total")), finish(v("o"), i32(0)), k.ret(own_op(v("o")))),
+        # the rest: each range past what was written, in order
+        *copied_space(k.sub(v("total"), v("skip"))),
+        let("off", k.num(0, "t_usize")),
+        k.for_(
+            "j",
+            k.num(0, "t_usize"),
+            v("n"),
+            "rest",
+            let("bl", k.fld(k.add(v("b"), v("j")), "len")),
+            k.if_(k.ge(v("skip"), v("bl")), k.set(v("skip"), k.sub(v("skip"), v("bl"))), k.cont("rest")),
+            c(
+                "memcpy",
+                k.cast(k.add(k.cast(v("copy"), "t_pu8"), v("off")), "t_pv"),
+                k.cast(k.add(k.fld(k.add(v("b"), v("j")), "base"), v("skip")), "t_pv"),
+                k.sub(v("bl"), v("skip")),
+            ),
+            k.set(v("off"), k.add(v("off"), k.sub(v("bl"), v("skip")))),
+            k.set(v("skip"), k.num(0, "t_usize")),
+        ),
+        k.set(k.fld(v("b"), "base"), k.cast(v("copy"), "t_pu8")),
+        k.set(k.fld(v("b"), "len"), v("off")),
+        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
+        started(uv("uv_write", op(v("o"), "req"), v("h"), v("b"), k.num(1, "t_u32"), k.fn_ptr("ex_on_write"))),
+        k.ret(own_op(v("o"))),
     )
     # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_cur`), the
     # rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it stopped (`o.off`

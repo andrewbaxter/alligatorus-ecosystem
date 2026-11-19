@@ -15,8 +15,8 @@ borrowed (reads, comparisons), never consumed; a payload taken out of a value (`
 `Case(suite, mirror, label)` mirrors iby_check.Case: `read`, `round_trip`, `check(var, path, expected)` (paths as
 iby_check: field names, list indexes, `("var", name)` a union's variant payload, `"some"` an option's value, `"len"`
 a list's length; a check is one `pass` line), `write`, `modify`, `write_var`, `read_var`, `check_bytes`,
-`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id, offset and `writing` are
-checked: a write error's offset is 0), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
+`bytes_equal`, `write_err`, `write_var_err`, `read_err` (the error's kind, node id and offset are checked: a write
+error's offset is `none`), `check_variant`, `modify_path`; and the network tests' checks: `bytes_of`, `layer`,
 `part`, `wrap_bytes`, `update` (leaves `to`, `append`), `same`, `same_after_read`, `list_`, `find`, `contains`,
 `ints`, `plaintext_handshake`; `Checks` presents them as inarybay_network_test.Checks does (the case first), so the
 dynamic tests' case scripts run over llvm cases. `stmt()` is the case's statement (an unexpected error is one
@@ -557,7 +557,10 @@ class Case:
     # --- variables ---
 
     def _run(self, fn, prefix, arg):
+        """`fn` (`read`: over the byte vec `arg`'s slice; `write`) of the message `prefix`."""
         e = self.e
+        if fn == "read":
+            arg = e.call(e.fld(arg, "slice"), e.tup())
         return e.call(e.lower(e.fld(e.v("ibl"), fn)), e.tup(self.lo("c_" + self.m.name), e.s(prefix), arg))
 
     def _define(self, var, t_, recipe):
@@ -745,10 +748,19 @@ class Case:
     def _fails(self, fn, prefix, arg_stmts, arg, kind, node, offset):
         """Running `fn` over `arg` (made by `arg_stmts`, inside the try: a value the call takes must not be a binding
         from outside it, moved in the body alone) throws the error of `kind` at the node `node`, read at `offset`
-        (None: a write error, `writing` set and offset 0). The body and the catch are sequences (neither yields a
-        value)."""
+        (None: a write error, its offset `none`). The body and the catch are sequences (neither yields a value)."""
         e = self.e
-        err, ek = self.fresh("err"), self.fresh("ek")
+        err, ek, eo = self.fresh("err"), self.fresh("ek"), self.fresh("eo")
+        if offset is None:
+            at = e.match_of(e.fld(e.v(err), "offset"), eo, None, p("some", self.false()), p("none", self.true()))
+        else:
+            at = e.match_of(
+                e.fld(e.v(err), "offset"),
+                eo,
+                None,
+                p("some", e.eq(e.v(eo), self.usize(offset))),
+                p("none", self.false()),
+            )
         ok = self.and_(
             e.match_of(e.fld(e.v(err), "kind"), ek, self.false(), p(kind, self.true())),
             self.and_(
@@ -756,10 +768,7 @@ class Case:
                     e.call(e.lower(e.fld(e.v("c"), "strcmp")), e.tup(e.fld(e.v(err), "node"), self.s.cstr(node))),
                     e.mb.as_(e.n(0), self.lo("t_i32")),
                 ),
-                self.and_(
-                    e.eq(e.fld(e.v(err), "offset"), self.usize(0 if offset is None else offset)),
-                    e.eq(e.fld(e.v(err), "writing"), self.true() if offset is None else self.false()),
-                ),
+                at,
             ),
         )
         index = next(self.checks)

@@ -179,7 +179,9 @@ def _read(e, prefix, src, type_byte):
     """The body `src` (an owned byte vec binding) read as the message `prefix`: its value; a reader's failure is a
     `protocol` error over the message's type byte."""
     return e.mb.try_catch_finally(
-        e.fld(e.call(_ibl(e, "read"), e.tup(_lo(e, "codec"), e.s(prefix), src)), "value"),
+        e.fld(
+            e.call(_ibl(e, "read"), e.tup(_lo(e, "codec"), e.s(prefix), e.call(e.fld(src, "slice"), e.tup()))), "value"
+        ),
         ("__pe", _lo(e, "err_t"), _err(e, "protocol", type=type_byte)),
         None,
     )

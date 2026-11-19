@@ -107,7 +107,6 @@ class LlvmFns:
                 p("kind", e.call(self.U("ek_custom"), payload)),
                 p("node", e.fld(self.arg("ctx"), "node")),
                 p("offset", e.fld(self.arg("ctx"), "offset")),
-                p("writing", e.fld(self.arg("ctx"), "writing")),
             ),
             self.U("err_t"),
         )

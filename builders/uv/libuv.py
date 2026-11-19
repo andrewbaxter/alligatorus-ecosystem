@@ -50,6 +50,7 @@ EXTERNS = [
     Extern("uv_read_start", ["pv", "pv", "pv"], "i32", False),
     Extern("uv_read_stop", ["pv"], "i32", False),
     Extern("uv_write", ["pv", "pv", "p_uv_buf", "u32", "pv"], "i32", False),
+    Extern("uv_try_write", ["pv", "p_uv_buf", "u32"], "i32", False),
     Extern("uv_shutdown", ["pv", "pv", "pv"], "i32", False),
     Extern("uv_cancel", ["pv"], "i32", False),
     Extern("uv_fs_open", ["pv", "pv", "pu8", "i32", "i32", "pv"], "i32", False),

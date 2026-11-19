@@ -76,6 +76,7 @@ from .inarybay_llvm_gen import (
     field,
     i32,
     is_byte_vec,
+    position,
     root_key,
     slot_key,
     state,
@@ -808,18 +809,20 @@ def _read_arms(e):
                 S_(
                     e.let(
                         "__i",
-                        RT(
-                            e,
-                            "iby_find",
-                            _here(e),
-                            e.mb.operator_sub(e.v("__end"), e.v("__pos")),
-                            lit_ptr(e),
-                            lit_len(e),
+                        e.match_of(
+                            RT(
+                                e,
+                                "iby_find",
+                                _here(e),
+                                e.mb.operator_sub(e.v("__end"), e.v("__pos")),
+                                lit_ptr(e),
+                                lit_len(e),
+                            ),
+                            "__fi",
+                            None,
+                            p("some", e.v("__fi")),
+                            p("none", throw(e, "unterminated", (), e.v("__pos"))),
                         ),
-                    ),
-                    e.if_only(
-                        e.eq(e.v("__i"), e.mb.operator_sub(e.v("__end"), e.v("__pos"))),
-                        throw(e, "unterminated", (), e.v("__pos")),
                     ),
                     *copy_bytes(e, "__b", _here(e), e.v("__i")),
                     _bump(e, e.mb.operator_add(e.v("__i"), lit_len(e))),
@@ -1407,27 +1410,33 @@ def _scan_read(e, k):
                 ),
             ),
             e.let("__wn", e.mb.operator_sub(e.v("__end"), e.v("__wst"))),
-            # a match's index in the window, `__wn` (iby_find_back's none) until one reads
-            e.let("__found", e.v("__wn")),
+            # whether a match read (`__hit`) and its index in the window (`__found`, read only once one did)
+            e.let("__hit", _false(e)),
+            e.let("__found", usize(e, e.n(0))),
             e.let("__next", e.v("__wn")),
             e.let("__val", e.call(lo(e, "onone"), e.tup())),
             _loop(
                 e,
                 "__scan",
-                e.eq(e.v("__found"), e.v("__wn")),
+                e.not_(e.v("__hit")),
                 e.let(
                     "__i",
-                    RT(
-                        e,
-                        "iby_find_back",
-                        e.mb.operator_add(e.v("__data"), e.v("__wst")),
-                        e.v("__wn"),
-                        lit_ptr(e),
-                        siglen,
-                        e.v("__next"),
+                    e.match_of(
+                        RT(
+                            e,
+                            "iby_find_back",
+                            e.mb.operator_add(e.v("__data"), e.v("__wst")),
+                            e.v("__wn"),
+                            lit_ptr(e),
+                            siglen,
+                            e.v("__next"),
+                        ),
+                        "__fi",
+                        None,
+                        p("some", e.v("__fi")),
+                        p("none", e.mb.return_label("__scan")),
                     ),
                 ),
-                e.if_only(e.eq(e.v("__i"), e.v("__wn")), e.mb.return_label("__scan")),
                 e.mb.set(e.v("__next"), e.v("__i")),
                 e.let("__at", e.mb.operator_add(e.mb.operator_add(e.v("__wst"), e.v("__i")), siglen)),
                 e.mb.try_catch_finally(
@@ -1449,12 +1458,13 @@ def _scan_read(e, k):
                         ),
                         e.mb.set(e.v("__val"), e.call(lo(e, "osome"), e.v("__x"))),
                         e.mb.set(e.v("__found"), e.v("__i")),
+                        e.mb.set(e.v("__hit"), _true(e)),
                     ),
                     ("__e", M(e, "err_t"), e.seq()),
                     None,
                 ),
             ),
-            e.if_only(e.eq(e.v("__found"), e.v("__wn")), throw(e, "not_found", (), e.v("__pos"))),
+            e.if_only(e.not_(e.v("__hit")), throw(e, "not_found", (), e.v("__pos"))),
         ]
         if iso:
             tail = e.mb.operator_sub(e.v("__wn"), e.v("__found"))
@@ -2258,8 +2268,7 @@ def fn_args(e, top):
             e.mb.as_(
                 e.rec(
                     p("node", e.mb.field(e.call(lo(e, "nid"), e.tup()), e.n(0))),
-                    p("offset", usize(e, e.n(0)) if writing else e.v("__pos")),
-                    p("writing", _true(e) if writing else _false(e)),
+                    p("offset", position(e, None if writing else e.v("__pos"))),
                 ),
                 M(e, "ctx_t"),
             ),

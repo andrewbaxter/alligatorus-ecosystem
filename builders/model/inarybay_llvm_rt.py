@@ -56,7 +56,7 @@ SIGS = {
     "iby_fits": ([("v", "t_i64"), ("bits", "t_i32"), ("signed", "t_i1")], "t_i1"),
     "iby_fits_u": ([("v", "t_u64"), ("bits", "t_i32")], "t_i1"),
     "iby_bytes_eq": ([("a", "t_pu8"), ("an", "t_usize"), ("b", "t_pu8"), ("bn", "t_usize")], "t_i1"),
-    "iby_find": ([("p", "t_pu8"), ("n", "t_usize"), ("d", "t_pu8"), ("dn", "t_usize")], "t_usize"),
+    "iby_find": ([("p", "t_pu8"), ("n", "t_usize"), ("d", "t_pu8"), ("dn", "t_usize")], "t_ousize"),
     "iby_utf8_ok": ([("p", "t_pu8"), ("n", "t_usize")], "t_i1"),
     "iby_copy": ([("dst", "t_pu8"), ("src", "t_pu8"), ("n", "t_usize")], "t_void"),
     "iby_varint_len": ([("v", "t_u64")], "t_usize"),
@@ -66,7 +66,7 @@ SIGS = {
     "iby_varint_get": ([("p", "t_pu8"), ("n", "t_usize")], "t_u64"),
     "iby_find_back": (
         [("p", "t_pu8"), ("n", "t_usize"), ("d", "t_pu8"), ("dn", "t_usize"), ("before", "t_usize")],
-        "t_usize",
+        "t_ousize",
     ),
     "iby_fixups_len": ([("fx", "t_pu8"), ("fn", "t_usize"), ("len", "t_usize")], "t_usize"),
     "iby_fixups_apply": ([("out", "t_pu8"), ("len", "t_usize"), ("fx", "t_pu8"), ("fn", "t_usize")], "t_void"),
@@ -102,6 +102,15 @@ def _inc(e, var):
     return e.mb.set(e.v(var), e.mb.operator_add(e.v(var), e.n(1)))
 
 
+def _some(e, x):
+    """In a dependency body: `some` of the usize `x` (`t_ousize`)."""
+    return e.call(lo(e, "ou_some"), x)
+
+
+def _none(e):
+    return e.call(lo(e, "ou_none"), e.tup())
+
+
 def _wrap(e, x, ty):
     return e.call(e.fld(x, "wrap"), lo(e, ty))
 
@@ -113,9 +122,16 @@ def _at(e, ptr, i):
 def types(e, x):
     """Module-level type bindings: the llvm primitives as `t_<name>`, `t_pu8`, `t_pf32`, `t_pf64`, `t_pv`;
     `usize_bits`, the bit width of the triple's `usize` (a host number); the conversions `ptr_cast` and `ptr_to_int`;
-    `t_scratch`, the stack block a float's bytes go through (a struct of one i64: 8 bytes, 8-byte aligned)."""
+    `t_scratch`, the stack block a float's bytes go through (a struct of one i64: 8 bytes, 8-byte aligned); `src_t`,
+    the input a reader reads (slice-llvm.atz's slice of u8: a borrowed view, never copied); `t_ousize`, an option of
+    a usize (option-llvm.atz: a position that may be absent), `ou_some`/`ou_none` its constructors."""
     for name in PRIMS:
         x.append(e.let("t_" + name, e.fld(e.v("lib"), name)))
+    x.append(e.let("src_t", e.fld(e.call(e.fld(e.v("slice"), "type"), e.v("t_u8")), "type")))
+    x.append(e.let("ousize", e.call(e.fld(e.v("option"), "type"), e.v("t_usize"))))
+    x.append(e.let("t_ousize", e.fld(e.v("ousize"), "type")))
+    x.append(e.let("ou_some", e.fld(e.v("ousize"), "some")))
+    x.append(e.let("ou_none", e.fld(e.v("ousize"), "none")))
     x.append(e.let("usize_bits", e.fld(e.v("lib"), "arch", "usize", "bits")))
     for name, elem in [("t_pu8", "t_u8"), ("t_pf32", "t_f32"), ("t_pf64", "t_f64"), ("t_pv", "t_void")]:
         x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(elem))))
@@ -140,10 +156,10 @@ def types(e, x):
 
 def errors(e, x):
     """The error: `ekind` (a union of the failure kinds, each a record of what it knows) and `err_t`, the record
-    `{kind, node, offset, writing}` (`node` the failing node's id, a C string; `writing` whether a writer failed;
-    `offset` (usize) the byte offset where the node started reading, 0 for a write error: a writer has no input
-    position); `ek_<kind>` each kind's constructor; `ctx_t`, the record a node's function is given as its `ctx`:
-    `{node, offset, writing}` (`offset` the input position reading, 0 writing)."""
+    `{kind, node, offset}` (`node` the failing node's id, a C string; `offset` (`t_ousize`) `some` of the byte offset
+    in the input where the node started reading, `none` for a write error: a writer has no input position);
+    `ek_<kind>` each kind's constructor; `ctx_t`, the record a node's function is given as its `ctx`: `{node,
+    offset}` (`offset` `some` input position reading, `none` writing)."""
     x.append(e.let("ek_d", e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(k) for k in ERROR_KINDS]))))
     payloads = []
     for kind, fields in ERROR_KINDS.items():
@@ -177,19 +193,18 @@ def errors(e, x):
                 e.rec(
                     p("kind", e.v("ekind_t")),
                     p("node", e.v("t_pu8")),
-                    p("offset", e.v("t_usize")),
-                    p("writing", e.v("t_i1")),
+                    p("offset", e.v("t_ousize")),
                 ),
             ),
         )
     )
-    # what a node's function is told: the node's id, where it reads (0 writing) and whether it writes
+    # what a node's function is told: the node's id and where it reads (none writing)
     x.append(
         e.let(
             "ctx_t",
             e.call(
                 e.fld(e.v("lib"), "record"),
-                e.rec(p("node", e.v("t_pu8")), p("offset", e.v("t_usize")), p("writing", e.v("t_i1"))),
+                e.rec(p("node", e.v("t_pu8")), p("offset", e.v("t_ousize"))),
             ),
         )
     )
@@ -430,8 +445,8 @@ def _bodies(e):
             ),
             ret_m(e, mb.as_(e.b(True), lo(e, "t_i1"))),
         ),
-        # the index of the first occurrence of the dn (1 or more) bytes at d in the n bytes at p, n when there is none
-        # (an occurrence starts before n - dn + 1)
+        # `some` index of the first occurrence of the dn (1 or more) bytes at d in the n bytes at p, `none` when there
+        # is none (an occurrence starts before n - dn + 1)
         "iby_find": body(
             e,
             i0("i"),
@@ -441,11 +456,11 @@ def _bodies(e):
                 mb.operator_le(add(i, e.v("dn")), e.v("n")),
                 e.if_only(
                     e.call(lo(e, "iby_bytes_eq"), e.tup(mb.operator_add(e.v("p"), i), e.v("dn"), e.v("d"), e.v("dn"))),
-                    ret_m(e, i),
+                    ret_m(e, _some(e, i)),
                 ),
                 _inc(e, "i"),
             ),
-            ret_m(e, e.v("n")),
+            ret_m(e, _none(e)),
         ),
         # well-formed UTF-8 (no overlong forms, surrogates or values past U+10FFFF)
         "iby_utf8_ok": _utf8_body(e),
@@ -520,11 +535,11 @@ def _bodies(e):
             ),
             ret_m(e, v),
         ),
-        # the last index below `before` where the dn (1 or more) bytes at d start within the n bytes at p, n when
-        # there is none (an occurrence starts before n - dn + 1)
+        # `some` last index below `before` where the dn (1 or more) bytes at d start within the n bytes at p, `none`
+        # when there is none (an occurrence starts before n - dn + 1)
         "iby_find_back": body(
             e,
-            e.if_only(mb.operator_gt(e.v("dn"), e.v("n")), ret_m(e, e.v("n"))),
+            e.if_only(mb.operator_gt(e.v("dn"), e.v("n")), ret_m(e, _none(e))),
             e.let("i", add(sub(e.v("n"), e.v("dn")), e.n(1))),
             e.if_only(lt(e.v("before"), i), mb.set(i, e.v("before"))),
             _while(
@@ -534,10 +549,10 @@ def _bodies(e):
                 mb.set(i, sub(i, e.n(1))),
                 e.if_only(
                     e.call(lo(e, "iby_bytes_eq"), e.tup(add(e.v("p"), i), e.v("dn"), e.v("d"), e.v("dn"))),
-                    ret_m(e, i),
+                    ret_m(e, _some(e, i)),
                 ),
             ),
-            ret_m(e, e.v("n")),
+            ret_m(e, _none(e)),
         ),
         # Fixups (regions a stream root places after the rest of it is written) are records in a byte buffer:
         # `end` (1 byte), `pos` and the region's length (usizes, as 8 bytes each, little-endian: FIXUP_HEAD bytes
