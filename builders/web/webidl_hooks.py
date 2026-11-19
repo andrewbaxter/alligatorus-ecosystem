@@ -15,7 +15,8 @@ an option of it). The downcast is a hook: `cast({iface})` takes any handle and y
 staying the caller's. Its borrow form, `cast_ref({iface})`, makes no handle: it takes a borrow of any handle and
 yields what `match` reads as an option of a shared borrow of `iface`'s owned handle over the same handle place, with
 the argument's provenance (lifetimes.atz: binding the payload borrows the argument's root, so it cannot outlive the
-handle), one JS test and no new table slot; it is matched where it is made (it does not bind). A string or buffer
+handle), one JS test and no new table slot; bound, it borrows the argument's root for the binding's life (borrows.py's
+`payload_borrow_bind`), and it never leaves its function or a call past the argument's borrow. A string or buffer
 argument is two parameters, `(ptr(u8), u32)`; `bytes_t` is that pair as one tuple type. An optional or nullable argument
 is an option (option-llvm.atz) of the argument's type (`bytes_t` for a string or buffer; an option of an option when
 both), the import taking the option's pair: `handle(name)` yields `opt`
@@ -635,8 +636,9 @@ def _cast_ref_types(e, x):
     of that pointer (`opt` over `ptr`, `some`/`none` its constructors' lowering wrappers): no new handle, one JS call.
     The result's type is a `wi_cref` whose `some` payload is the shared borrow of the interface's owned handle
     (`under` its raw handle, `owned` its owned type) over the same place, with the argument's provenance: binding it
-    borrows the argument's root, so it cannot outlive the handle it was cast from. A `wi_cref` is matched where it is
-    made: it does not bind (a bound one would hold the pointer untracked)."""
+    borrows the argument's root, so it cannot outlive the handle it was cast from. A bound `wi_cref` borrows that root
+    itself (`payload_borrow_bind`) until it drops, so `let` binds it; leaving the function, a frame or a call's argument
+    hold are the payload borrow's (refused or held as the borrow is)."""
     # The result: the option's representation and match, the `some` payload retagged as the borrow `elem`.
     variant_t = e.mb.builtin("types", "aspect_union_variant")
     def_iface(e, x, "wi_cref_m", p("opt", ty(e)), p("elem", ty(e)))
@@ -652,9 +654,19 @@ def _cast_ref_types(e, x):
             [
                 (e.eq(a(e, "key"), asp_id(e, "union")), e.opt_some(e.mb.types_aspect(), outer(e))),
                 (e.eq(a(e, "key"), lv(e, "wi_cref_m_id")), e.opt_some(e.mb.types_aspect(), outer(e))),
-                # matched where it is made, never bound
-                (e.eq(a(e, "key"), asp_id(e, "bind")), e.opt_none(e.mb.types_aspect())),
-                (e.eq(a(e, "key"), asp_id(e, "initial_bind")), e.opt_none(e.mb.types_aspect())),
+                # bound tracked (borrows.py's `payload_borrow_bind`), never assigned (the new value's borrow would
+                # not be registered: bind another)
+                (e.eq(a(e, "key"), asp_id(e, "bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (e.eq(a(e, "key"), asp_id(e, "initial_bind")), e.opt_some(e.mb.types_aspect(), outer(e))),
+                (e.eq(a(e, "key"), asp_id(e, "set")), e.opt_none(e.mb.types_aspect())),
+                # leaving its function, escaping into a frame and a call's argument hold are the payload borrow's
+                *[
+                    (
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
+                        type_aspect(e, xx(e), in_(e, "elem"), a(e, "key")),
+                    )
+                    for aid in ["leaves_id", "escape_id", "arg_id"]
+                ],
             ],
             type_aspect(e, xx(e), in_(e, "opt"), a(e, "key")),
         ),
@@ -725,6 +737,7 @@ def _cast_ref_types(e, x):
             ),
         )
     )
+    borrows.payload_borrow_bind(e, x, "wi_cref", in_(e, "opt"), in_(e, "elem"))
     def_iface(e, x, "wcref_m")
     def_obj(
         e,

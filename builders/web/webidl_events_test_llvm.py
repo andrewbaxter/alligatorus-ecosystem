@@ -96,8 +96,10 @@ def module(e, err=None):
     "err_adopt" a handle adopted as another interface's (there is no adopting type: only a hook makes a handle);
     "err_downcast" the `Element` `createElement` yields passed where an `HTMLCanvasElement` is expected (the downcast
     is the checked `cast` hook); "err_outlive" a borrow cast's result used after the handle it borrows was moved away
-    (the borrow holds the handle's binding); "err_listener_type" the PointerEvent listener registered through the
-    keydown listener hook (its event is a KeyboardEvent: the listener's callable type is not the hook's)."""
+    (the borrow holds the handle's binding); "err_outlive_bound" the same with the result bound before the move (the
+    binding borrows the handle); "err_return" a function's body yielding a borrow cast's result of a handle it owns
+    (the payload borrow refuses to leave the function); "err_listener_type" the PointerEvent listener registered
+    through the keydown listener hook (its event is a KeyboardEvent: the listener's callable type is not the hook's)."""
     top = []
     k = Kit(e)
     k.bind(top)
@@ -247,8 +249,10 @@ def module(e, err=None):
             # a coalesced event is any handle (a sequence's element): borrowed as a `PointerEvent` by the borrow cast,
             # its pressure's text into the body's `data-c`
             e.let("c0", k.call("h_seq_get", v("seq"), k.num(0, "t_u32"))),
+            # the cast's result bound (it borrows `c0` while bound), then matched
+            e.let("c0r", k.call("h_ref_pe", v("c0"))),
             must(
-                k.call("h_ref_pe", v("c0")),
+                v("c0r"),
                 "c0p",
                 *number("c_buf", e.mb.as_(k.call("h_pressure", v("c0p")), k.lo("t_f64"))),
                 k.call("h_set_attr", caps("body"), *text("data-c"), buf("c_buf"), v("c_buf_n")),
@@ -386,7 +390,28 @@ def module(e, err=None):
                 k.call("h_width", v("c2c"), k.num(1, "t_u32")),
             ),
         ],
+        "err_outlive_bound": lambda: [
+            e.let("c2", k.call("h_create", v("doc"), *text("canvas"), k.none("opt_bytes"))),
+            e.let("c2r", k.call("h_ref_canvas", v("c2"))),
+            e.let("gone", e.call(e.fld(v("c2"), "move"), e.tup())),
+            must(v("c2r"), "c2c", k.call("h_width", v("c2c"), k.num(1, "t_u32"))),
+        ],
+        "err_return": lambda: [e.let("leaked", e.call(k.lo("leak_ref"), e.tup()))],
     }
+    if err == "err_return":
+        # the cast's result (unbound) of a canvas the function owns is its body's result: the canvas drops as it
+        # returns
+        k.dep(
+            top,
+            "leak_ref",
+            [],
+            [],
+            "t_i32",
+            e.let("win3", e.call(k.lof("webidl", "global"), e.tup())),
+            e.let("doc3", k.call("h_document", v("win3"))),
+            e.let("c3", k.call("h_create", v("doc3"), *text("canvas"), k.none("opt_bytes"))),
+            e.mb.return_to("fn", k.call("h_ref_canvas", v("c3"))),
+        )
     start = e.seq(
         e.let("win", e.call(k.lof("webidl", "global"), e.tup())),
         e.let("doc", k.call("h_document", v("win"))),
@@ -411,9 +436,10 @@ def module(e, err=None):
                         e.p("some", k.call("h_set_attr", v("body"), *text("data-cast"), *text("some"))),
                         e.p("none", k.call("h_set_attr", v("body"), *text("data-cast"), *text("none"))),
                     ),
-                    # the borrow cast likewise
+                    # the borrow cast likewise, its result bound first
+                    e.let("wrong_rb", k.call("h_ref_input", v("canvas0"))),
                     e.match_of(
-                        k.call("h_ref_input", v("canvas0")),
+                        v("wrong_rb"),
                         "wrong_r",
                         None,
                         e.p("some", k.call("h_set_attr", v("body"), *text("data-cref"), *text("some"))),

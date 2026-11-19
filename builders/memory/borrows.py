@@ -3025,6 +3025,244 @@ def _lbb_impl(e, x):
     )
 
 
+def _lpb(e, inner, gen, id_, ids):
+    """An `lpb` over `inner` with this one's (`in_`) types."""
+    return mk(
+        e,
+        "lpb",
+        p("inner", inner),
+        p("ty", in_(e, "ty")),
+        p("elem", in_(e, "elem")),
+        p("gen", gen),
+        p("id", id_),
+        p("ids", ids),
+    )
+
+
+def _lpb_impl(e, x):
+    """The payload borrow binding `lpb` (`payload_borrow_bind`): loading it yields the bound value as its type, whose
+    payload (read by `match`) is the borrow `elem` with its origin, so binding the payload borrows that root again;
+    dropping it ends the borrows it registered on the root (nothing of the value drops: a borrow owns nothing). The
+    binding is no root: what is read through it carries the payload's origin."""
+
+    def elem_origin():
+        return lb_acc(e, in_(e, "elem"), "origin")
+
+    x.append(
+        e.impl_interface(
+            e.v("lpb"),
+            binding_t(e),
+            p(
+                "use",
+                e.seq(
+                    e.let("__ev", e.call_m(tr(e), "event", in_(e, "gen"))),
+                    e.ret(
+                        retag_use(
+                            e,
+                            binding_use(
+                                e,
+                                in_(e, "inner"),
+                                mk(
+                                    e,
+                                    "lps",
+                                    p("setter", a(e, "setter")),
+                                    p("ty", in_(e, "ty")),
+                                    p("elem", in_(e, "elem")),
+                                    p("gen", in_(e, "gen")),
+                                    p("id", in_(e, "id")),
+                                    p("ids", in_(e, "ids")),
+                                ),
+                                a(e, "code"),
+                            ),
+                            in_(e, "ty"),
+                        )
+                    ),
+                ),
+            ),
+            p(
+                "drop",
+                body(
+                    e,
+                    e.let(
+                        "__rd",
+                        root_drop_m(
+                            e,
+                            in_(e, "gen"),
+                            in_(e, "id"),
+                            e.cat(e.s("dropped ("), ty_desc(e, in_(e, "ty")), e.s(")")),
+                            code_t(e),
+                        ),
+                    ),
+                    e.foreach(
+                        in_(e, "ids"),
+                        "__pi",
+                        e.seq(
+                            e.let(
+                                "__pn",
+                                e.call_m(
+                                    tr(e),
+                                    "unborrow",
+                                    e.rec(
+                                        p("gen", in_(e, "gen")),
+                                        p("root", origin_root(e, elem_origin())),
+                                        p("id", e.v("__pi")),
+                                    ),
+                                ),
+                            )
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(code_t(e), code_none(e, loc(e)))),
+                ),
+            ),
+            p(
+                "fork",
+                _lpb(
+                    e,
+                    bim0(e, binding_t(e), "fork", in_(e, "inner")),
+                    e.call_m(tr(e), "fork_gen", e.rec(p("src", in_(e, "gen")), p("id", in_(e, "id")))),
+                    in_(e, "id"),
+                    in_(e, "ids"),
+                ),
+            ),
+            p(
+                "merge",
+                body(
+                    e,
+                    e.let("inners", e.list_new(binding_t(e))),
+                    e.foreach(
+                        a(e, "others"),
+                        "o",
+                        e.push(e.v("inners"), e.call_m(reinterpret(e, e.v("o"), "lpb"), "inner", e.tup())),
+                    ),
+                    *merge_gen(e, tr(e), in_(e, "gen"), in_(e, "id"), a(e, "others"), "lpb"),
+                    e.let(
+                        "m",
+                        unwrap_m(
+                            e,
+                            bim(e, binding_t(e), "merge", in_(e, "inner"), rec_xl(e, p("others", e.v("inners")))),
+                            binding_t(e),
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(binding_t(e), _lpb(e, e.v("m"), e.v("mgen"), in_(e, "id"), in_(e, "ids")))),
+                ),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v("lps"),
+            setter_t(e),
+            p("get", setter_get_inner(e, in_(e, "setter"), "lpb")),
+            p(
+                "set",
+                setter_set(
+                    e,
+                    in_(e, "setter"),
+                    _lpb(e, a(e, "new_binding"), in_(e, "gen"), in_(e, "id"), in_(e, "ids")),
+                    a(e, "drop_modified"),
+                ),
+            ),
+        )
+    )
+
+
+def payload_borrow_bind(e, x, obj, under, elem):
+    """`bind` and `initial_bind` of the type `obj` whose values hold a borrow as a payload (an option of a borrow, a
+    union with one): `under` its representation's type, `elem` the payload's borrow type (expressions over `obj`'s
+    fields; the client binds this module's exports, `bind_exports`). The value binds as its representation, wrapped by
+    an `lpb`: binding it borrows the payload's origin at its kind and path (refused while that conflicts; the root
+    cannot drop, move or be reassigned while the binding lives), so the value cannot outlive what it borrows and
+    `match`ing the binding yields the tracked borrow. A parameter of the type registers nothing: the caller holds
+    its argument for the call (values.atz's `arg_i`)."""
+    br_t = e.mb.types_bind_result()
+
+    def wrapped(inner, ids):
+        return mk(
+            e,
+            "lpb",
+            p("inner", inner),
+            p("ty", outer(e)),
+            p("elem", elem),
+            p("gen", e.v("gen")),
+            p("id", e.v("id")),
+            p("ids", ids),
+        )
+
+    def fresh():
+        return [
+            e.let("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+            e.let("id", e.call_m(tr(e), "next_id", e.tup())),
+            e.let("ids", e.list_new(int_t(e))),
+        ]
+
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_bind(),
+            p(
+                "bind",
+                body(
+                    e,
+                    *under_bind(e, "payload borrow", under, br_t),
+                    *fresh(),
+                    e.if_only(
+                        has_origin(e, lb_acc(e, elem, "origin")),
+                        e.seq(
+                            e.let(
+                                "__b",
+                                unwrap_m(
+                                    e,
+                                    e.call_m(
+                                        tr(e),
+                                        "borrow",
+                                        e.rec(
+                                            p("loc", loc(e)),
+                                            p("gen", e.v("gen")),
+                                            p("root", origin_root(e, lb_acc(e, elem, "origin"))),
+                                            p("path", lb_acc(e, elem, "path")),
+                                            p("kind", lb_acc(e, elem, "kind")),
+                                            p("id", e.v("id")),
+                                        ),
+                                    ),
+                                    br_t,
+                                ),
+                            ),
+                            e.push(e.v("ids"), e.v("id")),
+                        ),
+                    ),
+                    e.ret(
+                        e.eresult_ok(
+                            br_t,
+                            e.call(
+                                e.mb.eval_bind_result(),
+                                e.rec(
+                                    p("code", e.fld(e.v("r"), "code")),
+                                    p("binding", wrapped(e.fld(e.v("r"), "binding"), e.v("ids"))),
+                                ),
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_initial_bind(),
+            p(
+                "initial_bind",
+                body(
+                    e,
+                    *under_initial_bind(e, "payload borrow", under, a(e, "slot")),
+                    *fresh(),
+                    e.ret(e.eresult_ok(binding_t(e), wrapped(e.v("r"), e.v("ids")))),
+                ),
+            ),
+        )
+    )
+
+
 def _lmeth(e, x):
     """`lmeth`: a bound method reached through a reference: its call borrows the receiver as the method's type
     declares (values.atz's `mkind_i`) and gives a `borrow` result the receiver's provenance and reservation (`held`)
@@ -3316,6 +3554,14 @@ def defs(e, x):
     )
     for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
         x.append(e.method_impl(e.v("lbb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
+    # The binding of a value whose payload is a borrow (an option of one, a union with one as a payload: a borrow
+    # cast's result): `ty` the value's type, `elem` the payload's borrow type (its origin the borrowed root), `ids`
+    # the borrows the binding registered on that root (`payload_borrow_bind`).
+    pb_fields = [p("ty", ty(e)), p("elem", ty(e)), *gen_id, p("ids", e.list_type(int_t(e)))]
+    def_obj(e, x, "lpb", "payload borrow binding", e.rec(p("inner", binding_t(e)), *pb_fields))
+    def_obj(e, x, "lps", "payload borrow binding setter", e.rec(p("setter", setter_t(e)), *pb_fields))
+    for f, ft in [("inner", binding_t(e)), ("gen", int_t(e))]:
+        x.append(e.method_impl(e.v("lpb"), f, e.tup(), e.option_type_some(ft), e.stage(in_(e, f))))
     provenance = [
         p("cap", bkind_t(e)),
         p("origin", opt_origin_t(e)),
@@ -3373,6 +3619,7 @@ def build(e, x):
     _lunion_impl(e, x)
     _braw(e, x)
     _lbun(e, x)
+    _lpb_impl(e, x)
     _derive_fns(e, x)
 
 
@@ -3388,7 +3635,7 @@ VALUE_EXPORTS = [
     "loans_m_id",
 ]
 TYPE_EXPORTS = ["lb_m", "owner_m", "owner_ref_m", "loans_m"]
-NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun"]
+NEW_EXPORTS = ["lborrow", "lunion", "braw", "bcell", "cellsetter", "lbun", "lpb"]
 # What lifetimes.atz (the public surface) re-exports of these: the interfaces and the ids recognizing the borrow and
 # owner types; the tracker, the hooks, the object constructors and the `raw` key are the sys surface's alone.
 PUBLIC_EXPORTS = ["lborrow_ident_id", "owner_m_id", "owner_ref_m_id", "loans_m_id", *TYPE_EXPORTS]
