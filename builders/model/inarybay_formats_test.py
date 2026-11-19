@@ -341,6 +341,16 @@ def scripts(case):
         "value",
     )
 
+    # not the crate's: a union holding itself (inarybay_formats.expr)
+    c = case("expr", "expr_sum")
+    c.round_trip("x", bytes([1, 3, 0, 5, 1, 1, 0, 7, 0, 9]))
+    x_ = ["expr", ("var", "Sum")]
+    c.check("x", x_ + ["len"], 3)
+    c.check("x", x_ + [0, ("var", "Lit")], 5)
+    c.check("x", x_ + [1, ("var", "Sum"), "len"], 1)
+    c.check("x", x_ + [1, ("var", "Sum"), 0, ("var", "Lit")], 7)
+    c.check("x", x_ + [2, ("var", "Lit")], 9)
+
     c = case("lowheap", "lowheap")
     c.round_trip("l", b"GET / HTTP/1.1\r\nHost: x\r\n")
     c.check("l", ["line"], "GET / HTTP/1.1")

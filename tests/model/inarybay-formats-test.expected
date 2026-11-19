@@ -55,6 +55,12 @@ tree_narrow: tree.value.Narrow = 7
 tree_narrow: tree.children.0.value.Narrow = 8
 tree_narrow: tree.children.0.children.len = 0
 tree_inconsistent_param: write error inconsistent at value -
+expr_sum: rt same
+expr_sum: expr.Sum.len = 3
+expr_sum: expr.Sum.0.Lit = 5
+expr_sum: expr.Sum.1.Sum.len = 1
+expr_sum: expr.Sum.1.Sum.0.Lit = 7
+expr_sum: expr.Sum.2.Lit = 9
 lowheap: rt same
 lowheap: line = GET / HTTP/1.1
 lowheap: rest = 486f73743a20780d0a

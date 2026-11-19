@@ -133,6 +133,30 @@ def tree(m):
     m.connect(call.output(), obj.field("tree"))
 
 
+def expr(m):
+    """Not the crate's: an expression whose union holds itself (`Expr`: `Lit(u8)` or `Sum(list(Expr))`, by a tag
+    byte), so themodel-llvm boxes the union (its box declared over the union's view) and a written `Sum`'s terms are
+    the boxes' elements, lent as the owned union's borrow."""
+    proc = m.procedure("expr_node")
+    tag = uint(m, proc, "tag", 1)
+    value = proc.serial().enum_("value", "Expr")
+    # the root first: the calls inside the procedure take their type from it
+    proc.rust_root(value.output())
+    m.connect(tag, value.tag())
+    v = value.variant("var_lit", "Lit", 0)
+    v.rust_root(uint(m, v, "lit_val", 1))
+    v = value.variant("var_sum", "Sum", 1)
+    count = uint(m, v, "count", 1)
+    terms, term = v.serial().dynamic_array("terms")
+    m.connect(count, terms.len())
+    term.rust_root(term.serial().call("term", proc).output())
+    v.rust_root(terms.output())
+    scope = m.scope("root")
+    obj = scope.object("obj", "Doc")
+    scope.rust_root(obj.output())
+    m.connect(scope.serial().call("expr", proc).output(), obj.field("expr"))
+
+
 def lowheap(m):
     scope = m.scope("root")
     serial = scope.serial()
@@ -582,6 +606,7 @@ CASES = {
     "mqtt": mqtt,
     "tcp": tcp,
     "tree": tree,
+    "expr": expr,
     "lowheap": lowheap,
     "ipv4": ipv4,
     "png": png,

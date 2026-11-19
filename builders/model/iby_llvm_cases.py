@@ -32,6 +32,7 @@ FORMATS = Suite(
         "bench_msg",
         "dns",
         "dns_name_standalone",
+        "expr_sum",
         "ipv4",
         "ipv4_frag",
         "labels",
