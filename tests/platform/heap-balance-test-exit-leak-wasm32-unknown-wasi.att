@@ -1,0 +1,6 @@
+{
+  "module": "../../code/platform/heap-balance-test-exit-leak-wasm32-unknown-wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 86
+}

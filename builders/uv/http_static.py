@@ -498,48 +498,47 @@ def module(e, mode=APP):
     stopper = e.seq(io.await_op(io.ex("signal", v("signum"))), io.ex("stop", e.tup()))
     tasks.coro(e, k, top, "stopper", ["signum"], "stopper_fn_t", stopper)
 
-    body = e.mb.labeled(
-        "main",
-        e.seq(
-            # SIGPIPE (13) ignored: SIG_IGN is the handler address 1.
-            k.lib("c_linux", "signal", i32(13), conv(e, k.lof("llvm", "int_to_ptr"), k.num(1, "t_i64"), k.lo("t_pv"))),
-            let("port_s", c("getenv", k.cstr("s_port_env"))),
-            let("port", i32(DEFAULT_PORT)),
-            k.if_(e.not_(k.is_null(v("port_s"))), k.set(v("port"), c("atoi", v("port_s")))),
-            let("tmo_s", c("getenv", k.cstr("s_timeout_env"))),
-            let("tmo", u64(DEFAULT_TIMEOUT_MS)),
-            k.if_(e.not_(k.is_null(v("tmo_s"))), k.set(v("tmo"), k.numc(c("atoi", v("tmo_s")), "t_u64"))),
-            # The root: the working directory resolved (`/` compares as the empty prefix).
-            let("root", c("realpath", k.cstr("s_dot"), k.null("t_pu8"))),
-            k.if_(
-                k.is_null(v("root")),
-                e.call(k.lof("c", "printf"), e.tup(k.cstr("s_root_failed"))),
-                e.mb.return_to("main", i32(1)),
-            ),
-            let("rootlen", c("strlen", v("root"))),
-            k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), usize(0))),
-            let("listener", io.ex("tcp_new", e.tup())),
-            let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_any"), v("port"), i32(BACKLOG))),
-            k.if_(
-                k.lt(v("r"), e.n(0)),
-                c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
-                e.mb.return_to("main", i32(1)),
-            ),
-            tasks.spawn(e, k, "ticker", u64(TICK_MS)),
-            tasks.spawn(
-                e,
-                k,
-                "acceptor",
-                e.call(e.fld(v("listener"), "move"), e.tup()),
-                v("port"),
-                v("root"),
-                v("rootlen"),
-                v("tmo"),
-            ),
-            tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
-            tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
-            e.mb.return_to("main", io.ex("run", e.tup())),
+    body = tasks.main_body(
+        e,
+        k,
+        # SIGPIPE (13) ignored: SIG_IGN is the handler address 1.
+        k.lib("c_linux", "signal", i32(13), conv(e, k.lof("llvm", "int_to_ptr"), k.num(1, "t_i64"), k.lo("t_pv"))),
+        let("port_s", c("getenv", k.cstr("s_port_env"))),
+        let("port", i32(DEFAULT_PORT)),
+        k.if_(e.not_(k.is_null(v("port_s"))), k.set(v("port"), c("atoi", v("port_s")))),
+        let("tmo_s", c("getenv", k.cstr("s_timeout_env"))),
+        let("tmo", u64(DEFAULT_TIMEOUT_MS)),
+        k.if_(e.not_(k.is_null(v("tmo_s"))), k.set(v("tmo"), k.numc(c("atoi", v("tmo_s")), "t_u64"))),
+        # The root: the working directory resolved (`/` compares as the empty prefix).
+        let("root", c("realpath", k.cstr("s_dot"), k.null("t_pu8"))),
+        k.if_(
+            k.is_null(v("root")),
+            e.call(k.lof("c", "printf"), e.tup(k.cstr("s_root_failed"))),
+            e.mb.return_to("main", i32(1)),
         ),
+        let("rootlen", c("strlen", v("root"))),
+        k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), usize(0))),
+        let("listener", io.ex("tcp_new", e.tup())),
+        let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_any"), v("port"), i32(BACKLOG))),
+        k.if_(
+            k.lt(v("r"), e.n(0)),
+            c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
+            e.mb.return_to("main", i32(1)),
+        ),
+        tasks.spawn(e, k, "ticker", u64(TICK_MS)),
+        tasks.spawn(
+            e,
+            k,
+            "acceptor",
+            e.call(e.fld(v("listener"), "move"), e.tup()),
+            v("port"),
+            v("root"),
+            v("rootlen"),
+            v("tmo"),
+        ),
+        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_term")),
+        tasks.spawn(e, k, "stopper", k.lof("uv", "sig_int")),
+        e.mb.return_to("main", io.ex("run", e.tup())),
     )
     top.append(platform_let(e))
     top.append(

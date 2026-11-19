@@ -19,6 +19,8 @@ LIB = "uv"
 EXTERNS = [
     Extern("uv_default_loop", [], "pv", False),
     Extern("uv_run", ["pv", "i32"], "i32", False),
+    Extern("uv_loop_close", ["pv"], "i32", False),
+    Extern("uv_library_shutdown", [], "void", False),
     Extern("uv_now", ["pv"], "u64", False),
     Extern("uv_hrtime", [], "u64", False),
     Extern("uv_gettimeofday", ["p_timeval64"], "i32", False),

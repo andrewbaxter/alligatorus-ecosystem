@@ -24,8 +24,9 @@ PARSES = [
 def app_main(e, k, top, imports, body, extra=()):
     """An llvm app's module level: libc, the module `ll`, the libraries `imports` ((binding, file, names) triples,
     each name bound from the library), `extra` (module statements over all of those: dependencies the body calls)
-    and the `main` export over `body` (statements; main yields 0); returns the module's statements ending in the
-    built app."""
+    and the `main` export over `body` (statements in a block labeled `main`: `return_to("main", status)` leaves it
+    with an i32 status, its values dropped; main yields 0 after the last); returns the module's statements ending in
+    the built app."""
     top.append(e.let("libc", e.import_local("libc", "libc-2.42.atz")))
     top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
     for bind, file, names in imports:
@@ -44,7 +45,7 @@ def app_main(e, k, top, imports, body, extra=()):
                     p("mod", e.v("ll")),
                     p("params", e.tup()),
                     p("ty", e.v("main_fn_t")),
-                    p("body", e.stage(e.seq(*body, e.ret(k.num(0, "t_i32"))))),
+                    p("body", e.stage(e.mb.labeled("main", e.seq(*body, e.mb.return_to("main", k.num(0, "t_i32")))))),
                 ),
             ),
         )

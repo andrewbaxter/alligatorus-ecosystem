@@ -10,6 +10,15 @@ when a task called `stop()` (0, once the ready tasks have run) or when tasks rem
 number of those); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so
 streams close and pending operations are cancelled), and `run` returns once libuv is done with what they released.
 `run` may be called again.
+`teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's own
+state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
+executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a
+stream or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it
+exits: what libuv keeps until it is torn down is the app's to release (platform-linux-heapcheck.atz counts it).
+Before the loop's first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null
+opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no
+descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: the loop's own would trap
+`teardown`).
 
 Waiting: an operation is awaited like a coroutine frame through `llvm.await_fn{resume, result}`: the resume is a
 readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
@@ -92,6 +101,10 @@ from .. import target_mb as tm
 from ..target_mb import errs_t, loc_t, module_fail
 
 FILE = "executor-uv.atz"
+# fcntl's F_GETFD and open's flags (Linux)
+F_GETFD = 1
+O_RDONLY = 0
+O_WRONLY = 1
 
 _TASK = [
     ("resume", "t_pv"),
@@ -116,6 +129,7 @@ _STATE = [
     ("stop", "t_i32"),
     ("stopping", "t_i32"),
     ("detached", "t_i32"),
+    ("stdio_held", "t_i32"),
 ]
 _OP = [
     ("task", "t_pv"),
@@ -222,6 +236,7 @@ PENDING_FNS = [
 EXPORTS = [
     ("run", "ex_run"),
     ("stop", "ex_stop"),
+    ("teardown", "ex_teardown"),
     ("timeout", "ex_timeout"),
     ("signal_watch_new", "ex_signal_watch_new"),
     ("signal_next", "ex_signal_next"),
@@ -285,6 +300,7 @@ def module(e):
     k.bind(top)
     top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
     top.append(e.let("c", e.import_local("libc", "libc-2.42.atz")))
+    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
     top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
     top.append(e.let("vec", e.import_local("vec", vec.FILE)))
     top.append(e.let("slice", e.import_local("slice", "slice-llvm.atz")))
@@ -403,7 +419,7 @@ def module(e):
         return c("free", ptr)
 
     def loop():
-        return uv("uv_default_loop", e.tup())
+        return call("ex_loop")
 
     def i32(n):
         return k.num(n, "t_i32")
@@ -423,6 +439,31 @@ def module(e):
     def not_null(ptr):
         return e.not_(k.is_null(ptr))
 
+    # libuv's loop on first use, the standard descriptors held first: one the process was started without is
+    # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
+    # closed one's does, and no descriptor libuv or the app opens takes its number (libuv refuses to close one)
+    k.text(top, "s_dev_null", "/dev/null")
+    k.dep(
+        top,
+        "ex_loop",
+        [],
+        [],
+        "t_pv",
+        k.if_(
+            k.eq(state("stdio_held"), e.n(0)),
+            k.set(state("stdio_held"), i32(1)),
+            *[
+                k.if_(
+                    k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), e.n(0)),
+                    k.if_(
+                        k.ne(c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), e.n(fd)), trap()
+                    ),
+                )
+                for fd in range(3)
+            ],
+        ),
+        k.ret(uv("uv_default_loop", e.tup())),
+    )
     k.dep(top, "ex_now", [], [], "t_u64", k.ret(uv("uv_now", loop())))
 
     # --- owned types ---
@@ -1374,6 +1415,19 @@ def module(e):
         k.set(state("stop"), i32(0)),
         k.set(state("running"), i32(0)),
         k.ret(v("stuck")),
+    )
+    k.dep(
+        top,
+        "ex_teardown",
+        [],
+        [],
+        "t_void",
+        # from inside a task, or with tasks spawned and not run: a bug
+        k.if_(k.ne(state("running"), e.n(0)), trap()),
+        k.if_(k.ne(state("live"), e.n(0)), trap()),
+        # a handle still open (a stream, a signal watch) fails the close: a bug
+        checked(uv("uv_loop_close", loop())),
+        uv("uv_library_shutdown", e.tup()),
     )
 
     # reads

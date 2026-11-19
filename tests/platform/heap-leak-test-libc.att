@@ -1,0 +1,6 @@
+{
+  "module": "../../code/platform/heap-leak-test-libc.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 86
+}

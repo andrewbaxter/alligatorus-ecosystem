@@ -39,7 +39,7 @@ def module(e):
             k.if_(
                 k.not_(check),
                 line(e, k, k.lib("text", "int_text", e.mb.as_(v("out"), k.lo("bytes_mut")), k.num(i, "t_i32"))),
-                k.lib("libc", "exit", k.num(1, "t_i32")),
+                e.mb.return_to("main", k.num(1, "t_i32")),
             )
         )
     body.append(line(e, k, sconst(e, k, "ok_s")))

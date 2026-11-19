@@ -47,6 +47,17 @@ def spawn(e, k, name, *args):
     return k.call(name + "_spawn", e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0]))
 
 
+def main_body(e, k, *stmts):
+    """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
+    status)`, an i32), whose values are dropped when it ends; then the executor torn down (`ex.teardown`: what
+    libuv holds released, which the heap check counts) and the status returned."""
+    return e.seq(
+        e.let("main_status", e.mb.labeled("main", e.seq(*stmts))),
+        k.lib("ex", "teardown", e.tup()),
+        e.ret(e.v("main_status")),
+    )
+
+
 class Io:
     """Executor calls and awaits in coroutine bodies."""
 

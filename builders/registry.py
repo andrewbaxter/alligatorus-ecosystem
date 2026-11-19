@@ -10,8 +10,9 @@ for, one of:
   module of any platform on that architecture imports it (`LIBS`: each library lists its architectures);
 - a target triple (`TRIPLE_*`): the module is one platform's (`OF_TRIPLE`): it uses what only that platform has (its
   platform layer, `PLATFORMS`, an app's C entry point and build, a test app's the triple's test layer when it has one,
-  `PLATFORMS_TEST`: Linux's and the browser's with a heap balance check; the hosted C library libc-2.42.atz, WASI's
-  or the browser host's imports), and imports the modules of its triple and of its triple's architecture (`ARCH_OF`).
+  `PLATFORMS_TEST`: Linux's, WASI's and the browser's with a heap balance check; the hosted C library libc-2.42.atz,
+  WASI's or the browser host's imports), and imports the modules of its triple and of its triple's architecture
+  (`ARCH_OF`).
 
 A module importing no llvm target has no build (`FREE`): any module imports it. A module with one build is its name's
 file; one with several (a library portable on both architectures, a test app run on two platforms, the hosted C
@@ -47,10 +48,11 @@ PLATFORMS = {
     TRIPLE_BROWSER: ("web", "platform-browser.atz", "platform_browser"),
 }
 # The test platform layer of a triple, (project, name, builder module): its platform layer with a check of the run
-# (platform-linux-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check), the layer of every app of the
-# triple but the production apps (`APPS_PRODUCTION`). Its builder takes the triple.
+# (platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz, platform-browser-heapcheck.atz: a heap balance check),
+# the layer of every app of the triple but the production apps (`APPS_PRODUCTION`). Its builder takes the triple.
 PLATFORMS_TEST = {
     TRIPLE_LINUX: ("platform", "platform-linux-heapcheck.atz", "linux_heapcheck"),
+    TRIPLE_WASI: ("platform", "platform-wasi-heapcheck.atz", "wasi_heapcheck"),
     TRIPLE_BROWSER: ("web", "platform-browser-heapcheck.atz", "platform_browser_heapcheck"),
 }
 # The apps that are not tests: they run on their triple's production layer (`PLATFORMS`).
@@ -334,7 +336,16 @@ LIBS = {
 }
 
 # The allocation routes of the heap balance check's leaking controls (platform/heap_leak_test.py), one app each.
-HEAP_LEAK_ROUTES = ["vec", "box", "shared", "record", "option", "json", "executor"]
+HEAP_LEAK_ROUTES = ["vec", "box", "shared", "record", "option", "json", "executor", "libc", "uv"]
+
+# The heap balance check's own apps (platform/heap_balance_test.py), built for Linux and WASI (C programs ending
+# through `exit`; a browser test reads the count at an end point of its own).
+HEAP_BALANCE_APPS = [
+    ("heap-balance-test.atz", "heap_balance_test", ("balanced",)),
+    ("heap-balance-test-exit.atz", "heap_balance_test", ("exit",)),
+    ("heap-balance-test-leak.atz", "heap_balance_test", ("leak",)),
+    ("heap-balance-test-exit-leak.atz", "heap_balance_test", ("exit_leak",)),
+]
 
 # The modules of each triple, by project: (name, builder module, args).
 LINUX = {
@@ -383,11 +394,11 @@ LINUX = {
         ("http.atz", "http", ()),
         ("http-instrumented.atz", "http", (True,)),
         ("http-test.atz", "test_app", ()),
+        ("http-test-instrumented.atz", "test_app", (APP, True)),
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [
-        ("heap-balance-test.atz", "heap_balance_test", ()),
-        ("heap-balance-test-leak.atz", "heap_balance_test", (True,)),
+        *HEAP_BALANCE_APPS,
         *[("heap-leak-test-" + route + ".atz", "heap_leak_test", (route,)) for route in HEAP_LEAK_ROUTES],
     ],
     "sqlite": [
@@ -411,6 +422,7 @@ LINUX = {
         ("executor-uv-test-err-borrow.atz", "executor_test", ("err_borrow",)),
         ("executor-uv-cancel-test.atz", "executor_cancel_test", ()),
         ("executor-uv-cancel-test-err-pending-stream.atz", "executor_cancel_test", ("err_pending_stream",)),
+        ("executor-uv-destroy-test.atz", "executor_destroy_test", ()),
         ("http-static-uv.atz", "http_static", ()),
     ],
     "pipewire": [
@@ -587,6 +599,7 @@ LINUX = {
 
 WASI = {
     "libc": [("libc-2.42.atz", "libc", ())],
+    "platform": HEAP_BALANCE_APPS,
     "wasi": [("wasi-0.1-llvm.atz", "wasi", ("llvm",))],
     "wasm32": [
         ("hello-wasm32.atz", "hello", ()),

@@ -3,7 +3,7 @@
 
 The app is a reader of stdin and a sink to stdout as target functions (libc's getchar and putchar), a parser and a
 writer of json-llvm.atz over them, and a loop matching each event of the document into the writer. A malformed
-document prints `json error <code>` and exits with status 1.
+document prints `json error <code>` and `main` returns 1 (what it holds dropped).
 """
 
 from .. import target_mb as tm
@@ -60,7 +60,7 @@ def _json_lets(e, top, lib_file, read, write):
 
 
 def _echo(e, null, on_error, write_byte):
-    """The parse loop: every event of the document into the writer; `on_error(code)` reports and exits."""
+    """The parse loop: every event of the document into the writer; `on_error(code)` reports and leaves `main`."""
 
     def piece(name, *args):
         return e.p(name, e.call(_lo(e, "jw_" + name), e.tup(e.v("w"), *args) if args else e.v("w")))
@@ -144,10 +144,22 @@ def module(e, mode=APP):
     def on_error(code):
         return e.seq(
             _error_report(e, _lo(e, "null"), write_byte, code),
-            e.call(e.lower(e.fld(e.v("c"), "exit")), e.n(1)),
+            e.mb.return_to("main", status(1)),
         )
 
-    body = e.seq(_echo(e, _lo(e, "null"), on_error, write_byte), e.ret(e.n(0)))
+    def status(n):
+        """The exit status `n` as `main`'s i32."""
+        return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+
+    body = e.seq(
+        e.let(
+            "main_status",
+            e.mb.labeled(
+                "main", e.seq(_echo(e, _lo(e, "null"), on_error, write_byte), e.mb.return_to("main", status(0)))
+            ),
+        ),
+        e.ret(e.v("main_status")),
+    )
     top.append(platform_let(e))
     top.append(
         e.let(

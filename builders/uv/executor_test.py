@@ -174,12 +174,14 @@ def module(e, mode=APP):
         top.append(e.let("borrow_fn_t", k.fn_t(["i32_mut"], "t_void")))
         tasks.coro(e, k, top, "bad", ["m"], "borrow_fn_t", e.seq(k.set(v("m"), k.add(v("m"), e.n(1)))))
         spawns.extend([let("q", i32(1)), tasks.spawn(e, k, "bad", v("q"))])
-    body = e.seq(
+    body = tasks.main_body(
+        e,
+        k,
         k.set(fails(), i32(0)),
         let("ev", io.ex("event_new", e.tup())),
         *spawns,
         let("left", io.ex("run", e.tup())),
-        e.ret(k.add(v("left"), fails())),
+        e.mb.return_to("main", k.add(v("left"), fails())),
     )
     top.append(platform_let(e))
     top.append(

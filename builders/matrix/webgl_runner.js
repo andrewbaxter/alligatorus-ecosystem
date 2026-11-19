@@ -94,7 +94,9 @@ const main = async () => {
         chrome.on("exit", ok);
         chrome.kill();
     });
-    rmSync(profile, { recursive: true, force: true });
+    // chromium's helpers may still be writing into the profile as it goes (ENOTEMPTY): removal retries, as
+    // tests/tools/browser.mjs does
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     if (r.exceptionDetails) {
         const d = r.exceptionDetails;
         console.error(d.exception ? d.exception.description : d.text);
