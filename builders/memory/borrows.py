@@ -1972,8 +1972,8 @@ def _lborrow(e, x):
                     ),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
-                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below), is held
-                # for a call it is an argument of (`arg_i`) and while it leaves a block for its landing (`carry_i`)
+                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below) and is held
+                # for a call it is an argument of (`arg_i`)
                 *[
                     (
                         and_b(
@@ -1983,8 +1983,23 @@ def _lborrow(e, x):
                         ),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
-                    for aid in ["escape_id", "arg_id", "carry_id"]
+                    for aid in ["escape_id", "arg_id"]
                 ],
+                # and is held while it leaves a block for its landing (`carry_i`); one carrying a level (reached from a
+                # lifetime function's borrowed parameter: what it borrows lives in the caller) leaves as `leaves_i`
+                # lets it, through the output's cast
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "carry_id"))),
+                        and_b(
+                            e,
+                            has_origin(e, in_(e, "origin")),
+                            e.not_(e.fld(carried_level(e, in_(e, "origin"), in_(e, "level")), "is_some")),
+                        ),
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
                 *[
                     (

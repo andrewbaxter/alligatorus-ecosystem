@@ -565,7 +565,7 @@ def module(e):
         ["llc", "id"],
         ["llc_ref", "t_i32"],
         "t_bool",
-        over("ref", with_row(v("id"), "ref", k.ret(rf("visible")))),
+        over("ref", with_row(v("id"), "ref", k.ret(k.val(rf("visible"), "t_bool")))),
     )
     k.dep(
         x,
@@ -573,7 +573,7 @@ def module(e):
         ["llc", "id"],
         ["llc_ref", "t_i32"],
         "t_f64",
-        over("ref", with_row(v("id"), "ref", k.ret(rf("opacity")))),
+        over("ref", with_row(v("id"), "ref", k.ret(k.val(rf("opacity"), "t_f64")))),
     )
     k.dep(
         x,
@@ -581,7 +581,7 @@ def module(e):
         ["llc"],
         ["llc_ref"],
         "opt_i32_t",
-        over("ref", e.ret(ll("selected"))),
+        over("ref", e.ret(k.val(ll("selected"), "opt_i32_t"))),
     )
     k.dep(
         x,

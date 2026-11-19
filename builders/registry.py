@@ -396,6 +396,7 @@ LINUX = {
         ("http-instrumented.atz", "http", (True,)),
         ("http-test.atz", "test_app", ()),
         ("http-test-instrumented.atz", "test_app", (APP, True)),
+        ("coverage-http.atz", "coverage_test", ()),
     ],
     "libc": [("libc-2.42.atz", "libc", ()), ("libc-linux.atz", "libc_linux", ())],
     "platform": [
@@ -489,6 +490,7 @@ LINUX = {
         ("reborrow-test-err-twice-held-plain.atz", "reborrow_test", ("err_twice_held_plain",)),
         ("reborrow-test-err-ref-mut.atz", "reborrow_test", ("err_ref_mut",)),
         ("reborrow-test-err-field-twice.atz", "reborrow_test", ("err_field_twice",)),
+        ("reborrow-test-err-cast-move.atz", "reborrow_test", ("err_cast_move",)),
         ("local-test.atz", "local_test", ()),
         ("local-test-err-twice.atz", "local_test", ("err_twice",)),
         ("local-test-err-outlive.atz", "local_test", ("err_outlive",)),
@@ -544,8 +546,13 @@ LINUX = {
         ("json-two-libc-err-text-mut.atz", "json_two", ("err_text_mut",)),
         ("json-two-libc-err-writer-moved.atz", "json_two", ("err_writer_moved",)),
         ("json-two-libc-err-writer-into.atz", "json_two", ("err_writer_into",)),
+        ("coverage-json.atz", "coverage_test", ()),
     ],
     "collections": [
+        *[
+            ("coverage-" + lib + ".atz", "coverage_test", (lib,))
+            for lib in ["vec", "slice", "option", "idmap", "map", "set", "record", "box", "shared", "cell"]
+        ],
         ("orec-test.atz", "orec_test", ()),
         ("orec-test-err-ouse.atz", "orec_test", ("err_ouse",)),
         ("orec-test-err-pm2.atz", "orec_test", ("err_pm2",)),

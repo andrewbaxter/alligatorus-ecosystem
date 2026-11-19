@@ -245,6 +245,11 @@ class Kit:
         """The null pointer of the pointer type binding `ty`."""
         return self.null_of(self.lo(ty))
 
+    def val(self, v, ty):
+        """`v` (a place read through a borrow) as a value of the plain type binding `ty`: copied out, so a result
+        leaving its block or function borrows nothing (a borrow's result is refused past its root's drop)."""
+        return self.e.mb.as_(v, self.lo(ty))
+
     def cast(self, value, ty):
         """The pointer `value` retagged as the pointer type binding `ty`."""
         return self.cast_to(value, self.lo(ty))
@@ -416,5 +421,8 @@ class Kit:
 
 def library(e, x, type_exports, exports):
     """A library module: its statements `x`, returning `type_exports` by name and the dependencies `exports` as
-    function values."""
-    return x + [e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports]))]
+    function values. Every dependency it made whose body failed fails the module (`llvm.deps_check`), used or not."""
+    return x + [
+        e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()),
+        e.ret(e.rec(*[p(n, e.v(n)) for n in type_exports], *[p(n, e.v(n)) for n in exports])),
+    ]

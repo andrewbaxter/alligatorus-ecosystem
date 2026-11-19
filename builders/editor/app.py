@@ -429,14 +429,14 @@ class App:
             "fn_ret_ptr_t",
             self.with_app(
                 k.set(self.g("doc_out"), k.lib("state", "st_doc", self.st())),
-                k.ret(e.fld(self.g("doc_out"), "data")),
+                k.ret(k.val(e.fld(self.g("doc_out"), "data"), "t_pu8")),
             ),
         )
         self._export(
             "doc_len",
             [],
             "fn_ret_len_t",
-            self.with_app(k.ret(e.fld(self.g("doc_out"), "len"))),
+            self.with_app(k.ret(k.val(e.fld(self.g("doc_out"), "len"), "t_usize"))),
         )
         self._export(
             "on_doc",

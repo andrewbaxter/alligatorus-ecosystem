@@ -1840,6 +1840,7 @@ def dep_defs(e, x):
             p("ty", ty(e)),
             p("body", e.mb.types_expr()),
             p("sip", t(e, "lcell")),
+            p("fails", t(e, "lfails")),
         ),
         co_result_t(e),
     )
@@ -1881,6 +1882,7 @@ def dep_defs(e, x):
                     p("strict", e.b(False)),
                     p("cell", e.v(cell)),
                     p("sip", a(e, "sip")),
+                    p("fails", a(e, "fails")),
                 ),
             ),
             e.let("v_" + part, lower_wrap(e, e.v("d_" + part))),

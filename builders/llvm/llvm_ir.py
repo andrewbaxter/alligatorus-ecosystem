@@ -5870,6 +5870,12 @@ def module(e):
     method(e, x, "lcode", "insts", e.tup(), e.list_type(t(e, "linst")), in_(e, "insts"))
     # A function dependency's cell (its unit an `lfunc`) and a builder's use of one (target_mb).
     target_mb.dep_cell(e, x, "lcell", "llvm dependency cell")
+    # The module's record of the function dependencies whose body failed to compile (`fails`, one per module, made
+    # with the SipHash cell and given to every dependency factory with it): a dependency's errors are reported at
+    # its first use, and `deps_check` reports every recorded one at once (a library's coverage, unused ones too).
+    def_obj(e, x, "lfails", "llvm failed dependencies", e.rec(e.p("cells", e.list_type(t(e, "lcell")))))
+    method(e, x, "lfails", "add", t(e, "lcell"), e.tup(), e.seq(push(e, in_(e, "cells"), e.v("arg")), e.ret(e.tup())))
+    method(e, x, "lfails", "cells", e.tup(), e.list_type(t(e, "lcell")), in_(e, "cells"))
     tm.def_record(e, x, "ldepuse", "llvm dependency use", [("cell", tm.t(e, "lcell")), ("loc", tm.loc_t(e))])
     # A compiled function (a unit), rendered when it was defined (`define_fn`): `head` the define line up to its
     # `!dbg` (linkage, result, symbol, parameters, attributes), `lines` the body's text (allocas, then the
@@ -8468,11 +8474,14 @@ def module(e):
             ("strict", bool_t(e)),
             ("cell", t(e, "lcell")),
             ("sip", t(e, "lcell")),
+            ("fails", t(e, "lfails")),
         ],
         "h_funcdep_call",
         True,
         "lebinding",
         exception_type=im0(e, "lfn", "throws", asp(e, xx(e), in_(e, "ty"), "lfn")),
+        # the module's record of failed dependencies is for the body's compile (`func_impl`), not a call
+        uncalled=("fails",),
     )
     target_mb.dep_type(
         e,
@@ -8593,6 +8602,7 @@ def module(e):
                 e.p("ty", ty(e)),
                 e.p("body", e.mb.types_expr()),
                 e.p("sip", t(e, "lcell")),
+                e.p("fails", t(e, "lfails")),
             ),
             e.mb.eval_value(),
         )
@@ -8617,7 +8627,9 @@ def module(e):
                         "cell": e.v("cell"),
                         "sip": a(e, "sip"),
                     }[f_],
-                    lambda errs: e.seq(e.call_m(e.v("cell"), "set_errs", errs), e.seq()),
+                    lambda errs: e.seq(
+                        e.call_m(e.v("cell"), "set_errs", errs), e.call_m(a(e, "fails"), "add", e.v("cell")), e.seq()
+                    ),
                 ),
                 e.ret(
                     target_mb.lower_wrap(
@@ -8633,6 +8645,7 @@ def module(e):
                             e.p("strict", e.b(strict)),
                             e.p("cell", e.v("cell")),
                             e.p("sip", a(e, "sip")),
+                            e.p("fails", a(e, "fails")),
                         ),
                     )
                 ),
@@ -8651,11 +8664,17 @@ def module(e):
             e.p("strict", e.b(False)),
             e.p("cell", target_mb.cell_new(e, "lcell", e.v("__fid"), a(e, "name"))),
             e.p("sip", a(e, "sip")),
+            e.p("fails", a(e, "fails")),
         ),
         compile_body=lambda e, field: tm.dep_compile(
-            e, _DEP, field, lambda errs: e.seq(e.call_m(field("cell"), "set_errs", errs), e.seq())
+            e,
+            _DEP,
+            field,
+            lambda errs: e.seq(
+                e.call_m(field("cell"), "set_errs", errs), e.call_m(field("fails"), "add", field("cell")), e.seq()
+            ),
         ),
-        declare_args=(("sip", t(e, "lcell")),),
+        declare_args=(("sip", t(e, "lcell")), ("fails", t(e, "lfails"))),
     )
     _fn_def(
         e,
@@ -9797,6 +9816,28 @@ def module(e):
                 lambda errs: e.mb.throw_(errs),
             ),
             e.ret(e.v("cell")),
+        ),
+    )
+    # `c_fails_new`: the module's record of failed dependencies, empty (made with the SipHash cell). `c_deps_check`:
+    # every recorded dependency's errors thrown at once, none recorded passing.
+    _fn_def(e, x, "c_fails_new", e.tup(), t(e, "lfails"))
+    fn_impl(e, x, "c_fails_new", body(e, e.ret(mk(e, "lfails", e.p("cells", e.list_new(lt(e, "lcell")))))))
+    _fn_def(e, x, "c_deps_check", e.rec(e.p("fails", t(e, "lfails"))), e.tup())
+    target_mb.fn_module_throws(e, "c_deps_check")
+    fn_impl(
+        e,
+        x,
+        "c_deps_check",
+        body(
+            e,
+            tm.gather_let(e, "__ec"),
+            e.foreach(
+                e.call_m(a(e, "fails"), "cells", e.tup()),
+                "__c",
+                e.foreach(e.call_m(e.v("__c"), "errs", e.tup()), "__er", push(e, e.v("__ec"), e.v("__er"))),
+            ),
+            e.if_only(e.not_(e.eq(e.fld(e.v("__ec"), "len"), e.int_of(0))), e.mb.throw_(e.v("__ec"))),
+            e.ret(e.tup()),
         ),
     )
     # an integer takes whole bytes in memory: an i1 is one (as the wat target stores it)
@@ -12468,6 +12509,8 @@ def module(e):
     # the SipHash key block's identity (the module object's `siphash_key`)
     defs.append(e.p("sip_key_id", e.v("sip_key_id")))
     defs.append(e.p("c_sip_dep", e.v("c_sip_dep")))
+    defs.append(e.p("c_fails_new", e.v("c_fails_new")))
+    defs.append(e.p("c_deps_check", e.v("c_deps_check")))
     # the type and integer interface ids, for a type delegating a chosen set of an llvm integer's aspects (enum)
     defs.append(e.p("type_id", e.v("ltype_id")))
     defs.append(e.p("int_id", e.v("lint_id")))
@@ -12540,6 +12583,8 @@ def module(e):
     y.append(e.let("k", e.lower(e.mb.seq(x))))
     # the module's SipHash cell: its unit compiled now, once
     y.append(e.let("sip_cell", e.call(e.fld(e.v("k"), "c_sip_dep"), e.tup())))
+    # the module's record of failed dependencies, given to the factories with the SipHash cell (`deps_check`)
+    y.append(e.let("fails_reg", e.call(e.fld(e.v("k"), "c_fails_new"), e.tup())))
     exported = []
     for spec in LLVM_INT_SPECS:
         exported.append(spec.name)
@@ -12784,11 +12829,25 @@ def module(e):
                 e.ret(
                     e.call(
                         e.fld(e.lower_v("k"), "h_" + name),
-                        e.rec(*[e.p(f, a(e, f)) for f, _ in fields], e.p("sip", lv(e, "sip_cell"))),
+                        e.rec(
+                            *[e.p(f, a(e, f)) for f, _ in fields],
+                            e.p("sip", lv(e, "sip_cell")),
+                            e.p("fails", lv(e, "fails_reg")),
+                        ),
                     )
                 ),
             ),
         )
+    # `deps_check(())`: every function dependency of this compile whose body failed (each also fails at its first
+    # use), its errors thrown at once: a library's coverage app instantiates it and calls this.
+    _fn_def(e, y, "deps_check", e.tup(), e.tup())
+    target_mb.fn_module_throws(e, "deps_check")
+    fn_impl(
+        e,
+        y,
+        "deps_check",
+        body(e, e.ret(e.call(e.fld(e.lower_v("k"), "c_deps_check"), e.rec(e.p("fails", lv(e, "fails_reg")))))),
+    )
     _declaration_fns(e, y)
     exc.y_defs(e, y, exported)
     coro.y_defs(e, y, exported, e.fld(e.v("mod_o"), "type"))
@@ -12830,6 +12889,7 @@ def module(e):
     ):
         base = name[2:] if name.startswith("h_") else name
         ydefs.append(e.p(name, e.v(base) if base in [n for n, _, _ in SIP_FACTORIES] else e.fld(e.v("k"), name)))
+    ydefs.append(e.p("deps_check", e.v("deps_check")))
     for name in exported:
         ydefs.append(e.p(name, e.v(name)))
     y.append(e.ret(e.rec(*ydefs)))
@@ -12846,6 +12906,7 @@ def module(e):
         exports.append(e.p(name, e.fld(e.v("k"), name)))
     for factory in DATA_FACTORIES:
         exports.append(e.p(factory, e.fld(e.v("k"), factory)))
+    exports.append(e.p("deps_check", e.fld(e.v("k"), "deps_check")))
     for name in (
         passthrough
         + ["h_" + n for n in passthrough[1:]]

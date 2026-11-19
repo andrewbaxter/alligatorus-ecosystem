@@ -267,7 +267,7 @@ def module(e):
             )
         ),
     )
-    k.dep(x, "rt_used", ["img"], ["img_ref"], "t_usize", e.ret(g("used")))
+    k.dep(x, "rt_used", ["img"], ["img_ref"], "t_usize", e.ret(k.val(g("used"), "t_usize")))
     # Tile `i`'s pixels, allocated zeroed (unpainted) when absent.
     # its result borrows the image (lifetimes.atz's `func`: reached from `img`, held as long as the caller holds it)
     k.ldep(

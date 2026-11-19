@@ -2739,14 +2739,15 @@ def conv(e, fn, value, to):
     return e.call(fn, e.rec(p("value", value), p("to", to)))
 
 
-def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None):
+def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exception_type=None, uncalled=()):
     """A dependency as a callable type: its function value (its empty, what the dependency's lowering wrapper
     lowers to in a target body) calls the host function `h_fn` with the stored `fields` (name first) after its
     identity `id` (a fresh unique the constructor mints: two dependencies are the same only when they are the same
     instance, never because their names agree), and the call's argument when `with_argument`. The interface
     `<obj>_m` reads every field, so a target can define the dependency without calling it (a function reference).
     `exception_type` is the function aspect's `exception_type` expression over the fields (what a call of the
-    dependency throws, so the caller guards it; none by default).
+    dependency throws, so the caller guards it; none by default). The fields named in `uncalled` are not given to
+    `h_fn` (what only the dependency's definition reads).
     """
     fields = [("id", unique_t(e))] + list(fields)
     def_iface(e, x, obj + "_m", *[p(f, ft) for f, ft in fields])
@@ -2773,7 +2774,7 @@ def dep_type(e, x, obj, desc, fields, h_fn, with_argument, binding_obj, exceptio
             ),
         ),
     )
-    h_args = [p("xx", xx(e)), p("loc", loc(e))] + [p(f, in_(e, f)) for f, _ in fields]
+    h_args = [p("xx", xx(e)), p("loc", loc(e))] + [p(f, in_(e, f)) for f, _ in fields if f not in uncalled]
     if with_argument:
         h_args.append(p("argument", a(e, "argument")))
     x.append(

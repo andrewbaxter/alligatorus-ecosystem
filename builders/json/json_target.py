@@ -1221,6 +1221,8 @@ def module(e):
     for n in INNER_EXPORTS:
         x2.append(e.let(n, e.fld(e.v("k1"), n)))
     _over_bytes(e, x2)
+    # every dependency the module's own parsers and writers made compiles (llvm.atz's `deps_check`)
+    x2.append(e.call(e.fld(e.v("lib"), "deps_check"), e.tup()))
     x2.append(
         e.ret(e.rec(*[p(n, e.v(n)) for n in ["parser", "writer", "read_t", "write_t", "bytes_parser", "vec_writer"]]))
     )

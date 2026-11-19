@@ -232,6 +232,31 @@ def llvm_entry(e, top, body):
     top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
 
 
+def coverage_app(e, imports, instances):
+    """A library coverage app (llvm, one level): the libraries `imports` (`(binding, file)`) imported, `instances`
+    (`(binding, expression over the bindings so far)`: each generic library instantiated, with a plain element type
+    and with one that drops) made, then `llvm.deps_check(())`: a dependency any of them made whose body did not
+    compile fails the build, used or not. Its `main` returns 0. Bound for the instances: `llvm`, `platform`, `ll`,
+    `c` (libc), `t_i32`, `t_void`, `t_pv` (ptr(void)), `vec` (vec-llvm.atz) and `owned_t`, the owned vec of `i32` (an
+    element that drops)."""
+    top = []
+    llvm_setup(e, top)
+    top.append(e.let("t_void", e.fld(e.v("llvm"), "void")))
+    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
+    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
+    top.append(e.let("owned_t", e.fld(e.call(e.fld(e.v("vec"), "type"), e.v("t_i32")), "type")))
+    for name, file in imports:
+        top.append(e.let(name, e.import_local(name, file)))
+    for name, value in instances:
+        top.append(e.let(name, value))
+    top.append(e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()))
+    top.append(
+        e.let("main_fn_t", e.call(e.fld(e.v("llvm"), "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))))
+    )
+    llvm_entry(e, top, e.seq(e.ret(e.mb.as_(e.n(0), e.lower(e.v("t_i32"))))))
+    return top
+
+
 def typed_func_dep(e, lib, name, params, param_types, ret, body_):
     """A function dependency `name` of the target `lib` (an expression) over the parameter names `params`, the
     parameter type bindings `param_types` and the result type binding `ret`, with the staged body `body_`."""

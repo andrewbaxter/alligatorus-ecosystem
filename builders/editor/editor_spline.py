@@ -1612,7 +1612,7 @@ def module(e):
             ),
         ),
     )
-    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", e.ret(ed("version")))
+    k.dep(x, "ed_version", ["ed"], ["ed_ref"], "t_i32", e.ret(k.val(ed("version"), "t_i32")))
 
     # --- drawing ---
     # A channel's glyph at (x, y) for the values `v0` (the channel's slot) and `v1` (the next).

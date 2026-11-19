@@ -2170,5 +2170,7 @@ def module(e):
             p("pending_" + name, v("pd_" + name)),
         ]
     fields += [p(name, v(binding)) for name, binding in EXPORTS]
+    # every dependency the module made compiles, used here or not (llvm.atz's `deps_check`)
+    top.append(e.call(e.fld(e.v("llvm"), "deps_check"), e.tup()))
     top.append(e.ret(e.rec(*fields)))
     return top

@@ -19,17 +19,18 @@ ERR_MODES each build one coroutine that must fail to compile: `new` keeps a loca
 allocation `init` fills, `owned_new` an owned block's borrow in a frame by value, and `twice_held` passes the same
 owned block to both mutable borrows of `bpair` in one awaited call (the first is held by the call while the second
 is taken). Plain functions, called from `main`: `twice_held_plain` the same in a plain call (`bpairp`), `ref_mut` the
-block as both a mutable and a shared borrow of one call (`bmixed`), `field_twice` one field of a record borrow as both
-mutable borrows of `ppair`.
+block as both a mutable and a shared borrow of one call (`bmixed`), `cast_move` the block cast to a mutable borrow and
+moved, the two arguments of one call (`bmove`: the borrow would outlive the move), `field_twice` one field of a
+record borrow as both mutable borrows of `ppair`.
 """
 
 from ..eco_mb import p
 from ..apps import block_marker, fails_check, frame_dep, func, llvm_setup, main_func, marked_block
 from ..root_mode import APP, root_mode_finish
 
-ERR_MODES = ["new", "init", "owned_new", "twice_held", "twice_held_plain", "ref_mut", "field_twice"]
+ERR_MODES = ["new", "init", "owned_new", "twice_held", "twice_held_plain", "ref_mut", "field_twice", "cast_move"]
 # The modes whose failing call is in a plain function (`bad`, called from `main`).
-PLAIN_ERRS = ["twice_held_plain", "ref_mut", "field_twice"]
+PLAIN_ERRS = ["twice_held_plain", "ref_mut", "field_twice", "cast_move"]
 
 
 def _fn_t(e, params, ret):
@@ -58,7 +59,7 @@ def module(e, mode=APP):
             ),
         )
     )
-    for f in ["own", "ref", "mut"]:
+    for f in ["type", "own", "ref", "mut"]:
         top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
     top.append(e.let("rec_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(p("n", e.v("t_i32")), p("k", e.v("t_i32"))))))
     top.append(e.let("rec_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("rec_t"))))
@@ -67,6 +68,7 @@ def module(e, mode=APP):
         top.append(e.let(name + "_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v(of)), "own")))
     top.append(e.let("rec_fn_t", _fn_t(e, [e.v("rec_mut")], e.v("t_i32"))))
     top.append(e.let("bmixed_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_ref")], e.v("t_i32"))))
+    top.append(e.let("bmove_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_type")], e.v("t_i32"))))
     top.append(e.let("mut_fn_t", _fn_t(e, [e.v("i32_mut")], e.v("t_i32"))))
     top.append(e.let("pair_fn_t", _fn_t(e, [e.v("i32_mut"), e.v("i32_mut")], e.v("t_i32"))))
     top.append(e.let("blk_fn_t", _fn_t(e, [e.v("blk_mut")], e.v("t_i32"))))
@@ -215,9 +217,16 @@ def module(e, mode=APP):
     elif err in PLAIN_ERRS:
         plain("bpairp", ["a", "b"], "bpair_fn_t", e.ret(marker(e.v("a"))))
         plain("bmixed", ["a", "b"], "bmixed_fn_t", e.ret(marker(e.v("a"))))
+        plain("bmove", ["a", "b"], "bmove_fn_t", e.ret(marker(e.v("a"))))
         bodies = {
             "twice_held_plain": [*block(), e.let("c", pcall("bpairp", e.v("bb"), e.v("bb")))],
             "ref_mut": [*block(), e.let("c", pcall("bmixed", e.v("bb"), e.v("bb")))],
+            "cast_move": [
+                *block(),
+                e.let(
+                    "c", pcall("bmove", e.mb.as_(e.v("bb"), lo("blk_mut")), e.call(e.fld(e.v("bb"), "move"), e.tup()))
+                ),
+            ],
             "field_twice": [
                 e.let("s", rec_local(e.v("n"), e.v("n"))),
                 e.let("c", pcall("fsame", e.v("s"))),

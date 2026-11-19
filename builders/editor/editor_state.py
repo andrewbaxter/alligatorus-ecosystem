@@ -513,7 +513,7 @@ def module(e):
         ["st", "sec"],
         ["st_ref", "sec_t"],
         "t_usize",
-        e.ret(e.fld(e.fld(sec(v("sec")), "entries"), "len")),
+        e.ret(k.val(e.fld(e.fld(sec(v("sec")), "entries"), "len"), "t_usize")),
     )
     k.dep(
         x,
@@ -876,7 +876,7 @@ def module(e):
         ["st", "sec"],
         ["st_ref", "sec_t"],
         "t_usize",
-        e.ret(e.fld(e.fld(sec(v("sec")), "changed"), "len")),
+        e.ret(k.val(e.fld(e.fld(sec(v("sec")), "changed"), "len"), "t_usize")),
     )
     k.dep(
         x,
@@ -884,7 +884,7 @@ def module(e):
         ["st", "sec", "i"],
         ["st_ref", "sec_t", "t_usize"],
         "t_i32",
-        e.ret(k.m(e.fld(sec(v("sec")), "changed"), "at", v("i"))),
+        e.ret(k.val(k.m(e.fld(sec(v("sec")), "changed"), "at", v("i")), "t_i32")),
     )
     k.dep(
         x,
