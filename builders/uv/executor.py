@@ -1785,7 +1785,7 @@ def module(e):
             k.if_(k.is_null(v("cur")), trap()),
             k.if_(k.eq(v("n"), e.n(0)), k.brk("walk")),
             k.set(v("cur"), k.fld(k.cast(v("cur"), "t_p_addrinfo"), "next")),
-            incr(v("n"), -1),
+            k.set(v("n"), k.sub(v("n"), e.n(1))),
         ),
         k.ret(k.fld(k.cast(v("cur"), "t_p_addrinfo"), "addr")),
     )
