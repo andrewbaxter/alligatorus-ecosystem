@@ -91,8 +91,8 @@ def module(e, mode=APP):
     top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
     top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
     top.append(e.let("ticker_fn_t", k.fn_t(["t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_pu8", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["t_stream", "t_pu8", "t_u64", "t_u64"], "t_void")))
+    top.append(e.let("acceptor_fn_t", k.fn_t(["t_stream", "t_i32", "t_pu8", "t_usize", "t_u64"], "t_void")))
+    top.append(e.let("handler_fn_t", k.fn_t(["t_stream", "t_pu8", "t_usize", "t_u64"], "t_void")))
     top.append(e.let("stopper_fn_t", k.fn_t(["t_i32"], "t_void")))
     texts = [
         ("s_port_env", "PORT"),
@@ -142,6 +142,9 @@ def module(e, mode=APP):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i32(n):
         return k.num(n, "t_i32")
 
@@ -155,23 +158,26 @@ def module(e, mode=APP):
     def owned_bytes(name, n):
         """Statements binding `name` to an owned buffer of `n` bytes and `<name>p` to its bytes (the vec's data: a
         plain pointer for libc, while the buffer is bound)."""
-        return [let(name, io.ex("buf_new", u64(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
+        return [let(name, io.ex("buf_new", usize(n))), let(name + "p", k.cast(e.fld(v(name), "data"), "t_pu8"))]
 
     def write_buf(stream, buf, len_):
-        return io.await_op(timed(io.ex("write", stream, buf, u64(0), len_)))
+        return io.await_op(timed(io.ex("write", stream, buf, usize(0), len_)))
 
     def write_text(stream, name):
-        return e.seq(let("__wt", io.text_buf(name)), write_buf(stream, v("__wt"), k.numc(k.clen(name), "t_u64")))
+        return e.seq(let("__wt", io.text_buf(name)), write_buf(stream, v("__wt"), k.num(k.clen(name), "t_usize")))
 
     def snprintf(buf, size, fmt, *args):
-        return c("snprintf", buf, u64(size), k.cstr(fmt), *args)
+        return c("snprintf", buf, usize(size), k.cstr(fmt), *args)
 
     def fmt(name, buf, size, fmt_, *args):
-        """Statements: `buf` formatted (at most `size` bytes with the NUL), its length bound as `name`: the bytes
-        written, not the length the text would have had."""
+        """Statements: `buf` formatted (at most `size` bytes with the NUL), its length (usize) bound as `name`: the
+        bytes written, not the length the text would have had. snprintf's count is a C `int`, negative only when
+        formatting fails (a bug with these formats: it traps); a non-negative one converts losslessly."""
         return [
-            let(name, snprintf(buf, size, fmt_, *args)),
-            k.if_(k.ge(v(name), e.n(size)), k.set(v(name), i32(size - 1))),
+            let(name + "_c", snprintf(buf, size, fmt_, *args)),
+            k.if_(k.lt(v(name + "_c"), e.n(0)), k.trap()),
+            let(name, usize(size - 1)),
+            k.if_(k.lt(v(name + "_c"), e.n(size)), k.set(v(name), k.numc(v(name + "_c"), "t_usize"))),
         ]
 
     def timed(op):
@@ -214,10 +220,10 @@ def module(e, mode=APP):
         top,
         "urlenc",
         ["src", "dst", "cap"],
-        ["t_pu8", "t_pu8", "t_u64"],
+        ["t_pu8", "t_pu8", "t_usize"],
         "t_i32",
-        let("i", u64(0)),
-        let("n", u64(0)),
+        let("i", usize(0)),
+        let("n", usize(0)),
         k.loop(
             "enc",
             let("ch", k.at(v("src"), v("i"))),
@@ -258,7 +264,7 @@ def module(e, mode=APP):
                 k.rem(k.div(v("day"), e.n(60)), e.n(60)),
                 k.rem(v("day"), e.n(60)),
             ),
-            io.stdout(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+            io.stdout(v("line"), usize(0), v("n")),
         ),
     )
     tasks.coro(e, k, top, "ticker", ["ms"], "ticker_fn_t", ticker)
@@ -278,8 +284,8 @@ def module(e, mode=APP):
         return e.mb.operator_or(k.lt(byte, e.n(32)), k.eq(byte, e.n(127)))
 
     decode = [
-        let("src", u64(0)),
-        let("dst", u64(0)),
+        let("src", usize(0)),
+        let("dst", usize(0)),
         k.loop(
             "dec",
             let("cur", at(v("path"), v("src"))),
@@ -325,9 +331,9 @@ def module(e, mode=APP):
         k.loop(
             "fill",
             k.if_(k.eq(v("used"), e.n(REQ_MAX)), fail(431)),
-            let("n", io.read_within(v("conn"), v("buf"), v("used"), k.sub(u64(REQ_MAX), v("used")), remaining())),
+            let("n", io.read_within(v("conn"), v("buf"), v("used"), k.sub(usize(REQ_MAX), v("used")), remaining())),
             k.if_(k.lt(v("n"), e.n(0)), k.set(v("code"), i32(-1)), k.brk("serve")),
-            k.set(v("used"), k.add(v("used"), k.numc(v("n"), "t_u64"))),
+            k.set(v("used"), k.add(v("used"), io.count(v("n")))),
             k.set(at(v("bufp"), v("used")), k.num(0, "t_u8")),
             k.if_(e.not_(k.is_null(c("strstr", v("bufp"), k.cstr("s_head_end")))), k.brk("fill")),
         ),
@@ -335,12 +341,13 @@ def module(e, mode=APP):
         # The method, then the path after its space (a pointer libc yields: a plain value into the buffer, which
         # stays bound and alive while the path is parsed).
         k.if_(
-            k.eq(c("strncmp", v("bufp"), k.cstr("s_head"), u64(5)), e.n(0)),
+            k.eq(c("strncmp", v("bufp"), k.cstr("s_head"), k.num(5, "t_usize")), e.n(0)),
             k.set(v("head_only"), i32(1)),
         ),
         k.if_(
             e.mb.operator_and(
-                k.eq(v("head_only"), e.n(0)), k.ne(c("strncmp", v("bufp"), k.cstr("s_get"), u64(4)), e.n(0))
+                k.eq(v("head_only"), e.n(0)),
+                k.ne(c("strncmp", v("bufp"), k.cstr("s_get"), k.num(4, "t_usize")), e.n(0)),
             ),
             k.if_else(k.is_null(c("strchr", v("bufp"), i32(ord(" ")))), fail(400), fail(405)),
         ),
@@ -411,36 +418,32 @@ def module(e, mode=APP):
                 e.mb.operator_and(
                     k.eq(v("size"), k.lof("uv", "e_isdir")), e.not_(ch(v("path"), k.sub(v("plen"), e.n(1)), "/"))
                 ),
-                let("en", k.call("urlenc", v("path"), v("epathp"), u64(ENC_MAX))),
+                let("en", k.call("urlenc", v("path"), v("epathp"), usize(ENC_MAX))),
                 k.if_(k.lt(v("en"), e.n(0)), fail(400)),
                 *fmt("mn", v("hbufp"), HBUF, "s_moved", v("epathp")),
-                write_buf(v("conn"), v("hbuf"), k.numc(v("mn"), "t_u64")),
+                write_buf(v("conn"), v("hbuf"), v("mn")),
                 k.brk("serve"),
             ),
             fail(404),
         ),
         *fmt("hn", v("hbufp"), HBUF, "s_ok", v("ctype"), v("size")),
-        let("sent", write_buf(v("conn"), v("hbuf"), k.numc(v("hn"), "t_u64"))),
+        let("sent", write_buf(v("conn"), v("hbuf"), v("hn"))),
         k.if_(
             e.mb.operator_and(k.eq(v("head_only"), e.n(0)), k.ge(v("sent"), e.n(0))),
             # Chunk by chunk: the next read runs while the previous chunk (its buffer moved into the write) goes out.
-            let("fbuf", io.ex("buf_new", u64(CHUNK))),
+            let("fbuf", io.ex("buf_new", usize(CHUNK))),
             let("offset", k.num(0, "t_i64")),
-            let("got", io.fread(v("file"), v("fbuf"), u64(0), u64(CHUNK), v("offset"))),
+            let("got", io.fread(v("file"), v("fbuf"), usize(0), usize(CHUNK), v("offset"))),
             k.loop(
                 "body",
                 k.if_(k.le(v("got"), e.n(0)), k.brk("body")),
                 let(
                     "w",
-                    timed(
-                        io.ex(
-                            "write_own", v("conn"), e.call(e.fld(v("fbuf"), "move"), e.tup()), k.numc(v("got"), "t_u64")
-                        )
-                    ),
+                    timed(io.ex("write_own", v("conn"), e.call(e.fld(v("fbuf"), "move"), e.tup()), io.count(v("got")))),
                 ),
                 k.set(v("offset"), k.add(v("offset"), v("got"))),
-                k.set(v("fbuf"), io.ex("buf_new", u64(CHUNK))),
-                k.set(v("got"), io.fread(v("file"), v("fbuf"), u64(0), u64(CHUNK), v("offset"))),
+                k.set(v("fbuf"), io.ex("buf_new", usize(CHUNK))),
+                k.set(v("got"), io.fread(v("file"), v("fbuf"), usize(0), usize(CHUNK), v("offset"))),
                 k.if_(k.lt(io.await_op(e.call(e.fld(v("w"), "move"), e.tup())), e.n(0)), k.brk("body")),
             ),
         ),
@@ -453,7 +456,7 @@ def module(e, mode=APP):
         *owned_bytes("hbuf", HBUF),
         *owned_bytes("rbuf", PATH_MAX),
         *owned_bytes("epath", ENC_MAX),
-        let("used", u64(0)),
+        let("used", usize(0)),
         let("code", i32(0)),
         serve,
         *errors,
@@ -463,13 +466,13 @@ def module(e, mode=APP):
             k.ge(v("code"), e.n(0)),
             k.if_(
                 k.ge(io.await_op(timed(io.ex("shutdown", v("conn")))), e.n(0)),
-                let("drained", u64(0)),
+                let("drained", usize(0)),
                 k.loop(
                     "drain",
                     k.if_(k.ge(v("drained"), e.n(DRAIN_MAX)), k.brk("drain")),
-                    let("dn", io.read_within(v("conn"), v("buf"), u64(0), u64(REQ_MAX), remaining())),
+                    let("dn", io.read_within(v("conn"), v("buf"), usize(0), usize(REQ_MAX), remaining())),
                     k.if_(k.lt(v("dn"), e.n(0)), k.brk("drain")),
-                    k.set(v("drained"), k.add(v("drained"), k.numc(v("dn"), "t_u64"))),
+                    k.set(v("drained"), k.add(v("drained"), io.count(v("dn")))),
                 ),
             ),
         ),
@@ -481,7 +484,7 @@ def module(e, mode=APP):
     acceptor = e.seq(
         *owned_bytes("line", HEAD_MAX),
         *fmt("n", v("linep"), HEAD_MAX, "s_listening", v("port")),
-        io.stdout(v("line"), u64(0), k.numc(v("n"), "t_u64")),
+        io.stdout(v("line"), usize(0), v("n")),
         k.loop(
             "conns",
             let("conn", io.ex("tcp_new", e.tup())),
@@ -491,7 +494,7 @@ def module(e, mode=APP):
                 *fmt(
                     "en", v("linep"), HEAD_MAX, "s_accept_failed", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))
                 ),
-                io.stdout(v("line"), u64(0), k.numc(v("en"), "t_u64")),
+                io.stdout(v("line"), usize(0), v("en")),
                 io.await_op(io.ex("sleep", u64(ACCEPT_RETRY_MS))),
                 k.cont("conns"),
             ),
@@ -523,7 +526,7 @@ def module(e, mode=APP):
                 e.mb.return_to("main", i32(1)),
             ),
             let("rootlen", c("strlen", v("root"))),
-            k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), u64(0))),
+            k.if_(k.eq(v("rootlen"), e.n(1)), k.set(v("rootlen"), usize(0))),
             let("listener", io.ex("tcp_new", e.tup())),
             let("r", io.ex("tcp_listen", v("listener"), k.cstr("s_any"), v("port"), i32(BACKLOG))),
             k.if_(

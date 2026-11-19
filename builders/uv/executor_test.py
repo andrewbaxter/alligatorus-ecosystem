@@ -55,6 +55,9 @@ def module(e, mode=APP):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i32(n):
         return k.num(n, "t_i32")
 
@@ -85,8 +88,8 @@ def module(e, mode=APP):
             "ticks",
             k.if_(k.eq(v("i"), v("n")), k.brk("ticks")),
             io.await_op(io.ex("sleep", u64(100))),
-            k.set(k.m(v("line"), "at", i32(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
-            io.stdout(v("line"), u64(0), u64(7)),
+            k.set(k.m(v("line"), "at", usize(5)), k.wrap(k.add(v("i"), e.n(48)), "t_u8")),
+            io.stdout(v("line"), usize(0), usize(7)),
             k.if_(k.eq(v("i"), e.n(0)), io.ex("event_set", v("ev"))),
             k.set(v("i"), k.add(v("i"), e.n(1))),
         ),
@@ -112,7 +115,7 @@ def module(e, mode=APP):
                 "wf", "s_path", k.add(k.lof("uv", "o_wronly"), k.add(k.lof("uv", "o_creat"), k.lof("uv", "o_trunc")))
             ),
             let("content", io.text_buf("s_content")),
-            let("wrote", io.fwrite(v("wf"), v("content"), u64(0), u64(content_len), k.num(0, "t_i64"))),
+            let("wrote", io.fwrite(v("wf"), v("content"), usize(0), usize(content_len), k.num(0, "t_i64"))),
             check(k.eq(v("wrote"), e.n(content_len))),
         ),
         must_open("rf", "s_path", k.lof("uv", "o_rdonly")),
@@ -120,21 +123,21 @@ def module(e, mode=APP):
         *(
             [
                 # The buffer moved out while an operation filling it is pending: a compile error.
-                e.let("tmp", io.ex("buf_new", u64(8))),
+                e.let("tmp", io.ex("buf_new", usize(8))),
                 e.let(
                     "held",
-                    io.ex("fs_read", v("rf"), v("tmp"), u64(0), u64(8), k.num(0, "t_i64")),
+                    io.ex("fs_read", v("rf"), v("tmp"), usize(0), usize(8), k.num(0, "t_i64")),
                 ),
                 e.let("stolen", e.call(e.fld(v("tmp"), "move"), e.tup())),
             ]
             if mode == ERR_PENDING
             else []
         ),
-        let("buf", io.ex("buf_new", u64(64))),
-        let("got", io.fread(v("rf"), v("buf"), u64(0), u64(64), k.num(0, "t_i64"))),
+        let("buf", io.ex("buf_new", usize(64))),
+        let("got", io.fread(v("rf"), v("buf"), usize(0), usize(64), k.num(0, "t_i64"))),
         check(k.eq(v("got"), e.n(content_len))),
-        io.stdout(v("buf"), u64(0), k.numc(v("got"), "t_u64")),
-        check(k.eq(io.fread(v("rf"), v("buf"), u64(0), u64(64), v("got")), e.n(0))),
+        io.stdout(v("buf"), usize(0), io.count(v("got"))),
+        check(k.eq(io.fread(v("rf"), v("buf"), usize(0), usize(64), v("got")), e.n(0))),
         # A directory is not a regular file; a missing file does not open.
         must_open("df", "s_dot", k.lof("uv", "o_rdonly")),
         check(k.eq(io.fstat(v("df")), k.lof("uv", "e_isdir"))),

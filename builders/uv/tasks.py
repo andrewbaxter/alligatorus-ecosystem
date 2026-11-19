@@ -82,11 +82,16 @@ class Io:
         return e.mb.labeled(
             "__tb",
             e.seq(
-                e.let("__tb_b", self.ex("buf_new", k.num(0, "t_u64"))),
+                e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
                 k.m(e.v("__tb_b"), "extend", e.mb.as_(e.tup(k.cstr(text), k.clen(text)), k.lo("ex_str_of"))),
                 e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
             ),
         )
+
+    def count(self, n):
+        """The outcome `n` (an i64) of a read or write that completed as a byte count, as a `usize` length
+        (`ex.count`: a negative outcome traps, so check for errors first)."""
+        return self.ex("count", n)
 
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
@@ -111,8 +116,8 @@ class Io:
         return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addrs, i, ms))
 
     def read(self, stream, buf, at, len_):
-        """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at`: the byte count, `uv.e_eof` or an
-        error."""
+        """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at` (both usize): the byte count,
+        `uv.e_eof` or an error."""
         return self.await_pending("read", self.ex("read", stream, buf, at, len_))
 
     def read_within(self, stream, buf, at, len_, ms):
@@ -147,5 +152,5 @@ class Io:
         k = self.k
         return e.seq(
             e.let("__pr", self.text_buf(text)),
-            self.stdout(e.v("__pr"), k.num(0, "t_u64"), k.numc(k.clen(text), "t_u64")),
+            self.stdout(e.v("__pr"), k.num(0, "t_usize"), k.num(k.clen(text), "t_usize")),
         )

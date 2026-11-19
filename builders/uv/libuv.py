@@ -24,8 +24,8 @@ EXTERNS = [
     Extern("uv_gettimeofday", ["p_timeval64"], "i32", False),
     Extern("uv_strerror", ["i32"], "pu8", False),
     Extern("uv_err_name", ["i32"], "pu8", False),
-    Extern("uv_handle_size", ["i32"], "u64", False),
-    Extern("uv_req_size", ["i32"], "u64", False),
+    Extern("uv_handle_size", ["i32"], "usize", False),
+    Extern("uv_req_size", ["i32"], "usize", False),
     Extern("uv_handle_set_data", ["pv", "pv"], "void", False),
     Extern("uv_handle_get_data", ["pv"], "pv", False),
     Extern("uv_req_set_data", ["pv", "pv"], "void", False),
@@ -57,7 +57,7 @@ EXTERNS = [
     Extern("uv_fs_read", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
     Extern("uv_fs_write", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
     Extern("uv_fs_fstat", ["pv", "pv", "i32", "pv"], "i32", False),
-    Extern("uv_fs_get_result", ["pv"], "i64", False),
+    Extern("uv_fs_get_result", ["pv"], "isize", False),
     Extern("uv_fs_get_statbuf", ["pv"], "p_stat", False),
     Extern("uv_fs_realpath", ["pv", "pv", "pu8", "pv"], "i32", False),
     Extern("uv_fs_get_ptr", ["pv"], "pv", False),
@@ -74,7 +74,7 @@ _TIMESPEC = [_Field("sec", "i64"), _Field("nsec", "i64")]
 
 # (name, fields): every struct a pointer type `p_<name>` too.
 STRUCTS = [
-    ("uv_buf", [_Field("base", "pu8"), _Field("len", "u64")]),
+    ("uv_buf", [_Field("base", "pu8"), _Field("len", "usize")]),
     ("timeval64", [_Field("sec", "i64"), _Field("usec", "i32")]),
     ("timespec", _TIMESPEC),
     (

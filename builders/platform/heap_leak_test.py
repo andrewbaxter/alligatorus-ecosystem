@@ -82,7 +82,13 @@ def module(e, route):
         top.append(e.let("lose_fn_t", k.fn_t(["t_i32"], "t_void")))
         io = tasks.Io(e, k)
         tasks.coro(
-            e, k, top, "lose", ["n"], "lose_fn_t", e.seq(e.let("b", io.ex("buf_new", k.num(16, "t_u64"))), forget("b"))
+            e,
+            k,
+            top,
+            "lose",
+            ["n"],
+            "lose_fn_t",
+            e.seq(e.let("b", io.ex("buf_new", k.num(16, "t_usize"))), forget("b")),
         )
         body = [tasks.spawn(e, k, "lose", i32(0)), e.let("left", io.ex("run", e.tup()))]
     else:

@@ -109,9 +109,12 @@ class Fns(LlvmFns):
     def u8(self, x):
         return self.n(x, "u8")
 
+    def usize(self, x):
+        return self.n(x, "usize")
+
     def len_(self, v):
-        """A vec's length, a plain i32 (the place is read-only)."""
-        return self.e.mb.as_(self.e.fld(v, "len"), self.T("i32"))
+        """A vec's length, a plain usize (the place is read-only)."""
+        return self.e.mb.as_(self.e.fld(v, "len"), self.T("usize"))
 
     def at(self, v, i):
         return self.e.call(self.e.fld(v, "at"), i)
@@ -121,7 +124,7 @@ class Fns(LlvmFns):
 
     def incr(self, name):
         e = self.e
-        return e.mb.set(e.v(name), e.mb.operator_add(e.v(name), self.i32(1)))
+        return e.mb.set(e.v(name), e.mb.operator_add(e.v(name), e.n(1)))
 
     def for_range(self, label, var, start, stop, *stmts):
         """`var` from `start` while below `stop`, `stmts` each round."""
@@ -177,12 +180,12 @@ def functions(e):
             e.let("__out", f.new_bytes()),
             f.push(e.v("__out"), e.mb.field(s, e.n(0))),
             e.let("__rest", e.mb.field(s, e.n(1))),
-            f.copy_range("__out", e.v("__rest"), "__nr", f.i32(0), f.len_(e.v("__rest"))),
+            f.copy_range("__out", e.v("__rest"), "__nr", f.usize(0), f.len_(e.v("__rest"))),
             # a name is a token: whitespace before the colon is refused (RFC 9112 5.1), as are CR and LF
             f.for_range(
                 "__nv",
                 "__i",
-                f.i32(0),
+                f.usize(0),
                 f.len_(e.v("__out")),
                 e.if_only(f.any_of(f.at(e.v("__out"), e.v("__i")), NAME_FORBIDDEN), f.throw(bad_name)),
             ),
@@ -194,17 +197,17 @@ def functions(e):
         WRITE,
         f.valued(
             "__m",
-            e.if_only(e.eq(f.len_(v), f.i32(0)), f.throw(bad_name)),
+            e.if_only(e.eq(f.len_(v), f.usize(0)), f.throw(bad_name)),
             f.for_range(
                 "__nc",
                 "__i",
-                f.i32(0),
+                f.usize(0),
                 f.len_(v),
                 e.if_only(f.any_of(f.at(v, e.v("__i")), NAME_FORBIDDEN), f.throw(bad_name)),
             ),
             e.let("__rest", f.new_bytes()),
-            f.copy_range("__rest", v, "__nw", f.i32(1), f.len_(v)),
-            e.tup(f.at(v, f.i32(0)), e.call_m0(e.v("__rest"), "move")),
+            f.copy_range("__rest", v, "__nw", f.usize(1), f.len_(v)),
+            e.tup(f.at(v, f.usize(0)), e.call_m0(e.v("__rest"), "move")),
         ),
     )
     # a header value: the raw line after the colon with its surrounding whitespace dropped
@@ -213,7 +216,7 @@ def functions(e):
         READ,
         f.valued(
             "__m",
-            e.let("__start", f.i32(0)),
+            e.let("__start", f.usize(0)),
             e.let("__end", f.len_(s)),
             f.while_(
                 "__lt",
@@ -224,9 +227,9 @@ def functions(e):
                 "__rt",
                 f.and_(
                     e.mb.operator_lt(e.v("__start"), e.v("__end")),
-                    f.is_blank(f.at(s, e.mb.operator_sub(e.v("__end"), f.i32(1)))),
+                    f.is_blank(f.at(s, e.mb.operator_sub(e.v("__end"), f.usize(1)))),
                 ),
-                e.mb.set(e.v("__end"), e.mb.operator_sub(e.v("__end"), f.i32(1))),
+                e.mb.set(e.v("__end"), e.mb.operator_sub(e.v("__end"), f.usize(1))),
             ),
             e.let("__out", f.new_bytes()),
             f.copy_range("__out", s, "__vr", e.v("__start"), e.v("__end")),
@@ -241,14 +244,14 @@ def functions(e):
             f.for_range(
                 "__vc",
                 "__i",
-                f.i32(0),
+                f.usize(0),
                 f.len_(v),
                 e.if_only(f.any_of(f.at(v, e.v("__i")), CRLF), f.throw("header values must not hold CR or LF")),
             ),
             # one space after the colon, as messages are conventionally written (reading drops it)
             e.let("__out", f.new_bytes()),
             f.push(e.v("__out"), f.u8(ord(" "))),
-            f.copy_range("__out", v, "__vw", f.i32(0), f.len_(v)),
+            f.copy_range("__out", v, "__vw", f.usize(0), f.len_(v)),
             e.call_m0(e.v("__out"), "move"),
         ),
     )
@@ -260,13 +263,13 @@ def functions(e):
         READ,
         f.valued(
             "__m",
-            e.if_only(e.not_(e.eq(f.len_(s), f.i32(3))), f.throw("a status is three digits")),
+            e.if_only(e.not_(e.eq(f.len_(s), f.usize(3))), f.throw("a status is three digits")),
             e.let("__n", f.n(0, "u16")),
             f.for_range(
                 "__sd",
                 "__i",
-                f.i32(0),
-                f.i32(3),
+                f.usize(0),
+                f.usize(3),
                 e.let("__d", f.at(s, e.v("__i"))),
                 e.if_only(e.not_(f.is_digit(e.v("__d"))), f.throw("a status is three digits")),
                 e.mb.set(
@@ -318,7 +321,7 @@ def functions(e):
             "__m",
             e.let("__n", f.n(0, "u64")),
             e.let("__digits", f.i32(0)),
-            e.let("__i", f.i32(0)),
+            e.let("__i", f.usize(0)),
             f.while_(
                 "__cs",
                 f.and_(e.mb.operator_lt(e.v("__i"), f.len_(s)), e.not_(e.eq(f.at(s, e.v("__i")), f.u8(ord(";"))))),
@@ -380,7 +383,7 @@ def module(e):
         e.let("ibl", e.import_local("ibl", inarybay_llvm.FILE)),
         e.let("llvm", e.import_local("llvm", themodel_llvm.LLVM_FILE)),
     ]
-    for prim in ["i32", "u8", "u16", "u64", "i1"]:
+    for prim in ["i32", "u8", "u16", "u64", "usize", "i1"]:
         top.append(e.let("t_" + prim, e.fld(e.v("llvm"), prim)))
     error_lets(e, top)
     fns = functions(e)

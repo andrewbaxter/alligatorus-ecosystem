@@ -10,7 +10,7 @@ are host values lowered into the code using them, never exported (postgres.atz d
 
 Types:
 - `conn` is a connection: a record `{s, b, h}` of an owned executor stream, an owned read buffer (`ex.buf`, the
-  capacity `conn_new` was given: a head longer than it is refused) and the framing state (a box-llvm.atz box of a
+  capacity (usize) `conn_new` was given: a head longer than it is refused) and the framing state (a box-llvm.atz box of a
   record, owned: freed with the connection); dropping a connection closes its stream. `conn_new(stream, cap)` makes
   one over a connected or accepted stream; `conn_ref`/`conn_mut` are lifetimes.atz's borrows of it, what the
   coroutines take.
@@ -29,7 +29,7 @@ Types:
   chunk framing the codec refuses, a header name holding whitespace among them, or one it is short of bytes for
   once the head's terminator has arrived; `offset` where in the head, -1 for a framing header the library refuses:
   a `Content-Length` that is not a number, a `Transfer-Encoding` other than `chunked`, a chunk not followed by CRLF),
-  `too_large {limit}` (a head longer than the connection's buffer) and `invalid {offset}` (a head the application
+  `too_large {limit}` (a head longer than the connection's buffer, `limit` its capacity: usize) and `invalid {offset}` (a head the application
   built that the codec refuses to write: a header name or value with forbidden bytes, a status outside 100..999;
   `offset` the codec's, -1); `ek_<kind>` are the variants' constructors.
 
@@ -41,8 +41,8 @@ Coroutines (each takes `c: conn_mut` and a deadline):
 - `read_response(c, dl, head_only)` -> `response`: the next response head; `head_only` (i1) says the request was
   HEAD, so the response has no body whatever it declares, as a 1xx, 204 or 304 has none; else chunked,
   `Content-Length`, or (neither) a body running until the peer closes.
-- `body_read(c, buf, at, dl)` -> i64: the next bytes of the current body copied into `buf` (an `ex.buf`) from `at`
-  to its end: their count, 0 once the body is over (a chunked body's last chunk read and its trailers parsed and
+- `body_read(c, buf, at, dl)` -> usize: the next bytes of the current body copied into `buf` (an `ex.buf`) from
+  `at` (usize) to its end: their count, 0 once the body is over (a chunked body's last chunk read and its trailers parsed and
   dropped), so a body is read in a loop until 0; a range past the buffer traps. A peer closing inside a declared body
   is `io {code: uv.e_eof}`; a body running until close ends at the close. Reading a head while a body is
   unfinished is a bug: it traps.
@@ -52,20 +52,21 @@ Coroutines (each takes `c: conn_mut` and a deadline):
   writes must add up to `n` before `body_end`: a longer write or a shorter total traps), else nothing (a
   `body_write` traps; `head_only` says so for a response to HEAD whatever its headers). A body running until close
   is not framed here: write it with `ex.write` on the stream and shut it down.
-- `body_write(c, data, len, dl)`: `len` bytes at `data` of the body, copied out before the call returns (an empty
+- `body_write(c, data, len, dl)`: `len` (usize) bytes at `data` of the body, copied out before the call returns (an empty
   chunked write sends nothing: the empty chunk ends a body). `body_end(c, dl)`: the body complete.
 - `connect(host, port, cap, dl)` -> `conn`: `host` (a NUL-terminated name or address) resolved (`ex.resolve`), each
   address tried in order on a fresh TCP stream until one connects (the last failure's status is the `io` error when
-  none does), the connection made with a buffer of `cap` bytes.
+  none does), the connection made with a buffer of `cap` (usize) bytes.
 - `shutdown(c, dl)` -> i64: the write side shut (`ex.shutdown`), its status; what the peer still sends is the
   application's to read away (`ex.read` on `c.s`) before dropping the connection, if it wants the peer to see the
   response (closing with unread bytes resets the connection).
 Dependencies: `keep_alive(c)` (conn_ref -> i1), `body_done(c)` (whether no body is left to read), `header_find(hd,
-name)` (headers_ref, a NUL-terminated name -> the index of the first header with that name, ASCII case-insensitive,
-or -1), `header_value_is(hd, i, text)` (whether header `i`'s value is `text`, case-insensitive),
+name)` (headers_ref, a NUL-terminated name -> the index (usize) of the first header with that name, ASCII
+case-insensitive, or the header count `hd.len` when none has it), `header_value_is(hd, i, text)` (whether header
+`i`'s value is `text`, case-insensitive; indices are usize),
 `header_value_u64(hd, i)` (header `i`'s value as a decimal number, or -1), `text_eq(a, b)` (bytes_ref, a
 NUL-terminated text -> i1, case-insensitive), `parse_u64(a)` (bytes_ref -> the decimal number, or -1), `text(s)` (a
-NUL-terminated text -> a new `bytes`), `bytes_of(ptr, len)` (bytes copied into a new `bytes`) and `header(name,
+NUL-terminated text -> a new `bytes`), `bytes_of(ptr, len)` (`len` (usize) bytes copied into a new `bytes`) and `header(name,
 value)` (two NUL-terminated texts -> a new `t_Header`).
 """
 
@@ -96,13 +97,14 @@ IMPORTS = ["lib", "box", "union", "lt", "tm", "tml", "ibl", "uv", "ex", "ex_slic
 ERROR_KINDS = {
     "io": [("code", "t_i64")],
     "malformed": [("offset", "t_i64")],
-    "too_large": [("limit", "t_u64")],
+    "too_large": [("limit", "t_usize")],
     "invalid": [("offset", "t_i64")],
 }
-# the framing state: what is buffered, the body being read, the body being written
+# the framing state: what is buffered (positions in the read buffer), the body being read, the body being written
+# (what is left of a declared body: a count on the wire, u64 as a `Content-Length` or a chunk size is)
 HS = [
-    ("start", "t_u64"),
-    ("end", "t_u64"),
+    ("start", "t_usize"),
+    ("end", "t_usize"),
     ("rmode", "t_i32"),
     ("rstate", "t_i32"),
     ("rleft", "t_u64"),
@@ -153,7 +155,7 @@ def lib_body(e):
     ]
     x += const_arg(e, "http.lib", e.fld(v("arg"), "argument"), ("rec", spec), "st", "setup")
     st = v("st")
-    for name in ["i1", "u8", "u16", "i32", "i64", "u64", "void"]:
+    for name in ["i1", "u8", "u16", "i32", "i64", "u64", "usize", "void"]:
         x.append(let("t_" + name, e.fld(v("lib"), name)))
     x.append(let("t_pv", k.ptr_t("t_void")))
     x.append(let("t_pu8", k.ptr_t("t_u8")))
@@ -252,6 +254,9 @@ def lib_body(e):
     def u64(n):
         return k.num(n, "t_u64")
 
+    def usize(n):
+        return k.num(n, "t_usize")
+
     def i64(n):
         return k.num(n, "t_i64")
 
@@ -293,8 +298,8 @@ def lib_body(e):
         return k.cast(e.fld(b, "data"), "t_pu8")
 
     def blen(b):
-        """The byte count of the buffer `b`, as u64."""
-        return k.numc(e.mb.as_(e.fld(b, "len"), k.lo("t_i32")), "t_u64")
+        """The byte count of the buffer `b`, a usize."""
+        return k.num(e.fld(b, "len"), "t_usize")
 
     def base():
         return bdata(cb())
@@ -314,8 +319,13 @@ def lib_body(e):
         return e.if_else(k.lt(a, b), a, b)
 
     def vlen(vec):
-        """A vec's length as u64."""
-        return k.numc(e.fld(vec, "len"), "t_u64")
+        """A vec's length, a usize."""
+        return k.num(e.fld(vec, "len"), "t_usize")
+
+    def wire(n):
+        """The byte count `n` (a usize) as a count on the wire (u64, what is left of a declared body): lossless, a
+        usize being at most 64 bits."""
+        return k.numc(n, "t_u64")
 
     def vdata(vec):
         return k.cast(e.fld(vec, "data"), "t_pv")
@@ -353,7 +363,7 @@ def lib_body(e):
         """Statements: the first `len_` bytes of `buf` (an `ex.buf` binding) written to the connection's stream
         (copied), a failure thrown."""
         return [
-            let("__ws", io.await_op(timed(io.ex("write", cs(), buf, u64(0), len_)))),
+            let("__ws", io.await_op(timed(io.ex("write", cs(), buf, usize(0), len_)))),
             k.if_(k.lt(v("__ws"), e.n(0)), throw("io", code=v("__ws"))),
         ]
 
@@ -369,9 +379,9 @@ def lib_body(e):
         lib_func_dep(e, x, "lib", name, params, v(name + "_fn_t"), e.mb.labeled("fn", e.seq(*stmts)))
 
     def loop_i(label, limit, *stmts):
-        """`i` from 0 (i32) while below `limit`, `stmts` each round."""
+        """`i` from 0 (usize) while below `limit`, `stmts` each round."""
         return e.seq(
-            let("i", i32(0)),
+            let("i", usize(0)),
             k.loop(label, k.if_(k.ge(v("i"), limit), k.brk(label)), *stmts, k.set(v("i"), k.add(v("i"), e.n(1)))),
         )
 
@@ -384,7 +394,7 @@ def lib_body(e):
         k.if_(k.ne(vlen(v("a")), v("n")), k.ret(false())),
         loop_i(
             "cmp",
-            k.numc(v("n"), "t_i32"),
+            v("n"),
             k.if_(k.ne(lower(at(v("a"), v("i"))), lower(k.at(v("b"), v("i")))), k.ret(false())),
         ),
         k.ret(true()),
@@ -393,13 +403,13 @@ def lib_body(e):
         "header_find",
         ["hd", "name"],
         ["headers_ref", "t_pu8"],
-        "t_i32",
+        "t_usize",
         loop_i(
             "find",
             e.fld(v("hd"), "len"),
             k.if_(k.call("text_eq", e.fld(at(v("hd"), v("i")), "name"), v("name")), k.ret(v("i"))),
         ),
-        k.ret(i32(-1)),
+        k.ret(e.fld(v("hd"), "len")),
     )
     dep(
         "parse_u64",
@@ -421,10 +431,10 @@ def lib_body(e):
     dep(
         "bytes_of",
         ["ptr", "len"],
-        ["t_pu8", "t_u64"],
+        ["t_pu8", "t_usize"],
         "bytes",
         new_bytes("out"),
-        loop_i("copy", k.numc(v("len"), "t_i32"), push(v("out"), k.at(v("ptr"), v("i")))),
+        loop_i("copy", v("len"), push(v("out"), k.at(v("ptr"), v("i")))),
         k.ret(e.call_m0(v("out"), "move")),
     )
     dep("text", ["s"], ["t_pu8"], "bytes", k.ret(k.call("bytes_of", v("s"), c("strlen", v("s")))))
@@ -438,10 +448,10 @@ def lib_body(e):
     dep(
         "ends",
         ["ptr", "len", "double"],
-        ["t_pu8", "t_u64", "t_i1"],
+        ["t_pu8", "t_usize", "t_i1"],
         "t_i1",
-        let("need", e.if_else(v("double"), u64(4), u64(2))),
-        let("i", u64(0)),
+        let("need", e.if_else(v("double"), usize(4), usize(2))),
+        let("i", usize(0)),
         k.loop(
             "scan",
             k.if_(k.gt(k.add(v("i"), v("need")), v("len")), k.ret(false())),
@@ -471,14 +481,14 @@ def lib_body(e):
     dep(
         "header_value_is",
         ["hd", "i", "text"],
-        ["headers_ref", "t_i32", "t_pu8"],
+        ["headers_ref", "t_usize", "t_pu8"],
         "t_i1",
         k.ret(k.call("text_eq", e.fld(at(v("hd"), v("i")), "value"), v("text"))),
     )
     dep(
         "header_value_u64",
         ["hd", "i"],
-        ["headers_ref", "t_i32"],
+        ["headers_ref", "t_usize"],
         "t_i64",
         k.ret(k.call("parse_u64", e.fld(at(v("hd"), v("i")), "value"))),
     )
@@ -494,7 +504,7 @@ def lib_body(e):
             "lines",
             k.if_(k.eq(e.fld(v("ls"), "len"), e.n(0)), k.brk("lines")),
             e.match_of(
-                e.call(e.fld(v("ls"), "remove"), i32(0)),
+                e.call(e.fld(v("ls"), "remove"), usize(0)),
                 "__l",
                 None,
                 p("Field", push(v("out"), v("__l"))),
@@ -512,7 +522,7 @@ def lib_body(e):
         k.loop(
             "headers",
             k.if_(k.eq(e.fld(v("hs"), "len"), e.n(0)), k.brk("headers")),
-            push(v("out"), line("Field", e.call(e.fld(v("hs"), "remove"), i32(0)))),
+            push(v("out"), line("Field", e.call(e.fld(v("hs"), "remove"), usize(0)))),
         ),
         push(v("out"), line("End", e.call(k.lof("values", "zero"), k.lo("t_EndOfHeaders")))),
         k.ret(e.call_m0(v("out"), "move")),
@@ -520,7 +530,7 @@ def lib_body(e):
     dep(
         "conn_new",
         ["s", "cap"],
-        ["stream", "t_u64"],
+        ["stream", "t_usize"],
         "conn",
         k.ret(
             e.mb.as_(
@@ -542,7 +552,7 @@ def lib_body(e):
         return [
             let("te", k.call("header_find", v("hd"), k.cstr("s_transfer_encoding"))),
             k.if_else(
-                k.ge(v("te"), e.n(0)),
+                k.lt(v("te"), e.fld(v("hd"), "len")),
                 e.seq(
                     k.if_(
                         e.not_(k.call("header_value_is", v("hd"), v("te"), k.cstr("s_chunked"))),
@@ -553,7 +563,7 @@ def lib_body(e):
                 e.seq(
                     let("cl", k.call("header_find", v("hd"), k.cstr("s_content_length"))),
                     k.if_(
-                        k.ge(v("cl"), e.n(0)),
+                        k.lt(v("cl"), e.fld(v("hd"), "len")),
                         let("n", k.call("header_value_u64", v("hd"), v("cl"))),
                         k.if_(k.lt(v("n"), e.n(0)), throw("malformed", offset=i64(-1))),
                         length(k.numc(v("n"), "t_u64")),
@@ -564,7 +574,9 @@ def lib_body(e):
 
     def connection_says(text):
         """Whether the `Connection` header (index `cn`, when present) says `text`."""
-        return e.if_else(k.ge(v("cn"), e.n(0)), k.call("header_value_is", v("hd"), v("cn"), k.cstr(text)), false())
+        return e.if_else(
+            k.lt(v("cn"), e.fld(v("hd"), "len")), k.call("header_value_is", v("hd"), v("cn"), k.cstr(text)), false()
+        )
 
     def framed():
         """The `t_framing` of the locals `mode`, `left` and `keep`, returned."""
@@ -666,18 +678,18 @@ def lib_body(e):
         return valued(
             "__fill",
             let("__cap", blen(cb())),
-            k.if_(k.eq(hs("start"), hs("end")), k.set(hs("start"), u64(0)), k.set(hs("end"), u64(0))),
+            k.if_(k.eq(hs("start"), hs("end")), k.set(hs("start"), usize(0)), k.set(hs("end"), usize(0))),
             k.if_(
                 k.eq(hs("end"), v("__cap")),
                 k.if_(k.eq(hs("start"), e.n(0)), throw("too_large", limit=v("__cap"))),
                 c("memmove", k.cast(base(), "t_pv"), k.cast(k.add(base(), hs("start")), "t_pv"), unread()),
                 k.set(hs("end"), unread()),
-                k.set(hs("start"), u64(0)),
+                k.set(hs("start"), usize(0)),
             ),
             let("__got", io.read_within(cs(), cb(), hs("end"), k.sub(v("__cap"), hs("end")), remaining())),
             k.if_(k.eq(v("__got"), kon("e_eof")), e.mb.return_to("__fill", i64(0))),
             k.if_(k.lt(v("__got"), e.n(0)), throw("io", code=v("__got"))),
-            k.set(hs("end"), k.add(hs("end"), k.numc(v("__got"), "t_u64"))),
+            k.set(hs("end"), k.add(hs("end"), io.count(v("__got")))),
             v("__got"),
         )
 
@@ -694,7 +706,7 @@ def lib_body(e):
             label,
             let("n", unread()),
             new_bytes("src"),
-            e.call(e.fld(v("src"), "zeroed"), k.numc(v("n"), "t_i32")),
+            e.call(e.fld(v("src"), "zeroed"), v("n")),
             c("memcpy", vdata(v("src")), k.cast(k.add(base(), hs("start")), "t_pv"), v("n")),
             # the read alone is guarded (a guard has one exception type): a head not all there yet is read further
             let(
@@ -737,8 +749,9 @@ def lib_body(e):
         )
 
     def consumed():
-        """Statement: the parsed head's bytes taken off the buffer."""
-        return k.set(hs("start"), k.add(hs("start"), k.numc(e.fld(v("r"), "pos"), "t_u64")))
+        """Statement: the parsed head's bytes taken off the buffer (the codec's position, never negative, as a
+        usize)."""
+        return k.set(hs("start"), k.add(hs("start"), k.numc(e.fld(v("r"), "pos"), "t_usize")))
 
     def no_body_pending():
         """Statements: a head read while a body is unfinished is a bug."""
@@ -815,11 +828,13 @@ def lib_body(e):
         ),
     )
 
-    def copy_out(limit):
-        """Statements: up to `limit` buffered bytes (what is there, at most `len`) copied to the caller's `dst`,
-        their count as `n`, taken off the buffer."""
+    def copy_out(*limit):
+        """Statements: the buffered bytes (what is there, at most `len`; at most `limit`, a wire count, when given)
+        copied to the caller's `dst`, their count as `n` (usize), taken off the buffer."""
         return [
-            let("n", min_(min_(v("len"), limit), unread())),
+            let("n", min_(v("len"), unread())),
+            # a limit below a usize count fits a usize
+            *[k.if_(k.lt(lim, wire(v("n"))), k.set(v("n"), k.numc(lim, "t_usize"))) for lim in limit],
             c("memcpy", k.cast(v("dst"), "t_pv"), k.cast(k.add(base(), hs("start")), "t_pv"), v("n")),
             k.set(hs("start"), k.add(hs("start"), v("n"))),
         ]
@@ -833,26 +848,26 @@ def lib_body(e):
     coro(
         "body_read",
         ["c", "buf", "at", "dl"],
-        ["conn_mut", "buf_ref", "t_u64", "t_u64"],
-        "t_i64",
+        ["conn_mut", "buf_ref", "t_usize", "t_u64"],
+        "t_usize",
         k.if_(k.gt(v("at"), blen(v("buf"))), trap()),
         let("len", k.sub(blen(v("buf")), v("at"))),
         let("dst", k.add(bdata(v("buf")), v("at"))),
         k.loop(
             "body",
-            k.if_(in_state(R_NONE), k.ret(i64(0))),
-            k.if_(k.eq(v("len"), e.n(0)), k.ret(i64(0))),
+            k.if_(in_state(R_NONE), k.ret(usize(0))),
+            k.if_(k.eq(v("len"), e.n(0)), k.ret(usize(0))),
             # declared bytes: a length's, or a chunk's data
             k.if_(
                 e.mb.operator_or(in_state(R_LENGTH), in_state(R_CHUNKED, S_DATA)),
                 k.if_(k.eq(unread(), e.n(0)), need_more(), k.cont("body")),
                 *copy_out(hs("rleft")),
-                k.set(hs("rleft"), k.sub(hs("rleft"), v("n"))),
+                k.set(hs("rleft"), k.sub(hs("rleft"), wire(v("n")))),
                 k.if_(
                     k.eq(hs("rleft"), e.n(0)),
                     k.if_else(in_state(R_LENGTH), k.set(hs("rmode"), i32(R_NONE)), k.set(hs("rstate"), i32(S_CRLF))),
                 ),
-                k.ret(k.numc(v("n"), "t_i64")),
+                k.ret(v("n")),
             ),
             # the CRLF after a chunk's data
             k.if_(
@@ -894,11 +909,11 @@ def lib_body(e):
             # until the peer closes
             k.if_(
                 k.eq(unread(), e.n(0)),
-                k.if_(k.eq(fill(), e.n(0)), k.set(hs("rmode"), i32(R_NONE)), k.ret(i64(0))),
+                k.if_(k.eq(fill(), e.n(0)), k.set(hs("rmode"), i32(R_NONE)), k.ret(usize(0))),
                 k.cont("body"),
             ),
-            *copy_out(v("len")),
-            k.ret(k.numc(v("n"), "t_i64")),
+            *copy_out(),
+            k.ret(v("n")),
         ),
     )
 
@@ -936,12 +951,12 @@ def lib_body(e):
     coro(
         "body_write",
         ["c", "data", "len", "dl"],
-        ["conn_mut", "t_pu8", "t_u64", "t_u64"],
+        ["conn_mut", "t_pu8", "t_usize", "t_u64"],
         "t_void",
         k.if_(
             k.eq(hs("wmode"), e.n(W_LENGTH)),
-            k.if_(k.gt(v("len"), hs("wleft")), trap()),
-            k.set(hs("wleft"), k.sub(hs("wleft"), v("len"))),
+            k.if_(k.gt(wire(v("len")), hs("wleft")), trap()),
+            k.set(hs("wleft"), k.sub(hs("wleft"), wire(v("len")))),
             let("db", io.ex("buf_new", v("len"))),
             c("memcpy", vdata(v("db")), k.cast(v("data"), "t_pv"), v("len")),
             *write_out(v("db"), v("len")),
@@ -950,7 +965,7 @@ def lib_body(e):
         k.if_(k.ne(hs("wmode"), e.n(W_CHUNKED)), trap()),
         k.if_(k.eq(v("len"), e.n(0)), k.ret()),
         # one chunk, one write: the size line, the data, CRLF
-        let("sz", e.mb.as_(e.rec(p("size", v("len"))), k.lo("t_ChunkHead"))),
+        let("sz", e.mb.as_(e.rec(p("size", wire(v("len")))), k.lo("t_ChunkHead"))),
         let("head", codec_write("chunk", v("sz"))),
         let("hn", vlen(v("head"))),
         let("total", k.add(k.add(v("hn"), v("len")), e.n(2))),
@@ -972,7 +987,7 @@ def lib_body(e):
         k.if_(
             k.eq(hs("wmode"), e.n(W_CHUNKED)),
             let("lc", io.text_buf("s_last_chunk")),
-            *write_out(v("lc"), u64(LAST_CHUNK_LEN)),
+            *write_out(v("lc"), usize(LAST_CHUNK_LEN)),
         ),
         k.set(hs("wmode"), i32(W_NONE)),
     )
@@ -986,7 +1001,7 @@ def lib_body(e):
     coro(
         "connect",
         ["host", "port", "cap", "dl"],
-        ["t_pu8", "t_i32", "t_u64", "t_u64"],
+        ["t_pu8", "t_i32", "t_usize", "t_u64"],
         "conn",
         let(
             "addrs",
