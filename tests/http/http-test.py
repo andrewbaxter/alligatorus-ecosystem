@@ -1,14 +1,16 @@
 """The check of http-test.att (`at test`; $OUT holds the built app): runs the app's server and client against real
 sockets. A Python peer serves the app's client `/data.bin` (1000 bytes, HTTP/1.0 with a Content-Length), `/close`
-(a body running until it closes) and `/nosp` (a status line without the space before an empty reason): `peer done
-0`; the app's own client reports `client done 0` and `errors done 0` (its failures checked by error kind). Raw
-requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies by length (larger than the
-app's buffer too: the rest discarded) and chunked (with trailers, an extension after whitespace), HEAD, 204,
-HTTP/1.0 closing, heads split over packets, a long head a byte at a time parsed once (the server's `/cost`), and
-refusals (400 and the connection closed): garbage, a header name
-with a space, a bad, duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another
-coding, an HTTP/1.1 request without `Host` or any with two, CR or LF in the request line, a bad version,
-malformed chunk sizes; an oversized head is 431; an idle connection, a body stalled past the deadline and one cut by
+(a body running until it closes), `/nosp` (a status line without the space before an empty reason), status lines the
+app refuses (`/bad-digits`, `/low-status`, `/reason-unspaced`) and `/sink` (a 4 MiB body, chunked or by length, read
+late through a small receive buffer so the app's gather write cannot write it at once: 200 when every byte is the
+pattern, twice): `peer done 0`; the app's own client reports `client done 0` and `errors done 0` (its failures
+checked by error kind). Raw requests to the app's server check keep-alive and pipelining, `Connection` lists, bodies
+by length (larger than the app's buffer too: the rest discarded) and chunked (with trailers, an extension after
+whitespace), HEAD, 204, HTTP/1.0 closing, heads split over packets, a long head a byte at a time parsed once (the
+server's `/cost`), and refusals (400 and the connection closed): garbage, a header name with a space, a bad,
+duplicate-differing or listed Content-Length, Content-Length with Transfer-Encoding, another coding, an HTTP/1.1
+request without `Host` or any with two, CR or LF in the request line, a bad version, malformed chunk sizes; an
+oversized head is 431; an idle connection, a body stalled past the deadline and one cut by
 EOF are dropped without the server failing; the server exits 0 on SIGTERM."""
 
 import os
@@ -116,20 +118,73 @@ CLOSE_BODY = b"until the peer closes\n"
 # the length of the head sent a byte at a time (the app's buffer holds 16384)
 COST_HEAD = 16000
 DATA = bytes(i % 251 for i in range(1000))
+# what the app writes to `/sink` (test_app.SINK_LEN bytes, byte i is i % 251), the peer's receive buffer while it
+# reads it, and how long the peer waits before reading (the app's socket fills meanwhile)
+SINK_LEN = 4 * 1024 * 1024 + 1
+SINK = bytes(i % 251 for i in range(251)) * (SINK_LEN // 251) + bytes(i % 251 for i in range(SINK_LEN % 251))
+SINK_RCVBUF = 4096
+SINK_WAIT = 0.3
+# what each `/sink` request ended as: whether its body was the pattern
+sinks = []
+STATUS_LINES = {
+    b"/bad-digits": b"HTTP/1.1 2x0 OK",
+    b"/low-status": b"HTTP/1.1 099 Low",
+    b"/reason-unspaced": b"HTTP/1.1 200OK",
+}
 
 
 class Peer(socketserver.BaseRequestHandler):
     """The peer the app's client fetches from: one request per connection, then the connection closed."""
 
+    def more(self):
+        chunk = self.request.recv(65536)
+        if not chunk:
+            raise EOFError("the app closed inside a request")
+        self.buf += chunk
+
+    def need(self, n):
+        while len(self.buf) < n:
+            self.more()
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def line(self):
+        while b"\r\n" not in self.buf:
+            self.more()
+        out, _, self.buf = self.buf.partition(b"\r\n")
+        return out
+
+    def sink(self, head):
+        """The body of a `/sink` request, read late, and whether it is the pattern."""
+        time.sleep(SINK_WAIT)
+        if b"transfer-encoding: chunked" in head.lower():
+            body = b""
+            while True:
+                size = int(self.line(), 16)
+                if size == 0:
+                    self.line()
+                    break
+                body += self.need(size)
+                self.need(2)
+        else:
+            body = self.need(SINK_LEN)
+        sinks.append(body == SINK)
+        return b"HTTP/1.1 %s\r\nContent-Length: 0\r\n\r\n" % (b"200 OK" if body == SINK else b"500 Wrong")
+
     def handle(self):
-        buf = b""
-        while b"\r\n\r\n" not in buf:
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
             chunk = self.request.recv(65536)
             if not chunk:
                 return
-            buf += chunk
-        target = buf.split(b" ")[1]
-        if target == b"/data.bin":
+            self.buf += chunk
+        head, _, self.buf = self.buf.partition(b"\r\n\r\n")
+        target = head.split(b" ")[1]
+        if target == b"/sink":
+            out = self.sink(head)
+        elif target in STATUS_LINES:
+            out = STATUS_LINES[target] + b"\r\nContent-Length: 0\r\n\r\n"
+        elif target == b"/data.bin":
             out = b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n" % len(DATA) + DATA
         elif target == b"/close":
             out = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + CLOSE_BODY
@@ -141,8 +196,15 @@ class Peer(socketserver.BaseRequestHandler):
 
 
 class PeerServer(socketserver.ThreadingTCPServer):
+    """The peer's listener, its receive buffer small (what accepted connections inherit), so a large body the app
+    writes does not fit the socket buffers at once."""
+
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SINK_RCVBUF)
+        super().server_bind()
 
 
 def refused(port, data, what, pause=0.0):
@@ -433,6 +495,7 @@ try:
     check("client done 0\n" in lines, "the client's checks pass: %r" % client_lines)
     check("peer done 0\n" in lines, "the client's checks against the peer pass: %r" % client_lines)
     check("errors done 0\n" in lines, "the client's failures have their kinds: %r" % client_lines)
+    check(sinks == [True, True], "the sink bodies arrived whole: %r" % sinks)
     check(proc.poll() is None, "the server still runs")
     proc.send_signal(signal.SIGTERM)
     try:

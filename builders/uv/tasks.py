@@ -93,20 +93,6 @@ class Io:
         (`ex.count`: a negative outcome traps, so check for errors first)."""
         return self.ex("count", n)
 
-    def remaining(self, dl):
-        """What is left until the absolute executor time `dl` (u64 milliseconds, `ex.now()`'s): 0 past it, so a wait
-        given it times out at once."""
-        e = self.e
-        k = self.k
-        now = self.ex("now", e.tup())
-        return e.if_else(k.ge(now, dl), k.num(0, "t_u64"), k.sub(dl, now))
-
-    def await_co(self, name, *args):
-        """The coroutine dependency `name` (a module-level binding, as http.atz's library yields them) awaited in place
-        on `args` (its `call`: a borrow passed is lent for the await), its result."""
-        e = self.e
-        return e.call(self.k.lof(name, "call"), e.tup(*args) if len(args) != 1 else args[0])
-
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
         return self.await_pending("event_wait", self.ex("event_wait", event))
