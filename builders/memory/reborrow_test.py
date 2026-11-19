@@ -23,9 +23,8 @@ block as both a mutable and a shared borrow of one call (`bmixed`), `field_twice
 mutable borrows of `ppair`.
 """
 
-from .. import target_mb as tm
 from ..eco_mb import p
-from ..apps import fails_check, frame_dep, func, llvm_setup, main_func
+from ..apps import block_marker, fails_check, frame_dep, func, llvm_setup, main_func, marked_block
 from ..root_mode import APP, root_mode_finish
 
 ERR_MODES = ["new", "init", "owned_new", "twice_held", "twice_held_plain", "ref_mut", "field_twice"]
@@ -111,19 +110,11 @@ def module(e, mode=APP):
         return e.mb.as_(e.mb.as_(e.rec(p("n", n), p("k", k)), lo("rec_t")), lo("rec_l_own"))
 
     def marker(b):
-        """The first i32 of the block `b`."""
-        return tm.ptr_at(
-            e,
-            tm.conv(e, lo("ptr_cast"), tm.sys_raw(e, b, e.lower(e.fld(e.v("destructor"), "raw_key"))), lo("t_pi32")),
-            e.n(0),
-        )
+        return block_marker(e, lo, b)
 
     def block():
         """Statements: a block `bb` owned by the coroutine, marked `n`."""
-        return [
-            e.let("bb", e.mb.as_(e.call(e.lower(e.fld(e.v("c"), "malloc")), e.n(16)), lo("blk_own"))),
-            e.mb.set(marker(e.v("bb")), e.v("n")),
-        ]
+        return marked_block(e, lo, "bb", e.v("n"))
 
     coro("bump", ["m"], "mut_fn_t", suspend(), add(e.v("m"), 1), e.ret(e.mb.operator_add(e.v("m"), e.n(0))))
     coro(

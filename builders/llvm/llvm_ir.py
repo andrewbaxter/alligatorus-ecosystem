@@ -11899,6 +11899,7 @@ def module(e):
                     ),
                     e.mb.types_exit_value(),
                 ),
+                holds=True,
             ),
             *composite_exits(e),
             e.p(

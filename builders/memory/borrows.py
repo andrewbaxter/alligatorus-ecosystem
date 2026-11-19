@@ -1948,33 +1948,32 @@ def _lborrow(e, x):
                     ),
                     e.opt_some(e.mb.types_aspect(), outer(e)),
                 ),
-                *[
-                    (
+                # a reference with a root is a borrow of a binding of the function it is in (an owner, a local, a
+                # borrow parameter): it refuses to leave it (values.atz's `leaves_i`, below), whatever its type
+                # names; one carrying a level leaves through the output's cast, which checks it
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "leaves_id"))),
                         and_b(
                             e,
-                            e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), aid))),
-                            and_b(
-                                e,
-                                has_origin(e, in_(e, "origin")),
-                                and_b(
-                                    e,
-                                    has_owned(e, in_(e, "owned")),
-                                    # a reference carrying a level leaves its function through the output's cast,
-                                    # which checks it
-                                    (
-                                        e.not_(e.fld(carried_level(e, in_(e, "origin"), in_(e, "level")), "is_some"))
-                                        if aid == "leaves_id"
-                                        else e.mb.as_(e.b(True), bool_t(e))
-                                    ),
-                                ),
-                            ),
+                            has_origin(e, in_(e, "origin")),
+                            e.not_(e.fld(carried_level(e, in_(e, "origin"), in_(e, "level")), "is_some")),
                         ),
-                        e.opt_some(e.mb.types_aspect(), outer(e)),
-                    )
-                    for aid in ["leaves_id", "plain_id"]
-                ],
-                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below) and is held
-                # for a call it is an argument of (`arg_i`)
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                # a reference to an owned thing with a root reads as its plain under only at a host boundary
+                (
+                    and_b(
+                        e,
+                        e.eq(a(e, "key"), e.lower(e.fld(e.v("values"), "plain_id"))),
+                        and_b(e, has_origin(e, in_(e, "origin")), has_owned(e, in_(e, "owned"))),
+                    ),
+                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                ),
+                # a reference with a root refuses to be kept past a call (values.atz's `escape_i`, below), is held
+                # for a call it is an argument of (`arg_i`) and while it leaves a block for its landing (`carry_i`)
                 *[
                     (
                         and_b(
@@ -1984,7 +1983,7 @@ def _lborrow(e, x):
                         ),
                         e.opt_some(e.mb.types_aspect(), outer(e)),
                     )
-                    for aid in ["escape_id", "arg_id"]
+                    for aid in ["escape_id", "arg_id", "carry_id"]
                 ],
                 # hashing and equality are the under's over the place (`hash_i`, `eq_i` below)
                 *[
@@ -2307,9 +2306,8 @@ def _lborrow(e, x):
                     e.cat(
                         e.s("function returns a borrow ("),
                         ty_desc(e, outer(e)),
-                        e.s(") of its own "),
-                        ty_desc(e, e.fld(in_(e, "owned"), "value")),
-                        e.s(": return an owned value (move() it out) or a borrow of a parameter"),
+                        e.s(") of one of its own bindings, which drop as it returns: return an owned value (move() it"),
+                        e.s(" out), or make it a lifetime function whose output borrows from a borrowed parameter"),
                     ),
                 ),
             ),
@@ -2322,6 +2320,65 @@ def _lborrow(e, x):
             e.v("lborrow"),
             e.fld(e.v("values"), "escape_i"),
             p("escape", escape_refused(e, outer(e))),
+        )
+    )
+    # A block's result leaving the block (values.atz's `carry_i`): a borrow of its place at its kind, registered
+    # before the block's bindings drop (its own reservation ends: the borrow replaces it) and held by the carried
+    # value, so a root the block drops refuses to drop while the result borrows it; the target's conversion of the
+    # carried value to the landing's type (after the drops) ends it.
+    x.append(
+        e.impl_interface(
+            e.v("lborrow"),
+            e.fld(e.v("values"), "carry_i"),
+            p(
+                "carry",
+                body(
+                    e,
+                    release(),
+                    e.let("id", e.call_m(tr(e), "next_id", e.tup())),
+                    e.let(
+                        "__b",
+                        unwrap_m(
+                            e,
+                            e.call_m(
+                                tr(e),
+                                "borrow",
+                                e.rec(
+                                    p("loc", loc(e)),
+                                    p("gen", e.call_m(tr(e), "cur_gen", tm.scope_body(e))),
+                                    p("root", origin_root(e, in_(e, "origin"))),
+                                    p("path", in_(e, "path")),
+                                    p("kind", in_(e, "kind")),
+                                    p("id", e.v("id")),
+                                ),
+                            ),
+                            cve_t(e),
+                        ),
+                    ),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            retag_m(
+                                e,
+                                a(e, "cv"),
+                                lb(
+                                    e,
+                                    in_(e, "kind"),
+                                    under(),
+                                    in_(e, "owned"),
+                                    in_(e, "declared"),
+                                    in_(e, "origin"),
+                                    in_(e, "path"),
+                                    e.opt_some(int_t(e), e.v("id")),
+                                    level=in_(e, "level"),
+                                    loans=in_(e, "loans"),
+                                ),
+                                cve_t(e),
+                            ),
+                        )
+                    ),
+                ),
+            ),
         )
     )
     # An argument of a call: a borrow of its place at its kind, registered for the call (checked against the live

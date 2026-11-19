@@ -2901,11 +2901,13 @@ def dep_declare_impl(e, x, obj, target, declare_fields, compile_body, declare_ar
     )
 
 
-def exit_value_hook(e, is_target, carried):
+def exit_value_hook(e, is_target, carried, holds=False):
     """The target hook `exit_value`: a value of the target's (`is_target(cv)`, a Python function over the code value
     expression) leaving a block is carried to the block's landing (stored there, read back as the block's result),
     as `carried(cv)`: a stand-in (a declaration's, a global's) as the value it names, so the landing is typed with
-    the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing."""
+    the base type; any other value (a constant, a host object) is the block's result itself, carried by nothing. On a
+    target whose values can be borrows (`holds`), the carried value holds its borrow across the block's drops
+    (values.atz's `carry`): the target's `exit` converts it to the landing's type after them, which ends it."""
 
     def ev(carries, cv):
         return e.eresult_ok(
@@ -2918,7 +2920,24 @@ def exit_value_hook(e, is_target, carried):
             e,
             e.if_only(e.not_(is_target(a(e, "cv"))), ret_m(e, ev(e.b(False), a(e, "cv")))),
             e.let("__cv2", carried(a(e, "cv"))),
-            e.ret(ev(e.not_(e.b(False)), e.v("__cv2"))),
+            *(
+                [
+                    e.let(
+                        "__cv3",
+                        unwrap_m(
+                            e,
+                            e.call(
+                                e.lower(e.fld(e.v("values"), "carry")),
+                                e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", e.v("__cv2"))),
+                            ),
+                            e.mb.types_exit_value(),
+                        ),
+                    )
+                ]
+                if holds
+                else []
+            ),
+            e.ret(ev(e.not_(e.b(False)), e.v("__cv3" if holds else "__cv2"))),
         ),
     )
 

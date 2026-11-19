@@ -29,9 +29,9 @@ Aspects on types (looked up through the type's aspect dispatch):
 - `zero_i`: `zero({xx, loc}) -> eresult(cve)`, stages the type's zero value (all bits clear: zero numbers, the null
   pointer, a tuple of zeros), the value a container holds where there is none yet.
 - `leaves_i`: `leaves({xx, loc}) -> eresult(())`, asked by a target of a function body's result type when the value
-  leaves the function; a borrow's type (destructor.atz's reference to a bound owned value, lifetimes.atz's borrows
-  of one) refuses with the error naming what it was borrowed from: its origin is a local of that function, dropped
-  as it returns.
+  leaves the function; a reference rooted at a binding of that function (destructor.atz's reference to a bound owned
+  value, lifetimes.atz's borrows with a root, whatever borrow type they are spelled as) refuses: the binding drops as
+  the function returns.
 - `escape_i`: `escape({xx, loc}) -> eresult(())`, asked by a target of an argument passed as a reference parameter of
   a function that keeps it past the call (a coroutine frame by value: its `new` and `init`, a frame that can be
   spawned or stored); a reference into the borrow tracker (lifetimes.atz's borrow with a root, destructor.atz's
@@ -42,6 +42,11 @@ Aspects on types (looked up through the type's aspect dispatch):
   call's earlier arguments' among them: every argument borrow of one call coexists), yielding its id;
   `arg_release({xx, id}) -> int` ends it once the call has all its arguments (nothing else runs before it returns).
   Answered by a reference into the borrow tracker (lifetimes.atz's borrow with a root).
+- `carry_i`: `carry({xx, loc, cv}) -> eresult(cve)`, asked by a target of a value leaving a block for its landing
+  (the block's result), before the block's bindings drop: a reference into the borrow tracker (lifetimes.atz's
+  borrow with a root) registers a borrow of its place at its kind and yields itself holding it, so a root the block
+  drops refuses to drop under it (the result would outlive it); the target's conversion of the carried value to the
+  landing's type, after the drops, ends it.
 - `plain_i`: `plain({xx, loc, cv}) -> eresult(cve)`, answered by the same types: the borrowed value as its plain under
   type, which a borrow refuses to convert to anywhere else (the plain value could outlive the borrow); the targets
   ask it for a host import's argument alone, the foreign call boundary where tracking ends.
@@ -73,13 +78,15 @@ cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's t
 type without it; `retag_value({xx, loc, cv, type}) -> cve`, the runtime value of `cv` viewed as `type`, the dynamic
 target's values and the target libraries' value objects alike (a constant is a bug of the caller), and
 `is_runtime_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `arg_hold({xx, loc, type}) ->
-eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow).
+eresult(int)` and `arg_release({xx, type, id}) -> int`, a call argument's `arg_i` (id -1: a type holding no borrow);
+`carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_i` (the value itself for a type without
+it).
 
 Callables for use in target code: `elem_use(place)`, `elem_put((place, v))` and `elem_take(place)` (the element
 operations above), `hash(v)`, `eq((a, b))`, `size(type)` and `align(type)` (host integers) and
 `zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_id`, `elem_id`, `size_id`, `align_id`,
-`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `plain_id`, `mkind_id`, `deref_id`,
-`under_id`, `addr_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
+`hash_id`, `eq_id`, `zero_id`, `ident_id`, `leaves_id`, `escape_id`, `arg_id`, `carry_id`, `plain_id`, `mkind_id`,
+`deref_id`, `under_id`, `addr_id`, `parts_id`, `loans_id`) are exported for type dispatch tables.
 """
 
 from .. import target_mb as tm
@@ -478,6 +485,17 @@ def module(e):
     def_iface(
         e,
         top,
+        "carry_i",
+        (
+            "carry",
+            e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+            _eres_cve_t(e),
+        ),
+        id_name="carry_id",
+    )
+    def_iface(
+        e,
+        top,
         "plain_i",
         (
             "plain",
@@ -781,6 +799,40 @@ def module(e):
             e.ret(e.int_of(0)),
         ),
     )
+    # `carry({xx, loc, cv})`: the value `cv` leaving a block for its landing, holding its borrow until the target
+    # converts it to the landing's type (`carry_i`); the value itself for a type without the aspect.
+    fn_def(
+        e,
+        top,
+        "values",
+        "carry",
+        e.rec(p("xx", xx_t(e)), p("loc", loc_t(e)), p("cv", cve_t(e))),
+        _eres_cve_t(e),
+    )
+    carry_i = e.lower(e.fld(e.v("carry_i"), "type"))
+    fn_impl(
+        e,
+        top,
+        "carry",
+        body(
+            e,
+            e.let("__ct", lookup(e, xx(e), cve_type(e, a(e, "cv")), carry_i)),
+            e.if_only(
+                e.fld(e.v("__ct"), "is_some"),
+                ret_m(
+                    e,
+                    bim(
+                        e,
+                        carry_i,
+                        "carry",
+                        e.fld(e.v("__ct"), "value"),
+                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("cv", a(e, "cv"))),
+                    ),
+                ),
+            ),
+            e.ret(e.eresult_ok(e.mb.types_cve(), a(e, "cv"))),
+        ),
+    )
     # One retag for every runtime value: a register of the current target (`value_dynamic`, retagged by source and
     # type: a target library's value object, one that implements `retag`); a
     # constant is neither, and reinterpreting it as a `retag` implementer is the caller's bug.
@@ -931,6 +983,7 @@ def module(e):
         p("leaves_i", e.fld(e.v("leaves_i"), "type")),
         p("escape_i", e.fld(e.v("escape_i"), "type")),
         p("arg_i", e.fld(e.v("arg_i"), "type")),
+        p("carry_i", e.fld(e.v("carry_i"), "type")),
         p("plain_i", e.fld(e.v("plain_i"), "type")),
         p("view_i", e.fld(e.v("view_i"), "type")),
         p("mkind_i", e.fld(e.v("mkind_i"), "type")),
@@ -960,6 +1013,7 @@ def module(e):
         p("leaves_id", e.v("leaves_id")),
         p("escape_id", e.v("escape_id")),
         p("arg_id", e.v("arg_id")),
+        p("carry_id", e.v("carry_id")),
         p("plain_id", e.v("plain_id")),
         p("view_id", e.v("view_id")),
         p("mkind_id", e.v("mkind_id")),
@@ -984,6 +1038,7 @@ def module(e):
         p("loans_end", e.v("loans_end")),
         p("arg_hold", e.v("arg_hold")),
         p("arg_release", e.v("arg_release")),
+        p("carry", e.v("carry")),
     ]
     top.append(e.ret(e.rec(*exported)))
     return top
