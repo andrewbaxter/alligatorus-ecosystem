@@ -4,7 +4,9 @@ the slice, sub-slice length and element, write through a sub-slice element, pop,
 clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on the
 other, in both orders: an `if` takes its first valued arm's type, so an element first is cast to the element type,
 `if c { v.at(i) as i32 } else { -1 }`); then `pushed(v)` through a `lifetimes.mut` parameter (the length read, three
-pushes, `v.at(n) = 7`) on an owned vec, with its length and elements checked after.
+pushes, `v.at(n) = 7`) on an owned vec, through `pushed_via(v)` (the parameter first passed on to `pushed` inside an
+`if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's call-argument use leaves no reservation standing),
+with the length and elements checked after.
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
@@ -83,6 +85,29 @@ def module(e, mode):
                 e.call(e.fld(e.v("v"), "push"), e.n(2)),
                 e.call(e.fld(e.v("v"), "push"), e.n(3)),
                 e.mb.set(e.call(e.fld(e.v("v"), "at"), e.v("n")), e.mb.as_(e.n(7), _lo(e, "t_i32"))),
+            ),
+        )
+    )
+
+    # pushed_via(v): the parameter first passed on as a call argument (inside an `if` on a field read, as a flush
+    # under a length check), then its length read and cast, then a push: every reservation of the argument use ends
+    # with the call that consumed it, none stands when the receiver is promoted
+    top.append(
+        typed_func_dep(
+            e,
+            e.v("llvm"),
+            "pushed_via",
+            ["v"],
+            ["ints_mut"],
+            "t_void",
+            e.seq(
+                e.if_only(
+                    e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(0)),
+                    e.call(_lo(e, "pushed"), e.v("v")),
+                ),
+                e.let("n", e.mb.as_(e.fld(e.v("v"), "len"), _lo(e, "t_usize"))),
+                e.call(e.fld(e.v("v"), "push"), e.n(4)),
+                e.mb.set(e.call(e.fld(e.v("v"), "at"), e.v("n")), e.mb.as_(e.n(8), _lo(e, "t_i32"))),
             ),
         )
     )
@@ -211,11 +236,12 @@ def module(e, mode):
     through = e.seq(
         e.let("pv", e.call(_lo(e, "ints_new"), e.tup())),
         method("pv", "push", e.n(5)),
-        e.call(_lo(e, "pushed"), e.mb.as_(e.v("pv"), _lo(e, "ints_mut"))),
-        check(e.eq(e.fld(e.v("pv"), "len"), e.n(4))),
+        e.call(_lo(e, "pushed_via"), e.mb.as_(e.v("pv"), _lo(e, "ints_mut"))),
+        check(e.eq(e.fld(e.v("pv"), "len"), e.n(5))),
         check(e.eq(method("pv", "at", e.n(0)), e.n(5))),
         check(e.eq(method("pv", "at", e.n(1)), e.n(7))),
         check(e.eq(method("pv", "at", e.n(3)), e.n(3))),
+        check(e.eq(method("pv", "at", e.n(4)), e.n(8))),
     )
     if mode == APP:
         body = llvm_fails_body(e, [checks, through], lambda name: _lo(e, name))
