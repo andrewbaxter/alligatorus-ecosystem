@@ -950,6 +950,40 @@ def _short_impl(e, x, op_, test):
     )
 
 
+# The js types whose values sit in their slot (a variable, a field, an element) by value: a reference to such a place
+# is the value itself, so a mutable reference to it cannot be kept (`_reference_impl`). Every other js type's values
+# are object references (an array, an object, a method, a union or tagged value): a reference to the place is the
+# object. `any` may hold a primitive, so it is a slot type.
+_SLOT_TYPES = frozenset(["jt_number", "jt_bigint", "jt_bool", "jt_string", "jt_any"])
+
+
+def _reference_impl(e, x, obj, slot):
+    """The compiler's reference aspect for the type `obj` (target_mb.reference_value_impl, js's value model): a place
+    is a `jval` that can be assigned to (a variable, field or element); a kept reference is the same expression no
+    longer marked a place. `slot`: a mutable reference to an `obj` place cannot be kept (`_SLOT_TYPES`)."""
+
+    def kept():
+        return ok_cve(
+            e,
+            cv_of(
+                e,
+                cve_code(e, a(e, "cv")),
+                _jval(e, outer(e), _jv_expr(e, a(e, "cv")), e.call_m(_jv(e, a(e, "cv")), "temp", e.tup()), False),
+            ),
+        )
+
+    tm.reference_value_impl(
+        e,
+        x,
+        obj,
+        slot,
+        "js",
+        lambda cv: e.call_m(_jv(e, cv), "place", e.tup()),
+        kept,
+        "variable, field or element",
+    )
+
+
 def _set_impl(e, x, obj):
     """Assignment to an `obj` place (a variable, field or element): `target = value;`, the value converted to the
     place's type."""
@@ -1031,7 +1065,8 @@ def _js_type(
     cast_to=None,
 ):
     """A js value type: `desc`, its own identity `marker` (implemented with `marker_fields`, pairs of a marker method
-    and its value), `jtype_m` (its runtime tag), `bind` and `set`, plus `aspect_ids` (implemented by the caller);
+    and its value), `jtype_m` (its runtime tag), `bind`, `set` and the reference aspect (its storage class from
+    `_SLOT_TYPES`), plus `aspect_ids` (implemented by the caller);
     `cast_to`: its (`can_cast_to`, `cast_to`) bodies, when its values convert to other types.
     """
     self_type(
@@ -1044,6 +1079,7 @@ def _js_type(
             lv(e, marker + "_id"),
             asp_id(e, "bind"),
             asp_id(e, "set"),
+            asp_id(e, "reference"),
             *aspect_ids,
         ),
         can_cast_from,
@@ -1056,6 +1092,7 @@ def _js_type(
     x.append(e.impl_interface(e.v(obj), t(e, "jtype_m"), e.p("tag", tag), e.p("base", outer(e))))
     _bind_impl(e, x, obj)
     _set_impl(e, x, obj)
+    _reference_impl(e, x, obj, obj in _SLOT_TYPES)
 
 
 def _stand_in_dispatch(e, own_marker, held):

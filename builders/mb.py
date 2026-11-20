@@ -236,6 +236,21 @@ class Mb:
     def eval_aspect_initial_bind(self):
         return self.builtin("eval", "aspect_initial_bind")
 
+    def eval_aspect_reference(self):
+        return self.builtin("eval", "aspect_reference")
+
+    def eval_aspect_reference_id(self):
+        return self.builtin("eval", "aspect_reference_id")
+
+    def eval_reference_kind_ref(self):
+        return self.call(self.builtin("eval", "reference_kind_ref"), self.tuple_of())
+
+    def eval_reference_kind_mut(self):
+        return self.call(self.builtin("eval", "reference_kind_mut"), self.tuple_of())
+
+    def types_reference_kind_mut(self):
+        return self.builtin("types", "reference_kind_mut")
+
     def eval_binding_slot(self):
         return self.builtin("eval", "binding_slot")
 

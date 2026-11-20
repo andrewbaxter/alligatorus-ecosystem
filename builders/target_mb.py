@@ -5095,6 +5095,115 @@ def set_impl(e, x, obj, mod):
     )
 
 
+def reference_value_impl(e, x, obj, slot, label, is_place, kept, slot_where):
+    """The compiler's reference aspect (`eval.aspect_reference`) for the type `obj` of a target with the value model
+    (docs/borrows-per-target-2026-11-20.md: reference semantics for objects, value semantics for what sits in a slot):
+    a reference to an `obj` place is the place's value (`ref_type` is `obj` itself; `make` the code value `cv` as it is:
+    a value that is not a place, `is_place(cv)` false (a literal, a computed temporary), is the error; `read` the
+    value). `write` reaches the place while the reference is still the place (the type's own set aspect); through a
+    kept reference it is refused. `materialize` keeps the reference as `kept()` (an eresult(cve): the value, no longer
+    the place): a shared reference, and a mutable one to an object reference (`slot` False); a mutable one to a slot
+    value (`slot` True) is refused: kept, it would be an independent copy. `label` names the target in errors,
+    `slot_where` where its slot values live."""
+    code_t = e.mb.types_code()
+
+    def not_place():
+        return e.not_(is_place(a(e, "cv")))
+
+    def kept_body():
+        return body(e, e.ret(kept()))
+
+    if slot:
+        materialize = body(
+            e,
+            e.if_only(
+                e.fld(reinterpret_opt(e, a(e, "kind"), e.mb.types_reference_kind_mut(), "__mk"), "is_some"),
+                ret_m(
+                    e,
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": cannot keep a mutable reference to a "),
+                            ty_desc(e, outer(e)),
+                            e.s(" place: the value lives in its " + slot_where + ", a kept reference would be an"),
+                            e.s(" independent copy"),
+                        ),
+                    ),
+                ),
+            ),
+            e.ret(kept_body()),
+        )
+    else:
+        materialize = kept_body()
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_reference(),
+            p("ref_type", outer(e)),
+            p(
+                "make",
+                e.if_else(
+                    not_place(),
+                    err_cve(
+                        e,
+                        loc(e),
+                        e.cat(
+                            e.s(label + ": a temporary "),
+                            ty_desc(e, outer(e)),
+                            e.s(" is not a place: it cannot be referenced"),
+                        ),
+                    ),
+                    ok_cve(e, a(e, "cv")),
+                ),
+            ),
+            p("read", ok_cve(e, a(e, "cv"))),
+            p(
+                "write",
+                body(
+                    e,
+                    e.if_only(
+                        not_place(),
+                        ret_m(
+                            e,
+                            e.eresult_err(
+                                code_t,
+                                loc(e),
+                                e.cat(
+                                    e.s(label + ": cannot replace a "),
+                                    ty_desc(e, outer(e)),
+                                    e.s(" place through a kept reference"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.let(
+                        "__ws",
+                        unwrap_m(
+                            e,
+                            bim(
+                                e,
+                                e.mb.eval_aspect_set(),
+                                "set",
+                                e.fld(lookup(e, xx(e), outer(e), e.mb.eval_aspect_set()), "value"),
+                                e.rec(
+                                    p("xx", xx(e)),
+                                    p("loc", loc(e)),
+                                    p("target", a(e, "cv")),
+                                    p("value", a(e, "value")),
+                                ),
+                            ),
+                            code_t,
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(code_t, cve_code(e, e.v("__ws")))),
+                ),
+            ),
+            p("materialize", materialize),
+        )
+    )
+
+
 def bind_impl(e, x, obj, mod, binding):
     """The bind aspect storing the value into a fresh slot (`h_store_new`): `mod(ret)` is the target's module
     expression for a method whose result holds `ret`, `binding(r)` the target's binding object over the stored

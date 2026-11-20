@@ -2826,6 +2826,7 @@ def _tuple_type(e, x):
                 lv(e, "ltype_id"),
                 lv(e, "ltuple_id"),
                 lv(e, "addr_id"),
+                asp_id(e, "reference"),
                 lv(e, "zero_id"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
@@ -3009,6 +3010,7 @@ def _tuple_type(e, x):
     aggregate_layout_impls(e, x, "lt_tuple", in_(e, "elems"))
     _zero_impl(e, x, "lt_tuple")
     _addr_impl(e, x, "lt_tuple")
+    _reference_impl(e, x, "lt_tuple")
     # A parameter whose components drop binds part by part over its component slots (h_param_slot).
     x.append(
         e.impl_interface(
@@ -3534,12 +3536,105 @@ def _zero_impl(e, x, obj):
     )
 
 
+def _ptr_to(e):
+    """The type `ptr(outer)`: a reference to a place of the type object being defined."""
+    return e.mb.as_(mk(e, "lt_ptr", e.p("pointee", outer(e))), ty(e))
+
+
+def _place_ptr(e, pty):
+    """eresult(cve): the pointer `pty` to the place of the code value `arg.cv` (its code kept, nothing added): a place
+    (a binding, field or element) is in memory (a composite binding's parts within its one slot); a register or a
+    literal (a temporary) is the error."""
+    return e.match_of(
+        _lv_place(e, _lval_of(e, a(e, "cv"))),
+        "__ap",
+        None,
+        e.p(
+            "none",
+            err_cve(
+                e,
+                loc(e),
+                e.cat(
+                    e.s("llvm: a temporary "),
+                    ty_desc(e, outer(e)),
+                    e.s(" is not a place: it has no address"),
+                ),
+            ),
+        ),
+        e.p("some", ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), _lval_new(e, pty, e.v("__ap"))))),
+    )
+
+
+def _ref_place(e, ret_inner):
+    """The place the pointer `arg.cv` (a reference of this type) denotes, as a code value of the type `outer` in
+    memory at the pointer (the pointer put in a register first, its code carried); in a method returning an eresult of
+    `ret_inner`."""
+    return e.seq(
+        e.let(
+            "__rs",
+            unwrap_m(
+                e,
+                as_er(e, target_mb.ssa(e, xx(e), loc(e), _xmod_in(e, ret_inner), a(e, "cv")), cve_t(e)),
+                ret_inner,
+            ),
+        ),
+        e.ret(cv_of(e, cve_code(e, e.v("__rs")), _lval_mem(e, outer(e), _lv_ref(e, _lval_of(e, e.v("__rs")))))),
+    )
+
+
+def _reference_impl(e, x, obj):
+    """The compiler's reference aspect for the type `obj`, the pointer model: a reference of either kind to an `obj`
+    place is the pointer `ptr(obj)` to it (`ref_type`); `make` is the place's address (`_place_ptr`: a temporary is
+    the error); `read` the place at the pointer, as an `obj` value in memory; `write` the store through it (the
+    place's own set, `h_set`); `materialize` the pointer as it is: every place is in memory, so a reference of any
+    kind is kept, passed, returned and stored as the pointer."""
+    code_t = e.mb.types_code()
+    x.append(
+        e.impl_interface(
+            e.v(obj),
+            e.mb.eval_aspect_reference(),
+            e.p("ref_type", _ptr_to(e)),
+            e.p("make", _place_ptr(e, _ptr_to(e))),
+            e.p("read", body(e, e.ret(ok_cve(e, _ref_place(e, e.mb.types_cve()))))),
+            e.p(
+                "write",
+                body(
+                    e,
+                    e.let("__wp", _ref_place(e, code_t)),
+                    e.let(
+                        "__wr",
+                        unwrap_m(
+                            e,
+                            as_er(
+                                e,
+                                hf_rec(
+                                    e,
+                                    "h_set",
+                                    e.p("xx", xx(e)),
+                                    e.p("loc", loc(e)),
+                                    e.p("mod", _xmod_in(e, code_t)),
+                                    e.p("ty", outer(e)),
+                                    e.p("self", e.v("__wp")),
+                                    e.p("value", a(e, "value")),
+                                ),
+                                cve_t(e),
+                            ),
+                            code_t,
+                        ),
+                    ),
+                    e.ret(e.eresult_ok(code_t, cve_code(e, e.v("__wr")))),
+                ),
+            ),
+            e.p("materialize", ok_cve(e, a(e, "cv"))),
+        )
+    )
+
+
 def _addr_impl(e, x, obj):
-    """The type `obj`'s address of a place (values.atz's `addr_i`): a place (a binding, field or element) is in
-    memory (a composite binding's parts within its one slot), its address the pointer `ptr(obj)` to it (no code); a
-    register or a literal (a temporary) has none. A value represented by the pointer (a borrow) is the pointer to
-    llvm: its llvm type, size, alignment and zero."""
-    pty = e.mb.as_(mk(e, "lt_ptr", e.p("pointee", outer(e))), ty(e))
+    """The type `obj`'s address of a place (values.atz's `addr_i`): the pointer `ptr(obj)` to it (`_place_ptr`). A
+    value represented by the pointer (a borrow) is the pointer to llvm: its llvm type, size, alignment and zero. The
+    type answers the compiler's reference aspect with the same model (`_reference_impl`, applied beside this)."""
+    pty = _ptr_to(e)
     rep_ids = ["ltype_id", "size_id", "align_id", "zero_id"]
     is_rep = e.eq(a(e, "key"), lv(e, rep_ids[0]))
     for rid in rep_ids[1:]:
@@ -3548,27 +3643,7 @@ def _addr_impl(e, x, obj):
         e.impl_interface(
             e.v(obj),
             e.fld(e.v("values"), "addr_i"),
-            e.p(
-                "addr",
-                e.match_of(
-                    _lv_place(e, _lval_of(e, a(e, "cv"))),
-                    "__ap",
-                    None,
-                    e.p(
-                        "none",
-                        err_cve(
-                            e,
-                            loc(e),
-                            e.cat(
-                                e.s("llvm: a temporary "),
-                                ty_desc(e, outer(e)),
-                                e.s(" is not a place: it has no address"),
-                            ),
-                        ),
-                    ),
-                    e.p("some", ok_cve(e, cv_of(e, cve_code(e, a(e, "cv")), _lval_new(e, pty, e.v("__ap"))))),
-                ),
-            ),
+            e.p("addr", _place_ptr(e, pty)),
             e.p("is_place", e.fld(_lv_place(e, _lval_of(e, a(e, "cv"))), "is_some")),
             e.p("ptr_type", pty),
             e.p(
@@ -9909,6 +9984,7 @@ def module(e):
     )
     for obj in ["lt_ptr", "lt_int", "lt_float", "lt_arr"]:
         _addr_impl(e, x, obj)
+        _reference_impl(e, x, obj)
     self_type(
         e,
         x,
@@ -9922,6 +9998,7 @@ def module(e):
             asp_id(e, "initial_bind"),
             lv(e, "lint_id"),
             lv(e, "addr_id"),
+            asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
@@ -10231,6 +10308,7 @@ def module(e):
             asp_id(e, "initial_bind"),
             lv(e, "lfloat_id"),
             lv(e, "addr_id"),
+            asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "align_id"),
             lv(e, "zero_id"),
@@ -10510,6 +10588,7 @@ def module(e):
             asp_id(e, "initial_bind"),
             lv(e, "lptr_id"),
             lv(e, "addr_id"),
+            asp_id(e, "reference"),
             lv(e, "size_id"),
             lv(e, "deref_id"),
             lv(e, "align_id"),
@@ -10813,6 +10892,7 @@ def module(e):
                 lv(e, "ltype_id"),
                 lv(e, "larr_id"),
                 lv(e, "addr_id"),
+                asp_id(e, "reference"),
                 lv(e, "size_id"),
                 lv(e, "align_id"),
                 asp_id(e, "field"),
@@ -11085,6 +11165,7 @@ def module(e):
             lv(e, "ltype_id"),
             lv(e, "lstruct_id"),
             lv(e, "addr_id"),
+            asp_id(e, "reference"),
             lv(e, "zero_id"),
             asp_id(e, "field"),
             asp_id(e, "bind"),
@@ -11252,6 +11333,7 @@ def module(e):
     _struct_parts(e, x)
     _zero_impl(e, x, "lt_struct")
     _addr_impl(e, x, "lt_struct")
+    _reference_impl(e, x, "lt_struct")
     x.append(
         e.impl_interface(
             e.v("lt_struct"),
