@@ -149,7 +149,6 @@ from ..target_mb import (
     op_id,
     op_iface,
     or_b,
-    type_aspect,
     outer,
     p_,
     push,
