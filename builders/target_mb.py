@@ -6580,7 +6580,7 @@ def elem_view(e, x):
                 body(
                     e,
                     e.let("__wp", unwrap_m(e, under_ref("read", p("loc", loc(e)), p("cv", a(e, "cv"))), code_t)),
-                    *replace_in_place(e, e.v("__wp"), a(e, "value"), leave=write_leave, ret_inner=code_t),
+                    *replace_in_place(e, place(e.v("__wp")), a(e, "value"), leave=write_leave, ret_inner=code_t),
                 ),
             ),
             p(
