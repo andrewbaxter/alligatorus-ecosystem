@@ -1,5 +1,5 @@
-"""Test cases over mirror schemas (iby_mirror.py) for the ported crate tests: each case is one `try` block in the test
-module, logging a line per step; the lines the crate's assertions call for are recorded alongside (`expected`), so a
+"""Test cases over mirror schemas (iby_mirror.py) for the ported crate tests: each case is one statement in the test
+module (a `try` when a step calls the codec outside an expected-error `try`), logging a line per step; the lines the crate's assertions call for are recorded alongside (`expected`), so a
 test's expected log is written from the crate's assertions, not from a run.
 
 `Case(e, k, mirror, label)`, `k` the staged setup record (`c_<schema>`, types and variants):
@@ -12,7 +12,8 @@ test's expected log is written from the crate's assertions, not from a run.
   node)`: writing fails with the error code at the node; `read_err(bytes_, code, node, offset)`: reading fails;
 - `check_bytes(var, index, expected)`: a byte of written bytes; `check_variant(var, path, expected)`: the value at
 `path` is the union variant named; `modify_path(new, var, path, value)`: `modify` at a path of record fields.
-`stmt()` is the case's statement (an unexpected error logs `<label>: error <code> at <node> <offset>`).
+`stmt()` is the case's statement (an unexpected error logs `<label>: error <code> at <node> <offset>`; a case whose
+codec calls are all inside expected-error tries has no catch, which could never run).
 """
 
 from ..eco_mb import p
@@ -54,6 +55,7 @@ class Case:
         self.stmts = []
         self.expected = []
         self.types = {}
+        self.uncaught = []
 
     def _codec(self):
         return self.e.fld(self.k, "c_" + self.m.name)
@@ -72,10 +74,15 @@ class Case:
         ub = e.mb.builtin("types", "ubyte")
         return e.list_new(ub, *[e.mb.as_(e.n(b), ub) for b in data])
 
-    def _run(self, fn, prefix, arg):
+    def _call(self, fn, prefix, arg):
         """The codec's `fn` ("read" or "write") of the scope with the prefix over `arg`."""
         e = self.e
         return e.call(e.fld(e.v("ibd"), fn), e.tup(self._codec(), e.s(prefix), arg))
+
+    def _run(self, fn, prefix, arg):
+        """`_call` outside an expected-error `try`: its error reaches the case's catch (`uncaught` records it)."""
+        self.uncaught.append((fn, prefix))
+        return self._call(fn, prefix, arg)
 
     def _value(self, value, prefix):
         return iby_mirror.value(self.m, self.k, iby_mirror.root_type(self.m, prefix), value)
@@ -91,7 +98,7 @@ class Case:
         e = self.e
         self.read(var, data, prefix)
         back = var + "__rt"
-        self.stmts.append(e.let(back, e.call(e.fld(e.v("ibd"), "write"), e.tup(self._codec(), e.s(prefix), e.v(var)))))
+        self.stmts.append(e.let(back, self._run("write", prefix, e.v(var))))
         self._log(
             e.if_else(
                 e.eq(self._hex(e.v(back)), e.s(bytes(data).hex())),
@@ -190,7 +197,7 @@ class Case:
         self.expected.append(f"{self.label}: {what} error {code} at {node} {'-' if offset is None else offset}")
 
     def _fails(self, fn, prefix, arg, code, node, offset):
-        self._expect_err(self.e.let("__f", self._run(fn, prefix, arg)), code, node, offset, fn)
+        self._expect_err(self.e.let("__f", self._call(fn, prefix, arg)), code, node, offset, fn)
 
     def write_err(self, value, code, node, prefix=""):
         self._fails("write", prefix, self._value(value, prefix), code, node, None)
@@ -225,6 +232,8 @@ class Case:
         from .inarybay_dynamic_test import err_text
 
         e = self.e
+        if not self.uncaught:
+            return e.seq(*self.stmts)
         return e.mb.try_catch_finally(
             e.seq(*self.stmts),
             (

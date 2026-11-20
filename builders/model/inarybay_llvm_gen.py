@@ -644,84 +644,80 @@ def build(e, top):
         # a procedure's reader `{value, pos}` from the input (`__data`, `__end`) at `__pos0` and writer appending its
         # value to `__out0`, each taking the parameters after those (by name, a borrow of each value). A dependency
         # with a body compiles it at once, and a procedure's body calls procedures (itself included), so every
-        # procedure is declared first (`h_func_declare`, the codec holding the dependency) and given its body after
-        # (`h_func_impl`).
-        e.mb.try_catch_finally(
-            e.seq(
-                e.foreach(
-                    e.fld(e.v("schema"), "procs"),
-                    "s",
-                    e.seq(
-                        e.let("rt", root_type(e.v("s"))),
-                        *res_type(e.v("rt")),
-                        e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
-                        e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
-                        e.let("pnames", e.list_new(e.mb.types_string())),
-                        e.let("ptypes", e.list_new(e.mb.eval_type())),
-                        e.foreach(
-                            e.fld(e.v("s"), "params"),
-                            "pp",
-                            e.seq(
-                                e.let("pnet", ib_call(e, "net_of", e.fld(e.v("pp"), "port"))),
-                                e.push(e.v("pnames"), root_name(e, e.fld(e.v("pnet"), "uid"))),
-                                e.push(e.v("ptypes"), lend(e.v("pnet"))),
-                            ),
+        # procedure is declared first (`h_func_declare`, the codec holding the dependency; declaring cannot fail) and
+        # given its body after (`h_func_impl`, whose misuse is caught below).
+        e.seq(
+            e.foreach(
+                e.fld(e.v("schema"), "procs"),
+                "s",
+                e.seq(
+                    e.let("rt", root_type(e.v("s"))),
+                    *res_type(e.v("rt")),
+                    e.let("res_t", e.call(lib("h_record"), e.v("__rm"))),
+                    e.call_m(e.call_m0(c, "results"), "put", e.tup(key(e, e.fld(e.v("s"), "uid")), e.v("res_t"))),
+                    e.let("pnames", e.list_new(e.mb.types_string())),
+                    e.let("ptypes", e.list_new(e.mb.eval_type())),
+                    e.foreach(
+                        e.fld(e.v("s"), "params"),
+                        "pp",
+                        e.seq(
+                            e.let("pnet", ib_call(e, "net_of", e.fld(e.v("pp"), "port"))),
+                            e.push(e.v("pnames"), root_name(e, e.fld(e.v("pnet"), "uid"))),
+                            e.push(e.v("ptypes"), lend(e.v("pnet"))),
                         ),
-                        e.let("rnames", e.list_new(e.mb.types_string(), e.s("__data"), e.s("__end"), e.s("__pos0"))),
-                        e.let(
-                            "rtypes",
-                            e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("usize"), lib("usize")),
-                        ),
-                        e.let("wnames", e.list_new(e.mb.types_string(), e.s("__iby_v"))),
-                        e.let(
-                            "wtypes",
-                            e.list_new(e.mb.eval_type(), lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
-                        ),
-                        e.foreach(
-                            e.v("pnames"),
-                            "__pn",
-                            e.seq(e.push(e.v("rnames"), e.v("__pn")), e.push(e.v("wnames"), e.v("__pn"))),
-                        ),
-                        e.foreach(
-                            e.v("ptypes"),
-                            "__pt",
-                            e.seq(e.push(e.v("rtypes"), e.v("__pt")), e.push(e.v("wtypes"), e.v("__pt"))),
-                        ),
-                        e.call_m(
-                            e.call_m0(c, "preads"),
-                            "put",
-                            e.tup(
-                                key(e, e.fld(e.v("s"), "uid")),
-                                e.call(
-                                    lib("h_func_declare"),
-                                    e.rec(
-                                        p("name", e.cat(e.s("iby_pread_"), e.fld(e.v("s"), "id"))),
-                                        p("params", e.v("rnames")),
-                                        p("ty", fn_throws_l(e.v("rtypes"), e.v("res_t"))),
-                                    ),
-                                ),
-                            ),
-                        ),
-                        e.call_m(
-                            e.call_m0(c, "pwrites"),
-                            "put",
-                            e.tup(
-                                key(e, e.fld(e.v("s"), "uid")),
-                                e.call(
-                                    lib("h_func_declare"),
-                                    e.rec(
-                                        p("name", e.cat(e.s("iby_pwrite_"), e.fld(e.v("s"), "id"))),
-                                        p("params", e.v("wnames")),
-                                        p("ty", fn_throws_l(e.v("wtypes"), e.v("btype"))),
-                                    ),
+                    ),
+                    e.let("rnames", e.list_new(e.mb.types_string(), e.s("__data"), e.s("__end"), e.s("__pos0"))),
+                    e.let(
+                        "rtypes",
+                        e.list_new(e.mb.eval_type(), e.call(lib("ptr"), lib("u8")), lib("usize"), lib("usize")),
+                    ),
+                    e.let("wnames", e.list_new(e.mb.types_string(), e.s("__iby_v"))),
+                    e.let(
+                        "wtypes",
+                        e.list_new(e.mb.eval_type(), lend(ib_call(e, "net_of", ib_call(e, "root_port", e.v("s"))))),
+                    ),
+                    e.foreach(
+                        e.v("pnames"),
+                        "__pn",
+                        e.seq(e.push(e.v("rnames"), e.v("__pn")), e.push(e.v("wnames"), e.v("__pn"))),
+                    ),
+                    e.foreach(
+                        e.v("ptypes"),
+                        "__pt",
+                        e.seq(e.push(e.v("rtypes"), e.v("__pt")), e.push(e.v("wtypes"), e.v("__pt"))),
+                    ),
+                    e.call_m(
+                        e.call_m0(c, "preads"),
+                        "put",
+                        e.tup(
+                            key(e, e.fld(e.v("s"), "uid")),
+                            e.call(
+                                lib("h_func_declare"),
+                                e.rec(
+                                    p("name", e.cat(e.s("iby_pread_"), e.fld(e.v("s"), "id"))),
+                                    p("params", e.v("rnames")),
+                                    p("ty", fn_throws_l(e.v("rtypes"), e.v("res_t"))),
                                 ),
                             ),
                         ),
                     ),
-                )
-            ),
-            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
-            None,
+                    e.call_m(
+                        e.call_m0(c, "pwrites"),
+                        "put",
+                        e.tup(
+                            key(e, e.fld(e.v("s"), "uid")),
+                            e.call(
+                                lib("h_func_declare"),
+                                e.rec(
+                                    p("name", e.cat(e.s("iby_pwrite_"), e.fld(e.v("s"), "id"))),
+                                    p("params", e.v("wnames")),
+                                    p("ty", fn_throws_l(e.v("wtypes"), e.v("btype"))),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
         ),
         # the functions: a top level scope's reader `{value, pos}` from a borrowed byte slice and writer appending the
         # value to a byte vec; a procedure's reader and writer (parameters after those)

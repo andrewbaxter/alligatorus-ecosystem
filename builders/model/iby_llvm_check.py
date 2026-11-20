@@ -370,6 +370,7 @@ class Case:
         self.label = label
         self.checks = itertools.count()
         self.stmts = []
+        self.uncaught = []
         self.recipes = {}
         self.types = {}
         self.live = {}
@@ -556,12 +557,17 @@ class Case:
 
     # --- variables ---
 
-    def _run(self, fn, prefix, arg):
+    def _call(self, fn, prefix, arg):
         """`fn` (`read`: over the byte vec `arg`'s slice; `write`) of the message `prefix`."""
         e = self.e
         if fn == "read":
             arg = e.call(e.fld(arg, "slice"), e.tup())
         return e.call(e.lower(e.fld(e.v("ibl"), fn)), e.tup(self.lo("c_" + self.m.name), e.s(prefix), arg))
+
+    def _run(self, fn, prefix, arg):
+        """`_call` outside an expected-error `try`: its error reaches the case's catch (`uncaught` records it)."""
+        self.uncaught.append((fn, prefix))
+        return self._call(fn, prefix, arg)
 
     def _define(self, var, t_, recipe):
         """`var` is made by `recipe(name)` (statements binding `name`); materialized now."""
@@ -775,7 +781,7 @@ class Case:
         self.stmts.append(
             e.mb.try_catch_finally(
                 e.seq(
-                    *arg_stmts, e.let(self.fresh("x"), self._run(fn, prefix, arg)), self.s.check(self.false(), index)
+                    *arg_stmts, e.let(self.fresh("x"), self._call(fn, prefix, arg)), self.s.check(self.false(), index)
                 ),
                 (err, self.lo("err_t"), e.seq(self.s.check(ok, index))),
                 None,
@@ -965,12 +971,16 @@ class Case:
     # --- the case's statement ---
 
     def stmt(self):
+        """The case's statement: a `try` failing the case on an error, unless every codec call is inside an
+        expected-error `try` (then the catch could never run)."""
         e = self.e
         for var, src, prefix in self.deferred:
             out = self.fresh("rt")
             self.stmts.append(e.let(out, self._run("write", prefix, self.take(var))))
             self._check(self.bytes_same(e.v(out), e.v(src)))
         self.deferred = []
+        if not self.uncaught:
+            return e.seq(*self.stmts)
         return e.mb.try_catch_finally(
             e.seq(*self.stmts), (self.fresh("err"), self.lo("err_t"), e.seq(self.s.check(self.false(), None))), None
         )
@@ -987,7 +997,7 @@ def shared(c, m, label):
     """A case over the mirror `m` sharing `c`'s statements, bindings and checks."""
     o = Case(c.s, m, label)
     o.stmts, o.recipes, o.types, o.live, o.data, o.deferred = c.stmts, c.recipes, c.types, c.live, c.data, c.deferred
-    o.pybytes, o.checks = c.pybytes, c.checks
+    o.pybytes, o.checks, o.uncaught = c.pybytes, c.checks, c.uncaught
     return o
 
 
