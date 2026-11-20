@@ -2776,7 +2776,7 @@ def _lborrow(e, x):
             ),
         ],
     )
-    # Assigning through a reference: a mutable use, then the place's value replaced. A place whose type drops (the
+    # Assigning through a reference: the value converted, a mutable use, then the place's value replaced. A place whose type drops (the
     # owner type's when the under has one: destructor.atz's owned values, a dropping union; a composite whose
     # components drop) holds a value: it is taken out and dropped and the new one put in (`replace_in_place`);
     # any other place is assigned by the under type's own assignment.
@@ -2798,6 +2798,17 @@ def _lborrow(e, x):
                     e.if_only(
                         e.not_(cve_has(e, a(e, "value"))),
                         ret_m(e, err_cve(e, loc(e), "assigned expression has no value")),
+                    ),
+                    # the value is converted first, consuming a reservation it holds (`c.at(i) = c.at(j)`: the read
+                    # element's shared reservation ends before the target's mutable use is checked); an owned place
+                    # takes the value as it is (`replace_in_place` converts it)
+                    e.let(
+                        "nv",
+                        e.if_else(
+                            has_owned(e, in_(e, "owned")),
+                            a(e, "value"),
+                            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), under(), a(e, "value"))),
+                        ),
                     ),
                     e.let("__u", use_(bk(e, True), cve_t(e), "borrow set")),
                     release_all(),
@@ -2842,7 +2853,7 @@ def _lborrow(e, x):
                             rec_xl(
                                 e,
                                 p("target", lb_deref_m(e, under(), a(e, "target"), cve_t(e))),
-                                p("value", a(e, "value")),
+                                p("value", e.v("nv")),
                             ),
                         )
                     ),
