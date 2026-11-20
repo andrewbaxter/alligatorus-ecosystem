@@ -2606,7 +2606,9 @@ def _lborrow(e, x):
     )
     # An argument of a call: its reservation (an owned binding's reference converted to the parameter reserves it)
     # becomes a borrow of its place at its kind for the call (`promote_m`: checked against the live borrows, the
-    # call's earlier arguments' among them), ended once the call has all its arguments.
+    # call's earlier arguments' among them, and against the receivers awaiting their mutable borrow at the call,
+    # tracker `activation_check`: `x.m(x as ref)` with a `mut` self is refused), ended once the call has all its
+    # arguments.
     x.append(
         e.impl_interface(
             e.v("lborrow"),
@@ -2624,6 +2626,23 @@ def _lborrow(e, x):
                             in_(e, "path"),
                             in_(e, "kind"),
                             "argument",
+                            e.mb.types_int_box(),
+                        ),
+                    ),
+                    e.let(
+                        "__ak",
+                        unwrap_m(
+                            e,
+                            e.call_m(
+                                tr(e),
+                                "activation_check",
+                                e.rec(
+                                    p("loc", loc(e)),
+                                    p("root", origin_root(e, in_(e, "origin"))),
+                                    p("path", in_(e, "path")),
+                                    p("id", e.v("id")),
+                                ),
+                            ),
                             e.mb.types_int_box(),
                         ),
                     ),
@@ -3600,13 +3619,21 @@ def _lmeth(e, x):
                             ),
                         ),
                     ),
-                    # the receiver is held as a borrow at the method's self kind for the call (`promote_m`: checked
-                    # against the live borrows, the arguments' among them, so `x.m(x as ref)` with a `mut` self is
-                    # refused), under its reservation or a new one (`rh`); the result derives from it or ends it below
+                    # the receiver is held as a borrow for the call under its reservation or a new one (`rh`), in
+                    # two phases as in Rust: shared while the inner call converts the arguments (`promote_m`: checked
+                    # against the live borrows), and for a `mut` self promoted to mutable once it has them (checked
+                    # against the borrows still live: a bound element reference, say; one consumed by the conversion,
+                    # `v.push(v.at(0))`, is gone); meanwhile the awaited promotion is registered with the tracker
+                    # (`activate`), which refuses an argument holding a borrow of the receiver for the call
+                    # (`arg_hold`). The result derives from `rh` or ends it below.
+                    e.let(
+                        "tracked",
+                        and_b(e, e.not_(ms_is(e, e.v("sk"), "inherit")), has_origin(e, in_(e, "origin"))),
+                    ),
                     e.let(
                         "rh",
                         e.if_else(
-                            and_b(e, e.not_(ms_is(e, e.v("sk"), "inherit")), has_origin(e, in_(e, "origin"))),
+                            e.v("tracked"),
                             e.opt_some(
                                 int_t(e),
                                 promote_m(
@@ -3614,7 +3641,7 @@ def _lmeth(e, x):
                                     in_(e, "origin"),
                                     in_(e, "held"),
                                     in_(e, "path"),
-                                    e.if_else(ms_is(e, e.v("sk"), "mut"), bk(e, True), bk(e, False)),
+                                    bk(e, False),
                                     "receiver",
                                     cve_t(e),
                                 ),
@@ -3622,21 +3649,58 @@ def _lmeth(e, x):
                             in_(e, "held"),
                         ),
                     ),
-                    e.let(
-                        "r",
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                asp_iface(e, "function"),
-                                "call",
-                                fimpl(),
-                                rec_xl(
-                                    e,
-                                    p("function", in_(e, "mcv")),
-                                    p("argument", a(e, "argument")),
+                    e.let("activates", and_b(e, e.v("tracked"), ms_is(e, e.v("sk"), "mut"))),
+                    e.if_only(
+                        e.v("activates"),
+                        e.seq(
+                            e.let(
+                                "__act",
+                                e.call_m(
+                                    tr(e),
+                                    "activate",
+                                    e.rec(
+                                        p("loc", loc(e)),
+                                        p("root", origin_root(e, in_(e, "origin"))),
+                                        p("path", in_(e, "path")),
+                                        p("id", e.fld(e.v("rh"), "value")),
+                                    ),
                                 ),
+                            )
+                        ),
+                    ),
+                    e.let(
+                        "rr",
+                        bim(
+                            e,
+                            asp_iface(e, "function"),
+                            "call",
+                            fimpl(),
+                            rec_xl(
+                                e,
+                                p("function", in_(e, "mcv")),
+                                p("argument", a(e, "argument")),
                             ),
+                        ),
+                    ),
+                    e.if_only(
+                        e.v("activates"),
+                        e.seq(
+                            e.let(
+                                "__dact",
+                                e.call_m(tr(e), "deactivate", e.rec(p("id", e.fld(e.v("rh"), "value")))),
+                            )
+                        ),
+                    ),
+                    e.let("r", unwrap_cve_m(e, e.v("rr"))),
+                    e.if_only(
+                        e.v("activates"),
+                        e.seq(
+                            e.let(
+                                "__pm",
+                                promote_m(
+                                    e, in_(e, "origin"), e.v("rh"), in_(e, "path"), bk(e, True), "receiver", cve_t(e)
+                                ),
+                            )
                         ),
                     ),
                     e.let("is_borrow", mr_is_borrow(e, e.fld(e.v("kinds"), "result"))),

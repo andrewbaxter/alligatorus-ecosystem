@@ -6,7 +6,8 @@ other, in both orders: an `if` takes its first valued arm's type, so an element 
 `if c { v.at(i) as i32 } else { -1 }`); then `pushed(v)` through a `lifetimes.mut` parameter (the length read, three
 pushes, `v.at(n) = 7`) on an owned vec, through `pushed_via(v)` (the parameter first passed on to `pushed` inside an
 `if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's call-argument use leaves no reservation standing),
-with the length and elements checked after.
+with the length and elements checked after; then `pv.push(pv.at(0))`: the receiver is held shared while the
+element reference is copied into the value argument and borrowed mutably only at the call (two-phase, as in Rust).
 
 vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
 are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
@@ -242,6 +243,8 @@ def module(e, mode):
         check(e.eq(method("pv", "at", e.n(1)), e.n(7))),
         check(e.eq(method("pv", "at", e.n(3)), e.n(3))),
         check(e.eq(method("pv", "at", e.n(4)), e.n(8))),
+        method("pv", "push", method("pv", "at", e.n(0))),
+        check(e.eq(method("pv", "at", e.n(5)), e.n(5))),
     )
     if mode == APP:
         body = llvm_fails_body(e, [checks, through], lambda name: _lo(e, name))

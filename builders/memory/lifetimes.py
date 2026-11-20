@@ -180,6 +180,11 @@ def _ints_t(e):
     return e.list_type(int_t(e))
 
 
+def _act_t(e):
+    """One pending receiver activation (`activate`): the root, the receiver's path of it, its reservation, the call."""
+    return e.rec(p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e)), p("loc", e.types_loc()))
+
+
 def _bkey(e, gen, root):
     return e.cat(to_str(e, gen), e.s("/"), to_str(e, root))
 
@@ -414,7 +419,8 @@ def _lset_borrows(e, x):
     a list (`borrows`, keyed "gen/root"); a stake's kind and path are keyed "root/id" (`bkinds`, `bpaths`); the roots
     an id has a stake on are `bstakes` (by id); `blocs` and `bhows` (where and how an id was registered, for its
     errors) are by id; `broots` lists the roots with a borrow list per generation, for copying a generation; `bgens`
-    lists the generations holding each id, for ending a reservation wherever it was copied."""
+    lists the generations holding each id, for ending a reservation wherever it was copied; `activations` are the
+    receivers of calls mutating them that await their mutable borrow at the call (`activate`)."""
     eres_int = e.call(e.mb.types_eresult(), e.mb.types_int_box())
     counter = [0]
 
@@ -891,6 +897,104 @@ def _lset_borrows(e, x):
                         ),
                     ),
                 ),
+                ok0(),
+            ),
+        ),
+    )
+    # activate({loc, root, path, id}): the receiver of a call that mutates it, held shared under reservation `id`
+    # while the call's arguments are evaluated and converted, awaits its promotion to a mutable borrow at the call
+    # (two-phase, as in Rust): an argument holding a borrow of its place for the call is refused (`activation_check`,
+    # run by the arguments' `arg_hold`) until `deactivate` ends the wait; borrows ended by the conversion (an element
+    # copied into a value argument) are not seen.
+    method(
+        e,
+        x,
+        "lset",
+        "activate",
+        e.rec(p("loc", e.types_loc()), p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e))),
+        int_t(e),
+        e.seq(
+            e.push(
+                in_(e, "activations"),
+                e.rec(p("root", a(e, "root")), p("path", a(e, "path")), p("id", a(e, "id")), p("loc", a(e, "loc"))),
+            ),
+            e.ret(e.int_of(0)),
+        ),
+    )
+    method(
+        e,
+        x,
+        "lset",
+        "deactivate",
+        e.rec(p("id", int_t(e))),
+        int_t(e),
+        e.seq(
+            e.let("nacts", e.list_new(_act_t(e))),
+            e.foreach(
+                in_(e, "activations"),
+                "ac",
+                e.if_only(e.not_(e.eq(e.fld(e.v("ac"), "id"), a(e, "id"))), e.push(e.v("nacts"), e.v("ac"))),
+            ),
+            e.mb.set(in_(e, "activations"), e.v("nacts")),
+            e.ret(e.int_of(0)),
+        ),
+    )
+    # activation_check({loc, root, path, id}): a call's argument holding a borrow (reservation `id`) of `path` of
+    # `root` for the call is refused while a receiver at a related path of the root awaits a mutable activation
+    # (other than under `id` itself).
+    method(
+        e,
+        x,
+        "lset",
+        "activation_check",
+        e.rec(p("loc", e.types_loc()), p("root", int_t(e)), p("path", path_t(e)), p("id", int_t(e))),
+        eres_int,
+        e.mb.labeled(
+            "m",
+            e.seq(
+                tm.gather_let(e, "__ac"),
+                e.foreach(
+                    in_(e, "activations"),
+                    "ac",
+                    e.if_only(
+                        and_b(
+                            e,
+                            e.eq(e.fld(e.v("ac"), "root"), a(e, "root")),
+                            and_b(
+                                e,
+                                e.not_(e.eq(e.fld(e.v("ac"), "id"), a(e, "id"))),
+                                hf_rec(e, "h_related", p("a", e.fld(e.v("ac"), "path")), p("b", a(e, "path"))),
+                            ),
+                        ),
+                        e.seq(
+                            _err_add(
+                                e,
+                                "__ac",
+                                a(e, "loc"),
+                                e.cat(
+                                    e.s("borrow: "),
+                                    hf(e, "h_path_desc", a(e, "path")),
+                                    e.s(" held by an argument while "),
+                                    hf(e, "h_path_desc", e.fld(e.v("ac"), "path")),
+                                    e.s(" is the receiver of a call mutating it (root "),
+                                    to_str(e, a(e, "root")),
+                                    e.s(")"),
+                                ),
+                            ),
+                            _err_add(
+                                e,
+                                "__ac",
+                                e.fld(e.v("ac"), "loc"),
+                                e.cat(
+                                    e.s("borrow: the receiver is borrowed mutably here, at the call (id "),
+                                    to_str(e, e.fld(e.v("ac"), "id")),
+                                    e.s(")"),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                _errs_leave(e, "__ac"),
                 ok0(),
             ),
         ),
@@ -1638,6 +1742,7 @@ def _lset(e, x):
                     p("ids", e.int_of(0)),
                     p("open_fork_src", e.opt_none(int_t(e))),
                     p("open_fork_gen", e.int_of(0)),
+                    p("activations", e.list_new(_act_t(e))),
                     p("open_fork_ids", e.list_new(int_t(e))),
                     p("open_merge", e.opt_none(int_t(e))),
                     p("open_merge_ids", e.list_new(int_t(e))),
@@ -2749,6 +2854,7 @@ def module(e, variant="public"):
             p("ids", int_t(e)),
             p("open_fork_src", e.call(e.mb.types_option(), int_t(e))),
             p("open_fork_gen", int_t(e)),
+            p("activations", e.list_type(_act_t(e))),
             p("open_fork_ids", e.list_type(int_t(e))),
             p("open_merge", e.call(e.mb.types_option(), int_t(e))),
             p("open_merge_ids", e.list_type(int_t(e))),
