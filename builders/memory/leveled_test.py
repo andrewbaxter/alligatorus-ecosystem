@@ -4,15 +4,20 @@ and frees it) and keeping a level reference to it in a record (record-llvm.atz) 
 `r` at level 1 holding `a as L0` (the binding `a` takes level 0) and a copy of that reference, and lets them drop in
 order. ERR_DROP (leveled-test-err-drop.atz) moves `a` out while `r` is alive, which must fail to compile (an owner of
 level 0 dropped while a value of level 1 is alive). ERR_LEVEL (leveled-test-err-level.atz) declares the record at
-level 0, not above its field's level, which must fail to compile. The ERR modes log the rendered IR instead of
-building."""
+level 0, not above its field's level, which must fail to compile. A level reference carries its root's provenance
+(its view, a borrow): ERR_RETURN returns a block-local owner `o` as `L0` from a plain function, ERR_CARRY carries
+`o as L0` out of the labeled block that drops `o`, ERR_FRAME passes `o as L0` to a coroutine's `new` (the frame keeps
+it past the call); each must fail to compile. The ERR modes log the rendered IR instead of building."""
 
 from .. import target_mb as tm
-from ..apps import typed_func_dep
+from ..apps import frame_dep, func, typed_func_dep
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
 ERR_DROP = "err_drop"
 ERR_LEVEL = "err_level"
+ERR_RETURN = "err_return"
+ERR_CARRY = "err_carry"
+ERR_FRAME = "err_frame"
 EXPECTED_DESTROYS = 1
 
 
@@ -107,8 +112,38 @@ def module(e, mode):
     )
     top.append(e.let("rl_t", e.fld(e.v("rl"), "type")))
 
+    def owned_block(name):
+        return e.let(name, e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "own_blk")))
+
+    def as_l0(name):
+        return e.mb.as_(e.v(name), _lo(e, "L0"))
+
+    if mode == ERR_RETURN:
+        top.append(typed_func_dep(e, lib, "leak", [], [], "L0", e.seq(owned_block("o"), e.ret(as_l0("o")))))
+    if mode == ERR_FRAME:
+        top.append(
+            e.let(
+                "keep_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup(e.v("L0"))), e.p("ret", e.v("t_i32"))))
+            )
+        )
+        top.append(
+            func(
+                e,
+                "llvm",
+                "ll",
+                "keep",
+                ["m"],
+                "keep_fn_t",
+                e.seq(
+                    e.call(e.lower(e.fld(e.v("llvm"), "suspend")), e.tup()), e.ret(e.mb.as_(e.n(0), _lo(e, "t_i32")))
+                ),
+                kind="coro_fn",
+            )
+        )
+        top.append(frame_dep(e, "keep"))
+
     uses = [
-        e.let("a", e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "own_blk"))),
+        owned_block("a"),
         # the record takes a level 0 reference to `a` (its binding becomes a level 0 owner) and is bound at level 1
         e.let(
             "r",
@@ -122,6 +157,13 @@ def module(e, mode):
     ]
     if mode == ERR_DROP:
         uses.append(e.let("b", e.call(e.fld(e.v("a"), "move"), e.tup())))
+    if mode == ERR_RETURN:
+        uses.append(e.let("z", e.call(_lo(e, "leak"), e.tup())))
+    if mode == ERR_CARRY:
+        uses.append(e.let("z", e.mb.labeled("blk", e.seq(owned_block("o"), e.mb.return_to("blk", as_l0("o"))))))
+    if mode == ERR_FRAME:
+        uses.append(owned_block("o"))
+        uses.append(e.let("f", e.call(e.lower(e.fld(e.v("keep"), "new")), as_l0("o"))))
     # the uses' bindings drop at their sequence's end, before the count is read
     top.append(platform_let(e))
     top.append(
