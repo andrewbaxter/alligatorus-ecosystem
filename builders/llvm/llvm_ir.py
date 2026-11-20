@@ -21,7 +21,7 @@ llvm type naming the symbol (`lt_global` with its `ref`, `lt_extern` with its na
 lowered into an llvm body.
 Internal symbols are minted per module from a hint; only externs and exported functions carry user names (the C
 entry point is a platform layer's export, registry.py `PLATFORMS`). An extern's type (`h_extern_t`) may carry
-further IR attributes of its declaration and metadata (`other`) a use of it adds to the render's meta once (an
+further IR attributes of its declaration and metadata (`other`) the render adds to its meta once per used extern (an
 architecture extension's imports: llvm-wasm32.atz); `export_attrs_fn` is `export_fn` with further IR function
 attributes. Dependencies (`func_dep`, `alloc_dep`, `data_dep`, `cstr_dep`, `fnptr_dep_keys`: a constant table of
 function pointers, the vtables of iface-llvm.atz and closure-llvm.atz) are identified by the instance, never by name:
@@ -872,6 +872,12 @@ def _ir_arg_mod(e):
 
 def _ir_fn(e, xx_, mod_, ty_):
     return hf_rec(e, "h_ir", e.p("xx", xx_), e.p("mod", mod_), e.p("ty", ty_))
+
+
+def _scalar(e, xx_, ty_):
+    """Host expression: `ty_` is one of LLVM's single value types, an integer, a float or a pointer (a type
+    delegating its aspects to one of them is)."""
+    return or_b(e, or_b(e, has(e, xx_, ty_, "lint"), has(e, xx_, ty_, "lfloat")), has(e, xx_, ty_, "lptr"))
 
 
 def _insts_t(e):
@@ -4127,6 +4133,9 @@ def _def_asm_type(e, x):
 
 
 def _lmod_meta_method(e):
+    # `meta(m)`: the metadata item `m` added to the builder's list: a dependency once (by its key: an extern's name,
+    # a library's), an `other` as given (the render forwards each gathered builder's list into the module's once, so
+    # an item added once appears once; an extern's own metadata is the render's, derived from its dependency).
     return e.method_impl(
         e.v("lmod"),
         "meta",
@@ -4173,29 +4182,7 @@ def _lmod_meta_method(e):
                         ),
                         e.if_only(
                             e.eq(e.fld(e.v("dup"), "v"), num(e, 0)),
-                            e.seq(
-                                push(e, in_(e, "dep_keys"), e.v("key")),
-                                push(e, in_(e, "meta"), e.v("arg")),
-                                # an extern's own metadata comes with its first use
-                                e.match_of(
-                                    e.call_m(e.fld(e.v("m"), "dep"), "k", e.tup()),
-                                    "p",
-                                    None,
-                                    e.p(
-                                        "extern",
-                                        e.foreach(
-                                            p_(e, "meta"),
-                                            "o",
-                                            push(
-                                                e,
-                                                in_(e, "meta"),
-                                                mk(e, "lmeta", e.p("k", e.call(e.lower_v("lm_other"), e.v("o")))),
-                                            ),
-                                        ),
-                                    ),
-                                    e.p("lib", e.seq()),
-                                ),
-                            ),
+                            e.seq(push(e, in_(e, "dep_keys"), e.v("key")), push(e, in_(e, "meta"), e.v("arg"))),
                         ),
                     ),
                 ),
@@ -4344,41 +4331,58 @@ def _lmod_render(e, x):
             ),
             e.let("out", e.list_new(str_(e))),
             e.let("libs", e.list_new(str_(e))),
+            # the render's metadata: the module's items (each dependency once, by key), and after an extern's
+            # dependency the extern's own `other` metadata (an architecture extension's import), once with it
+            e.let("mout", e.list_new(lt(e, "lmeta"))),
             push(e, e.v("out"), e.s("declare void @llvm.trap()")),
             e.foreach(
                 in_(e, "meta"),
                 "m0",
-                e.match_of(
-                    e.call_m(e.v("m0"), "k", e.tup()),
-                    "m",
-                    None,
-                    e.p(
-                        "dep",
-                        e.match_of(
-                            e.call_m(e.fld(e.v("m"), "dep"), "k", e.tup()),
-                            "p",
-                            None,
-                            e.p(
-                                "extern",
-                                push(
-                                    e,
-                                    e.v("out"),
-                                    e.cat(
-                                        e.s("declare "),
-                                        _ir_of(e, exc.abi_of(e, in_(e, "xx", "value"), p_(e, "ty"))),
-                                        e.s(" @"),
-                                        p_(e, "name"),
-                                        e.s("("),
-                                        e.call_m(outer(e), "params_ir", p_(e, "ty")),
-                                        e.s(")"),
-                                        p_(e, "attrs"),
+                e.seq(
+                    push(e, e.v("mout"), e.v("m0")),
+                    e.match_of(
+                        e.call_m(e.v("m0"), "k", e.tup()),
+                        "m",
+                        None,
+                        e.p(
+                            "dep",
+                            e.match_of(
+                                e.call_m(e.fld(e.v("m"), "dep"), "k", e.tup()),
+                                "p",
+                                None,
+                                e.p(
+                                    "extern",
+                                    e.seq(
+                                        push(
+                                            e,
+                                            e.v("out"),
+                                            e.cat(
+                                                e.s("declare "),
+                                                _ir_of(e, exc.abi_of(e, in_(e, "xx", "value"), p_(e, "ty"))),
+                                                e.s(" @"),
+                                                p_(e, "name"),
+                                                e.s("("),
+                                                e.call_m(outer(e), "params_ir", p_(e, "ty")),
+                                                e.s(")"),
+                                                p_(e, "attrs"),
+                                            ),
+                                        ),
+                                        e.foreach(
+                                            p_(e, "meta"),
+                                            "o",
+                                            push(
+                                                e,
+                                                e.v("mout"),
+                                                mk(e, "lmeta", e.p("k", e.call(e.lower_v("lm_other"), e.v("o")))),
+                                            ),
+                                        ),
                                     ),
                                 ),
+                                e.p("lib", push(e, e.v("libs"), p_(e, "name"))),
                             ),
-                            e.p("lib", push(e, e.v("libs"), p_(e, "name"))),
                         ),
+                        e.p("other", e.seq()),
                     ),
-                    e.p("other", e.seq()),
                 ),
             ),
             *[
@@ -4425,7 +4429,7 @@ def _lmod_render(e, x):
                     e.rec(
                         e.p("ir", e.cat(e.join(e.v("all"), "\n"), e.s("\n"))),
                         e.p("libs", e.v("libs")),
-                        e.p("meta", in_(e, "meta")),
+                        e.p("meta", e.v("mout")),
                         e.p("frames", e.call_m(in_(e, "frames"), "render", e.tup())),
                     ),
                 )
@@ -9070,6 +9074,41 @@ def module(e):
             e.p("xx", in_(e, "xx", "value")),
             e.p("mod", e.opt_some(lt(e, "lmod"), outer(e))),
             e.p("ty", e.v("arg")),
+        ),
+    )
+    # `abi_aggregates(ty)`: the description of each parameter type of the function type `ty` and of its ABI result
+    # type (`h_abi_ret`: the aggregate of a throwing function) that is not a scalar, LLVM's single value types: an
+    # integer, a float or a pointer (void as a result). A boundary whose two sides may disagree on how an aggregate
+    # passes (a platform layer's host exports: llvm-wasm32.atz `export_host_fn`) refuses the types listed.
+    method(
+        e,
+        x,
+        "lmod",
+        "abi_aggregates",
+        ty(e),
+        e.list_type(str_(e)),
+        e.seq(
+            e.let("xx0", in_(e, "xx", "value")),
+            e.let("agg", e.list_new(str_(e))),
+            e.foreach(
+                im0(e, "lfn", "params", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
+                "pt",
+                e.if_only(e.not_(_scalar(e, e.v("xx0"), e.v("pt"))), push(e, e.v("agg"), ty_desc(e, e.v("pt")))),
+            ),
+            e.let(
+                "rt",
+                exc.abi_ret(
+                    e,
+                    e.v("xx0"),
+                    im0(e, "lfn", "ret", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
+                    im0(e, "lfn", "throws", asp(e, e.v("xx0"), e.v("arg"), "lfn")),
+                ),
+            ),
+            e.if_only(
+                e.not_(or_b(e, _scalar(e, e.v("xx0"), e.v("rt")), has(e, e.v("xx0"), e.v("rt"), "lvoid"))),
+                push(e, e.v("agg"), ty_desc(e, e.v("rt"))),
+            ),
+            e.ret(e.v("agg")),
         ),
     )
     method(

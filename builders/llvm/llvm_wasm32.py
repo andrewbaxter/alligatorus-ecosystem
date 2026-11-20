@@ -4,12 +4,17 @@ only, so a module built for another triple cannot import it.
 
 - `import_fn({module, name, ty})`: a function the host provides (a wasm import: `name` of the host module `module`),
   an extern under the symbol `"<module>.<name>"` whose declaration carries the import's attributes
-  (`wasm-import-module`, `wasm-import-name`); a use of it adds the `other` metadata `{type: "wasm-import", value:
-  {module, name}}` to the module (once), the host functions the module's host must provide (`host_imports`).
+  (`wasm-import-module`, `wasm-import-name`); the render of a module using it carries the `other` metadata `{type:
+  "wasm-import", value: {module, name}}` once, the host functions the module's host must provide (`host_imports`).
   `import_t` is the type its empty value is (a const function, for a library building imports in host code;
   `h_import_t` the host function under it).
-- `export_host_fn`: the target's `export_fn` also exported to the host under its name (`wasm-export-name`).
-- `host_imports(meta)`: the `{module, name}` of each import a render's metadata names.
+- `export_host_fn`: the target's `export_fn` also exported to the host under its name (`wasm-export-name`). Its
+  parameters and result are scalars (an integer, a float or a pointer; void as a result): a host export is a
+  boundary whose two sides may disagree on how an aggregate passes (platform-browser.atz links the module's IR under
+  the multivalue ABI and its C runtime under the default one; see its doc), so an aggregate parameter or result, a
+  throwing function's ABI result included, is a compile error (the target's `abi_aggregates`).
+- `host_imports(meta)`: the `{module, name}` of each import a render's metadata names, in the render's order, each
+  once as the render has it (it dedupes nothing).
 - `memory_size` and `memory_grow`: the linear memory's size and its growth (`memory.size`, `memory.grow`), LLVM's wasm
   intrinsics as externs: `memory_size(mem)` the size of the memory `mem` (an `i32` constant, 0 for the module's one)
   in 64 KiB pages, `memory_grow((mem, pages))` grows it by `pages` and yields the size before, or -1 when it cannot
@@ -118,6 +123,20 @@ def module(e):
         "export_host_fn",
         tm.body(
             e,
+            e.let("agg", e.call_m(e.call_m(a(e, "mod"), "m", e.tup()), "abi_aggregates", a(e, "ty"))),
+            e.if_only(
+                e.not_(e.eq(e.fld(e.v("agg"), "len"), e.int_of(0))),
+                tm.module_fail(
+                    e,
+                    e.call(e.eval_builtin("expr_loc"), a(e, "body")),
+                    e.cat(
+                        e.s("llvm_wasm32: a host export's parameters and result are scalars; "),
+                        a(e, "name"),
+                        e.s(" has "),
+                        e.join(e.v("agg"), ", "),
+                    ),
+                ),
+            ),
             e.ret(
                 e.call(
                     lo("llvm", "export_attrs_fn"),
