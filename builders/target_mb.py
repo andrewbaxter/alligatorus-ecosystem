@@ -2957,14 +2957,34 @@ def cast_from_self(e):
 
 
 def record_host(e):
-    """The `record` hook's record of parts none of which is the target's own value: the dynamic target's record (a
-    host record of the parts)."""
+    """The `record` hook's record of parts none of which is the target's own value: the host record of the parts
+    (`eval.record_value`). The builtin refuses a part holding a runtime value (a dynamic-target register); the
+    `record` hook has no error channel, and none can reach a source target's hook: the hook's `xx` is the target's
+    own context, whose scope is a fresh `eval.scope`/`scope_nested` over the target's bindings (never the dynamic
+    scope's), and a register lowered into a staged body is lifted to a constant before the body runs under another
+    target (`TargetDynamic.targetStage`). The refusal is a panic here for that reason."""
+    return cv_of(
+        e,
+        a(e, "code"),
+        e.match_er(
+            e.call(e.eval_builtin("record_value"), e.rec(p("loc", loc(e)), p("fields", a(e, "fields")))),
+            "__r",
+            e.v("__r"),
+            e.mb.panic(e.s("record: a runtime value among the parts of a host record")),
+        ),
+    )
+
+
+def record_target(e, fields):
+    """The cve of a record of the host cves `fields` (constkey -> eresult(cve)) made by the expression's target: the
+    `record` method of `xx.target`, the path of a record literal, so its runtime parts bind and drop as a
+    literal's."""
     return bim(
         e,
         e.mb.eval_target(),
         "record",
-        e.call(e.eval_builtin("target_dynamic"), e.tup()),
-        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("code", a(e, "code")), p("fields", a(e, "fields"))),
+        e.fld(xx(e), "target"),
+        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("code", code_none(e, loc(e))), p("fields", fields)),
     )
 
 
